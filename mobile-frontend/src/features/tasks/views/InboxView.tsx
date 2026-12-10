@@ -19,6 +19,7 @@ import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {spacing, useTheme} from '../../../design/theme';
 import type {TasksStackParamList} from '../../../navigation/types';
+import {useScope} from '../../workspaces';
 import type {ConfirmedScope} from '../../workspaces/types';
 import type {TaskRow} from '../api/schemas';
 import {fetchInbox, fetchInboxTasks} from '../api/tasks';
@@ -30,10 +31,12 @@ import {TaskRowItem} from './TaskRowItem';
 const PAGE = 50;
 
 interface Props {
-  scope: ConfirmedScope;
+  scope?: ConfirmedScope | undefined;
 }
 
-export function InboxView({scope}: Props): React.JSX.Element {
+export function InboxView({scope: propScope}: Props): React.JSX.Element {
+  const contextScope = useScope();
+  const scope = propScope ?? contextScope;
   const tokens = useTheme();
   const navigation = useNavigation<NativeStackNavigationProp<TasksStackParamList>>();
   const canCreate = useCapability('tasks.create', scope) === 'allowed';
@@ -44,19 +47,22 @@ export function InboxView({scope}: Props): React.JSX.Element {
   const inboxQuery = useScopedQuery({
     scope,
     key: ['inbox-list'],
-    enabled: true,
-    load: useCallback((signal: AbortSignal) => fetchInbox(scope, signal), [scope]),
+    enabled: scope != null,
+    load: useCallback(
+      (signal: AbortSignal) => (scope == null ? Promise.resolve(null) : fetchInbox(scope, signal)),
+      [scope],
+    ),
   });
   const listId = inboxQuery.data?.id ?? null;
 
   const tasks = useScopedPagedList<TaskRow>({
     scope,
     key: ['inbox-tasks', listId],
-    enabled: listId != null,
+    enabled: scope != null && listId != null,
     pageSize: PAGE,
     loadPage: useCallback(
       async (pageIndex: number) => {
-        if (listId == null) {
+        if (scope == null || listId == null) {
           return null;
         }
         const r = await fetchInboxTasks(scope, listId, pageIndex * PAGE, PAGE);
@@ -71,12 +77,14 @@ export function InboxView({scope}: Props): React.JSX.Element {
 
   const handlePress = useCallback(
     (taskId: string) => {
-      navigation.navigate('TaskDetail', {taskId, workspaceId: scope.workspaceId});
+      if (scope != null) {
+        navigation.navigate('TaskDetail', {taskId, workspaceId: scope.workspaceId});
+      }
     },
-    [navigation, scope.workspaceId],
+    [navigation, scope],
   );
 
-  if (inboxQuery.status === 'loading') {
+  if (scope == null || inboxQuery.status === 'loading') {
     return <ScreenState kind="loading" />;
   }
   if (inboxQuery.data == null) {

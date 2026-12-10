@@ -18,7 +18,6 @@ import React, {useState} from 'react';
 import {
   View,
   ScrollView,
-  TextInput,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
@@ -27,6 +26,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {Button} from '../../../design/components/Button';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {useTheme} from '../../../design/theme';
 import {OtpInput} from '../components/OtpInput';
 import {useAuthFlow} from '../hooks/useAuthFlow';
@@ -127,27 +127,18 @@ export function AccountLinkScreen(): React.JSX.Element {
             </Text>
 
             {needsPassword && (
-              <TextInput
+              <TextField
                 value={password}
                 onChangeText={setPassword}
                 placeholder="Password"
-                placeholderTextColor={tokens.textMuted}
                 secureTextEntry
                 textContentType="password"
                 autoComplete="current-password"
                 editable={!state.submitting}
-                style={[
-                  styles.passwordInput,
-                  {
-                    backgroundColor: tokens.surface,
-                    borderColor: tokens.borderDefault,
-                    color: tokens.textPrimary,
-                    fontFamily: 'IBMPlexSans-Regular',
-                  },
-                ]}
                 accessibilityLabel="Password for existing account"
                 returnKeyType="done"
                 onSubmitEditing={handleSubmitProof}
+                style={styles.fieldGap}
               />
             )}
 
@@ -206,14 +197,7 @@ const styles = StyleSheet.create({
   container: {flexGrow: 1, paddingHorizontal: 24},
   title: {marginTop: 24, marginBottom: 16},
   body: {marginBottom: 24},
-  passwordInput: {
-    height: 52,
-    paddingHorizontal: 16,
-    borderRadius: 10,
-    borderWidth: 1,
-    fontSize: 16,
-    marginBottom: 16,
-  },
+  fieldGap: {marginBottom: 16},
   otpInput: {alignSelf: 'center', marginBottom: 16},
   error: {textAlign: 'center', marginBottom: 8},
   actionButton: {marginTop: 8},

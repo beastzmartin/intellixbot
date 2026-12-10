@@ -1,6 +1,6 @@
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useEffect, useMemo, useState} from 'react';
-import {FlatList, RefreshControl, StyleSheet, TextInput, View} from 'react-native';
+import {FlatList, RefreshControl, StyleSheet, View} from 'react-native';
 
 import type {CapabilityId} from '../../../access/capabilities';
 import {useCapability} from '../../../access/usePermission';
@@ -9,9 +9,11 @@ import {useScopedPagedList, useScopedQuery, type QueryStatus} from '../../../api
 import {Button} from '../../../design/components/Button';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
 import {Segmented} from '../../../design/components/Segmented';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {spacing, useTheme} from '../../../design/theme';
 import type {DirectoryStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {
@@ -124,18 +126,14 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
         />
       )}
       {searchable && (
-        <TextInput
-          value={search}
-          onChangeText={setSearch}
-          placeholder={segment === 'people' ? 'Search people' : 'Search departments'}
-          placeholderTextColor={tokens.textMuted}
-          accessibilityLabel={segment === 'people' ? 'Search people' : 'Search departments'}
-          autoCorrect={false}
-          autoCapitalize="none"
-          clearButtonMode="while-editing"
-          returnKeyType="search"
-          style={[styles.search, {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.surface}]}
-        />
+        <View style={styles.searchWrap}>
+          <SearchField
+            value={search}
+            onChangeText={setSearch}
+            placeholder={segment === 'people' ? 'Search people' : 'Search departments'}
+            accessibilityLabel={segment === 'people' ? 'Search people' : 'Search departments'}
+          />
+        </View>
       )}
     </View>
   );
@@ -149,7 +147,13 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
         data={kind == null ? items : []}
         keyExtractor={t => t.id}
         ListHeaderComponent={header}
-        ListEmptyComponent={kind != null ? <ScreenState kind={kind} message={teamList.error} onRetry={teamList.refresh} /> : null}
+        ListEmptyComponent={
+          kind === 'loading' ? (
+            <SkeletonList rows={6} leading="square" label="Loading teams" />
+          ) : kind != null ? (
+            <ScreenState kind={kind} message={teamList.error} onRetry={teamList.refresh} />
+          ) : null
+        }
         refreshControl={<RefreshControl refreshing={teamList.refreshing} onRefresh={teamList.refresh} />}
         renderItem={({item}) => (
           <ListRow
@@ -174,11 +178,17 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
       data={kind == null ? (list.items as ReadonlyArray<PersonRow | DepartmentCard>) : []}
       keyExtractor={item => item.id}
       ListHeaderComponent={header}
-      ListEmptyComponent={kind != null ? <ScreenState kind={kind} message={list.error} onRetry={list.refresh} /> : null}
+      ListEmptyComponent={
+        kind === 'loading' ? (
+          <SkeletonList rows={6} leading={segment === 'people' ? 'circle' : 'square'} label={segment === 'people' ? 'Loading people' : 'Loading departments'} />
+        ) : kind != null ? (
+          <ScreenState kind={kind} message={list.error} onRetry={list.refresh} />
+        ) : null
+      }
       ListFooterComponent={
         list.total != null && list.items.length > 0 ? (
           <Text variant="labelSm" color="muted" style={styles.footer}>
-            {list.loadingMore ? 'Loading…' : `${list.items.length} of ${list.total}`}
+            {list.loadingMore ? 'Loading more…' : `${list.items.length} of ${list.total}`}
           </Text>
         ) : null
       }
@@ -237,14 +247,6 @@ function PersonListRow({person, onPress}: {person: PersonRow; onPress: (p: Perso
 
 const styles = StyleSheet.create({
   adminRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
-  search: {
-    marginHorizontal: spacing.base,
-    marginBottom: spacing.sm,
-    minHeight: 40,
-    borderWidth: hairlineWidth * 2,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    fontSize: 15,
-  },
+  searchWrap: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm},
   footer: {textAlign: 'center', padding: spacing.base, fontVariant: ['tabular-nums']},
 });

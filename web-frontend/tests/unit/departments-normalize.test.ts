@@ -84,3 +84,10 @@ describe('department normalizers', () => {
     assert.equal(normalizeDepartmentReports(null), null);
   });
 });
+
+it('department sections explain why they failed instead of showing empty lists', async () => {
+  const { describeSectionError } = await import('../../src/lib/api/departments.normalize.ts');
+  assert.equal(describeSectionError('members', { status: 403 }), "You do not have access to this department's members.");
+  assert.equal(describeSectionError('tasks', Object.assign(new Error('offline'), { status: 0 })), 'Could not reach the server to load tasks.');
+  assert.equal(describeSectionError('reports', Object.assign(new Error('Boom'), { status: 500 })), 'Reports could not be loaded: Boom');
+});

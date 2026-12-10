@@ -7,19 +7,18 @@
  */
 
 import React, {useState} from 'react';
-import {Alert, Pressable, StyleSheet, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
 
 import type {SessionRow} from '../../../api/responses';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
+import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
-import {useTheme} from '../../../design/theme';
 import {sessionEntryPoints} from '../../../session';
 import {loadSessions, revokeOtherSessions, revokeSession} from '../api';
 import {useAction, useResource} from '../hooks';
 import {describeSession, formatWhen, METHOD_LABEL} from '../logic';
 import {logoutEverywhere} from '../security';
 import {ActionSheet, Group, Message, Page, Row, RowAction, Skeleton, type SheetItem} from '../ui';
-
-import {confirmSignOut} from './AccountHomeScreen';
 
 export function sessionLines(s: SessionRow): string {
   const view = describeSession(s);
@@ -35,10 +34,15 @@ export function sessionLines(s: SessionRow): string {
 }
 
 export function DevicesScreen(): React.JSX.Element {
-  const tokens = useTheme();
   const sessions = useResource(() => loadSessions());
   const action = useAction();
   const [menu, setMenu] = useState<{title: string; items: SheetItem[]} | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    button: string;
+    run: () => void;
+  } | null>(null);
 
   if (sessions.data == null) {
     return sessions.error != null ? <ScreenState kind={sessions.error.kind} message={sessions.error.message} onRetry={() => void sessions.reload()} /> : <Skeleton rows={3} />;
@@ -48,10 +52,15 @@ export function DevicesScreen(): React.JSX.Element {
   const count = `${others.length} other ${others.length === 1 ? 'session' : 'sessions'}`;
 
   const confirm = (title: string, message: string, button: string, run: () => void): void =>
-    Alert.alert(title, message, [
-      {text: 'Cancel', style: 'cancel'},
-      {text: button, style: 'destructive', onPress: run},
-    ]);
+    setConfirmState({title, message, button, run});
+
+  const signOutCurrent = (): void =>
+    confirm(
+      'Sign out of this device?',
+      'This device’s session ends and its local data is cleared. Other devices stay signed in.',
+      'Sign out',
+      () => void sessionEntryPoints.endSession({revokeServer: true}),
+    );
 
   const signOutOne = (s: SessionRow): void => {
     const view = describeSession(s);
@@ -93,16 +102,17 @@ export function DevicesScreen(): React.JSX.Element {
 
   const allItems: SheetItem[] = [
     ...(others.length > 0 ? [{label: 'Sign out all other devices', detail: `Ends ${count}`, destructive: true, onPress: signOutOthers}] : []),
-    {label: 'Sign out this device', detail: 'Ends only this session', destructive: true, onPress: confirmSignOut},
+    {label: 'Sign out this device', detail: 'Ends only this session', destructive: true, onPress: signOutCurrent},
     {label: 'Sign out everywhere', detail: 'Ends every session, this one included', destructive: true, onPress: signOutAll},
   ];
 
   const more = (title: string, items: SheetItem[]): React.JSX.Element => (
-    <Pressable accessibilityRole="button" accessibilityLabel={`More actions for ${title}`} disabled={action.busy != null} onPress={() => setMenu({title, items})} style={styles.more}>
-      {[0, 1, 2].map(i => (
-        <View key={i} style={[styles.dot, {backgroundColor: tokens.textSecondary}]} />
-      ))}
-    </Pressable>
+    <IconButton
+      icon="more"
+      label={`More actions for ${title}`}
+      disabled={action.busy != null}
+      onPress={() => setMenu({title, items})}
+    />
   );
 
   return (
@@ -115,7 +125,7 @@ export function DevicesScreen(): React.JSX.Element {
             label={describeSession(current).title}
             detail={sessionLines(current)}
             status={{tone: 'success', label: 'Current session'}}
-            trailing={more('this device', [{label: 'Sign out this device', destructive: true, onPress: confirmSignOut}])}
+            trailing={more('this device', [{label: 'Sign out this device', destructive: true, onPress: signOutCurrent}])}
           />
         ) : (
           <Row label="This session isn’t in the list" detail="Pull to refresh." />
@@ -147,12 +157,25 @@ export function DevicesScreen(): React.JSX.Element {
       </View>
 
       <ActionSheet visible={menu != null} title={menu?.title ?? ''} items={menu?.items ?? []} onClose={() => setMenu(null)} />
+
+      <ConfirmActionSheet
+        visible={confirmState !== null}
+        title={confirmState?.title ?? ''}
+        summary={confirmState?.message ?? null}
+        confirmLabel={confirmState?.button ?? 'Confirm'}
+        destructive
+        busy={action.busy != null}
+        onClose={() => setConfirmState(null)}
+        onConfirm={() => {
+          const run = confirmState?.run;
+          setConfirmState(null);
+          run?.();
+        }}
+      />
     </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  more: {width: 44, height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3},
-  dot: {width: 4, height: 4, borderRadius: 2},
   end: {alignItems: 'center'},
 });

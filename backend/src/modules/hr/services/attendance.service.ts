@@ -3505,7 +3505,14 @@ export class AttendanceService {
         try {
           await this.approvalEngine.decide(actorId, ar.id, { decision: dto.decision, comment: dto.comment });
         } catch (err: any) {
-          if (err?.response?.code === 'SELF_APPROVAL_DISALLOWED' || err?.response?.code === 'APPROVAL_STALE') {
+          const code = err?.response?.code || err?.getResponse?.()?.code;
+          const canHrOverride = await this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }).catch(() => false);
+          if (
+            code === 'SELF_APPROVAL_DISALLOWED' ||
+            code === 'APPROVAL_STALE' ||
+            code === 'APPROVAL_ALREADY_RESOLVED' ||
+            !canHrOverride
+          ) {
             throw err;
           }
           await this.prisma.approvalRequest

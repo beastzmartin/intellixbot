@@ -10,17 +10,20 @@ export function Segmented<T extends string>({
   value,
   onChange,
   style,
+  accessibilityLabel,
 }: {
   options: ReadonlyArray<{value: T; label: string}>;
   value: T;
   onChange: (value: T) => void;
   /** Override the default side margin when the control sits in already padded content. */
-  style?: StyleProp<ViewStyle>;
+  style?: StyleProp<ViewStyle> | undefined;
+  accessibilityLabel?: string | undefined;
 }): React.JSX.Element {
   const tokens = useTheme();
   return (
     <View
       accessibilityRole="tablist"
+      accessibilityLabel={accessibilityLabel}
       style={[styles.wrap, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}, style]}
     >
       {options.map(o => {

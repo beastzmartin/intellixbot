@@ -63,6 +63,7 @@ export class NotificationEngineService implements OnModuleInit {
 
     // Subscribe to domain events emitted via OutboxService
     this.registerOutboxSubscriptions();
+    this.registerLifecycleSubscriptions();
   }
 
   /**
@@ -160,11 +161,14 @@ export class NotificationEngineService implements OnModuleInit {
         await this.dispatch({
           eventKey: 'milestone.overdue',
           workspaceId: m.project.workspaceId,
-          resourceType: 'PROJECT',
-          resourceId: m.projectId,
+          // MILESTONE lets the dispatch guard drop the alert once the milestone is closed while queued.
+          resourceType: 'MILESTONE',
+          resourceId: m.id,
           projectId: m.projectId,
           occurrenceKey: `mile_overdue:${m.id}:${dayTag}`,
           variables: {
+            project_id: m.projectId,
+            milestone_id: m.id,
             milestone_title: m.title,
             project_name: m.project.name,
             due_date: m.targetDate ? new Date(m.targetDate).toISOString().slice(0, 10) : '',
@@ -172,6 +176,10 @@ export class NotificationEngineService implements OnModuleInit {
           },
         }).catch(() => null);
       }
+
+      await this.sweepWorkloadThresholds(dayTag).catch((err) =>
+        this.logger.debug(`Workload sweep skipped: ${err?.message}`),
+      );
 
       for (const a of overdueApprovals) {
         await this.dispatch({
@@ -190,6 +198,58 @@ export class NotificationEngineService implements OnModuleInit {
       }
     } catch (err: any) {
       this.logger.debug(`Deadline sweep skipped: ${err?.message}`);
+    }
+  }
+
+  /**
+   * department.workload.exceeded: members whose open assigned tasks pass the threshold
+   * (`NOTIFICATION_WORKLOAD_THRESHOLD`, default 25). One alert per member per day.
+   */
+  private async sweepWorkloadThresholds(dayTag: string): Promise<void> {
+    const raw = process.env.NOTIFICATION_WORKLOAD_THRESHOLD;
+    const threshold = Number(raw) > 0 ? Math.floor(Number(raw)) : 25;
+    const rows = await this.prisma.taskAssignment.groupBy({
+      by: ['workspaceId', 'userId'],
+      where: {
+        task: {
+          deletedAt: null,
+          isArchived: false,
+          completedAt: null,
+          status: { category: { notIn: ['DONE', 'CANCELLED'] } },
+        },
+      },
+      _count: { _all: true },
+      having: { userId: { _count: { gt: threshold } } },
+      orderBy: { userId: 'asc' },
+      take: 50,
+    });
+    for (const r of rows) {
+      const count = (r._count as any)?._all ?? 0;
+      const [membership, user] = await Promise.all([
+        this.prisma.workspaceMembership.findFirst({
+          where: { workspaceId: r.workspaceId, userId: r.userId, status: 'ACTIVE' },
+          select: { departmentId: true },
+        }),
+        this.prisma.user.findUnique({ where: { id: r.userId }, select: { displayName: true, email: true } }),
+      ]);
+      if (!membership) continue;
+      const dept = membership.departmentId
+        ? await this.prisma.department.findUnique({ where: { id: membership.departmentId }, select: { name: true } })
+        : null;
+      await this.dispatch({
+        eventKey: 'department.workload.exceeded',
+        workspaceId: r.workspaceId,
+        resourceType: membership.departmentId ? 'DEPARTMENT' : 'WORKSPACE',
+        resourceId: membership.departmentId || r.workspaceId,
+        departmentId: membership.departmentId || null,
+        occurrenceKey: `workload:${r.workspaceId}:${r.userId}:${dayTag}`,
+        variables: {
+          assignee_name: user?.displayName || user?.email || 'A member',
+          department_name: dept?.name || 'the workspace',
+          workload_count: `${count} open tasks`,
+          threshold_value: threshold,
+        },
+      }).catch(() => null);
     }
   }
 
@@ -263,6 +323,11 @@ export class NotificationEngineService implements OnModuleInit {
       'attendance.period.locked': 'attendance.period.locked',
       'attendance.period.reopened': 'attendance.period.reopened',
       'attendance.repeated_exceptions': 'attendance.repeated_exceptions',
+      // Member-facing lifecycle notices (producers: workspaces, roles and HR services)
+      'workspace.membership.changed': 'workspace.membership.changed',
+      'workspace.permission.changed': 'workspace.permission.changed',
+      'employee.responsibilities.assigned': 'employee.responsibilities.assigned',
+      'department.workload.exceeded': 'department.workload.exceeded',
     };
 
     for (const [outboxType, defaultRegistryKey] of Object.entries(directMap)) {
@@ -312,7 +377,9 @@ export class NotificationEngineService implements OnModuleInit {
 
         // Reconcile approval decision outcomes directly into canonical outcome keys (`approval.approved` / `rejected` / `changes_requested`)
         const resolvedEventKey =
-          outboxType === 'approval.decided' || outboxType === 'client.approval.decided' || p.eventKey === 'approval.decided'
+          outboxType === 'member.invitation.accepted' && p.activationMethod === 'DIRECT'
+            ? 'employee.joined_workspace'
+            : outboxType === 'approval.decided' || outboxType === 'client.approval.decided' || p.eventKey === 'approval.decided'
             ? resolveApprovalOutcomeEventKey({ decision: p.decision, status: p.status, outcome: p.outcome })
             : normalizeNotificationEventKey(p.eventKey || defaultRegistryKey, {
                 decision: p.decision,
@@ -353,7 +420,11 @@ export class NotificationEngineService implements OnModuleInit {
           department_name: p.departmentName || '',
           previous_department: p.previousDepartmentName || p.previous_department || '',
           milestone_title: p.milestoneTitle || p.title || '',
-          comment_preview: String(p.commentContent || p.content || '').slice(0, 120),
+          comment_preview:
+            outboxType === 'comment.created'
+              ? await this.commentPreview(p)
+              : String(p.commentContent || p.content || '').slice(0, 120),
+          member_name: p.memberName || p.member_name || p.employeeName || '',
           old_status: p.oldStatus || p.previousStatus || '',
           new_status: p.newStatus || p.status || '',
           task_status: p.newStatus || p.statusName || p.status || '',
@@ -500,6 +571,239 @@ export class NotificationEngineService implements OnModuleInit {
           task_due_date: p.task_due_date || (p.dueDate ? String(p.dueDate).slice(0, 10) : ''),
         },
         metadata: p,
+      });
+    });
+  }
+
+  /**
+   * Comment preview for notifications. Voice-only comments have no text when posted, so this uses the
+   * transcript when it is ready by the time the outbox event is processed, else a neutral label.
+   */
+  private async commentPreview(p: any): Promise<string> {
+    const text = String(p.commentContent || p.content || '').trim();
+    if (text) return text.slice(0, 120);
+    if (!p.commentId && !p.isVoiceComment) return '';
+    const row = p.commentId
+      ? await this.prisma.taskComment
+          .findUnique({ where: { id: p.commentId }, select: { transcript: true, voiceAttachmentId: true } })
+          .catch(() => null)
+      : null;
+    const transcript = String(row?.transcript || '').trim();
+    if (transcript) return `[Voice] ${transcript}`.slice(0, 120);
+    return row?.voiceAttachmentId || p.isVoiceComment ? '[Voice comment]' : '';
+  }
+
+  /** Employee row -> user and display name, scoped to the workspace. */
+  private async employeeUser(
+    workspaceId: string,
+    employeeId: string | null | undefined,
+  ): Promise<{ userId: string | null; name: string; managerId: string | null; departmentId: string | null }> {
+    if (!employeeId) return { userId: null, name: '', managerId: null, departmentId: null };
+    const e = await this.prisma.employee
+      .findFirst({
+        where: { id: employeeId, workspaceId },
+        select: { userId: true, fullName: true, reportingManagerId: true, departmentId: true },
+      })
+      .catch(() => null);
+    return {
+      userId: e?.userId || null,
+      name: e?.fullName || '',
+      managerId: e?.reportingManagerId || null,
+      departmentId: e?.departmentId || null,
+    };
+  }
+
+  /**
+   * Producers that record domain events with their own payload shapes (reactions, proof review,
+   * field work and HRMS). Each handler turns the payload into a registered notification event.
+   */
+  private registerLifecycleSubscriptions(): void {
+    const on = (type: string, handler: (event: any, p: any) => Promise<void>) =>
+      this.outbox.subscribe(type, async (event) => {
+        if (!event.workspaceId) return;
+        const p: any = event.data || {};
+        if (p.__engineDispatched) return;
+        await handler(event, p);
+      });
+
+    on('comment.reaction.added', async (event, p) => {
+      if (!p.commentId || !p.taskId) return;
+      const [comment, task] = await Promise.all([
+        this.prisma.taskComment.findUnique({ where: { id: p.commentId }, select: { authorId: true, taskId: true } }).catch(() => null),
+        this.prisma.task.findUnique({ where: { id: p.taskId }, select: { taskKey: true, title: true, projectId: true } }).catch(() => null),
+      ]);
+      if (!comment || comment.taskId !== p.taskId || comment.authorId === event.actorId) return;
+      await this.dispatch({
+        eventKey: 'task.comment.reaction.added',
+        eventId: event.eventId,
+        workspaceId: event.workspaceId,
+        actorId: event.actorId,
+        actorName: p.userName || null,
+        resourceType: 'TASK',
+        resourceId: p.taskId,
+        projectId: task?.projectId || null,
+        targetUserId: comment.authorId,
+        occurrenceKey: `reaction:${p.commentId}:${event.actorId}:${p.emoji}`,
+        variables: { emoji: p.emoji || '', task_key: task?.taskKey || '', task_title: task?.title || '' },
+        metadata: { overrideRecipientTypes: ['TARGET_USER'] },
+      });
+    });
+
+    for (const type of ['task.proof.approved', 'task.proof.rejected']) {
+      on(type, async (event, p) => {
+        await this.dispatch({
+          eventKey: type,
+          eventId: event.eventId,
+          workspaceId: event.workspaceId,
+          actorId: event.actorId,
+          resourceType: 'TASK',
+          resourceId: p.taskId || event.resourceId,
+          projectId: p.projectId || null,
+          departmentId: p.departmentId || null,
+          targetUserId: p.submittedById || null,
+          variables: {
+            task_key: p.taskKey || '',
+            task_title: p.taskTitle || '',
+            review_note: p.reviewNote || '',
+            decision: p.decision === 'REQUEST_CHANGES' ? 'changes requested' : String(p.decision || '').toLowerCase(),
+          },
+        });
+      });
+    }
+
+    on('attendance.temporary_location.requested', async (event, p) => {
+      const emp = await this.employeeUser(event.workspaceId, p.employeeId);
+      await this.dispatch({
+        eventKey: 'attendance.temporary_location.requested',
+        eventId: event.eventId,
+        workspaceId: event.workspaceId,
+        actorId: event.actorId,
+        resourceType: 'FIELD_LOCATION_AUTHORIZATION',
+        resourceId: p.authorizationId || event.resourceId,
+        departmentId: emp.departmentId,
+        // Anchors REPORTING_MANAGER; the requester is the actor and is self-suppressed.
+        targetUserId: emp.userId,
+        variables: { employee_name: emp.name || 'An employee', location_label: p.label || 'a temporary location' },
+      });
+    });
+
+    on('attendance.field_visit.completed', async (event, p) => {
+      const emp = await this.employeeUser(event.workspaceId, p.employeeId);
+      await this.dispatch({
+        eventKey: 'attendance.field_visit.completed',
+        eventId: event.eventId,
+        workspaceId: event.workspaceId,
+        actorId: event.actorId,
+        resourceType: 'FIELD_CLIENT_VISIT',
+        resourceId: p.visitId || event.resourceId,
+        departmentId: emp.departmentId,
+        targetUserId: emp.userId,
+        variables: {
+          employee_name: emp.name || 'An employee',
+          visit_outcome: p.outcome || 'not recorded',
+          duration_minutes: p.durationMinutes ?? '',
+        },
+      });
+    });
+
+    on('hrms.compoff.credited', async (event, p) => {
+      const emp = await this.employeeUser(event.workspaceId, p.employeeId);
+      if (!emp.userId) return;
+      await this.dispatch({
+        eventKey: 'hrms.compoff.credited',
+        eventId: event.eventId,
+        workspaceId: event.workspaceId,
+        actorId: event.actorId,
+        resourceType: 'HRMS_LEAVE',
+        resourceId: event.resourceId,
+        targetUserId: emp.userId,
+        metadata: { overrideRecipientTypes: ['TARGET_USER'] },
+        suppressSelf: false,
+        variables: { days: p.days ?? '', expires_on: p.expiresAt ? String(p.expiresAt).slice(0, 10) : '' },
+      });
+    });
+
+    on('hrms.compoff.expiring', async (event, p) => {
+      if (p.dryRun || !p.lotCount) return;
+      await this.dispatch({
+        eventKey: 'hrms.compoff.expiring',
+        eventId: event.eventId,
+        workspaceId: event.workspaceId,
+        actorId: event.actorId,
+        resourceType: 'HRMS_LEAVE',
+        resourceId: event.resourceId,
+        variables: { lot_count: p.lotCount, total_days: p.totalExpiredDays ?? '' },
+      });
+    });
+
+    on('hrms.leave.conflict_detected', async (event, p) => {
+      const emp = await this.employeeUser(event.workspaceId, p.employeeId);
+      await this.dispatch({
+        eventKey: 'hrms.leave.conflict_detected',
+        eventId: event.eventId,
+        workspaceId: event.workspaceId,
+        actorId: event.actorId,
+        resourceType: 'HRMS_LEAVE',
+        resourceId: event.resourceId,
+        departmentId: emp.departmentId,
+        targetUserId: emp.userId,
+        variables: {
+          employee_name: emp.name || 'An employee',
+          leave_type: p.leaveType || 'leave',
+          conflict_count: Array.isArray(p.attendanceConflicts) ? p.attendanceConflicts.length : p.attendanceConflicts ?? '',
+        },
+      });
+    });
+
+    on('hrms.payroll.retro_decided', async (event, p) => {
+      const adj = await (this.prisma as any).hrmsPayrollRetroAdjustment
+        ?.findUnique({ where: { id: event.resourceId }, select: { createdById: true, workspaceId: true } })
+        .catch(() => null);
+      if (!adj?.createdById || adj.workspaceId !== event.workspaceId) return;
+      await this.dispatch({
+        eventKey: 'hrms.payroll.retro_decided',
+        eventId: event.eventId,
+        workspaceId: event.workspaceId,
+        actorId: event.actorId,
+        resourceType: 'HRMS_PAYROLL',
+        resourceId: event.resourceId,
+        targetUserId: adj.createdById,
+        metadata: { overrideRecipientTypes: ['TARGET_USER'] },
+        variables: { decision: String(p.status || p.decision || 'decided').toLowerCase(), period_key: p.targetPeriodKey || '' },
+      });
+    });
+
+    on('hrms.employee.offboarded', async (event, p) => {
+      const emp = await this.employeeUser(event.workspaceId, p.employeeId || event.resourceId);
+      await this.dispatch({
+        eventKey: 'hrms.employee.offboarded',
+        eventId: event.eventId,
+        workspaceId: event.workspaceId,
+        actorId: event.actorId,
+        resourceType: 'HRMS_EMPLOYEE',
+        resourceId: event.resourceId,
+        departmentId: emp.departmentId,
+        // The manager is told directly; the departing employee is not a recipient.
+        recipientUserIds: emp.managerId ? [emp.managerId] : undefined,
+        variables: { employee_name: emp.name || 'An employee', exit_date: p.exitDate ? String(p.exitDate).slice(0, 10) : '' },
+      });
+    });
+
+    on('hrms.workforce.synced', async (event, p) => {
+      if (!event.actorId) return;
+      await this.dispatch({
+        eventKey: 'hrms.workforce.synced',
+        eventId: event.eventId,
+        workspaceId: event.workspaceId,
+        actorId: event.actorId,
+        resourceType: 'HRMS_EMPLOYEE',
+        resourceId: event.workspaceId,
+        suppressSelf: false,
+        variables: {
+          created_count: p.createdCount ?? 0,
+          linked_count: p.linkedCount ?? 0,
+          skipped_count: p.skippedCount ?? 0,
+        },
       });
     });
   }

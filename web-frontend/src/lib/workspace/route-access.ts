@@ -9,6 +9,7 @@ export interface RouteAccessRule {
   prefix: string;
   permission: string;
   section: string;
+  requiredAllPermissions?: string[];
   orPermission?: string;
   orPermissions?: string[];
   requiredModule?: string;
@@ -72,8 +73,8 @@ const ROUTE_PERMISSIONS: RouteAccessRule[] = [
   { prefix: '/checklists', permission: 'task.read', requiredModule: 'checklists', excludeForGuest: true, section: 'Checklists' },
   { prefix: '/tasks', permission: 'task.read', requiredModule: 'tasks', section: 'Tasks' },
   { prefix: '/templates', permission: 'task.read', requiredModule: 'templates', excludeForGuest: true, section: 'Templates' },
-  { prefix: '/people', permission: 'employees.view', requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, section: 'Members & Roles' },
-  { prefix: '/members', permission: 'employees.view', requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, section: 'Members & Roles' },
+  { prefix: '/people', permission: 'employees.view', requiredAllPermissions: ['employees.view', 'workspace.members.read'], requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, section: 'Members & Roles' },
+  { prefix: '/members', permission: 'employees.view', requiredAllPermissions: ['employees.view', 'workspace.members.read'], requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, section: 'Members & Roles' },
   { prefix: '/departments', permission: 'departments.view', requiredModule: 'departments', excludeInPersonal: true, excludeForGuest: true, section: 'Departments' },
   { prefix: '/workload', permission: 'workload.view', excludeInPersonal: true, excludeForGuest: true, section: 'Workload' },
   { prefix: '/automations/new', permission: 'automation.create', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, section: 'New Automation' },
@@ -86,7 +87,7 @@ const ROUTE_PERMISSIONS: RouteAccessRule[] = [
   { prefix: '/settings/notifications', permission: 'workspace.read', section: 'Notification Settings' },
   { prefix: '/settings/locations', permission: 'workspace.read', excludeForGuest: true, section: 'Saved Locations' },
   { prefix: '/settings', permission: 'settings.update', orPermission: 'workspace.update', excludeForGuest: true, section: 'Workspace Settings' },
-  { prefix: '/billing', permission: 'billing.view', section: 'Billing' },
+  { prefix: '/billing', permission: 'billing.view', excludeInPersonal: true, excludeForGuest: true, section: 'Billing' },
   { prefix: '/workspaces', permission: 'workspaces.view', excludeForGuest: true, section: 'Workspaces' },
 ];
 
@@ -99,6 +100,9 @@ export function getRoutePermission(href?: string | null): RouteAccessRule | null
 export function canOpenRoute(href: string | null | undefined, hasPermission: (key: string) => boolean): boolean {
   const rule = getRoutePermission(href);
   if (!rule) return true;
+  if (rule.requiredAllPermissions?.length) {
+    return rule.requiredAllPermissions.every((p) => hasPermission(p));
+  }
   if (hasPermission(rule.permission)) return true;
   if (rule.orPermission && hasPermission(rule.orPermission)) return true;
   if (rule.orPermissions?.some((p) => hasPermission(p))) return true;

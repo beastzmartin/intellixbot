@@ -10,17 +10,20 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useRef, useState} from 'react';
-import {KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import type {RoleRef} from '../../../api/responses';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
 import {Button} from '../../../design/components/Button';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {TextField} from '../../../design/components/TextField';
+import {spacing, useTheme} from '../../../design/theme';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {PhoneInput, type PhoneInputValue} from '../../auth/components/PhoneInput';
 import {useScope} from '../../workspaces';
@@ -64,6 +67,7 @@ export function InviteCreateScreen({navigation}: Props): React.JSX.Element {
   const [email, setEmail] = useState('');
   const [type, setType] = useState<MobileInvitationType>('EMPLOYEE');
   const [role, setRole] = useState<RoleRef | null>(null);
+  const [rolesMoreOpen, setRolesMoreOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{status: string; note: string | null} | null>(null);
   const [sending, setSending] = useState(false);
@@ -103,8 +107,6 @@ export function InviteCreateScreen({navigation}: Props): React.JSX.Element {
     setResult({status: r.data.invitation.status, note: r.data.deliveryNote ?? null});
     setStep('done');
   };
-
-  const inputStyle = [styles.input, {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.surface}];
 
   if (step === 'done' && result != null) {
     return (
@@ -148,7 +150,7 @@ export function InviteCreateScreen({navigation}: Props): React.JSX.Element {
       <ScrollView style={{backgroundColor: tokens.canvas}} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <SectionHeader title="Who" />
         <View style={styles.pad}>
-          <TextInput value={name} onChangeText={setName} placeholder="Name (optional)" placeholderTextColor={tokens.textMuted} accessibilityLabel="Name" style={inputStyle} />
+          <TextField label="Full name (optional)" value={name} onChangeText={setName} placeholder="e.g. Asha Verma" accessibilityLabel="Name" />
         </View>
         <Segmented
           options={[
@@ -162,16 +164,15 @@ export function InviteCreateScreen({navigation}: Props): React.JSX.Element {
           {channel === 'phone' ? (
             <PhoneInput value={phone} onChangeValue={setPhone} />
           ) : (
-            <TextInput
+            <TextField
+              label="Email address"
               value={email}
               onChangeText={setEmail}
               placeholder="name@company.com"
-              placeholderTextColor={tokens.textMuted}
               keyboardType="email-address"
               autoCapitalize="none"
               autoCorrect={false}
               accessibilityLabel="Email address"
-              style={inputStyle}
             />
           )}
         </View>
@@ -179,27 +180,37 @@ export function InviteCreateScreen({navigation}: Props): React.JSX.Element {
         <SectionHeader title="Access" />
         <Segmented options={MOBILE_INVITATION_TYPES.map(t => ({value: t, label: TYPE_LABEL[t]}))} value={type} onChange={setType} />
         {canReadRoles && (
-          <>
-            <SectionHeader title="Role (optional)" />
-            {roles.data == null ? (
-              <ScreenState kind={roles.status === 'ready' ? 'error' : roles.status === 'disabled' ? 'loading' : roles.status} message={roles.error} onRetry={roles.refresh} />
-            ) : (
-              <>
-                <ListRow title="Default for this access" trailing={role == null ? <Text variant="labelSm" color="brand">Selected</Text> : null} onPress={() => setRole(null)} accessibilityState={{selected: role == null}} />
-                {roles.data
-                  .filter(r => r.key !== 'OWNER')
-                  .map(r => (
-                    <ListRow
-                      key={r.id}
-                      title={r.name}
-                      trailing={role?.id === r.id ? <Text variant="labelSm" color="brand">Selected</Text> : null}
-                      accessibilityState={{selected: role?.id === r.id}}
-                      onPress={() => setRole(r)}
-                    />
-                  ))}
-              </>
-            )}
-          </>
+          <View style={styles.pad}>
+            <MoreOptionsToggle
+              label="Custom workspace role"
+              summary={role?.name ?? 'Default for selected access'}
+              expanded={rolesMoreOpen}
+              onToggle={() => setRolesMoreOpen(v => !v)}
+            >
+              {roles.data == null ? (
+                roles.status === 'loading' || roles.status === 'disabled' ? (
+                  <SkeletonList rows={3} leading="none" label="Loading assignable roles" />
+                ) : (
+                  <ScreenState kind={roles.status === 'ready' ? 'error' : roles.status} message={roles.error} onRetry={roles.refresh} />
+                )
+              ) : (
+                <View>
+                  <ListRow title="Default for this access" trailing={role == null ? <Text variant="labelSm" color="brand">Selected</Text> : null} onPress={() => setRole(null)} accessibilityState={{selected: role == null}} />
+                  {roles.data
+                    .filter(r => r.key !== 'OWNER')
+                    .map(r => (
+                      <ListRow
+                        key={r.id}
+                        title={r.name}
+                        trailing={role?.id === r.id ? <Text variant="labelSm" color="brand">Selected</Text> : null}
+                        accessibilityState={{selected: role?.id === r.id}}
+                        onPress={() => setRole(r)}
+                      />
+                    ))}
+                </View>
+              )}
+            </MoreOptionsToggle>
+          </View>
         )}
         <View style={styles.pad}>
           <Button label="Review" size="lg" disabled={!recipientValid} onPress={() => setStep('review')} />
@@ -215,5 +226,4 @@ const styles = StyleSheet.create({
   page: {padding: spacing.xl, gap: spacing.sm},
   pad: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   gap: {marginTop: spacing.md},
-  input: {minHeight: 44, borderWidth: hairlineWidth * 2, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: 16},
 });

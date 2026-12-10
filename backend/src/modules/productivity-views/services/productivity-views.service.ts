@@ -14,7 +14,11 @@ import {
   UpdateSavedViewDto,
   UpsertTaskTablePreferenceDto,
 } from '../dto/view.dto';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
+import {
+  resolveVisibleEmployeeIds,
+  resolveVisibleEmployeeUserIds,
+} from '../../hr/services/employee-scope.helper';
 import { ProjectAccessService } from '../../projects/services/project-access.service';
 import { TaskConfigurationService } from '../../task-settings/services/task-configuration.service';
 import { getTimezoneDayBoundsUtc } from '../../task-settings/task-settings.constants';
@@ -201,8 +205,10 @@ export class ProductivityViewsService {
       ? await this.projectAccess.getAccessibleProjectIds(userId, workspaceId)
       : null;
 
-    const [taskScope, showActivity, showDepartments, showPeople, showWorkload] = await Promise.all([
+    const [taskScope, canReadTasks, canReadProjects, showActivity, showDepartments, showPeople, showWorkload] = await Promise.all([
       this.authz.getEffectiveScope?.(userId, PermissionKey.TASK_READ, { workspaceId }),
+      this.authz.can(userId, PermissionKey.TASK_READ, { workspaceId }),
+      this.authz.can(userId, PermissionKey.PROJECT_READ, { workspaceId }),
       this.authz.can(userId, PermissionKey.ACTIVITY_VIEW, { workspaceId }),
       this.authz.can(userId, PermissionKey.DEPARTMENT_VIEW, { workspaceId }),
       this.authz.can(userId, PermissionKey.EMPLOYEES_VIEW, { workspaceId }),
@@ -262,44 +268,50 @@ export class ProductivityViewsService {
       departments,
       workspaceMembers,
     ] = await Promise.all([
-      this.prisma.task.count({ where: taskWhereBase }),
-      this.prisma.task.count({ where: { ...taskWhereBase, status: { category: 'DONE' } } }),
-      this.prisma.task.count({
-        where: {
-          ...taskWhereBase,
-          dueDate: { lt: startOfToday },
-          status: { category: { notIn: ['DONE', 'CANCELLED'] } },
-        },
-      }),
-      this.prisma.task.count({ where: { ...taskWhereBase, priority: 'URGENT' } }),
-      this.prisma.task.count({ where: { ...taskWhereBase, priority: 'HIGH' } }),
-      this.prisma.task.count({ where: { ...taskWhereBase, priority: 'MEDIUM' } }),
-      this.prisma.task.count({ where: { ...taskWhereBase, priority: 'LOW' } }),
-      this.prisma.project.findMany({
-        where: projectWhereBase,
-        include: {
-          owner: { select: { id: true, displayName: true, avatarUrl: true } },
-          members: {
-            select: { userId: true, role: true },
-          },
-          departments: {
-            include: { department: { select: { id: true, name: true, color: true } } },
-          },
-          _count: { select: { tasks: true, milestones: true } },
-        },
-        orderBy: { updatedAt: 'desc' },
-      }),
-      this.prisma.workspaceMembership.count({ where: { workspaceId, status: 'ACTIVE' } }),
-      this.prisma.task.findMany({
-        where: taskWhereBase,
-        include: {
-          status: true,
-          project: { select: { id: true, name: true, identifierPrefix: true, color: true } },
-        },
-        orderBy: { updatedAt: 'desc' },
-        take: 8,
-      }),
-      accessibleProjectIds && accessibleProjectIds.length === 0
+      canReadTasks ? this.prisma.task.count({ where: taskWhereBase }) : Promise.resolve(0),
+      canReadTasks ? this.prisma.task.count({ where: { ...taskWhereBase, status: { category: 'DONE' } } }) : Promise.resolve(0),
+      canReadTasks
+        ? this.prisma.task.count({
+            where: {
+              ...taskWhereBase,
+              dueDate: { lt: startOfToday },
+              status: { category: { notIn: ['DONE', 'CANCELLED'] } },
+            },
+          })
+        : Promise.resolve(0),
+      canReadTasks ? this.prisma.task.count({ where: { ...taskWhereBase, priority: 'URGENT' } }) : Promise.resolve(0),
+      canReadTasks ? this.prisma.task.count({ where: { ...taskWhereBase, priority: 'HIGH' } }) : Promise.resolve(0),
+      canReadTasks ? this.prisma.task.count({ where: { ...taskWhereBase, priority: 'MEDIUM' } }) : Promise.resolve(0),
+      canReadTasks ? this.prisma.task.count({ where: { ...taskWhereBase, priority: 'LOW' } }) : Promise.resolve(0),
+      canReadProjects
+        ? this.prisma.project.findMany({
+            where: projectWhereBase,
+            include: {
+              owner: { select: { id: true, displayName: true, avatarUrl: true } },
+              members: {
+                select: { userId: true, role: true },
+              },
+              departments: {
+                include: { department: { select: { id: true, name: true, color: true } } },
+              },
+              _count: { select: { tasks: true, milestones: true } },
+            },
+            orderBy: { updatedAt: 'desc' },
+          })
+        : Promise.resolve([]),
+      showPeople ? this.prisma.workspaceMembership.count({ where: { workspaceId, status: 'ACTIVE' } }) : Promise.resolve(0),
+      canReadTasks
+        ? this.prisma.task.findMany({
+            where: taskWhereBase,
+            include: {
+              status: true,
+              project: { select: { id: true, name: true, identifierPrefix: true, color: true } },
+            },
+            orderBy: { updatedAt: 'desc' },
+            take: 8,
+          })
+        : Promise.resolve([]),
+      !canReadProjects || (accessibleProjectIds && accessibleProjectIds.length === 0)
         ? Promise.resolve([])
         : this.prisma.milestone.findMany({
             where: {
@@ -314,7 +326,7 @@ export class ProductivityViewsService {
             orderBy: { targetDate: 'asc' },
             take: 8,
           }),
-      accessibleProjectIds && accessibleProjectIds.length === 0
+      !showActivity || (accessibleProjectIds && accessibleProjectIds.length === 0)
         ? Promise.resolve([])
         : this.prisma.projectActivity.findMany({
             where: {
@@ -328,20 +340,24 @@ export class ProductivityViewsService {
             orderBy: { createdAt: 'desc' },
             take: 10,
           }),
-      this.prisma.department.findMany({
-        where: { workspaceId, deletedAt: null },
-        include: {
-          _count: { select: { projectDepartments: true, members: true } },
-        },
-        take: 8,
-      }),
-      this.prisma.workspaceMembership.findMany({
-        where: { workspaceId, status: 'ACTIVE' },
-        include: {
-          user: { select: { id: true, displayName: true, avatarUrl: true } },
-        },
-        take: 10,
-      }),
+      showDepartments
+        ? this.prisma.department.findMany({
+            where: { workspaceId, deletedAt: null },
+            include: {
+              _count: { select: { projectDepartments: true, members: true } },
+            },
+            take: 8,
+          })
+        : Promise.resolve([]),
+      showWorkload
+        ? this.prisma.workspaceMembership.findMany({
+            where: { workspaceId, status: 'ACTIVE' },
+            include: {
+              user: { select: { id: true, displayName: true, avatarUrl: true } },
+            },
+            take: 10,
+          })
+        : Promise.resolve([]),
     ]);
 
     const myProjects = projects.filter(
@@ -472,6 +488,8 @@ export class ProductivityViewsService {
       canReadEmployees,
       canReadDepartments,
       canReadClients,
+      taskScope,
+      empScope,
     ] = await Promise.all([
       this.authz.can(userId, PermissionKey.TASK_READ, { workspaceId }),
       this.authz.can(userId, PermissionKey.PROJECT_READ, { workspaceId }),
@@ -479,16 +497,41 @@ export class ProductivityViewsService {
       this.authz.can(userId, PermissionKey.EMPLOYEES_VIEW, { workspaceId }),
       this.authz.can(userId, PermissionKey.DEPARTMENT_VIEW, { workspaceId }),
       this.authz.can(userId, PermissionKey.CLIENT_READ, { workspaceId }),
+      this.authz.getEffectiveScope?.(userId, PermissionKey.TASK_READ, { workspaceId }) ?? Promise.resolve(PermissionScope.ALL),
+      this.authz.getEffectiveScope?.(userId, PermissionKey.EMPLOYEES_VIEW, { workspaceId }) ?? Promise.resolve(PermissionScope.ALL),
     ]);
 
     try {
-      const accessibleProjectIds = this.projectAccess
-        ? await this.projectAccess.getAccessibleProjectIds(userId, workspaceId)
-        : null;
+      const [accessibleProjectIds, taskVisibleUserIds, visibleEmployeeIds] = await Promise.all([
+        this.projectAccess ? this.projectAccess.getAccessibleProjectIds(userId, workspaceId) : Promise.resolve(null),
+        canReadTasks && (taskScope === PermissionScope.TEAM || taskScope === PermissionScope.DEPARTMENT)
+          ? resolveVisibleEmployeeUserIds(this.prisma, userId, workspaceId, taskScope as PermissionScope, this.devStore)
+          : Promise.resolve(null),
+        canReadEmployees
+          ? resolveVisibleEmployeeIds(this.prisma, userId, workspaceId, (empScope || PermissionScope.NO_ACCESS) as PermissionScope, this.devStore)
+          : Promise.resolve([] as string[]),
+      ]);
 
       const projectFilter = accessibleProjectIds
         ? { OR: [{ projectId: null }, { projectId: { in: accessibleProjectIds } }] }
         : {};
+
+      const taskScopeWhere: Prisma.TaskWhereInput =
+        taskScope === PermissionScope.OWN
+          ? { OR: [{ ownerId: userId }, { createdBy: userId }] }
+          : taskScope === PermissionScope.ASSIGNED
+            ? { OR: [{ assignments: { some: { userId } } }, { ownerId: userId }, { createdBy: userId }] }
+            : (taskScope === PermissionScope.TEAM || taskScope === PermissionScope.DEPARTMENT) && taskVisibleUserIds !== null
+              ? {
+                  OR: [
+                    { ownerId: { in: taskVisibleUserIds } },
+                    { createdBy: { in: taskVisibleUserIds } },
+                    { assignments: { some: { userId: { in: taskVisibleUserIds } } } },
+                  ],
+                }
+              : taskScope === PermissionScope.NO_ACCESS
+                ? { id: '__no_access__' }
+                : {};
 
       const [tasks, projects, taskLists, ideas, employees, departments, clients, taskFiles, projectFiles] =
         await Promise.all([
@@ -497,9 +540,10 @@ export class ProductivityViewsService {
                 where: {
                   workspaceId,
                   deletedAt: null,
-                  // Two ORs: the project limit must not be replaced by the text match
+                  // Preserve project and task-scope filters alongside text match
                   AND: [
                     projectFilter,
+                    taskScopeWhere,
                     {
                       OR: [
                         { title: { contains: q, mode: 'insensitive' } },
@@ -523,7 +567,7 @@ export class ProductivityViewsService {
                 take: 10,
               })
             : Promise.resolve([]),
-          canReadTasks
+          canReadTasks && taskScope !== PermissionScope.OWN && taskScope !== PermissionScope.NO_ACCESS
             ? this.prisma.taskList.findMany({
                 where: {
                   workspaceId,
@@ -553,17 +597,28 @@ export class ProductivityViewsService {
                 })
                 .catch(() => []) ?? Promise.resolve([])
             : Promise.resolve([]),
-          canReadEmployees
+          canReadEmployees && (visibleEmployeeIds === null || visibleEmployeeIds.length > 0)
             ? this.prisma.employee
                 .findMany({
                   where: {
                     workspaceId,
                     deletedAt: null,
+                    ...(visibleEmployeeIds !== null ? { id: { in: visibleEmployeeIds } } : {}),
                     OR: [
                       { fullName: { contains: q, mode: 'insensitive' } },
-                      { email: { contains: q, mode: 'insensitive' } },
                       { designation: { contains: q, mode: 'insensitive' } },
                     ],
+                  },
+                  select: {
+                    id: true,
+                    userId: true,
+                    employeeCode: true,
+                    fullName: true,
+                    avatarUrl: true,
+                    designation: true,
+                    departmentId: true,
+                    workMode: true,
+                    status: true,
                   },
                   take: 10,
                 })
@@ -577,6 +632,7 @@ export class ProductivityViewsService {
                     deletedAt: null,
                     name: { contains: q, mode: 'insensitive' },
                   },
+                  select: { id: true, name: true, color: true, description: true },
                   take: 10,
                 })
                 .catch(() => [])
@@ -592,6 +648,7 @@ export class ProductivityViewsService {
                       { companyName: { contains: q, mode: 'insensitive' } },
                     ],
                   },
+                  select: { id: true, name: true, companyName: true, status: true },
                   take: 10,
                 })
                 .catch(() => []) ?? Promise.resolve([])
@@ -603,9 +660,9 @@ export class ProductivityViewsService {
                     workspaceId,
                     deletedAt: null,
                     originalFileName: { contains: q, mode: 'insensitive' },
-                    task: accessibleProjectIds
-                      ? { OR: [{ projectId: null }, { projectId: { in: accessibleProjectIds } }] }
-                      : undefined,
+                    task: {
+                      AND: [projectFilter, taskScopeWhere],
+                    },
                   },
                   select: { id: true, originalFileName: true, taskId: true, mimeType: true, sizeBytes: true },
                   take: 10,

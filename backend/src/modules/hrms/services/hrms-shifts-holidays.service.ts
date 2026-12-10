@@ -1723,14 +1723,23 @@ export class HrmsShiftsHolidaysService {
   }
 
   async decideWorkforceRequest(actorId: string, workspaceId: string, requestId: string, decision: 'APPROVE' | 'REJECT', comment?: string) {
-    const { scope } = await this.access.assertAnyAccess(
+    const { scope, isOwner } = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_WORKFORCE_REQUEST_APPROVE, PermissionKey.ATTENDANCE_APPROVE, PermissionKey.LEAVE_APPROVE],
       { write: true, feature: 'hrms_shifts' },
     );
-    const req: any = await (this.prisma.hrmsWorkforceRequest as any).findFirst({ where: { id: requestId, workspaceId } });
+    const req: any = await (this.prisma.hrmsWorkforceRequest as any).findFirst({
+      where: { id: requestId, workspaceId },
+      include: { employee: { select: { userId: true } } },
+    });
     if (!req) throw new NotFoundException('Workforce request not found.');
+    if (req.userId === actorId || req.employee?.userId === actorId) {
+      throw new ForbiddenException({
+        code: 'SELF_APPROVAL_DISALLOWED',
+        message: 'Maker-checker policy blocks approving or rejecting your own workforce request.',
+      });
+    }
     const visibleEmpIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
     if (visibleEmpIds !== null && !visibleEmpIds.includes(req.employeeId)) {
       throw new ForbiddenException('You cannot decide a request outside your scope.');
@@ -1780,7 +1789,18 @@ export class HrmsShiftsHolidaysService {
       if (ar && ['PENDING', 'IN_REVIEW'].includes(ar.status)) {
         try {
           await this.approvalEngine.decide(actorId, ar.id, { decision, comment });
-        } catch {
+        } catch (err: any) {
+          const code = err?.response?.code || err?.getResponse?.()?.code;
+          const canShiftOverride =
+            isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_SHIFTS_MANAGE));
+          if (
+            code === 'SELF_APPROVAL_DISALLOWED' ||
+            code === 'APPROVAL_STALE' ||
+            code === 'APPROVAL_ALREADY_RESOLVED' ||
+            !canShiftOverride
+          ) {
+            throw err;
+          }
           await this.prisma.approvalRequest
             .update({ where: { id: ar.id }, data: { status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', resolvedAt: new Date(), resolvedById: actorId } })
             .catch(() => null);

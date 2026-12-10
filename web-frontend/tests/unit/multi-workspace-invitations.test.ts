@@ -72,7 +72,8 @@ describe('Multi-Workspace Module Visibility & Type Helpers', () => {
     assert.equal(getRequiredModuleForRoute('/ideas'), 'ideas');
     assert.equal(getRequiredModuleForRoute('/calendar'), 'calendar');
     assert.equal(getRequiredModuleForRoute('/attendance/leave'), 'leave');
-    assert.equal(getRequiredModuleForRoute('/attendance/employees'), 'attendance');
+    assert.equal(getRequiredModuleForRoute('/attendance/employees'), 'employees');
+    assert.equal(getRequiredModuleForRoute('/people'), 'employees');
     assert.equal(getRequiredModuleForRoute('/clients/client_1'), 'clients');
     assert.equal(getRequiredModuleForRoute('/dashboard'), null);
   });

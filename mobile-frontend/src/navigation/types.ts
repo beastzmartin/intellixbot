@@ -15,6 +15,9 @@ export type TaskDetailParams = {taskId: string; workspaceId: string; tab?: 'deta
 
 export type TasksStackParamList = {
   TasksHome: undefined;
+  TaskInbox: undefined;
+  TaskArchive: undefined;
+  TaskTrash: undefined;
   // Repo unit 11
   ChecklistReview: undefined;
   TaskTemplates: undefined;
@@ -151,7 +154,6 @@ export type TenantTabParamList = {
   ApprovalsTab: NavigatorScreenParams<ApprovalsStackParamList> | undefined;
   IdeasTab: NavigatorScreenParams<IdeasStackParamList> | undefined;
   DirectoryTab: NavigatorScreenParams<DirectoryStackParamList> | undefined;
-  AccountTab: NavigatorScreenParams<AccountStackParamList> | undefined;
 };
 
 export type RootStackParamList = {
@@ -171,6 +173,7 @@ export type RootStackParamList = {
   OutsideAccount: NavigatorScreenParams<AccountStackParamList> | undefined;
   // Tenant (keyed by scope)
   Tenant: NavigatorScreenParams<TenantTabParamList> | undefined;
+  TenantAccount: NavigatorScreenParams<AccountStackParamList> | undefined;
   WorkspaceSwitcher: undefined;
 };
 

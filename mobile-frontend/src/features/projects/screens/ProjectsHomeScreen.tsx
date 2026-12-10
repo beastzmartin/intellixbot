@@ -9,20 +9,25 @@
  */
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React, {useCallback, useState} from 'react';
-import {FlatList, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import React, {useCallback, useMemo, useState} from 'react';
+import {FlatList, Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped} from '../../../api/scoped';
 import {MetricCard, MetricGrid, ProgressBar} from '../../../components/charts';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {ActionMenuSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
+import {FloatingActionButton} from '../../../design/components/FloatingActionButton';
+import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
 import {Segmented} from '../../../design/components/Segmented';
+import {Sheet} from '../../../design/components/Sheet';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
@@ -34,6 +39,13 @@ import {ProjectListSchema, ProjectSummarySchema, type ProjectRow} from '../schem
 import {ProjectFormSheet} from './ProjectFormSheet';
 
 type Props = NativeStackScreenProps<WorkspaceStackParamList, 'Projects'>;
+type PrimarySegment = 'active' | 'favorites' | 'all';
+
+const PRIMARY_SEGMENTS: ReadonlyArray<{value: PrimarySegment; label: string}> = [
+  {value: 'active', label: 'Active'},
+  {value: 'favorites', label: 'Starred'},
+  {value: 'all', label: 'All'},
+];
 
 const FILTERS: ReadonlyArray<{value: QuickFilter; label: string}> = [
   {value: 'all', label: 'All'},
@@ -50,6 +62,11 @@ const SORTS: ReadonlyArray<{value: ProjectSort; label: string}> = [
   {value: 'name', label: 'Name'},
   {value: 'progress', label: 'Progress'},
 ];
+const PRESENTATIONS: ReadonlyArray<{value: Presentation; label: string}> = [
+  {value: 'list', label: 'List'},
+  {value: 'board', label: 'Board'},
+  {value: 'timeline', label: 'Timeline'},
+];
 
 export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
   const scope = useScope();
@@ -58,9 +75,15 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
   const canRead = useCapability('projects.read', scope) === 'allowed';
   const canCreate = useCapability('projects.create', scope) === 'allowed';
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<QuickFilter>('all');
+  const [filter, setFilter] = useState<QuickFilter>('active');
   const [sort, setSort] = useState<ProjectSort>('updatedAt');
   const [view, setView] = useState<Presentation>('list');
+  const [showKpiSummary, setShowKpiSummary] = useState(false);
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [draftFilter, setDraftFilter] = useState<QuickFilter>('active');
+  const [draftSort, setDraftSort] = useState<ProjectSort>('updatedAt');
+  const [draftView, setDraftView] = useState<Presentation>('list');
   const [creating, setCreating] = useState(false);
   const [starring, setStarring] = useState<string | null>(null);
   const q = search.trim();
@@ -108,17 +131,46 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
 
   const open = (id: string): void => navigation.navigate('ProjectDetail', {projectId: id, workspaceId: scope.workspaceId});
 
+  const hasExtraFilters = (filter !== 'active' && filter !== 'favorites' && filter !== 'all') || sort !== 'updatedAt' || view !== 'list';
+
+  const moreItems = useMemo(
+    () => [
+      {
+        key: 'kpi',
+        icon: 'chart' as const,
+        label: showKpiSummary ? 'Hide KPI summary' : 'Show KPI summary',
+        detail: showKpiSummary ? 'Keep portfolio header compact' : 'Active, overdue & due soon metrics',
+        onPress: () => setShowKpiSummary(v => !v),
+      },
+      {
+        key: 'refresh',
+        icon: 'refresh' as const,
+        label: 'Refresh projects',
+        onPress: reload,
+      },
+    ],
+    [reload, showKpiSummary],
+  );
+
   if (!canRead) {
     return <ScreenState kind="denied" message="Viewing projects needs the project read permission." />;
   }
 
   const rows = list.data ?? [];
   const s = summary.data;
+  const primaryValue: PrimarySegment = filter === 'favorites' ? 'favorites' : filter === 'all' ? 'all' : 'active';
+
+  const openFilterSheet = (): void => {
+    setDraftFilter(filter);
+    setDraftSort(sort);
+    setDraftView(view);
+    setFilterSheetOpen(true);
+  };
 
   const header = (
     <View style={styles.header}>
       <SyncNotice stale={list.stale} syncedAt={list.syncedAt} offline={!online} />
-      {s != null && (
+      {showKpiSummary && s != null && (
         <MetricGrid>
           <MetricCard label="Active" value={s.activeProjects} />
           <MetricCard label="Overdue" value={s.overdueProjects} tone={s.overdueProjects > 0 ? 'danger' : 'default'} />
@@ -127,36 +179,47 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
         </MetricGrid>
       )}
       <View style={styles.pad}>
-        <TextInput
-          value={search}
-          onChangeText={setSearch}
-          placeholder="Search projects"
-          placeholderTextColor={tokens.textMuted}
-          accessibilityLabel="Search projects"
-          style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
-        />
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-          {FILTERS.map(f => (
-            <Chip key={f.value} label={f.label} on={filter === f.value} onPress={() => setFilter(f.value)} />
-          ))}
-        </ScrollView>
-        <View style={styles.row}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-            {SORTS.map(o => (
-              <Chip key={o.value} label={`Sort: ${o.label}`} on={sort === o.value} onPress={() => setSort(o.value)} />
-            ))}
-          </ScrollView>
+        <View style={styles.searchRow}>
+          <View style={styles.flex}>
+            <SearchField
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search projects"
+              accessibilityLabel="Search projects"
+            />
+          </View>
+          <IconButton
+            icon="filter"
+            label="Filter, sort and layout"
+            active={hasExtraFilters}
+            badge={hasExtraFilters}
+            onPress={openFilterSheet}
+          />
+          <IconButton
+            icon="more"
+            label="More project options"
+            onPress={() => setMoreMenuOpen(true)}
+          />
         </View>
         <Segmented
-          options={[
-            {value: 'list', label: 'List'},
-            {value: 'board', label: 'Board'},
-            {value: 'timeline', label: 'Timeline'},
-          ]}
-          value={view}
-          onChange={setView}
+          options={PRIMARY_SEGMENTS}
+          value={primaryValue}
+          onChange={v => setFilter(v)}
+          accessibilityLabel="Project portfolio filter"
         />
-        {canCreate && <Button label="New project" size="sm" disabled={!online} onPress={() => setCreating(true)} />}
+        {hasExtraFilters && (
+          <View style={styles.activeSummary}>
+            {filter !== primaryValue && (
+              <Chip label={FILTERS.find(f => f.value === filter)?.label ?? filter} selected onRemove={() => setFilter('active')} />
+            )}
+            {sort !== 'updatedAt' && (
+              <Chip label={`Sort: ${SORTS.find(o => o.value === sort)?.label ?? sort}`} selected onRemove={() => setSort('updatedAt')} />
+            )}
+            {view !== 'list' && (
+              <Chip label={`View: ${PRESENTATIONS.find(p => p.value === view)?.label ?? view}`} selected onRemove={() => setView('list')} />
+            )}
+          </View>
+        )}
       </View>
     </View>
   );
@@ -193,13 +256,15 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
           </Text>
           {t.bars.map(b => (
             <Pressable key={b.row.id} onPress={() => open(b.row.id)} accessibilityRole="button" accessibilityLabel={`${b.row.name}${b.row.dueDate != null ? `, due ${b.row.dueDate.slice(0, 10)}` : ', no dates'}${b.overdue ? ', overdue' : ''}`} style={styles.tlRow}>
-              <Text numberOfLines={1}>{b.row.name}</Text>
+              <Text variant="bodyMd" numberOfLines={1}>
+                {b.row.name}
+              </Text>
               <View style={[styles.track, {backgroundColor: tokens.surfaceElevated}]}>
                 {b.start != null && b.end != null ? (
                   <View
                     style={[
                       styles.bar,
-                      {left: `${Math.round(b.start * 100)}%`, width: `${Math.max(2, Math.round((b.end - b.start) * 100))}%`, backgroundColor: b.overdue ? tokens.semanticDanger : tokens.brandPrimary},
+                      {left: `${Math.round(b.start * 100)}%`, width: `${Math.max(2, Math.round((b.end - b.start) * 100))}%`, backgroundColor: b.overdue ? tokens.semanticDanger : tokens.brandFill},
                     ]}
                   />
                 ) : (
@@ -223,9 +288,10 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
   };
 
   return (
-    <>
+    <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
       <FlatList
         style={{backgroundColor: tokens.canvas}}
+        contentContainerStyle={styles.listContent}
         data={[0]}
         keyExtractor={() => 'body'}
         refreshing={list.refreshing}
@@ -233,6 +299,81 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
         ListHeaderComponent={header}
         renderItem={body}
       />
+
+      {canCreate && online && (
+        <FloatingActionButton
+          icon="plus"
+          accessibilityLabel="New project"
+          onPress={() => setCreating(true)}
+        />
+      )}
+
+      {filterSheetOpen && (
+        <Sheet
+          title="Filter & sort projects"
+          onClose={() => setFilterSheetOpen(false)}
+          footer={
+            <View style={styles.sheetFooter}>
+              <Button
+                label="Reset"
+                variant="secondary"
+                size="lg"
+                onPress={() => {
+                  setDraftFilter('active');
+                  setDraftSort('updatedAt');
+                  setDraftView('list');
+                }}
+              />
+              <Button
+                label="Apply"
+                size="lg"
+                style={styles.flex}
+                onPress={() => {
+                  setFilter(draftFilter);
+                  setSort(draftSort);
+                  setView(draftView);
+                  setFilterSheetOpen(false);
+                }}
+              />
+            </View>
+          }
+        >
+          <View style={styles.sheetSection}>
+            <Text variant="labelSm" color="secondary">
+              Status filter
+            </Text>
+            <View style={styles.chips}>
+              {FILTERS.map(f => (
+                <Chip key={f.value} label={f.label} selected={draftFilter === f.value} onPress={() => setDraftFilter(f.value)} />
+              ))}
+            </View>
+          </View>
+          <View style={styles.sheetSection}>
+            <Text variant="labelSm" color="secondary">
+              Sort by
+            </Text>
+            <View style={styles.chips}>
+              {SORTS.map(o => (
+                <Chip key={o.value} label={o.label} selected={draftSort === o.value} onPress={() => setDraftSort(o.value)} />
+              ))}
+            </View>
+          </View>
+          <View style={styles.sheetSection}>
+            <Text variant="labelSm" color="secondary">
+              Layout
+            </Text>
+            <Segmented options={PRESENTATIONS} value={draftView} onChange={setDraftView} />
+          </View>
+        </Sheet>
+      )}
+
+      <ActionMenuSheet
+        visible={moreMenuOpen}
+        title="Projects"
+        items={moreItems}
+        onClose={() => setMoreMenuOpen(false)}
+      />
+
       {creating && (
         <ProjectFormSheet
           scope={scope}
@@ -247,29 +388,19 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
           }}
         />
       )}
-    </>
-  );
-}
-
-function Chip({label: text, on, onPress}: {label: string; on: boolean; onPress: () => void}): React.JSX.Element {
-  const tokens = useTheme();
-  return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{selected: on}} style={[styles.chip, {borderColor: on ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: on ? tokens.brandPrimary : 'transparent'}]}>
-      <Text variant="bodySm" color={on ? 'onBrand' : 'secondary'}>
-        {text}
-      </Text>
-    </Pressable>
+    </View>
   );
 }
 
 export function ProjectCard({row, onOpen, onStar, busy}: {row: ProjectRow; onOpen: (id: string) => void; onStar: (r: ProjectRow) => void; busy: boolean}): React.JSX.Element {
   const tokens = useTheme();
   const overdue = row.dueDate != null && Date.parse(row.dueDate) < Date.now() && row.status !== 'COMPLETED';
+  const starred = row.isBookmarked === true;
   return (
     <View style={[styles.card, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
       <Pressable onPress={() => onOpen(row.id)} accessibilityRole="button" accessibilityLabel={`${row.name}, ${label(row.status)}, ${row.progress}% complete`} style={styles.cardBody}>
         <View style={styles.row}>
-          <Text style={styles.flex} numberOfLines={1}>
+          <Text variant="labelMd" style={styles.flex} numberOfLines={1}>
             {row.name}
           </Text>
           <StatusTag label={label(row.status)} semantic={row.status === 'COMPLETED' ? 'success' : row.status === 'ON_HOLD' ? 'warning' : 'neutral'} />
@@ -281,11 +412,15 @@ export function ProjectCard({row, onOpen, onStar, busy}: {row: ProjectRow; onOpe
             .join(' · ')}
         </Text>
       </Pressable>
-      <Pressable onPress={() => onStar(row)} disabled={busy} accessibilityRole="button" accessibilityState={{selected: row.isBookmarked === true}} accessibilityLabel={row.isBookmarked === true ? `Unstar ${row.name}` : `Star ${row.name}`} style={styles.star}>
-        <Text variant="bodySm" color={row.isBookmarked === true ? 'brand' : 'muted'}>
-          {row.isBookmarked === true ? 'Starred' : 'Star'}
-        </Text>
-      </Pressable>
+      <View style={styles.starWrap}>
+        <IconButton
+          icon="star"
+          label={starred ? `Unstar ${row.name}` : `Star ${row.name}`}
+          color={starred ? tokens.semanticWarning : tokens.textMuted}
+          disabled={busy}
+          onPress={() => onStar(row)}
+        />
+      </View>
     </View>
   );
 }
@@ -293,16 +428,19 @@ export function ProjectCard({row, onOpen, onStar, busy}: {row: ProjectRow; onOpe
 const styles = StyleSheet.create({
   header: {gap: spacing.xs, paddingTop: spacing.sm},
   pad: {paddingHorizontal: spacing.base, gap: spacing.xs, paddingBottom: spacing.sm},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
-  chips: {gap: spacing.xs, paddingVertical: 4},
-  chip: {minHeight: 36, borderWidth: 1, borderRadius: radius.full, paddingHorizontal: spacing.sm, justifyContent: 'center'},
+  searchRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  activeSummary: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  listContent: {paddingBottom: spacing.xl * 3},
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   flex: {flex: 1},
-  card: {flexDirection: 'row', borderWidth: 0.5, borderRadius: radius.md, overflow: 'hidden'},
+  card: {flexDirection: 'row', borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, overflow: 'hidden'},
   cardBody: {flex: 1, padding: spacing.sm, gap: 4},
-  star: {minWidth: 56, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
+  starWrap: {justifyContent: 'center', paddingRight: spacing.xs},
   column: {gap: spacing.xs, marginBottom: spacing.sm},
   tlRow: {minHeight: 44, gap: 2, paddingVertical: 4},
   track: {height: 14, borderRadius: 7, overflow: 'hidden', justifyContent: 'center'},
   bar: {position: 'absolute', top: 0, bottom: 0, borderRadius: 7},
+  sheetSection: {paddingHorizontal: spacing.base, paddingVertical: spacing.sm, gap: spacing.sm},
+  chips: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  sheetFooter: {flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
 });

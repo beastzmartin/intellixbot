@@ -6,7 +6,7 @@
  */
 
 import React, {useState} from 'react';
-import {Alert, Share} from 'react-native';
+import {Share} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import type {SentInvitation} from '../../../api/responses';
@@ -25,12 +25,13 @@ export function InvitationManageSheet({scope, invitation, onClose, onChanged}: {
   const [message, setMessage] = useState('');
   const [days, setDays] = useState<'3' | '7' | '14'>('7');
   const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{tone: 'danger' | 'success'; text: string} | null>(null);
 
   const finish = (ok: string | null): void => {
     invalidateScoped(['invitations'], scope);
     onChanged();
     if (ok != null) {
-      Alert.alert('Done', ok);
+      setFeedback({tone: 'success', text: ok});
     }
   };
 
@@ -39,13 +40,17 @@ export function InvitationManageSheet({scope, invitation, onClose, onChanged}: {
       return null;
     }
     setBusy(true);
+    setFeedback(null);
     const r = await work();
     setBusy(false);
     if (!r.stillCurrent) {
       return null;
     }
     if (!r.result.ok) {
-      Alert.alert('Not changed', r.result.isNetworkError ? 'You are offline.' : peopleError(r.result.problem.code, r.result.problem.detail));
+      setFeedback({
+        tone: 'danger',
+        text: r.result.isNetworkError ? 'You are offline.' : peopleError(r.result.problem.code, r.result.problem.detail),
+      });
       return null;
     }
     return r.result.data;
@@ -54,6 +59,11 @@ export function InvitationManageSheet({scope, invitation, onClose, onChanged}: {
   const failed = invitation.status === 'FAILED' || invitation.deliveryStatus === 'FAILED';
   return (
     <SheetModal visible title="Manage invitation" onClose={onClose}>
+      {feedback != null && (
+        <Text variant="bodySm" color={feedback.tone} accessibilityLiveRegion="polite">
+          {feedback.text}
+        </Text>
+      )}
       {canEdit && (
         <>
           <Field label="Name" value={name} onChangeText={setName} />

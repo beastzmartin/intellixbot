@@ -12,7 +12,11 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useScopedQuery} from '../../../api/scoped';
 import {Field, MAX_COLUMN, Notice, Section, TextAction} from '../../../components/workflow';
 import {Button} from '../../../design/components/Button';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
+import {Icon} from '../../../design/components/Icon';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {Sheet, SheetRow} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
 import {attachmentImageSource} from '../../../infrastructure/downloads/secureAttachment';
@@ -20,7 +24,6 @@ import type {ApprovalsStackParamList} from '../../../navigation/types';
 import {Avatar} from '../../account/Avatar';
 import {loadPeoplePage} from '../../directory/api';
 import {fetchTaskStatuses} from '../../tasks/api/collaboration';
-import {Sheet, SheetRow, Skeleton} from '../../tasks/workspace/ui';
 import {useScope} from '../../workspaces';
 import {addApprovalComment} from '../api/approvalsApi';
 import {approvalsChanged} from '../bus';
@@ -135,6 +138,7 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
 
   const [action, setAction] = useState<ActionDef | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [banner, setBanner] = useState<{text: string; tone: 'success' | 'warning' | 'danger'} | null>(null);
   const [comment, setComment] = useState('');
   const [posting, setPosting] = useState(false);
@@ -181,7 +185,7 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
   }
   if (detail == null) {
     if (query.status === 'loading') {
-      return frame(<Skeleton rows={6} />);
+      return frame(<SkeletonList rows={6} leading="circle" label="Loading approval request" />);
     }
     return frame(
       <>
@@ -308,11 +312,17 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
           {checklistItems.length > 0 && (
             <Section title={`Checklist ${checklistItems.filter(i => i.isCompleted).length}/${checklistItems.length}`}>
               {checklistItems.map(i => (
-                <Text key={i.id} variant="bodySm" color={i.isCompleted ? 'primary' : 'secondary'}>
-                  {i.isCompleted ? '✓ ' : '○ '}
-                  {i.title}
-                  {i.isCompleted ? '' : ' (open)'}
-                </Text>
+                <View key={i.id} style={styles.checkItem}>
+                  <Icon
+                    name={i.isCompleted ? 'check-circle' : 'clock'}
+                    size={15}
+                    color={i.isCompleted ? tokens.semanticSuccess : tokens.textMuted}
+                  />
+                  <Text variant="bodySm" color={i.isCompleted ? 'primary' : 'secondary'} style={styles.flex}>
+                    {i.title}
+                    {i.isCompleted ? '' : ' (open)'}
+                  </Text>
+                </View>
               ))}
             </Section>
           )}
@@ -400,18 +410,27 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
           </Section>
 
           {detail.timeline.length > 0 && (
-            <Section title="History">
-              {detail.timeline.map(t => (
-                <View key={t.id}>
-                  <Text variant="bodySm">
-                    {t.actor?.displayName != null && /^[a-z]/.test(t.text) ? `${t.actor.displayName} ${t.text}` : t.text}
-                  </Text>
-                  <Text variant="caption" color="muted">
-                    {[stamp(t.at), t.notes].filter(Boolean).join(' · ')}
-                  </Text>
-                </View>
-              ))}
-            </Section>
+            <View style={styles.disclosureWrap}>
+              <MoreOptionsToggle
+                label="More details & audit history"
+                summary={`${detail.timeline.length} timeline event${detail.timeline.length === 1 ? '' : 's'}`}
+                expanded={detailsExpanded}
+                onToggle={() => setDetailsExpanded(v => !v)}
+              >
+                <Section title="History">
+                  {detail.timeline.map(t => (
+                    <View key={t.id}>
+                      <Text variant="bodySm">
+                        {t.actor?.displayName != null && /^[a-z]/.test(t.text) ? `${t.actor.displayName} ${t.text}` : t.text}
+                      </Text>
+                      <Text variant="caption" color="muted">
+                        {[stamp(t.at), t.notes].filter(Boolean).join(' · ')}
+                      </Text>
+                    </View>
+                  ))}
+                </Section>
+              </MoreOptionsToggle>
+            </View>
           )}
         </View>
       </ScrollView>
@@ -471,6 +490,8 @@ const styles = StyleSheet.create({
   stack: {gap: spacing.xs},
   meta: {flexDirection: 'row', gap: spacing.md},
   metaLabel: {width: 96},
+  checkItem: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  disclosureWrap: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm},
   entry: {flexDirection: 'row', gap: spacing.sm},
   link: {minHeight: 44, justifyContent: 'center'},
   end: {alignItems: 'flex-end'},

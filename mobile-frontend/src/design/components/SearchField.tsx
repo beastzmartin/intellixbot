@@ -2,7 +2,7 @@ import React from 'react';
 import {Pressable, StyleSheet, TextInput, View, type TextInputProps} from 'react-native';
 
 import {radius, sizes, spacing, useTheme} from '../theme';
-import {fontFamilies} from '../typography';
+import {typographyScale} from '../typography';
 
 import {Icon} from './Icon';
 
@@ -58,7 +58,7 @@ export function SearchField({
 
 const styles = StyleSheet.create({
   wrap: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: sizes.control.md, borderRadius: radius.md, paddingLeft: spacing.md},
-  input: {flex: 1, minHeight: sizes.control.md, fontFamily: fontFamilies.sansRegular, fontSize: 16, paddingVertical: 0},
+  input: {flex: 1, minHeight: sizes.control.md, fontFamily: typographyScale.bodyLg.fontFamily, fontSize: typographyScale.bodyLg.fontSize, paddingVertical: 0},
   clear: {width: sizes.touch, height: sizes.touch, alignItems: 'center', justifyContent: 'center'},
   clearDot: {width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center'},
 });

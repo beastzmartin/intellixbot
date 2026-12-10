@@ -5,8 +5,9 @@
  */
 
 import React, {useState} from 'react';
-import {Alert, StyleSheet, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
 
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {spacing} from '../../../design/theme';
 import {loadAccountSecurity} from '../api';
@@ -21,6 +22,7 @@ export function IdentitiesScreen(): React.JSX.Element {
   const security = useResource(() => loadAccountSecurity());
   const action = useAction();
   const [sheet, setSheet] = useState<{type: 'EMAIL' | 'PHONE'; value: string | null} | null>(null);
+  const [removeType, setRemoveType] = useState<'email' | 'phone' | null>(null);
 
   if (security.data == null) {
     return security.error != null ? <ScreenState kind={security.error.kind} message={security.error.message} onRetry={() => void security.reload()} /> : <Skeleton rows={2} />;
@@ -28,20 +30,7 @@ export function IdentitiesScreen(): React.JSX.Element {
   const {identities, providers} = security.data;
 
   const confirmRemove = (type: 'email' | 'phone'): void => {
-    const what = type === 'email' ? 'email address' : 'mobile number';
-    const label = type === 'email' ? 'Remove email' : 'Remove mobile number';
-    Alert.alert(`Remove your ${what}?`, 'You won’t be able to sign in or recover your account with it.', [
-      {text: 'Cancel', style: 'cancel'},
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: () =>
-          void action.run(label, `Your ${what}`, () => removeIdentifier(type), async () => {
-            await security.reload();
-            action.setNotice({tone: 'success', text: `Your ${what} was removed.`});
-          }),
-      },
-    ]);
+    setRemoveType(type);
   };
 
   const identity = (type: 'EMAIL' | 'PHONE'): React.JSX.Element => {
@@ -98,6 +87,28 @@ export function IdentitiesScreen(): React.JSX.Element {
           }}
         />
       )}
+      <ConfirmActionSheet
+        visible={removeType !== null}
+        title={removeType === 'email' ? 'Remove your email address?' : 'Remove your mobile number?'}
+        summary="You won’t be able to sign in or recover your account with it."
+        confirmLabel="Remove"
+        destructive
+        busy={action.busy != null}
+        onClose={() => setRemoveType(null)}
+        onConfirm={() => {
+          if (removeType == null) {
+            return;
+          }
+          const target = removeType;
+          const what = target === 'email' ? 'email address' : 'mobile number';
+          const label = target === 'email' ? 'Remove email' : 'Remove mobile number';
+          setRemoveType(null);
+          void action.run(label, `Your ${what}`, () => removeIdentifier(target), async () => {
+            await security.reload();
+            action.setNotice({tone: 'success', text: `Your ${what} was removed.`});
+          });
+        }}
+      />
     </Page>
   );
 }

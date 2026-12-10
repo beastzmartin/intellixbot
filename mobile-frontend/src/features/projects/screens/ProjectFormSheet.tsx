@@ -7,14 +7,17 @@
  */
 
 import React, {useCallback, useRef, useState} from 'react';
-import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useScopedQuery} from '../../../api/scoped';
 import {DateField} from '../../../components/DateField';
+import {Chip} from '../../../design/components/Chip';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {Modal} from '../../../design/components/Modal';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {TextField} from '../../../design/components/TextField';
+import {spacing, useTheme} from '../../../design/theme';
 import {generateUuidV4} from '../../../infrastructure/offline/outboxQueue';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {createProject, fetchProjectTemplates, updateProject, type ProjectInput} from '../api';
@@ -114,10 +117,12 @@ export function ProjectFormSheet({
   onSaved: (projectId: string | null) => void;
 }): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const creating = project == null;
   const base = useRef(formOf(project)).current;
   const key = useRef(generateUuidV4()).current;
   const [f, setF] = useState<Form>(base);
+  const [more, setMore] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<keyof Form | 'other', string>>>({});
   const [busy, setBusy] = useState(false);
 
@@ -135,6 +140,9 @@ export function ProjectFormSheet({
     const local = validateProjectForm(f);
     setErrors(local);
     if (Object.keys(local).length > 0) {
+      if (local.identifierPrefix != null || local.startDate != null || local.dueDate != null) {
+        setMore(true);
+      }
       return;
     }
     const body = projectBody(base, f, creating);
@@ -156,6 +164,9 @@ export function ProjectFormSheet({
       for (const i of w.result.problem.fieldIssues ?? []) {
         next[(i.field as keyof Form) ?? 'other'] = i.message;
       }
+      if (next.identifierPrefix != null || next.startDate != null || next.dueDate != null || next.visibility != null) {
+        setMore(true);
+      }
       if (Object.keys(next).length === 0) {
         next.other = w.result.problem.detail ?? 'The project was not saved.';
       }
@@ -165,7 +176,6 @@ export function ProjectFormSheet({
     }
   };
 
-  const input = [styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}];
   const choice = <T extends string>(title: string, values: ReadonlyArray<T>, value: string, set: (v: T) => void): React.JSX.Element => (
     <View style={styles.field}>
       <Text variant="labelSm" color="secondary">
@@ -173,66 +183,107 @@ export function ProjectFormSheet({
       </Text>
       <View style={styles.chips} accessibilityRole="radiogroup">
         {values.map(v => (
-          <Pressable key={v} onPress={() => set(v)} accessibilityRole="radio" accessibilityState={{selected: value === v}} style={[styles.chip, {borderColor: value === v ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: value === v ? tokens.brandPrimary : 'transparent'}]}>
-            <Text variant="bodySm" color={value === v ? 'onBrand' : 'secondary'}>
-              {label(v)}
-            </Text>
-          </Pressable>
+          <Chip
+            key={v}
+            label={label(v)}
+            selected={value === v}
+            role="radio"
+            onPress={() => set(v)}
+          />
         ))}
       </View>
     </View>
   );
 
+  const moreSetCount = (f.startDate !== '' ? 1 : 0) + (f.dueDate !== '' ? 1 : 0) + (f.identifierPrefix.trim() !== '' ? 1 : 0) + (f.templateId != null ? 1 : 0);
+
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <KeyboardAvoidingView style={[styles.flex, {backgroundColor: tokens.canvas}]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView
+        style={[styles.flex, {backgroundColor: tokens.canvas, paddingTop: Platform.OS === 'android' ? insets.top : 0}]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <View style={[styles.header, {borderBottomColor: tokens.hairline}]}>
           <Pressable onPress={onClose} style={styles.headerBtn} accessibilityRole="button">
-            <Text color="secondary">Cancel</Text>
+            <Text variant="bodyLg" color="secondary">
+              Cancel
+            </Text>
           </Pressable>
           <Text variant="headingSm" accessibilityRole="header">
             {creating ? 'New project' : 'Edit project'}
           </Text>
           <Pressable onPress={() => void save()} disabled={busy} style={styles.headerBtn} accessibilityRole="button" accessibilityState={{busy}}>
-            <Text color="brand">{busy ? 'Saving…' : creating ? 'Create' : 'Save'}</Text>
+            <Text variant="labelMd" color="brand">
+              {busy ? 'Saving…' : creating ? 'Create' : 'Save'}
+            </Text>
           </Pressable>
         </View>
-        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-          {creating && (templates.data ?? []).length > 0 && (
-            <View style={styles.field}>
-              <Text variant="labelSm" color="secondary">
-                Start from a template
-              </Text>
-              <View style={styles.chips}>
-                {[{id: '', name: 'Blank'} as ProjectTemplate, ...(templates.data ?? [])].map(t => {
-                  const on = (f.templateId ?? '') === t.id;
-                  return (
-                    <Pressable key={t.id || 'blank'} onPress={() => setF({...f, templateId: t.id === '' ? null : t.id})} accessibilityRole="radio" accessibilityState={{selected: on}} style={[styles.chip, {borderColor: on ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: on ? tokens.brandPrimary : 'transparent'}]}>
-                      <Text variant="bodySm" color={on ? 'onBrand' : 'secondary'}>
-                        {t.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-          )}
-          <Field title="Name" error={errors.name}>
-            <TextInput value={f.name} onChangeText={v => setF({...f, name: v})} maxLength={120} accessibilityLabel="Project name" style={input} autoFocus={creating} />
-          </Field>
-          {creating && (
-            <Field title="Key prefix (optional, e.g. OPS)" error={errors.identifierPrefix}>
-              <TextInput value={f.identifierPrefix} onChangeText={v => setF({...f, identifierPrefix: v})} maxLength={10} autoCapitalize="characters" accessibilityLabel="Key prefix" style={input} />
-            </Field>
-          )}
-          <Field title="Description" error={errors.description}>
-            <TextInput value={f.description} onChangeText={v => setF({...f, description: v})} multiline maxLength={20000} accessibilityLabel="Description" style={[...input, styles.multi]} />
-          </Field>
+        <ScrollView contentContainerStyle={[styles.body, {paddingBottom: Math.max(insets.bottom, spacing.xl)}]} keyboardShouldPersistTaps="handled">
+          <TextField
+            label="Name"
+            value={f.name}
+            onChangeText={v => setF({...f, name: v})}
+            maxLength={120}
+            error={errors.name}
+            accessibilityLabel="Project name"
+            autoFocus={creating}
+          />
+          <TextField
+            label="Description"
+            value={f.description}
+            onChangeText={v => setF({...f, description: v})}
+            multiline
+            numberOfLines={3}
+            maxLength={20000}
+            error={errors.description}
+            accessibilityLabel="Description"
+          />
           {choice('Status', PROJECT_STATUSES, f.status, v => setF({...f, status: v}))}
           {choice('Priority', PRIORITIES, f.priority, v => setF({...f, priority: v}))}
-          {choice('Who can see it', VISIBILITIES, f.visibility, v => setF({...f, visibility: v}))}
-          <DateField label="Start date" value={f.startDate} onChange={v => setF({...f, startDate: v})} error={errors.startDate} />
-          <DateField label="Due date" value={f.dueDate} onChange={v => setF({...f, dueDate: v})} error={errors.dueDate} />
+
+          <MoreOptionsToggle
+            label="More options"
+            expanded={more}
+            summary={moreSetCount > 0 ? `${moreSetCount} set` : 'Dates, visibility, key prefix, template'}
+            onToggle={() => setMore(v => !v)}
+          >
+            {creating && (templates.data ?? []).length > 0 && (
+              <View style={styles.field}>
+                <Text variant="labelSm" color="secondary">
+                  Start from a template
+                </Text>
+                <View style={styles.chips}>
+                  {[{id: '', name: 'Blank'} as ProjectTemplate, ...(templates.data ?? [])].map(t => {
+                    const on = (f.templateId ?? '') === t.id;
+                    return (
+                      <Chip
+                        key={t.id || 'blank'}
+                        label={t.name}
+                        selected={on}
+                        role="radio"
+                        onPress={() => setF({...f, templateId: t.id === '' ? null : t.id})}
+                      />
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+            {creating && (
+              <TextField
+                label="Key prefix (optional, e.g. OPS)"
+                value={f.identifierPrefix}
+                onChangeText={v => setF({...f, identifierPrefix: v})}
+                maxLength={10}
+                autoCapitalize="characters"
+                error={errors.identifierPrefix}
+                accessibilityLabel="Key prefix"
+              />
+            )}
+            {choice('Who can see it', VISIBILITIES, f.visibility, v => setF({...f, visibility: v}))}
+            <DateField label="Start date" value={f.startDate} onChange={v => setF({...f, startDate: v})} error={errors.startDate} />
+            <DateField label="Due date" value={f.dueDate} onChange={v => setF({...f, dueDate: v})} error={errors.dueDate} />
+          </MoreOptionsToggle>
+
           {errors.other != null && (
             <Text color="danger" accessibilityLiveRegion="polite">
               {errors.other}
@@ -244,30 +295,11 @@ export function ProjectFormSheet({
   );
 }
 
-function Field({title, error, children}: {title: string; error?: string | undefined; children: React.ReactNode}): React.JSX.Element {
-  return (
-    <View style={styles.field}>
-      <Text variant="labelSm" color="secondary">
-        {title}
-      </Text>
-      {children}
-      {error != null && (
-        <Text variant="bodySm" color="danger">
-          {error}
-        </Text>
-      )}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: 0.5},
-  headerBtn: {minWidth: 64, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
-  body: {padding: spacing.base, gap: spacing.sm, paddingBottom: spacing.xl * 2},
+  header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth},
+  headerBtn: {minWidth: 64, minHeight: 44, justifyContent: 'center'},
+  body: {padding: spacing.base, gap: spacing.sm},
   field: {gap: 4},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
-  multi: {minHeight: 88, paddingTop: spacing.sm, textAlignVertical: 'top'},
   chips: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  chip: {minHeight: 40, borderWidth: 1, borderRadius: radius.full, paddingHorizontal: spacing.sm, justifyContent: 'center'},
 });

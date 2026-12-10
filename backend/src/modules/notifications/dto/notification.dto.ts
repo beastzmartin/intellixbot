@@ -36,7 +36,7 @@ export class NotificationQueryDto {
   @IsIn(NOTIFICATION_VIEWS as unknown as string[])
   view?: NotificationView;
 
-  @ApiPropertyOptional({ description: 'Filter by source module (TASKS, PROJECTS, APPROVALS, ...)' })
+  @ApiPropertyOptional({ description: 'Filter by source module (TASKS, PROJECTS, APPROVALS, ATTENDANCE, ...). HRMS selects HRMS and leave notices.' })
   @IsOptional()
   @IsString()
   @MaxLength(40)

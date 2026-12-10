@@ -30,12 +30,17 @@ interface WorkspaceCapability {
   /** When present, at least one of these is needed as well (backend `hasAnyPermission`). */
   readonly any?: ReadonlyArray<PermissionKey>;
   readonly notInPersonal?: boolean;
+  readonly excludeForGuest?: boolean;
+  readonly module?: string;
+  readonly anyModule?: ReadonlyArray<string>;
+  readonly navGroup?: 'attendance' | 'hrms';
   readonly source: string;
 }
 
 interface OrganizationCapability {
   readonly scope: 'organization';
   readonly all: ReadonlyArray<PermissionKey>;
+  readonly excludeForGuest?: boolean;
   readonly source: string;
 }
 
@@ -46,18 +51,25 @@ export const CAPABILITIES = {
   'directory.people': {
     scope: 'workspace',
     all: ['employees.view', 'workspace.members.read'],
+    notInPersonal: true,
+    excludeForGuest: true,
+    module: 'employees',
     source: 'people-directory.service.ts list(), detail()',
   },
   /** Departments list, detail, members: departments.service.ts listDepartments(), getDepartment(), listMembers(). */
   'directory.departments': {
     scope: 'workspace',
     all: ['departments.view'],
+    notInPersonal: true,
+    excludeForGuest: true,
+    module: 'departments',
     source: 'departments.service.ts',
   },
   /** Teams belong to the organization: teams.service.ts listTeams()/getTeam() assert team.read on organizationId. */
   'directory.teams': {
     scope: 'organization',
     all: ['team.read'],
+    excludeForGuest: true,
     source: 'teams.service.ts listTeams(), getTeam()',
   },
   /** Sent invitations: invitations.service.ts list (invitation.read). */
@@ -65,6 +77,7 @@ export const CAPABILITIES = {
     scope: 'workspace',
     all: ['invitation.read'],
     notInPersonal: true,
+    excludeForGuest: true,
     source: 'invitations.service.ts listInvitations()',
   },
   /** Create: invitations.service.ts createInvitation (invitation.create; delegation ceiling server-side). */
@@ -72,18 +85,21 @@ export const CAPABILITIES = {
     scope: 'workspace',
     all: ['invitation.create'],
     notInPersonal: true,
+    excludeForGuest: true,
     source: 'invitations.service.ts createInvitation()',
   },
   'invitations.resend': {
     scope: 'workspace',
     all: ['invitation.resend'],
     notInPersonal: true,
+    excludeForGuest: true,
     source: 'invitations.service.ts resendInvitation()',
   },
   'invitations.revoke': {
     scope: 'workspace',
     all: ['invitation.revoke'],
     notInPersonal: true,
+    excludeForGuest: true,
     source: 'invitations.service.ts revokeInvitation()',
   },
   /** Role picker for invitations: roles.service.ts listWorkspaceRoles (workspace.roles.read). */
@@ -91,6 +107,7 @@ export const CAPABILITIES = {
     scope: 'workspace',
     all: ['workspace.roles.read'],
     notInPersonal: true,
+    excludeForGuest: true,
     source: 'roles.service.ts listWorkspaceRoles()',
   },
 
@@ -98,58 +115,58 @@ export const CAPABILITIES = {
   // Each entry mirrors the backend assertion named in `source`. The server still
   // re-checks every request (and project-level `create_edit_tasks` / `view`, which
   // no contract operation exposes to the client, so a 403 there is handled per action).
-  'tasks.read': {scope: 'workspace', all: ['task.read'], source: 'tasks.service.ts getTask(), queryTasks(); productivity-views getMyTasks()'},
-  'tasks.create': {scope: 'workspace', all: ['task.create'], source: 'task-unified.service.ts createUnifiedTasks(); tasks.service.ts createSubtask()'},
-  'tasks.update': {scope: 'workspace', all: ['task.update'], source: 'tasks.service.ts updateTask(); custom-fields setTaskFieldValues()'},
-  'tasks.complete': {scope: 'workspace', all: ['task.complete'], source: 'tasks.service.ts completeTask()'},
-  'tasks.reopen': {scope: 'workspace', all: ['task.reopen'], source: 'tasks.service.ts reopenTask()'},
-  'tasks.archive': {scope: 'workspace', all: ['task.archive'], source: 'tasks.service.ts archiveTask()'},
+  'tasks.read': {scope: 'workspace', all: ['task.read'], module: 'tasks', source: 'tasks.service.ts getTask(), queryTasks(); productivity-views getMyTasks()'},
+  'tasks.create': {scope: 'workspace', all: ['task.create'], module: 'tasks', source: 'task-unified.service.ts createUnifiedTasks(); tasks.service.ts createSubtask()'},
+  'tasks.update': {scope: 'workspace', all: ['task.update'], module: 'tasks', source: 'tasks.service.ts updateTask(); custom-fields setTaskFieldValues()'},
+  'tasks.complete': {scope: 'workspace', all: ['task.complete'], module: 'tasks', source: 'tasks.service.ts completeTask()'},
+  'tasks.reopen': {scope: 'workspace', all: ['task.reopen'], module: 'tasks', source: 'tasks.service.ts reopenTask()'},
+  'tasks.archive': {scope: 'workspace', all: ['task.archive'], module: 'tasks', source: 'tasks.service.ts archiveTask()'},
   /** Unarchive (POST /tasks/{id}/restore) and restore from Trash both assert task.restore. */
-  'tasks.restore': {scope: 'workspace', all: ['task.restore'], source: 'tasks.service.ts restoreTask(), restoreFromTrash()'},
+  'tasks.restore': {scope: 'workspace', all: ['task.restore'], module: 'tasks', source: 'tasks.service.ts restoreTask(), restoreFromTrash()'},
   /** DELETE /tasks/{id} moves to Trash (soft delete); there is no permanent delete operation. */
-  'tasks.trash': {scope: 'workspace', all: ['task.delete'], source: 'tasks.service.ts moveToTrash()'},
-  'tasks.archiveView': {scope: 'workspace', all: ['archive.view'], source: 'tasks.service.ts listRemovedTasks(archived)'},
-  'tasks.trashView': {scope: 'workspace', all: ['trash.view'], source: 'tasks.service.ts listRemovedTasks(trash)'},
+  'tasks.trash': {scope: 'workspace', all: ['task.delete'], module: 'tasks', source: 'tasks.service.ts moveToTrash()'},
+  'tasks.archiveView': {scope: 'workspace', all: ['archive.view'], module: 'tasks', excludeForGuest: true, source: 'tasks.service.ts listRemovedTasks(archived)'},
+  'tasks.trashView': {scope: 'workspace', all: ['trash.view'], module: 'tasks', excludeForGuest: true, source: 'tasks.service.ts listRemovedTasks(trash)'},
   /** Personal quick-capture Inbox list: task-lists.service.ts getOrCreateInbox() asserts task_list.read. */
-  'tasks.inbox': {scope: 'workspace', all: ['task.read', 'task_list.read'], source: 'task-lists.service.ts getOrCreateInbox() + tasks.service.ts queryTasks()'},
+  'tasks.inbox': {scope: 'workspace', all: ['task.read', 'task_list.read'], module: 'tasks', source: 'task-lists.service.ts getOrCreateInbox() + tasks.service.ts queryTasks()'},
   /** Attaching / detaching labels is a task edit (labels.service.ts setTaskLabels asserts task.update). */
-  'labels.attach': {scope: 'workspace', all: ['task.update'], source: 'labels.service.ts setTaskLabels(), attachLabels(), detachLabel()'},
+  'labels.attach': {scope: 'workspace', all: ['task.update'], module: 'tasks', source: 'labels.service.ts setTaskLabels(), attachLabels(), detachLabel()'},
   /** Creating a label definition is separate (label.create, or workspace.update as fallback server-side). */
-  'labels.create': {scope: 'workspace', all: ['label.create'], source: 'labels.service.ts createLabel()'},
-  'relations.manage': {scope: 'workspace', all: ['task.update'], source: 'task-relations.service.ts addRelationship(), removeRelationship()'},
-  'dependencies.manage': {scope: 'workspace', all: ['dependency.manage'], source: 'task-relations.service.ts addDependency(), removeDependency()'},
+  'labels.create': {scope: 'workspace', all: ['label.create'], module: 'tasks', source: 'labels.service.ts createLabel()'},
+  'relations.manage': {scope: 'workspace', all: ['task.update'], module: 'tasks', source: 'task-relations.service.ts addRelationship(), removeRelationship()'},
+  'dependencies.manage': {scope: 'workspace', all: ['dependency.manage'], module: 'tasks', source: 'task-relations.service.ts addDependency(), removeDependency()'},
   // ---------------------------------------------------------------- repo unit 10: editing & collaboration
   // The backend checks task.* keys for comments and attachments; the separate
   // comment.* / attachment.* keys exist in the catalog but are not asserted
   // anywhere (KNOWN_ISSUES MOB10-002), so they are not used here.
   /** Assignee add/remove and reparent-with-assignees: tasks.service.ts assignUsers(), removeAssignee() (task.assign). */
-  'tasks.assign': {scope: 'workspace', all: ['task.assign'], source: 'tasks.service.ts assignUsers(), removeAssignee()'},
+  'tasks.assign': {scope: 'workspace', all: ['task.assign'], module: 'tasks', source: 'tasks.service.ts assignUsers(), removeAssignee()'},
   /** POST /tasks/{id}/move: tasks.service.ts moveTask() (task.move + project access). */
-  'tasks.move': {scope: 'workspace', all: ['task.move'], source: 'tasks.service.ts moveTask()'},
+  'tasks.move': {scope: 'workspace', all: ['task.move'], module: 'tasks', source: 'tasks.service.ts moveTask()'},
   /** POST /tasks/bulk-move-project: per task, bulkMoveTasksToProject() (task.update + create on target). */
-  'tasks.bulkMove': {scope: 'workspace', all: ['task.update', 'task.create'], source: 'tasks.service.ts bulkMoveTasksToProject()'},
+  'tasks.bulkMove': {scope: 'workspace', all: ['task.update', 'task.create'], anyModule: ['tasks', 'projects'], source: 'tasks.service.ts bulkMoveTasksToProject()'},
   /** POST /tasks/{id}/duplicate: tasks.service.ts duplicateTask() (task.create). */
-  'tasks.duplicate': {scope: 'workspace', all: ['task.create'], source: 'tasks.service.ts duplicateTask()'},
+  'tasks.duplicate': {scope: 'workspace', all: ['task.create'], module: 'tasks', source: 'tasks.service.ts duplicateTask()'},
   /** Reorder / reparent: tasks.service.ts reorderTask(), reparentTask() (task.update + project edit). */
-  'tasks.structure': {scope: 'workspace', all: ['task.update'], source: 'tasks.service.ts reorderTask(), reparentTask()'},
+  'tasks.structure': {scope: 'workspace', all: ['task.update'], module: 'tasks', source: 'tasks.service.ts reorderTask(), reparentTask()'},
   /** POST /tasks/bulk: bulkOperations() asserts task.update, then each task's own action check. */
-  'tasks.bulk': {scope: 'workspace', all: ['task.update'], source: 'tasks.service.ts bulkOperations()'},
+  'tasks.bulk': {scope: 'workspace', all: ['task.update'], module: 'tasks', source: 'tasks.service.ts bulkOperations()'},
   /** Read comments, react, watch yourself, read attachments and activity: task.read (+ project view). */
-  'tasks.discuss.read': {scope: 'workspace', all: ['task.read'], source: 'tasks.service.ts getTaskComments(), toggleCommentReaction(), getTaskActivity(); task-relations addWatcher(self)'},
+  'tasks.discuss.read': {scope: 'workspace', all: ['task.read'], module: 'tasks', source: 'tasks.service.ts getTaskComments(), toggleCommentReaction(), getTaskActivity(); task-relations addWatcher(self)'},
   /** Post / delete comments: tasks.service.ts createTaskComment(), deleteTaskComment() (task.update + project edit). */
-  'tasks.comment': {scope: 'workspace', all: ['task.update'], source: 'tasks.service.ts createTaskComment(), deleteTaskComment()'},
+  'tasks.comment': {scope: 'workspace', all: ['task.update'], module: 'tasks', source: 'tasks.service.ts createTaskComment(), deleteTaskComment()'},
   /** Upload / link / remove attachments: tasks.service.ts createTaskAttachment(), deleteTaskAttachment() (task.update). */
-  'tasks.attach': {scope: 'workspace', all: ['task.update'], source: 'tasks.service.ts createTaskAttachment(), uploadTaskAttachmentBinary(), deleteTaskAttachment()'},
+  'tasks.attach': {scope: 'workspace', all: ['task.update'], module: 'tasks', source: 'tasks.service.ts createTaskAttachment(), uploadTaskAttachmentBinary(), deleteTaskAttachment()'},
   /** Add or remove someone else as a watcher, or replace the list: task-relations setWatchers()/addWatcher(other) (task.update). */
-  'tasks.watchers.manage': {scope: 'workspace', all: ['task.update'], source: 'task-relations.service.ts setWatchers(), addWatcher(), removeWatcher()'},
+  'tasks.watchers.manage': {scope: 'workspace', all: ['task.update'], module: 'tasks', source: 'task-relations.service.ts setWatchers(), addWatcher(), removeWatcher()'},
   /** Rename / delete label definitions: labels.service.ts updateLabel(), deleteLabel() (workspace.update). */
-  'labels.manage': {scope: 'workspace', all: ['workspace.update'], source: 'labels.service.ts updateLabel(), deleteLabel()'},
+  'labels.manage': {scope: 'workspace', all: ['workspace.update'], module: 'tasks', excludeForGuest: true, source: 'labels.service.ts updateLabel(), deleteLabel()'},
   /** Inline project creation from the picker: projects.service.ts createProject() (project.create). */
-  'projects.create': {scope: 'workspace', all: ['project.create'], source: 'projects.service.ts createProject()'},
+  'projects.create': {scope: 'workspace', all: ['project.create'], module: 'projects', source: 'projects.service.ts createProject()'},
   /** Inline task-list creation from the picker: task-lists.service.ts createTaskList() (task_list.create). */
-  'taskLists.create': {scope: 'workspace', all: ['task_list.create'], source: 'task-lists.service.ts createTaskList()'},
+  'taskLists.create': {scope: 'workspace', all: ['task_list.create'], anyModule: ['tasks', 'projects'], source: 'task-lists.service.ts createTaskList()'},
   /** Stored workspace files (link existing asset): files.controller.ts getAssetMetadata()/uploadWorkspaceFile() (workspace.read). */
-  'files.workspace': {scope: 'workspace', all: ['workspace.read'], source: 'files.controller.ts assertCanReadAsset(), uploadWorkspaceFile()'},
+  'files.workspace': {scope: 'workspace', all: ['workspace.read'], excludeForGuest: true, source: 'files.controller.ts assertCanReadAsset(), uploadWorkspaceFile()'},
   /** Tick / untick: checklists.service.ts assertChecklistPermission('complete'). */
   'checklist.toggle': {
     scope: 'workspace',
@@ -166,20 +183,20 @@ export const CAPABILITIES = {
   },
   // ---------------------------------------------------------------- repo unit 11: recurrence, proof, location, templates, checklists
   /** Recurrence and reminders change the task: tasks.service.ts upsertTaskRecurrence(), deleteTaskRecurrence(), updateTask(reminders) (task.update). */
-  'tasks.schedule': {scope: 'workspace', all: ['task.update'], source: 'tasks.service.ts upsertTaskRecurrence(), generateNextRecurrenceOccurrence(), updateTask(reminders)'},
+  'tasks.schedule': {scope: 'workspace', all: ['task.update'], module: 'tasks', source: 'tasks.service.ts upsertTaskRecurrence(), generateNextRecurrenceOccurrence(), updateTask(reminders)'},
   /** Submit completion proof: task-completion-engine.service.ts submitCompletionProof() (task.update + project edit). */
-  'tasks.proof.submit': {scope: 'workspace', all: ['task.update'], source: 'task-completion-engine.service.ts submitCompletionProof()'},
+  'tasks.proof.submit': {scope: 'workspace', all: ['task.update'], module: 'tasks', source: 'task-completion-engine.service.ts submitCompletionProof()'},
   /** Review proof and location exceptions: task-completion-engine.service.ts reviewCompletionProof(), reviewLocationException() (task.approve). */
-  'tasks.approve': {scope: 'workspace', all: ['task.approve'], source: 'task-completion-engine.service.ts reviewCompletionProof(), reviewLocationException()'},
+  'tasks.approve': {scope: 'workspace', all: ['task.approve'], module: 'tasks', source: 'task-completion-engine.service.ts reviewCompletionProof(), reviewLocationException()'},
   /** Verify location / request an exception: verifyTaskLocation(), requestLocationException() (task.read). */
-  'tasks.location': {scope: 'workspace', all: ['task.read'], source: 'task-completion-engine.service.ts verifyTaskLocation(), requestLocationException()'},
+  'tasks.location': {scope: 'workspace', all: ['task.read'], module: 'tasks', source: 'task-completion-engine.service.ts verifyTaskLocation(), requestLocationException()'},
   /** Request approval from the task: approvals.service.ts createApprovalRequest() (approval.submit). */
-  'tasks.requestApproval': {scope: 'workspace', all: ['approval.submit'], source: 'approvals.service.ts createApprovalRequest()'},
+  'tasks.requestApproval': {scope: 'workspace', all: ['approval.submit'], module: 'approvals', notInPersonal: true, excludeForGuest: true, source: 'approvals.service.ts createApprovalRequest()'},
   /** Templates: list/resolve (task.read), create (task.create), edit (task.update), delete (task.delete). Personal templates: owner only (server). */
-  'templates.read': {scope: 'workspace', all: ['task.read'], source: 'task-unified.service.ts listTaskTemplates(), resolveTemplateForAddTask()'},
-  'templates.create': {scope: 'workspace', all: ['task.create'], source: 'task-unified.service.ts createTaskTemplate()'},
-  'templates.update': {scope: 'workspace', all: ['task.update'], source: 'task-unified.service.ts updateTaskTemplate()'},
-  'templates.delete': {scope: 'workspace', all: ['task.delete'], source: 'task-unified.service.ts deleteTaskTemplate()'},
+  'templates.read': {scope: 'workspace', all: ['task.read'], module: 'tasks', excludeForGuest: true, source: 'task-unified.service.ts listTaskTemplates(), resolveTemplateForAddTask()'},
+  'templates.create': {scope: 'workspace', all: ['task.create'], module: 'tasks', excludeForGuest: true, source: 'task-unified.service.ts createTaskTemplate()'},
+  'templates.update': {scope: 'workspace', all: ['task.update'], module: 'tasks', excludeForGuest: true, source: 'task-unified.service.ts updateTaskTemplate()'},
+  'templates.delete': {scope: 'workspace', all: ['task.delete'], module: 'tasks', excludeForGuest: true, source: 'task-unified.service.ts deleteTaskTemplate()'},
   /** Review checklist proof: checklists.service.ts reviewChecklistItem() (any of these). */
   'checklist.review': {
     scope: 'workspace',
@@ -204,91 +221,103 @@ export const CAPABILITIES = {
   // ---------------------------------------------------------------- repo unit 12: projects
   // Workspace grants below are combined with the server's per-project answer
   // (`currentUserPermissions`, project-access.service.ts assertProjectAction) in projects/logic.ts canProject().
-  'projects.read': {scope: 'workspace', all: ['project.read'], source: 'projects.service.ts listProjects(), getProject()'},
-  'projects.update': {scope: 'workspace', all: ['project.update'], source: 'projects.service.ts updateProject(), updateManualProgress()'},
-  'projects.archive': {scope: 'workspace', all: ['project.archive'], source: 'projects.service.ts archiveProject()'},
-  'projects.restore': {scope: 'workspace', all: ['project.restore'], source: 'projects.service.ts restoreProject()'},
-  'projects.delete': {scope: 'workspace', all: ['project.delete'], source: 'projects.service.ts deleteProject()'},
-  'projects.export': {scope: 'workspace', all: ['project.export'], source: 'projects.service.ts exportProjectData()'},
-  'projects.activity': {scope: 'workspace', all: ['activity.view'], source: 'project-collaboration.service.ts listActivity()'},
-  'folders.read': {scope: 'workspace', all: ['folder.read'], source: 'folders.service.ts listFolders(), getFolder()'},
-  'folders.create': {scope: 'workspace', all: ['folder.create'], source: 'folders.service.ts createFolder()'},
-  'folders.update': {scope: 'workspace', all: ['folder.update'], source: 'folders.service.ts updateFolder(), moveFolder()'},
-  'folders.delete': {scope: 'workspace', all: ['folder.delete'], source: 'folders.service.ts deleteFolder()'},
-  'taskLists.update': {scope: 'workspace', all: ['task_list.update'], source: 'task-lists.service.ts updateTaskList(), moveTaskList(), reorderTaskList()'},
-  'taskLists.delete': {scope: 'workspace', all: ['task_list.delete'], source: 'task-lists.service.ts deleteTaskList()'},
-  'time.read': {scope: 'workspace', all: ['time_tracking.read'], source: 'time-tracking.service.ts listTaskTimeEntries()'},
+  'projects.read': {scope: 'workspace', all: ['project.read'], module: 'projects', source: 'projects.service.ts listProjects(), getProject()'},
+  'projects.update': {scope: 'workspace', all: ['project.update'], module: 'projects', source: 'projects.service.ts updateProject(), updateManualProgress()'},
+  'projects.archive': {scope: 'workspace', all: ['project.archive'], module: 'projects', excludeForGuest: true, source: 'projects.service.ts archiveProject()'},
+  'projects.restore': {scope: 'workspace', all: ['project.restore'], module: 'projects', excludeForGuest: true, source: 'projects.service.ts restoreProject()'},
+  'projects.delete': {scope: 'workspace', all: ['project.delete'], module: 'projects', excludeForGuest: true, source: 'projects.service.ts deleteProject()'},
+  'projects.export': {scope: 'workspace', all: ['project.export'], module: 'projects', excludeForGuest: true, source: 'projects.service.ts exportProjectData()'},
+  'projects.activity': {scope: 'workspace', all: ['activity.view'], module: 'projects', excludeForGuest: true, source: 'project-collaboration.service.ts listActivity()'},
+  'folders.read': {scope: 'workspace', all: ['folder.read'], module: 'projects', source: 'folders.service.ts listFolders(), getFolder()'},
+  'folders.create': {scope: 'workspace', all: ['folder.create'], module: 'projects', excludeForGuest: true, source: 'folders.service.ts createFolder()'},
+  'folders.update': {scope: 'workspace', all: ['folder.update'], module: 'projects', excludeForGuest: true, source: 'folders.service.ts updateFolder(), moveFolder()'},
+  'folders.delete': {scope: 'workspace', all: ['folder.delete'], module: 'projects', excludeForGuest: true, source: 'folders.service.ts deleteFolder()'},
+  'taskLists.update': {scope: 'workspace', all: ['task_list.update'], anyModule: ['tasks', 'projects'], source: 'task-lists.service.ts updateTaskList(), moveTaskList(), reorderTaskList()'},
+  'taskLists.delete': {scope: 'workspace', all: ['task_list.delete'], anyModule: ['tasks', 'projects'], source: 'task-lists.service.ts deleteTaskList()'},
+  'time.read': {scope: 'workspace', all: ['time_tracking.read'], anyModule: ['tasks', 'projects'], source: 'time-tracking.service.ts listTaskTimeEntries()'},
   /** Start/stop own timer, manual entry, edit own entry. */
-  'time.track': {scope: 'workspace', all: ['time_tracking.create'], source: 'time-tracking.service.ts startTimer(), stopTimer(), createManualEntry(), updateTimeEntry(own)'},
+  'time.track': {scope: 'workspace', all: ['time_tracking.create'], anyModule: ['tasks', 'projects'], source: 'time-tracking.service.ts startTimer(), stopTimer(), createManualEntry(), updateTimeEntry(own)'},
   /** Edit or delete another person's entry. */
-  'time.manageOthers': {scope: 'workspace', all: ['time_tracking.manage'], source: 'time-tracking.service.ts updateTimeEntry(other), deleteTimeEntry(other)'},
+  'time.manageOthers': {scope: 'workspace', all: ['time_tracking.manage'], anyModule: ['tasks', 'projects'], excludeForGuest: true, source: 'time-tracking.service.ts updateTimeEntry(other), deleteTimeEntry(other)'},
 
   // ---------------------------------------------------------------- Part 8: Approvals
-  'approvals.read': {scope: 'workspace', all: ['approval.read'], source: 'approval-query.service.ts list(), summary(), assertVisible()'},
-  'approvals.submit': {scope: 'workspace', all: ['approval.submit'], source: 'approval-engine.service.ts submit()'},
-  'approvals.decide': {scope: 'workspace', all: ['approval.decide'], source: 'approval-engine.service.ts decide()'},
-  'approvals.delegate': {scope: 'workspace', all: ['approval.delegate'], source: 'approval-engine.service.ts handOver(DELEGATE)'},
-  'approvals.reassign': {scope: 'workspace', all: ['approval.reassign'], source: 'approval-engine.service.ts handOver(REASSIGN)'},
-  'approvals.escalate': {scope: 'workspace', all: ['approval.escalate'], source: 'approval-engine.service.ts escalateNow()'},
-  'approvals.override': {scope: 'workspace', all: ['approval.override'], source: 'approval-engine.service.ts override()'},
-  'approvals.cancel': {scope: 'workspace', all: ['approval.cancel'], source: 'approval-engine.service.ts cancel()'},
-  'approvals.bulk': {scope: 'workspace', all: ['approval.bulk'], source: 'approvals.service.ts bulkAction()'},
-  'approvals.manage': {scope: 'workspace', all: ['approval.manage'], source: 'approval-actions.service.ts retryActions(), settings'},
+  'approvals.read': {scope: 'workspace', all: ['approval.read'], module: 'approvals', notInPersonal: true, excludeForGuest: true, source: 'approval-query.service.ts list(), summary(), assertVisible()'},
+  'approvals.submit': {scope: 'workspace', all: ['approval.submit'], module: 'approvals', notInPersonal: true, excludeForGuest: true, source: 'approval-engine.service.ts submit()'},
+  'approvals.decide': {scope: 'workspace', all: ['approval.decide'], module: 'approvals', notInPersonal: true, excludeForGuest: true, source: 'approval-engine.service.ts decide()'},
+  'approvals.delegate': {scope: 'workspace', all: ['approval.delegate'], module: 'approvals', notInPersonal: true, excludeForGuest: true, source: 'approval-engine.service.ts handOver(DELEGATE)'},
+  'approvals.reassign': {scope: 'workspace', all: ['approval.reassign'], module: 'approvals', notInPersonal: true, excludeForGuest: true, source: 'approval-engine.service.ts handOver(REASSIGN)'},
+  'approvals.escalate': {scope: 'workspace', all: ['approval.escalate'], module: 'approvals', notInPersonal: true, excludeForGuest: true, source: 'approval-engine.service.ts escalateNow()'},
+  'approvals.override': {scope: 'workspace', all: ['approval.override'], module: 'approvals', notInPersonal: true, excludeForGuest: true, source: 'approval-engine.service.ts override()'},
+  'approvals.cancel': {scope: 'workspace', all: ['approval.cancel'], module: 'approvals', notInPersonal: true, excludeForGuest: true, source: 'approval-engine.service.ts cancel()'},
+  'approvals.bulk': {scope: 'workspace', all: ['approval.bulk'], module: 'approvals', notInPersonal: true, excludeForGuest: true, source: 'approvals.service.ts bulkAction()'},
+  'approvals.manage': {scope: 'workspace', all: ['approval.manage'], module: 'approvals', notInPersonal: true, excludeForGuest: true, source: 'approval-actions.service.ts retryActions(), settings'},
 
 
   // ---------------------------------------------------------------- Part 8: Ideas
-  'ideas.read': {scope: 'workspace', all: ['idea.read'], source: 'idea-core.service.ts actor()'},
-  'ideas.create': {scope: 'workspace', all: ['idea.create'], source: 'ideas.service.ts create(), idea-ai.service.ts structure()'},
-  'ideas.manage': {scope: 'workspace', all: ['idea.manage'], source: 'idea-core.service.ts ideaCapabilities()'},
-  'ideas.collaborate': {scope: 'workspace', all: ['idea.collaborate'], source: 'idea-collaboration.service.ts vote(), addComment()'},
-  'ideas.review': {scope: 'workspace', all: ['idea.review'], source: 'idea-review.service.ts decide()'},
-  'ideas.promote': {scope: 'workspace', all: ['idea.promote', 'task.create'], source: 'idea-rules.ts ideaCapabilities().promote'},
+  'ideas.read': {scope: 'workspace', all: ['idea.read'], module: 'ideas', excludeForGuest: true, source: 'idea-core.service.ts actor()'},
+  'ideas.create': {scope: 'workspace', all: ['idea.create'], module: 'ideas', excludeForGuest: true, source: 'ideas.service.ts create(), idea-ai.service.ts structure()'},
+  'ideas.manage': {scope: 'workspace', all: ['idea.manage'], module: 'ideas', excludeForGuest: true, source: 'idea-core.service.ts ideaCapabilities()'},
+  'ideas.collaborate': {scope: 'workspace', all: ['idea.collaborate'], module: 'ideas', excludeForGuest: true, source: 'idea-collaboration.service.ts vote(), addComment()'},
+  'ideas.review': {scope: 'workspace', all: ['idea.review'], module: 'ideas', excludeForGuest: true, source: 'idea-review.service.ts decide()'},
+  'ideas.promote': {scope: 'workspace', all: ['idea.promote', 'task.create'], module: 'ideas', excludeForGuest: true, source: 'idea-rules.ts ideaCapabilities().promote'},
 
   // ---------------------------------------------------------------- Part 8: AI
-  'ai.use': {scope: 'workspace', all: ['ai.use'], source: 'ai-engine.service.ts assertAccess()'},
-  'ai.read': {scope: 'workspace', all: ['ai.read'], source: 'ai-admin.service.ts workspaceUsage(), workspaceRequests()'},
-  'ai.tasks': {scope: 'workspace', all: ['ai.use', 'task.create'], source: 'ai-task-creator.service.ts catalog() + engine'},
-  'ai.ideas': {scope: 'workspace', all: ['ai.use', 'idea.read'], source: 'idea-ai.service.ts context() + engine'},
+  'ai.use': {scope: 'workspace', all: ['ai.use'], module: 'ai', excludeForGuest: true, source: 'ai-engine.service.ts assertAccess()'},
+  'ai.read': {scope: 'workspace', all: ['ai.read'], module: 'ai', excludeForGuest: true, source: 'ai-admin.service.ts workspaceUsage(), workspaceRequests()'},
+  'ai.tasks': {scope: 'workspace', all: ['ai.use', 'task.create'], module: 'ai', excludeForGuest: true, source: 'ai-task-creator.service.ts catalog() + engine'},
+  'ai.ideas': {scope: 'workspace', all: ['ai.use', 'idea.read'], module: 'ai', excludeForGuest: true, source: 'idea-ai.service.ts context() + engine'},
 
   // ---------------------------------------------------------------- Part 9: Dashboard & analytics
   /** dashboard-summary and custom dashboards assert workspace.read (productivity-views, dashboards.service listDashboards()). */
   'dashboard.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views getDashboardSummary(); dashboards.service listDashboards()'},
   /** Project / department / organization analytics assert analytics.read (analytics.service.ts). Personal analytics needs only a session. */
-  'analytics.read': {scope: 'workspace', all: ['analytics.read'], source: 'analytics.service.ts getProjectAnalytics(), getOperationalInsights()'},
+  'analytics.read': {scope: 'workspace', all: ['analytics.read'], excludeForGuest: true, source: 'analytics.service.ts getProjectAnalytics(), getOperationalInsights()'},
   /** Department analytics also asserts department.view (permission key departments.view). */
-  'analytics.departments': {scope: 'workspace', all: ['analytics.read', 'departments.view'], source: 'analytics.service.ts getDepartmentAnalytics()'},
+  'analytics.departments': {scope: 'workspace', all: ['analytics.read', 'departments.view'], module: 'departments', notInPersonal: true, excludeForGuest: true, source: 'analytics.service.ts getDepartmentAnalytics()'},
 
   // ---------------------------------------------------------------- Part 9: Workload
-  'workload.read': {scope: 'workspace', all: ['workload.read'], notInPersonal: true, source: 'workload.service.ts getWorkspaceWorkload()'},
+  'workload.read': {scope: 'workspace', all: ['workload.read'], notInPersonal: true, excludeForGuest: true, source: 'workload.service.ts getWorkspaceWorkload()'},
 
   // ---------------------------------------------------------------- Part 9: Attendance & leave
-  'attendance.view': {scope: 'workspace', all: ['attendance.view'], notInPersonal: true, source: 'attendance.service.ts listAttendance()'},
-  'attendance.checkIn': {scope: 'workspace', all: ['attendance.create'], notInPersonal: true, source: 'attendance.service.ts checkIn(), checkOut()'},
+  'attendance.view': {scope: 'workspace', all: ['attendance.view'], module: 'attendance', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'attendance.service.ts listAttendance()'},
+  'attendance.checkIn': {scope: 'workspace', all: ['attendance.create'], module: 'attendance', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'attendance.service.ts checkIn(), checkOut()'},
   /** Team view: rows are limited server-side (getVisibleUserIdsForScope); offered to people who may approve, edit or manage attendance. */
   'attendance.team': {
     scope: 'workspace',
     all: ['attendance.view'],
     any: ['attendance.approve', 'attendance.manage', 'attendance.edit'],
+    module: 'attendance',
     notInPersonal: true,
+    excludeForGuest: true,
+    navGroup: 'attendance',
     source: 'attendance.service.ts listAttendance() scoped by getEffectiveScope()',
   },
   'attendance.approve': {
     scope: 'workspace',
     all: ['attendance.view', 'attendance.approve'],
+    module: 'attendance',
     notInPersonal: true,
+    excludeForGuest: true,
+    navGroup: 'attendance',
     source: 'attendance-verification.service.ts decideVerificationReview(), attendance.service.ts approveAttendance()',
   },
   'attendance.manage': {
     scope: 'workspace',
     all: ['attendance.view', 'attendance.manage'],
+    module: 'attendance',
     notInPersonal: true,
+    excludeForGuest: true,
+    navGroup: 'attendance',
     source: 'attendance-verification.service.ts decideDeviceTrust()',
   },
   'attendance.reviews': {
     scope: 'workspace',
     all: ['attendance.view'],
     any: ['attendance.approve', 'attendance.manage'],
+    module: 'attendance',
     notInPersonal: true,
+    excludeForGuest: true,
+    navGroup: 'attendance',
     source: 'attendance-verification.service.ts listVerificationReviews()',
   },
   // ---------------------------------------------------------------- Location Intelligence
@@ -298,14 +327,15 @@ export const CAPABILITIES = {
     all: [],
     any: ['location_intel.tracked', 'location_intel.live_view', 'location_intel.reports_view', 'location_intel.settings_manage'],
     notInPersonal: true,
+    excludeForGuest: true,
     source: 'location-insights.service.ts me()',
   },
   /** Team live status, scoped server-side to the viewer's reporting/department scope. */
-  'locationIntel.live': {scope: 'workspace', all: ['location_intel.live_view'], notInPersonal: true, source: 'location-insights.service.ts live()'},
-  'leave.view': {scope: 'workspace', all: ['leave.view'], notInPersonal: true, source: 'leave.service.ts listLeaveRequests()'},
-  'leave.create': {scope: 'workspace', all: ['leave.create'], notInPersonal: true, source: 'leave.service.ts createLeaveRequest()'},
-  'leave.approve': {scope: 'workspace', all: ['leave.view', 'leave.approve'], notInPersonal: true, source: 'leave.service.ts approveLeaveRequest()'},
-  'leave.reject': {scope: 'workspace', all: ['leave.view', 'leave.reject'], notInPersonal: true, source: 'leave.service.ts rejectLeaveRequest()'},
+  'locationIntel.live': {scope: 'workspace', all: ['location_intel.live_view'], notInPersonal: true, excludeForGuest: true, source: 'location-insights.service.ts live()'},
+  'leave.view': {scope: 'workspace', all: ['leave.view'], module: 'leave', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'leave.service.ts listLeaveRequests()'},
+  'leave.create': {scope: 'workspace', all: ['leave.create'], module: 'leave', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'leave.service.ts createLeaveRequest()'},
+  'leave.approve': {scope: 'workspace', all: ['leave.view', 'leave.approve'], module: 'leave', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'leave.service.ts approveLeaveRequest()'},
+  'leave.reject': {scope: 'workspace', all: ['leave.view', 'leave.reject'], module: 'leave', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'leave.service.ts rejectLeaveRequest()'},
 
   // ---------------------------------------------------------------- Part 9: Report Center
   /** report-scope.service.ts actor(): any of these opens the Report Center (else 403 REPORT_ACCESS_DENIED). */
@@ -313,76 +343,78 @@ export const CAPABILITIES = {
     scope: 'workspace',
     all: [],
     any: ['reports.view', 'reports.view_own', 'reports.create'],
+    module: 'reports',
+    excludeForGuest: true,
     source: 'report-scope.service.ts actor()',
   },
-  'reports.create': {scope: 'workspace', all: ['reports.create'], source: 'generated-reports.service.ts create()'},
+  'reports.create': {scope: 'workspace', all: ['reports.create'], module: 'reports', excludeForGuest: true, source: 'generated-reports.service.ts create()'},
 
   // ---------------------------------------------------------------- Part 5 (repo unit 16): people administration
   // memberId (workspace membership) and userId (account) are separate ids; each binding names which one it takes.
-  'people.add': {scope: 'workspace', all: ['invitation.create'], notInPersonal: true, source: 'account-provisioning.service.ts presets(), checkIdentity(), createAccount()'},
-  'people.import': {scope: 'workspace', all: ['invitation.import'], notInPersonal: true, source: 'invitations.service.ts importCsvInvitations()'},
-  'people.edit': {scope: 'workspace', all: ['employees.view', 'workspace.members.read', 'workspace.members.edit'], source: 'people-directory.service.ts setProjects(), updateAccess(), requestPasswordReset(); workspaces.service.ts updateMemberProfile()'},
-  'people.departments': {scope: 'workspace', all: ['employees.view', 'workspace.members.read'], any: ['workspace.members.edit', 'departments.manage_members'], source: 'people-directory.service.ts setDepartments()'},
-  'people.role': {scope: 'workspace', all: ['workspace.members.manage_roles'], source: 'workspaces.service.ts updateMemberRole()'},
-  'people.suspend': {scope: 'workspace', all: ['workspace.members.suspend'], source: 'workspaces.service.ts suspendMember(), reactivateMember()'},
-  'people.deactivate': {scope: 'workspace', all: ['workspace.members.deactivate'], source: 'workspaces.service.ts deactivateMember()'},
-  'people.remove': {scope: 'workspace', all: ['workspace.members.remove'], source: 'workspaces.service.ts removeMember()'},
-  'people.impact': {scope: 'workspace', all: ['employees.view'], source: 'workspaces.service.ts getMemberOffboardingImpact()'},
-  'people.moduleAccess': {scope: 'workspace', all: ['permissions.manage'], source: 'workspaces.service.ts updateMemberModuleAccess()'},
-  'people.resendActivation': {scope: 'workspace', all: ['invitation.resend'], notInPersonal: true, source: 'account-provisioning.service.ts resendActivation()'},
-  'people.editPending': {scope: 'workspace', all: ['invitation.edit'], notInPersonal: true, source: 'account-provisioning.service.ts updatePendingContact()'},
-  'invitations.edit': {scope: 'workspace', all: ['invitation.edit'], notInPersonal: true, source: 'invitations.service.ts updateInvitation()'},
-  'invitations.extend': {scope: 'workspace', all: ['invitation.resend'], notInPersonal: true, source: 'invitations.service.ts extendInvitation()'},
-  'invitations.organization': {scope: 'organization', all: ['invitation.read'], source: 'invitations.service.ts listInvitationsForScope({organizationId})'},
-  'hierarchy.read': {scope: 'workspace', all: ['departments.view'], source: 'hierarchy.service.ts chart()'},
-  'hierarchy.person': {scope: 'workspace', all: ['employees.view', 'workspace.read'], source: 'hierarchy.service.ts getPerson()'},
-  'hierarchy.manage': {scope: 'workspace', all: ['org_hierarchy.manage'], source: 'hierarchy.service.ts savePerson(), saveDepartment()'},
-  'departments.archive': {scope: 'workspace', all: ['departments.archive'], source: 'departments.service.ts archiveDepartment(), restoreDepartment()'},
-  'departments.members': {scope: 'workspace', all: ['departments.manage_members'], source: 'departments.service.ts removeMember(), updateMemberRole()'},
-  'departments.managers': {scope: 'workspace', all: ['departments.manage_managers'], source: 'departments.service.ts assignManager()'},
-  'departments.reports': {scope: 'workspace', all: ['departments.view_reports'], source: 'departments.service.ts getDepartmentReports()'},
-  'teams.update': {scope: 'organization', all: ['team.update'], source: 'teams.service.ts updateTeam()'},
-  'teams.archive': {scope: 'organization', all: ['team.archive', 'team.restore'], source: 'teams.service.ts archiveTeam(), restoreTeam()'},
-  'teams.members': {scope: 'organization', all: ['team.members.manage'], source: 'teams.service.ts addTeamMember(), removeTeamMember(), updateTeamMemberRole()'},
+  'people.add': {scope: 'workspace', all: ['invitation.create'], notInPersonal: true, excludeForGuest: true, source: 'account-provisioning.service.ts presets(), checkIdentity(), createAccount()'},
+  'people.import': {scope: 'workspace', all: ['invitation.import'], notInPersonal: true, excludeForGuest: true, source: 'invitations.service.ts importCsvInvitations()'},
+  'people.edit': {scope: 'workspace', all: ['employees.view', 'workspace.members.read', 'workspace.members.edit'], module: 'employees', notInPersonal: true, excludeForGuest: true, source: 'people-directory.service.ts setProjects(), updateAccess(), requestPasswordReset(); workspaces.service.ts updateMemberProfile()'},
+  'people.departments': {scope: 'workspace', all: ['employees.view', 'workspace.members.read'], any: ['workspace.members.edit', 'departments.manage_members'], module: 'employees', notInPersonal: true, excludeForGuest: true, source: 'people-directory.service.ts setDepartments()'},
+  'people.role': {scope: 'workspace', all: ['workspace.members.manage_roles'], notInPersonal: true, excludeForGuest: true, source: 'workspaces.service.ts updateMemberRole()'},
+  'people.suspend': {scope: 'workspace', all: ['workspace.members.suspend'], notInPersonal: true, excludeForGuest: true, source: 'workspaces.service.ts suspendMember(), reactivateMember()'},
+  'people.deactivate': {scope: 'workspace', all: ['workspace.members.deactivate'], notInPersonal: true, excludeForGuest: true, source: 'workspaces.service.ts deactivateMember()'},
+  'people.remove': {scope: 'workspace', all: ['workspace.members.remove'], notInPersonal: true, excludeForGuest: true, source: 'workspaces.service.ts removeMember()'},
+  'people.impact': {scope: 'workspace', all: ['employees.view'], module: 'employees', notInPersonal: true, excludeForGuest: true, source: 'workspaces.service.ts getMemberOffboardingImpact()'},
+  'people.moduleAccess': {scope: 'workspace', all: ['permissions.manage'], notInPersonal: true, excludeForGuest: true, source: 'workspaces.service.ts updateMemberModuleAccess()'},
+  'people.resendActivation': {scope: 'workspace', all: ['invitation.resend'], notInPersonal: true, excludeForGuest: true, source: 'account-provisioning.service.ts resendActivation()'},
+  'people.editPending': {scope: 'workspace', all: ['invitation.edit'], notInPersonal: true, excludeForGuest: true, source: 'account-provisioning.service.ts updatePendingContact()'},
+  'invitations.edit': {scope: 'workspace', all: ['invitation.edit'], notInPersonal: true, excludeForGuest: true, source: 'invitations.service.ts updateInvitation()'},
+  'invitations.extend': {scope: 'workspace', all: ['invitation.resend'], notInPersonal: true, excludeForGuest: true, source: 'invitations.service.ts extendInvitation()'},
+  'invitations.organization': {scope: 'organization', all: ['invitation.read'], excludeForGuest: true, source: 'invitations.service.ts listInvitationsForScope({organizationId})'},
+  'hierarchy.read': {scope: 'workspace', all: ['departments.view'], module: 'departments', notInPersonal: true, excludeForGuest: true, source: 'hierarchy.service.ts chart()'},
+  'hierarchy.person': {scope: 'workspace', all: ['employees.view', 'workspace.read'], module: 'employees', notInPersonal: true, excludeForGuest: true, source: 'hierarchy.service.ts getPerson()'},
+  'hierarchy.manage': {scope: 'workspace', all: ['org_hierarchy.manage'], notInPersonal: true, excludeForGuest: true, source: 'hierarchy.service.ts savePerson(), saveDepartment()'},
+  'departments.archive': {scope: 'workspace', all: ['departments.archive'], module: 'departments', notInPersonal: true, excludeForGuest: true, source: 'departments.service.ts archiveDepartment(), restoreDepartment()'},
+  'departments.members': {scope: 'workspace', all: ['departments.manage_members'], module: 'departments', notInPersonal: true, excludeForGuest: true, source: 'departments.service.ts removeMember(), updateMemberRole()'},
+  'departments.managers': {scope: 'workspace', all: ['departments.manage_managers'], module: 'departments', notInPersonal: true, excludeForGuest: true, source: 'departments.service.ts assignManager()'},
+  'departments.reports': {scope: 'workspace', all: ['departments.view_reports'], module: 'departments', notInPersonal: true, excludeForGuest: true, source: 'departments.service.ts getDepartmentReports()'},
+  'teams.update': {scope: 'organization', all: ['team.update'], excludeForGuest: true, source: 'teams.service.ts updateTeam()'},
+  'teams.archive': {scope: 'organization', all: ['team.archive', 'team.restore'], excludeForGuest: true, source: 'teams.service.ts archiveTeam(), restoreTeam()'},
+  'teams.members': {scope: 'organization', all: ['team.members.manage'], excludeForGuest: true, source: 'teams.service.ts addTeamMember(), removeTeamMember(), updateTeamMemberRole()'},
 
   // ---------------------------------------------------------------- Part 4 (repo units 13–14)
   // Notifications, announcements, My Work and the workspace list are the signed-in account's own data (no grant).
   'search.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views.service.ts searchWorkspace()'},
   'views.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views.service.ts listSavedViews(), getViewTasks()'},
-  'views.manage': {scope: 'workspace', all: ['workspace.read', 'view.manage'], source: 'productivity-views.service.ts createSavedView(), updateSavedView(), deleteSavedView(), reorderSavedViews()'},
-  'activity.feed': {scope: 'workspace', all: ['activity.view'], source: 'activity-feed.service.ts getWorkspaceActivity(), getCategoryCounts(), exportActivity()'},
+  'views.manage': {scope: 'workspace', all: ['workspace.read', 'view.manage'], excludeForGuest: true, source: 'productivity-views.service.ts createSavedView(), updateSavedView(), deleteSavedView(), reorderSavedViews()'},
+  'activity.feed': {scope: 'workspace', all: ['activity.view'], module: 'activity', excludeForGuest: true, source: 'activity-feed.service.ts getWorkspaceActivity(), getCategoryCounts(), exportActivity()'},
 
   // ---------------------------------------------------------------- HRMS module (organizational workspaces only)
-  'hrms.view': {scope: 'workspace', all: ['hrms.view'], notInPersonal: true, source: 'hrms-settings.service.ts getDashboard()'},
-  'hrms.directory': {scope: 'workspace', all: ['hrms.directory.view'], notInPersonal: true, source: 'hrms-employees.service.ts listDirectory(), getProfile()'},
-  'hrms.org': {scope: 'workspace', all: ['hrms.org.view'], notInPersonal: true, source: 'hrms-org.service.ts getOrgChart(), getStructureOverview()'},
-  'hrms.documents': {scope: 'workspace', all: ['hrms.documents.view'], notInPersonal: true, source: 'hrms-documents.service.ts listDocuments(), acknowledgeDocument()'},
-  'hrms.confidential': {scope: 'workspace', all: ['hrms.confidential.view'], notInPersonal: true, source: 'hrms-employees.service.ts getProfile(revealConfidential)'},
-  'hrms.settings': {scope: 'workspace', all: ['hrms.settings.manage'], notInPersonal: true, source: 'hrms-settings.service.ts updateSettings()'},
-  'hrms.leave': {scope: 'workspace', all: [], any: ['hrms.leave.view', 'leave.view'], notInPersonal: true, source: 'hrms-leave.service.ts getLeaveDashboard()'},
-  'hrms.leaveApply': {scope: 'workspace', all: [], any: ['hrms.leave.apply', 'leave.create'], notInPersonal: true, source: 'hrms-leave.service.ts applyLeave()'},
-  'hrms.leaveApprove': {scope: 'workspace', all: [], any: ['hrms.leave.approve', 'leave.approve'], notInPersonal: true, source: 'hrms-leave.service.ts decideLeave()'},
-  'hrms.shifts': {scope: 'workspace', all: [], any: ['hrms.shifts.view', 'attendance.view'], notInPersonal: true, source: 'hrms-shifts-holidays.service.ts getWeeklyRoster()'},
-  'hrms.shiftsManage': {scope: 'workspace', all: [], any: ['hrms.shifts.manage', 'attendance.manage'], notInPersonal: true, source: 'hrms-scheduling.service.ts publishRoster(), createOpenShift(), assignOpenShift()'},
-  'hrms.workforceRequest': {scope: 'workspace', all: [], any: ['hrms.workforce.request', 'attendance.create'], notInPersonal: true, source: 'hrms-shifts-holidays.service.ts createWorkforceRequest()'},
-  'hrms.workforceApprove': {scope: 'workspace', all: [], any: ['hrms.workforce.approve', 'attendance.approve'], notInPersonal: true, source: 'hrms-shifts-holidays.service.ts decideWorkforceRequest()'},
-  'hrms.policies': {scope: 'workspace', all: [], any: ['hrms.policies.view', 'hrms.view'], notInPersonal: true, source: 'hrms-policies.service.ts listPolicies()'},
-  'hrms.payroll': {scope: 'workspace', all: ['hrms.payroll.view'], notInPersonal: true, source: 'hrms-payroll-runs.service.ts getDashboard()'},
-  'hrms.payslipsSelf': {scope: 'workspace', all: [], any: ['hrms.payslips.self', 'hrms.payroll.view'], notInPersonal: true, source: 'hrms-payroll-runs.service.ts listPayslips()'},
-  'hrms.expensesApply': {scope: 'workspace', all: ['hrms.expenses.apply'], notInPersonal: true, source: 'hrms-expenses-benefits.service.ts createExpenseClaim()'},
-  'hrms.expensesApprove': {scope: 'workspace', all: ['hrms.expenses.approve'], notInPersonal: true, source: 'hrms-expenses-benefits.service.ts decideExpenseClaim()'},
-  'hrms.recruitment': {scope: 'workspace', all: [], any: ['hrms.recruitment.view', 'hrms.recruitment.manage'], notInPersonal: true, source: 'hrms-recruitment.service.ts getPipelineBoard()'},
-  'hrms.onboarding': {scope: 'workspace', all: [], any: ['hrms.onboarding.view', 'hrms.onboarding.manage'], notInPersonal: true, source: 'hrms-onboarding.service.ts listPlans()'},
-  'hrms.performance': {scope: 'workspace', all: [], any: ['hrms.performance.view', 'hrms.performance.manage'], notInPersonal: true, source: 'hrms-performance.service.ts listReviews()'},
-  'hrms.learning': {scope: 'workspace', all: [], any: ['hrms.learning.view', 'hrms.learning.manage'], notInPersonal: true, source: 'hrms-learning.service.ts listProgramsAndEnrollments()'},
-  'hrms.assets': {scope: 'workspace', all: [], any: ['hrms.assets.view', 'hrms.assets.manage'], notInPersonal: true, source: 'hrms-assets-helpdesk.service.ts listAssets()'},
-  'hrms.helpdesk': {scope: 'workspace', all: [], any: ['hrms.helpdesk.submit', 'hrms.helpdesk.manage'], notInPersonal: true, source: 'hrms-assets-helpdesk.service.ts listTickets()'},
-  'hrms.grievancesSubmit': {scope: 'workspace', all: [], any: ['hrms.grievances.submit', 'hrms.grievances.manage'], notInPersonal: true, source: 'hrms-assets-helpdesk.service.ts createGrievance()'},
-  'hrms.grievancesManage': {scope: 'workspace', all: ['hrms.grievances.manage'], notInPersonal: true, source: 'hrms-assets-helpdesk.service.ts updateOrEscalateGrievance()'},
-  'hrms.offboarding': {scope: 'workspace', all: [], any: ['hrms.offboarding.view', 'hrms.offboarding.manage'], notInPersonal: true, source: 'hrms-offboarding.service.ts listCases()'},
-  'hrms.selfService': {scope: 'workspace', all: ['hrms.view'], notInPersonal: true, source: 'hrms-self-service.service.ts getEmployeePortalSummary()'},
-  'hrms.managerHub': {scope: 'workspace', all: [], any: ['hrms.leave.approve', 'hrms.workforce.approve', 'hrms.expenses.approve'], notInPersonal: true, source: 'hrms-self-service.service.ts getManagerHubSummary()'},
-  'hrms.analytics': {scope: 'workspace', all: ['hrms.analytics.view'], notInPersonal: true, source: 'hrms-analytics.service.ts getAnalyticsDashboard()'},
+  'hrms.view': {scope: 'workspace', all: ['hrms.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-settings.service.ts getDashboard()'},
+  'hrms.directory': {scope: 'workspace', all: ['hrms.directory.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-employees.service.ts listDirectory(), getProfile()'},
+  'hrms.org': {scope: 'workspace', all: ['hrms.org.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-org.service.ts getOrgChart(), getStructureOverview()'},
+  'hrms.documents': {scope: 'workspace', all: ['hrms.documents.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-documents.service.ts listDocuments(), acknowledgeDocument()'},
+  'hrms.confidential': {scope: 'workspace', all: ['hrms.confidential.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-employees.service.ts getProfile(revealConfidential)'},
+  'hrms.settings': {scope: 'workspace', all: ['hrms.settings.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-settings.service.ts updateSettings()'},
+  'hrms.leave': {scope: 'workspace', all: [], any: ['hrms.leave.view', 'leave.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-leave.service.ts getLeaveDashboard()'},
+  'hrms.leaveApply': {scope: 'workspace', all: [], any: ['hrms.leave.apply', 'leave.create'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-leave.service.ts applyLeave()'},
+  'hrms.leaveApprove': {scope: 'workspace', all: [], any: ['hrms.leave.approve', 'leave.approve'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-leave.service.ts decideLeave()'},
+  'hrms.shifts': {scope: 'workspace', all: [], any: ['hrms.shifts.view', 'attendance.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-shifts-holidays.service.ts getWeeklyRoster()'},
+  'hrms.shiftsManage': {scope: 'workspace', all: [], any: ['hrms.shifts.manage', 'attendance.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-scheduling.service.ts publishRoster(), createOpenShift(), assignOpenShift()'},
+  'hrms.workforceRequest': {scope: 'workspace', all: [], any: ['hrms.workforce.request', 'attendance.create'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-shifts-holidays.service.ts createWorkforceRequest()'},
+  'hrms.workforceApprove': {scope: 'workspace', all: [], any: ['hrms.workforce.approve', 'attendance.approve'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-shifts-holidays.service.ts decideWorkforceRequest()'},
+  'hrms.policies': {scope: 'workspace', all: [], any: ['hrms.policies.view', 'hrms.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-policies.service.ts listPolicies()'},
+  'hrms.payroll': {scope: 'workspace', all: ['hrms.payroll.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-payroll-runs.service.ts getDashboard()'},
+  'hrms.payslipsSelf': {scope: 'workspace', all: [], any: ['hrms.payslips.self', 'hrms.payroll.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-payroll-runs.service.ts listPayslips()'},
+  'hrms.expensesApply': {scope: 'workspace', all: ['hrms.expenses.apply'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-expenses-benefits.service.ts createExpenseClaim()'},
+  'hrms.expensesApprove': {scope: 'workspace', all: ['hrms.expenses.approve'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-expenses-benefits.service.ts decideExpenseClaim()'},
+  'hrms.recruitment': {scope: 'workspace', all: [], any: ['hrms.recruitment.view', 'hrms.recruitment.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-recruitment.service.ts getPipelineBoard()'},
+  'hrms.onboarding': {scope: 'workspace', all: [], any: ['hrms.onboarding.view', 'hrms.onboarding.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-onboarding.service.ts listPlans()'},
+  'hrms.performance': {scope: 'workspace', all: [], any: ['hrms.performance.view', 'hrms.performance.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-performance.service.ts listReviews()'},
+  'hrms.learning': {scope: 'workspace', all: [], any: ['hrms.learning.view', 'hrms.learning.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-learning.service.ts listProgramsAndEnrollments()'},
+  'hrms.assets': {scope: 'workspace', all: [], any: ['hrms.assets.view', 'hrms.assets.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-assets-helpdesk.service.ts listAssets()'},
+  'hrms.helpdesk': {scope: 'workspace', all: [], any: ['hrms.helpdesk.submit', 'hrms.helpdesk.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-assets-helpdesk.service.ts listTickets()'},
+  'hrms.grievancesSubmit': {scope: 'workspace', all: [], any: ['hrms.grievances.submit', 'hrms.grievances.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-assets-helpdesk.service.ts createGrievance()'},
+  'hrms.grievancesManage': {scope: 'workspace', all: ['hrms.grievances.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-assets-helpdesk.service.ts updateOrEscalateGrievance()'},
+  'hrms.offboarding': {scope: 'workspace', all: [], any: ['hrms.offboarding.view', 'hrms.offboarding.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-offboarding.service.ts listCases()'},
+  'hrms.selfService': {scope: 'workspace', all: ['hrms.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-self-service.service.ts getEmployeePortalSummary()'},
+  'hrms.managerHub': {scope: 'workspace', all: [], any: ['hrms.leave.approve', 'hrms.workforce.approve', 'hrms.expenses.approve'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-self-service.service.ts getManagerHubSummary()'},
+  'hrms.analytics': {scope: 'workspace', all: ['hrms.analytics.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-analytics.service.ts getAnalyticsDashboard()'},
 } as const satisfies Record<string, Capability>;
 
 export type CapabilityId = keyof typeof CAPABILITIES;
@@ -403,9 +435,38 @@ export function evaluateCapability(
     return 'unresolved';
   }
   const cap: Capability = CAPABILITIES[id];
+  const isGuest = (scope.memberType ?? '').toUpperCase() === 'GUEST';
+  if (cap.excludeForGuest === true && isGuest) {
+    return 'denied';
+  }
   if (cap.scope === 'workspace') {
     if (cap.notInPersonal === true && scope.isPersonal) {
       return 'denied';
+    }
+    if (cap.navGroup === 'attendance' && scope.navigationAttendanceAvailable === false) {
+      return 'denied';
+    }
+    if (cap.navGroup === 'hrms' && scope.navigationHrmsAvailable === false) {
+      return 'denied';
+    }
+    if (cap.module != null || cap.anyModule != null) {
+      const requiredMods = cap.anyModule ?? (cap.module != null ? [cap.module] : []);
+      const enabledModules = scope.enabledModules;
+      const memberModuleAccess = scope.memberModuleAccess;
+      if (enabledModules != null) {
+        const eligibleMods = requiredMods.filter(
+          m =>
+            enabledModules.includes(m) &&
+            (scope.isOwner || memberModuleAccess == null || memberModuleAccess[m] !== false),
+        );
+        if (eligibleMods.length === 0) {
+          return 'denied';
+        }
+      } else if (!scope.isOwner && memberModuleAccess != null) {
+        if (!requiredMods.some(m => memberModuleAccess[m] !== false)) {
+          return 'denied';
+        }
+      }
     }
     const anyOk = cap.any == null || cap.any.some(k => scope.grants.has(k));
     return anyOk && cap.all.every(k => scope.grants.has(k)) ? 'allowed' : 'denied';

@@ -1,17 +1,20 @@
-import React, {useCallback, useMemo, useState} from 'react';
-import {Alert, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery, type ScopedWriteResult} from '../../../api/scoped';
 import {MetricCard, MetricGrid} from '../../../components/charts';
-import {Chips, Field} from '../../../components/forms';
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
 import {ListGroup, ListRow, RowPlacementContext} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
+import {Sheet} from '../../../design/components/Sheet';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
+import {Toast} from '../../../design/components/Toast';
 import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useScope} from '../../workspaces';
@@ -70,6 +73,16 @@ export function MyTrackingScreen(): React.JSX.Element {
   const [gapHours, setGapHours] = useState('1');
   const [gapReason, setGapReason] = useState<string>('GPS_UNAVAILABLE');
   const [gapNote, setGapNote] = useState('');
+  const [policySheetOpen, setPolicySheetOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (toastMessage == null) {
+      return;
+    }
+    const timer = setTimeout(() => setToastMessage(null), 3500);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
 
   const me = useScopedQuery({scope, key: ['location', 'me'], enabled: allowed, load: useCallback((signal: AbortSignal) => fetchMe(scope, signal), [scope])});
   const bounds = useMemo(() => {
@@ -96,7 +109,9 @@ export function MyTrackingScreen(): React.JSX.Element {
     setBusy(true);
     try {
       const {result} = await fn();
-      if (!result.ok) {Alert.alert('Not saved', result.problem.detail ?? 'Try again.');}
+      if (!result.ok) {
+        setToastMessage(result.problem.detail ?? 'Could not save tracking update. Try again.');
+      }
       engineFor(scope).refreshSoon();
       refresh();
     } finally {
@@ -115,134 +130,196 @@ export function MyTrackingScreen(): React.JSX.Element {
   const tt = history.data?.timeline.totals;
 
   return (
-    <ScrollView style={{backgroundColor: tokens.canvas}} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={false} onRefresh={refresh} tintColor={tokens.textMuted} />}>
-      <Panel title="Right now">
-        <View style={styles.row}>
-          <StatusTag label={recording ? 'Recording' : blockedOnDevice ? 'Can’t record' : 'Not recording'} semantic={recording ? 'info' : blockedOnDevice ? 'warning' : 'neutral'} />
-          {recording && <Text variant="bodySm" color="secondary">{STATUS_TEXT[me.data.liveStatus] ?? me.data.liveStatus}</Text>}
-        </View>
-        <Text variant="bodyMd" style={styles.gap}>{recording ? 'Your location is recorded while this app is open.' : blockedOnDevice ? 'Recording is allowed now, but no readings are arriving from your phone. See “This phone” below.' : REASON_TEXT[t.reason ?? ''] ?? 'Not recording'}</Text>
-        {/* Rows sit inside the panel's padding (not bled to its edges). */}
-        <RowPlacementContext.Provider value="inset">
-          <ListRow title="This phone" subtitle={engineText(engine.status, engine.reason)} meta={engine.buffered ? `${engine.buffered} waiting` : null} />
-          <ListRow title="Last reading sent" meta={ago(me.data.lastReading?.recordedAt)} subtitle={me.data.lastReading?.accuracyMeters != null ? `±${Math.round(me.data.lastReading.accuracyMeters)} m` : null} />
-          <ListRow title="Readings, last 24 h" meta={String(me.data.readingsLast24h)} />
-          <ListRow title="Kept for" meta={`${me.data.settings.retentionDays} days`} />
-          <ListRow title="Who can see it" subtitle={me.data.settings.managerVisibility === 'ADMINS_ONLY' ? 'Workspace administrators' : 'Your managers and administrators, within their scope'} />
-        </RowPlacementContext.Provider>
-        <Text variant="caption" color="muted" style={styles.gap}>
-          Recording happens only while the app is open on screen. Background recording needs a native component that is not part of this build yet; when you leave the app your manager sees that tracking is unavailable.
-        </Text>
-        {engine.droppedOverflow > 0 && <Text variant="caption" color="warning">{engine.droppedOverflow} oldest readings were dropped because the phone was offline too long.</Text>}
-        {t.consent.current && t.policy && (
-          <View style={styles.actions}>
-            {t.paused ? (
-              <Button label="Resume tracking" loading={busy} disabled={!online} onPress={() => act(() => resumeTracking(scope))} />
-            ) : me.data.settings.allowEmployeePause ? (
-              <Button label="Pause tracking" variant="secondary" loading={busy} disabled={!online} onPress={() => act(() => pauseTracking(scope))} />
-            ) : null}
+    <View style={styles.screenWrap}>
+      <ScrollView
+        style={{backgroundColor: tokens.canvas}}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={me.refreshing || history.refreshing || gaps.refreshing}
+            onRefresh={refresh}
+            tintColor={tokens.textMuted}
+          />
+        }
+      >
+        <Panel title="Right now">
+          <View style={styles.row}>
+            <StatusTag
+              label={recording ? 'Recording' : blockedOnDevice ? 'Can’t record' : 'Not recording'}
+              semantic={recording ? 'info' : blockedOnDevice ? 'warning' : 'neutral'}
+            />
+            {recording && <Text variant="bodySm" color="secondary">{STATUS_TEXT[me.data.liveStatus] ?? me.data.liveStatus}</Text>}
           </View>
-        )}
-      </Panel>
-
-      <Panel title="Your policy">
-        {t.policy ? (
-          <>
-            <Text variant="labelMd">{t.policy.name}</Text>
-            <Text variant="bodySm" color="secondary">{SCHEDULE_TEXT[t.policy.scheduleType] ?? t.policy.scheduleType}</Text>
-            {t.policy.description ? <Text variant="bodySm" style={styles.gap}>{t.policy.description}</Text> : null}
-            <Text variant="bodySm" color="secondary">{t.policy.matchedBy === 'MEMBER' ? 'Assigned to you' : t.policy.matchedBy === 'DEPARTMENT' ? 'Through your department' : 'Through your role'}</Text>
-            {groupWindows(t.policy.schedule?.windows ?? []).map(line => (
-              <Text key={line} variant="numericTabular" color="secondary">{line}</Text>
-            ))}
-            <Text variant="caption" color="muted" style={styles.gap}>
-              A reading every {fmtDur(t.policy.movingIntervalSeconds)} while moving, every {fmtDur(t.policy.stationaryIntervalSeconds)} while still. Nothing outside the schedule.
+          <Text variant="bodyMd" style={styles.gap}>
+            {recording
+              ? 'Your location is updated while this app is active on screen.'
+              : blockedOnDevice
+                ? 'Recording is permitted now, but no recent readings are arriving from this device.'
+                : REASON_TEXT[t.reason ?? ''] ?? 'Not recording'}
+          </Text>
+          <Text variant="caption" color="muted" style={styles.gap}>
+            Location updates pause automatically when the app leaves the screen.
+          </Text>
+          {engine.droppedOverflow > 0 && (
+            <Text variant="caption" color="warning">
+              {engine.droppedOverflow} oldest readings were dropped because the phone was offline too long.
             </Text>
+          )}
+          {t.consent.current && t.policy && (
+            <View style={styles.actions}>
+              {t.paused ? (
+                <Button label="Resume tracking" icon="play" loading={busy} disabled={!online} onPress={() => act(() => resumeTracking(scope))} />
+              ) : me.data.settings.allowEmployeePause ? (
+                <Button label="Pause tracking" icon="pause" variant="secondary" loading={busy} disabled={!online} onPress={() => act(() => pauseTracking(scope))} />
+              ) : null}
+            </View>
+          )}
+        </Panel>
+
+        <Panel title="Policy & privacy">
+          <ListRow
+            icon="shield"
+            title="Tracking policy & privacy"
+            subtitle={
+              t.policy != null
+                ? `${t.policy.name} · ${t.consent.current ? 'Agreement active' : 'Agreement required'}`
+                : 'No tracking policy assigned'
+            }
+            showChevron
+            onPress={() => setPolicySheetOpen(true)}
+          />
+        </Panel>
+
+        <View style={styles.heading} accessibilityRole="header">
+          <Text variant="headingSm" style={styles.flex}>What was recorded</Text>
+          {tt ? <Text variant="numericTabular" color="muted">{tt.recordedPoints} readings</Text> : null}
+        </View>
+        <Segmented options={[{value: 'today', label: 'Today'}, {value: '7d', label: '7 days'}]} value={range} onChange={setRange} style={styles.segmented} />
+        {history.data && tt ? (
+          <>
+            <View style={styles.bleed}>
+              <MetricGrid>
+                <MetricCard label="Distance" value={fmtDist(tt.distanceMeters)} />
+                <MetricCard label="Journeys" value={tt.journeys} />
+                <MetricCard label="Stops" value={tt.stops} />
+                <MetricCard label="No data" value={fmtDur(tt.missingSeconds)} />
+              </MetricGrid>
+            </View>
+            {history.data.timeline.items.length === 0 && <Text variant="bodySm" color="secondary">No readings in this period.</Text>}
+            {(history.data.timeline.items.length > 0 || history.data.visits.length > 0) && (
+              <ListGroup>
+                {history.data.timeline.items.map((item, i) => (
+                  <ListRow key={i} title={itemTitle(item)} subtitle={`${time(item.startedAt ?? item.fromAt)} – ${time(item.endedAt ?? item.toAt)}${item.kind === 'MISSING' ? ' · position unknown' : ''}`} />
+                ))}
+                {history.data.visits.map(v => (
+                  <ListRow key={v.id} icon="pin" title={v.placeName} subtitle={`${time(v.enteredAt)} – ${v.exitedAt ? time(v.exitedAt) : 'now'}`} meta={v.status === 'OPEN' ? 'inside' : fmtDur(v.durationSeconds)} />
+                ))}
+              </ListGroup>
+            )}
+            <Text variant="caption" color="muted">Time with no data is shown as such; it is never filled in with a guessed position.</Text>
           </>
         ) : (
-          <Text variant="bodySm" color="secondary">No tracking policy applies to you. Your location is not recorded.</Text>
+          <ScreenState kind={history.status === 'loading' ? 'loading' : 'error'} message={history.error} onRetry={history.refresh} />
         )}
-      </Panel>
 
-      <Panel title={`Disclosure · version ${t.disclosure.version}`}>
-        <Text variant="bodySm">{t.disclosure.text}</Text>
-        <View style={styles.actions}>
-          {t.consent.current ? (
-            <Button label="Withdraw agreement" variant="secondary" loading={busy} disabled={!online} onPress={() => act(() => setConsent(scope, false, t.disclosure.version, 'mobile'))} />
-          ) : (
-            <Button label="I agree" loading={busy} disabled={!online || !t.moduleActive || !t.policy} onPress={() => act(() => setConsent(scope, true, t.disclosure.version, 'mobile'))} />
-          )}
-        </View>
-      </Panel>
-
-      <View style={styles.heading} accessibilityRole="header">
-        <Text variant="headingSm" style={styles.flex}>What was recorded</Text>
-        {tt ? <Text variant="labelSm" color="muted" style={styles.num}>{tt.recordedPoints} readings</Text> : null}
-      </View>
-      <Segmented options={[{value: 'today', label: 'Today'}, {value: '7d', label: '7 days'}]} value={range} onChange={setRange} style={styles.segmented} />
-      {history.data && tt ? (
-        <>
-          <View style={styles.bleed}>
-            <MetricGrid>
-              <MetricCard label="Distance" value={fmtDist(tt.distanceMeters)} />
-              <MetricCard label="Journeys" value={tt.journeys} />
-              <MetricCard label="Stops" value={tt.stops} />
-              <MetricCard label="No data" value={fmtDur(tt.missingSeconds)} />
-            </MetricGrid>
-          </View>
-          {history.data.timeline.items.length === 0 && <Text variant="bodySm" color="secondary">No readings in this period.</Text>}
-          {(history.data.timeline.items.length > 0 || history.data.visits.length > 0) && (
-            <ListGroup>
-              {history.data.timeline.items.map((item, i) => (
-                <ListRow key={i} title={itemTitle(item)} subtitle={`${time(item.startedAt ?? item.fromAt)} – ${time(item.endedAt ?? item.toAt)}${item.kind === 'MISSING' ? ' · position unknown' : ''}`} />
-              ))}
-              {history.data.visits.map(v => (
-                <ListRow key={v.id} icon="pin" title={v.placeName} subtitle={`${time(v.enteredAt)} – ${v.exitedAt ? time(v.exitedAt) : 'now'}`} meta={v.status === 'OPEN' ? 'inside' : fmtDur(v.durationSeconds)} />
-              ))}
-            </ListGroup>
-          )}
-          <Text variant="caption" color="muted">Time with no data is shown as such; it is never filled in with a guessed position.</Text>
-        </>
-      ) : (
-        <ScreenState kind={history.status === 'loading' ? 'loading' : 'error'} message={history.error} onRetry={history.refresh} />
-      )}
-
-      {t.moduleActive && (
-        <Panel title="Explain missing data">
-          {gapOpen ? (
-            <>
-              <Chips label="Reason" options={GAP_REASONS} value={gapReason as (typeof GAP_REASONS)[number]['value']} onChange={setGapReason} />
-              <Field label="How many hours, ending now" keyboardType="number-pad" value={gapHours} onChangeText={setGapHours} />
-              <Field label="Note" value={gapNote} onChangeText={setGapNote} hint={gapReason === 'OTHER' ? 'Required for Other' : null} />
-              <View style={styles.actions}>
-                <Button
-                  label="Send"
-                  loading={busy}
-                  disabled={!online || !(Number(gapHours) > 0)}
-                  onPress={() =>
-                    act(async () => {
-                      const to = new Date();
-                      const from = new Date(to.getTime() - Number(gapHours) * 3_600_000);
-                      const r = await reportGap(scope, {fromAt: from.toISOString(), toAt: to.toISOString(), reason: gapReason, ...(gapNote.trim() ? {note: gapNote.trim()} : {})});
-                      if (r.result.ok) {setGapOpen(false);}
-                      return r;
-                    })
-                  }
-                />
-                <Button label="Cancel" variant="ghost" onPress={() => setGapOpen(false)} />
+        {t.moduleActive && (
+          <Panel title="Explain missing data">
+            {gapOpen ? (
+              <View style={styles.gapForm}>
+                <Text variant="labelSm" color="secondary">Reason</Text>
+                <View style={styles.chipWrap}>
+                  {GAP_REASONS.map(r => (
+                    <Chip
+                      key={r.value}
+                      label={r.label}
+                      role="radio"
+                      selected={gapReason === r.value}
+                      onPress={() => setGapReason(r.value)}
+                    />
+                  ))}
+                </View>
+                <TextField label="How many hours, ending now" keyboardType="number-pad" value={gapHours} onChangeText={setGapHours} />
+                <TextField label="Note" value={gapNote} onChangeText={setGapNote} hint={gapReason === 'OTHER' ? 'Required for Other' : null} />
+                <View style={styles.actions}>
+                  <Button
+                    label="Send"
+                    loading={busy}
+                    disabled={!online || !(Number(gapHours) > 0)}
+                    onPress={() =>
+                      act(async () => {
+                        const to = new Date();
+                        const from = new Date(to.getTime() - Number(gapHours) * 3_600_000);
+                        const r = await reportGap(scope, {fromAt: from.toISOString(), toAt: to.toISOString(), reason: gapReason, ...(gapNote.trim() ? {note: gapNote.trim()} : {})});
+                        if (r.result.ok) {setGapOpen(false);}
+                        return r;
+                      })
+                    }
+                  />
+                  <Button label="Cancel" variant="ghost" onPress={() => setGapOpen(false)} />
+                </View>
               </View>
-            </>
-          ) : (
-            <Button label="Explain a gap" variant="secondary" disabled={!online} onPress={() => setGapOpen(true)} />
-          )}
-          <RowPlacementContext.Provider value="inset">
-            {(gaps.data ?? []).map(g => (
-              <ListRow key={g.id} title={GAP_REASONS.find(r => r.value === g.reason)?.label ?? g.reason} subtitle={`${new Date(g.fromAt).toLocaleString()}${g.reviewNote ? ` · ${g.reviewNote}` : ''}`} meta={g.status.toLowerCase()} />
-            ))}
-          </RowPlacementContext.Provider>
-        </Panel>
+            ) : (
+              <Button label="Explain a gap" variant="secondary" disabled={!online} onPress={() => setGapOpen(true)} />
+            )}
+            <RowPlacementContext.Provider value="inset">
+              {(gaps.data ?? []).map(g => (
+                <ListRow key={g.id} title={GAP_REASONS.find(r => r.value === g.reason)?.label ?? g.reason} subtitle={`${new Date(g.fromAt).toLocaleString()}${g.reviewNote ? ` · ${g.reviewNote}` : ''}`} meta={g.status.toLowerCase()} />
+              ))}
+            </RowPlacementContext.Provider>
+          </Panel>
+        )}
+      </ScrollView>
+
+      {policySheetOpen && (
+        <Sheet title="Tracking Policy & Privacy" onClose={() => setPolicySheetOpen(false)}>
+          <View style={styles.sheetBody}>
+            <Panel title="Device & telemetry">
+              <RowPlacementContext.Provider value="inset">
+                <ListRow title="This phone" subtitle={engineText(engine.status, engine.reason)} meta={engine.buffered ? `${engine.buffered} waiting` : null} />
+                <ListRow title="Last reading sent" meta={ago(me.data.lastReading?.recordedAt)} subtitle={me.data.lastReading?.accuracyMeters != null ? `±${Math.round(me.data.lastReading.accuracyMeters)} m` : null} />
+                <ListRow title="Readings, last 24 h" meta={String(me.data.readingsLast24h)} />
+                <ListRow title="Kept for" meta={`${me.data.settings.retentionDays} days`} />
+                <ListRow title="Who can see it" subtitle={me.data.settings.managerVisibility === 'ADMINS_ONLY' ? 'Workspace administrators' : 'Your managers and administrators, within their scope'} />
+              </RowPlacementContext.Provider>
+            </Panel>
+
+            <Panel title="Schedule & intervals">
+              {t.policy ? (
+                <>
+                  <Text variant="labelMd">{t.policy.name}</Text>
+                  <Text variant="bodySm" color="secondary">{SCHEDULE_TEXT[t.policy.scheduleType] ?? t.policy.scheduleType}</Text>
+                  {t.policy.description ? <Text variant="bodySm" style={styles.gap}>{t.policy.description}</Text> : null}
+                  <Text variant="bodySm" color="secondary">{t.policy.matchedBy === 'MEMBER' ? 'Assigned to you' : t.policy.matchedBy === 'DEPARTMENT' ? 'Through your department' : 'Through your role'}</Text>
+                  {groupWindows(t.policy.schedule?.windows ?? []).map(line => (
+                    <Text key={line} variant="numericTabular" color="secondary">{line}</Text>
+                  ))}
+                  <Text variant="caption" color="muted" style={styles.gap}>
+                    A reading every {fmtDur(t.policy.movingIntervalSeconds)} while moving, every {fmtDur(t.policy.stationaryIntervalSeconds)} while still. Nothing outside the schedule.
+                  </Text>
+                </>
+              ) : (
+                <Text variant="bodySm" color="secondary">No tracking policy applies to you. Your location is not recorded.</Text>
+              )}
+            </Panel>
+
+            <Panel title={`Disclosure · version ${t.disclosure.version}`}>
+              <Text variant="bodySm">{t.disclosure.text}</Text>
+              <View style={styles.actions}>
+                {t.consent.current ? (
+                  <Button label="Withdraw agreement" variant="secondary" loading={busy} disabled={!online} onPress={() => act(() => setConsent(scope, false, t.disclosure.version, 'mobile'))} />
+                ) : (
+                  <Button label="I agree" loading={busy} disabled={!online || !t.moduleActive || !t.policy} onPress={() => act(() => setConsent(scope, true, t.disclosure.version, 'mobile'))} />
+                )}
+              </View>
+            </Panel>
+          </View>
+        </Sheet>
       )}
-    </ScrollView>
+
+      {toastMessage != null && (
+        <Toast message={toastMessage} actionLabel="Dismiss" onAction={() => setToastMessage(null)} />
+      )}
+    </View>
   );
 }
 
@@ -277,12 +354,15 @@ function engineText(status: string, reason: string | null): string {
 }
 
 const styles = StyleSheet.create({
+  screenWrap: {flex: 1},
   content: {padding: spacing.base, paddingBottom: spacing['2xl'], gap: spacing.base, width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
   gap: {marginTop: spacing.sm},
   actions: {flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md},
   flex: {flex: 1},
-  num: {fontVariant: ['tabular-nums']},
+  gapForm: {gap: spacing.xs},
+  chipWrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  sheetBody: {padding: spacing.base, gap: spacing.base},
   heading: {flexDirection: 'row', alignItems: 'baseline', marginTop: spacing.sm},
   segmented: {marginHorizontal: 0, marginVertical: 0},
   bleed: {marginHorizontal: -spacing.base},

@@ -10,19 +10,22 @@
  */
 
 import React, {useCallback, useEffect, useState} from 'react';
-import {Alert, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped} from '../../../api/scoped';
 import {ProgressBar} from '../../../components/charts';
 import {DateField} from '../../../components/DateField';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
+import {Toast} from '../../../design/components/Toast';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline/outboxQueue';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -52,8 +55,19 @@ export function MilestonesTab({scope, project, perms}: {scope: ConfirmedScope; p
   const [busy, setBusy] = useState<string | null>(null);
   const [form, setForm] = useState<{title: string; date: string} | null>(null);
   const [picker, setPicker] = useState<{kind: 'dep' | 'tasks'; milestone: Milestone} | null>(null);
+  const [confirmForce, setConfirmForce] = useState<{milestone: Milestone; status: string; detail: string} | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<Milestone | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [queued, setQueued] = useState<ReadonlyArray<OutboxMutation>>([]);
   const [taskOptions, setTaskOptions] = useState<Array<{id: string; label: string}>>([]);
+
+  useEffect(() => {
+    if (notice == null) {
+      return;
+    }
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const q = useCachedScopedQuery({
     scope,
@@ -89,7 +103,7 @@ export function MilestonesTab({scope, project, perms}: {scope: ConfirmedScope; p
       if (result.ok) {
         after?.();
       } else if (onRefused?.(result.problem?.code, result.problem?.detail) !== true) {
-        Alert.alert('Not changed', result.problem?.detail ?? 'The server refused this.');
+        setNotice(result.problem?.detail ?? 'The server refused this.');
       }
       reload();
     } finally {
@@ -104,10 +118,11 @@ export function MilestonesTab({scope, project, perms}: {scope: ConfirmedScope; p
     }
     await run(`status-${m.id}`, () => updateMilestone(scope, project.id, m.id, {status}), undefined, (code, detail) => {
       if (status === 'COMPLETED' && code != null && /PENDING|OPEN|INCOMPLETE/.test(code)) {
-        Alert.alert('Open tasks remain', detail ?? 'Some tasks in this milestone are not done.', [
-          {text: 'Cancel', style: 'cancel'},
-          {text: 'Complete anyway', onPress: () => void run(`force-${m.id}`, () => updateMilestone(scope, project.id, m.id, {status, forceCompleteWithPendingTasks: true}))},
-        ]);
+        setConfirmForce({
+          milestone: m,
+          status,
+          detail: detail ?? 'Some tasks in this milestone are not done.',
+        });
         return true;
       }
       return false;
@@ -133,9 +148,9 @@ export function MilestonesTab({scope, project, perms}: {scope: ConfirmedScope; p
 
   const milestones = [...(q.data ?? [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   const ids = milestones.map(m => m.id);
-  const input = [styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}];
 
   return (
+    <View style={styles.flex}>
     <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
       <SyncNotice stale={q.stale} syncedAt={q.syncedAt} offline={!online} />
       {pending.map(p => (
@@ -146,7 +161,13 @@ export function MilestonesTab({scope, project, perms}: {scope: ConfirmedScope; p
       {canManage &&
         (form != null ? (
           <View style={styles.form}>
-            <TextInput value={form.title} onChangeText={t => setForm({...form, title: t})} placeholder="Milestone title" placeholderTextColor={tokens.textMuted} maxLength={160} accessibilityLabel="Milestone title" style={input} />
+            <TextField
+              value={form.title}
+              onChangeText={t => setForm({...form, title: t})}
+              placeholder="Milestone title"
+              maxLength={160}
+              accessibilityLabel="Milestone title"
+            />
             <DateField label="Target date" value={form.date} onChange={d => setForm({...form, date: d})} />
             <View style={styles.actions}>
               <Button label="Cancel" variant="ghost" size="sm" onPress={() => setForm(null)} />
@@ -169,7 +190,9 @@ export function MilestonesTab({scope, project, perms}: {scope: ConfirmedScope; p
         return (
           <View key={m.id} style={[styles.card, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
             <View style={styles.row}>
-              <Text style={styles.flex}>{m.title}</Text>
+              <Text variant="labelMd" style={styles.flex}>
+                {m.title}
+              </Text>
               <StatusTag label={label(m.status)} semantic={m.status === 'COMPLETED' ? 'success' : late ? 'danger' : 'neutral'} />
             </View>
             <Text variant="bodySm" color={late ? 'danger' : 'muted'}>
@@ -182,11 +205,14 @@ export function MilestonesTab({scope, project, perms}: {scope: ConfirmedScope; p
               <>
                 <View style={styles.actions} accessibilityRole="radiogroup" accessibilityLabel="Milestone status">
                   {MILESTONE_STATUSES.map(s => (
-                    <Pressable key={s} onPress={() => void setStatus(m, s)} disabled={m.status === s || busy != null} accessibilityRole="radio" accessibilityState={{selected: m.status === s}} style={[styles.chip, {borderColor: m.status === s ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: m.status === s ? tokens.brandPrimary : 'transparent'}]}>
-                      <Text variant="bodySm" color={m.status === s ? 'onBrand' : 'secondary'}>
-                        {label(s)}
-                      </Text>
-                    </Pressable>
+                    <Chip
+                      key={s}
+                      label={label(s)}
+                      selected={m.status === s}
+                      role="radio"
+                      disabled={m.status === s || busy != null}
+                      onPress={() => void setStatus(m, s)}
+                    />
                   ))}
                 </View>
                 <View style={styles.actions}>
@@ -199,7 +225,7 @@ export function MilestonesTab({scope, project, perms}: {scope: ConfirmedScope; p
                     variant="ghost"
                     size="sm"
                     disabled={!online}
-                    onPress={() => Alert.alert(`Delete milestone “${m.title}”?`, 'Its tasks stay in the project.', [{text: 'Cancel', style: 'cancel'}, {text: 'Delete', style: 'destructive', onPress: () => void run('del', () => deleteMilestone(scope, project.id, m.id))}])}
+                    onPress={() => setConfirmDelete(m)}
                   />
                 </View>
                 {(m.dependencies ?? []).map(d => (
@@ -243,16 +269,55 @@ export function MilestonesTab({scope, project, perms}: {scope: ConfirmedScope; p
         />
       )}
     </ScrollView>
+
+    {confirmForce != null && (
+      <ConfirmActionSheet
+        visible
+        title="Open tasks remain"
+        summary={confirmForce.detail}
+        confirmLabel="Complete anyway"
+        busy={busy === `force-${confirmForce.milestone.id}`}
+        onClose={() => setConfirmForce(null)}
+        onConfirm={() => {
+          const target = confirmForce;
+          setConfirmForce(null);
+          void run(`force-${target.milestone.id}`, () =>
+            updateMilestone(scope, project.id, target.milestone.id, {
+              status: target.status,
+              forceCompleteWithPendingTasks: true,
+            }),
+          );
+        }}
+      />
+    )}
+
+    {confirmDelete != null && (
+      <ConfirmActionSheet
+        visible
+        title={`Delete milestone “${confirmDelete.title}”?`}
+        summary="Its tasks stay in the project."
+        confirmLabel="Delete"
+        destructive
+        busy={busy === 'del'}
+        onClose={() => setConfirmDelete(null)}
+        onConfirm={() => {
+          const target = confirmDelete;
+          setConfirmDelete(null);
+          void run('del', () => deleteMilestone(scope, project.id, target.id));
+        }}
+      />
+    )}
+
+    {notice != null && <Toast message={notice} />}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   body: {padding: spacing.base, gap: spacing.sm, paddingBottom: spacing.xl * 2},
   form: {gap: spacing.xs},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
-  card: {borderWidth: 0.5, borderRadius: radius.md, padding: spacing.sm, gap: 4},
+  card: {borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: 4},
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   flex: {flex: 1},
   actions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, alignItems: 'center'},
-  chip: {minHeight: 40, borderWidth: 1, borderRadius: radius.full, paddingHorizontal: spacing.sm, justifyContent: 'center'},
 });

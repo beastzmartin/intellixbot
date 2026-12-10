@@ -3,7 +3,7 @@
 import React, {useState} from 'react';
 import {Image, StyleSheet, View} from 'react-native';
 
-import {Text} from '../../design/components/Text';
+import {Text, type TextVariant} from '../../design/components/Text';
 import {useTheme} from '../../design/theme';
 import {secureImageSource} from '../../infrastructure/downloads/secureAttachment';
 
@@ -33,9 +33,16 @@ export function Avatar({name, url, size}: {name: string | null | undefined; url:
     return <Image source={source} style={shape} onError={() => setBroken(source.uri)} accessibilityLabel="Profile picture" />;
   }
   const letters = initials(name);
+  const textVariant: TextVariant = size <= 28 ? 'caption' : size <= 38 ? 'labelSm' : 'headingSm';
   return (
     <View style={[styles.center, shape]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      {letters !== '' ? <Text variant="headingSm">{letters}</Text> : <AccountIcon name="person" color={tokens.textSecondary} size={size * 0.45} />}
+      {letters !== '' ? (
+        <Text variant={textVariant} color="primary" allowFontScaling={false}>
+          {letters}
+        </Text>
+      ) : (
+        <AccountIcon name="person" color={tokens.textSecondary} size={size * 0.45} />
+      )}
     </View>
   );
 }

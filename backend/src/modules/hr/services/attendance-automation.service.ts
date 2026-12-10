@@ -297,7 +297,9 @@ export class AttendanceAutomationService implements OnModuleInit, OnModuleDestro
     }
 
     const slaRes = this.attendanceOps
-      ? await this.attendanceOps.runApprovalSlaSweep(workspaceId, actorId).catch(() => ({ checked: 0, remindersSent: 0, escalatedCount: 0 }))
+      ? await this.attendanceOps
+          .runApprovalSlaSweep(workspaceId, actorId, { systemSweep: true })
+          .catch(() => ({ checked: 0, remindersSent: 0, escalatedCount: 0 }))
       : { checked: 0, remindersSent: 0, escalatedCount: 0 };
 
     return {

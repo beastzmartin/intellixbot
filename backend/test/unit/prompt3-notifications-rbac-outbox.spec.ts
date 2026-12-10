@@ -56,15 +56,16 @@ describe('Prompt 3: Notification Event Aliases, Privacy Intersections, & Outbox 
       expect(normalizeNotificationEventKey('client.approval.decided', { status: 'REJECTED' })).toBe('approval.rejected');
     });
 
-    it('marks workload-threshold and permission-change descriptors dormant while keeping real-feature AI & workflow keys active', () => {
+    it('activates workload-threshold and permission-change descriptors now that they have producers, and keeps real-feature AI & workflow keys active', () => {
       const workload = CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'department.workload.exceeded');
       const permChanged = CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'workspace.permission.changed');
       const clientAccepted = CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'client.invitation.accepted');
       const clientTaskReq = CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'task.client_request.created');
       const aiWarn = CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'ai.usage_warning');
 
-      expect(workload?.isImplemented).toBe(false);
-      expect(permChanged?.isImplemented).toBe(false);
+      // Producers: the engine's workload sweep and the roles/workspaces member services (DEC-329).
+      expect(workload?.isImplemented).toBe(true);
+      expect(permChanged?.isImplemented).toBe(true);
       expect(CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'automation.message')?.isImplemented).toBe(true);
       expect(clientAccepted?.isImplemented).toBe(true);
       expect(clientTaskReq?.isImplemented).toBe(true);

@@ -17,17 +17,18 @@
  */
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Alert, Pressable, StyleSheet, Text, View} from 'react-native';
-import {AppState, type AppStateStatus} from 'react-native';
+import {AppState, type AppStateStatus, Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
+import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
+import {Button} from '../../../design/components/Button';
 import {Icon} from '../../../design/components/Icon';
-import {useTheme, spacing, radius} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {Text} from '../../../design/components/Text';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
 import type {TimeEntry} from '../api/schemas';
-import {fetchActiveTimer, fetchTaskTimeEntries, startTimer, stopTimer, deleteTimeEntry} from '../api/tasks';
+import {deleteTimeEntry, fetchActiveTimer, fetchTaskTimeEntries, startTimer, stopTimer} from '../api/tasks';
 
 function formatDuration(seconds: number): string {
   const h = Math.floor(seconds / 3600);
@@ -65,6 +66,8 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
   const [elapsed, setElapsed] = useState(0);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [acting, setActing] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const timerQuery = useScopedQuery({
     scope,
@@ -120,6 +123,7 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
 
   const handleStart = useCallback(async () => {
     setActing('start');
+    setError(null);
     try {
       const {result, stillCurrent} = await startTimer(scope, taskId);
       if (stillCurrent) {
@@ -127,7 +131,7 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
           invalidateScoped(['active-timer'], scope);
           timerQuery.refresh();
         } else {
-          Alert.alert('Could not start timer', result.problem.detail ?? 'Something went wrong.');
+          setError(result.problem.detail ?? 'Could not start timer.');
         }
       }
     } finally {
@@ -137,6 +141,7 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
 
   const handleStop = useCallback(async () => {
     setActing('stop');
+    setError(null);
     try {
       const {result, stillCurrent} = await stopTimer(scope);
       if (stillCurrent) {
@@ -146,7 +151,7 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
           timerQuery.refresh();
           entriesQuery.refresh();
         } else {
-          Alert.alert('Could not stop timer', result.problem.detail ?? 'Something went wrong.');
+          setError(result.problem.detail ?? 'Could not stop timer.');
         }
       }
     } finally {
@@ -156,14 +161,20 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
 
   const handleDelete = useCallback(
     async (entryId: string) => {
-      const {result, stillCurrent} = await deleteTimeEntry(scope, entryId);
-      if (stillCurrent) {
-        if (result.ok) {
-          invalidateScoped(['task-time-entries', taskId], scope);
-          entriesQuery.refresh();
-        } else {
-          Alert.alert('Could not delete entry', result.problem.detail ?? 'Something went wrong.');
+      setActing(`delete-${entryId}`);
+      setError(null);
+      try {
+        const {result, stillCurrent} = await deleteTimeEntry(scope, entryId);
+        if (stillCurrent) {
+          if (result.ok) {
+            invalidateScoped(['task-time-entries', taskId], scope);
+            entriesQuery.refresh();
+          } else {
+            setError(result.problem.detail ?? 'Could not delete entry.');
+          }
         }
+      } finally {
+        setActing(null);
       }
     },
     [scope, taskId, entriesQuery],
@@ -179,13 +190,19 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
   return (
     <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
       <View style={styles.headerRow}>
-        <Text style={[styles.sectionTitle, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>Time tracking</Text>
+        <Text variant="labelMd">Time tracking</Text>
         {totalSeconds > 0 && (
-          <Text style={[styles.total, {fontFamily: fontFamilies.monoRegular, color: tokens.textSecondary}]}>
+          <Text variant="codeRegular" color="secondary">
             Total: {formatDuration(totalSeconds)}
           </Text>
         )}
       </View>
+
+      {error != null && (
+        <Text variant="bodySm" color="danger" style={styles.errorLine} accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      )}
 
       {/* Active timer panel */}
       {canTrack === 'allowed' && (
@@ -193,96 +210,115 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
           {isTimerForThisTask ? (
             <View style={styles.timerActive}>
               <View style={[styles.dot, {backgroundColor: tokens.semanticDanger}]} />
-              <Text style={[styles.elapsedText, {fontFamily: fontFamilies.monoRegular, color: tokens.textPrimary}]}>
+              <Text variant="numericTabular" style={styles.elapsedText}>
                 {formatDuration(elapsed)}
               </Text>
-              <Pressable
+              <Button
+                label="Stop"
+                icon="stop"
+                variant="destructive"
+                size="sm"
+                loading={acting === 'stop'}
+                disabled={acting != null}
                 onPress={() => void handleStop()}
-                disabled={acting === 'stop'}
-                style={[styles.timerBtn, {backgroundColor: tokens.semanticDangerSurface, borderColor: tokens.semanticDanger}]}
-              >
-                <Text style={[styles.timerBtnText, {fontFamily: fontFamilies.sansMedium, color: tokens.semanticDanger}]}>Stop</Text>
-              </Pressable>
+              />
             </View>
           ) : (
             <View style={styles.timerInactive}>
               {activeTimer != null && !isTimerForThisTask && (
-                <Text style={[styles.otherTaskHint, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
+                <Text variant="caption" color="muted">
                   Timer running on another task. Starting here will stop it.
                 </Text>
               )}
-              <Pressable
+              <Button
+                label="Start timer"
+                icon="play"
+                variant="secondary"
+                size="sm"
+                loading={acting === 'start'}
+                disabled={acting != null}
                 onPress={() => void handleStart()}
-                disabled={acting === 'start'}
-                style={[styles.timerBtn, {backgroundColor: tokens.semanticSuccessSurface, borderColor: tokens.semanticSuccess}]}
-              >
-                <Text style={[styles.timerBtnText, {fontFamily: fontFamilies.sansMedium, color: tokens.semanticSuccess}]}>Start timer</Text>
-              </Pressable>
+              />
             </View>
           )}
         </View>
       )}
 
       {/* Entry history */}
-      {canRead === 'allowed' && entries.map(entry => (
-        <View key={entry.id} style={[styles.entryRow, {borderTopColor: tokens.hairline}]}>
-          <View style={styles.entryBody}>
-            <Text style={[styles.entryUser, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>
-              {entry.user?.displayName ?? 'Member'}
-            </Text>
-            <Text style={[styles.entryTime, {fontFamily: fontFamilies.monoRegular, color: tokens.textMuted}]}>
-              {formatTime(entry.startedAt)}
-              {entry.endedAt != null ? ` → ${formatTime(entry.endedAt)}` : ' (running)'}
-            </Text>
-            {entry.description != null && entry.description.length > 0 && (
-              <Text style={[styles.entryDesc, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]} numberOfLines={1}>
-                {entry.description}
+      {canRead === 'allowed' &&
+        entries.map(entry => (
+          <View key={entry.id} style={[styles.entryRow, {borderTopColor: tokens.hairline}]}>
+            <View style={styles.entryBody}>
+              <Text variant="bodySm" color="secondary">
+                {entry.user?.displayName ?? 'Member'}
               </Text>
+              <Text variant="codeRegular" color="muted" style={styles.entryTime}>
+                {formatTime(entry.startedAt)}
+                {entry.endedAt != null ? ` → ${formatTime(entry.endedAt)}` : ' (running)'}
+              </Text>
+              {entry.description != null && entry.description.length > 0 && (
+                <Text variant="caption" color="muted" style={styles.entryDesc} numberOfLines={1}>
+                  {entry.description}
+                </Text>
+              )}
+            </View>
+            <Text variant="codeRegular" style={styles.entryDuration}>
+              {entry.durationSeconds != null ? formatDuration(entry.durationSeconds) : '—'}
+            </Text>
+            {(canManageOthers === 'allowed' || entry.userId === scope.accountId) && (
+              <Pressable
+                onPress={() => setConfirmDeleteId(entry.id)}
+                disabled={acting != null}
+                accessibilityRole="button"
+                accessibilityLabel="Delete time entry"
+                style={styles.deleteBtn}
+              >
+                <Icon name="trash" color={tokens.semanticDanger} size={16} />
+              </Pressable>
             )}
           </View>
-          <Text style={[styles.entryDuration, {fontFamily: fontFamilies.monoRegular, color: tokens.textPrimary}]}>
-            {entry.durationSeconds != null ? formatDuration(entry.durationSeconds) : '—'}
-          </Text>
-          {(canManageOthers === 'allowed' || entry.userId === scope.accountId) && (
-            <Pressable
-              onPress={() => void handleDelete(entry.id)}
-              accessibilityRole="button"
-              accessibilityLabel="Delete time entry"
-              style={styles.deleteBtn}
-            >
-              <Icon name="trash" color={tokens.semanticDanger} size={16} />
-            </Pressable>
-          )}
-        </View>
-      ))}
+        ))}
+
+      <ConfirmActionSheet
+        visible={confirmDeleteId != null}
+        title="Delete time entry?"
+        summary="This logged time entry will be permanently removed."
+        confirmLabel="Delete"
+        destructive
+        busy={confirmDeleteId != null && acting === `delete-${confirmDeleteId}`}
+        onClose={() => setConfirmDeleteId(null)}
+        onConfirm={() => {
+          if (confirmDeleteId == null) {
+            return;
+          }
+          const targetId = confirmDeleteId;
+          setConfirmDeleteId(null);
+          void handleDelete(targetId);
+        }}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {borderRadius: radius.md, borderWidth: 0.5, overflow: 'hidden'},
+  card: {borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden'},
   headerRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.base},
-  sectionTitle: {fontSize: 14},
-  total: {fontSize: 12},
-  timerRow: {padding: spacing.base, borderTopWidth: 0.5},
+  errorLine: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm},
+  timerRow: {padding: spacing.base, borderTopWidth: StyleSheet.hairlineWidth},
   timerActive: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
-  timerInactive: {gap: spacing.xs},
+  timerInactive: {gap: spacing.xs, alignItems: 'flex-start'},
   dot: {width: 8, height: 8, borderRadius: 4},
-  elapsedText: {fontSize: 20, flex: 1},
-  timerBtn: {paddingHorizontal: spacing.base, paddingVertical: 8, borderRadius: radius.md, borderWidth: 1},
-  timerBtnText: {fontSize: 13},
-  otherTaskHint: {fontSize: 12},
+  elapsedText: {flex: 1},
   entryRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.base,
     paddingVertical: spacing.sm,
-    borderTopWidth: 0.5,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   entryBody: {flex: 1},
-  entryUser: {fontSize: 13},
-  entryTime: {fontSize: 11, marginTop: 2},
-  entryDesc: {fontSize: 11, marginTop: 1},
-  entryDuration: {fontSize: 13, minWidth: 56, textAlign: 'right'},
+  entryTime: {marginTop: 2},
+  entryDesc: {marginTop: 1},
+  entryDuration: {minWidth: 56, textAlign: 'right'},
   deleteBtn: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
 });

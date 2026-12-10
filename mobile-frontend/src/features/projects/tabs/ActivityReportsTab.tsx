@@ -10,6 +10,7 @@ import {ScrollView, StyleSheet, View} from 'react-native';
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
 import {BarChart, MetricCard, MetricGrid, ProgressBar} from '../../../components/charts';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {spacing} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -50,7 +51,7 @@ export function ActivityReportsTab({scope, project, perms}: {scope: ConfirmedSco
       {!canReports && <Text variant="bodySm" color="muted">Reports need the project report permission.</Text>}
       <Text variant="labelSm">Activity</Text>
       {!canActivity && <Text variant="bodySm" color="muted">Activity needs the activity permission.</Text>}
-      {canActivity && activity.data == null && <Text variant="bodySm" color="muted">{activity.status === 'loading' ? 'Loading…' : activity.error ?? 'Activity could not be loaded.'}</Text>}
+      {canActivity && activity.data == null && (activity.status === 'loading' ? <SkeletonList rows={3} /> : <Text variant="bodySm" color="muted">{activity.error ?? 'Activity could not be loaded.'}</Text>)}
       {(activity.data ?? []).slice(0, 50).map(a => (
         <Text key={a.id} variant="bodySm" color="secondary" accessible>
           {new Date(a.createdAt).toLocaleString()} · {a.actor?.displayName ?? 'Someone'} · {label(a.activityType.replace(/^project\./, '').replace(/\./g, ' '))}

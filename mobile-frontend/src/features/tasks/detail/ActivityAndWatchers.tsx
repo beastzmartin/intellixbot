@@ -10,7 +10,7 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Alert, Pressable, StyleSheet, View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
@@ -78,6 +78,7 @@ export function WatchersPanel({scope, taskId, projectId}: {scope: ConfirmedScope
   const canManage = useCapability('tasks.watchers.manage', scope) === 'allowed';
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [watchError, setWatchError] = useState<string | null>(null);
   const q = useScopedQuery<Watcher[]>({
     scope,
     key: ['task-watchers', taskId],
@@ -92,13 +93,14 @@ export function WatchersPanel({scope, taskId, projectId}: {scope: ConfirmedScope
         return;
       }
       setBusy(true);
+      setWatchError(null);
       try {
         const {result, stillCurrent} = await op();
         if (!stillCurrent) {
           return;
         }
         if (!result.ok) {
-          Alert.alert('Watchers not changed', result.problem?.detail ?? 'Try again.');
+          setWatchError(result.problem?.detail ?? 'Watchers could not be updated. Try again.');
         }
         invalidateScoped(['task-watchers', taskId], scope);
         q.refresh();
@@ -131,6 +133,11 @@ export function WatchersPanel({scope, taskId, projectId}: {scope: ConfirmedScope
           {canManage && <Button label="Manage" variant="ghost" size="sm" disabled={q.data == null || busy} onPress={() => setPicking(true)} />}
         </View>
       </View>
+      {watchError != null && (
+        <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+          {watchError}
+        </Text>
+      )}
       {q.data == null && q.status !== 'loading' && <Text variant="bodySm" color="muted">{q.error ?? 'Watchers could not be loaded.'}</Text>}
       {watchers.map(w => (
         <View key={w.userId} style={styles.watcher}>

@@ -1,22 +1,25 @@
 /**
- * Small form kit shared by Part 5 screens (labelled field, choice chips,
- * toggle row, modal sheet header). Every control meets the 44pt target and
- * carries an accessible label.
+ * @deprecated Prefer `src/design/components/{TextField,Chip,Sheet}` directly.
+ * Maintained as a thin Graphite v2 adapter for existing screens until
+ * individual screens are migrated cleanly onto `src/design/components/*`.
  */
 
 import React from 'react';
-import {KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View, type TextInputProps} from 'react-native';
+import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, View, type TextInputProps} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {Chip} from '../design/components/Chip';
+import {Modal} from '../design/components/Modal';
 import {Text} from '../design/components/Text';
 import {TextField} from '../design/components/TextField';
-import {spacing, useTheme} from '../design/theme';
-import {useReducedMotion} from '../design/useReducedMotion';
+import {sizes, spacing, useTheme} from '../design/theme';
 
+/** @deprecated Use `TextField` from `src/design/components/TextField`. */
 export function Field({label, error, hint, ...input}: TextInputProps & {label: string; error?: string | null | undefined; hint?: string | null | undefined}): React.JSX.Element {
   return <TextField label={label} error={error} hint={hint} {...input} />;
 }
 
+/** @deprecated Use `Chip` from `src/design/components/Chip`. */
 export function Chips<T extends string>({label, options, value, onChange, disabled}: {label: string; options: ReadonlyArray<{value: T; label: string}>; value: T | null; onChange: (v: T) => void; disabled?: boolean | undefined}): React.JSX.Element {
   return (
     <View style={styles.field}>
@@ -32,6 +35,7 @@ export function Chips<T extends string>({label, options, value, onChange, disabl
   );
 }
 
+/** Toggle row honoring Graphite tokens and 44pt+ accessible switch label. */
 export function ToggleRow({label, value, onChange, disabled, detail}: {label: string; value: boolean; onChange: (v: boolean) => void; disabled?: boolean | undefined; detail?: string | null | undefined}): React.JSX.Element {
   const tokens = useTheme();
   return (
@@ -49,7 +53,7 @@ export function ToggleRow({label, value, onChange, disabled, detail}: {label: st
   );
 }
 
-/** Full-height modal with Cancel / title / primary action. */
+/** @deprecated Use `Sheet` from `src/design/components/Sheet`. */
 export function SheetModal({visible, title, onClose, actionLabel, onAction, busy, children}: {
   visible: boolean;
   title: string;
@@ -60,10 +64,13 @@ export function SheetModal({visible, title, onClose, actionLabel, onAction, busy
   children: React.ReactNode;
 }): React.JSX.Element {
   const tokens = useTheme();
-  const reduced = useReducedMotion();
+  const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} animationType={reduced ? 'none' : 'slide'} presentationStyle="pageSheet" onRequestClose={onClose}>
-      <KeyboardAvoidingView style={[styles.flex, {backgroundColor: tokens.canvas}]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={[styles.flex, {backgroundColor: tokens.canvas, paddingTop: Platform.OS === 'android' ? insets.top : spacing.xs}]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <View style={[styles.header, {borderBottomColor: tokens.hairline}]}>
           <Pressable onPress={onClose} style={styles.headerBtn} accessibilityRole="button">
             <Text variant="labelMd" color="brand">
@@ -83,7 +90,7 @@ export function SheetModal({visible, title, onClose, actionLabel, onAction, busy
             <View style={styles.headerBtn} />
           )}
         </View>
-        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + spacing.xl * 2}]} keyboardShouldPersistTaps="handled">
           {children}
         </ScrollView>
       </KeyboardAvoidingView>
@@ -95,9 +102,9 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   field: {gap: spacing.xs},
   chips: {flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm},
-  toggle: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 44},
+  toggle: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: sizes.touch},
   header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: 0.5},
-  headerBtn: {minWidth: 64, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
+  headerBtn: {minWidth: 64, minHeight: sizes.touch, alignItems: 'center', justifyContent: 'center'},
   title: {flex: 1, textAlign: 'center'},
-  body: {padding: spacing.base, gap: spacing.md, paddingBottom: spacing.xl * 2},
+  body: {padding: spacing.base, gap: spacing.md},
 });

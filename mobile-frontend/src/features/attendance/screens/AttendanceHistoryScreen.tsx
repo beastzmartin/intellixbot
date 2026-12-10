@@ -16,7 +16,7 @@ import {
 } from '../../../components/dates';
 import {Panel} from '../../../components/Panel';
 import {SyncNotice} from '../../../components/SyncNotice';
-import {Button} from '../../../design/components/Button';
+import {IconButton} from '../../../design/components/IconButton';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
@@ -180,9 +180,17 @@ export function AttendanceHistoryScreen(): React.JSX.Element {
       {tab === 'PUNCHES' ? (
         <View style={styles.sectionPad}>
           <View style={styles.navRow}>
-            <Button label="‹ Prev" size="sm" variant="ghost" onPress={() => setMonthStart(m => startOfMonth(addDays(m, -1)))} />
+            <IconButton
+              icon="chevron-left"
+              label="Previous month"
+              onPress={() => setMonthStart(m => startOfMonth(addDays(m, -1)))}
+            />
             <Text variant="headingSm">{label}</Text>
-            <Button label="Next ›" size="sm" variant="ghost" onPress={() => setMonthStart(m => startOfMonth(addDays(endOfMonth(m), 1)))} />
+            <IconButton
+              icon="chevron-right"
+              label="Next month"
+              onPress={() => setMonthStart(m => startOfMonth(addDays(endOfMonth(m), 1)))}
+            />
           </View>
           <FlatList
             data={q.data ?? []}

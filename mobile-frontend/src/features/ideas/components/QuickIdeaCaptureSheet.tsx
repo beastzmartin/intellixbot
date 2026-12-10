@@ -9,15 +9,17 @@
  */
 
 import React, {useCallback, useEffect, useState} from 'react';
-import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import {StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
 import {Button} from '../../../design/components/Button';
-import {Modal} from '../../../design/components/Modal';
+import {Chip} from '../../../design/components/Chip';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
+import {Sheet} from '../../../design/components/Sheet';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {TextField} from '../../../design/components/TextField';
+import {spacing} from '../../../design/theme';
 import {VoiceCaptureBar} from '../../ai/components/VoiceCaptureBar';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {createIdea, fetchIdeasMeta, structureIdeaWithAi, transcribeIdeaAudio} from '../api/ideasApi';
@@ -48,8 +50,7 @@ export function QuickIdeaCaptureSheet({
   categories = ['GENERAL'],
   onClose,
   onSaved,
-}: Props): React.JSX.Element {
-  const tokens = useTheme();
+}: Props): React.JSX.Element | null {
   const canUseAi = useCapability('ai.ideas', scope) === 'allowed';
 
   const [title, setTitle] = useState('');
@@ -62,6 +63,7 @@ export function QuickIdeaCaptureSheet({
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [departmentIds, setDepartmentIds] = useState<string[]>([]);
+  const [showMore, setShowMore] = useState(false);
   const meta = useScopedQuery({
     scope,
     key: ['ideas', 'meta'],
@@ -208,107 +210,95 @@ export function QuickIdeaCaptureSheet({
     onClose();
   }, [title, description, scope, initialDraft?.id, category, priority, visibility, parsedTags, onSaved, onClose]);
 
+  if (!visible) {
+    return null;
+  }
+
+  const visLabel = VISIBILITIES.find(v => v.key === visibility)?.label ?? visibility;
+  const moreSummary = `${visLabel} · ${priority} · ${category}`;
+
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={[styles.backdrop, {backgroundColor: tokens.overlay}]}
-      >
-        <View style={[styles.sheet, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-          <View style={[styles.handle, {backgroundColor: tokens.borderDefault}]} />
-          <View style={styles.header}>
-            <Text variant="headingMd">Capture idea</Text>
-            <Pressable onPress={onClose}>
-              <Text variant="labelMd" color="secondary">
-                Close
-              </Text>
-            </Pressable>
-          </View>
-
-          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-            <Text variant="labelSm" color="secondary">
-              Title
+    <Sheet
+      title="Capture idea"
+      onClose={onClose}
+      maxHeight="90%"
+      footer={
+        <View style={styles.footer}>
+          {errorText != null && (
+            <Text variant="bodySm" color="danger">
+              {errorText}
             </Text>
-            <TextInput
-              value={title}
-              onChangeText={setTitle}
-              placeholder="What's on your mind?"
-              placeholderTextColor={tokens.textMuted}
-              style={[
-                styles.input,
-                {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-              ]}
+          )}
+          <Button label="Save idea" size="lg" loading={saving} onPress={() => void handleSave()} />
+          <Button label="Save offline draft" size="sm" variant="ghost" onPress={() => void handleSaveDraft()} />
+        </View>
+      }
+    >
+      <View style={styles.body}>
+        <TextField
+          label="Title"
+          value={title}
+          onChangeText={setTitle}
+          placeholder="What's on your mind?"
+        />
+
+        <TextField
+          label="Notes"
+          value={description}
+          onChangeText={setDescription}
+          placeholder="Write or speak your idea..."
+          multiline
+        />
+
+        {canUseAi && (
+          <>
+            <VoiceCaptureBar
+              scope={scope}
+              limits={{maxAudioBytes: 25 * 1024 * 1024, maxAudioSeconds: 900}}
+              onTranscribed={text =>
+                setDescription(prev => (prev.trim() === '' ? text : `${prev}\n${text}`))
+              }
+              transcribeOverride={async (s, audio, lang) => {
+                const res = await transcribeIdeaAudio(s, audio, lang);
+                if (!res.stillCurrent) {
+                  return {ok: false, error: 'Workspace changed.'};
+                }
+                if (res.result.ok) {
+                  return {ok: true, text: res.result.data.text};
+                }
+                return {ok: false, error: res.result.problem.detail ?? 'Transcription failed.'};
+              }}
             />
-
-            <Text variant="labelSm" color="secondary">
-              Notes
-            </Text>
-            <TextInput
-              value={description}
-              onChangeText={setDescription}
-              placeholder="Write or speak your idea..."
-              placeholderTextColor={tokens.textMuted}
-              multiline
-              style={[
-                styles.input,
-                styles.multiline,
-                {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-              ]}
+            <Button
+              label="Enhance with AI"
+              size="sm"
+              variant="secondary"
+              loading={enhancing}
+              onPress={() => void handleEnhanceWithAi()}
             />
+          </>
+        )}
 
-            {canUseAi && (
-              <>
-                <VoiceCaptureBar
-                  scope={scope}
-                  limits={{maxAudioBytes: 25 * 1024 * 1024, maxAudioSeconds: 900}}
-                  onTranscribed={text =>
-                    setDescription(prev => (prev.trim() === '' ? text : `${prev}\n${text}`))
-                  }
-                  transcribeOverride={async (s, audio, lang) => {
-                    const res = await transcribeIdeaAudio(s, audio, lang);
-                    if (!res.stillCurrent) {
-                      return {ok: false, error: 'Workspace changed.'};
-                    }
-                    if (res.result.ok) {
-                      return {ok: true, text: res.result.data.text};
-                    }
-                    return {ok: false, error: res.result.problem.detail ?? 'Transcription failed.'};
-                  }}
-                />
-                <Button
-                  label="Enhance with AI"
-                  size="sm"
-                  variant="secondary"
-                  loading={enhancing}
-                  onPress={() => void handleEnhanceWithAi()}
-                />
-              </>
-            )}
-
+        <MoreOptionsToggle
+          label="More options"
+          summary={moreSummary}
+          expanded={showMore}
+          onToggle={() => setShowMore(v => !v)}
+        >
+          <View style={styles.moreStack}>
             <Text variant="labelSm" color="secondary">
               Space
             </Text>
             <View style={styles.chipRow}>
-              {VISIBILITIES.map(v => {
-                const active = v.key === visibility;
-                return (
-                  <Pressable
-                    key={v.key}
-                    onPress={() => setVisibility(v.key)}
-                    style={[
-                      styles.chip,
-                      {
-                        borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
-                        backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
-                      },
-                    ]}
-                  >
-                    <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                      {v.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+              {VISIBILITIES.map(v => (
+                <Chip
+                  key={v.key}
+                  label={v.label}
+                  role="radio"
+                  selected={v.key === visibility}
+                  onPress={() => setVisibility(v.key)}
+                />
+              ))}
             </View>
 
             {visibility === 'DEPARTMENTS' && (
@@ -316,17 +306,17 @@ export function QuickIdeaCaptureSheet({
                 {shareable.map(d => {
                   const active = departmentIds.includes(d.id);
                   return (
-                    <Pressable
+                    <Chip
                       key={d.id}
-                      onPress={() => setDepartmentIds(active ? departmentIds.filter(x => x !== d.id) : [...departmentIds, d.id])}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{checked: active}}
-                      style={[styles.chip, {borderColor: active ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: active ? tokens.surfaceElevated : tokens.canvas}]}
-                    >
-                      <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                        {d.name}
-                      </Text>
-                    </Pressable>
+                      label={d.name}
+                      role="checkbox"
+                      selected={active}
+                      onPress={() =>
+                        setDepartmentIds(
+                          active ? departmentIds.filter(x => x !== d.id) : [...departmentIds, d.id],
+                        )
+                      }
+                    />
                   );
                 })}
                 {shareable.length === 0 && (
@@ -338,125 +328,49 @@ export function QuickIdeaCaptureSheet({
             )}
 
             <Text variant="labelSm" color="secondary">
-              Priority & Category
+              Priority & category
             </Text>
             <View style={styles.chipRow}>
-              {PRIORITIES.map(p => {
-                const active = p === priority;
-                return (
-                  <Pressable
-                    key={p}
-                    onPress={() => setPriority(p)}
-                    style={[
-                      styles.chip,
-                      {
-                        borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
-                        backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
-                      },
-                    ]}
-                  >
-                    <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                      {p}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-              {categories.slice(0, 6).map(cat => {
-                const active = cat === category;
-                return (
-                  <Pressable
-                    key={cat}
-                    onPress={() => setCategory(cat)}
-                    style={[
-                      styles.chip,
-                      {
-                        borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
-                        backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
-                      },
-                    ]}
-                  >
-                    <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                      {cat}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+              {PRIORITIES.map(p => (
+                <Chip
+                  key={p}
+                  label={p}
+                  role="radio"
+                  selected={p === priority}
+                  onPress={() => setPriority(p)}
+                />
+              ))}
+              {categories.slice(0, 6).map(cat => (
+                <Chip
+                  key={cat}
+                  label={cat}
+                  role="radio"
+                  selected={cat === category}
+                  onPress={() => setCategory(cat)}
+                />
+              ))}
             </View>
 
-            <Text variant="labelSm" color="secondary">
-              Tags (comma separated)
-            </Text>
-            <TextInput
+            <TextField
+              label="Tags (comma separated)"
               value={tagsRaw}
               onChangeText={setTagsRaw}
               placeholder="onboarding, product, q4"
-              placeholderTextColor={tokens.textMuted}
-              style={[
-                styles.input,
-                {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-              ]}
             />
 
             <Text variant="bodySm" color="muted">
               Workspace: {scope.workspaceName}
             </Text>
-
-            {errorText != null && (
-              <Text variant="bodySm" color="danger">
-                {errorText}
-              </Text>
-            )}
-
-            <View style={styles.footer}>
-              <Button label="Save idea" size="lg" loading={saving} onPress={() => void handleSave()} />
-              <Button label="Save offline draft" size="sm" variant="ghost" onPress={() => void handleSaveDraft()} />
-            </View>
-          </ScrollView>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+          </View>
+        </MoreOptionsToggle>
+      </View>
+    </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {flex: 1, justifyContent: 'flex-end'},
-  sheet: {
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    borderTopWidth: hairlineWidth,
-    maxHeight: '90%',
-    paddingBottom: spacing.xl,
-  },
-  handle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    alignSelf: 'center',
-    marginTop: spacing.sm,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: spacing.base,
-    paddingVertical: spacing.md,
-  },
   body: {paddingHorizontal: spacing.base, gap: spacing.sm, paddingBottom: spacing.lg},
-  input: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    fontFamily: fontFamilies.sansRegular,
-    fontSize: 14,
-  },
-  multiline: {minHeight: 88, textAlignVertical: 'top'},
+  moreStack: {gap: spacing.sm},
   chipRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  chip: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-  },
-  footer: {gap: spacing.xs, marginTop: spacing.xs},
+  footer: {gap: spacing.xs},
 });

@@ -114,4 +114,103 @@ describe('Prompt 7 mobile cache clearing & offline replay reauthorization (HIER-
     expect(items[0]?.status).toBe('failed');
     expect(items[0]?.conflictCode).toBe('PERMISSION_REVOKED');
   });
+
+  it('tracks activeModule changes, falls back to tasks when restricted, and invalidates cache when memberModuleAccess changes', async () => {
+    const cleaned: Array<{ws: string; reason: string}> = [];
+    const prefUpdates: Array<{ws: string; mod: string}> = [];
+
+    const wsOne: MeContext['workspaces'][number] = {
+      id: 'ws-A',
+      name: 'WS A',
+      type: 'ORGANIZATION',
+      status: 'ACTIVE',
+      isOwner: false,
+      isPersonal: false,
+      memberType: 'EMPLOYEE',
+      enabledModules: ['tasks', 'attendance', 'hrms'],
+      memberModuleAccess: {hrms: true, attendance: true},
+      signInRequirements: [],
+      organization: {id: 'org-1', name: 'Org One', slug: 'org-1'},
+    };
+    const wsTwo: MeContext['workspaces'][number] = {
+      id: 'ws-B',
+      name: 'WS B (Tasks Only)',
+      type: 'PERSONAL',
+      status: 'ACTIVE',
+      isOwner: true,
+      isPersonal: true,
+      enabledModules: ['tasks'],
+      signInRequirements: [],
+      organization: null,
+    };
+    let wsAList: MeContext['workspaces'] = [wsOne, wsTwo];
+
+    const deps: ContextStoreDeps = {
+      fetchContext: async () => makeContext(wsAList, ['task.read', 'attendance.view', 'hrms.view']),
+      postSwitch: async id => ({
+        ok: true,
+        status: 200,
+        data: {
+          success: true,
+          activeWorkspaceId: id,
+          activeModule: id === 'ws-B' ? 'tasks' : 'hrms',
+          workspace: {
+            id,
+            name: id === 'ws-B' ? 'WS B (Tasks Only)' : 'WS A',
+            type: id === 'ws-B' ? 'PERSONAL' : 'ORGANIZATION',
+            status: 'ACTIVE',
+            isOwner: id === 'ws-B',
+            isPersonal: id === 'ws-B',
+            memberType: id === 'ws-B' ? 'OWNER' : 'EMPLOYEE',
+            enabledModules: id === 'ws-B' ? ['tasks'] : ['tasks', 'attendance', 'hrms'],
+            memberModuleAccess: {},
+            role: null,
+            organization: null,
+          },
+          effectivePermissions: ['task.read'],
+        },
+      }),
+      fetchPermissions: async () => ({ok: true, status: 200, data: ['task.read', 'attendance.view', 'hrms.view']}),
+      updateModulePreference: (ws, mod) => {
+        prefUpdates.push({ws, mod});
+      },
+      hints: {read: async () => null, write: async () => undefined, clear: async () => undefined},
+      announce: () => undefined,
+      onScopeRevokedOrChanged: (prev, reason) => {
+        cleaned.push({ws: prev.workspaceId, reason});
+      },
+    };
+
+    const store = new WorkspaceContextStore(deps);
+    store.start('s-mod');
+    await new Promise(r => setTimeout(r, 15));
+
+    const epochBefore = store.epoch;
+    store.setActiveModule('hrms');
+    expect(store.currentScope()?.activeModule).toBe('hrms');
+    expect(store.epoch).toBe(epochBefore);
+    expect(prefUpdates).toEqual([{ws: 'ws-A', mod: 'hrms'}]);
+
+    // Server revokes memberModuleAccess.hrms via revalidate -> triggers grants_changed cleanup and falls back activeModule -> 'tasks'
+    wsAList = [
+      {
+        ...wsOne,
+        memberModuleAccess: {hrms: false, attendance: true},
+      },
+      wsTwo,
+    ];
+    await store.revalidate();
+    expect(cleaned).toEqual([{ws: 'ws-A', reason: 'grants_changed'}]);
+    expect(store.currentScope()?.activeModule).toBe('tasks');
+
+    // Attempting to switch to unavailable 'hrms' clamps safely to 'tasks'
+    store.setActiveModule('hrms');
+    expect(store.currentScope()?.activeModule).toBe('tasks');
+
+    // Switching into Personal workspace ws-B keeps activeModule === 'tasks'
+    store.switchTo('ws-B');
+    await new Promise(r => setTimeout(r, 15));
+    expect(store.currentScope()?.workspaceId).toBe('ws-B');
+    expect(store.currentScope()?.activeModule).toBe('tasks');
+  });
 });

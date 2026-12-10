@@ -1,22 +1,30 @@
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useMemo, useRef, useState} from 'react';
-import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
+import {Pressable, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 import {z} from 'zod';
 
 import {useCapability} from '../../../access/usePermission';
+import {DateField} from '../../../components/DateField';
 import {formatDayKey, toDayKey} from '../../../components/dates';
 import {Panel} from '../../../components/Panel';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
+import {TimePickerSheet} from '../../../design/components/DateTimePickerSheet';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
+import {Icon} from '../../../design/components/Icon';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
 import {Segmented} from '../../../design/components/Segmented';
 import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {useDisplayPrefs} from '../../../i18n';
 import {getFilePicker} from '../../../infrastructure/files/filePicker';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -47,6 +55,7 @@ import {
   type MobileUnifiedApprovalItem,
   type MobileUnifiedApprovalsResponse,
 } from '../api';
+import {buildHumanSnapshotDiff, formatReadablePayloadLines} from '../snapshotDiff';
 
 type Props = NativeStackScreenProps<WorkspaceStackParamList, 'AttendanceRequests'>;
 
@@ -127,6 +136,7 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
   const scope = useScope();
   const online = useIsOnline();
   const tokens = useTheme();
+  const prefs = useDisplayPrefs();
   const canView = useCapability('attendance.view') === 'allowed';
   const canHrmsDir = useCapability('hrms.directory') === 'allowed';
 
@@ -161,7 +171,10 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [commentText, setCommentText] = useState('');
   const [resubmitRemarks, setResubmitRemarks] = useState('');
-  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  const [confirmWithdraw, setConfirmWithdraw] = useState<'unified' | 'workforce' | null>(null);
+  const [timePickerTarget, setTimePickerTarget] = useState<'in' | 'out' | null>(null);
+  const [peerSearch, setPeerSearch] = useState('');
+  const [showRawPayload, setShowRawPayload] = useState(false);
 
   const unifiedQ = useCachedScopedQuery<MobileUnifiedApprovalsResponse>({
     scope,
@@ -203,7 +216,7 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
     if (!picker.isAvailable()) {
       setSubmitFeedback({
         kind: 'error',
-        text: 'Native document picker is not linked in this build. Paste an evidence URL or submit with your reason.',
+        text: 'File attachments are unavailable on this device. Paste an evidence link or submit with your reason.',
       });
       return;
     }
@@ -369,7 +382,8 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
     setSelectedWorkforce(null);
     setDetailData(null);
     setActionNotice(null);
-    setConfirmWithdraw(false);
+    setConfirmWithdraw(null);
+    setShowRawPayload(false);
     setResubmitRemarks('');
     setCommentText('');
     setDetailBusy(true);
@@ -388,7 +402,8 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
     setSelectedUnified(null);
     setDetailData(null);
     setActionNotice(null);
-    setConfirmWithdraw(false);
+    setConfirmWithdraw(null);
+    setShowRawPayload(false);
   };
 
   const filteredUnified = useMemo(() => {
@@ -459,31 +474,39 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
             ))}
           </View>
 
-          <TextField
-            label="Target date (YYYY-MM-DD)"
+          <DateField
+            label="Target date"
             value={targetDate}
-            onChangeText={setTargetDate}
-            placeholder="2026-12-08"
+            onChange={setTargetDate}
+            clearable={false}
           />
 
           {(kind === 'REGULARIZATION' || kind === 'CORRECTION' || kind === 'DISPUTE') && (
             <View style={styles.timeRow}>
-              <View style={styles.flex1}>
-                <TextField
-                  label="Check-in time (HH:MM)"
-                  value={checkInHhmm}
-                  onChangeText={setCheckInHhmm}
-                  placeholder="09:00"
-                />
-              </View>
-              <View style={styles.flex1}>
-                <TextField
-                  label="Check-out time (HH:MM)"
-                  value={checkOutHhmm}
-                  onChangeText={setCheckOutHhmm}
-                  placeholder="18:00"
-                />
-              </View>
+              <Pressable
+                onPress={() => setTimePickerTarget('in')}
+                accessibilityRole="button"
+                accessibilityLabel="Pick check-in time"
+                style={[styles.timePickerTile, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+              >
+                <View>
+                  <Text variant="caption" color="secondary">Check-in time</Text>
+                  <Text variant="numericTabular">{checkInHhmm}</Text>
+                </View>
+                <Icon name="clock" size={16} color={tokens.textMuted} />
+              </Pressable>
+              <Pressable
+                onPress={() => setTimePickerTarget('out')}
+                accessibilityRole="button"
+                accessibilityLabel="Pick check-out time"
+                style={[styles.timePickerTile, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+              >
+                <View>
+                  <Text variant="caption" color="secondary">Check-out time</Text>
+                  <Text variant="numericTabular">{checkOutHhmm}</Text>
+                </View>
+                <Icon name="clock" size={16} color={tokens.textMuted} />
+              </Pressable>
             </View>
           )}
 
@@ -651,29 +674,66 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
       )}
 
       {peerSheetOpen && (
-        <Sheet title="Select coworker for shift swap" onClose={() => setPeerSheetOpen(false)}>
+        <Sheet title="Select coworker for shift swap" onClose={() => { setPeerSheetOpen(false); setPeerSearch(''); }}>
           <View style={styles.sheetBody}>
+            <SearchField
+              value={peerSearch}
+              onChangeText={setPeerSearch}
+              placeholder="Search coworker by name or code..."
+              accessibilityLabel="Search coworker"
+            />
             {directoryQ.data == null ? (
-              <Text variant="bodySm" color="muted">
-                {directoryQ.status === 'loading' ? 'Loading coworkers…' : 'Employee directory unavailable.'}
-              </Text>
+              directoryQ.status === 'loading' ? (
+                <SkeletonList rows={3} />
+              ) : (
+                <Text variant="bodySm" color="muted">
+                  Employee directory unavailable.
+                </Text>
+              )
             ) : (
-              directoryQ.data.items.map(emp => (
-                <ListRow
-                  key={emp.id}
-                  title={emp.fullName}
-                  subtitle={`${emp.employeeCode}${emp.department ? ` · ${emp.department.name}` : ''}`}
-                  showChevron
-                  onPress={() => {
-                    setPeerEmployee(emp);
-                    setPeerSheetOpen(false);
-                  }}
-                />
-              ))
+              directoryQ.data.items
+                .filter(emp => {
+                  const q = peerSearch.trim().toLowerCase();
+                  if (!q) {
+                    return true;
+                  }
+                  return (
+                    emp.fullName.toLowerCase().includes(q) ||
+                    emp.employeeCode.toLowerCase().includes(q)
+                  );
+                })
+                .map(emp => (
+                  <ListRow
+                    key={emp.id}
+                    title={emp.fullName}
+                    subtitle={`${emp.employeeCode}${emp.department ? ` · ${emp.department.name}` : ''}`}
+                    showChevron
+                    onPress={() => {
+                      setPeerEmployee(emp);
+                      setPeerSheetOpen(false);
+                      setPeerSearch('');
+                    }}
+                  />
+                ))
             )}
           </View>
         </Sheet>
       )}
+
+      <TimePickerSheet
+        visible={timePickerTarget != null}
+        title={timePickerTarget === 'in' ? 'Check-in time' : 'Check-out time'}
+        value={timePickerTarget === 'in' ? checkInHhmm : checkOutHhmm}
+        onSelect={next => {
+          if (timePickerTarget === 'in') {
+            setCheckInHhmm(next);
+          } else if (timePickerTarget === 'out') {
+            setCheckOutHhmm(next);
+          }
+          setTimePickerTarget(null);
+        }}
+        onClose={() => setTimePickerTarget(null)}
+      />
 
       {(selectedUnified != null || selectedWorkforce != null) && (
         <Sheet
@@ -682,13 +742,12 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
             setSelectedUnified(null);
             setSelectedWorkforce(null);
             setDetailData(null);
+            setConfirmWithdraw(null);
           }}
         >
           <View style={styles.sheetBody}>
             {detailBusy ? (
-              <Text variant="bodySm" color="muted">
-                Loading full approval timeline…
-              </Text>
+              <SkeletonList rows={3} />
             ) : selectedUnified != null ? (
               <>
                 <View style={styles.spaceBetween}>
@@ -709,19 +768,62 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
                   </Text>
                 )}
 
-                {detailData?.comparison != null && (
-                  <View style={[styles.diffBox, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
-                    <Text variant="labelSm" color="secondary">
-                      Before vs Requested
-                    </Text>
-                    <Text variant="caption" color="muted">
-                      Before: {JSON.stringify(detailData.comparison.savedBefore ?? {})}
-                    </Text>
-                    <Text variant="caption" color="primary">
-                      After: {JSON.stringify(detailData.comparison.savedAfter ?? {})}
-                    </Text>
-                  </View>
-                )}
+                {detailData?.comparison != null && (() => {
+                  const diffs = buildHumanSnapshotDiff(
+                    detailData.comparison.savedBefore,
+                    detailData.comparison.savedAfter,
+                    {timeZone: prefs.workspaceTimezone, hour12: prefs.timeFormat !== '24H'},
+                  );
+                  const beforeLines = formatReadablePayloadLines(detailData.comparison.savedBefore, {
+                    timeZone: prefs.workspaceTimezone,
+                    hour12: prefs.timeFormat !== '24H',
+                  });
+                  const afterLines = formatReadablePayloadLines(detailData.comparison.savedAfter, {
+                    timeZone: prefs.workspaceTimezone,
+                    hour12: prefs.timeFormat !== '24H',
+                  });
+                  return (
+                    <View style={[styles.diffBox, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+                      <Text variant="labelSm" color="secondary">
+                        Before vs Requested
+                      </Text>
+                      {diffs.length === 0 ? (
+                        <Text variant="caption" color="muted">
+                          No recorded field changes.
+                        </Text>
+                      ) : (
+                        diffs.map(d => (
+                          <View key={d.key} style={styles.diffRow}>
+                            <Text variant="caption" color="secondary">{d.label}</Text>
+                            <Text variant="bodySm" color="primary">
+                              {d.before} → {d.after}
+                            </Text>
+                          </View>
+                        ))
+                      )}
+                      {(beforeLines.length > 0 || afterLines.length > 0) && (
+                        <MoreOptionsToggle
+                          label="Technical payload"
+                          expanded={showRawPayload}
+                          onToggle={() => setShowRawPayload(v => !v)}
+                        >
+                          <View style={styles.diffPayload}>
+                            {beforeLines.length > 0 && (
+                              <Text variant="caption" color="muted">
+                                Recorded: {beforeLines.join(' · ')}
+                              </Text>
+                            )}
+                            {afterLines.length > 0 && (
+                              <Text variant="caption" color="secondary">
+                                Requested: {afterLines.join(' · ')}
+                              </Text>
+                            )}
+                          </View>
+                        </MoreOptionsToggle>
+                      )}
+                    </View>
+                  );
+                })()}
 
                 {(detailData?.comments ?? []).length > 0 && (
                   <View style={styles.fieldGap}>
@@ -807,42 +909,13 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
                 )}
 
                 {selectedUnified.status.toUpperCase() === 'PENDING' && (
-                  <View style={styles.fieldGap}>
-                    {!confirmWithdraw ? (
-                      <Button
-                        label="Withdraw request"
-                        variant="destructive"
-                        size="sm"
-                        disabled={!online || actionBusy}
-                        onPress={() => setConfirmWithdraw(true)}
-                      />
-                    ) : (
-                      <View style={styles.chipWrap}>
-                        <Button
-                          label="Confirm withdraw"
-                          variant="destructive"
-                          size="sm"
-                          loading={actionBusy}
-                          disabled={actionBusy}
-                          onPress={async () => {
-                            setActionBusy(true);
-                            try {
-                              const r = await withdrawUnifiedAttendanceApproval(scope, selectedUnified.id, 'Withdrawn on mobile');
-                              if (r.result.ok) {
-                                refreshAll();
-                                setSelectedUnified(null);
-                              } else {
-                                setActionNotice(r.result.problem.detail ?? 'Could not withdraw request.');
-                              }
-                            } finally {
-                              setActionBusy(false);
-                            }
-                          }}
-                        />
-                        <Button label="Cancel" variant="ghost" size="sm" onPress={() => setConfirmWithdraw(false)} />
-                      </View>
-                    )}
-                  </View>
+                  <Button
+                    label="Withdraw request"
+                    variant="destructive"
+                    size="sm"
+                    disabled={!online || actionBusy}
+                    onPress={() => setConfirmWithdraw('unified')}
+                  />
                 )}
               </>
             ) : selectedWorkforce != null ? (
@@ -862,41 +935,13 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
                   <Text variant="bodySm">{selectedWorkforce.reason}</Text>
                 )}
                 {selectedWorkforce.status.toUpperCase() === 'PENDING' && (
-                  <View style={styles.fieldGap}>
-                    {!confirmWithdraw ? (
-                      <Button
-                        label="Withdraw workforce request"
-                        variant="destructive"
-                        size="sm"
-                        disabled={!online || actionBusy}
-                        onPress={() => setConfirmWithdraw(true)}
-                      />
-                    ) : (
-                      <View style={styles.chipWrap}>
-                        <Button
-                          label="Confirm withdraw"
-                          variant="destructive"
-                          size="sm"
-                          loading={actionBusy}
-                          onPress={async () => {
-                            setActionBusy(true);
-                            try {
-                              const r = await withdrawHrmsWorkforceRequest(scope, selectedWorkforce.id, 'Withdrawn on mobile');
-                              if (r.result.ok) {
-                                refreshAll();
-                                setSelectedWorkforce(null);
-                              } else {
-                                setActionNotice(r.result.problem.detail ?? 'Could not withdraw request.');
-                              }
-                            } finally {
-                              setActionBusy(false);
-                            }
-                          }}
-                        />
-                        <Button label="Cancel" variant="ghost" size="sm" onPress={() => setConfirmWithdraw(false)} />
-                      </View>
-                    )}
-                  </View>
+                  <Button
+                    label="Withdraw workforce request"
+                    variant="destructive"
+                    size="sm"
+                    disabled={!online || actionBusy}
+                    onPress={() => setConfirmWithdraw('workforce')}
+                  />
                 )}
               </>
             ) : null}
@@ -909,6 +954,41 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
           </View>
         </Sheet>
       )}
+
+      <ConfirmActionSheet
+        visible={confirmWithdraw != null}
+        title="Withdraw request?"
+        summary="This cancels your pending request and stops approver review."
+        confirmLabel="Withdraw request"
+        destructive
+        busy={actionBusy}
+        onClose={() => setConfirmWithdraw(null)}
+        onConfirm={async () => {
+          setActionBusy(true);
+          try {
+            if (confirmWithdraw === 'unified' && selectedUnified != null) {
+              const r = await withdrawUnifiedAttendanceApproval(scope, selectedUnified.id, 'Withdrawn on mobile');
+              if (r.result.ok) {
+                refreshAll();
+                setSelectedUnified(null);
+              } else {
+                setActionNotice(r.result.problem.detail ?? 'Could not withdraw request.');
+              }
+            } else if (confirmWithdraw === 'workforce' && selectedWorkforce != null) {
+              const r = await withdrawHrmsWorkforceRequest(scope, selectedWorkforce.id, 'Withdrawn on mobile');
+              if (r.result.ok) {
+                refreshAll();
+                setSelectedWorkforce(null);
+              } else {
+                setActionNotice(r.result.problem.detail ?? 'Could not withdraw request.');
+              }
+            }
+          } finally {
+            setActionBusy(false);
+            setConfirmWithdraw(null);
+          }
+        }}
+      />
     </ScrollView>
   );
 }
@@ -920,10 +1000,23 @@ const styles = StyleSheet.create({
   sectionTop: {marginTop: spacing.sm},
   chipWrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, alignItems: 'center'},
   timeRow: {flexDirection: 'row', gap: spacing.sm},
-  flex1: {flex: 1},
+  timePickerTile: {
+    flex: 1,
+    minHeight: 48,
+    borderWidth: hairlineWidth,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+  },
   fieldGap: {gap: spacing.xs},
   sheetBody: {padding: spacing.base, gap: spacing.sm},
   spaceBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm},
   diffBox: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs},
+  diffRow: {gap: 2},
+  diffPayload: {gap: 4, paddingTop: spacing.xs},
   commentBox: {borderWidth: hairlineWidth, borderRadius: radius.sm, padding: spacing.xs + 2},
 });

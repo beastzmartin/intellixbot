@@ -1,19 +1,20 @@
 /**
- * Device file picking (repo unit 10, task attachments).
+ * Device file picking backed by `@react-native-documents/picker` (DEC-132).
  *
- * No document/image picker library is approved for this app yet
- * (`.ai/DECISIONS.md` DEC-132, PROPOSED). This adapter looks for a native
- * module `AtmpDocumentPicker.pickDocument()` and FAILS CLOSED with
- * `FILE_PICKER_UNAVAILABLE` when it is not linked. Screens check
- * `isAvailable()` first and keep every other file action (linking an existing
- * stored file, preview, remove) usable without it.
+ * Checks whether the `RNDocumentPicker` TurboModule (or custom `AtmpDocumentPicker`,
+ * or browser file input on Web) is linked before opening the picker, and FAILS
+ * CLOSED with `FILE_PICKER_UNAVAILABLE` in environments without native linking
+ * (such as unlinked shells or default Node Jest tests). Screens check
+ * `isAvailable()` first and keep asset-ID linking usable without it.
  *
- * The adapter returns a file reference only (uri, name, type, size). Bytes are
- * never read into JS or written anywhere by the app; the multipart upload
- * streams from the uri.
+ * The adapter returns a file reference only (`uri`, `name`, `mimeType`,
+ * `sizeBytes`). Bytes are streamed from the `uri` at upload time.
  */
 
-import {NativeModules} from 'react-native';
+import type {pick as LibPickFn} from '@react-native-documents/picker';
+import {NativeModules, Platform} from 'react-native';
+
+import {getTurboModule} from '../native/turboModule';
 
 export interface PickedFile {
   readonly uri: string;
@@ -34,9 +35,37 @@ interface NativePickerShape {
   pickDocument?: () => Promise<unknown>;
 }
 
-function nativeModule(): NativePickerShape | null {
+interface DocumentPickerModuleShape {
+  pick: typeof LibPickFn;
+  errorCodes: {OPERATION_CANCELED: string};
+  isErrorWithCode: (err: unknown) => err is {code: string};
+}
+
+function legacyNativeModule(): NativePickerShape | null {
   const mod = (NativeModules as Record<string, unknown>).AtmpDocumentPicker;
   return typeof mod === 'object' && mod !== null ? (mod as NativePickerShape) : null;
+}
+
+function hasDocumentPickerRuntime(): boolean {
+  if (Platform.OS === 'web') {
+    return (globalThis as {document?: unknown}).document != null;
+  }
+  const hasTurbo = getTurboModule('RNDocumentPicker') != null;
+  const hasNative = (NativeModules as Record<string, unknown>).RNDocumentPicker != null;
+  return hasTurbo || hasNative;
+}
+
+function loadDocumentPickerModule(): DocumentPickerModuleShape | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('@react-native-documents/picker') as Partial<DocumentPickerModuleShape>;
+    if (typeof mod?.pick === 'function' && typeof mod?.isErrorWithCode === 'function' && mod.errorCodes != null) {
+      return mod as DocumentPickerModuleShape;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 /** Accepts only a well-formed native answer; anything else is treated as no file. */
@@ -56,13 +85,29 @@ export function normalisePickedFile(raw: unknown): PickedFile | null {
 }
 
 const nativeAdapter: FilePickerAdapter = {
-  isAvailable: () => typeof nativeModule()?.pickDocument === 'function',
+  isAvailable: () => hasDocumentPickerRuntime() || typeof legacyNativeModule()?.pickDocument === 'function',
   async pickFile(): Promise<PickedFile | null> {
-    const mod = nativeModule();
-    if (typeof mod?.pickDocument !== 'function') {
-      throw new Error(`${FILE_PICKER_UNAVAILABLE}: picking files from the device needs a native document picker (pending approval).`);
+    if (hasDocumentPickerRuntime()) {
+      const lib = loadDocumentPickerModule();
+      if (lib == null) {
+        throw new Error(`${FILE_PICKER_UNAVAILABLE}: document picker module failed to load.`);
+      }
+      try {
+        const picked = await lib.pick({allowMultiSelection: false});
+        const first = Array.isArray(picked) ? picked[0] : picked;
+        return normalisePickedFile(first ?? null);
+      } catch (err) {
+        if (lib.isErrorWithCode(err) && err.code === lib.errorCodes.OPERATION_CANCELED) {
+          return null;
+        }
+        throw err;
+      }
     }
-    return normalisePickedFile(await mod.pickDocument());
+    const legacy = legacyNativeModule();
+    if (typeof legacy?.pickDocument === 'function') {
+      return normalisePickedFile(await legacy.pickDocument());
+    }
+    throw new Error(`${FILE_PICKER_UNAVAILABLE}: picking files from the device needs a linked document picker.`);
   },
 };
 
@@ -72,7 +117,7 @@ export function getFilePicker(): FilePickerAdapter {
   return active;
 }
 
-/** Test seam (and the hook for the approved native module once it exists). */
+/** Test seam (and the hook for overrides in tests). */
 export function setFilePickerAdapter(adapter: FilePickerAdapter | null): void {
   active = adapter ?? nativeAdapter;
 }
@@ -83,7 +128,11 @@ export function setFilePickerAdapter(adapter: FilePickerAdapter | null): void {
  * Native supports for local uris; refuses anything over `maxBytes` before
  * reading. Fails with a clear message instead of guessing.
  */
-export async function readPickedFileBase64(file: PickedFile, maxBytes: number, fetchImpl: typeof fetch = fetch): Promise<{ok: true; base64: string} | {ok: false; message: string}> {
+export async function readPickedFileBase64(
+  file: PickedFile,
+  maxBytes: number,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ok: true; base64: string} | {ok: false; message: string}> {
   if (file.sizeBytes > maxBytes) {
     return {ok: false, message: 'This file is too large to upload from the phone.'};
   }
@@ -99,6 +148,6 @@ export async function readPickedFileBase64(file: PickedFile, maxBytes: number, f
     const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
     return base64 === '' ? {ok: false, message: 'The file could not be read.'} : {ok: true, base64};
   } catch {
-    return {ok: false, message: 'The file could not be read on this device.'};
+    return {ok: false, message: 'The file could not be read from the device.'};
   }
 }

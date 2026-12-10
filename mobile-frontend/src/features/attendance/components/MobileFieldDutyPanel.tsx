@@ -6,8 +6,10 @@ import {StyleSheet, View} from 'react-native';
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {ListRow} from '../../../design/components/ListRow';
 import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag, type StatusSemantic} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
@@ -47,6 +49,12 @@ const MODE_OPTIONS: Array<{value: 'OFFICE' | 'FIELD' | 'TRAVEL' | 'WAITING' | 'R
 ];
 
 const OUTCOME_OPTIONS = ['COMPLETED_AS_PLANNED', 'CLIENT_UNAVAILABLE', 'RESCHEDULED', 'PARTIAL'] as const;
+const OUTCOME_LABEL: Readonly<Record<(typeof OUTCOME_OPTIONS)[number], string>> = {
+  COMPLETED_AS_PLANNED: 'Completed as planned',
+  CLIENT_UNAVAILABLE: 'Client unavailable',
+  RESCHEDULED: 'Rescheduled',
+  PARTIAL: 'Partial',
+};
 
 function visitStatusSemantic(status: string): StatusSemantic {
   switch (status) {
@@ -98,6 +106,7 @@ export function MobileFieldDutyPanel({
   const [tempLon, setTempLon] = useState('');
   const [tempRadius, setTempRadius] = useState('150');
   const [tempReason, setTempReason] = useState('');
+  const [tempCoordsOpen, setTempCoordsOpen] = useState(false);
   const [gpsFillBusy, setGpsFillBusy] = useState(false);
 
   const [wmReqOpen, setWmReqOpen] = useState(false);
@@ -484,27 +493,42 @@ export function MobileFieldDutyPanel({
       {tempOpen && (
         <View style={[styles.card, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}>
           <View style={styles.rowBetween}>
-            <Text variant="labelMd">Temporary Location Authorization</Text>
+            <Text variant="labelMd">Temporary location request</Text>
             <Button
-              label={gpsFillBusy ? 'Locating…' : 'Use Current GPS'}
+              label={gpsFillBusy ? 'Locating…' : tempLat !== '' ? 'Refresh GPS' : 'Use current GPS'}
+              icon="pin"
               size="sm"
               variant="secondary"
               loading={gpsFillBusy}
               onPress={() => void prefillGps()}
             />
           </View>
+          {tempLat !== '' && tempLon !== '' && (
+            <Text variant="caption" color="secondary">
+              GPS captured ({Number(tempLat).toFixed(4)}, {Number(tempLon).toFixed(4)}) · Radius {tempRadius || '150'}m
+            </Text>
+          )}
           <TextField label="Site / Client label" value={tempLabel} onChangeText={setTempLabel} placeholder="e.g. Acme Warehouse" />
-          <View style={styles.row}>
-            <View style={styles.flexOne}>
-              <TextField label="Latitude" value={tempLat} onChangeText={setTempLat} keyboardType="numeric" />
-            </View>
-            <View style={styles.flexOne}>
-              <TextField label="Longitude" value={tempLon} onChangeText={setTempLon} keyboardType="numeric" />
-            </View>
-          </View>
-          <TextField label="Radius (meters)" value={tempRadius} onChangeText={setTempRadius} keyboardType="numeric" />
           <TextField label="Reason" value={tempReason} onChangeText={setTempReason} placeholder="On-site audit / delivery" />
-          <Button label="Submit Authorization" loading={busy} disabled={!online || busy} onPress={() => void submitTempLocation()} />
+          <MoreOptionsToggle
+            label="Enter coordinates manually"
+            summary={tempLat !== '' && tempLon !== '' ? `${tempLat}, ${tempLon}` : 'Optional manual pin'}
+            expanded={tempCoordsOpen || (tempLat === '' && !gpsFillBusy && gpsGuidance != null)}
+            onToggle={() => setTempCoordsOpen(v => !v)}
+          >
+            <View style={styles.listGap}>
+              <View style={styles.row}>
+                <View style={styles.flexOne}>
+                  <TextField label="Latitude" value={tempLat} onChangeText={setTempLat} keyboardType="numeric" />
+                </View>
+                <View style={styles.flexOne}>
+                  <TextField label="Longitude" value={tempLon} onChangeText={setTempLon} keyboardType="numeric" />
+                </View>
+              </View>
+              <TextField label="Radius (meters)" value={tempRadius} onChangeText={setTempRadius} keyboardType="numeric" />
+            </View>
+          </MoreOptionsToggle>
+          <Button label="Submit authorization" loading={busy} disabled={!online || busy} onPress={() => void submitTempLocation()} />
         </View>
       )}
 
@@ -556,7 +580,7 @@ export function MobileFieldDutyPanel({
               {v.status === 'IN_PROGRESS' && (
                 <View style={styles.chipWrap}>
                   {OUTCOME_OPTIONS.map(o => (
-                    <Chip key={o} label={o.replace(/_/g, ' ')} selected={outcome === o} onPress={() => setOutcome(o)} />
+                    <Chip key={o} label={OUTCOME_LABEL[o]} role="radio" selected={outcome === o} onPress={() => setOutcome(o)} />
                   ))}
                 </View>
               )}
@@ -583,7 +607,7 @@ export function MobileFieldDutyPanel({
         </Text>
       )}
 
-      {loading && <Text variant="caption" color="muted">Refreshing field data…</Text>}
+      {loading && <SkeletonList rows={2} />}
       {notice != null && (
         <Text
           variant="bodySm"
@@ -612,9 +636,7 @@ export function MobileFieldDutyPanel({
         <Sheet title="Daily Field Timeline" onClose={() => setTimelineOpen(false)}>
           <View style={styles.sheetBody}>
             {timeline == null ? (
-              <Text variant="bodySm" color="muted">
-                Loading field timeline…
-              </Text>
+              <SkeletonList rows={3} />
             ) : (
               <>
                 <StatusTag

@@ -34,6 +34,7 @@ import {
   PermissionKey,
   PermissionScope,
   PERMISSION_SCOPE_RANK,
+  canDelegatePermissionScope,
   OWNER_ONLY_PERMISSIONS,
   ORG_INHERITED_WORKSPACE_CAPABILITIES,
   ORG_INHERITED_WORKSPACE_CAPABILITY_SET,
@@ -1384,9 +1385,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
         }
         if (rp.scope) {
           const actorScope = await this.getEffectiveScope(actorId, key, context);
-          const targetRank = PERMISSION_SCOPE_RANK[rp.scope as PermissionScope] ?? 6;
-          const actorRank = PERMISSION_SCOPE_RANK[actorScope] ?? 0;
-          if (actorRank > 0 && targetRank > actorRank) {
+          if (!canDelegatePermissionScope(actorScope, rp.scope as PermissionScope)) {
             throw new ForbiddenException({
               code: 'SCOPE_DELEGATION_DENIED',
               message: `Privilege escalation blocked: You cannot grant scope '${rp.scope}' for '${key}' beyond your own scope '${actorScope}'.`,
@@ -1407,12 +1406,29 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     const actorPermissions = await this.getUserEffectivePermissions(actorId, context);
     const actorPermSet = new Set(actorPermissions);
 
-    for (const rp of targetRole.permissions) {
-      if (!actorPermSet.has(rp.permission.key)) {
+    for (const rp of targetRole.permissions as any[]) {
+      if (rp.granted === false) continue;
+      const key = rp.permission.key;
+      if (OWNER_ONLY_PERMISSIONS.includes(key as PermissionKey)) {
+        throw new ForbiddenException({
+          code: 'OWNER_ONLY_PERMISSION_PROTECTED',
+          message: `Cannot delegate owner-only permission '${key}'.`,
+        });
+      }
+      if (!actorPermSet.has(key)) {
         throw new ForbiddenException({
           code: 'PERMISSION_DELEGATION_DENIED',
-          message: `Privilege escalation blocked: You cannot assign or create a role with permission '${rp.permission.key}' because you do not hold it yourself.`,
+          message: `Privilege escalation blocked: You cannot assign or create a role with permission '${key}' because you do not hold it yourself.`,
         });
+      }
+      if (rp.scope) {
+        const actorScope = await this.getEffectiveScope(actorId, key, context);
+        if (!canDelegatePermissionScope(actorScope, rp.scope as PermissionScope)) {
+          throw new ForbiddenException({
+            code: 'SCOPE_DELEGATION_DENIED',
+            message: `Privilege escalation blocked: You cannot grant scope '${rp.scope}' for '${key}' beyond your own scope '${actorScope}'.`,
+          });
+        }
       }
     }
   }
@@ -1456,9 +1472,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
         });
       }
       if (item.scope) {
-        const targetRank = PERMISSION_SCOPE_RANK[item.scope] ?? 6;
-        const actorRank = PERMISSION_SCOPE_RANK[actorEntry.scope] ?? 0;
-        if (targetRank > actorRank) {
+        if (!canDelegatePermissionScope(actorEntry.scope, item.scope)) {
           throw new ForbiddenException({
             code: 'SCOPE_DELEGATION_DENIED',
             message: `You cannot grant scope '${item.scope}' for '${item.key}' beyond your own scope '${actorEntry.scope}'.`,

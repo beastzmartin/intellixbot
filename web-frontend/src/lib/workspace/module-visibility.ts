@@ -66,9 +66,12 @@ export const ORGANIZATIONAL_ONLY_MODULES = new Set<string>(
 
 export const ROUTE_TO_MODULE: Array<{ prefix: string; module: WorkspaceModuleKey }> = [
   { prefix: '/hrms', module: 'hrms' },
+  { prefix: '/attendance/employees', module: 'employees' },
   { prefix: '/attendance/leave', module: 'leave' },
   { prefix: '/leave', module: 'leave' },
   { prefix: '/attendance', module: 'attendance' },
+  { prefix: '/people', module: 'employees' },
+  { prefix: '/members', module: 'employees' },
   { prefix: '/departments', module: 'departments' },
   { prefix: '/clients', module: 'clients' },
   { prefix: '/approvals', module: 'approvals' },
@@ -81,6 +84,7 @@ export const ROUTE_TO_MODULE: Array<{ prefix: string; module: WorkspaceModuleKey
   { prefix: '/templates', module: 'templates' },
   { prefix: '/checklists', module: 'checklists' },
   { prefix: '/projects', module: 'projects' },
+  { prefix: '/integrations/settings', module: 'integrations' },
 ];
 
 export function isWorkspaceModuleVisible(params: {
@@ -94,12 +98,10 @@ export function isWorkspaceModuleVisible(params: {
   const isPersonal = (workspaceType || '').toUpperCase() === 'PERSONAL';
 
   if (isPersonal && ORGANIZATIONAL_ONLY_MODULES.has(moduleKey)) {
-    if (!enabledModules || !enabledModules.includes(moduleKey)) {
-      return false;
-    }
+    return false;
   }
 
-  if (Array.isArray(enabledModules) && enabledModules.length > 0 && !enabledModules.includes(moduleKey)) {
+  if (Array.isArray(enabledModules) && !enabledModules.includes(moduleKey)) {
     return false;
   }
 

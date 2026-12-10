@@ -1,16 +1,30 @@
-import React, {useCallback, useEffect, useState} from 'react';
-import {RefreshControl, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {MetricCard, MetricGrid} from '../../../components/charts';
+import {DateField} from '../../../components/DateField';
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
+import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {TextField} from '../../../design/components/TextField';
+import {Toast} from '../../../design/components/Toast';
+import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
 import {fetchHrmsManagerHub, submitHrmsTeamTransfer, type HrmsManagerHub} from '../api';
+
+function formatLabel(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, ch => ch.toUpperCase());
+}
 
 export function HrmsManagerHubScreen(): React.JSX.Element {
   const scope = useScope();
@@ -21,10 +35,25 @@ export function HrmsManagerHubScreen(): React.JSX.Element {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  const [search, setSearch] = useState('');
+  const [showAllMembers, setShowAllMembers] = useState(false);
+
+  const [transferSheetOpen, setTransferSheetOpen] = useState(false);
   const [selectedEmpId, setSelectedEmpId] = useState('');
+  const [effectiveDate, setEffectiveDate] = useState((): string => new Date().toISOString().slice(0, 10));
   const [transferReason, setTransferReason] = useState('');
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+
+  useEffect(() => {
+    if (toastMessage == null) {
+      return;
+    }
+    const timer = setTimeout(() => setToastMessage(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -49,26 +78,49 @@ export function HrmsManagerHubScreen(): React.JSX.Element {
     }
   }, [canView, load]);
 
+  const filteredAvailability = useMemo(() => {
+    const all = hub?.availability ?? [];
+    const q = search.trim().toLowerCase();
+    if (q === '') {
+      return showAllMembers ? all : all.slice(0, 12);
+    }
+    return all.filter(
+      m =>
+        m.fullName.toLowerCase().includes(q) ||
+        m.employeeCode.toLowerCase().includes(q) ||
+        (m.designation ?? '').toLowerCase().includes(q) ||
+        (m.department?.name ?? '').toLowerCase().includes(q),
+    );
+  }, [hub?.availability, search, showAllMembers]);
+
+  const openTransferForMember = (employeeId?: string): void => {
+    if (employeeId != null && employeeId !== '') {
+      setSelectedEmpId(employeeId);
+    }
+    setTransferError(null);
+    setTransferSheetOpen(true);
+  };
+
   const handleTransfer = async (): Promise<void> => {
-    if (selectedEmpId === '' || transferReason.trim() === '' || submitting) {
+    if (selectedEmpId === '' || transferReason.trim() === '' || effectiveDate.trim() === '' || submitting) {
+      setTransferError('Select a team member, choose an effective date, and provide a justification.');
       return;
     }
     setSubmitting(true);
-    setError(null);
-    setNotice(null);
-    const effectiveDate = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+    setTransferError(null);
     const res = await submitHrmsTeamTransfer(scope, {
       employeeId: selectedEmpId,
-      effectiveDate,
+      effectiveDate: effectiveDate.trim(),
       reason: transferReason.trim(),
     });
     setSubmitting(false);
     if (res.result.ok) {
       setTransferReason('');
-      setNotice('Team transfer request submitted for HR approval.');
+      setTransferSheetOpen(false);
+      setToastMessage('Team transfer request submitted for HR approval.');
       await load();
     } else {
-      setError(res.result.problem.detail ?? res.result.problem.title);
+      setTransferError(res.result.problem.detail ?? res.result.problem.title);
     }
   };
 
@@ -77,128 +129,236 @@ export function HrmsManagerHubScreen(): React.JSX.Element {
   }
 
   const summary = hub?.summary;
+  const totalReports = hub?.availability.length ?? 0;
+  const selectedMember = hub?.availability.find(m => m.id === selectedEmpId);
+  const monthlyClosingStatus = (hub as {monthlyPeriodStatus?: {periodKey?: string; status?: string}} | null)?.monthlyPeriodStatus;
 
   return (
-    <ScrollView
-      style={{backgroundColor: tokens.canvas}}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl
-          refreshing={loading}
-          onRefresh={(): void => {
-            void load();
-          }}
-          tintColor={tokens.textMuted}
-        />
-      }
-    >
-      {error != null && (
-        <Panel title="Manager hub notice">
-          <Text variant="bodySm" color="secondary">
-            {error}
-          </Text>
-        </Panel>
-      )}
-      {notice != null && (
-        <Panel title="Updated">
-          <Text variant="bodySm" color="secondary">
-            {notice}
-          </Text>
-        </Panel>
-      )}
-
-      {summary != null && (
-        <Panel title={`Team availability today${(hub as {monthlyPeriodStatus?: {periodKey?: string; status?: string}} | null)?.monthlyPeriodStatus ? ` · Closing ${(hub as {monthlyPeriodStatus?: {periodKey?: string; status?: string}}).monthlyPeriodStatus?.status}` : ''}`}>
-          <MetricGrid>
-            <MetricCard label="Team size" value={String(summary.teamSize)} />
-            <MetricCard label="Present" value={String(summary.presentToday)} />
-            <MetricCard label="On leave" value={String(summary.onLeaveToday)} />
-            <MetricCard label="Remote / On-Duty" value={`${String(summary.wfhToday)} / ${String((summary as {onDutyToday?: number}).onDutyToday ?? 0)}`} />
-          </MetricGrid>
-        </Panel>
-      )}
-
-      <SectionHeader title="Direct & scoped reports" />
-      {(hub?.availability ?? []).length === 0 ? (
-        <Panel title="No reports">
-          <Text variant="bodySm" color="secondary">
-            No direct or scoped team members found in this workspace.
-          </Text>
-        </Panel>
-      ) : (
-        (hub?.availability ?? []).slice(0, 12).map(m => (
-          <ListRow
-            key={m.id}
-            title={`${m.fullName} (${m.employeeCode})`}
-            subtitle={[m.designation ?? 'Member', m.department?.name].filter(Boolean).join(' · ')}
-            meta={m.todayStatus}
-            onPress={(): void => setSelectedEmpId(m.id)}
-          />
-        ))
-      )}
-
-      {hub != null && hub.probationPlans.length > 0 && (
-        <>
-          <SectionHeader title="Probations due (30d)" />
-          {hub.probationPlans.map(p => (
-            <ListRow
-              key={p.id}
-              title={p.employee?.fullName ?? 'Employee'}
-              subtitle={p.probationEndDate != null ? `Ends ${p.probationEndDate.slice(0, 10)}` : 'Upcoming review'}
-              meta={p.probationStatus}
-            />
-          ))}
-        </>
-      )}
-
-      <SectionHeader title="Request team transfer" />
-      <Panel title="Approval-backed transfer">
-        <View style={styles.rowGap}>
-          <Text variant="bodySm" color="secondary">
-            Selected employee: {hub?.availability.find(m => m.id === selectedEmpId)?.fullName ?? 'Tap a team member above'}
-          </Text>
-          <TextInput
-            value={transferReason}
-            onChangeText={setTransferReason}
-            placeholder="Transfer justification"
-            placeholderTextColor={tokens.textMuted}
-            style={[styles.input, {borderColor: tokens.hairline, color: tokens.textPrimary, backgroundColor: tokens.surface}]}
-          />
-          <Button
-            label={submitting ? 'Submitting…' : 'Submit transfer request'}
-            disabled={submitting || selectedEmpId === ''}
-            onPress={(): void => {
-              void handleTransfer();
+    <KeyboardAvoidingView style={[styles.flex, {backgroundColor: tokens.canvas}]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView
+        style={{backgroundColor: tokens.canvas}}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={loading && hub !== null}
+            onRefresh={(): void => {
+              void load();
             }}
+            tintColor={tokens.textMuted}
           />
-        </View>
-      </Panel>
+        }
+      >
+        {error != null && (
+          <View accessibilityLiveRegion="polite">
+            <Panel title="Manager hub notice">
+              <Text variant="bodySm" color="danger">
+                {error}
+              </Text>
+            </Panel>
+          </View>
+        )}
 
-      {hub != null && hub.transferRequests.length > 0 && (
-        <>
-          <SectionHeader title="Transfer requests" />
-          {hub.transferRequests.slice(0, 6).map(t => (
-            <ListRow
-              key={t.id}
-              title={`${t.requestNumber} · ${t.employee?.fullName ?? 'Employee'}`}
-              subtitle={t.reason}
-              meta={t.status}
+        {loading && hub === null ? (
+          <SkeletonList rows={5} leading="circle" label="Loading team overview" />
+        ) : (
+          <>
+            {summary != null && (
+              <Panel
+                title={`Team availability today${monthlyClosingStatus ? ` · Closing ${formatLabel(monthlyClosingStatus.status ?? '')}` : ''}`}
+              >
+                <MetricGrid>
+                  <MetricCard label="Team size" value={String(summary.teamSize)} />
+                  <MetricCard label="Present" value={String(summary.presentToday)} />
+                  <MetricCard label="On leave" value={String(summary.onLeaveToday)} />
+                  <MetricCard
+                    label="Remote / On-duty"
+                    value={`${String(summary.wfhToday)} / ${String((summary as {onDutyToday?: number}).onDutyToday ?? 0)}`}
+                  />
+                </MetricGrid>
+                {totalReports > 0 && (
+                  <View style={styles.heroAction}>
+                    <Button
+                      label="Request team transfer"
+                      variant="secondary"
+                      icon="users"
+                      fullWidth
+                      accessibilityLabel="Open form to request a team transfer"
+                      onPress={(): void => openTransferForMember()}
+                    />
+                  </View>
+                )}
+              </Panel>
+            )}
+
+            <SectionHeader title={`Direct & scoped reports (${totalReports})`} />
+            {totalReports > 0 && (
+              <View style={styles.searchWrap}>
+                <SearchField
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="Search team member, code, or role"
+                  accessibilityLabel="Search team reports"
+                />
+              </View>
+            )}
+
+            {totalReports === 0 ? (
+              <ScreenState
+                kind="empty"
+                title="No reports yet"
+                message="No direct or scoped team members were found in this workspace."
+              />
+            ) : filteredAvailability.length === 0 ? (
+              <ScreenState
+                kind="empty"
+                title="No matching team members"
+                message="Try another name, employee code, or department."
+              />
+            ) : (
+              <>
+                {filteredAvailability.map(m => (
+                  <ListRow
+                    key={m.id}
+                    title={`${m.fullName} (${m.employeeCode})`}
+                    subtitle={[m.designation ?? 'Member', m.department?.name].filter(Boolean).join(' · ')}
+                    meta={formatLabel(m.todayStatus)}
+                    showChevron
+                    accessibilityLabel={`${m.fullName}, ${formatLabel(m.todayStatus)}. Tap to request transfer`}
+                    onPress={(): void => openTransferForMember(m.id)}
+                  />
+                ))}
+                {search.trim() === '' && totalReports > 12 && (
+                  <View style={styles.moreBtnWrap}>
+                    <Button
+                      label={showAllMembers ? 'Show fewer members' : `Show all ${totalReports} members`}
+                      variant="ghost"
+                      size="sm"
+                      onPress={(): void => setShowAllMembers(prev => !prev)}
+                    />
+                  </View>
+                )}
+              </>
+            )}
+
+            {hub != null && hub.probationPlans.length > 0 && (
+              <>
+                <SectionHeader title={`Probations due (30d) · ${hub.probationPlans.length}`} />
+                {hub.probationPlans.map(p => (
+                  <ListRow
+                    key={p.id}
+                    title={p.employee?.fullName ?? 'Employee'}
+                    subtitle={p.probationEndDate != null ? `Ends ${p.probationEndDate.slice(0, 10)}` : 'Upcoming review'}
+                    meta={formatLabel(p.probationStatus)}
+                    accessibilityLabel={`Probation review for ${p.employee?.fullName ?? 'Employee'}, status ${formatLabel(p.probationStatus)}`}
+                  />
+                ))}
+              </>
+            )}
+
+            {hub != null && hub.transferRequests.length > 0 && (
+              <View style={styles.sectionWrap}>
+                <MoreOptionsToggle
+                  label="Transfer request history"
+                  summary={`${hub.transferRequests.length} request${hub.transferRequests.length === 1 ? '' : 's'}`}
+                  badgeCount={hub.transferRequests.length}
+                  expanded={historyExpanded}
+                  onToggle={(): void => setHistoryExpanded(prev => !prev)}
+                >
+                  <View style={styles.historyList}>
+                    {hub.transferRequests.slice(0, 10).map(t => (
+                      <ListRow
+                        key={t.id}
+                        title={`${t.requestNumber} · ${t.employee?.fullName ?? 'Employee'}`}
+                        subtitle={t.reason}
+                        meta={formatLabel(t.status)}
+                        accessibilityLabel={`Transfer request ${t.requestNumber}, status ${formatLabel(t.status)}`}
+                      />
+                    ))}
+                  </View>
+                </MoreOptionsToggle>
+              </View>
+            )}
+          </>
+        )}
+      </ScrollView>
+
+      {transferSheetOpen && (
+        <Sheet
+          title="Request team transfer"
+          subtitle="Routed to HR for formal approval"
+          dismissDisabled={submitting}
+          onClose={(): void => {
+            if (!submitting) {
+              setTransferSheetOpen(false);
+            }
+          }}
+          footer={
+            <View style={[styles.sheetFooter, {borderTopColor: tokens.hairline}]}>
+              <Button
+                label={submitting ? 'Submitting…' : 'Submit transfer request'}
+                fullWidth
+                loading={submitting}
+                disabled={submitting || selectedEmpId === ''}
+                onPress={(): void => {
+                  void handleTransfer();
+                }}
+              />
+            </View>
+          }
+        >
+          <View style={styles.form}>
+            {transferError != null && (
+              <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+                {transferError}
+              </Text>
+            )}
+            <View style={[styles.selectedCard, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+              <Text variant="labelSm" color="secondary">
+                Selected employee
+              </Text>
+              <Text variant="labelMd" color="primary">
+                {selectedMember ? `${selectedMember.fullName} (${selectedMember.employeeCode})` : 'Tap a team member from the list'}
+              </Text>
+            </View>
+            <DateField
+              label="Effective date"
+              value={effectiveDate}
+              minDate={new Date().toISOString().slice(0, 10)}
+              onChange={setEffectiveDate}
             />
-          ))}
-        </>
+            <TextField
+              label="Transfer justification"
+              value={transferReason}
+              onChangeText={setTransferReason}
+              placeholder="Explain target team, role fit, and operational impact"
+              multiline
+              accessibilityLabel="Transfer justification reason"
+            />
+          </View>
+        </Sheet>
       )}
-    </ScrollView>
+
+      {toastMessage != null && <Toast message={toastMessage} />}
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   content: {paddingBottom: spacing['2xl']},
-  rowGap: {gap: spacing.sm},
-  input: {
-    borderWidth: 1,
-    borderRadius: radius.md,
+  flex: {flex: 1},
+  form: {gap: spacing.md, paddingBottom: spacing.md},
+  heroAction: {marginTop: spacing.md},
+  historyList: {gap: spacing.xs},
+  moreBtnWrap: {paddingHorizontal: spacing.md, paddingTop: spacing.xs},
+  searchWrap: {paddingBottom: spacing.sm, paddingHorizontal: spacing.md},
+  sectionWrap: {marginTop: spacing.md, paddingHorizontal: spacing.md},
+  selectedCard: {
+    borderWidth: hairlineWidth,
+    borderRadius: 10,
+    gap: 2,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    fontSize: 14,
   },
+  sheetFooter: {borderTopWidth: hairlineWidth, paddingTop: spacing.sm},
 });

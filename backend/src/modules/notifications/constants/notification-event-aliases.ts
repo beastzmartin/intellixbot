@@ -46,6 +46,10 @@ export const NOTIFICATION_EVENT_KEY_ALIASES: Readonly<Record<string, string>> = 
   'task.dependency_reblocked': 'task.updated',
   'comment.created': 'task.comment.added',
   'comment.mention.created': 'task.user.mentioned',
+  'comment.reaction.added': 'task.comment.reaction.added',
+  // HRMS leave decisions are announced once, under the shared leave key (HrmsLeaveService dispatches it).
+  'hrms.leave.decided': 'leave.decided',
+  'hrms.leave.submitted': 'leave.requested',
 };
 
 /** Reverse index: canonical key -> all equivalent keys (canonical + legacy aliases) for backward-compatible DB queries. */

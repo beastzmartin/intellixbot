@@ -6,7 +6,7 @@
  */
 
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Alert, FlatList, RefreshControl, Share, StyleSheet, View} from 'react-native';
+import {FlatList, RefreshControl, Share, StyleSheet, View} from 'react-native';
 
 import {useScopedQuery} from '../../../api/scoped';
 import {Chips, Field, SheetModal} from '../../../components/forms';
@@ -14,7 +14,9 @@ import {SyncNotice} from '../../../components/SyncNotice';
 import {Button} from '../../../design/components/Button';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
+import {Toast} from '../../../design/components/Toast';
 import {spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -35,7 +37,16 @@ export function ActivityFeedScreen(): React.JSX.Element {
   const [more, setMore] = useState<ActivityItem[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const ns = `activity:${filter.category}:${filter.datePreset ?? '*'}:${filter.search}`;
+
+  useEffect(() => {
+    if (toastMessage == null) {
+      return;
+    }
+    const timer = setTimeout(() => setToastMessage(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
   const first = useCachedScopedQuery({scope, key: ['activity', ns], enabled: true, namespace: ns, schema: ActivityPageSchema, load: useCallback((s: AbortSignal) => loadActivity(scope, filter, 0, s), [scope, filter])});
   const counts = useScopedQuery({scope, key: ['activity-counts', filter.datePreset ?? '*', filter.search], enabled: online, load: useCallback((s: AbortSignal) => loadActivityCounts(scope, {...filter, category: 'ALL'}, s), [scope, filter])});
   const insights = useScopedQuery({scope, key: ['insights'], enabled: online, load: useCallback((s: AbortSignal) => loadInsights(scope, s), [scope])});
@@ -67,14 +78,21 @@ export function ActivityFeedScreen(): React.JSX.Element {
   const exportCsv = async (): Promise<void> => {
     const r = await exportActivityCsv(scope, filter);
     if (!r.ok) {
-      Alert.alert('Not exported', r.message);
+      setToastMessage(r.message);
       return;
     }
     await Share.share({message: r.text, title: 'Workspace activity (CSV)'});
   };
 
   if (first.data == null) {
-    return <ScreenState kind={first.status === 'loading' ? 'loading' : first.status === 'denied' ? 'denied' : first.status === 'offline' ? 'offline' : 'error'} message={first.status === 'denied' ? 'The activity feed needs the activity permission.' : first.error} onRetry={first.refresh} />;
+    if (first.status === 'loading') {
+      return (
+        <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+          <SkeletonList rows={6} leading="none" label="Loading workspace activity" />
+        </View>
+      );
+    }
+    return <ScreenState kind={first.status === 'denied' ? 'denied' : first.status === 'offline' ? 'offline' : 'error'} message={first.status === 'denied' ? 'The activity feed needs the activity permission.' : first.error} onRetry={first.refresh} />;
   }
 
   const header = (
@@ -116,6 +134,7 @@ export function ActivityFeedScreen(): React.JSX.Element {
         )}
       />
       {detail != null && <ActivityDetail activityId={detail} onClose={() => setDetail(null)} />}
+      {toastMessage != null && <Toast message={toastMessage} />}
     </View>
   );
 }
@@ -128,9 +147,13 @@ function ActivityDetail({activityId, onClose}: {activityId: string; onClose: () 
   return (
     <SheetModal visible title="Activity" onClose={onClose}>
       {a == null ? (
-        <Text variant="bodySm" color="muted">
-          {q.status === 'loading' ? 'Loading…' : q.status === 'denied' ? 'This item is no longer available to you.' : q.error ?? 'Could not load.'}
-        </Text>
+        q.status === 'loading' ? (
+          <SkeletonList rows={3} leading="none" label="Loading activity details" />
+        ) : (
+          <Text variant="bodySm" color="muted">
+            {q.status === 'denied' ? 'This item is no longer available to you.' : q.error ?? 'Could not load.'}
+          </Text>
+        )
       ) : (
         <>
           <Text variant="headingSm">{a.title}</Text>

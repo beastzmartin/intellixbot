@@ -471,6 +471,10 @@ export class HrmsLeaveService {
       sortOrder: dto.sortOrder ?? 100,
       isActive: dto.isActive ?? true,
     };
+    if (typeId) {
+      const existing = await this.prisma.hrmsLeaveType.findFirst({ where: { id: typeId, workspaceId } });
+      if (!existing) throw new NotFoundException({ code: 'LEAVE_TYPE_NOT_FOUND', message: 'Leave type not found in this workspace.' });
+    }
     const row = typeId
       ? await this.prisma.hrmsLeaveType.update({ where: { id: typeId }, data })
       : await this.prisma.hrmsLeaveType.create({ data: { workspaceId, ...data } });
@@ -1959,13 +1963,22 @@ export class HrmsLeaveService {
 
   async decideLeave(actorId: string, workspaceId: string, leaveId: string, decision: 'APPROVE' | 'REJECT', comment?: string) {
     const perm = decision === 'APPROVE' ? [PermissionKey.HRMS_LEAVE_APPROVE, PermissionKey.LEAVE_APPROVE] : [PermissionKey.HRMS_LEAVE_APPROVE, PermissionKey.LEAVE_REJECT];
-    const { scope } = await this.access.assertAnyAccess(actorId, workspaceId, perm, {
+    const { scope, isOwner } = await this.access.assertAnyAccess(actorId, workspaceId, perm, {
       write: true,
       feature: 'hrms_leave',
     });
 
-    const leave = await this.prisma.leaveRequest.findFirst({ where: { id: leaveId, workspaceId } });
+    const leave = await this.prisma.leaveRequest.findFirst({
+      where: { id: leaveId, workspaceId },
+      include: { employee: { select: { userId: true } } },
+    });
     if (!leave) throw new NotFoundException('Leave request not found.');
+    if (leave.employee?.userId === actorId) {
+      throw new ForbiddenException({
+        code: 'SELF_APPROVAL_DISALLOWED',
+        message: 'Maker-checker policy prevents approving or rejecting your own leave request.',
+      });
+    }
     const visibleEmpIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
     if (visibleEmpIds !== null && !visibleEmpIds.includes(leave.employeeId)) {
       throw new ForbiddenException('You do not have authority to decide this leave request.');
@@ -1983,8 +1996,19 @@ export class HrmsLeaveService {
             comment,
           });
           return this.reconcileApprovedLeave(leave.id, decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', actorId, comment);
-        } catch {
-          // If HR Manager / Owner overrides when not seated explicitly on stage, fall through to direct reconciliation + cancel active approval
+        } catch (err: any) {
+          const code = err?.response?.code || err?.getResponse?.()?.code;
+          const canHrOverride =
+            isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_LEAVE_MANAGE));
+          if (
+            code === 'SELF_APPROVAL_DISALLOWED' ||
+            code === 'APPROVAL_STALE' ||
+            code === 'APPROVAL_ALREADY_RESOLVED' ||
+            !canHrOverride
+          ) {
+            throw err;
+          }
+          // Only HR Leave Managers / Owners can override when not explicitly seated on a stage
           await this.prisma.approvalRequest
             .update({ where: { id: req.id }, data: { status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', resolvedAt: new Date(), resolvedById: actorId } })
             .catch(() => null);

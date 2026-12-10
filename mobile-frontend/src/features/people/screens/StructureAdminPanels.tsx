@@ -8,18 +8,21 @@
  *   take the TeamMember row id): archive / restore, add, role, remove.
  */
 
-import React, {useCallback, useState} from 'react';
-import {Alert, StyleSheet, View} from 'react-native';
+import React, {useCallback, useEffect, useState} from 'react';
+import {StyleSheet, View} from 'react-native';
 
 import {organizationAnswers} from '../../../access/organizationAnswers';
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery, type ScopedWriteResult} from '../../../api/scoped';
 import {MetricCard, MetricGrid} from '../../../components/charts';
 import {Chips, SheetModal} from '../../../components/forms';
+import {ActionMenuSheet, ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {Segmented} from '../../../design/components/Segmented';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
+import {Toast} from '../../../design/components/Toast';
 import {spacing} from '../../../design/theme';
 import {loadPeoplePage} from '../../directory/api';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -45,8 +48,22 @@ import {DEPARTMENT_POSITIONS} from '../schemas';
 
 type Write = () => Promise<ScopedWriteResult<unknown> | null>;
 
-function useWriter(scope: ConfirmedScope, onDone: () => void, on403?: () => void): {busy: boolean; run: (w: Write, ok?: string) => Promise<void>} {
+function useWriter(
+  scope: ConfirmedScope,
+  onDone: () => void,
+  on403?: () => void,
+): {busy: boolean; toastMessage: string | null; run: (w: Write, ok?: string) => Promise<void>} {
   const [busy, setBusy] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (toastMessage == null) {
+      return;
+    }
+    const timer = setTimeout(() => setToastMessage(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
+
   const run = async (w: Write, ok?: string): Promise<void> => {
     if (busy) {
       return;
@@ -62,16 +79,20 @@ function useWriter(scope: ConfirmedScope, onDone: () => void, on403?: () => void
         on403?.();
         afterMemberChange(scope, scope.accountId);
       }
-      Alert.alert('Not changed', r.result.isNetworkError ? 'You are offline. Changes need a connection.' : peopleError(r.result.problem.code, r.result.problem.detail ?? undefined));
+      setToastMessage(
+        r.result.isNetworkError
+          ? 'You are offline. Changes need a connection.'
+          : peopleError(r.result.problem.code, r.result.problem.detail ?? undefined),
+      );
       return;
     }
     afterMemberChange(scope, null);
     onDone();
     if (ok != null) {
-      Alert.alert('Done', ok);
+      setToastMessage(ok);
     }
   };
-  return {busy, run};
+  return {busy, toastMessage, run};
 }
 
 const POSITION_LABEL: Record<string, string> = {HEAD: 'Head', MANAGER: 'Manager', ASSISTANT_MANAGER: 'Assistant manager', TEAM_LEAD: 'Team lead', QUALITY_REVIEWER: 'Quality reviewer', BACKUP_APPROVER: 'Backup approver'};
@@ -94,20 +115,13 @@ export function DepartmentAdminPanel({scope, departmentId, name, status, onChang
     structure.refresh();
     onChanged();
   };
-  const {busy, run} = useWriter(scope, refreshAll);
+  const {busy, toastMessage, run} = useWriter(scope, refreshAll);
   const [positionsOpen, setPositionsOpen] = useState(false);
+  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
+  const [memberTarget, setMemberTarget] = useState<{userId: string; display: string; role: string | null | undefined} | null>(null);
   const archived = status === 'ARCHIVED';
   const list = members.data ?? [];
-
-  const memberMenu = (userId: string, display: string, role: string | null | undefined): void => {
-    const roles: Array<'HEAD' | 'MANAGER' | 'MEMBER'> = ['MEMBER', 'MANAGER', 'HEAD'];
-    Alert.alert(display, `Current role: ${(role ?? 'MEMBER').toLowerCase()}`, [
-      ...(canMembers ? roles.filter(r => r !== role).map(r => ({text: `Make ${r.toLowerCase()}`, onPress: () => void run(() => setDepartmentMemberRole(scope, departmentId, userId, r))})) : []),
-      ...(canManagers ? [{text: 'Make department manager', onPress: () => void run(() => assignDepartmentManager(scope, departmentId, userId, 'MANAGER'), `${display} manages ${name}.`)}] : []),
-      ...(canMembers ? [{text: 'Remove from department', style: 'destructive' as const, onPress: () => void run(() => removeDepartmentMember(scope, departmentId, userId))}] : []),
-      {text: 'Cancel', style: 'cancel' as const},
-    ]);
-  };
+  const rolesList: ReadonlyArray<'HEAD' | 'MANAGER' | 'MEMBER'> = ['MEMBER', 'MANAGER', 'HEAD'];
 
   return (
     <View>
@@ -119,12 +133,7 @@ export function DepartmentAdminPanel({scope, departmentId, name, status, onChang
             size="sm"
             variant="secondary"
             disabled={busy}
-            onPress={() =>
-              Alert.alert(archived ? `Restore ${name}?` : `Archive ${name}?`, archived ? 'It becomes active again.' : 'It stays in history but can’t receive new members or work.', [
-                {text: 'Cancel', style: 'cancel'},
-                {text: archived ? 'Restore' : 'Archive', onPress: () => void run(() => archiveDepartment(scope, departmentId, !archived))},
-              ])
-            }
+            onPress={() => setArchiveConfirmOpen(true)}
           />
         )}
         {canManagers && structure.data?.canManage === true && <Button label="Positions" size="sm" variant="secondary" disabled={busy} onPress={() => setPositionsOpen(true)} />}
@@ -141,7 +150,7 @@ export function DepartmentAdminPanel({scope, departmentId, name, status, onChang
               key={m.userId}
               title={m.user.displayName ?? 'Member'}
               subtitle={[m.designation, m.departmentRole?.toLowerCase()].filter(Boolean).join(' · ') || null}
-              trailing={canMembers || canManagers ? <Button label="Manage" size="sm" variant="ghost" accessibilityLabel={`Manage ${m.user.displayName ?? 'member'} in ${name}`} disabled={busy} onPress={() => memberMenu(m.userId, m.user.displayName ?? 'Member', m.departmentRole)} /> : undefined}
+              trailing={canMembers || canManagers ? <Button label="Manage" size="sm" variant="ghost" accessibilityLabel={`Manage ${m.user.displayName ?? 'member'} in ${name}`} disabled={busy} onPress={() => setMemberTarget({userId: m.userId, display: m.user.displayName ?? 'Member', role: m.departmentRole})} /> : undefined}
             />
           ))}
           {list.length === 0 && (
@@ -153,9 +162,13 @@ export function DepartmentAdminPanel({scope, departmentId, name, status, onChang
       )}
       {tab === 'tasks' &&
         (tasks.data == null ? (
-          <Text variant="bodySm" color="muted" style={styles.pad}>
-            {tasks.status === 'loading' ? 'Loading…' : tasks.error ?? 'Tasks could not be loaded.'}
-          </Text>
+          tasks.status === 'loading' ? (
+            <SkeletonList rows={3} leading="none" label="Loading department tasks" />
+          ) : (
+            <Text variant="bodySm" color="muted" style={styles.pad}>
+              {tasks.error ?? 'Tasks could not be loaded.'}
+            </Text>
+          )
         ) : tasks.data.length === 0 ? (
           <Text variant="bodySm" color="muted" style={styles.pad}>
             No tasks for this department.
@@ -185,6 +198,69 @@ export function DepartmentAdminPanel({scope, departmentId, name, status, onChang
           onSave={roles => void run(() => saveDepartmentStructure(scope, departmentId, roles)).then(() => setPositionsOpen(false))}
         />
       )}
+
+      <ConfirmActionSheet
+        visible={archiveConfirmOpen}
+        title={archived ? `Restore ${name}?` : `Archive ${name}?`}
+        summary={archived ? 'It becomes active again.' : 'It stays in history but can’t receive new members or work.'}
+        confirmLabel={archived ? 'Restore' : 'Archive'}
+        destructive={!archived}
+        busy={busy}
+        onClose={() => setArchiveConfirmOpen(false)}
+        onConfirm={async () => {
+          setArchiveConfirmOpen(false);
+          await run(() => archiveDepartment(scope, departmentId, !archived), archived ? `${name} restored.` : `${name} archived.`);
+        }}
+      />
+
+      <ActionMenuSheet
+        visible={memberTarget !== null}
+        title={memberTarget?.display ?? 'Member'}
+        subtitle={memberTarget != null ? `Current role: ${(memberTarget.role ?? 'MEMBER').toLowerCase()}` : null}
+        onClose={() => setMemberTarget(null)}
+        items={
+          memberTarget != null
+            ? [
+                ...(canMembers
+                  ? rolesList
+                      .filter(r => r !== memberTarget.role)
+                      .map(r => ({
+                        key: `role-${r}`,
+                        label: `Make ${r.toLowerCase()}`,
+                        onPress: () => void run(() => setDepartmentMemberRole(scope, departmentId, memberTarget.userId, r)),
+                      }))
+                  : []),
+                ...(canManagers
+                  ? [
+                      {
+                        key: 'make-mgr',
+                        label: 'Make department manager',
+                        icon: 'shield' as const,
+                        onPress: () =>
+                          void run(
+                            () => assignDepartmentManager(scope, departmentId, memberTarget.userId, 'MANAGER'),
+                            `${memberTarget.display} manages ${name}.`,
+                          ),
+                      },
+                    ]
+                  : []),
+                ...(canMembers
+                  ? [
+                      {
+                        key: 'remove',
+                        label: 'Remove from department',
+                        icon: 'trash' as const,
+                        destructive: true,
+                        onPress: () => void run(() => removeDepartmentMember(scope, departmentId, memberTarget.userId)),
+                      },
+                    ]
+                  : []),
+              ]
+            : []
+        }
+      />
+
+      {toastMessage != null && <Toast message={toastMessage} />}
     </View>
   );
 }
@@ -223,7 +299,9 @@ export function TeamAdminPanel({scope, teamId, name, archived, members, onChange
   const archiveWriter = useWriter(scope, onChanged, denied('teams.archive'));
   const memberWriter = useWriter(scope, onChanged, denied('teams.members'));
   const [adding, setAdding] = useState(false);
+  const [teamMemberMenu, setTeamMemberMenu] = useState<{id: string; role?: string | null | undefined; name: string} | null>(null);
   const busy = archiveWriter.busy || memberWriter.busy;
+  const activeToast = archiveWriter.toastMessage ?? memberWriter.toastMessage;
   if (update === 'denied' && manage === 'denied') {
     return null;
   }
@@ -250,17 +328,41 @@ export function TeamAdminPanel({scope, teamId, name, archived, members, onChange
                 disabled={busy}
                 accessibilityLabel={`Manage ${m.user.displayName ?? 'member'} in ${name}`}
                 onPress={() =>
-                  Alert.alert(m.user.displayName ?? 'Member', undefined, [
-                    {text: m.role === 'LEADER' ? 'Make member' : 'Make leader', onPress: () => void memberWriter.run(() => setTeamMemberRole(scope, teamId, m.id, m.role === 'LEADER' ? 'MEMBER' : 'LEADER'))},
-                    {text: 'Remove from team', style: 'destructive', onPress: () => void memberWriter.run(() => removeTeamMember(scope, teamId, m.id))},
-                    {text: 'Cancel', style: 'cancel'},
-                  ])
+                  setTeamMemberMenu({id: m.id, role: m.role, name: m.user.displayName ?? 'Member'})
                 }
               />
             }
           />
         ))}
       {adding && <AddTeamMemberSheet scope={scope} existing={members.map(m => m.user.id).filter((x): x is string => x != null)} busy={busy} onClose={() => setAdding(false)} onAdd={(userId, role) => void memberWriter.run(() => addTeamMember(scope, teamId, userId, role)).then(() => setAdding(false))} />}
+      <ActionMenuSheet
+        visible={teamMemberMenu !== null}
+        title={teamMemberMenu?.name ?? 'Member'}
+        subtitle={name}
+        onClose={() => setTeamMemberMenu(null)}
+        items={
+          teamMemberMenu != null
+            ? [
+                {
+                  key: 'toggle-role',
+                  label: teamMemberMenu.role === 'LEADER' ? 'Make member' : 'Make leader',
+                  onPress: () =>
+                    void memberWriter.run(() =>
+                      setTeamMemberRole(scope, teamId, teamMemberMenu.id, teamMemberMenu.role === 'LEADER' ? 'MEMBER' : 'LEADER'),
+                    ),
+                },
+                {
+                  key: 'remove',
+                  label: 'Remove from team',
+                  icon: 'trash',
+                  destructive: true,
+                  onPress: () => void memberWriter.run(() => removeTeamMember(scope, teamId, teamMemberMenu.id)),
+                },
+              ]
+            : []
+        }
+      />
+      {activeToast != null && <Toast message={activeToast} />}
     </View>
   );
 }

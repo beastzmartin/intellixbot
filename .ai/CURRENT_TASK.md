@@ -1,5 +1,22 @@
 # Active Task Specification
 
+## Completed (2026-12-10): Notifications overhaul, member lifecycle alerts & stabilization (DEC-329..332)
+
+- **Status**: `COMPLETE` & `VERIFIED`, not committed or deployed.
+- **Deliverables**: see `docs/audits/NOTIFICATIONS_MEMBER_LIFECYCLE_REPORT.md` section 2.
+- **Verification**: `.ai/PROGRESS.md` top entry.
+- **Owner**: DEVDB-001; `EVIDENCE_RETENTION_MODE`.
+
+## Completed (2026-12-10): Module Switcher Hardening & End-to-End RBAC Security Audit (`DEC-327`, `DEC-328`)
+
+- **Status**: `COMPLETE` & `VERIFIED` (`backend/`, `web-frontend/`, `mobile-frontend/`, `contracts/api/openapi.json`). Not yet committed or deployed (`AGENTS.md` §4).
+- **Deliverables**:
+  - Audit Report: [`docs/security/RBAC_AND_MODULE_SWITCH_AUDIT_REPORT.md`](../docs/security/RBAC_AND_MODULE_SWITCH_AUDIT_REPORT.md).
+  - Backend: `rbac/{constants/permissions.constant,services/authorization.service}`, `user-context/{constants/navigation-registry.constant,controllers/user-context.controller,services/user-context.service}`, `workspaces/services/workspaces.service`, `hrms/services/{hrms-access,hrms-leave,hrms-shifts-holidays,hrms-attendance-period,hrms-self-service,hrms-performance,hrms-compensation,hrms-offboarding,hrms-employees,hrms-expenses-benefits,hrms-recruitment}.service`, `hr/{controllers/attendance-operations.controller,services/{attendance-operations,attendance-automation,field-workforce,attendance}.service}`, `projects/services/project-access.service`, `productivity-views/services/productivity-views.service`, `contracts/api/openapi.json`, plus `test/unit/module-switch-rbac-hardening.spec.ts` and `test/e2e/module-switch-rbac-security-postgres.e2e-spec.ts`.
+  - Web: `src/lib/workspace/{module-visibility,route-access,WorkspaceContext}`, `src/lib/module/ModuleContext`, `src/lib/api/workspaces.api`, `src/components/layout/{ModuleSwitcher,Sidebar,MobileNav,RouteAccessGate}`, `src/components/tasks/TaskDetailDrawer`, `src/app/{attendance/reports,workspaces}/page`, plus `tests/unit/{module-switcher,multi-workspace-invitations}.test.ts`.
+  - Mobile: `src/api/{responses,generated/openapi}`, `src/access/capabilities`, `src/features/workspaces/{types,api,contextStore,index,screens/WorkspaceHomeScreen}`, `src/features/attendance/screens/AttendanceHomeScreen`, plus `tests/unit/{capabilities,prompt7-parity-cache-offline}.test.ts`.
+- **Verification**: Backend (`tsc` 0, `nest build` exit 0, `module-switch-rbac-hardening.spec.ts` 11/11, full unit 84/85 suites / 917/918 tests with pre-existing unrelated `ai-control-center.spec.ts:275`, PG16 E2E 6/6 suites / 32/32 PASS), Web (`tsc` 0, 240/240 tests across 47 suites, `next build` 111/111, Playwright walkthrough Scenarios 1–3 PASS with zero 403/console errors), Mobile (`check:api-drift` OK, `check:permissions-drift` 306/306, `eslint` 0 errors, `typecheck` 0, Jest 66/78 suites / 1,119/1,191 tests PASS with 12 env-gated suites skipped).
+
 ## In progress (2026-12-10): Business Ops upgrade Phase 1 — backend + web done, mobile open
 
 - **Done**: evidence rules v2, AI formats/workload/date hints, evidence on templates and AI drafts, voice comments with transcription (backend + web). See `.ai/PROGRESS.md` top two entries.
@@ -9,6 +26,28 @@
 
 - **Deliverables**: `web-frontend/src/lib/api/departments.normalize.ts`, `web-frontend/src/app/departments/[departmentId]/page.tsx`, `web-frontend/src/lib/api/workspaces.api.ts`, `web-frontend/src/types/department.ts`, `web-frontend/tests/unit/departments-normalize.test.ts`, `backend/src/modules/departments/services/departments.service.ts`, `docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md`.
 - **Verification**: see `.ai/PROGRESS.md` top entry. Not committed, not deployed.
+
+## Completed (2026-12-09): Mobile design system & AI design governance (docs only, `DEC-326`)
+
+- **Status**: `COMPLETE (docs)`; `AGENTS.md` entry `PENDING` owner (UIX-022); reference image `PENDING` (UIX-021).
+- **Deliverables**: `.ai/MOBILE_DESIGN_SYSTEM.md`, `MOBILE_UI_UX_RULES.md`, `MOBILE_COMPONENT_STANDARDS.md`, `MOBILE_DASHBOARD_WIDGETS.md`, `MOBILE_SCREEN_SPECIFICATIONS.md`, `MOBILE_NAVIGATION_STANDARDS.md`, `MOBILE_SVG_ICON_GUIDELINES.md`, `MOBILE_ACCESSIBILITY.md`, `MOBILE_DESIGN_QA.md`, `MOBILE_DESIGN_REFERENCE.md`. Superseded/scoped notes in `docs/design/`.
+- **Verification notes**: no code, package, backend, contract, auth or OTP change. Contrast computed; claims traced to files. The uncommitted Graphite v2 change set in `mobile-frontend/` was read, not modified.
+- **Next**: `.ai/NEXT_STEPS.md` "Mobile design system implementation".
+
+## Completed (2026-12-09): ATMP Mobile App — Graphite v2 Transformation & Approved Native Libraries (`DEC-325`)
+
+- **Status**: `COMPLETE` (`mobile-frontend/` only — zero backend or OpenAPI changes; `ios/` & `android/` remain `NATIVE_CONFIG.md` specs per owner confirmation). Report: [`mobile-frontend/docs/PREMIUM_UI_UX_IMPLEMENTATION_REPORT.md`](../mobile-frontend/docs/PREMIUM_UI_UX_IMPLEMENTATION_REPORT.md) §12.
+- **Deliverables**:
+  - **Approved Native Dependencies & Safe Runtime Shims (`mobile-frontend/package.json`, `web-preview/shims/`, `tests/setup.ts`, `vite.web.config.ts`)**: Installed `react-native-svg@15.11.2`, `lucide-react-native@0.475.0`, `@react-native-community/datetimepicker@8.1.1`, `@react-native-documents/picker@10.1.7`, and `react-native-haptic-feedback@2.3.4`; added shared `src/infrastructure/native/turboModule.ts` guard + Web Preview shims (`assetsRegistry`, `datetimepicker`, `documentPicker`, `hapticFeedback`).
+  - **SVG & Native Adapter Upgrades**: Upgraded `Icon.tsx` (**57** Lucide SVGs), `Glyph.tsx` (**8** Lucide tab glyphs), `features/account/icons.tsx` (**14** SVG/brand icons), added `BrandIcon.tsx` (`google`, `whatsapp`, `microsoft`, `slack`) + `Button.leading` prop wired onto `MethodPickerScreen`, upgraded `ScreenState.tsx` SVG ring art, `DonutChart.tsx`, `LineChart.tsx`, `BarChart.tsx`, added `Sparkline.tsx` + smooth reduced-motion `ProgressBar` animation, plus `hapticsAdapter.ts`, `filePicker.ts`, and `DateTimePickerSheet.tsx`.
+  - **Dashboard Customization & Feature Modules**: Added persisted Home customization (`useDashboardPrefs.ts` & `"Customize home"` `<Sheet>` in `HomeDashboard.tsx`), eliminated card-in-card borders (`InPanelContext`) & migrated `<Chips>`/`<SheetModal>` in `DashboardScreen.tsx`, replaced remaining `‹`/`›` text glyphs in `AttendanceHistoryScreen.tsx` with `<IconButton>`s, alongside full Phases 0–7 upgrades across navigation, workspaces, tasks, projects, ideas, AI, attendance, location-intel, HRMS (**18/18** a11y), leave, approvals, notifications, directory/people, reports/analytics/workload/billing, daily, account, and `MethodPickerScreen`.
+  - **Tests**: Expanded `tests/unit/design/graphite-v2-ui.test.tsx` (**12/12**).
+- **Verification (Post-Final Edit)**:
+  - `npm run typecheck`: `0` errors; `npx eslint src tests --ext .ts,.tsx --quiet`: `0` errors.
+  - `npm run check:api-drift` & `npm run check:permissions-drift` (`306/306`): OK.
+  - `npm test -- --runInBand`: `66` passed / `12` skipped (`78` suites); `1,117` passed / `72` skipped (`1,189` tests) in `5.998 s`.
+  - Vite `web:preview` build (`2,579` modules, `5.61 s`, `2,484.63 kB` / `708.44 kB` gzip, `0` errors), Live Web Preview check at `http://127.0.0.1:5173/` (`2` `<svg>`s rendered, interactive `"Try again"`, `0` console JS errors), and Metro `v0.81.5` iOS (`5.9M`, `4` assets) & Android (`5.9M`, `6` assets) release JS bundles (`0` errors).
+- **Deferred Scope**: Physical iOS/Android device VoiceOver/TalkBack & Dynamic Type walkthrough (`UIX-007` / `REL-BLK-001`) remains deferred while `ios/` and `android/` stay `NATIVE_CONFIG.md` specs.
 
 ## Completed (2026-12-09): Multi-industry demo data generator + production run
 

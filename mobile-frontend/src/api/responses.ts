@@ -156,6 +156,14 @@ export const ContextOrganizationSchema = z.object({
 });
 export type ContextOrganization = z.infer<typeof ContextOrganizationSchema>;
 
+const NavMetaSchema = z
+  .object({
+    attendanceAvailable: z.boolean().optional(),
+    hrmsAvailable: z.boolean().optional(),
+  })
+  .nullable()
+  .optional();
+
 export const ContextWorkspaceSchema = z.object({
   id: str,
   name: str,
@@ -170,6 +178,7 @@ export const ContextWorkspaceSchema = z.object({
   brandColor: nstr,
   logoUrl: nstr,
   enabledModules: z.array(str).optional(),
+  memberModuleAccess: z.record(z.string(), z.boolean()).nullable().optional(),
   timezone: nstr,
   access: nstr,
   signInRequirements: z.array(z.unknown()).optional(),
@@ -221,9 +230,11 @@ export const MeContextSchema = z.object({
     lastActiveRestored: z.boolean().optional(),
     personalWorkspaceId: nstr,
     defaultWorkspaceId: nstr,
+    lastActiveModule: nstr,
     permissionRevision: nnum,
   }),
   activePermissions: z.array(str),
+  navigation: NavMetaSchema,
   organizations: z.array(ContextOrganizationSchema),
   workspaces: z.array(ContextWorkspaceSchema),
   pendingInvitationsCount: z.number().optional(),
@@ -235,6 +246,7 @@ export type MeContext = z.infer<typeof MeContextSchema>;
 export const SwitchWorkspaceSchema = z.object({
   success: z.literal(true),
   activeWorkspaceId: str,
+  activeModule: nstr,
   workspace: z.object({
     id: str,
     name: str,
@@ -243,10 +255,13 @@ export const SwitchWorkspaceSchema = z.object({
     isOwner: z.boolean(),
     isPersonal: z.boolean(),
     memberType: nstr,
+    enabledModules: z.array(str).optional(),
+    memberModuleAccess: z.record(z.string(), z.boolean()).nullable().optional(),
     role: RoleRefSchema.nullable().optional(),
     organization: z.object({id: str, name: str, slug: nstr}).nullable().optional(),
   }),
   effectivePermissions: z.array(str),
+  navigation: NavMetaSchema,
 });
 export type SwitchWorkspaceResponse = z.infer<typeof SwitchWorkspaceSchema>;
 

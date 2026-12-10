@@ -39,7 +39,7 @@ export function MetricCard({label, value, hint, tone = 'default', onPress}: Metr
       <Text variant="labelSm" color="secondary" numberOfLines={1}>
         {label}
       </Text>
-      <Text style={[styles.value, {color}]} numberOfLines={1} adjustsFontSizeToFit>
+      <Text variant="headingLg" style={[styles.value, {color}]} numberOfLines={1} adjustsFontSizeToFit>
         {shown}
       </Text>
       {hint != null && hint !== '' && (
@@ -85,5 +85,5 @@ const styles = StyleSheet.create({
     gap: 2,
     minHeight: 76,
   },
-  value: {fontFamily: fontFamilies.monoMedium, fontSize: 24, lineHeight: 30, fontVariant: ['tabular-nums']},
+  value: {fontFamily: fontFamilies.monoMedium, fontVariant: ['tabular-nums']},
 });

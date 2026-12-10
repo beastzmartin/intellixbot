@@ -1,17 +1,16 @@
-import React from 'react';
-import {StyleSheet, View} from 'react-native';
+import React, {useState} from 'react';
+import {Pressable, StyleSheet, View} from 'react-native';
+import Svg, {Circle, G} from 'react-native-svg';
 
 import {Text} from '../../design/components/Text';
-import {spacing, useTheme} from '../../design/theme';
+import {radius, spacing, useTheme} from '../../design/theme';
 import {fontFamilies} from '../../design/typography';
 
-import {allocateTicks, describeSeries, formatNumber, safeValue, type ChartDatum} from './chartMath';
-
-const TICKS = 60;
+import {describeSeries, donutArcs, formatNumber, safeValue, type ChartDatum} from './chartMath';
 
 /**
- * Donut chart drawn as a ring of ticks (no SVG dependency). Each segment gets
- * a share of the ticks proportional to its value; the legend lists the exact figures.
+ * Vector SVG DonutChart backed by `react-native-svg` (DEC-226). Tapping a legend
+ * row highlights its arc and shows its value in the center readout.
  */
 export function DonutChart({
   title,
@@ -25,6 +24,7 @@ export function DonutChart({
   size?: number;
 }): React.JSX.Element {
   const tokens = useTheme();
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const palette = [
     tokens.brandPrimary,
     tokens.semanticSuccess,
@@ -33,19 +33,18 @@ export function DonutChart({
     tokens.semanticInfo,
     tokens.textMuted,
   ];
-  const counts = allocateTicks(
-    data.map(d => d.value),
-    TICKS,
-  );
-  const tickColors: string[] = [];
-  counts.forEach((n, i) => {
-    for (let k = 0; k < n; k++) {
-      tickColors.push(palette[i % palette.length] ?? tokens.brandPrimary);
-    }
-  });
   const total = data.reduce((a, d) => a + safeValue(d.value), 0);
-  const tickLength = size * 0.12;
-  const tickWidth = Math.max(2, (Math.PI * size) / TICKS - 2);
+  const strokeWidth = Math.max(10, Math.round(size * 0.12));
+  const half = size / 2;
+  const r = Math.max(8, half - strokeWidth / 2 - 2);
+  const circumference = 2 * Math.PI * r;
+  const arcs = donutArcs(
+    data.map(d => d.value),
+    circumference,
+  );
+  const active = selectedIndex != null ? data[selectedIndex] : null;
+  const centerValue = active != null ? formatNumber(safeValue(active.value)) : formatNumber(total);
+  const centerCaption = active != null ? active.label : centerLabel;
 
   return (
     <View style={styles.wrap} accessible accessibilityLabel={describeSeries(title, data)}>
@@ -54,47 +53,74 @@ export function DonutChart({
       </Text>
       <View style={styles.body}>
         <View style={{width: size, height: size}}>
-          {Array.from({length: TICKS}).map((_, i) => (
-            <View
-              key={i}
-              style={[
-                styles.tickHost,
-                {width: size, height: size, transform: [{rotate: `${(360 / TICKS) * i}deg`}]},
-              ]}
-            >
-              <View
-                style={[
-                  styles.tick,
-                  {
-                    width: tickWidth,
-                    height: tickLength,
-                    backgroundColor: total === 0 ? tokens.surfaceElevated : tickColors[i] ?? tokens.surfaceElevated,
-                  },
-                ]}
+          <Svg width={size} height={size} viewBox={`0 0 ${String(size)} ${String(size)}`}>
+            <G rotation={-90} origin={`${String(half)}, ${String(half)}`}>
+              <Circle
+                cx={half}
+                cy={half}
+                r={r}
+                stroke={tokens.surfaceElevated}
+                strokeWidth={strokeWidth}
+                fill="none"
               />
-            </View>
-          ))}
+              {arcs.map(arc => {
+                const selected = selectedIndex === arc.index;
+                const dimmed = selectedIndex != null && !selected;
+                const color = palette[arc.index % palette.length] ?? tokens.brandPrimary;
+                return (
+                  <Circle
+                    key={arc.index}
+                    cx={half}
+                    cy={half}
+                    r={r}
+                    stroke={color}
+                    strokeWidth={selected ? strokeWidth + 3 : strokeWidth}
+                    strokeOpacity={dimmed ? 0.28 : 1}
+                    strokeDasharray={`${String(arc.length)} ${String(circumference)}`}
+                    strokeDashoffset={-arc.offset}
+                    strokeLinecap="butt"
+                    fill="none"
+                  />
+                );
+              })}
+            </G>
+          </Svg>
           <View style={[StyleSheet.absoluteFill, styles.center]}>
-            <Text style={[styles.centerValue, {color: tokens.textPrimary}]}>{formatNumber(total)}</Text>
-            {centerLabel != null && (
-              <Text variant="caption" color="muted">
-                {centerLabel}
+            <Text variant="headingLg" style={[styles.centerValue, {color: tokens.textPrimary}]} numberOfLines={1}>
+              {centerValue}
+            </Text>
+            {centerCaption != null && (
+              <Text variant="caption" color="muted" numberOfLines={1} style={styles.centerCaption}>
+                {centerCaption}
               </Text>
             )}
           </View>
         </View>
         <View style={styles.legend}>
-          {data.map((d, i) => (
-            <View key={d.label} style={styles.legendRow}>
-              <View style={[styles.swatch, {backgroundColor: palette[i % palette.length]}]} />
-              <Text variant="bodySm" color="secondary" numberOfLines={1} style={styles.legendLabel}>
-                {d.label}
-              </Text>
-              <Text variant="bodySm" style={styles.mono}>
-                {formatNumber(safeValue(d.value))}
-              </Text>
-            </View>
-          ))}
+          {data.map((d, i) => {
+            const selected = selectedIndex === i;
+            return (
+              <Pressable
+                key={d.label}
+                onPress={() => setSelectedIndex(prev => (prev === i ? null : i))}
+                accessibilityRole="button"
+                accessibilityState={{selected}}
+                accessibilityLabel={`${d.label}: ${formatNumber(safeValue(d.value))}`}
+                style={({pressed}) => [
+                  styles.legendRow,
+                  selected ? {backgroundColor: tokens.brandSubtle} : pressed ? {backgroundColor: tokens.surfacePressed} : null,
+                ]}
+              >
+                <View style={[styles.swatch, {backgroundColor: palette[i % palette.length]}]} />
+                <Text variant="bodySm" color={selected ? 'brand' : 'secondary'} numberOfLines={1} style={styles.legendLabel}>
+                  {d.label}
+                </Text>
+                <Text variant="bodySm" color={selected ? 'brand' : 'primary'} style={styles.mono}>
+                  {formatNumber(safeValue(d.value))}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
       </View>
     </View>
@@ -104,12 +130,11 @@ export function DonutChart({
 const styles = StyleSheet.create({
   wrap: {gap: spacing.sm},
   body: {flexDirection: 'row', alignItems: 'center', gap: spacing.base},
-  tickHost: {position: 'absolute', top: 0, left: 0, alignItems: 'center'},
-  tick: {borderRadius: 1},
-  center: {alignItems: 'center', justifyContent: 'center'},
-  centerValue: {fontFamily: fontFamilies.monoMedium, fontSize: 22, fontVariant: ['tabular-nums']},
-  legend: {flex: 1, gap: spacing.xs},
-  legendRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
+  center: {alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md},
+  centerValue: {fontFamily: fontFamilies.monoMedium, fontVariant: ['tabular-nums']},
+  centerCaption: {maxWidth: 88, textAlign: 'center'},
+  legend: {flex: 1, gap: 2},
+  legendRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.xs, paddingVertical: 4, borderRadius: radius.sm},
   swatch: {width: 8, height: 8, borderRadius: 2},
   legendLabel: {flex: 1},
   mono: {fontFamily: fontFamilies.monoRegular, fontVariant: ['tabular-nums']},

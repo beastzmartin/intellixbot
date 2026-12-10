@@ -12,17 +12,20 @@
  * - Online only.
  */
 
-import React, {useCallback, useMemo, useState} from 'react';
-import {ActivityIndicator, Alert, Image, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {Image, Platform, ScrollView, StyleSheet, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {Modal} from '../../../design/components/Modal';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
+import {Toast} from '../../../design/components/Toast';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {fetchSecureText, safeProjectFilePath, secureImageSource} from '../../../infrastructure/downloads/secureAttachment';
 import {getFilePicker, readPickedFileBase64} from '../../../infrastructure/files/filePicker';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -65,6 +68,16 @@ export function FilesTab({scope, project, perms}: {scope: ConfirmedScope; projec
   const [expanded, setExpanded] = useState<string | null>(null);
   const [preview, setPreview] = useState<ProjectFile | null>(null);
   const [editing, setEditing] = useState<{id: string; text: string} | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<ProjectFile | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (notice == null) {
+      return;
+    }
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const q = useScopedQuery<ProjectFile[]>({scope, key: ['project-files', project.id], enabled: true, load: useCallback((s: AbortSignal) => fetchProjectFiles(scope, project.id, s), [scope, project.id])});
   const groups = useMemo(() => groupVersions(q.data ?? []), [q.data]);
@@ -85,23 +98,23 @@ export function FilesTab({scope, project, perms}: {scope: ConfirmedScope; projec
       }
       const issue = validateUpload(file, TASK_ATTACHMENT_MAX_BYTES);
       if (issue != null) {
-        Alert.alert('Cannot upload', issue.message);
+        setNotice(issue.message);
         return;
       }
       setBusy(versionOf?.id ?? 'new');
       const read = await readPickedFileBase64(file, TASK_ATTACHMENT_MAX_BYTES);
       if (!read.ok) {
-        Alert.alert('Cannot upload', read.message);
+        setNotice(read.message);
         return;
       }
       const body = {originalFileName: file.name, mimeType: file.mimeType, sizeBytes: file.sizeBytes, contentBase64: read.base64};
       const w = versionOf == null ? await uploadProjectFile(scope, project.id, body) : await uploadProjectFileVersion(scope, project.id, versionOf.id, body);
       if (w.stillCurrent && !w.result.ok) {
-        Alert.alert('Upload failed', w.result.problem.fieldIssues?.[0]?.message ?? w.result.problem.detail ?? 'Try again.');
+        setNotice(w.result.problem.fieldIssues?.[0]?.message ?? w.result.problem.detail ?? 'Upload failed. Try again.');
       }
       reload();
     } catch (e) {
-      Alert.alert('Upload not available', e instanceof Error ? e.message.replace(/^[A-Z_]+: /, '') : 'Could not open the file picker.');
+      setNotice(e instanceof Error ? e.message.replace(/^[A-Z_]+: /, '') : 'Could not open the file picker.');
     } finally {
       setBusy(null);
     }
@@ -115,7 +128,7 @@ export function FilesTab({scope, project, perms}: {scope: ConfirmedScope; projec
     try {
       const {result, stillCurrent} = await op();
       if (stillCurrent && !result.ok) {
-        Alert.alert('Not changed', result.problem?.detail ?? 'The server refused this.');
+        setNotice(result.problem?.detail ?? 'The server refused this.');
       }
       reload();
     } finally {
@@ -124,8 +137,10 @@ export function FilesTab({scope, project, perms}: {scope: ConfirmedScope; projec
   };
 
   const row = (f: ProjectFile, isLatest: boolean, olderCount: number): React.JSX.Element => (
-    <View key={f.id} style={[styles.card, {borderColor: tokens.hairline, marginLeft: isLatest ? 0 : spacing.base}]}>
-      <Text numberOfLines={1}>{f.originalFileName}</Text>
+    <View key={f.id} style={[styles.card, {borderColor: tokens.hairline, backgroundColor: tokens.surface, marginLeft: isLatest ? 0 : spacing.base}]}>
+      <Text variant="labelMd" numberOfLines={1}>
+        {f.originalFileName}
+      </Text>
       <Text variant="bodySm" color="muted">
         v{f.versionNumber} · {formatBytes(f.sizeBytes)} · {f.uploader?.displayName ?? 'Member'} · {new Date(f.createdAt).toLocaleDateString()}
         {f.description != null && f.description !== '' ? ` · ${f.description}` : ''}
@@ -137,17 +152,19 @@ export function FilesTab({scope, project, perms}: {scope: ConfirmedScope; projec
             variant="ghost"
             size="sm"
             disabled={!online}
-            onPress={() => (previewKind(f.mimeType, f.sizeBytes) === 'none' ? Alert.alert('Preview not available', 'Opening this file type on the phone needs a file module not in this build yet.') : setPreview(f))}
+            onPress={() => (previewKind(f.mimeType, f.sizeBytes) === 'none' ? setNotice('Preview is unavailable for this file type in this build. Open it from the web app.') : setPreview(f))}
           />
         )}
         {isLatest && olderCount > 0 && <Button label={expanded === f.id ? 'Hide versions' : `${olderCount} older version(s)`} variant="ghost" size="sm" onPress={() => setExpanded(e => (e === f.id ? null : f.id))} />}
         {isLatest && canManage && <Button label="New version" variant="ghost" size="sm" loading={busy === f.id} disabled={!online || !picker || busy != null} onPress={() => void upload(f)} />}
         {canManage && <Button label="Describe" variant="ghost" size="sm" disabled={!online} onPress={() => setEditing({id: f.id, text: f.description ?? ''})} />}
-        {canManage && <Button label="Delete" variant="ghost" size="sm" disabled={!online} onPress={() => Alert.alert(`Delete ${f.originalFileName} v${f.versionNumber}?`, 'This removes this version from the project.', [{text: 'Cancel', style: 'cancel'}, {text: 'Delete', style: 'destructive', onPress: () => void write('del', () => deleteProjectFile(scope, project.id, f.id))}])} />}
+        {canManage && <Button label="Delete" variant="ghost" size="sm" disabled={!online} onPress={() => setConfirmDelete(f)} />}
       </View>
       {editing?.id === f.id && (
         <View style={styles.actions}>
-          <TextInput value={editing.text} onChangeText={t => setEditing({id: f.id, text: t})} maxLength={1000} accessibilityLabel="File description" style={[styles.input, styles.flex, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]} />
+          <View style={styles.flex}>
+            <TextField value={editing.text} onChangeText={t => setEditing({id: f.id, text: t})} maxLength={1000} accessibilityLabel="File description" />
+          </View>
           <Button label="Save" size="sm" onPress={() => void write('desc', () => updateProjectFile(scope, project.id, f.id, {description: editing.text.trim() === '' ? null : editing.text.trim()})).then(() => setEditing(null))} />
         </View>
       )}
@@ -155,10 +172,11 @@ export function FilesTab({scope, project, perms}: {scope: ConfirmedScope; projec
   );
 
   return (
+    <View style={styles.flex}>
     <ScrollView contentContainerStyle={styles.body}>
       {canManage && (
         <>
-          <Button label="Upload a file" size="sm" loading={busy === 'new'} disabled={!online || !picker || busy != null} onPress={() => void upload(null)} />
+          <Button label="Upload a file" icon="upload" size="sm" loading={busy === 'new'} disabled={!online || !picker || busy != null} onPress={() => void upload(null)} />
           {!picker && <Text variant="bodySm" color="muted">Uploading from this device is not available in this build yet; files can be added from the web app.</Text>}
         </>
       )}
@@ -172,11 +190,32 @@ export function FilesTab({scope, project, perms}: {scope: ConfirmedScope; projec
       ))}
       {preview != null && <Preview projectId={project.id} file={preview} onClose={() => setPreview(null)} />}
     </ScrollView>
+
+    {confirmDelete != null && (
+      <ConfirmActionSheet
+        visible
+        title={`Delete ${confirmDelete.originalFileName} v${confirmDelete.versionNumber}?`}
+        summary="This removes this version from the project."
+        confirmLabel="Delete"
+        destructive
+        busy={busy === 'del'}
+        onClose={() => setConfirmDelete(null)}
+        onConfirm={() => {
+          const target = confirmDelete;
+          setConfirmDelete(null);
+          void write('del', () => deleteProjectFile(scope, project.id, target.id));
+        }}
+      />
+    )}
+
+    {notice != null && <Toast message={notice} />}
+    </View>
   );
 }
 
 function Preview({projectId, file, onClose}: {projectId: string; file: ProjectFile; onClose: () => void}): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const path = safeProjectFilePath(projectId, file.id);
   const kind = previewKind(file.mimeType, file.sizeBytes);
   const [text, setText] = useState<string | null>(null);
@@ -202,7 +241,16 @@ function Preview({projectId, file, onClose}: {projectId: string; file: ProjectFi
   const image = kind === 'image' ? secureImageSource(path) : null;
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={[styles.sheet, {backgroundColor: tokens.canvas}]}>
+      <View
+        style={[
+          styles.sheet,
+          {
+            backgroundColor: tokens.canvas,
+            paddingTop: Platform.OS === 'android' ? Math.max(insets.top, spacing.base) : spacing.base,
+            paddingBottom: Math.max(insets.bottom, spacing.base),
+          },
+        ]}
+      >
         <View style={styles.actions}>
           <Text variant="headingSm" style={styles.flex} numberOfLines={1}>
             {file.originalFileName} · v{file.versionNumber}
@@ -210,10 +258,10 @@ function Preview({projectId, file, onClose}: {projectId: string; file: ProjectFi
           <Button label="Close" variant="ghost" size="sm" onPress={onClose} />
         </View>
         {image != null && (image.ok ? <Image source={image.source} resizeMode="contain" style={styles.image} accessibilityLabel={file.originalFileName} onError={() => setError('The image could not be loaded.')} /> : <Text color="danger">{image.message}</Text>)}
-        {kind === 'text' && text == null && error == null && <ActivityIndicator color={tokens.textMuted} />}
+        {kind === 'text' && text == null && error == null && <ScreenState kind="loading" />}
         {text != null && (
           <ScrollView style={[styles.textBox, {borderColor: tokens.hairline}]}>
-            <Text selectable style={{fontFamily: fontFamilies.monoRegular}}>
+            <Text variant="codeRegular" selectable>
               {text}
             </Text>
           </ScrollView>
@@ -226,11 +274,10 @@ function Preview({projectId, file, onClose}: {projectId: string; file: ProjectFi
 
 const styles = StyleSheet.create({
   body: {padding: spacing.base, gap: spacing.xs, paddingBottom: spacing.xl * 2},
-  card: {borderWidth: 0.5, borderRadius: radius.md, padding: spacing.sm, gap: 2, marginBottom: 4},
+  card: {borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: 2, marginBottom: 4},
   actions: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 2},
   flex: {flex: 1},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
-  sheet: {flex: 1, padding: spacing.base, gap: spacing.sm},
+  sheet: {flex: 1, paddingHorizontal: spacing.base, gap: spacing.sm},
   image: {flex: 1, width: '100%'},
-  textBox: {flex: 1, borderWidth: 0.5, borderRadius: radius.md, padding: spacing.sm},
+  textBox: {flex: 1, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.sm},
 });

@@ -1,15 +1,16 @@
-import React from 'react';
-import {StyleSheet, View} from 'react-native';
+import React, {useEffect, useRef, useState} from 'react';
+import {Animated, StyleSheet, View} from 'react-native';
 
 import {Text} from '../../design/components/Text';
-import {spacing, useTheme} from '../../design/theme';
+import {motion, spacing, useTheme} from '../../design/theme';
 import {fontFamilies} from '../../design/typography';
+import {useReducedMotion} from '../../design/useReducedMotion';
 
 import {ratio} from './chartMath';
 
 /**
- * Labelled progress bar. `value`/`max` are server figures; the bar never
- * invents a percentage: with no max it renders empty and says so.
+ * Labelled progress bar with reduced-motion-aware fill transition.
+ * `value`/`max` are server figures; renders empty without inventing ratios.
  */
 export function ProgressBar({
   label,
@@ -26,7 +27,27 @@ export function ProgressBar({
   tone?: 'brand' | 'danger' | 'warning' | 'success';
 }): React.JSX.Element {
   const tokens = useTheme();
+  const reduced = useReducedMotion();
   const r = ratio(value, max);
+  const [trackWidth, setTrackWidth] = useState(0);
+  const animRatio = useRef(new Animated.Value(r)).current;
+
+  useEffect(() => {
+    if (reduced) {
+      animRatio.setValue(r);
+      return;
+    }
+    const animation = Animated.timing(animRatio, {
+      toValue: r,
+      duration: motion.base,
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => {
+      animation.stop();
+    };
+  }, [animRatio, r, reduced]);
+
   const fill =
     tone === 'danger'
       ? tokens.semanticDanger
@@ -36,6 +57,11 @@ export function ProgressBar({
           ? tokens.semanticSuccess
           : tokens.brandPrimary;
   const spoken = `${label ?? 'Progress'}${valueLabel ? `, ${valueLabel}` : `, ${Math.round(r * 100)} percent`}`;
+  const animatedWidth = animRatio.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, Math.max(0, trackWidth)],
+  });
+
   return (
     <View
       style={styles.wrap}
@@ -60,8 +86,19 @@ export function ProgressBar({
           )}
         </View>
       )}
-      <View style={[styles.track, {backgroundColor: tokens.surfaceElevated}]}>
-        <View style={[styles.fill, {width: `${r * 100}%`, backgroundColor: fill}]} />
+      <View
+        style={[styles.track, {backgroundColor: tokens.surfaceElevated}]}
+        onLayout={e => setTrackWidth(e.nativeEvent.layout.width)}
+      >
+        <Animated.View
+          style={[
+            styles.fill,
+            {
+              width: trackWidth > 0 ? animatedWidth : `${r * 100}%`,
+              backgroundColor: fill,
+            },
+          ]}
+        />
       </View>
     </View>
   );

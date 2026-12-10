@@ -4,12 +4,13 @@
 
 import {useNavigation} from '@react-navigation/native';
 import React, {useEffect} from 'react';
-import {AccessibilityInfo, ActivityIndicator, ScrollView, StyleSheet, View} from 'react-native';
+import {AccessibilityInfo, ScrollView, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {Button} from '../../../design/components/Button';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {sessionEntryPoints} from '../../../session';
 import {requestHeaderFocus} from '../focus';
 import {useShellState, workspaceContext} from '../index';
@@ -18,17 +19,20 @@ import {WorkspaceList} from './WorkspaceList';
 
 export function ShellPendingScreen(): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const state = useShellState();
   const label = state.phase === 'switching' ? `Switching to ${state.targetName}…` : 'Loading your workspaces…';
   useEffect(() => {
     AccessibilityInfo.announceForAccessibility(label);
   }, [label]);
   return (
-    <View style={[styles.center, {backgroundColor: tokens.canvas}]} accessibilityLiveRegion="polite">
-      <ActivityIndicator color={tokens.brandPrimary} />
-      <Text variant="bodyMd" color="secondary">
-        {label}
-      </Text>
+    <View style={[styles.pendingWrap, {backgroundColor: tokens.canvas, paddingTop: insets.top + spacing['2xl']}]} accessibilityLiveRegion="polite">
+      <View style={styles.pendingCol}>
+        <Text variant="headingSm" color="secondary" style={styles.pendingTitle}>
+          {label}
+        </Text>
+        <SkeletonList rows={4} leading="square" label={label} />
+      </View>
     </View>
   );
 }
@@ -39,7 +43,7 @@ export function ScopeErrorScreen(): React.JSX.Element {
   const navigation = useNavigation();
   const state = useShellState();
   if (state.phase !== 'error') {
-    return <View style={{flex: 1, backgroundColor: tokens.canvas}} />;
+    return <View style={[styles.flex, {backgroundColor: tokens.canvas}]} />;
   }
   return (
     <ScrollView
@@ -83,7 +87,7 @@ export function ChooseWorkspaceScreen(): React.JSX.Element {
   const navigation = useNavigation();
   const state = useShellState();
   if (state.phase !== 'choose') {
-    return <View style={{flex: 1, backgroundColor: tokens.canvas}} />;
+    return <View style={[styles.flex, {backgroundColor: tokens.canvas}]} />;
   }
   const invites = state.snapshot.pendingInvitations.length;
   return (
@@ -166,7 +170,9 @@ export function NoWorkspaceScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  center: {flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md},
+  pendingWrap: {flex: 1, paddingHorizontal: spacing.base},
+  pendingCol: {width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center', gap: spacing.base},
+  pendingTitle: {paddingHorizontal: spacing.base},
   page: {flexGrow: 1, paddingHorizontal: spacing.xl, paddingBottom: spacing['2xl']},
   gap: {marginTop: spacing.base},
   header: {paddingHorizontal: spacing.base, paddingTop: spacing.xl, paddingBottom: spacing.sm, gap: spacing.sm},

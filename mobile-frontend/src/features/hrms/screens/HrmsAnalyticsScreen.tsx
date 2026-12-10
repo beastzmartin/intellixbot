@@ -1,11 +1,13 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {RefreshControl, ScrollView, StyleSheet} from 'react-native';
+import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {MetricCard, MetricGrid} from '../../../components/charts';
 import {Panel} from '../../../components/Panel';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
@@ -25,6 +27,7 @@ export function HrmsAnalyticsScreen(): React.JSX.Element {
   const [util, setUtil] = useState<HrmsAttendanceTaskUtilization | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showBreakdowns, setShowBreakdowns] = useState(false);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -74,11 +77,19 @@ export function HrmsAnalyticsScreen(): React.JSX.Element {
       }
     >
       {error != null && (
-        <Panel title="Analytics notice">
-          <Text variant="bodySm" color="secondary">
-            {error}
-          </Text>
-        </Panel>
+        <View accessibilityRole="alert" accessibilityLiveRegion="polite">
+          <Panel title="Analytics notice">
+            <Text variant="bodySm" color="secondary">
+              {error}
+            </Text>
+          </Panel>
+        </View>
+      )}
+
+      {loading && data == null && (
+        <View style={styles.pad}>
+          <SkeletonList rows={4} />
+        </View>
       )}
 
       {wf != null && (
@@ -121,30 +132,49 @@ export function HrmsAnalyticsScreen(): React.JSX.Element {
         </Panel>
       )}
 
-      {wf != null && wf.departmentDistribution.length > 0 && (
-        <>
-          <SectionHeader title="Headcount by department" />
-          {wf.departmentDistribution.map(dept => (
-            <ListRow key={dept.name} title={dept.name} meta={String(dept.count)} />
-          ))}
-        </>
-      )}
+      {((wf != null && wf.departmentDistribution.length > 0) || util != null) && (
+        <View style={styles.pad}>
+          <MoreOptionsToggle
+            label="More breakdowns"
+            summary={wf != null && wf.departmentDistribution.length > 0 ? `${String(wf.departmentDistribution.length)} departments${util != null ? ' & advisory task utilization' : ''}` : 'Advisory task utilization'}
+            expanded={showBreakdowns}
+            onToggle={(): void => {
+              setShowBreakdowns(v => !v);
+            }}
+          >
+            {wf != null && wf.departmentDistribution.length > 0 && (
+              <>
+                <SectionHeader title="Headcount by department" />
+                {wf.departmentDistribution.map(dept => (
+                  <ListRow
+                    key={dept.name}
+                    title={dept.name}
+                    meta={String(dept.count)}
+                    accessibilityRole="text"
+                    accessibilityLabel={`${dept.name}: ${String(dept.count)} employees`}
+                  />
+                ))}
+              </>
+            )}
 
-      {util != null && (
-        <Panel title="Task utilization (advisory · no payroll impact)">
-          {util.tasksModuleSubscribed && util.summary != null ? (
-            <MetricGrid>
-              <MetricCard label="Attended hrs" value={`${util.summary.attendedHours}h`} />
-              <MetricCard label="Task logged" value={`${util.summary.loggedTaskHours}h`} />
-              <MetricCard label="Utilization" value={`${util.summary.overallUtilizationPct}%`} />
-              <MetricCard label="Billable hrs" value={`${util.summary.billableHours}h`} />
-            </MetricGrid>
-          ) : (
-            <Text variant="bodySm" color="secondary">
-              {util.message ?? 'Tasks module not subscribed; payroll runs strictly from Attendance & Leave.'}
-            </Text>
-          )}
-        </Panel>
+            {util != null && (
+              <Panel title="Task utilization (advisory · no payroll impact)">
+                {util.tasksModuleSubscribed && util.summary != null ? (
+                  <MetricGrid>
+                    <MetricCard label="Attended hrs" value={`${util.summary.attendedHours}h`} />
+                    <MetricCard label="Task logged" value={`${util.summary.loggedTaskHours}h`} />
+                    <MetricCard label="Utilization" value={`${util.summary.overallUtilizationPct}%`} />
+                    <MetricCard label="Billable hrs" value={`${util.summary.billableHours}h`} />
+                  </MetricGrid>
+                ) : (
+                  <Text variant="bodySm" color="secondary">
+                    {util.message ?? 'Tasks module not subscribed; payroll runs strictly from Attendance & Leave.'}
+                  </Text>
+                )}
+              </Panel>
+            )}
+          </MoreOptionsToggle>
+        </View>
       )}
     </ScrollView>
   );
@@ -152,4 +182,5 @@ export function HrmsAnalyticsScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   content: {paddingBottom: spacing['2xl']},
+  pad: {padding: spacing.base},
 });

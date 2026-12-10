@@ -975,11 +975,22 @@ export class FieldWorkforceService {
     if (!canApprove && !canManage) {
       throw new ForbiddenException({ code: 'FORBIDDEN_APPROVE', message: 'You lack approval permission for temporary geofences.' });
     }
+    if (this.entitlements) {
+      await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'attendance_field');
+    }
     const auth = await this.prisma.fieldLocationAuthorization.findFirst({
       where: { id: authorizationId, workspaceId },
       include: { employee: { select: { userId: true } } },
     });
     if (!auth) throw new NotFoundException({ code: 'AUTHORIZATION_NOT_FOUND', message: 'Temporary location authorization not found.' });
+    const scopeInfo = await this.resolveScopeEmployeeIds(
+      actorId,
+      workspaceId,
+      canApprove ? PermissionKey.ATTENDANCE_APPROVE : PermissionKey.ATTENDANCE_MANAGE,
+    );
+    if (scopeInfo.visibleEmployeeIds !== null && auth.employeeId && !scopeInfo.visibleEmployeeIds.includes(auth.employeeId)) {
+      throw new ForbiddenException({ code: 'OUTSIDE_SCOPE', message: 'You cannot decide temporary geofences outside your authorized scope.' });
+    }
     if (auth.requestedById === actorId || auth.employee?.userId === actorId) {
       throw new ForbiddenException({ code: 'SELF_APPROVAL_FORBIDDEN', message: 'Maker-checker policy blocks approving your own temporary location request.' });
     }
@@ -1025,6 +1036,17 @@ export class FieldWorkforceService {
     await this.assertLocationWritePermission(actorId, workspaceId);
     const auth = await this.prisma.fieldLocationAuthorization.findFirst({ where: { id: authorizationId, workspaceId } });
     if (!auth) throw new NotFoundException({ code: 'AUTHORIZATION_NOT_FOUND', message: 'Temporary location authorization not found.' });
+    const canManage = await this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }).catch(() => false);
+    if (auth.requestedById !== actorId) {
+      const scopeInfo = await this.resolveScopeEmployeeIds(
+        actorId,
+        workspaceId,
+        canManage ? PermissionKey.ATTENDANCE_MANAGE : PermissionKey.ATTENDANCE_CREATE,
+      );
+      if (scopeInfo.visibleEmployeeIds !== null && auth.employeeId && !scopeInfo.visibleEmployeeIds.includes(auth.employeeId)) {
+        throw new ForbiddenException({ code: 'OUTSIDE_SCOPE', message: 'You cannot revoke temporary geofences outside your authorized scope.' });
+      }
+    }
     const updated = await this.prisma.fieldLocationAuthorization.update({
       where: { id: authorizationId },
       data: {
@@ -1480,11 +1502,22 @@ export class FieldWorkforceService {
     if (!canApprove && !canManage) {
       throw new ForbiddenException({ code: 'FORBIDDEN_VERIFY', message: 'Supervisor verification requires approval or management permission.' });
     }
+    if (this.entitlements) {
+      await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'attendance_field');
+    }
     const visit = await this.prisma.fieldClientVisit.findFirst({
       where: { id: visitId, workspaceId },
       include: { employee: { select: { userId: true } } },
     });
     if (!visit) throw new NotFoundException({ code: 'FIELD_VISIT_NOT_FOUND', message: 'Field visit not found.' });
+    const scopeInfo = await this.resolveScopeEmployeeIds(
+      actorId,
+      workspaceId,
+      canApprove ? PermissionKey.ATTENDANCE_APPROVE : PermissionKey.ATTENDANCE_MANAGE,
+    );
+    if (scopeInfo.visibleEmployeeIds !== null && visit.employeeId && !scopeInfo.visibleEmployeeIds.includes(visit.employeeId)) {
+      throw new ForbiddenException({ code: 'OUTSIDE_SCOPE', message: 'You cannot verify field visits outside your authorized scope.' });
+    }
     if (visit.employee?.userId === actorId) {
       throw new ForbiddenException({ code: 'SELF_VERIFY_FORBIDDEN', message: 'You cannot supervisor-verify your own field visit.' });
     }

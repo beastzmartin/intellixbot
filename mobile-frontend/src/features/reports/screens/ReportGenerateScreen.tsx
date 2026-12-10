@@ -1,15 +1,16 @@
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useMemo, useRef, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
 import {DateField} from '../../../components/DateField';
 import {isValidDayKey} from '../../../components/dates';
 import {Button} from '../../../design/components/Button';
+import {Chip as GraphiteChip} from '../../../design/components/Chip';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {spacing, useTheme} from '../../../design/theme';
 import {generateUuidV4} from '../../../infrastructure/offline/outboxQueue';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
@@ -222,26 +223,13 @@ function Group({label, children}: {label: string; children: React.ReactNode}): R
 }
 
 function Chip({label, on, onPress}: {label: string; on: boolean; onPress: () => void}): React.JSX.Element {
-  const tokens = useTheme();
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityState={{selected: on}}
-      onPress={onPress}
-      style={[styles.chip, {borderColor: on ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: tokens.surface}]}
-    >
-      <Text variant="labelSm" color={on ? 'brand' : 'secondary'}>
-        {label}
-      </Text>
-    </Pressable>
-  );
+  return <GraphiteChip label={label} selected={on} role="radio" onPress={onPress} />;
 }
 
 const styles = StyleSheet.create({
   content: {padding: spacing.base, gap: spacing.base, paddingBottom: spacing['2xl']},
   group: {gap: spacing.sm},
   chips: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
-  chip: {minHeight: 36, paddingHorizontal: spacing.md, justifyContent: 'center', borderRadius: radius.full, borderWidth: hairlineWidth},
   row: {flexDirection: 'row', gap: spacing.md},
   flex: {flex: 1},
 });

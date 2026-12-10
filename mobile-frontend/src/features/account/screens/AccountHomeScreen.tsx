@@ -6,9 +6,10 @@
 
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React from 'react';
-import {Alert, Pressable, StyleSheet, View} from 'react-native';
+import React, {useState} from 'react';
+import {Pressable, StyleSheet, View} from 'react-native';
 
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
 import {spacing} from '../../../design/theme';
@@ -24,18 +25,27 @@ import {Group, Message, Page, Row, Skeleton} from '../ui';
 
 type Props = NativeStackScreenProps<AccountStackParamList, 'AccountSecurity'>;
 
-export function confirmSignOut(): void {
-  Alert.alert('Sign out of this device?', 'This device’s session ends and its local data is cleared. Other devices stay signed in.', [
-    {text: 'Cancel', style: 'cancel'},
-    {text: 'Sign out', style: 'destructive', onPress: () => void sessionEntryPoints.endSession({revokeServer: true})},
-  ]);
-}
-
 export function AccountHomeScreen({navigation}: Props): React.JSX.Element {
   const scope = useOptionalScope();
   const root = useNavigation();
   const profile = useResource(loadProfile);
   const security = useResource(() => loadAccountSecurity());
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+
+  const confirmSheet = (
+    <ConfirmActionSheet
+      visible={signOutConfirmOpen}
+      title="Sign out of this device?"
+      summary="This device’s session ends and its local data is cleared. Other devices stay signed in."
+      confirmLabel="Sign out"
+      destructive
+      onClose={() => setSignOutConfirmOpen(false)}
+      onConfirm={async () => {
+        setSignOutConfirmOpen(false);
+        await sessionEntryPoints.endSession({revokeServer: true});
+      }}
+    />
+  );
 
   const failed = (profile.error ?? security.error) != null;
   if (profile.data == null || security.data == null) {
@@ -44,8 +54,9 @@ export function AccountHomeScreen({navigation}: Props): React.JSX.Element {
       <Page>
         <ScreenState kind={error.kind} message={error.message} onRetry={() => void Promise.all([profile.reload(), security.reload()])} />
         <Group>
-          <Row icon="signout" label="Sign out" destructive onPress={confirmSignOut} />
+          <Row icon="signout" label="Sign out" destructive onPress={() => setSignOutConfirmOpen(true)} />
         </Group>
+        {confirmSheet}
       </Page>
     ) : (
       <Skeleton rows={7} />
@@ -119,8 +130,9 @@ export function AccountHomeScreen({navigation}: Props): React.JSX.Element {
       </Group>
 
       <Group>
-        <Row icon="signout" label="Sign out" destructive onPress={confirmSignOut} />
+        <Row icon="signout" label="Sign out" destructive onPress={() => setSignOutConfirmOpen(true)} />
       </Group>
+      {confirmSheet}
     </Page>
   );
 }

@@ -5,6 +5,7 @@ import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 import {useCapability} from '../../../access/usePermission';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {spacing, useTheme} from '../../../design/theme';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
@@ -35,7 +36,11 @@ function renderNode(
         title={node.fullName}
         subtitle={`${node.employeeCode} · ${node.designation || 'Employee'}${node.secondaryManager ? ` · 2nd mgr: ${node.secondaryManager.fullName}` : ''}`}
         meta={(node.directReportCount ?? 0) > 0 ? String(node.directReportCount) : undefined}
+        icon="users"
         showChevron
+        accessibilityRole="button"
+        accessibilityLabel={`${node.fullName}, ${node.employeeCode}, ${node.designation || 'Employee'}${(node.directReportCount ?? 0) > 0 ? `, ${String(node.directReportCount)} direct reports` : ''}`}
+        accessibilityHint="Opens employee profile"
         onPress={() => onSelect(node.id, node.fullName)}
       />
       {Array.isArray(node.children) && node.children.map(child => renderNode(child, depth + 1, onSelect))}
@@ -82,10 +87,15 @@ export function HrmsOrgChartScreen({navigation}: Props): React.JSX.Element {
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={tokens.textMuted} />}
     >
       {error != null && (
-        <View style={styles.pad}>
+        <View style={styles.pad} accessibilityRole="alert" accessibilityLiveRegion="polite">
           <Text variant="bodySm" color="secondary">
             {error}
           </Text>
+        </View>
+      )}
+      {loading && chart == null && (
+        <View style={styles.pad}>
+          <SkeletonList rows={5} />
         </View>
       )}
       {chart != null && (

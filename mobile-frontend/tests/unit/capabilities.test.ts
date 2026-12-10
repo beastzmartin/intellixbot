@@ -77,4 +77,65 @@ describe('capabilities', () => {
     const s = scope({grants: new Set(['departments.view'])});
     expect(isTabAvailable(directoryTab, id => evaluateCapability(id, s, none))).toBe(true);
   });
+
+  it('enforces module visibility, memberModuleAccess, navigation meta and guest exclusions across 4 layers (UIX-014)', () => {
+    // 1. Disabled module (including empty enabledModules: []) hides Approvals tab & HRMS & Attendance even with grants
+    const disabledApprovals = scope({
+      enabledModules: ['tasks'],
+      grants: new Set(['task.read', 'approval.read', 'hrms.view', 'attendance.view']),
+    });
+    expect(evaluateCapability('approvals.read', disabledApprovals, none)).toBe('denied');
+    expect(evaluateCapability('hrms.view', disabledApprovals, none)).toBe('denied');
+    expect(evaluateCapability('attendance.view', disabledApprovals, none)).toBe('denied');
+    expect(evaluateCapability('tasks.read', disabledApprovals, none)).toBe('allowed');
+
+    const emptyModules = scope({
+      enabledModules: [],
+      grants: new Set(['task.read', 'approval.read']),
+    });
+    expect(evaluateCapability('tasks.read', emptyModules, none)).toBe('denied');
+
+    // 2. memberModuleAccess: { hrms: false } revokes HRMS for non-owner, NOT for workspace owner
+    const memberRevoked = scope({
+      isOwner: false,
+      enabledModules: ['tasks', 'attendance', 'hrms'],
+      memberModuleAccess: {hrms: false, attendance: true},
+      grants: new Set(['task.read', 'attendance.view', 'hrms.view', 'hrms.shifts.view']),
+    });
+    expect(evaluateCapability('hrms.view', memberRevoked, none)).toBe('denied');
+    expect(evaluateCapability('hrms.shifts', memberRevoked, none)).toBe('denied');
+    expect(evaluateCapability('attendance.view', memberRevoked, none)).toBe('allowed');
+
+    const ownerBypass = scope({
+      isOwner: true,
+      enabledModules: ['tasks', 'hrms'],
+      memberModuleAccess: {hrms: false},
+      grants: new Set(['hrms.view']),
+    });
+    expect(evaluateCapability('hrms.view', ownerBypass, none)).toBe('allowed');
+
+    // 3. Server navigation meta denial overrides stale optimistic grants
+    const navDenied = scope({
+      enabledModules: ['tasks', 'attendance', 'hrms'],
+      navigationAttendanceAvailable: false,
+      navigationHrmsAvailable: false,
+      grants: new Set(['attendance.view', 'hrms.view']),
+    });
+    expect(evaluateCapability('attendance.view', navDenied, none)).toBe('denied');
+    expect(evaluateCapability('hrms.view', navDenied, none)).toBe('denied');
+
+    // 4. GUEST is strictly blocked from Approvals, Ideas, Attendance, HRMS, Reports, and People Directory
+    const guestWithOvergrants = scope({
+      memberType: 'GUEST',
+      enabledModules: ['tasks', 'approvals', 'ideas', 'attendance', 'leave', 'hrms', 'reports', 'employees'],
+      grants: new Set(PERMISSION_KEYS),
+    });
+    expect(evaluateCapability('approvals.read', guestWithOvergrants, none)).toBe('denied');
+    expect(evaluateCapability('ideas.read', guestWithOvergrants, none)).toBe('denied');
+    expect(evaluateCapability('attendance.view', guestWithOvergrants, none)).toBe('denied');
+    expect(evaluateCapability('hrms.view', guestWithOvergrants, none)).toBe('denied');
+    expect(evaluateCapability('reports.access', guestWithOvergrants, none)).toBe('denied');
+    expect(evaluateCapability('directory.people', guestWithOvergrants, none)).toBe('denied');
+    expect(evaluateCapability('tasks.read', guestWithOvergrants, none)).toBe('allowed');
+  });
 });

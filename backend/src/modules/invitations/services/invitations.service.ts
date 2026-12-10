@@ -952,6 +952,16 @@ export class InvitationsService {
       }
     }
 
+    if (dto.workspaceId && (dto as any).activationMethod !== 'DIRECT') {
+      await this.announceInvited(userId, {
+        id: invitation.id,
+        workspaceId: dto.workspaceId,
+        fullName: invitation.fullName,
+        roleName: invitation.role?.name || role?.name || null,
+        inviterName: inviter?.displayName || null,
+      });
+    }
+
     try {
       await this.audit.logEvent({
         userId,
@@ -1593,6 +1603,32 @@ export class InvitationsService {
    * sets department/manager/permissions, notifies inviter, and logs audit trail.
    */
   /** `userPhoneNumber` / `userEmail` must already be ownership-verified by the caller. */
+  /**
+   * Tells workspace admins that someone was invited (employee.invited). The invitee is not a member
+   * yet, so they are never a recipient; contact details stay out of the payload.
+   */
+  async announceInvited(
+    actorId: string,
+    inv: { id: string; workspaceId: string; fullName?: string | null; roleName?: string | null; inviterName?: string | null },
+  ): Promise<void> {
+    await (this.outboxService as any)
+      ?.recordEvent?.({
+        eventType: 'employee.invited',
+        workspaceId: inv.workspaceId,
+        actorId,
+        resourceType: 'invitation',
+        resourceId: inv.id,
+        resourceVersion: 1,
+        data: {
+          invitationId: inv.id,
+          memberName: inv.fullName || 'A new member',
+          role_name: inv.roleName || 'Member',
+          inviter_name: inv.inviterName || '',
+        },
+      })
+      ?.catch?.(() => null);
+  }
+
   async acceptInvitation(
     userId: string,
     userPhoneNumber: string | null,
@@ -2141,6 +2177,9 @@ export class InvitationsService {
             invitationId: result.invitation.id,
             invitationType: (invitation as any).invitationType || 'EMPLOYEE',
             employeeId: result.employeeId || null,
+            // DIRECT = an admin added the person without an invitation step.
+            activationMethod: (invitation as any).activationMethod || null,
+            memberName: (invitation as any).fullName || null,
           },
         })
         ?.catch?.(() => null);

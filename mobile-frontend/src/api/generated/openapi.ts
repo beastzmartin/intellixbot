@@ -29961,9 +29961,12 @@ export interface components {
         };
         SwitchWorkspaceDto: {
             /** @enum {string} */
-            lastModule?: "tasks" | "attendance";
+            lastModule?: "tasks" | "attendance" | "hrms";
         };
-        UpdateWorkspacePreferenceDto: Record<string, never>;
+        UpdateWorkspacePreferenceDto: {
+            /** @enum {string} */
+            lastModule?: "tasks" | "attendance" | "hrms";
+        };
         ReorderWorkspacesDto: Record<string, never>;
         CreateFolderDto: {
             /**
@@ -44937,7 +44940,7 @@ export interface operations {
             query?: {
                 /** @description Inbox view: all, unread, mentions, important (high, urgent or mandatory) or needs_ack */
                 view?: "all" | "unread" | "mentions" | "important" | "needs_ack";
-                /** @description Filter by source module (TASKS, PROJECTS, APPROVALS, ...) */
+                /** @description Filter by source module (TASKS, PROJECTS, APPROVALS, ATTENDANCE, ...). HRMS selects HRMS and leave notices. */
                 module?: string;
                 /** @description Filter by resource type (TASK, PROJECT, APPROVAL, ...) */
                 resourceType?: string;
@@ -64806,7 +64809,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                channel: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -64827,7 +64832,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                channel: string;
+            };
             cookie?: never;
         };
         requestBody: {

@@ -107,6 +107,7 @@ describe('repo unit 11 contract bindings', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../../../src/features/tasks/detail/ScheduleSection.tsx'), 'utf8');
     const uses = src.split('createNextOccurrence(').length - 1;
     expect(uses).toBe(1);
-    expect(src).toMatch(/Alert\.alert\('Create the next occurrence now\?'/);
+    expect(src).toMatch(/ConfirmActionSheet/);
+    expect(src).toContain("'Create the next occurrence now?'");
   });
 });

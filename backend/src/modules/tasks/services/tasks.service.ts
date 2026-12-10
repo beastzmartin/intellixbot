@@ -8022,6 +8022,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         taskTitle: task.title,
         commentContent: dto.content,
         authorName: comment.author.displayName,
+        isVoiceComment: Boolean(dto.voiceAttachmentId),
       },
     });
 

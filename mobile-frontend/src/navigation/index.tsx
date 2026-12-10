@@ -88,6 +88,11 @@ function withMountedScope(Component: React.ComponentType): React.ComponentType {
 const TenantScreen = withMountedScope(TenantNavigator);
 const SwitcherScreen = withMountedScope(WorkspaceSwitcherSheet);
 
+function TenantAccountNavigator(): React.JSX.Element {
+  return <AccountStackScreens withWorkspaceHeader={false} showBackToTenant />;
+}
+const TenantAccountScreen = withMountedScope(TenantAccountNavigator);
+
 function OutsideAccountStack(): React.JSX.Element {
   return <AccountStackScreens withWorkspaceHeader={false} />;
 }
@@ -252,6 +257,14 @@ export function RootNavigator(): React.JSX.Element {
         return (
           <Stack.Group navigationKey={`${shell.scope.accountId}:${shell.scope.epoch}`}>
             <Stack.Screen name="Tenant" component={TenantScreen} />
+            <Stack.Screen
+              name="TenantAccount"
+              component={TenantAccountScreen}
+              options={{
+                gestureEnabled: true,
+                contentStyle: {backgroundColor: tokens.canvas},
+              }}
+            />
             <Stack.Screen
               name="WorkspaceSwitcher"
               component={SwitcherScreen}

@@ -12,10 +12,11 @@
  */
 
 import React, {useCallback, useMemo, useState} from 'react';
-import {Alert, StyleSheet, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {Text} from '../../../design/components/Text';
 import {radius, spacing, useTheme} from '../../../design/theme';
@@ -100,6 +101,7 @@ export function BulkActionBar({
   const canMove = useCapability('tasks.bulkMove', scope) === 'allowed';
   const [running, setRunning] = useState<BulkActionKind | null>(null);
   const [picker, setPicker] = useState<Picker>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<BulkActionKind | null>(null);
   const [last, setLast] = useState<{target: BulkTarget; outcomes: OutcomeMap} | null>(null);
   const ctx = usePickerContext(scope, null, picker != null);
 
@@ -152,10 +154,7 @@ export function BulkActionBar({
       void run({kind}, ids);
       return;
     }
-    Alert.alert(msg, `${ids.length} task${ids.length === 1 ? '' : 's'}.`, [
-      {text: 'Cancel', style: 'cancel'},
-      {text: 'Continue', style: kind === 'trash' ? 'destructive' : 'default', onPress: () => void run({kind}, ids)},
-    ]);
+    setPendingConfirm(kind);
   };
 
   if (!selection.active) {
@@ -232,6 +231,23 @@ export function BulkActionBar({
               return;
             }
             void run({kind, targetId}, ids);
+          }}
+        />
+      )}
+
+      {pendingConfirm != null && (
+        <ConfirmActionSheet
+          visible
+          title={CONFIRM[pendingConfirm] ?? 'Confirm action'}
+          summary={`${ids.length} selected task${ids.length === 1 ? '' : 's'} will be ${pendingConfirm === 'trash' ? 'moved to trash' : 'archived'}.`}
+          confirmLabel={pendingConfirm === 'trash' ? 'Move to trash' : 'Archive'}
+          destructive={pendingConfirm === 'trash'}
+          busy={running === pendingConfirm}
+          onClose={() => setPendingConfirm(null)}
+          onConfirm={() => {
+            const targetKind = pendingConfirm;
+            setPendingConfirm(null);
+            void run({kind: targetKind}, ids);
           }}
         />
       )}

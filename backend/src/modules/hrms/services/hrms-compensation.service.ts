@@ -312,6 +312,11 @@ export class HrmsCompensationService {
       isActive: dto.isActive ?? true,
     };
 
+    if (dto.id) {
+      const existing = await this.prisma.hrmsSalaryComponent.findFirst({ where: { id: dto.id, workspaceId, deletedAt: null } });
+      if (!existing) throw new NotFoundException({ code: 'COMPONENT_NOT_FOUND', message: 'Salary component not found in this workspace.' });
+    }
+
     const row = dto.id
       ? await this.prisma.hrmsSalaryComponent.update({ where: { id: dto.id }, data: payload })
       : await this.prisma.hrmsSalaryComponent.upsert({
@@ -429,6 +434,11 @@ export class HrmsCompensationService {
       components: dto.components as unknown as Prisma.InputJsonValue,
       isActive: dto.isActive ?? true,
     };
+
+    if (dto.id) {
+      const existing = await this.prisma.hrmsSalaryTemplate.findFirst({ where: { id: dto.id, workspaceId, deletedAt: null } });
+      if (!existing) throw new NotFoundException({ code: 'TEMPLATE_NOT_FOUND', message: 'Salary template not found in this workspace.' });
+    }
 
     const row = dto.id
       ? await this.prisma.hrmsSalaryTemplate.update({ where: { id: dto.id }, data })

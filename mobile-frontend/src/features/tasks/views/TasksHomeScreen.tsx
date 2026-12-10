@@ -11,11 +11,16 @@ import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {ActionMenuSheet, type ActionMenuItem} from '../../../design/components/ActionMenuSheet';
 import {Chip} from '../../../design/components/Chip';
+import {FloatingActionButton} from '../../../design/components/FloatingActionButton';
+import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {SearchField} from '../../../design/components/SearchField';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {floatingShadow, sizes, spacing, useTheme} from '../../../design/theme';
+import {Toast} from '../../../design/components/Toast';
+import {spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {TasksStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
@@ -27,14 +32,10 @@ import {EMPTY_FILTERS, buildQuery, filterChips, summaryFrom, type TaskScopeTab} 
 import {DEFAULT_PREFS, loadViewPrefs, saveViewPrefs, type ViewPrefs} from '../workspace/prefs';
 import {FilterSheet, QuickActionsSheet} from '../workspace/sheets';
 import {TaskListView} from '../workspace/TaskListView';
-import {Icon, IconButton, Sheet, SheetRow, Skeleton, Toast} from '../workspace/ui';
 import {useTaskActions} from '../workspace/useTaskActions';
 import {useTaskList} from '../workspace/useTaskList';
 
-import {ArchiveView} from './ArchiveView';
 import {BulkActionBar, useBulkSelection} from './BulkSelection';
-import {InboxView} from './InboxView';
-import {TrashView} from './TrashView';
 
 const TABS: ReadonlyArray<{value: TaskScopeTab; label: string}> = [
   {value: 'all', label: 'All Tasks'},
@@ -42,8 +43,6 @@ const TABS: ReadonlyArray<{value: TaskScopeTab; label: string}> = [
   {value: 'created', label: 'Created by Me'},
 ];
 
-type Other = 'inbox' | 'archive' | 'trash';
-const OTHER_TITLES: Record<Other, string> = {inbox: 'Inbox', archive: 'Archive', trash: 'Trash'};
 const SEARCH_DEBOUNCE_MS = 350;
 
 export function TasksHomeScreen(): React.JSX.Element {
@@ -65,7 +64,7 @@ export function TasksHomeScreen(): React.JSX.Element {
   if (scope == null || loaded?.workspaceId !== scope.workspaceId) {
     return (
       <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
-        <Skeleton />
+        <SkeletonList rows={8} leading="circle" label="Loading tasks" />
       </View>
     );
   }
@@ -83,7 +82,6 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
   const [sheet, setSheet] = useState<'filters' | 'menu' | null>(null);
   const [quick, setQuick] = useState<TaskRow | null>(null);
   const [creating, setCreating] = useState(false);
-  const [other, setOther] = useState<Other | null>(null);
 
   const canRead = useCapability('tasks.read') === 'allowed';
   const canCreate = useCapability('tasks.create') === 'allowed';
@@ -135,26 +133,46 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
     update({tab: value});
   };
 
-  const go = (run: () => void) => () => {
-    setSheet(null);
-    run();
-  };
-
-  if (other != null) {
-    return (
-      <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
-        <View style={[styles.otherBar, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}>
-          <IconButton icon="arrow-left" label="Back to tasks" color={tokens.textPrimary} onPress={() => setOther(null)} />
-          <Text variant="headingSm" accessibilityRole="header">
-            {OTHER_TITLES[other]}
-          </Text>
-        </View>
-        {other === 'inbox' && <InboxView scope={scope} />}
-        {other === 'archive' && <ArchiveView scope={scope} />}
-        {other === 'trash' && <TrashView scope={scope} />}
-      </View>
-    );
-  }
+  const menuItems = useMemo<ActionMenuItem[]>(() => {
+    const items: ActionMenuItem[] = [
+      {
+        key: 'layout',
+        icon: layout === 'list' ? 'board' : 'list',
+        label: layout === 'list' ? 'Switch to Board view' : 'Switch to List view',
+        detail: layout === 'list' ? 'Columns by status' : 'Grouped rows',
+        onPress: () => {
+          selection.clear();
+          update({layout: layout === 'list' ? 'board' : 'list'});
+        },
+      },
+    ];
+    if (canBulk && layout === 'list') {
+      items.push({key: 'bulk', icon: 'check', label: 'Select several tasks', onPress: () => selection.start()});
+    }
+    if (canAiTasks) {
+      items.push({key: 'ai', icon: 'sparkles', label: 'Create with AI or voice', onPress: () => navigation.navigate('AiTaskCreator')});
+    }
+    if (canInbox) {
+      items.push({key: 'inbox', icon: 'inbox', label: 'Inbox', onPress: () => navigation.navigate('TaskInbox')});
+    }
+    if (canViews) {
+      items.push({key: 'views', icon: 'layers', label: 'Saved views', onPress: () => navigation.navigate('SavedViews')});
+    }
+    if (canTemplates) {
+      items.push({key: 'templates', icon: 'list', label: 'Templates', onPress: () => navigation.navigate('TaskTemplates')});
+    }
+    if (canReviewQueue) {
+      items.push({key: 'review', icon: 'check-circle', label: 'Checklist reviews', onPress: () => navigation.navigate('ChecklistReview')});
+    }
+    if (canArchive) {
+      items.push({key: 'archive', icon: 'folder', label: 'Archive', onPress: () => navigation.navigate('TaskArchive')});
+    }
+    if (canTrash) {
+      items.push({key: 'trash', icon: 'trash', label: 'Trash', onPress: () => navigation.navigate('TaskTrash')});
+    }
+    items.push({key: 'refresh', icon: 'refresh', label: 'Refresh tasks', onPress: list.refresh});
+    return items;
+  }, [canAiTasks, canArchive, canBulk, canInbox, canReviewQueue, canTemplates, canTrash, canViews, layout, list.refresh, navigation, selection, update]);
 
   return (
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
@@ -163,7 +181,7 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
           {TABS.map(t => {
             const on = t.value === tab;
             return (
-              <Pressable key={t.value} onPress={() => selectTab(t.value)} accessibilityRole="tab" accessibilityState={{selected: on}} style={[styles.tab, {borderBottomColor: on ? tokens.brandPrimary : 'transparent'}]}>
+              <Pressable key={t.value} onPress={() => selectTab(t.value)} accessibilityRole="tab" accessibilityState={{selected: on}} style={[styles.tab, {borderBottomColor: on ? tokens.brandFill : 'transparent'}]}>
                 <Text variant={on ? 'labelMd' : 'bodyMd'} color={on ? 'primary' : 'secondary'} numberOfLines={1}>
                   {t.label}
                 </Text>
@@ -184,9 +202,11 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
                     {summary.overdue} overdue
                   </Text>
                 )}
-                <Text variant="labelSm" color="secondary" style={styles.num}>
-                  {summary.completed} completed
-                </Text>
+                {layout === 'board' && (
+                  <Text variant="caption" color="brand">
+                    Board
+                  </Text>
+                )}
               </View>
             )}
           </View>
@@ -200,9 +220,14 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
               setSearch('');
             }}
           />
-          <IconButton icon="filter" label="Filter and sort" active={chips.length > 0} onPress={() => setSheet('filters')} />
-          <IconButton icon={layout === 'list' ? 'board' : 'list'} label={layout === 'list' ? 'Show as board' : 'Show as list'} onPress={() => { selection.clear(); update({layout: layout === 'list' ? 'board' : 'list'}); }} />
-          <IconButton icon="more" label="More task options" onPress={() => setSheet('menu')} />
+          <IconButton
+            icon="filter"
+            label={chips.length > 0 ? `Filter and sort (${chips.length} active)` : 'Filter and sort'}
+            active={chips.length > 0}
+            badge={chips.length > 0}
+            onPress={() => setSheet('filters')}
+          />
+          <IconButton icon="more" label="View and more task options" onPress={() => setSheet('menu')} />
         </View>
         {searching && (
           <SearchField autoFocus value={searchText} onChangeText={setSearchText} placeholder="Search title, ID or label" accessibilityLabel="Search tasks" style={styles.search} />
@@ -246,10 +271,13 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
 
       {actions.notice != null && <Toast message={actions.notice.message} actionLabel={actions.notice.actionLabel} onAction={actions.notice.onAction} />}
 
-      {canCreate && !selection.active && actions.notice == null && (
-        <Pressable onPress={() => setCreating(true)} accessibilityRole="button" accessibilityLabel="New task" style={({pressed}) => [styles.fab, floatingShadow(tokens), {backgroundColor: pressed ? tokens.brandFillPressed : tokens.brandFill}]}>
-          <Icon name="plus" color={tokens.textOnBrand} size={22} />
-        </Pressable>
+      {canCreate && !selection.active && (
+        <FloatingActionButton
+          icon="plus"
+          accessibilityLabel="New task"
+          onPress={() => setCreating(true)}
+          toastActive={actions.notice != null}
+        />
       )}
 
       {sheet === 'filters' && (
@@ -268,19 +296,12 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
         />
       )}
 
-      {sheet === 'menu' && (
-        <Sheet title="Tasks" onClose={() => setSheet(null)}>
-          {canAiTasks && <SheetRow icon="mic" label="Create with AI or voice" onPress={go(() => navigation.navigate('AiTaskCreator'))} />}
-          {canBulk && layout === 'list' && <SheetRow icon="check" label="Select several tasks" onPress={go(() => selection.start())} />}
-          {canInbox && <SheetRow icon="inbox" label="Inbox" onPress={go(() => setOther('inbox'))} />}
-          {canViews && <SheetRow icon="filter" label="Saved views" onPress={go(() => navigation.navigate('SavedViews'))} />}
-          {canTemplates && <SheetRow icon="list" label="Templates" onPress={go(() => navigation.navigate('TaskTemplates'))} />}
-          {canReviewQueue && <SheetRow icon="check" label="Checklist reviews" onPress={go(() => navigation.navigate('ChecklistReview'))} />}
-          {canArchive && <SheetRow icon="folder" label="Archive" onPress={go(() => setOther('archive'))} />}
-          {canTrash && <SheetRow icon="trash" label="Trash" onPress={go(() => setOther('trash'))} />}
-          <SheetRow label="Refresh" onPress={go(list.refresh)} />
-        </Sheet>
-      )}
+      <ActionMenuSheet
+        visible={sheet === 'menu'}
+        title="View & more options"
+        items={menuItems}
+        onClose={() => setSheet(null)}
+      />
 
       {quick != null && <QuickActionsSheet scope={scope} task={quick} actions={actions} onOpen={openTask} onClose={() => setQuick(null)} />}
 
@@ -310,7 +331,5 @@ const styles = StyleSheet.create({
   summaryRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.md},
   num: {fontVariant: ['tabular-nums']},
   search: {marginHorizontal: spacing.base, marginBottom: spacing.sm},
-  chips: {paddingHorizontal: spacing.base, gap: spacing.sm},
-  otherBar: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.xs, minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth},
-  fab: {position: 'absolute', right: spacing.base, bottom: spacing.base, width: sizes.fab, height: sizes.fab, borderRadius: sizes.fab / 2, alignItems: 'center', justifyContent: 'center'},
+  chips: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm, gap: spacing.sm},
 });

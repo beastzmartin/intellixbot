@@ -13,14 +13,16 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Alert, Share, StyleSheet, View} from 'react-native';
+import {Share, StyleSheet, View} from 'react-native';
 
 import {useScopedQuery, type ScopedWriteResult} from '../../../api/scoped';
+import {DateField} from '../../../components/DateField';
 import {Chips, Field, SheetModal, ToggleRow} from '../../../components/forms';
 import {Button} from '../../../design/components/Button';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {spacing} from '../../../design/theme';
+import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
 import {loadDepartmentsPage, loadPeoplePage} from '../../directory/api';
 import {loadAssignableRoles} from '../../invitations/api';
 import {fetchProjects} from '../../projects/api';
@@ -54,11 +56,14 @@ const LOGIN_METHOD_LABEL: Record<string, string> = {PASSWORD: 'Password', WHATSA
 type Sheet = MemberAction | null;
 
 export function PersonAdminPanel({scope, memberId, onChanged}: {scope: ConfirmedScope; memberId: string; onChanged: () => void}): React.JSX.Element | null {
+  const tokens = useTheme();
   const grants = useAdminGrants(scope);
   const anyGrant = Object.values(grants).some(Boolean);
   const q = useScopedQuery({scope, key: ['person-admin', memberId], enabled: anyGrant, load: useCallback((s: AbortSignal) => loadAdminPerson(scope, memberId, s), [scope, memberId])});
   const [sheet, setSheet] = useState<Sheet>(null);
   const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{tone: 'success' | 'danger'; text: string} | null>(null);
+  const [inlineConfirm, setInlineConfirm] = useState<'reactivate' | 'passwordReset' | 'activateNow' | null>(null);
 
   if (!anyGrant || q.data == null) {
     return null;
@@ -68,11 +73,12 @@ export function PersonAdminPanel({scope, memberId, onChanged}: {scope: Confirmed
 
   const done = (message: string | null): void => {
     setSheet(null);
+    setInlineConfirm(null);
     afterMemberChange(scope, p.userId);
     q.refresh();
     onChanged();
     if (message != null) {
-      Alert.alert('Done', message);
+      setFeedback({tone: 'success', text: message});
     }
   };
 
@@ -82,6 +88,7 @@ export function PersonAdminPanel({scope, memberId, onChanged}: {scope: Confirmed
       return false;
     }
     setBusy(true);
+    setFeedback(null);
     const r = await work();
     setBusy(false);
     if (r == null || !r.stillCurrent) {
@@ -91,7 +98,12 @@ export function PersonAdminPanel({scope, memberId, onChanged}: {scope: Confirmed
       if (r.result.status === 403) {
         afterMemberChange(scope, scope.accountId);
       }
-      Alert.alert('Not changed', r.result.isNetworkError ? 'You are offline. Administrative changes need a connection.' : peopleError(r.result.problem.code, r.result.problem.detail ?? undefined));
+      setFeedback({
+        tone: 'danger',
+        text: r.result.isNetworkError
+          ? 'You are offline. Administrative changes need a connection.'
+          : peopleError(r.result.problem.code, r.result.problem.detail ?? undefined),
+      });
       return false;
     }
     done(ok);
@@ -118,6 +130,48 @@ export function PersonAdminPanel({scope, memberId, onChanged}: {scope: Confirmed
   return (
     <View>
       <SectionHeader title="Administration" />
+      {feedback != null && (
+        <View style={[styles.banner, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+          <Text variant="bodySm" color={feedback.tone} accessibilityLiveRegion="polite">
+            {feedback.text}
+          </Text>
+        </View>
+      )}
+      {inlineConfirm != null && (
+        <View style={[styles.banner, {borderColor: tokens.borderStrong, backgroundColor: tokens.surfaceElevated}]}>
+          <Text variant="labelMd" color="primary">
+            {inlineConfirm === 'reactivate'
+              ? `Reactivate ${p.name}?`
+              : inlineConfirm === 'passwordReset'
+                ? 'Ask to reset password?'
+                : `Activate ${p.name} now?`}
+          </Text>
+          <Text variant="bodySm" color="secondary">
+            {inlineConfirm === 'reactivate'
+              ? 'They can open this workspace again with their current role.'
+              : inlineConfirm === 'passwordReset'
+                ? `${p.name} gets a notice to choose a new password. Their current sessions stay signed in.`
+                : 'The account becomes active without them verifying the contact first.'}
+          </Text>
+          <View style={styles.confirmRow}>
+            <Button
+              label={inlineConfirm === 'reactivate' ? 'Reactivate' : inlineConfirm === 'passwordReset' ? 'Send reset notice' : 'Activate'}
+              size="sm"
+              loading={busy}
+              onPress={() => {
+                if (inlineConfirm === 'reactivate') {
+                  void write(() => reactivateMember(scope, p.id), `${p.name} is active again.`);
+                } else if (inlineConfirm === 'passwordReset') {
+                  void write(() => requestPasswordReset(scope, p.id), 'Reset request sent.');
+                } else {
+                  void write(() => activatePendingNow(scope, p.id), `${p.name} is active.`);
+                }
+              }}
+            />
+            <Button label="Cancel" size="sm" variant="ghost" disabled={busy} onPress={() => setInlineConfirm(null)} />
+          </View>
+        </View>
+      )}
       <ListRow title="Status" meta={stateLabel(p.state)} subtitle={p.role?.name ?? null} />
       {p.pending != null && (
         <ListRow
@@ -136,22 +190,10 @@ export function PersonAdminPanel({scope, memberId, onChanged}: {scope: Confirmed
             disabled={busy}
             accessibilityLabel={`${label[a]} for ${p.name}`}
             onPress={() => {
-              if (a === 'reactivate') {
-                Alert.alert(`Reactivate ${p.name}?`, 'They can open this workspace again with their current role.', [
-                  {text: 'Cancel', style: 'cancel'},
-                  {text: 'Reactivate', onPress: () => void write(() => reactivateMember(scope, p.id), `${p.name} is active again.`)},
-                ]);
-              } else if (a === 'passwordReset') {
-                Alert.alert('Ask to reset password?', `${p.name} gets a notice to choose a new password. Their current sessions stay signed in.`, [
-                  {text: 'Cancel', style: 'cancel'},
-                  {text: 'Send', onPress: () => void write(() => requestPasswordReset(scope, p.id), 'Reset request sent.')},
-                ]);
-              } else if (a === 'activateNow') {
-                Alert.alert(`Activate ${p.name} now?`, 'The account becomes active without them verifying the contact first.', [
-                  {text: 'Cancel', style: 'cancel'},
-                  {text: 'Activate', onPress: () => void write(() => activatePendingNow(scope, p.id), `${p.name} is active.`)},
-                ]);
+              if (a === 'reactivate' || a === 'passwordReset' || a === 'activateNow') {
+                setInlineConfirm(a);
               } else {
+                setInlineConfirm(null);
                 setSheet(a);
               }
             }}
@@ -197,13 +239,17 @@ export function PersonAdminPanel({scope, memberId, onChanged}: {scope: Confirmed
           onClose={() => setSheet(null)}
           onSend={async via => {
             setBusy(true);
+            setFeedback(null);
             const r = await resendActivation(scope, p.id, via);
             setBusy(false);
             if (!r.stillCurrent) {
               return;
             }
             if (!r.result.ok) {
-              Alert.alert('Not sent', r.result.isNetworkError ? 'You are offline.' : peopleError(r.result.problem.code, r.result.problem.detail ?? undefined));
+              setFeedback({
+                tone: 'danger',
+                text: r.result.isNetworkError ? 'You are offline.' : peopleError(r.result.problem.code, r.result.problem.detail ?? undefined),
+              });
               return;
             }
             const url = r.result.data.activationUrl;
@@ -231,9 +277,13 @@ function RoleSheet({scope, person, busy, onClose, onSave}: {scope: ConfirmedScop
         {person.name} currently has {person.role?.name ?? 'no role'}. You can only grant roles up to your own access.
       </Text>
       {roles.data == null ? (
-        <Text variant="bodySm" color="muted">
-          {roles.status === 'loading' ? 'Loading roles…' : roles.error ?? 'Roles could not be loaded.'}
-        </Text>
+        roles.status === 'loading' ? (
+          <SkeletonList rows={2} leading="none" label="Loading roles" />
+        ) : (
+          <Text variant="bodySm" color="muted">
+            {roles.error ?? 'Roles could not be loaded.'}
+          </Text>
+        )
       ) : (
         <Chips label="Role" options={roles.data.filter(r => r.key !== 'OWNER').map(r => ({value: r.id, label: r.name}))} value={roleId} onChange={setRoleId} />
       )}
@@ -308,9 +358,13 @@ function DepartmentsSheet({scope, person, busy, onClose, onSave}: {scope: Confir
       onAction={() => onSave(primary != null && links[primary] != null ? primary : null, Object.entries(links).map(([departmentId, role]) => ({departmentId, role})))}
     >
       {list.length === 0 && (
-        <Text variant="bodySm" color="muted">
-          {depts.status === 'loading' ? 'Loading…' : 'No departments yet.'}
-        </Text>
+        depts.status === 'loading' ? (
+          <SkeletonList rows={2} leading="none" label="Loading departments" />
+        ) : (
+          <Text variant="bodySm" color="muted">
+            No departments yet.
+          </Text>
+        )
       )}
       {list.map(d => (
         <View key={d.id} style={styles.block}>
@@ -403,7 +457,14 @@ function AccessSheet({person, busy, onClose, onSave}: {person: AdminPerson; busy
           Keep at least one method.
         </Text>
       )}
-      <Field label="Access ends on (optional, YYYY-MM-DD)" value={expiry} onChangeText={setExpiry} autoCapitalize="none" error={expiryValid ? null : 'Use a future date as YYYY-MM-DD.'} />
+      <DateField
+        label="Access ends on (optional)"
+        value={expiry}
+        minDate={new Date().toISOString().slice(0, 10)}
+        clearable
+        error={expiryValid ? null : 'Choose a future expiry date.'}
+        onChange={setExpiry}
+      />
     </SheetModal>
   );
 }
@@ -433,9 +494,13 @@ function ReportingSheet({scope, userId, busy, onClose, onSave}: {scope: Confirme
   return (
     <SheetModal visible title="Reporting line" onClose={onClose} actionLabel={d?.canManage === true ? 'Save' : undefined} busy={busy} onAction={() => onSave({reportingManagerId: currentManager, designation: designation ?? d?.designation ?? null})}>
       {d == null ? (
-        <Text variant="bodySm" color="muted">
-          {r.status === 'loading' ? 'Loading…' : r.error ?? 'Could not load.'}
-        </Text>
+        r.status === 'loading' ? (
+          <SkeletonList rows={3} leading="none" label="Loading reporting line" />
+        ) : (
+          <Text variant="bodySm" color="muted">
+            {r.error ?? 'Could not load.'}
+          </Text>
+        )
       ) : (
         <>
           {(d.chain ?? []).length > 0 && <Text variant="bodySm">Chain: {(d.chain ?? []).map(c => c.displayName ?? 'Member').join(' → ')}</Text>}
@@ -485,6 +550,15 @@ function ContactSheet({person, busy, onClose, onSave}: {person: AdminPerson; bus
 
 const styles = StyleSheet.create({
   actions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, paddingHorizontal: spacing.base, paddingVertical: spacing.sm},
-  pad: {paddingHorizontal: spacing.base},
+  banner: {
+    marginHorizontal: spacing.base,
+    marginBottom: spacing.xs,
+    borderWidth: hairlineWidth,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    gap: spacing.xs,
+  },
   block: {gap: spacing.xs},
+  confirmRow: {flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs},
+  pad: {paddingHorizontal: spacing.base},
 });

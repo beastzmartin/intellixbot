@@ -12,7 +12,8 @@
  */
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
@@ -20,8 +21,8 @@ import {Button} from '../../../design/components/Button';
 import {Modal} from '../../../design/components/Modal';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {generateUuidV4} from '../../../infrastructure/offline/outboxQueue';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -46,6 +47,7 @@ interface Props {
 
 export function CompletionSheet({scope, taskId, hasProofRule, hasLocationRule, onClose, onCompleted, onOpenApproval}: Props): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const online = useIsOnline();
   const canRequestApproval = useCapability('tasks.requestApproval', scope) === 'allowed';
   const [busy, setBusy] = useState<string | null>(null);
@@ -130,19 +132,23 @@ export function CompletionSheet({scope, taskId, hasProofRule, hasLocationRule, o
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+      <View style={[styles.flex, {backgroundColor: tokens.canvas, paddingTop: Platform.OS === 'android' ? insets.top : 0}]}>
         <View style={[styles.header, {borderBottomColor: tokens.hairline}]}>
           <Pressable onPress={onClose} style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Close">
-            <Text color="secondary">Close</Text>
+            <Text variant="bodyLg" color="secondary">
+              Close
+            </Text>
           </Pressable>
           <Text variant="headingSm" accessibilityRole="header">
             Complete task
           </Text>
           <Pressable onPress={reread} style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Check again">
-            <Text color="brand">Refresh</Text>
+            <Text variant="labelMd" color="brand">
+              Refresh
+            </Text>
           </Pressable>
         </View>
-        <ScrollView contentContainerStyle={styles.body}>
+        <ScrollView contentContainerStyle={[styles.body, {paddingBottom: Math.max(insets.bottom, spacing.xl)}]}>
           {data == null && readiness.status === 'loading' && <ScreenState kind="loading" />}
           {data == null && readiness.status !== 'loading' && (
             <ScreenState kind={readiness.status === 'denied' ? 'denied' : readiness.status === 'offline' ? 'offline' : 'error'} message={readiness.error} onRetry={reread} />
@@ -156,7 +162,7 @@ export function CompletionSheet({scope, taskId, hasProofRule, hasLocationRule, o
           )}
 
           {message != null && (
-            <Text color="danger" accessibilityLiveRegion="polite">
+            <Text variant="bodyMd" color="danger" accessibilityLiveRegion="polite">
               {message}
             </Text>
           )}
@@ -170,15 +176,14 @@ export function CompletionSheet({scope, taskId, hasProofRule, hasLocationRule, o
               <Text variant="labelSm">Request approval</Text>
               {canRequestApproval ? (
                 <>
-                  <TextInput
+                  <TextField
                     value={approvalNote}
                     onChangeText={setApprovalNote}
                     placeholder="Note for the approver (optional)"
-                    placeholderTextColor={tokens.textMuted}
                     multiline
+                    numberOfLines={3}
                     maxLength={2000}
                     accessibilityLabel="Note for the approver"
-                    style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
                   />
                   <Button label="Send for approval" loading={busy === 'approval'} disabled={!online || busy != null} onPress={() => void requestApproval()} />
                 </>
@@ -249,11 +254,10 @@ function StepRow({step}: {step: CompletionStep}): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: 0.5},
-  headerBtn: {minWidth: 64, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
-  body: {padding: spacing.base, gap: spacing.sm, paddingBottom: spacing.xl * 2},
+  header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth},
+  headerBtn: {minWidth: 64, minHeight: 44, justifyContent: 'center'},
+  body: {padding: spacing.base, gap: spacing.sm},
   steps: {gap: spacing.xs},
   step: {borderLeftWidth: 3, paddingLeft: spacing.sm, paddingVertical: spacing.xs, gap: 2},
-  card: {padding: spacing.base, borderRadius: radius.md, borderWidth: 0.5, gap: spacing.xs},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
+  card: {padding: spacing.base, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, gap: spacing.xs},
 });

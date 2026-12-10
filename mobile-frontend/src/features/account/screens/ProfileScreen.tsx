@@ -8,9 +8,10 @@
 
 import {UNSTABLE_usePreventRemove, useNavigation} from '@react-navigation/native';
 import React, {useEffect, useState} from 'react';
-import {Alert, StyleSheet, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
 
 import {Field} from '../../../components/forms';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
@@ -36,6 +37,7 @@ export function ProfileScreen(): React.JSX.Element {
   const [saved, setSaved] = useState<ProfileForm | null>(null);
   const [form, setForm] = useState<ProfileForm | null>(null);
   const [picker, setPicker] = useState<'timezone' | 'locale' | null>(null);
+  const [discardAction, setDiscardAction] = useState<Parameters<typeof navigation.dispatch>[0] | null>(null);
 
   const dirty = saved != null && form != null && profileDirty(saved, form);
 
@@ -50,10 +52,7 @@ export function ProfileScreen(): React.JSX.Element {
   }, [profile.data]);
 
   UNSTABLE_usePreventRemove(dirty, ({data}) => {
-    Alert.alert('Discard changes?', 'Your profile changes haven’t been saved.', [
-      {text: 'Keep editing', style: 'cancel'},
-      {text: 'Discard', style: 'destructive', onPress: () => navigation.dispatch(data.action)},
-    ]);
+    setDiscardAction(data.action);
   });
 
   if (profile.data == null || form == null) {
@@ -104,7 +103,7 @@ export function ProfileScreen(): React.JSX.Element {
           <Button label="Change photo" variant="ghost" disabled={action.busy != null} loading={action.busy === 'Change photo'} onPress={() => void changePhoto()} />
         ) : (
           <Text variant="caption" color="secondary">
-            Changing the photo isn’t available in this build. Use the web app.
+            Profile photos can be updated from the web app.
           </Text>
         )}
       </View>
@@ -121,6 +120,22 @@ export function ProfileScreen(): React.JSX.Element {
 
       <SearchPicker visible={picker === 'timezone'} title="Time zone" options={timeZoneOptions(form.timezone)} value={form.timezone} onClose={() => setPicker(null)} onSelect={timezone => setForm({...form, timezone})} />
       <SearchPicker visible={picker === 'locale'} title="Language" options={LANGUAGES} value={form.locale} onClose={() => setPicker(null)} onSelect={locale => setForm({...form, locale})} />
+      <ConfirmActionSheet
+        visible={discardAction !== null}
+        title="Discard changes?"
+        summary="Your profile changes haven’t been saved."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        destructive
+        onClose={() => setDiscardAction(null)}
+        onConfirm={() => {
+          const pending = discardAction;
+          setDiscardAction(null);
+          if (pending != null) {
+            navigation.dispatch(pending);
+          }
+        }}
+      />
     </Page>
   );
 }

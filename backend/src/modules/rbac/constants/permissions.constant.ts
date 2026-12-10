@@ -22,6 +22,29 @@ export const PERMISSION_SCOPE_RANK: Record<PermissionScope, number> = {
 };
 
 /**
+ * Partial order of delegatable scopes. SELECTED_PROJECTS is orthogonal to
+ * DEPARTMENT/TEAM/ASSIGNED hierarchies and therefore must never dominate them.
+ */
+export function canDelegatePermissionScope(
+  actorScope: PermissionScope | string | null | undefined,
+  targetScope: PermissionScope | string | null | undefined,
+): boolean {
+  const actor = (actorScope || PermissionScope.NO_ACCESS) as PermissionScope;
+  const target = (targetScope || PermissionScope.ALL) as PermissionScope;
+  if (target === PermissionScope.NO_ACCESS) return true;
+  if (actor === PermissionScope.NO_ACCESS) return false;
+  if (actor === PermissionScope.ALL) return true;
+  if (target === PermissionScope.ALL) return false;
+  if (actor === PermissionScope.SELECTED_PROJECTS) {
+    return target === PermissionScope.SELECTED_PROJECTS || target === PermissionScope.OWN;
+  }
+  if (target === PermissionScope.SELECTED_PROJECTS) {
+    return false;
+  }
+  return (PERMISSION_SCOPE_RANK[actor] ?? 0) >= (PERMISSION_SCOPE_RANK[target] ?? 6);
+}
+
+/**
  * Stable, granular permission keys for the entire platform.
  * Namespaced by domain and resource.
  */

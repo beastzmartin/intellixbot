@@ -12,16 +12,18 @@
  */
 
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Alert, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
 import {invalidateScoped} from '../../../api/scoped';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
+import {Toast} from '../../../design/components/Toast';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline/outboxQueue';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -47,7 +49,17 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
   const [chosen, setChosen] = useState<ChosenMention[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<{id: string; text: string} | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [queued, setQueued] = useState<ReadonlyArray<OutboxMutation>>([]);
+
+  useEffect(() => {
+    if (notice == null) {
+      return;
+    }
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const q = useCachedScopedQuery({
     scope,
@@ -114,7 +126,7 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
     try {
       const {result, stillCurrent} = await op();
       if (stillCurrent && !result.ok) {
-        Alert.alert('Not changed', result.problem?.detail ?? 'You may not be allowed to do this.');
+        setNotice(result.problem?.detail ?? 'You may not be allowed to do this.');
       }
       reload();
       return result.ok;
@@ -151,7 +163,7 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
         setText('');
         setChosen([]);
       } else {
-        Alert.alert('Not posted', w.result.problem.fieldIssues?.[0]?.message ?? w.result.problem.detail ?? 'Try again.');
+        setNotice(w.result.problem.fieldIssues?.[0]?.message ?? w.result.problem.detail ?? 'Message not posted. Try again.');
       }
       reload();
     } finally {
@@ -159,10 +171,10 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
     }
   };
 
-  const input = [styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}];
   const top = items.filter(c => c.parentCommentId == null);
 
   return (
+    <View style={styles.flex}>
     <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
       <SyncNotice stale={q.stale} syncedAt={q.syncedAt} offline={!online} />
       {q.data == null && q.status === 'loading' && <ScreenState kind="loading" />}
@@ -176,7 +188,7 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
         }
         const own = c.authorId === scope.accountId;
         return (
-          <View key={c.id} style={[styles.card, {borderColor: c.isUnread === true ? tokens.brandPrimary : tokens.hairline, backgroundColor: tokens.surface}]}>
+          <View key={c.id} style={[styles.card, {borderColor: c.isUnread === true ? tokens.brandFill : tokens.hairline, backgroundColor: tokens.surface}]}>
             <View style={styles.row}>
               <Text variant="labelSm" style={styles.flex}>
                 {c.author?.displayName ?? 'Member'} · {new Date(c.createdAt).toLocaleString()}
@@ -187,7 +199,9 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
             </View>
             {editing?.id === c.id ? (
               <View style={styles.row}>
-                <TextInput value={editing.text} onChangeText={t => setEditing({id: c.id, text: t})} multiline maxLength={8000} accessibilityLabel="Edit comment" style={[...input, styles.flex]} />
+                <View style={styles.flex}>
+                  <TextField value={editing.text} onChangeText={t => setEditing({id: c.id, text: t})} multiline maxLength={8000} accessibilityLabel="Edit comment" />
+                </View>
                 <Button label="Save" size="sm" disabled={!online || editing.text.trim() === ''} onPress={() => void act('edit', () => editProjectComment(scope, project.id, c.id, editing.text.trim())).then(ok => ok && setEditing(null))} />
               </View>
             ) : (
@@ -204,14 +218,28 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
               {REACTIONS.map(r => {
                 const n = counts.get(r.emoji);
                 return (
-                  <Pressable key={r.emoji} disabled={!online || busy != null} onPress={() => void act('react', () => reactProjectComment(scope, project.id, c.id, r.emoji))} accessibilityRole="button" accessibilityState={{selected: n?.mine === true}} accessibilityLabel={`${n?.mine === true ? 'Remove' : 'Add'} ${r.name} reaction${n != null ? `, ${n.n} so far` : ''}`} style={[styles.reaction, {borderColor: n?.mine === true ? tokens.brandPrimary : tokens.borderDefault}]}>
+                  <Pressable
+                    key={r.emoji}
+                    disabled={!online || busy != null}
+                    onPress={() => void act('react', () => reactProjectComment(scope, project.id, c.id, r.emoji))}
+                    accessibilityRole="button"
+                    accessibilityState={{selected: n?.mine === true}}
+                    accessibilityLabel={`${n?.mine === true ? 'Remove' : 'Add'} ${r.name} reaction${n != null ? `, ${n.n} so far` : ''}`}
+                    style={[
+                      styles.reaction,
+                      {
+                        borderColor: n?.mine === true ? tokens.brandFill : tokens.borderDefault,
+                        backgroundColor: n?.mine === true ? tokens.brandSubtle : 'transparent',
+                      },
+                    ]}
+                  >
                     <Text variant="bodySm">{n != null ? `${r.emoji} ${n.n}` : r.emoji}</Text>
                   </Pressable>
                 );
               })}
               <Button label={c.isPinned ? 'Unpin' : 'Pin'} variant="ghost" size="sm" disabled={!online || busy != null} onPress={() => void act('pin', () => pinProjectComment(scope, project.id, c.id))} />
               {own && <Button label="Edit" variant="ghost" size="sm" disabled={!online} onPress={() => setEditing({id: c.id, text: c.content})} />}
-              {own && <Button label="Delete" variant="ghost" size="sm" disabled={!online} onPress={() => Alert.alert('Delete comment?', 'This cannot be undone.', [{text: 'Cancel', style: 'cancel'}, {text: 'Delete', style: 'destructive', onPress: () => void act('del', () => deleteProjectComment(scope, project.id, c.id))}])} />}
+              {own && <Button label="Delete" variant="ghost" size="sm" disabled={!online} onPress={() => setConfirmDeleteId(c.id)} />}
             </View>
           </View>
         );
@@ -239,28 +267,46 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
           ))}
         </View>
       )}
-      <TextInput
+      <TextField
         value={text}
         onChangeText={setText}
         onSelectionChange={e => setCursor(e.nativeEvent.selection.end)}
         placeholder={online ? 'Write to the project. Type @ to mention someone.' : 'Offline: your message will be sent later.'}
-        placeholderTextColor={tokens.textMuted}
         multiline
+        numberOfLines={3}
         maxLength={8000}
         accessibilityLabel="Project message"
-        style={[...input, styles.multi]}
       />
       <Button label={online ? 'Post' : 'Queue message'} loading={busy === 'send'} disabled={text.trim() === ''} onPress={() => void send()} />
     </ScrollView>
+
+    <ConfirmActionSheet
+      visible={confirmDeleteId != null}
+      title="Delete comment?"
+      summary="This cannot be undone."
+      confirmLabel="Delete"
+      destructive
+      busy={busy === 'del'}
+      onClose={() => setConfirmDeleteId(null)}
+      onConfirm={() => {
+        if (confirmDeleteId == null) {
+          return;
+        }
+        const targetId = confirmDeleteId;
+        setConfirmDeleteId(null);
+        void act('del', () => deleteProjectComment(scope, project.id, targetId));
+      }}
+    />
+
+    {notice != null && <Toast message={notice} />}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   body: {padding: spacing.base, gap: spacing.xs, paddingBottom: spacing.xl * 2},
-  card: {borderWidth: 0.5, borderRadius: radius.md, padding: spacing.sm, gap: 4},
+  card: {borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: 4},
   row: {flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs, minHeight: 44},
   flex: {flex: 1},
-  reaction: {minWidth: 44, minHeight: 44, borderWidth: 0.5, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
-  multi: {minHeight: 72, paddingTop: spacing.sm, textAlignVertical: 'top'},
+  reaction: {minWidth: 44, minHeight: 44, borderWidth: 1, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs},
 });

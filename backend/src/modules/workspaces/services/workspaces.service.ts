@@ -98,6 +98,26 @@ export class WorkspacesService {
     }
   }
 
+  /** Member-facing notice through the notification engine (respects consent, quiet hours and RBAC). */
+  private async announceMemberChange(
+    eventType: 'workspace.membership.changed' | 'workspace.permission.changed' | 'employee.responsibilities.assigned',
+    workspaceId: string,
+    actorId: string,
+    targetUserId: string,
+    data: Record<string, unknown>,
+  ): Promise<void> {
+    await this.outboxService
+      ?.recordEvent({
+        eventType,
+        workspaceId,
+        actorId,
+        resourceType: 'workspace',
+        resourceId: workspaceId,
+        data: { targetUserId, ...data },
+      })
+      .catch(() => null);
+  }
+
   private notify(kind: NoticeKind, userId: string, workspaceId: string, actorId: string, title: string, body: string) {
     void this.notices?.send({
       kind,
@@ -2038,6 +2058,8 @@ export class WorkspacesService {
       throw new NotFoundException('Workspace member not found.');
     }
 
+    await this.assertCanManageMember(userId, workspaceId, membership as any);
+
     if (dto.employeeCode && dto.employeeCode !== membership.employee?.employeeCode) {
       const taken = await this.prisma.employee.findFirst({
         where: { workspaceId, employeeCode: dto.employeeCode, NOT: { userId: membership.userId } },
@@ -2138,6 +2160,14 @@ export class WorkspacesService {
     });
 
     await this.authz.invalidateAndNotify?.(workspaceId, membership.userId, userId, 'PERMISSIONS_UPDATED', true);
+
+    // The new reporting manager gains a direct report.
+    if (dto.reportingManagerId && dto.reportingManagerId !== (membership as any).reportingManagerId) {
+      const reportName = membership.user?.displayName || membership.employee?.fullName || 'A team member';
+      await this.announceMemberChange('employee.responsibilities.assigned', workspaceId, userId, dto.reportingManagerId, {
+        responsibility_summary: `${reportName} now reports to you`,
+      });
+    }
 
     if (dto.departmentId !== undefined && dto.departmentId !== membership.departmentId) {
       await this.outboxService
@@ -2388,6 +2418,7 @@ export class WorkspacesService {
     }
 
     await this.assertCanManageMember(userId, workspaceId, membership as any);
+
     // Reactivation restores access that was once verified; it must never stand in for activation
     if (membership.status && !['SUSPENDED', 'DEACTIVATED', 'EXPIRED'].includes(membership.status)) {
       throw new BadRequestException({
@@ -2580,6 +2611,10 @@ export class WorkspacesService {
       resourceType: 'workspace_membership',
       resourceId: memberId,
       metadata: { targetUserId: membership.userId, reason: dto?.reason },
+    });
+    // Personal notice: delivered even though access is gone, never readable in the workspace inbox.
+    await this.announceMemberChange('workspace.membership.changed', workspaceId, userId, membership.userId, {
+      membership_status: 'archived',
     });
 
     return deactivated;
@@ -2876,6 +2911,15 @@ export class WorkspacesService {
       });
     }
 
+    if (membership.userId === userId) {
+      throw new ForbiddenException({
+        code: 'CANNOT_MANAGE_SELF',
+        message: 'You cannot change your own module access permissions.',
+      });
+    }
+
+    await this.assertCanManageMember(userId, workspaceId, membership as any);
+
     const sanitized: Record<string, boolean> = {};
     for (const [k, v] of Object.entries(dto.moduleAccess || {})) {
       if ((ALL_WORKSPACE_MODULES as string[]).includes(k)) {
@@ -2897,6 +2941,12 @@ export class WorkspacesService {
       resourceType: 'workspace_membership',
       resourceId: memberId,
       newValues: { targetUserId: membership.userId, moduleAccess: sanitized },
+    });
+    const off = Object.entries(sanitized || {})
+      .filter(([, v]) => v === false)
+      .map(([k]) => k);
+    await this.announceMemberChange('workspace.permission.changed', workspaceId, userId, membership.userId, {
+      change_summary: off.length ? `Module access updated. Turned off: ${off.join(', ')}` : 'Module access updated',
     });
 
     return {
@@ -3016,6 +3066,9 @@ export class WorkspacesService {
       resourceType: 'workspace_membership',
       resourceId: memberId,
       newValues: { roleId: targetRoleId, memberType: dto.memberType || 'EMPLOYEE' },
+    });
+    await this.announceMemberChange('workspace.membership.changed', workspaceId, userId, membership.userId, {
+      membership_status: 'a full member',
     });
 
     return updated;

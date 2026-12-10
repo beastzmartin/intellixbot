@@ -949,7 +949,10 @@ export class HrmsEmployeesService {
             where: { workspaceId, userId: existing.userId, type: 'SECONDARY_MANAGER' },
           });
         } else {
-          const sec = await tx.employee.findUnique({ where: { id: dto.secondaryManagerEmployeeId }, select: { userId: true } });
+          const sec = await tx.employee.findFirst({
+            where: { id: dto.secondaryManagerEmployeeId, workspaceId, deletedAt: null },
+            select: { userId: true },
+          });
           if (sec?.userId) {
             await tx.employeeReportingRelationship.upsert({
               where: { workspaceId_userId_type: { workspaceId, userId: existing.userId, type: 'SECONDARY_MANAGER' } },

@@ -4,10 +4,11 @@
  */
 
 import React, {useState} from 'react';
-import {ActivityIndicator, StyleSheet, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
 
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {spacing} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -110,9 +111,9 @@ export function FilterSheet({
           }}
         />
       )}
-      {context.status === 'loading' && <ActivityIndicator />}
-      {showAssignee && <SheetRow label="Assignee" detail={draft.assignee?.name ?? 'Anyone'} onPress={() => setPicking('assignee')} />}
-      <SheetRow label="Project" detail={draft.project?.name ?? 'Any'} onPress={() => setPicking('project')} />
+      {context.status === 'loading' && <SkeletonList rows={3} />}
+      {showAssignee && <SheetRow icon="user" label="Assignee" detail={draft.assignee?.name ?? 'Anyone'} onPress={() => setPicking('assignee')} />}
+      <SheetRow icon="folder" label="Project" detail={draft.project?.name ?? 'Any'} onPress={() => setPicking('project')} />
 
       {picking != null && (
         <OptionPickerSheet
@@ -180,6 +181,7 @@ export function QuickActionsSheet({
   return (
     <Sheet title={task.title} onClose={onClose}>
       <SheetRow
+        icon="external-link"
         label="Open task"
         onPress={() => {
           onClose();
@@ -192,6 +194,7 @@ export function QuickActionsSheet({
       {rescheduleOptions().map(o => (
         <SheetRow
           key={o.key}
+          icon="calendar"
           label={o.label}
           detail={o.date}
           onPress={() => {
@@ -200,9 +203,10 @@ export function QuickActionsSheet({
           }}
         />
       ))}
-      <SheetRow label="Pick a date or time" onPress={() => setPickingDate(true)} />
+      <SheetRow icon="clock" label="Pick a date or time" onPress={() => setPickingDate(true)} />
       {task.dueDate != null && (
         <SheetRow
+          icon="close"
           label="Remove due date"
           onPress={() => {
             onClose();
@@ -213,7 +217,7 @@ export function QuickActionsSheet({
       <Text variant="caption" color="muted" style={styles.heading}>
         Status
       </Text>
-      {context.status === 'loading' && <ActivityIndicator />}
+      {context.status === 'loading' && <SkeletonList rows={3} />}
       {context.status !== 'loading' && statuses.length === 0 && (
         <Text variant="bodySm" color="muted" style={styles.heading}>
           {context.error ?? 'No statuses available.'}

@@ -454,7 +454,7 @@ export default function WorkspacesPage() {
                       {(ws.type || '').toUpperCase() !== 'PERSONAL' &&
                         (roleKey === 'OWNER' ||
                           roleKey === 'ADMIN' ||
-                          (ws.id === activeWorkspaceId && hasPermission('workspaces.create'))) && (
+                          (ws.id === activeWorkspaceId && hasPermission('workspace.create'))) && (
                         <Button
                           size="sm"
                           variant="secondary"
@@ -493,7 +493,7 @@ export default function WorkspacesPage() {
                         ws.type !== 'PERSONAL' &&
                         (roleKey === 'OWNER' ||
                           roleKey === 'ADMIN' ||
-                          (ws.id === activeWorkspaceId && hasPermission('workspaces.archive'))) && (
+                          (ws.id === activeWorkspaceId && hasPermission('workspace.archive'))) && (
                         <Button
                           size="sm"
                           variant="secondary"
@@ -508,7 +508,7 @@ export default function WorkspacesPage() {
                       {ws.status === 'ARCHIVED' &&
                         (roleKey === 'OWNER' ||
                           roleKey === 'ADMIN' ||
-                          (ws.id === activeWorkspaceId && hasPermission('workspaces.archive'))) && (
+                          (ws.id === activeWorkspaceId && hasPermission('workspace.archive'))) && (
                         <Button
                           size="sm"
                           onClick={() => handleRestore(ws)}

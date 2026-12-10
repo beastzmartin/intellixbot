@@ -332,13 +332,24 @@ export class HrmsOffboardingService {
   }
 
   async submitExitInterview(actorId: string, workspaceId: string, caseId: string, dto: SubmitExitInterviewDto) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_OFFBOARDING_VIEW, {
+    const { isOwner } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_OFFBOARDING_VIEW, {
       write: true,
       feature: 'hrms_offboarding',
       allowSelfServiceWhenRestricted: true,
     });
-    const offCase = await this.prisma.hrmsOffboardingCase.findFirst({ where: { id: caseId, workspaceId } });
+    const offCase = await this.prisma.hrmsOffboardingCase.findFirst({
+      where: { id: caseId, workspaceId },
+      include: { employee: { select: { userId: true } } },
+    });
     if (!offCase) throw new NotFoundException({ code: 'OFFBOARDING_NOT_FOUND', message: 'Offboarding case not found.' });
+    const isSelf = Boolean(offCase.employee?.userId && offCase.employee.userId === actorId);
+    const canManage = isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_OFFBOARDING_MANAGE));
+    if (!isSelf && !canManage) {
+      throw new ForbiddenException({
+        code: 'EXIT_INTERVIEW_FORBIDDEN',
+        message: 'You can only submit an exit interview for your own offboarding case.',
+      });
+    }
     return this.prisma.hrmsOffboardingCase.update({
       where: { id: offCase.id },
       data: {

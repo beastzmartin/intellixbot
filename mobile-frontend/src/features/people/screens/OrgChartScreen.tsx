@@ -12,6 +12,7 @@ import {FlatList, Pressable, RefreshControl, StyleSheet, View} from 'react-nativ
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
 import {Button} from '../../../design/components/Button';
+import {Icon} from '../../../design/components/Icon';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
@@ -97,8 +98,13 @@ export function OrgChartScreen({navigation}: Props): React.JSX.Element {
         return (
           <View style={{paddingLeft: item.depth * spacing.lg}}>
             <ListRow
-              title={`${hasChildren ? (item.expanded ? '▾ ' : '▸ ') : ''}${item.node.label}`}
+              title={item.node.label}
               subtitle={item.node.detail}
+              leading={
+                hasChildren ? (
+                  <Icon name={item.expanded ? 'chevron-down' : 'chevron-right'} color={tokens.textSecondary} size={14} />
+                ) : undefined
+              }
               accessibilityRole={hasChildren ? 'button' : undefined}
               accessibilityState={hasChildren ? {expanded: item.expanded} : undefined}
               accessibilityLabel={`${item.node.label}${item.node.detail != null ? `, ${item.node.detail}` : ''}${hasChildren ? (item.expanded ? ', expanded' : ', collapsed') : ''}`}

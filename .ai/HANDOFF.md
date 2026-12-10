@@ -1,8 +1,25 @@
+# AI Agent Handoff Brief — 2026-12-10 (Notifications overhaul & member lifecycle alerts)
+
+- **Uncommitted** on `feat/mobile-app`. Report: `docs/audits/NOTIFICATIONS_MEMBER_LIFECYCLE_REPORT.md`. Decisions DEC-329..332; issues section 91 of `.ai/KNOWN_ISSUES.md`.
+- **No new migrations.** New env (optional): `NOTIFICATION_WORKLOAD_THRESHOLD` (default 25), `EVIDENCE_RETENTION_MODE=apply` (default report-only).
+- **Blocked**: dev DB has 6 pending migrations starting with a destructive one (DEVDB-001); not applied.
+- Several touched files (`workspaces.service.ts`, `openapi.json`, mobile generated types) also carry other sessions' uncommitted edits — stage hunks selectively.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-10 (Phase 1 part 2: templates, AI-draft proof, voice comments)
 
 - **Committed** on `feat/mobile-app`, not pushed or deployed. New migrations: `20270115000000_task_evidence_rules_v2`, `20270116000000_task_voice_comments` (both additive; rollbacks in `backend/prisma/rollbacks/`).
 - **Contracts**: only this work's hunks of `contracts/api/openapi.json` and `mobile-frontend/src/api/generated/openapi.ts` were committed; the working tree versions also carry other sessions' uncommitted changes.
 - **Next**: mobile UI for evidence capture and voice comments; Phase 2 (process runs).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-10 (Module Switcher Hardening & End-to-End RBAC Security Audit Complete)
+
+- **Delivered (`backend/`, `web-frontend/`, `mobile-frontend/`, `contracts/api/openapi.json`, `docs/security/RBAC_AND_MODULE_SWITCH_AUDIT_REPORT.md`)**: Hardened 4-layer module switching (`Tasks`, `Attendance`, `HRMS`) and remediated 30 RBAC/scope/IDOR/maker-checker/UX-403 issues (`DEC-327`, `DEC-328`, resolved `UIX-014`). Fixed open-drawer + `workspace.members.read` guarding in `TaskDetailDrawer.tsx` eliminating spurious Guest `403 GET /members` calls on `/dashboard`.
+- **Verified Post-Final-Edit**: Backend (`tsc` 0, `nest build` clean, `module-switch-rbac-hardening.spec.ts` `11/11`, full unit `84/85` suites / `917/918` tests with 1 pre-existing unrelated `ai-control-center.spec.ts:275` failure on upstream `tasks.ai_comment_transcribe`, PG16 E2E `6/6` suites / `32/32` PASS with `--testTimeout=15000`, `export-openapi.ts` clean), Web (`tsc` 0, `240/240` unit tests across `47` suites, `next build` `111/111`, Playwright Chromium walkthrough Scenarios 1–3 PASS with `0` console/page errors and `0` `>=400` API responses), Mobile (`check:api-drift` OK, `check:permissions-drift` `306/306` OK, `eslint` 0 errors, `tsc` 0, Jest `66/78` suites / `1,119/1,191` tests with 12 env-gated integration suites skipped).
+- **Next**: Fix unrelated `backend/test/unit/ai-control-center.spec.ts:275` assertion if touching AI catalog tests, commit and push changes before deploying (`AGENTS.md` §4).
 
 ---
 
@@ -19,6 +36,31 @@
 - **Fixed (uncommitted)**: department pages showed zeros because web and API field names differed; adapter `web-frontend/src/lib/api/departments.normalize.ts`. Backend `departments.service.ts`: counts skip deleted tasks, member workload scoped to the workspace (was cross-workspace), manager e-mail. Typecheck + unit tests pass; no browser check; not deployed.
 - **Planned**: `docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md` — most of AI task delegation and the evidence engine already exist; chat, process runs and LMS courses are missing. Phase 1 waits for the owner.
 - **Careful**: the working tree also holds 244 earlier uncommitted files from other sessions; commit only the files listed in `.ai/CURRENT_TASK.md` top entry for this fix.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-09 (Mobile design governance: canonical `.ai/MOBILE_*.md` docs)
+
+- **Delivered (docs only)**: `.ai/MOBILE_DESIGN_SYSTEM.md`, `MOBILE_UI_UX_RULES.md`, `MOBILE_COMPONENT_STANDARDS.md`, `MOBILE_DASHBOARD_WIDGETS.md`, `MOBILE_SCREEN_SPECIFICATIONS.md`, `MOBILE_NAVIGATION_STANDARDS.md`, `MOBILE_SVG_ICON_GUIDELINES.md`, `MOBILE_ACCESSIBILITY.md`, `MOBILE_DESIGN_QA.md`, `MOBILE_DESIGN_REFERENCE.md` under `.ai/` (`DEC-326`). Start at `.ai/MOBILE_DESIGN_SYSTEM.md`; §11 holds the mandatory rule + 10-step agent procedure. `docs/design/MOBILE_UX_GUIDELINES.md` superseded; web design docs scoped to web.
+- **Owner actions**: (1) apply the `AGENTS.md` §5 mobile governance section; the agent was blocked from editing agent-instruction files. Exact text: `/Users/muzammil/Library/Application Support/Claude/side-session-notes/local_7d41a5c4-e53a-4865-9235-a259f146b13a/AGENTS_MOBILE_SECTION_TO_APPLY.md` (same content as `.ai/MOBILE_DESIGN_SYSTEM.md` §11 + the doc table). (2) attach the visual reference image (`.ai/MOBILE_DESIGN_REFERENCE.md`).
+- **Key findings**: `/me/context` already returns server-resolved `navigation` + `memberModuleAccess`, unused by mobile (UIX-014); tokens still Graphite v2 (UIX-018); fonts not bundled (UIX-019); duplicate avatar/form kits (UIX-015/016); icon drift (UIX-017); list virtualisation gaps (UIX-020).
+- **Untouched**: the uncommitted Graphite v2 mobile change set (~167 files) from the earlier session; no code, packages, backend or contracts changed. Nothing committed.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-09 (ATMP Mobile App Graphite v2 + Approved SVG/Native Pickers/Haptics Complete)
+
+- **Delivered (`mobile-frontend/` only — Phases 0–7 + `DEC-325` + Complete Unslop)**: Unified the mobile app onto Graphite v2 (`MoreOptionsToggle`, `ActionMenuSheet`, `ConfirmActionSheet`, `DateTimePickerSheet`, `FloatingActionButton` + `Toast` clearance, dark WCAG AA `brandFill`, `snapshotDiff.ts`, consolidated 5-tab navigation, fixed `TeamAttendanceScreen` Daily tab leakage, `MethodPickerScreen` `<SkeletonList>`/`<ScreenState onRetry>`, and `AttendanceHistoryScreen` chevron `IconButton`s, **18/18** HRMS screen a11y + lazy tabs). Installed and wired owner-approved `react-native-svg@15.11.2`, `lucide-react-native@0.475.0` (**57** icons, **8** tab glyphs, **14** `AccountIcon` mappings, `ScreenState` SVG rings, SVG `DonutChart`/`LineChart`/`BarChart`, `Sparkline.tsx`, official brand SVGs `BrandIcon.tsx` for Google/WhatsApp/Microsoft/Slack, plus reduced-motion `ProgressBar` animation), `@react-native-community/datetimepicker@8.1.1`, `@react-native-documents/picker@10.1.7`, and `react-native-haptic-feedback@2.3.4` via `turboModule.ts`, Jest mocks, and Vite Web shims. Added persisted Home section customization (`useDashboardPrefs.ts` & `"Customize home"` `<Sheet>`) and removed `DashboardScreen` card-in-card borders (`InPanelContext`) while keeping `ios/` & `android/` as `NATIVE_CONFIG.md` specs per owner confirmation. See [`mobile-frontend/docs/PREMIUM_UI_UX_IMPLEMENTATION_REPORT.md`](../mobile-frontend/docs/PREMIUM_UI_UX_IMPLEMENTATION_REPORT.md) §12.
+- **Verified Post-Final-Edit**: `npm run typecheck` (**0** errors), `npx eslint src tests --ext .ts,.tsx --quiet` (**0** errors), `npm run check:api-drift` (**OK**), `npm run check:permissions-drift` (**306/306** OK), `npm test -- --runInBand` (**66** passed, **12** pre-existing env-gated skipped of **78** suites; **1,117** passed, **72** skipped of **1,189** tests in `5.998 s`, incl. `graphite-v2-ui.test.tsx` **12/12**), Vite `web:preview` build (**2,579** modules, `5.61 s`, **0** errors), Live Vite Web Preview (`http://127.0.0.1:5173/`, `390x844` — `2` `<svg>`s rendered, interactive `"Try again"`, **0** console JS errors), and Metro `v0.81.5` iOS (`5.9M`, `4` assets) & Android (`5.9M`, `6` assets) release JS bundles (**0** errors).
+- **Remaining Deferred (`REL-BLK-001` / `UIX-007`)**: Physical iOS/Android device builds, VoiceOver/TalkBack, native wheel/document/haptic hardware checks, and signed-in live backend Web Preview walkthroughs (`12` env-gated live integration Jest suites wait on a live API + native Xcode/Gradle wrapper init).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-09 (ATMP Mobile App Graphite v2 Transformation Complete)
+
+- **Delivered (`mobile-frontend/` only — Phases 0–7, 159 modified/new files)**: Unified the entire mobile application onto the Graphite v2 design system with WCAG AA dark/light contrast, progressive `"More options"` disclosure (`MoreOptionsToggle`, `ActionMenuSheet`, Filter `<Sheet>`s), confirm-before-mutate preview sheets (`ConfirmActionSheet`), readable human before/after snapshot diffs (`snapshotDiff.ts`), coordinated `Toast` + `<FloatingActionButton>` safe-area clearance, visual `DateTimePickerSheet` (`TimePickerSheet`, `SearchableSelectSheet`), fail-closed `hapticsAdapter.ts`, consolidated 5-tab navigation (`TenantNavigator.tsx`), `TeamAttendanceScreen` Daily tab leakage fix, **18/18** HRMS screen accessibility coverage + lazy tab loading in `HrmsShiftsScreen`, and `tests/unit/design/graphite-v2-ui.test.tsx`. Zero edits to `mobile-frontend/package.json`, backend code, or OpenAPI contracts. See [`mobile-frontend/docs/PREMIUM_UI_UX_IMPLEMENTATION_REPORT.md`](../mobile-frontend/docs/PREMIUM_UI_UX_IMPLEMENTATION_REPORT.md) §12.
+- **Verified Post-Final-Edit**: `npm run typecheck` (**0** errors), `npx eslint src tests --ext .ts,.tsx --quiet` (**0** errors), `npm run check:api-drift` (**OK**), `npm run check:permissions-drift` (**306/306** keys OK), `npm test -- --runInBand` (**66** passed, **12** pre-existing env-gated skipped of **78** suites; **1,113** passed, **72** skipped of **1,185** tests in `4.448 s`, including `graphite-v2-ui.test.tsx` `8/8`), Vite `web:preview` build (**987** modules, `4.94 s`, **0** errors), and Metro `v0.81.5` iOS (`4.2M`, `4` assets) & Android (`4.2M`, `6` assets) release JS bundles (**0** errors).
+- **Pending Checkpoints (`AGENTS.md` §3 / `REL-BLK-001`)**: Owner sign-off on optional native packages (`DEC-226` `react-native-svg` + `lucide-react-native`, `MOB9-006` native date picker, `DEC-132` document/image picker, `DEC-227` native haptics module) and physical device VoiceOver/TalkBack QA once native Xcode/Gradle projects exist.
 
 ---
 

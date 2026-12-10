@@ -427,7 +427,7 @@ export class AttendanceOperationsController {
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
   ) {
-    return this.operationsService.runApprovalSlaSweep(workspaceId, userId);
+    return this.operationsService.runApprovalSlaSweep(workspaceId, userId, { systemSweep: false });
   }
 
   // ======================== SUPERVISOR & CREW ATTENDANCE ========================

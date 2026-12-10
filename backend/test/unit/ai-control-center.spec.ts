@@ -254,6 +254,7 @@ describe('AI control center: privacy and settings', () => {
       expect(featureSetMembers('voice').sort()).toEqual([
         'ideas.ai_voice',
         'reports.ai_voice',
+        'tasks.ai_comment_transcribe',
         'tasks.ai_voice',
       ]);
     });
@@ -275,9 +276,13 @@ describe('AI control center: privacy and settings', () => {
       expect(cat.find((g) => g.key === 'tasks')!.features.map((f) => f.key)).toEqual([
         'tasks.ai_draft',
         'tasks.ai_voice',
+        'tasks.ai_comment_transcribe',
         'tasks.ai_assist.improve',
         'tasks.ai_assist.breakdown',
       ]);
+      // Voice comment transcripts follow the platform-wide "Voice transcription" switch and price.
+      expect(cat.find((g) => g.key === 'voice')!.features.map((f) => f.key)).toContain('tasks.ai_comment_transcribe');
+      expect(featureRateBps({ voice: 20_000 }, 'tasks.ai_comment_transcribe')).toBe(20_000);
       expect(featureRateBps({ voice: 20_000 }, 'tasks.ai_voice')).toBe(20_000);
       expect(featureRateBps({ voice: 20_000, 'tasks.ai_voice': 5_000 }, 'tasks.ai_voice')).toBe(
         5_000,

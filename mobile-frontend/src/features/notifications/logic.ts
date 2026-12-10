@@ -186,7 +186,11 @@ export function notificationTarget(n: Pick<AppNotification, 'resourceType' | 're
       return id != null ? {kind: 'idea', workspaceId, ideaId: id} : {kind: 'ideas_home', workspaceId};
     case 'leave_request':
     case 'leave':
+    case 'hrms_leave':
       return {kind: 'leave_home', workspaceId};
+    case 'milestone':
+      // The id is the milestone's; the project list is the nearest safe screen.
+      return {kind: 'projects_home', workspaceId};
     case 'attendance':
     case 'attendance_record':
     case 'attendance_correction':
@@ -208,6 +212,7 @@ export function notificationTarget(n: Pick<AppNotification, 'resourceType' | 're
     case 'field_client_visit':
     case 'field_location_authorization':
       return {kind: 'attendance_home', workspaceId, tab: 'field'};
+    case 'hrms_roster':
     case 'hrms_roster_publication':
     case 'hrms_open_shift':
     case 'hrms_shift_roster_entry':
@@ -217,6 +222,8 @@ export function notificationTarget(n: Pick<AppNotification, 'resourceType' | 're
     case 'hrms_payslip':
     case 'hrms_payroll':
       return {kind: 'hrms_home', workspaceId, tab: 'payslips'};
+    case 'hrms_expense':
+    case 'hrms_loan':
     case 'hrms_employee':
     case 'hrms_document':
     case 'hrms_profile_correction':

@@ -75,7 +75,12 @@ export class NotificationsService implements OnModuleInit {
     if (dto.category) where.category = dto.category;
     if (dto.priority) where.priority = dto.priority;
     if (dto.workspaceId) where.workspaceId = dto.workspaceId;
-    if (dto.module) where.sourceModule = dto.module;
+    if (dto.module === 'HRMS') {
+      // HRMS notices are registered under People & departments; this view picks them by event key.
+      where.AND.push({ OR: [{ eventKey: { startsWith: 'hrms.' } }, { eventKey: { startsWith: 'leave.' } }] });
+    } else if (dto.module) {
+      where.sourceModule = dto.module;
+    }
     if (dto.resourceType) where.resourceType = dto.resourceType.toUpperCase();
     switch (dto.view) {
       case 'unread':

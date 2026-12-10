@@ -14,15 +14,17 @@
  */
 
 import React, {useCallback, useEffect, useState} from 'react';
-import {Alert, Pressable, StyleSheet, Switch, TextInput, View} from 'react-native';
+import {Pressable, StyleSheet, Switch, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
+import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {Icon} from '../../../design/components/Icon';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {useTheme, spacing, radius} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {TextField} from '../../../design/components/TextField';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline/outboxQueue';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -61,6 +63,8 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
   const [renaming, setRenaming] = useState<{id: string; title: string} | null>(null);
   const [openItem, setOpenItem] = useState<string | null>(null);
   const [acting, setActing] = useState<string | null>(null);
+  const [confirmDeleteListId, setConfirmDeleteListId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [queued, setQueued] = useState<ReadonlyArray<OutboxMutation>>([]);
 
   const query = useScopedQuery<ChecklistFull[]>({
@@ -90,6 +94,7 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
       return;
     }
     setActing(name);
+    setError(null);
     try {
       const {result, stillCurrent} = await op();
       if (!stillCurrent) {
@@ -98,7 +103,7 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
       if (result.ok) {
         done?.();
       } else {
-        Alert.alert('Checklist not changed', result.problem?.detail ?? 'Something went wrong.');
+        setError(result.problem?.detail ?? 'Checklist not changed.');
       }
       reload();
     } finally {
@@ -143,7 +148,6 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
 
   const checklists = [...(query.data ?? [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   const listIds = checklists.map(c => c.id);
-  const input = [styles.addInput, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary, borderColor: tokens.borderFocus}];
 
   if (checklists.length === 0 && canEdit !== 'allowed') {
     return <></>;
@@ -160,6 +164,11 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
           <Switch value={showArchived} onValueChange={setShowArchived} accessibilityLabel="Show archived checklist items" />
         </View>
       </View>
+      {error != null && (
+        <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      )}
 
       {mine.length > 0 && (
         <View style={[styles.notice, {backgroundColor: tokens.semanticWarningSurface}]} accessibilityLiveRegion="polite">
@@ -188,7 +197,15 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
             <View style={styles.headerRow}>
               {renaming?.id === checklist.id ? (
                 <>
-                  <TextInput value={renaming.title} onChangeText={t => setRenaming({id: checklist.id, title: t})} maxLength={100} autoFocus accessibilityLabel="Checklist name" style={[...input, styles.flex]} />
+                  <View style={styles.flex}>
+                    <TextField
+                      value={renaming.title}
+                      onChangeText={t => setRenaming({id: checklist.id, title: t})}
+                      maxLength={100}
+                      autoFocus
+                      accessibilityLabel="Checklist name"
+                    />
+                  </View>
                   <Button
                     label="Save"
                     size="sm"
@@ -198,8 +215,10 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
                 </>
               ) : (
                 <>
-                  <Text style={[styles.sectionTitle, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>{checklist.title}</Text>
-                  <Text style={[styles.progress, {fontFamily: fontFamilies.monoRegular, color: tokens.textMuted}]} accessibilityLabel={`${doneCount} of ${active.length} done`}>
+                  <Text variant="labelMd" style={styles.flex}>
+                    {checklist.title}
+                  </Text>
+                  <Text variant="codeRegular" color="muted" accessibilityLabel={`${doneCount} of ${active.length} done`}>
                     {doneCount}/{active.length}
                   </Text>
                 </>
@@ -215,12 +234,7 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
                   label="Delete"
                   danger
                   disabled={!online}
-                  onPress={() =>
-                    Alert.alert('Delete this checklist?', 'All its items are removed. Required items need checklist configuration rights.', [
-                      {text: 'Cancel', style: 'cancel'},
-                      {text: 'Delete', style: 'destructive', onPress: () => void run('del-list', () => deleteChecklist(scope, checklist.id))},
-                    ])
-                  }
+                  onPress={() => setConfirmDeleteListId(checklist.id)}
                 />
               </View>
             )}
@@ -245,15 +259,12 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
                           styles.checkbox,
                           {borderColor: item.isCompleted ? tokens.semanticSuccess : tokens.borderDefault, backgroundColor: item.isCompleted ? tokens.semanticSuccess : 'transparent'},
                         ]}
-                      />
+                      >
+                        {item.isCompleted && <Icon name="check" color={tokens.textOnBrand} size={12} />}
+                      </View>
                     </Pressable>
                     <Pressable onPress={() => setOpenItem(o => (o === item.id ? null : item.id))} style={styles.itemBody} accessibilityRole="button" accessibilityLabel={`More for ${item.title}`}>
-                      <Text
-                        style={[
-                          styles.itemTitle,
-                          {fontFamily: fontFamilies.sansRegular, color: item.isCompleted ? tokens.textMuted : tokens.textPrimary, textDecorationLine: item.isCompleted ? 'line-through' : 'none'},
-                        ]}
-                      >
+                      <Text variant="bodySm" color={item.isCompleted ? 'muted' : 'primary'} style={item.isCompleted ? styles.struck : null}>
                         {item.title}
                         {item.isRequired === true ? ' *' : ''}
                       </Text>
@@ -283,7 +294,17 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
             {canEdit === 'allowed' &&
               (addingTo === checklist.id ? (
                 <View style={[styles.addRow, {borderTopColor: tokens.hairline}]}>
-                  <TextInput style={input} placeholder="New item" placeholderTextColor={tokens.textMuted} value={newItem} onChangeText={setNewItem} autoFocus returnKeyType="done" maxLength={255} accessibilityLabel="New item" />
+                  <View style={styles.flex}>
+                    <TextField
+                      placeholder="New item"
+                      value={newItem}
+                      onChangeText={setNewItem}
+                      autoFocus
+                      returnKeyType="done"
+                      maxLength={255}
+                      accessibilityLabel="New item"
+                    />
+                  </View>
                   <Button
                     label="Add"
                     size="sm"
@@ -310,7 +331,9 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
                   style={[styles.addTrigger, {borderTopColor: tokens.hairline}]}
                   accessibilityRole="button"
                 >
-                  <Text style={[styles.addText, {fontFamily: fontFamilies.sansRegular, color: online ? tokens.brandPrimary : tokens.textDisabled}]}>+ Add item</Text>
+                  <Text variant="bodySm" color={online ? 'brand' : 'disabled'}>
+                    + Add item
+                  </Text>
                 </Pressable>
               ))}
           </View>
@@ -320,21 +343,47 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
       {canEdit === 'allowed' &&
         (newList != null ? (
           <View style={styles.addRow}>
-            <TextInput style={input} value={newList} onChangeText={setNewList} placeholder="Checklist name" placeholderTextColor={tokens.textMuted} maxLength={100} autoFocus accessibilityLabel="New checklist name" />
+            <View style={styles.flex}>
+              <TextField
+                value={newList}
+                onChangeText={setNewList}
+                placeholder="Checklist name"
+                maxLength={100}
+                autoFocus
+                accessibilityLabel="New checklist name"
+              />
+            </View>
             <Button label="Create" size="sm" disabled={!online || newList.trim() === ''} onPress={() => void run('new-list', () => createChecklist(scope, taskId, newList.trim()), () => setNewList(null))} />
           </View>
         ) : (
           <Button label="Add checklist" variant="ghost" size="sm" disabled={!online} onPress={() => setNewList('')} />
         ))}
+
+      <ConfirmActionSheet
+        visible={confirmDeleteListId != null}
+        title="Delete this checklist?"
+        summary="All its items are removed. Required items need checklist configuration rights."
+        confirmLabel="Delete"
+        destructive
+        busy={acting === 'del-list'}
+        onClose={() => setConfirmDeleteListId(null)}
+        onConfirm={() => {
+          if (confirmDeleteListId == null) {
+            return;
+          }
+          const targetId = confirmDeleteListId;
+          setConfirmDeleteListId(null);
+          void run('del-list', () => deleteChecklist(scope, targetId));
+        }}
+      />
     </View>
   );
 }
 
 function SmallBtn({label, a11y, onPress, disabled, danger}: {label: string; a11y?: string; onPress: () => void; disabled?: boolean; danger?: boolean}): React.JSX.Element {
-  const tokens = useTheme();
   return (
     <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={a11y ?? label} accessibilityState={{disabled: disabled === true}} style={styles.small}>
-      <Text variant="bodySm" style={{color: disabled === true ? tokens.textDisabled : danger === true ? tokens.semanticDanger : tokens.brandPrimary}}>
+      <Text variant="bodySm" color={disabled === true ? 'disabled' : danger === true ? 'danger' : 'brand'}>
         {label}
       </Text>
     </Pressable>
@@ -346,20 +395,16 @@ const styles = StyleSheet.create({
   topRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
   inline: {flexDirection: 'row', alignItems: 'center', gap: 4, flexWrap: 'wrap'},
   notice: {padding: spacing.sm, borderRadius: radius.md, gap: 2},
-  card: {borderRadius: radius.md, borderWidth: 0.5, overflow: 'hidden'},
+  card: {borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden'},
   headerRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.base, gap: spacing.xs},
-  listActions: {flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 0.5, paddingHorizontal: spacing.sm},
-  sectionTitle: {fontSize: 14, flex: 1},
-  progress: {fontSize: 12},
-  itemRow: {flexDirection: 'row', alignItems: 'center', paddingRight: spacing.xs, borderTopWidth: 0.5},
+  listActions: {flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.sm},
+  itemRow: {flexDirection: 'row', alignItems: 'center', paddingRight: spacing.xs, borderTopWidth: StyleSheet.hairlineWidth},
   checkHit: {width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
-  checkbox: {width: 18, height: 18, borderRadius: 4, borderWidth: 1.5},
+  checkbox: {width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center'},
   itemBody: {flex: 1, minHeight: 44, justifyContent: 'center', paddingVertical: 6, gap: 2},
-  itemTitle: {fontSize: 13},
-  addRow: {flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderTopWidth: 0.5, gap: spacing.sm},
-  addInput: {flex: 1, fontSize: 13, borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: spacing.sm, minHeight: 40},
-  addTrigger: {padding: spacing.base, borderTopWidth: 0.5},
-  addText: {fontSize: 13},
+  struck: {textDecorationLine: 'line-through'},
+  addRow: {flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, gap: spacing.sm},
+  addTrigger: {padding: spacing.base, borderTopWidth: StyleSheet.hairlineWidth},
   small: {minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4},
   flex: {flex: 1},
 });

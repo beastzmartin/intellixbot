@@ -8,7 +8,7 @@
  */
 
 import React from 'react';
-import {Text as RNText, StyleSheet, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
 
 import {useScopedQuery} from '../../api/scoped';
 import {Text} from '../../design/components/Text';
@@ -115,14 +115,12 @@ export function BillingScreen(): React.JSX.Element {
       {p != null && p.modules.some(x => x.included) && (
         <Group title="Included features">
           <View style={styles.wrap}>
-            <RNText>
-              <Text variant="bodySm" color="secondary">
-                {p.modules
-                  .filter(x => x.included)
-                  .map(x => x.name)
-                  .join(' · ')}
-              </Text>
-            </RNText>
+            <Text variant="bodySm" color="secondary">
+              {p.modules
+                .filter(x => x.included)
+                .map(x => x.name)
+                .join(' · ')}
+            </Text>
           </View>
         </Group>
       )}

@@ -18,14 +18,15 @@ import {
 import {Panel} from '../../../components/Panel';
 import {SyncNotice} from '../../../components/SyncNotice';
 import {Button} from '../../../design/components/Button';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {Icon, type IconName} from '../../../design/components/Icon';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {Sheet} from '../../../design/components/Sheet';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {useDisplayPrefs, useT} from '../../../i18n';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -78,6 +79,7 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
   const canAct = useCapability('attendance.checkIn') === 'allowed';
   const canTeam = useCapability('attendance.team') === 'allowed';
   const canLeave = useCapability('leave.view') === 'allowed';
+  const canHrmsLeave = useCapability('hrms.leave') === 'allowed';
   const canHrmsShifts = useCapability('hrms.shifts') === 'allowed';
 
   const [consentBusy, setConsentBusy] = useState(false);
@@ -87,6 +89,9 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
   const [appealDraft, setAppealDraft] = useState<Record<string, string>>({});
   const [appealBusyId, setAppealBusyId] = useState<string | null>(null);
   const [clockTick, setClockTick] = useState(() => Date.now());
+  const [statsExpanded, setStatsExpanded] = useState(false);
+  const [privacySheetOpen, setPrivacySheetOpen] = useState(false);
+  const [showInstallId, setShowInstallId] = useState(false);
 
   useEffect(() => {
     void getInstallId().then(setInstallId).catch(() => undefined);
@@ -311,15 +316,15 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
       hint: 'Roster & holidays',
       icon: 'clock',
       onPress: () => navigation.navigate('HrmsShifts'),
-      visible: canHrmsShifts || canView,
+      visible: canHrmsShifts,
     },
     {
       key: 'leave',
       label: t('attendance.leave'),
       hint: 'Balances & leave requests',
       icon: 'calendar',
-      onPress: () => navigation.navigate('Leave'),
-      visible: canLeave,
+      onPress: () => navigation.navigate(canHrmsLeave ? 'HrmsLeave' : 'Leave'),
+      visible: canLeave || canHrmsLeave,
     },
     {
       key: 'team',
@@ -503,7 +508,7 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
               ]}
             >
               <View style={styles.rowGap}>
-                <Icon name={item.icon} size={sizes.icon.sm} color={tokens.brandPrimary} />
+                <Icon name={item.icon} size={sizes.icon.sm} color={tokens.brandFill} />
                 <Text variant="labelSm" numberOfLines={1}>
                   {item.label}
                 </Text>
@@ -557,8 +562,8 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
                         })}`
                       : 'Scheduled shift'
               }
-              showChevron
-              onPress={() => navigation.navigate('HrmsShifts')}
+              showChevron={canHrmsShifts}
+              onPress={canHrmsShifts ? () => navigation.navigate('HrmsShifts') : undefined}
             />
           )}
 
@@ -567,8 +572,8 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
               title={`Next holiday: ${nextHoliday.name}`}
               subtitle={nextHoliday.isOptional ? 'Optional / restricted holiday' : 'Public holiday'}
               meta={formatDayKey(nextHoliday.dateKey)}
-              showChevron
-              onPress={() => navigation.navigate('HrmsShifts', {initialTab: 'HOLIDAYS'})}
+              showChevron={canHrmsShifts}
+              onPress={canHrmsShifts ? () => navigation.navigate('HrmsShifts', {initialTab: 'HOLIDAYS'}) : undefined}
             />
           )}
 
@@ -601,165 +606,82 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
           </MetricGrid>
         </View>
 
-        {hours.length > 0 && (
-          <View style={styles.chart}>
-            <LineChart data={hours} title="Hours per recorded workday" unit="h" />
-          </View>
-        )}
-
-        {self?.weekSummary != null && (
-          <Text variant="caption" color="secondary" style={styles.mono}>
-            This week: {self.weekSummary.presentDays}d · {self.weekSummary.workHours}h · Approved OT{' '}
-            {formatHoursMinutes(self.weekSummary.approvedOvertimeMinutes)} · Late{' '}
-            {self.weekSummary.lateDays}d
-          </Text>
-        )}
-
-        {allowances != null && (
-          <View style={styles.allowancesWrap}>
-            {allowances.allowedLateOccurrencesPerPeriod != null && (
-              <ProgressBar
-                label="Monthly late occurrences"
-                value={allowances.lateCountThisMonth}
-                max={allowances.allowedLateOccurrencesPerPeriod}
-                valueLabel={`${allowances.lateCountThisMonth} / ${allowances.allowedLateOccurrencesPerPeriod}`}
-                tone={
-                  allowances.lateCountThisMonth >= allowances.allowedLateOccurrencesPerPeriod
-                    ? 'danger'
-                    : 'brand'
-                }
-              />
-            )}
-            {allowances.maxRegularizationRequestsPerMonth != null && (
-              <ProgressBar
-                label="Monthly regularizations used"
-                value={allowances.regularizationUsedThisMonth}
-                max={allowances.maxRegularizationRequestsPerMonth}
-                valueLabel={`${allowances.regularizationUsedThisMonth} / ${allowances.maxRegularizationRequestsPerMonth}`}
-              />
-            )}
-            <View style={styles.rowWrap}>
-              <StatusTag
-                label={`Comp-Off: ${allowances.compOffDaysActive}d`}
-                semantic={allowances.compOffDaysActive > 0 ? 'success' : 'neutral'}
-              />
-              {allowances.nextCompOffExpiry != null && (
-                <StatusTag
-                  label={`Expiring ${formatDayKey(allowances.nextCompOffExpiry.slice(0, 10))}`}
-                  semantic="warning"
-                />
-              )}
-              {allowances.progressiveWarningLevel != null && (
-                <StatusTag
-                  label={`Warning: ${allowances.progressiveWarningLevel}`}
-                  semantic="danger"
-                />
-              )}
-            </View>
-          </View>
-        )}
-      </Panel>
-
-      {/* Location Privacy & Consent */}
-      {privacyQ.data != null && (
-        <Panel title="Location & Verification Privacy">
-          <Text variant="caption" color="secondary">
-            {privacyQ.data.disclosure.text}
-          </Text>
-          <View style={[styles.rowWrap, styles.sectionTop]}>
-            <StatusTag
-              label={`Consent: ${privacyQ.data.myConsent.status}`}
-              semantic={privacyQ.data.myConsent.status === 'GRANTED' ? 'success' : 'warning'}
-            />
-            <Button
-              label={privacyQ.data.myConsent.status === 'GRANTED' ? 'Withdraw consent' : 'Grant consent'}
-              size="sm"
-              variant="secondary"
-              loading={consentBusy}
-              disabled={consentBusy}
-              onPress={() => void toggleConsent()}
-            />
-          </View>
-        </Panel>
-      )}
-
-      {/* Trusted Devices */}
-      <Panel title="Trusted Devices">
-        <Text variant="caption" color="muted">
-          Device ID: {installId ? `${installId.slice(0, 12)}…` : 'Resolving…'}
-        </Text>
-        {(myDevicesQ.data ?? []).map(dev => (
-          <View key={dev.id} style={styles.itemCard}>
-            <View style={styles.spaceBetween}>
-              <Text variant="labelSm">
-                {dev.deviceLabel ?? dev.platform} · {dev.platform}
-              </Text>
-              <StatusTag
-                label={dev.status}
-                semantic={
-                  dev.status === 'TRUSTED' ? 'success' : dev.status === 'PENDING' ? 'warning' : 'danger'
-                }
-              />
-            </View>
-            {dev.status !== 'REVOKED' && (
-              <Button
-                label="Revoke"
-                size="sm"
-                variant="ghost"
-                disabled={deviceBusy}
-                onPress={async () => {
-                  setDeviceBusy(true);
-                  setDeviceNotice(null);
-                  try {
-                    const r = await revokeMyTrustedDevice(scope, dev.id);
-                    if (r.result.ok) {
-                      setDeviceNotice('Device revoked.');
-                      myDevicesQ.refresh();
-                    }
-                  } finally {
-                    setDeviceBusy(false);
-                  }
-                }}
-              />
-            )}
-          </View>
-        ))}
-        <View style={styles.rowWrap}>
-          <Button
-            label="Register this device"
-            size="sm"
-            variant="secondary"
-            loading={deviceBusy}
-            disabled={deviceBusy}
-            onPress={async () => {
-              setDeviceBusy(true);
-              setDeviceNotice(null);
-              try {
-                const platform = Platform.OS === 'ios' ? 'IOS' : Platform.OS === 'android' ? 'ANDROID' : 'WEB';
-                const replace = (myDevicesQ.data ?? []).find(d => d.status === 'TRUSTED');
-                const r = await registerMyTrustedDevice(scope, {
-                  installationId: installId || `${platform}-mobile`,
-                  deviceLabel: `Intellix ${platform}`,
-                  platform,
-                  ...(replace != null ? {replaceDeviceId: replace.id} : {}),
-                });
-                if (r.result.ok) {
-                  setDeviceNotice('Device registration submitted.');
-                  myDevicesQ.refresh();
-                } else {
-                  setDeviceNotice(r.result.problem.detail ?? 'Could not register device.');
-                }
-              } finally {
-                setDeviceBusy(false);
+        {(hours.length > 0 || self?.weekSummary != null || allowances != null) && (
+          <View style={styles.moreStatsWrap}>
+            <MoreOptionsToggle
+              label="More statistics & policy allowances"
+              summary={
+                self?.weekSummary != null
+                  ? `This week: ${self.weekSummary.presentDays}d · ${self.weekSummary.workHours}h`
+                  : allowances != null
+                    ? `Comp-Off: ${allowances.compOffDaysActive}d`
+                    : 'Trend chart & limits'
               }
-            }}
-          />
-          {deviceNotice != null && (
-            <Text variant="caption" color="secondary">
-              {deviceNotice}
-            </Text>
-          )}
-        </View>
+              expanded={statsExpanded}
+              onToggle={() => setStatsExpanded(v => !v)}
+            >
+              <View style={styles.allowancesWrap}>
+                {hours.length > 0 && (
+                  <View style={styles.chart}>
+                    <LineChart data={hours} title="Hours per recorded workday" unit="h" />
+                  </View>
+                )}
+
+                {self?.weekSummary != null && (
+                  <Text variant="numericTabular" color="secondary">
+                    This week: {self.weekSummary.presentDays}d · {self.weekSummary.workHours}h · Approved OT{' '}
+                    {formatHoursMinutes(self.weekSummary.approvedOvertimeMinutes)} · Late{' '}
+                    {self.weekSummary.lateDays}d
+                  </Text>
+                )}
+
+                {allowances != null && (
+                  <View style={styles.allowancesWrap}>
+                    {allowances.allowedLateOccurrencesPerPeriod != null && (
+                      <ProgressBar
+                        label="Monthly late occurrences"
+                        value={allowances.lateCountThisMonth}
+                        max={allowances.allowedLateOccurrencesPerPeriod}
+                        valueLabel={`${allowances.lateCountThisMonth} / ${allowances.allowedLateOccurrencesPerPeriod}`}
+                        tone={
+                          allowances.lateCountThisMonth >= allowances.allowedLateOccurrencesPerPeriod
+                            ? 'danger'
+                            : 'brand'
+                        }
+                      />
+                    )}
+                    {allowances.maxRegularizationRequestsPerMonth != null && (
+                      <ProgressBar
+                        label="Monthly regularizations used"
+                        value={allowances.regularizationUsedThisMonth}
+                        max={allowances.maxRegularizationRequestsPerMonth}
+                        valueLabel={`${allowances.regularizationUsedThisMonth} / ${allowances.maxRegularizationRequestsPerMonth}`}
+                      />
+                    )}
+                    <View style={styles.rowWrap}>
+                      <StatusTag
+                        label={`Comp-Off: ${allowances.compOffDaysActive}d`}
+                        semantic={allowances.compOffDaysActive > 0 ? 'success' : 'neutral'}
+                      />
+                      {allowances.nextCompOffExpiry != null && (
+                        <StatusTag
+                          label={`Expiring ${formatDayKey(allowances.nextCompOffExpiry.slice(0, 10))}`}
+                          semantic="warning"
+                        />
+                      )}
+                      {allowances.progressiveWarningLevel != null && (
+                        <StatusTag
+                          label={`Warning: ${allowances.progressiveWarningLevel}`}
+                          semantic="danger"
+                        />
+                      )}
+                    </View>
+                  </View>
+                )}
+              </View>
+            </MoreOptionsToggle>
+          </View>
+        )}
       </Panel>
 
       {/* Flagged Punch Appeals */}
@@ -815,6 +737,146 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
           ))}
         </Panel>
       )}
+
+      {/* Privacy & Trusted Devices Launcher */}
+      <Panel title="More options">
+        <ListRow
+          icon="shield"
+          title="Privacy, location consent & trusted devices"
+          subtitle={
+            privacyQ.data != null
+              ? `Consent: ${privacyQ.data.myConsent.status === 'GRANTED' ? 'Granted' : 'Withdrawn'} · ${(myDevicesQ.data ?? []).length} device(s)`
+              : `${(myDevicesQ.data ?? []).length} trusted device(s)`
+          }
+          showChevron
+          onPress={() => setPrivacySheetOpen(true)}
+        />
+      </Panel>
+
+      {privacySheetOpen && (
+        <Sheet
+          title="Privacy & trusted devices"
+          onClose={() => {
+            setPrivacySheetOpen(false);
+            setShowInstallId(false);
+          }}
+        >
+          <View style={styles.sheetBody}>
+            {privacyQ.data != null && (
+              <View style={styles.itemCard}>
+                <Text variant="headingSm">Location & verification privacy</Text>
+                <Text variant="caption" color="secondary">
+                  {privacyQ.data.disclosure.text}
+                </Text>
+                <View style={[styles.rowWrap, styles.sectionTop]}>
+                  <StatusTag
+                    label={`Consent: ${privacyQ.data.myConsent.status}`}
+                    semantic={privacyQ.data.myConsent.status === 'GRANTED' ? 'success' : 'warning'}
+                  />
+                  <Button
+                    label={privacyQ.data.myConsent.status === 'GRANTED' ? 'Withdraw consent' : 'Grant consent'}
+                    size="sm"
+                    variant="secondary"
+                    loading={consentBusy}
+                    disabled={consentBusy}
+                    onPress={() => void toggleConsent()}
+                  />
+                </View>
+              </View>
+            )}
+
+            <View style={styles.itemCard}>
+              <Text variant="headingSm">Trusted devices</Text>
+              {(myDevicesQ.data ?? []).map(dev => (
+                <View key={dev.id} style={styles.itemCard}>
+                  <View style={styles.spaceBetween}>
+                    <Text variant="labelSm">
+                      {dev.deviceLabel ?? dev.platform} · {dev.platform}
+                    </Text>
+                    <StatusTag
+                      label={dev.status}
+                      semantic={
+                        dev.status === 'TRUSTED' ? 'success' : dev.status === 'PENDING' ? 'warning' : 'danger'
+                      }
+                    />
+                  </View>
+                  {dev.status !== 'REVOKED' && (
+                    <Button
+                      label="Revoke"
+                      size="sm"
+                      variant="ghost"
+                      disabled={deviceBusy}
+                      onPress={async () => {
+                        setDeviceBusy(true);
+                        setDeviceNotice(null);
+                        try {
+                          const r = await revokeMyTrustedDevice(scope, dev.id);
+                          if (r.result.ok) {
+                            setDeviceNotice('Device revoked.');
+                            myDevicesQ.refresh();
+                          }
+                        } finally {
+                          setDeviceBusy(false);
+                        }
+                      }}
+                    />
+                  )}
+                </View>
+              ))}
+
+              <View style={styles.rowWrap}>
+                <Button
+                  label="Register this device"
+                  size="sm"
+                  variant="secondary"
+                  loading={deviceBusy}
+                  disabled={deviceBusy}
+                  onPress={async () => {
+                    setDeviceBusy(true);
+                    setDeviceNotice(null);
+                    try {
+                      const platform = Platform.OS === 'ios' ? 'IOS' : Platform.OS === 'android' ? 'ANDROID' : 'WEB';
+                      const replace = (myDevicesQ.data ?? []).find(d => d.status === 'TRUSTED');
+                      const r = await registerMyTrustedDevice(scope, {
+                        installationId: installId || `${platform}-mobile`,
+                        deviceLabel: `Intellix ${platform}`,
+                        platform,
+                        ...(replace != null ? {replaceDeviceId: replace.id} : {}),
+                      });
+                      if (r.result.ok) {
+                        setDeviceNotice('Device registration submitted.');
+                        myDevicesQ.refresh();
+                      } else {
+                        setDeviceNotice(r.result.problem.detail ?? 'Could not register device.');
+                      }
+                    } finally {
+                      setDeviceBusy(false);
+                    }
+                  }}
+                />
+                {installId !== '' && (
+                  <Button
+                    label={showInstallId ? 'Hide support ID' : 'Device support ID'}
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => setShowInstallId(v => !v)}
+                  />
+                )}
+              </View>
+              {showInstallId && installId !== '' && (
+                <Text variant="codeRegular" color="muted" selectable>
+                  Install ID: {installId}
+                </Text>
+              )}
+              {deviceNotice != null && (
+                <Text variant="caption" color="secondary">
+                  {deviceNotice}
+                </Text>
+              )}
+            </View>
+          </View>
+        </Sheet>
+      )}
     </ScrollView>
   );
 }
@@ -849,8 +911,9 @@ const styles = StyleSheet.create({
   sectionTop: {marginTop: spacing.xs},
   bleed: {marginHorizontal: -spacing.base},
   chart: {marginTop: spacing.md},
-  mono: {fontFamily: fontFamilies.monoRegular, fontVariant: ['tabular-nums'], marginTop: spacing.xs},
+  moreStatsWrap: {marginTop: spacing.sm},
   allowancesWrap: {gap: spacing.sm, marginTop: spacing.sm},
   itemCard: {gap: spacing.xs, paddingVertical: spacing.xs},
   appealBox: {gap: spacing.xs, paddingTop: spacing.xs},
+  sheetBody: {padding: spacing.base, gap: spacing.base},
 });

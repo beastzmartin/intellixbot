@@ -756,6 +756,12 @@ export class HrmsSelfServiceService {
       include: { employee: true },
     });
     if (!req) throw new NotFoundException({ code: 'CORRECTION_REQUEST_NOT_FOUND', message: 'Correction request not found.' });
+    if (req.employee?.userId === actorId && !isOwner) {
+      throw new ForbiddenException({
+        code: 'SELF_APPROVAL_DISALLOWED',
+        message: 'You cannot approve or reject your own profile correction request.',
+      });
+    }
     if (req.status !== 'PENDING') {
       throw new BadRequestException({ code: 'CORRECTION_ALREADY_DECIDED', message: `Correction request is already ${req.status}.` });
     }
@@ -1340,11 +1346,26 @@ export class HrmsSelfServiceService {
   }
 
   async decideTeamTransferRequest(actorId: string, workspaceId: string, id: string, dto: DecideTeamTransferDto) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_ORG_MANAGE, {
+    const auth = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_ORG_MANAGE, {
       write: true,
       feature: 'hrms_org_structure',
     });
-    return this.reconcileTransferApproval(id, dto.decision, actorId, dto.decisionNotes || null);
+    const trf = await this.prisma.hrmsTeamTransferRequest.findFirst({
+      where: { id, workspaceId },
+      include: { employee: { select: { id: true, userId: true } } },
+    });
+    if (!trf) throw new NotFoundException({ code: 'TRANSFER_REQUEST_NOT_FOUND', message: 'Team transfer request not found in this workspace.' });
+    if ((trf.requestedById === actorId || trf.employee?.userId === actorId) && !auth.isOwner) {
+      throw new ForbiddenException({
+        code: 'SELF_APPROVAL_DISALLOWED',
+        message: 'You cannot approve or reject a transfer request you submitted or belong to.',
+      });
+    }
+    const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+    if (visible !== null && !visible.includes(trf.employeeId)) {
+      throw new ForbiddenException({ code: 'OUT_OF_SCOPE', message: 'Transfer request is outside your authorized scope.' });
+    }
+    return this.reconcileTransferApproval(trf.id, dto.decision, actorId, dto.decisionNotes || null, workspaceId);
   }
 
   async reconcileTransferApproval(
@@ -1352,9 +1373,10 @@ export class HrmsSelfServiceService {
     outcome: 'APPROVED' | 'REJECTED' | 'CANCELLED',
     actorId: string | null,
     notes?: string | null,
+    expectedWorkspaceId?: string,
   ) {
-    const trf = await this.prisma.hrmsTeamTransferRequest.findUnique({
-      where: { id: requestId },
+    const trf = await this.prisma.hrmsTeamTransferRequest.findFirst({
+      where: expectedWorkspaceId ? { id: requestId, workspaceId: expectedWorkspaceId } : { id: requestId },
       include: { employee: true },
     });
     if (!trf || trf.status !== 'PENDING_APPROVAL') return null;
@@ -1450,6 +1472,10 @@ export class HrmsSelfServiceService {
       isMandatory: dto.isMandatory ?? false,
       isActive: dto.isActive ?? true,
     };
+    if (dto.id) {
+      const existing = await this.prisma.hrmsCustomForm.findFirst({ where: { id: dto.id, workspaceId } });
+      if (!existing) throw new NotFoundException({ code: 'CUSTOM_FORM_NOT_FOUND', message: 'Custom form not found in this workspace.' });
+    }
     const row = dto.id
       ? await this.prisma.hrmsCustomForm.update({ where: { id: dto.id }, data })
       : await this.prisma.hrmsCustomForm.upsert({
@@ -1470,14 +1496,28 @@ export class HrmsSelfServiceService {
   }
 
   async submitCustomForm(actorId: string, workspaceId: string, formId: string, dto: SubmitCustomFormDto) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_VIEW, {
+    const { isOwner } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_VIEW, {
       write: true,
       feature: 'hrms_self_service',
     });
     const form = await this.prisma.hrmsCustomForm.findFirst({ where: { id: formId, workspaceId, isActive: true } });
     if (!form) throw new NotFoundException({ code: 'CUSTOM_FORM_NOT_FOUND', message: 'Active HR form not found.' });
     const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
-    const employeeId = dto.employeeId || actorEmp?.id;
+    let employeeId = actorEmp?.id;
+    if (dto.employeeId && dto.employeeId !== actorEmp?.id) {
+      if (!isOwner && !(await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_EMPLOYEES_EDIT))) {
+        throw new ForbiddenException({
+          code: 'CUSTOM_FORM_ON_BEHALF_FORBIDDEN',
+          message: 'You can only submit HR forms for your own employee profile.',
+        });
+      }
+      const targetEmp = await this.prisma.employee.findFirst({
+        where: { id: dto.employeeId, workspaceId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!targetEmp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Target employee not found in this workspace.' });
+      employeeId = targetEmp.id;
+    }
     if (!employeeId) throw new BadRequestException({ code: 'EMPLOYEE_NOT_LINKED', message: 'Linked employee record required.' });
 
     const sub = await this.prisma.hrmsCustomFormSubmission.create({
@@ -1542,6 +1582,10 @@ export class HrmsSelfServiceService {
       status: (dto.status || 'ACTIVE').toUpperCase(),
       approvedById: actorId,
     };
+    if (dto.id) {
+      const existing = await this.prisma.hrmsPolicyException.findFirst({ where: { id: dto.id, workspaceId } });
+      if (!existing) throw new NotFoundException({ code: 'POLICY_EXCEPTION_NOT_FOUND', message: 'Policy exception not found in this workspace.' });
+    }
     const row = dto.id
       ? await this.prisma.hrmsPolicyException.update({ where: { id: dto.id }, data })
       : await this.prisma.hrmsPolicyException.upsert({

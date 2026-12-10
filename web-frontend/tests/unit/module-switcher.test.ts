@@ -1,7 +1,13 @@
 import { describe, it } from 'node:test';
-import assert from 'node:assert';
+import assert from 'node:assert/strict';
+import { filterFallbackNavigationGroups } from '../../src/lib/navigation/navigation-fallback.ts';
+import {
+  getRequiredModuleForRoute,
+  isWorkspaceModuleVisible,
+} from '../../src/lib/workspace/module-visibility.ts';
+import { evaluateRouteAccess } from '../../src/lib/workspace/route-access.ts';
 
-describe('Tasks & Attendance Module Switcher Logic', () => {
+describe('Tasks, Attendance & HRMS Module Switcher & 4-Layer Gate Logic', () => {
   it('identifies attendance routes accurately', () => {
     const isAttendanceRoute = (path: string) => path.startsWith('/attendance') || path.startsWith('/leave');
 
@@ -32,36 +38,148 @@ describe('Tasks & Attendance Module Switcher Logic', () => {
       return currentPath;
     };
 
-    // Switching to attendance from tasks navigates to /attendance
     assert.strictEqual(resolveNavigation('/dashboard', 'attendance'), '/attendance');
     assert.strictEqual(resolveNavigation('/projects/abc', 'attendance'), '/attendance');
     assert.strictEqual(resolveNavigation('/my-tasks', 'attendance'), '/attendance');
 
-    // Switching to tasks from attendance navigates to /dashboard
     assert.strictEqual(resolveNavigation('/attendance', 'tasks'), '/dashboard');
     assert.strictEqual(resolveNavigation('/attendance/devices', 'tasks'), '/dashboard');
     assert.strictEqual(resolveNavigation('/leave', 'tasks'), '/dashboard');
 
-    // Staying in same module preserves current path
     assert.strictEqual(resolveNavigation('/attendance/reports', 'attendance'), '/attendance/reports');
     assert.strictEqual(resolveNavigation('/projects/p-123', 'tasks'), '/projects/p-123');
   });
 
-  it('enforces clean separation of navigation items between modules', () => {
-    const tasksNavKeys = ['dashboard', 'my-tasks', 'projects', 'clients', 'departments', 'people', 'templates', 'reports', 'settings'];
-    const attendanceNavKeys = ['home', 'leave', 'corrections', 'employees', 'reports', 'devices', 'settings'];
+  it('fails closed when enabledModules is empty [] and obeys memberModuleAccess for non-owners', () => {
+    assert.strictEqual(
+      isWorkspaceModuleVisible({
+        moduleKey: 'tasks',
+        workspaceType: 'ORGANIZATION',
+        enabledModules: [],
+        memberModuleAccess: {},
+        isOwner: false,
+      }),
+      false,
+    );
 
-    // Attendance-specific routes must not be in tasksNavKeys
-    assert.strictEqual(tasksNavKeys.includes('attendance'), false);
-    assert.strictEqual(tasksNavKeys.includes('leave'), false);
-    assert.strictEqual(tasksNavKeys.includes('corrections'), false);
-    assert.strictEqual(tasksNavKeys.includes('devices'), false);
+    assert.strictEqual(
+      isWorkspaceModuleVisible({
+        moduleKey: 'hrms',
+        workspaceType: 'ORGANIZATION',
+        enabledModules: ['tasks', 'hrms'],
+        memberModuleAccess: { hrms: false },
+        isOwner: false,
+      }),
+      false,
+    );
 
-    // Attendance module has its dedicated HR items
-    assert.strictEqual(attendanceNavKeys.includes('home'), true);
-    assert.strictEqual(attendanceNavKeys.includes('leave'), true);
-    assert.strictEqual(attendanceNavKeys.includes('corrections'), true);
-    assert.strictEqual(attendanceNavKeys.includes('employees'), true);
-    assert.strictEqual(attendanceNavKeys.includes('devices'), true);
+    // Workspace owner is never locked out by per-member overrides, except Personal excludes org modules
+    assert.strictEqual(
+      isWorkspaceModuleVisible({
+        moduleKey: 'hrms',
+        workspaceType: 'ORGANIZATION',
+        enabledModules: ['tasks', 'hrms'],
+        memberModuleAccess: { hrms: false },
+        isOwner: true,
+      }),
+      true,
+    );
+
+    assert.strictEqual(
+      isWorkspaceModuleVisible({
+        moduleKey: 'hrms',
+        workspaceType: 'PERSONAL',
+        enabledModules: ['tasks', 'hrms'],
+        isOwner: true,
+      }),
+      false,
+    );
+  });
+
+  it('filters fallback navigation cleanly so disabled/revoked Attendance & HRMS never expose phantom switch targets', () => {
+    const groupsNoHr = filterFallbackNavigationGroups(
+      {
+        workspaceType: 'ORGANIZATION',
+        isOwner: false,
+        isExternalClientOnly: false,
+        memberType: 'EMPLOYEE',
+        enabledModules: ['tasks', 'projects', 'attendance', 'hrms'],
+        memberModuleAccess: { hrms: false, attendance: true },
+        hasPermission: (key) => ['task.read', 'hrms.view', 'attendance.view'].includes(key),
+      },
+      (p) =>
+        isWorkspaceModuleVisible({
+          moduleKey: p.moduleKey as never,
+          workspaceType: p.workspaceType,
+          enabledModules: p.enabledModules,
+          memberModuleAccess: p.memberModuleAccess,
+          isOwner: p.isOwner,
+        }),
+    );
+
+    const items = groupsNoHr.flatMap((g) => g.items);
+    assert.strictEqual(items.some((i) => i.moduleGroup === 'hrms'), false);
+    assert.strictEqual(items.some((i) => i.moduleGroup === 'attendance'), true);
+
+    // Zero attendance/leave permissions should also produce zero attendance items
+    const groupsNoPerms = filterFallbackNavigationGroups(
+      {
+        workspaceType: 'ORGANIZATION',
+        isOwner: false,
+        isExternalClientOnly: false,
+        memberType: 'EMPLOYEE',
+        enabledModules: ['tasks', 'attendance', 'leave', 'hrms'],
+        hasPermission: (key) => key === 'task.read',
+      },
+      (p) =>
+        isWorkspaceModuleVisible({
+          moduleKey: p.moduleKey as never,
+          workspaceType: p.workspaceType,
+          enabledModules: p.enabledModules,
+          isOwner: p.isOwner,
+        }),
+    );
+    const itemsNoPerms = groupsNoPerms.flatMap((g) => g.items);
+    assert.strictEqual(itemsNoPerms.some((i) => i.moduleGroup === 'attendance'), false);
+    assert.strictEqual(itemsNoPerms.some((i) => i.moduleGroup === 'hrms'), false);
+  });
+
+  it('enforces dual permissions on /people & /members and blocks /billing for Personal & Guest actors', () => {
+    assert.strictEqual(getRequiredModuleForRoute('/people'), 'employees');
+    assert.strictEqual(getRequiredModuleForRoute('/members'), 'employees');
+    assert.strictEqual(getRequiredModuleForRoute('/integrations/settings'), 'integrations');
+
+    // Only having employees.view without workspace.members.read must deny /people
+    const partialPeople = evaluateRouteAccess({
+      href: '/people',
+      workspaceType: 'ORGANIZATION',
+      hasPermission: (k) => k === 'employees.view',
+    });
+    assert.strictEqual(partialPeople.allowed, false);
+    assert.strictEqual(partialPeople.reason, 'permission_denied');
+
+    const fullPeople = evaluateRouteAccess({
+      href: '/people',
+      workspaceType: 'ORGANIZATION',
+      hasPermission: (k) => k === 'employees.view' || k === 'workspace.members.read',
+    });
+    assert.strictEqual(fullPeople.allowed, true);
+
+    const guestBilling = evaluateRouteAccess({
+      href: '/billing',
+      workspaceType: 'ORGANIZATION',
+      memberType: 'GUEST',
+      hasPermission: () => true,
+    });
+    assert.strictEqual(guestBilling.allowed, false);
+    assert.strictEqual(guestBilling.reason, 'guest_excluded');
+
+    const personalBilling = evaluateRouteAccess({
+      href: '/billing',
+      workspaceType: 'PERSONAL',
+      hasPermission: () => true,
+    });
+    assert.strictEqual(personalBilling.allowed, false);
+    assert.strictEqual(personalBilling.reason, 'personal_excluded');
   });
 });

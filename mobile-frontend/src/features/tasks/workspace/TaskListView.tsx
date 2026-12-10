@@ -202,7 +202,7 @@ function TodayProgress({scope, version}: {scope: ConfirmedScope; version: unknow
         </Text>
       </View>
       <View style={[styles.track, {backgroundColor: tokens.surfaceElevated}]}>
-        <View style={[styles.fill, {backgroundColor: tokens.brandPrimary, width: `${Math.round(value.ratio * 100)}%`}]} />
+        <View style={[styles.fill, {backgroundColor: tokens.brandFill, width: `${Math.round(value.ratio * 100)}%`}]} />
       </View>
     </View>
   );

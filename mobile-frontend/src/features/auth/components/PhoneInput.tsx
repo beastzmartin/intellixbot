@@ -1,23 +1,21 @@
 /**
  * International phone number input.
  *
- * Uses libphonenumber-js for E.164 normalization. The parent component receives
- * both the display-formatted value and the validated E.164 string.
- *
- * Layout: [Country Code Selector] [National Number Input]
- *
- * The country code is a simple tappable chip. For Part 2, common regions are
- * included; a full country picker should be added in a future iteration.
+ * Uses libphonenumber-js for E.164 normalization and full country coverage. The
+ * parent component receives both the display-formatted value and the validated
+ * E.164 string.
  */
 
-import {parsePhoneNumber, isValidPhoneNumber} from 'libphonenumber-js';
+import {getCountries, getCountryCallingCode, isValidPhoneNumber, parsePhoneNumber} from 'libphonenumber-js';
 import type {CountryCode} from 'libphonenumber-js';
-import React, {useState, useCallback, useRef} from 'react';
-import {View, TextInput, TouchableOpacity, FlatList, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import React, {useCallback, useMemo, useRef, useState} from 'react';
+import {Pressable, StyleSheet, TextInput, View, type StyleProp, type ViewStyle} from 'react-native';
 
-import {Modal} from '../../../design/components/Modal';
+import {SearchableSelectSheet, type SelectOption} from '../../../design/components/DateTimePickerSheet';
+import {Icon} from '../../../design/components/Icon';
 import {Text} from '../../../design/components/Text';
-import {useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
+import {typographyScale} from '../../../design/typography';
 
 interface Country {
   code: CountryCode;
@@ -27,28 +25,52 @@ interface Country {
 
 const DEFAULT_COUNTRY: Country = {code: 'IN', dial: '+91', name: 'India'};
 
-const COUNTRIES: Country[] = [
-  {code: 'US', dial: '+1', name: 'United States'},
-  {code: 'GB', dial: '+44', name: 'United Kingdom'},
-  {code: 'IN', dial: '+91', name: 'India'},
-  {code: 'PK', dial: '+92', name: 'Pakistan'},
-  {code: 'AE', dial: '+971', name: 'UAE'},
-  {code: 'SA', dial: '+966', name: 'Saudi Arabia'},
-  {code: 'EG', dial: '+20', name: 'Egypt'},
-  {code: 'NG', dial: '+234', name: 'Nigeria'},
-  {code: 'ZA', dial: '+27', name: 'South Africa'},
-  {code: 'BD', dial: '+880', name: 'Bangladesh'},
-  {code: 'ID', dial: '+62', name: 'Indonesia'},
-  {code: 'MY', dial: '+60', name: 'Malaysia'},
-  {code: 'SG', dial: '+65', name: 'Singapore'},
-  {code: 'PH', dial: '+63', name: 'Philippines'},
-  {code: 'TR', dial: '+90', name: 'Turkey'},
-  {code: 'DE', dial: '+49', name: 'Germany'},
-  {code: 'FR', dial: '+33', name: 'France'},
-  {code: 'CA', dial: '+1', name: 'Canada'},
-  {code: 'AU', dial: '+61', name: 'Australia'},
-  {code: 'BR', dial: '+55', name: 'Brazil'},
-];
+const PINNED_CODES: ReadonlyArray<CountryCode> = ['IN', 'US', 'GB', 'AE', 'SA', 'SG', 'PK', 'BD', 'ID', 'MY', 'AU', 'CA', 'DE', 'FR'];
+
+const FALLBACK_NAMES: Partial<Record<CountryCode, string>> = {
+  IN: 'India',
+  US: 'United States',
+  GB: 'United Kingdom',
+  AE: 'United Arab Emirates',
+  SA: 'Saudi Arabia',
+  SG: 'Singapore',
+  PK: 'Pakistan',
+  BD: 'Bangladesh',
+  ID: 'Indonesia',
+  MY: 'Malaysia',
+  AU: 'Australia',
+  CA: 'Canada',
+  DE: 'Germany',
+  FR: 'France',
+  EG: 'Egypt',
+  NG: 'Nigeria',
+  ZA: 'South Africa',
+  PH: 'Philippines',
+  TR: 'Turkey',
+  BR: 'Brazil',
+};
+
+function buildCountryList(): Country[] {
+  let displayNames: Intl.DisplayNames | null = null;
+  try {
+    displayNames = new Intl.DisplayNames(['en'], {type: 'region'});
+  } catch {
+    displayNames = null;
+  }
+  const all = getCountries().map(code => {
+    const dial = `+${getCountryCallingCode(code)}`;
+    const resolved = displayNames?.of(code) ?? FALLBACK_NAMES[code] ?? code;
+    return {code, dial, name: resolved};
+  });
+  const pinnedSet = new Set<CountryCode>(PINNED_CODES);
+  const pinned = PINNED_CODES.map(code => all.find(c => c.code === code)).filter((c): c is Country => c != null);
+  const rest = all
+    .filter(c => !pinnedSet.has(c.code))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return [...pinned, ...rest];
+}
+
+const ALL_COUNTRIES = buildCountryList();
 
 export interface PhoneInputValue {
   nationalNumber: string;
@@ -96,9 +118,14 @@ export function PhoneInput({
 }: PhoneInputProps): React.JSX.Element {
   const tokens = useTheme();
   const [pickerVisible, setPickerVisible] = useState(false);
+  const [focused, setFocused] = useState(false);
   const inputRef = useRef<TextInput>(null);
 
-  const selectedCountry = COUNTRIES.find(c => c.code === value.countryCode) ?? DEFAULT_COUNTRY;
+  const selectedCountry = ALL_COUNTRIES.find(c => c.code === value.countryCode) ?? DEFAULT_COUNTRY;
+  const countryOptions = useMemo<SelectOption[]>(
+    () => ALL_COUNTRIES.map(c => ({value: c.code, label: c.name, detail: c.dial})),
+    [],
+  );
 
   const handleNationalChange = useCallback(
     (text: string) => {
@@ -108,7 +135,14 @@ export function PhoneInput({
   );
 
   const handleCountrySelect = useCallback(
-    (country: Country) => {
+    (nextCode: string | null) => {
+      if (nextCode == null) {
+        return;
+      }
+      const country = ALL_COUNTRIES.find(c => c.code === nextCode);
+      if (country == null) {
+        return;
+      }
       setPickerVisible(false);
       const updated = parseAndValidate(value.nationalNumber, country.code);
       onChangeValue(updated);
@@ -119,30 +153,32 @@ export function PhoneInput({
 
   return (
     <View style={[styles.container, style]}>
-      {/* Country code chip */}
-      <TouchableOpacity
+      <Pressable
         onPress={() => setPickerVisible(true)}
         disabled={disabled}
-        style={[
+        style={({pressed}) => [
           styles.countryChip,
           {
-            backgroundColor: tokens.surface,
+            backgroundColor: pressed ? tokens.surfacePressed : tokens.surface,
             borderColor: tokens.borderDefault,
+            opacity: disabled ? 0.45 : 1,
           },
         ]}
-        accessibilityLabel={`Country: ${selectedCountry.name}. Tap to change.`}
+        accessibilityLabel={`Country: ${selectedCountry.name} (${selectedCountry.dial}). Tap to change.`}
         accessibilityRole="button"
       >
-        <Text variant="bodyMd" color="primary">
+        <Text variant="labelMd" color="primary" style={styles.mono}>
           {selectedCountry.dial}
         </Text>
-      </TouchableOpacity>
+        <Icon name="chevron-down" color={tokens.textMuted} size={14} />
+      </Pressable>
 
-      {/* National number */}
       <TextInput
         ref={inputRef}
         value={value.nationalNumber}
         onChangeText={handleNationalChange}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         keyboardType="phone-pad"
         textContentType="telephoneNumber"
         autoComplete="tel-national"
@@ -154,51 +190,25 @@ export function PhoneInput({
         style={[
           styles.input,
           {
-            backgroundColor: tokens.surface,
-            borderColor: value.isValid ? tokens.brandPrimary : tokens.borderDefault,
+            backgroundColor: disabled ? tokens.surfaceElevated : tokens.surface,
+            borderColor: value.isValid ? tokens.brandPrimary : focused ? tokens.borderFocus : tokens.borderDefault,
+            borderWidth: focused || value.isValid ? 1.5 : 1,
             color: tokens.textPrimary,
-            fontFamily: 'IBMPlexSans-Regular',
           },
         ]}
         testID={testID ?? 'phone-input'}
         accessibilityLabel="Phone number"
       />
 
-      {/* Country picker modal */}
-      <Modal
+      <SearchableSelectSheet
         visible={pickerVisible}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setPickerVisible(false)}
-      >
-        <View style={[styles.modal, {backgroundColor: tokens.canvas}]}>
-          <View style={[styles.modalHeader, {borderBottomColor: tokens.borderDefault}]}>
-            <Text variant="headingMd" color="primary">Select Country</Text>
-            <TouchableOpacity
-              onPress={() => setPickerVisible(false)}
-              accessibilityLabel="Close country picker"
-              accessibilityRole="button"
-            >
-              <Text variant="bodyMd" color="brand">Done</Text>
-            </TouchableOpacity>
-          </View>
-          <FlatList
-            data={COUNTRIES}
-            keyExtractor={item => item.code}
-            renderItem={({item}) => (
-              <TouchableOpacity
-                onPress={() => handleCountrySelect(item)}
-                style={[styles.countryRow, {borderBottomColor: tokens.hairline}]}
-                accessibilityRole="button"
-                accessibilityLabel={`${item.name} ${item.dial}`}
-              >
-                <Text variant="bodyMd" color="primary">{item.name}</Text>
-                <Text variant="bodyMd" color="muted">{item.dial}</Text>
-              </TouchableOpacity>
-            )}
-          />
-        </View>
-      </Modal>
+        title="Select country"
+        searchPlaceholder="Search country or dial code"
+        options={countryOptions}
+        selectedValue={selectedCountry.code}
+        onSelect={handleCountrySelect}
+        onClose={() => setPickerVisible(false)}
+      />
     </View>
   );
 }
@@ -206,39 +216,25 @@ export function PhoneInput({
 const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
-    gap: 8,
+    gap: spacing.sm,
   },
   countryChip: {
-    height: 52,
-    paddingHorizontal: 16,
-    borderRadius: 10,
+    flexDirection: 'row',
+    gap: spacing.xs,
+    minHeight: sizes.control.lg,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
     borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  mono: {fontVariant: ['tabular-nums']},
   input: {
     flex: 1,
-    height: 52,
-    paddingHorizontal: 16,
-    borderRadius: 10,
-    borderWidth: 1,
-    fontSize: 16,
-  },
-  modal: {
-    flex: 1,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 16,
-    borderBottomWidth: 1,
-  },
-  countryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    minHeight: sizes.control.lg,
+    paddingHorizontal: spacing.base,
+    borderRadius: radius.md,
+    fontFamily: typographyScale.bodyLg.fontFamily,
+    fontSize: typographyScale.bodyLg.fontSize,
   },
 });

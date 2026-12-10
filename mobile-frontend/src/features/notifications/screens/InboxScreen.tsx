@@ -1,8 +1,8 @@
 /**
  * Repo unit 13 — notification inbox: All / Unread / Mentions / Archived,
  * category and workspace filters, paging, read / unread, archive / restore,
- * snooze and read-all. Every row action has a button; swiping a row offers
- * the same two main actions (read toggle, archive toggle).
+ * snooze and read-all. Primary tap opens the target; secondary actions live
+ * in a clean bottom action sheet alongside swipe gestures.
  *
  * - Counts come from the server (notificationCenter), never local arithmetic.
  * - Live events re-read the first page; rows merge by id, so a repeated event
@@ -14,16 +14,21 @@
  */
 
 import React, {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
-import {ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, View} from 'react-native';
+import {ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View} from 'react-native';
 import {Swipeable} from 'react-native-gesture-handler';
 
-import {Chips} from '../../../components/forms';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {ActionMenuSheet, ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
+import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
+import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {Toast} from '../../../design/components/Toast';
+import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
 import {parseDeepLink} from '../../../infrastructure/deep-linking';
 import {readScopedCache, writeScopedCache} from '../../../infrastructure/offline/cacheStore';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -35,15 +40,20 @@ import {notificationCenter} from '../notificationCenter';
 import {queueNotificationAction} from '../notificationOfflineService';
 import {NotificationPageSchema, type AppNotification} from '../schemas';
 
-const TABS: ReadonlyArray<{value: InboxTab; label: string}> = [
-  {value: 'all', label: 'All'},
+const VIEW_LABELS: Record<InboxTab, string> = {
+  all: 'All',
+  unread: 'Unread',
+  mentions: 'Mentions',
+  important: 'Important',
+  needs_ack: 'Needs acknowledgement',
+  archived: 'Archived',
+};
+
+const ALL_VIEWS: ReadonlyArray<{value: InboxTab; label: string}> = [
   {value: 'unread', label: 'Unread'},
+  {value: 'all', label: 'All'},
   {value: 'mentions', label: 'Mentions'},
   {value: 'important', label: 'Important'},
-];
-
-/** Less-used views stay one tap away so the segmented control fits a phone. */
-const MORE_VIEWS: ReadonlyArray<{value: InboxTab; label: string}> = [
   {value: 'needs_ack', label: 'Needs acknowledgement'},
   {value: 'archived', label: 'Archived'},
 ];
@@ -63,8 +73,26 @@ export function InboxScreen(): React.JSX.Element {
   const [stale, setStale] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [menuItem, setMenuItem] = useState<AppNotification | null>(null);
+  const [snoozeTarget, setSnoozeTarget] = useState<AppNotification | null>(null);
+  const [muteTarget, setMuteTarget] = useState<AppNotification | null>(null);
+  const [muteBusy, setMuteBusy] = useState(false);
+  const [readAllOpen, setReadAllOpen] = useState(false);
+  const [readAllBusy, setReadAllBusy] = useState(false);
+
   const gen = useRef(0);
   const cacheNs = `inbox:${tab}:${category ?? '*'}:${onlyHere}`;
+
+  useEffect(() => {
+    if (toastMessage == null) {
+      return;
+    }
+    const timer = setTimeout(() => setToastMessage(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
 
   const query = useMemo(() => tabQuery(tab, {category, workspaceId: onlyHere === 'here' ? scope.workspaceId : null}), [tab, category, onlyHere, scope.workspaceId]);
 
@@ -134,94 +162,92 @@ export function InboxScreen(): React.JSX.Element {
     setItems(prev => prev.map(x => (x.id === n.id ? applyLocal(x, action, now) : x)).filter(x => x.id !== n.id || belongsInTab(applyLocal(x, action, now), tab)));
     if (!online && (action === 'read' || action === 'archive')) {
       await queueNotificationAction(scope, n.id, action);
+      setToastMessage('Queued until back online.');
       return;
     }
     const r = await actOnNotification(n.id, action);
     if (!r.ok) {
       if (r.isNetworkError && (action === 'read' || action === 'archive')) {
         await queueNotificationAction(scope, n.id, action);
+        setToastMessage('Queued until back online.');
         return;
       }
-      Alert.alert('Not changed', r.isNetworkError ? 'This needs a connection.' : r.problem.detail ?? 'Try again.');
+      setToastMessage(r.isNetworkError ? 'Connection required.' : r.problem.detail ?? 'Could not update notification.');
       void loadFirst();
       return;
     }
     notificationCenter.scheduleRefresh(0);
+    if (action === 'archive' || action === 'restore') {
+      setToastMessage(action === 'archive' ? 'Archived.' : 'Restored to inbox.');
+    }
   };
 
   const acknowledge = async (n: AppNotification): Promise<void> => {
     if (!online) {
-      Alert.alert('Offline', 'Acknowledging needs a connection.');
+      setToastMessage('Acknowledging requires a connection.');
       return;
     }
     const r = await acknowledgeNotification(n.id);
     if (!r.ok) {
-      Alert.alert('Not acknowledged', r.isNetworkError ? 'This needs a connection.' : r.problem.detail ?? 'Try again.');
+      setToastMessage(r.isNetworkError ? 'Connection required.' : r.problem.detail ?? 'Could not acknowledge.');
       return;
     }
     const now = new Date().toISOString();
     setItems(prev => prev.map(x => (x.id === n.id ? {...x, acknowledgedAt: now, readAt: x.readAt ?? now} : x)).filter(x => x.id !== n.id || tab !== 'needs_ack'));
     notificationCenter.scheduleRefresh(0);
+    setToastMessage('Acknowledged.');
   };
 
-  const mute = (n: AppNotification): void => {
-    if (!canMute(n) || n.workspaceId == null || n.resourceId == null) {
+  const confirmMute = async (): Promise<void> => {
+    if (muteTarget == null || muteTarget.workspaceId == null || muteTarget.resourceId == null || muteBusy) {
       return;
     }
-    const kind = (n.resourceType ?? 'item').toLowerCase();
-    Alert.alert(`Mute this ${kind}?`, 'You won’t get optional notifications about it. Ones your workspace requires still arrive. You can unmute it in notification settings.', [
-      {text: 'Cancel', style: 'cancel'},
-      {
-        text: 'Mute',
-        onPress: async () => {
-          const r = await muteItem({workspaceId: n.workspaceId as string, resourceType: (n.resourceType ?? '').toUpperCase() as MutableResourceType, resourceId: n.resourceId as string});
-          if (!r.ok) {
-            Alert.alert('Not muted', r.isNetworkError ? 'This needs a connection.' : r.problem.detail ?? 'Try again.');
-          }
-        },
-      },
-    ]);
+    setMuteBusy(true);
+    const r = await muteItem({
+      workspaceId: muteTarget.workspaceId,
+      resourceType: (muteTarget.resourceType ?? '').toUpperCase() as MutableResourceType,
+      resourceId: muteTarget.resourceId,
+    });
+    setMuteBusy(false);
+    setMuteTarget(null);
+    setToastMessage(r.ok ? 'Muted optional updates for this item.' : r.isNetworkError ? 'Connection required.' : r.problem.detail ?? 'Could not mute item.');
   };
 
-  const snooze = (n: AppNotification): void => {
+  const handleSnoozeOption = async (n: AppNotification, until: Date | null): Promise<void> => {
     if (!online) {
-      Alert.alert('Offline', 'Snoozing needs a connection.');
+      setToastMessage('Snoozing requires a connection.');
       return;
     }
-    Alert.alert('Snooze until', undefined, [
-      ...snoozeOptions(new Date()).map(o => ({
-        text: o.label,
-        onPress: async () => {
-          const r = await snoozeNotification(n.id, o.until);
-          if (r.ok) {
-            setItems(prev => prev.filter(x => x.id !== n.id));
-            notificationCenter.scheduleRefresh(0);
-          } else {
-            Alert.alert('Not snoozed', r.isNetworkError ? 'This needs a connection.' : r.problem.detail ?? 'Try again.');
-          }
-        },
-      })),
-      ...(n.snoozedUntil != null ? [{text: 'Remove snooze', onPress: () => void snoozeNotification(n.id, null).then(() => void loadFirst())}] : []),
-      {text: 'Cancel', style: 'cancel' as const},
-    ]);
+    const r = await snoozeNotification(n.id, until);
+    if (r.ok) {
+      if (until == null) {
+        await loadFirst();
+        setToastMessage('Snooze removed.');
+      } else {
+        setItems(prev => prev.filter(x => x.id !== n.id));
+        notificationCenter.scheduleRefresh(0);
+        setToastMessage('Notification snoozed.');
+      }
+    } else {
+      setToastMessage(r.isNetworkError ? 'Connection required.' : r.problem.detail ?? 'Could not snooze notification.');
+    }
   };
 
-  const readAll = (): void => {
-    const where = onlyHere === 'here' ? scope.workspaceName : 'every workspace';
-    Alert.alert('Mark all as read?', `Every unread notification in ${where} will be marked read.`, [
-      {text: 'Cancel', style: 'cancel'},
-      {
-        text: 'Mark all read',
-        onPress: async () => {
-          const r = await markAllRead(onlyHere === 'here' ? scope.workspaceId : undefined);
-          if (!r.ok) {
-            Alert.alert('Not changed', r.isNetworkError ? 'This needs a connection.' : r.problem.detail ?? 'Try again.');
-          }
-          notificationCenter.scheduleRefresh(0);
-          void loadFirst();
-        },
-      },
-    ]);
+  const confirmReadAll = async (): Promise<void> => {
+    if (readAllBusy) {
+      return;
+    }
+    setReadAllBusy(true);
+    const r = await markAllRead(onlyHere === 'here' ? scope.workspaceId : undefined);
+    setReadAllBusy(false);
+    setReadAllOpen(false);
+    if (r.ok) {
+      setToastMessage('All marked as read.');
+      notificationCenter.scheduleRefresh(0);
+      void loadFirst();
+    } else {
+      setToastMessage(r.isNetworkError ? 'Connection required.' : r.problem.detail ?? 'Could not mark all read.');
+    }
   };
 
   const open = async (n: AppNotification): Promise<void> => {
@@ -232,7 +258,7 @@ export function InboxScreen(): React.JSX.Element {
     if (online) {
       const r = await openNotification(n.id);
       if (!r.ok && (r.status === 403 || r.status === 404)) {
-        Alert.alert('Not available', r.problem.detail ?? 'You no longer have access to this item.');
+        setToastMessage(r.problem.detail ?? 'You no longer have access to this item.');
         return;
       }
       if (r.ok) {
@@ -256,50 +282,274 @@ export function InboxScreen(): React.JSX.Element {
   };
 
   const unreadHere = counts.byWorkspace[scope.workspaceId] ?? 0;
+  const hasSecondaryFilters = category != null || onlyHere !== 'here' || (tab !== 'all' && tab !== 'unread');
+  const activeSummaryParts = [
+    tab !== 'all' && tab !== 'unread' ? VIEW_LABELS[tab] : null,
+    onlyHere === 'all' ? 'All workspaces' : null,
+    category != null ? categoryLabel(category) : null,
+  ].filter(Boolean);
 
   const header = (
     <View style={styles.header}>
       <Text variant="caption" color="muted" accessibilityLiveRegion="polite">
-        {counts.at == null ? 'Counting unread…' : `${unreadHere} unread here · ${counts.total} in all workspaces`}
+        {counts.at == null ? 'Updating unread count…' : `${unreadHere} unread here · ${counts.total} in all workspaces`}
       </Text>
-      <Segmented options={TABS} value={TABS.some(t => t.value === tab) ? tab : 'all'} onChange={setTab} />
-      <Chips label="More" options={[{value: '-', label: 'None'}, ...MORE_VIEWS]} value={MORE_VIEWS.some(v => v.value === tab) ? tab : '-'} onChange={v => setTab(v === '-' ? 'all' : (v as InboxTab))} />
-      <Chips label="Show" options={[{value: 'here', label: scope.workspaceName}, {value: 'all', label: 'All workspaces'}]} value={onlyHere} onChange={setOnlyHere} />
-      {tab !== 'mentions' && (
-        <Chips
-          label="Type"
-          options={[{value: '*', label: 'Any'}, ...NOTIFICATION_CATEGORIES.map(c => ({value: c, label: categoryLabel(c)}))]}
-          value={category ?? '*'}
-          onChange={v => setCategory(v === '*' ? null : v)}
+      <View style={styles.toolbarRow}>
+        <View style={styles.flex}>
+          <Segmented
+            options={[
+              {value: 'unread', label: 'Unread'},
+              {value: 'all', label: 'All'},
+            ]}
+            value={tab === 'unread' ? 'unread' : 'all'}
+            onChange={v => setTab(v as InboxTab)}
+          />
+        </View>
+        <IconButton
+          icon="filter"
+          label={hasSecondaryFilters ? 'Filter notifications, active filters set' : 'Filter notifications'}
+          active={hasSecondaryFilters}
+          onPress={() => setFilterSheetOpen(true)}
         />
+        <IconButton
+          icon="check-circle"
+          label="Mark all notifications as read"
+          disabled={!online || tab === 'archived'}
+          onPress={() => setReadAllOpen(true)}
+        />
+      </View>
+      {activeSummaryParts.length > 0 && (
+        <View style={styles.activeStrip}>
+          <Text variant="caption" color="brand" style={styles.flex}>
+            Filter: {activeSummaryParts.join(' · ')}
+          </Text>
+          <Button
+            label="Reset"
+            size="sm"
+            variant="ghost"
+            onPress={() => {
+              setTab('all');
+              setCategory(null);
+              setOnlyHere('here');
+            }}
+          />
+        </View>
       )}
       {stale != null && <SyncNotice stale syncedAt={stale} offline={!online} />}
-      {tab !== 'archived' && <Button label="Mark all read" size="sm" variant="ghost" disabled={!online} onPress={readAll} style={styles.left} />}
     </View>
   );
 
   if (status === 'loading' && items.length === 0) {
-    return <ScreenState kind="loading" />;
+    return (
+      <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+        {header}
+        <SkeletonList rows={6} leading="circle" label="Loading notifications" />
+      </View>
+    );
   }
   if (items.length === 0 && (status === 'offline' || status === 'error')) {
     return <ScreenState kind={status} onRetry={() => void loadFirst()} />;
   }
 
   return (
-    <FlatList
-      style={{backgroundColor: tokens.canvas}}
-      data={items}
-      keyExtractor={n => n.id}
-      ListHeaderComponent={header}
-      ListEmptyComponent={<ScreenState kind="empty" message={tab === 'unread' ? 'You’re all caught up.' : tab === 'needs_ack' ? 'Nothing is waiting for you.' : 'Nothing here.'} />}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => {setRefreshing(true); await loadFirst(); notificationCenter.scheduleRefresh(0); setRefreshing(false);}} />}
-      onEndReached={() => void loadMore()}
-      onEndReachedThreshold={0.4}
-      ListFooterComponent={loadingMore ? <ActivityIndicator style={styles.pad} /> : items.length < total ? <Button label="Show more" variant="ghost" onPress={() => void loadMore()} style={styles.pad} /> : null}
-      renderItem={({item}) => (
-        <InboxRow n={item} onOpen={() => open(item)} onAct={a => void act(item, a)} onSnooze={() => snooze(item)} onAcknowledge={() => void acknowledge(item)} onMute={() => mute(item)} />
+    <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+      <FlatList
+        style={{backgroundColor: tokens.canvas}}
+        data={items}
+        keyExtractor={n => n.id}
+        ListHeaderComponent={header}
+        ListEmptyComponent={<ScreenState kind="empty" message={tab === 'unread' ? 'You’re all caught up.' : tab === 'needs_ack' ? 'Nothing is waiting for you.' : 'Nothing here.'} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={async () => {
+              setRefreshing(true);
+              await loadFirst();
+              notificationCenter.scheduleRefresh(0);
+              setRefreshing(false);
+            }}
+          />
+        }
+        onEndReached={() => void loadMore()}
+        onEndReachedThreshold={0.4}
+        ListFooterComponent={loadingMore ? <ActivityIndicator style={styles.pad} /> : items.length < total ? <Button label="Show more" variant="ghost" onPress={() => void loadMore()} style={styles.pad} /> : null}
+        renderItem={({item}) => (
+          <InboxRow
+            n={item}
+            onOpen={() => void open(item)}
+            onAct={a => void act(item, a)}
+            onAcknowledge={() => void acknowledge(item)}
+            onMore={() => setMenuItem(item)}
+          />
+        )}
+      />
+
+      {filterSheetOpen && (
+        <Sheet title="Filter notifications" subtitle="Choose view, workspace scope, and category" onClose={() => setFilterSheetOpen(false)}>
+          <View style={styles.sheetPad}>
+            <Text variant="labelSm" color="secondary">
+              View
+            </Text>
+            <View style={styles.chipWrap}>
+              {ALL_VIEWS.map(v => (
+                <Chip
+                  key={v.value}
+                  label={v.label}
+                  selected={tab === v.value}
+                  role="radio"
+                  onPress={() => setTab(v.value)}
+                />
+              ))}
+            </View>
+
+            <Text variant="labelSm" color="secondary">
+              Workspace scope
+            </Text>
+            <View style={styles.chipWrap}>
+              <Chip label={scope.workspaceName} selected={onlyHere === 'here'} role="radio" onPress={() => setOnlyHere('here')} />
+              <Chip label="All workspaces" selected={onlyHere === 'all'} role="radio" onPress={() => setOnlyHere('all')} />
+            </View>
+
+            {tab !== 'mentions' && (
+              <>
+                <Text variant="labelSm" color="secondary">
+                  Category
+                </Text>
+                <View style={styles.chipWrap}>
+                  <Chip label="Any" selected={category == null} role="radio" onPress={() => setCategory(null)} />
+                  {NOTIFICATION_CATEGORIES.map(c => (
+                    <Chip
+                      key={c}
+                      label={categoryLabel(c)}
+                      selected={category === c}
+                      role="radio"
+                      onPress={() => setCategory(c)}
+                    />
+                  ))}
+                </View>
+              </>
+            )}
+
+            <View style={styles.sheetDone}>
+              <Button label="Done" fullWidth onPress={() => setFilterSheetOpen(false)} />
+            </View>
+          </View>
+        </Sheet>
       )}
-    />
+
+      <ActionMenuSheet
+        visible={menuItem !== null}
+        title={menuItem?.title ?? 'Notification actions'}
+        subtitle={menuItem != null ? categoryLabel(menuItem.category) : null}
+        onClose={() => setMenuItem(null)}
+        items={
+          menuItem != null
+            ? [
+                {
+                  key: 'read',
+                  label: menuItem.readAt == null ? 'Mark as read' : 'Mark as unread',
+                  icon: 'check',
+                  onPress: () => void act(menuItem, menuItem.readAt == null ? 'read' : 'unread'),
+                },
+                ...(needsAck(menuItem)
+                  ? [
+                      {
+                        key: 'ack',
+                        label: 'Acknowledge receipt',
+                        icon: 'check-circle' as const,
+                        onPress: () => void acknowledge(menuItem),
+                      },
+                    ]
+                  : []),
+                ...(menuItem.archivedAt == null
+                  ? [
+                      {
+                        key: 'snooze',
+                        label: 'Snooze until…',
+                        icon: 'clock' as const,
+                        onPress: () => {
+                          if (!online) {
+                            setToastMessage('Snoozing requires a connection.');
+                            return;
+                          }
+                          setSnoozeTarget(menuItem);
+                        },
+                      },
+                    ]
+                  : []),
+                ...(menuItem.archivedAt == null && canMute(menuItem) && menuItem.workspaceId != null && menuItem.resourceId != null
+                  ? [
+                      {
+                        key: 'mute',
+                        label: `Mute this ${(menuItem.resourceType ?? 'item').toLowerCase()}`,
+                        icon: 'bell' as const,
+                        onPress: () => setMuteTarget(menuItem),
+                      },
+                    ]
+                  : []),
+                {
+                  key: 'archive',
+                  label: menuItem.archivedAt != null ? 'Restore to inbox' : 'Archive',
+                  icon: 'inbox',
+                  onPress: () => void act(menuItem, menuItem.archivedAt != null ? 'restore' : 'archive'),
+                },
+              ]
+            : []
+        }
+      />
+
+      <ActionMenuSheet
+        visible={snoozeTarget !== null}
+        title="Snooze notification"
+        subtitle={snoozeTarget?.title ?? null}
+        onClose={() => setSnoozeTarget(null)}
+        items={
+          snoozeTarget != null
+            ? [
+                ...snoozeOptions(new Date()).map((o, idx) => ({
+                  key: `snooze-${idx}`,
+                  label: o.label,
+                  icon: 'clock' as const,
+                  onPress: () => void handleSnoozeOption(snoozeTarget, o.until),
+                })),
+                ...(snoozeTarget.snoozedUntil != null
+                  ? [
+                      {
+                        key: 'unsnooze',
+                        label: 'Remove snooze',
+                        icon: 'close' as const,
+                        destructive: true,
+                        onPress: () => void handleSnoozeOption(snoozeTarget, null),
+                      },
+                    ]
+                  : []),
+              ]
+            : []
+        }
+      />
+
+      <ConfirmActionSheet
+        visible={muteTarget !== null}
+        title={`Mute this ${(muteTarget?.resourceType ?? 'item').toLowerCase()}?`}
+        summary="You won’t get optional notifications about it. Workspace-required alerts still arrive, and you can unmute anytime in settings."
+        confirmLabel="Mute updates"
+        busy={muteBusy}
+        onClose={() => setMuteTarget(null)}
+        onConfirm={confirmMute}
+      />
+
+      <ConfirmActionSheet
+        visible={readAllOpen}
+        title="Mark all as read?"
+        summary={`Every unread notification in ${onlyHere === 'here' ? scope.workspaceName : 'every workspace'} will be marked as read.`}
+        confirmLabel="Mark all read"
+        busy={readAllBusy}
+        onClose={() => setReadAllOpen(false)}
+        onConfirm={confirmReadAll}
+      />
+
+      {toastMessage != null && <Toast message={toastMessage} />}
+    </View>
   );
 }
 
@@ -307,16 +557,14 @@ function InboxRow({
   n,
   onOpen,
   onAct,
-  onSnooze,
   onAcknowledge,
-  onMute,
+  onMore,
 }: {
   n: AppNotification;
   onOpen: () => void;
   onAct: (a: 'read' | 'unread' | 'archive' | 'restore') => void;
-  onSnooze: () => void;
   onAcknowledge: () => void;
-  onMute: () => void;
+  onMore: () => void;
 }): React.JSX.Element {
   const tokens = useTheme();
   const unread = n.readAt == null;
@@ -332,55 +580,70 @@ function InboxRow({
   );
   return (
     <Swipeable
-      renderLeftActions={() => swipeAction(readLabel, () => onAct(unread ? 'read' : 'unread'), tokens.brandPrimary)}
+      renderLeftActions={() => swipeAction(readLabel, () => onAct(unread ? 'read' : 'unread'), tokens.brandFill)}
       renderRightActions={() => swipeAction(archiveLabel, () => onAct(archived ? 'restore' : 'archive'), tokens.semanticWarning)}
     >
       <View style={[styles.row, {backgroundColor: unread ? tokens.surface : tokens.canvas, borderBottomColor: tokens.hairline}]}>
-        <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={`${unread ? 'Unread. ' : ''}${n.title}. ${n.body ?? ''}`} style={styles.main}>
-          <View style={styles.titleRow}>
-            {unread && <View style={[styles.dot, {backgroundColor: tokens.brandPrimary}]} />}
-            <Text variant={unread ? 'labelMd' : 'bodyMd'} numberOfLines={2} style={styles.flex}>
-              {n.title}
+        <View style={styles.rowTop}>
+          <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={`${unread ? 'Unread. ' : ''}${n.title}. ${n.body ?? ''}`} style={[styles.main, styles.flex]}>
+            <View style={styles.titleRow}>
+              {unread && <View style={[styles.dot, {backgroundColor: tokens.brandFill}]} />}
+              <Text variant={unread ? 'labelMd' : 'bodyMd'} numberOfLines={2} style={styles.flex}>
+                {n.title}
+              </Text>
+            </View>
+            {n.body != null && n.body !== '' && (
+              <Text variant="bodySm" color="secondary" numberOfLines={2}>
+                {n.body}
+              </Text>
+            )}
+            <Text variant="caption" color="muted">
+              {[
+                n.priority === 'URGENT' ? 'Urgent' : n.priority === 'HIGH' ? 'High priority' : null,
+                categoryLabel(n.category),
+                new Date(n.createdAt).toLocaleString(),
+                n.snoozedUntil != null ? `snoozed until ${new Date(n.snoozedUntil).toLocaleString()}` : null,
+                n.requiresAck === true && n.acknowledgedAt != null ? 'acknowledged' : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </Text>
-          </View>
-          {n.body != null && n.body !== '' && (
-            <Text variant="bodySm" color="secondary" numberOfLines={2}>
-              {n.body}
-            </Text>
-          )}
-          <Text variant="caption" color="muted">
-            {[
-              n.priority === 'URGENT' ? 'Urgent' : n.priority === 'HIGH' ? 'High priority' : null,
-              categoryLabel(n.category),
-              new Date(n.createdAt).toLocaleString(),
-              n.snoozedUntil != null ? `snoozed until ${new Date(n.snoozedUntil).toLocaleString()}` : null,
-              n.requiresAck === true && n.acknowledgedAt != null ? 'acknowledged' : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </Text>
-        </Pressable>
-        <View style={styles.actions}>
-          <Button label={readLabel} size="sm" variant="ghost" accessibilityLabel={`${readLabel}: ${n.title}`} onPress={() => onAct(unread ? 'read' : 'unread')} />
-          <Button label={archiveLabel} size="sm" variant="ghost" accessibilityLabel={`${archiveLabel}: ${n.title}`} onPress={() => onAct(archived ? 'restore' : 'archive')} />
-          {needsAck(n) && <Button label="Acknowledge" size="sm" variant="secondary" accessibilityLabel={`Acknowledge: ${n.title}`} onPress={onAcknowledge} />}
-          {!archived && <Button label="Snooze" size="sm" variant="ghost" accessibilityLabel={`Snooze: ${n.title}`} onPress={onSnooze} />}
-          {!archived && canMute(n) && <Button label="Mute" size="sm" variant="ghost" accessibilityLabel={`Mute notifications about: ${n.title}`} onPress={onMute} />}
+          </Pressable>
+          <IconButton
+            icon="more"
+            label={`More options for ${n.title}`}
+            onPress={onMore}
+          />
         </View>
+        {needsAck(n) && (
+          <View style={styles.ackRow}>
+            <Button label="Acknowledge" size="sm" variant="secondary" accessibilityLabel={`Acknowledge: ${n.title}`} onPress={onAcknowledge} />
+          </View>
+        )}
       </View>
     </Swipeable>
   );
 }
 
 const styles = StyleSheet.create({
+  ackRow: {marginTop: spacing.xs, alignSelf: 'flex-start'},
+  activeStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  chipWrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  dot: {width: 8, height: 8, borderRadius: radius.full},
   flex: {flex: 1},
   header: {padding: spacing.base, gap: spacing.sm},
-  left: {alignSelf: 'flex-start'},
-  pad: {margin: spacing.base},
-  row: {paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: 0.5},
   main: {gap: 2, minHeight: 44},
-  titleRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
-  dot: {width: 8, height: 8, borderRadius: radius.full},
-  actions: {flexDirection: 'row', flexWrap: 'wrap'},
+  pad: {margin: spacing.base},
+  row: {paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: hairlineWidth},
+  rowTop: {flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs},
+  sheetDone: {marginTop: spacing.sm},
+  sheetPad: {gap: spacing.md, paddingBottom: spacing.md},
   swipe: {justifyContent: 'center', paddingHorizontal: spacing.lg},
+  titleRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  toolbarRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
 });

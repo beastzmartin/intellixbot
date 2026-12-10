@@ -1,13 +1,17 @@
 import React, {useState} from 'react';
-import {ScrollView, StyleSheet, View} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
 import {formatDayKey, formatTime} from '../../../components/dates';
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
+import {TimePickerSheet} from '../../../design/components/DateTimePickerSheet';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
+import {Icon} from '../../../design/components/Icon';
 import {ListRow} from '../../../design/components/ListRow';
 import {Segmented} from '../../../design/components/Segmented';
 import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
@@ -24,6 +28,7 @@ import {
   type MobileUnifiedApprovalDetail,
   type MobileUnifiedApprovalItem,
 } from '../api';
+import {buildHumanSnapshotDiff, formatReadablePayloadLines} from '../snapshotDiff';
 
 export interface MobileOperationsInboxPanelProps {
   scope: ConfirmedScope;
@@ -59,6 +64,8 @@ export function MobileOperationsInboxPanel({
   const [busy, setBusy] = useState(false);
   const [actionMessage, setActionMessage] = useState<{kind: 'error' | 'success'; text: string} | null>(null);
   const [missingTimes, setMissingTimes] = useState<Record<string, string>>({});
+  const [editingMissingId, setEditingMissingId] = useState<string | null>(null);
+  const [showRawPayload, setShowRawPayload] = useState(false);
 
   const openDetail = async (item: MobileUnifiedApprovalItem): Promise<void> => {
     setSelectedItem(item);
@@ -67,6 +74,7 @@ export function MobileOperationsInboxPanel({
     setNewThreadNote('');
     setResubmitRemarks('');
     setActionMessage(null);
+    setShowRawPayload(false);
     setDetailLoading(true);
     try {
       const res = await fetchUnifiedAttendanceApprovalDetail(scope, item.id);
@@ -253,12 +261,36 @@ export function MobileOperationsInboxPanel({
                       : ''}
                   </Text>
                 )}
-                <TextField
-                  label="Custom check-out override (HH:MM, optional)"
-                  value={missingTimes[mp.recordId] ?? ''}
-                  onChangeText={v => setMissingTimes(prev => ({...prev, [mp.recordId]: v}))}
-                  placeholder="18:00"
-                />
+                <View style={styles.timeOverrideRow}>
+                  <Pressable
+                    onPress={() => setEditingMissingId(mp.recordId)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Pick custom check-out time for ${mp.fullName}`}
+                    style={[styles.timeOverridePicker, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+                  >
+                    <View>
+                      <Text variant="caption" color="secondary">Custom check-out override (optional)</Text>
+                      <Text variant="numericTabular">
+                        {missingTimes[mp.recordId] ? missingTimes[mp.recordId] : 'Use suggested time'}
+                      </Text>
+                    </View>
+                    <Icon name="clock" size={16} color={tokens.textMuted} />
+                  </Pressable>
+                  {missingTimes[mp.recordId] != null && missingTimes[mp.recordId] !== '' && (
+                    <Button
+                      label="Clear"
+                      size="sm"
+                      variant="ghost"
+                      onPress={() =>
+                        setMissingTimes(prev => {
+                          const next = {...prev};
+                          delete next[mp.recordId];
+                          return next;
+                        })
+                      }
+                    />
+                  )}
+                </View>
                 <View style={styles.row}>
                   {canApprove && (
                     <Button
@@ -360,22 +392,66 @@ export function MobileOperationsInboxPanel({
             )}
 
             {detailLoading ? (
-              <Text variant="caption" color="muted">
-                Loading before/after comparison & discussion…
-              </Text>
+              <SkeletonList rows={3} />
             ) : detail != null ? (
               <>
-                <View style={[styles.diffCard, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
-                  <Text variant="labelSm" color="secondary">
-                    Before vs Requested
-                  </Text>
-                  <Text variant="caption" color="muted">
-                    Saved before: {JSON.stringify(detail.comparison?.savedBefore ?? selectedItem.beforeSnapshot ?? {})}
-                  </Text>
-                  <Text variant="caption" color="primary">
-                    Requested after: {JSON.stringify(detail.comparison?.savedAfter ?? selectedItem.afterSnapshot ?? {})}
-                  </Text>
-                </View>
+                {(() => {
+                  const beforeSnap = detail.comparison?.savedBefore ?? selectedItem.beforeSnapshot;
+                  const afterSnap = detail.comparison?.savedAfter ?? selectedItem.afterSnapshot;
+                  const diffs = buildHumanSnapshotDiff(beforeSnap, afterSnap, {
+                    timeZone: prefs.workspaceTimezone,
+                    hour12: prefs.timeFormat !== '24H',
+                  });
+                  const beforeLines = formatReadablePayloadLines(beforeSnap, {
+                    timeZone: prefs.workspaceTimezone,
+                    hour12: prefs.timeFormat !== '24H',
+                  });
+                  const afterLines = formatReadablePayloadLines(afterSnap, {
+                    timeZone: prefs.workspaceTimezone,
+                    hour12: prefs.timeFormat !== '24H',
+                  });
+                  return (
+                    <View style={[styles.diffCard, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+                      <Text variant="labelSm" color="secondary">
+                        Before vs Requested
+                      </Text>
+                      {diffs.length === 0 ? (
+                        <Text variant="caption" color="muted">
+                          No recorded field changes.
+                        </Text>
+                      ) : (
+                        diffs.map(d => (
+                          <View key={d.key} style={styles.diffRow}>
+                            <Text variant="caption" color="secondary">{d.label}</Text>
+                            <Text variant="bodySm" color="primary">
+                              {d.before} → {d.after}
+                            </Text>
+                          </View>
+                        ))
+                      )}
+                      {(beforeLines.length > 0 || afterLines.length > 0) && (
+                        <MoreOptionsToggle
+                          label="Technical payload"
+                          expanded={showRawPayload}
+                          onToggle={() => setShowRawPayload(v => !v)}
+                        >
+                          <View style={styles.diffPayload}>
+                            {beforeLines.length > 0 && (
+                              <Text variant="caption" color="muted">
+                                Recorded: {beforeLines.join(' · ')}
+                              </Text>
+                            )}
+                            {afterLines.length > 0 && (
+                              <Text variant="caption" color="secondary">
+                                Requested: {afterLines.join(' · ')}
+                              </Text>
+                            )}
+                          </View>
+                        </MoreOptionsToggle>
+                      )}
+                    </View>
+                  );
+                })()}
 
                 {(detail.comments ?? []).length > 0 && (
                   <View style={styles.commentsBox}>
@@ -480,6 +556,18 @@ export function MobileOperationsInboxPanel({
           </View>
         </Sheet>
       )}
+      <TimePickerSheet
+        visible={editingMissingId != null}
+        title="Custom check-out time"
+        value={(editingMissingId != null ? missingTimes[editingMissingId] : undefined) || '18:00'}
+        onSelect={next => {
+          if (editingMissingId != null) {
+            setMissingTimes(prev => ({...prev, [editingMissingId]: next}));
+          }
+          setEditingMissingId(null);
+        }}
+        onClose={() => setEditingMissingId(null)}
+      />
     </View>
   );
 }
@@ -490,10 +578,25 @@ const styles = StyleSheet.create({
   banner: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.xs + 2},
   mpCard: {paddingVertical: spacing.xs, borderBottomWidth: hairlineWidth, gap: spacing.xs},
   row: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  timeOverrideRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  timeOverridePicker: {
+    flex: 1,
+    minHeight: 46,
+    borderWidth: hairlineWidth,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+  },
   chipScroll: {gap: spacing.xs, paddingBottom: spacing.xs},
   sheetBody: {padding: spacing.base, gap: spacing.sm},
   spaceBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm},
   diffCard: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: 4},
+  diffRow: {gap: 2},
+  diffPayload: {gap: 4, paddingTop: spacing.xs},
   commentsBox: {gap: spacing.xs},
   modalBtns: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
 });

@@ -19,6 +19,7 @@ import { TaskRelationsModule } from '../task-relations/task-relations.module';
 import { AiTaskCreatorController } from './ai/ai-task-creator.controller';
 import { AiTaskCreatorService } from './ai/ai-task-creator.service';
 import { TaskVoiceCommentService } from './services/task-voice-comment.service';
+import { TaskEvidenceRetentionService } from './services/task-evidence-retention.service';
 import { TaskLocationService } from './location/task-location.service';
 import { TaskLocationController } from './location/task-location.controller';
 
@@ -40,7 +41,7 @@ import { TaskLocationController } from './location/task-location.controller';
   ],
   // The AI routes are registered first so their fixed segments win over parameterised task routes
   controllers: [AiTaskCreatorController, TaskLocationController, TasksController],
-  providers: [TasksService, TaskUnifiedService, TaskCompletionEngineService, AiTaskCreatorService, TaskLocationService, TaskVoiceCommentService],
+  providers: [TasksService, TaskUnifiedService, TaskCompletionEngineService, AiTaskCreatorService, TaskLocationService, TaskVoiceCommentService, TaskEvidenceRetentionService],
   exports: [TasksService, TaskUnifiedService, TaskCompletionEngineService, TaskLocationService],
 })
 export class TasksModule { }

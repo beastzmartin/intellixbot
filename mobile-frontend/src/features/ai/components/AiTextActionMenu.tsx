@@ -8,14 +8,15 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import {ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {Button} from '../../../design/components/Button';
-import {Modal} from '../../../design/components/Modal';
+import {Chip} from '../../../design/components/Chip';
+import {Sheet} from '../../../design/components/Sheet';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {runAiRewrite, runAiSummarize, runAiTranslate} from '../api/aiApi';
 
@@ -106,24 +107,13 @@ export function AiTextActionMenu({
         {OPERATIONS.map(op => {
           const isRunning = busy && activeOp === op.key;
           return (
-            <Pressable
+            <Chip
               key={op.key}
+              label={isRunning ? 'Running...' : op.label}
               disabled={busy || disabled}
-              onPress={() => void executeOp(op.key)}
-              style={[
-                styles.chip,
-                {
-                  borderColor: tokens.borderDefault,
-                  backgroundColor: tokens.surfaceElevated,
-                },
-              ]}
-              accessibilityRole="button"
               accessibilityLabel={`AI ${op.label}`}
-            >
-              <Text variant="labelSm" color="brand">
-                {isRunning ? 'Running...' : op.label}
-              </Text>
-            </Pressable>
+              onPress={() => void executeOp(op.key)}
+            />
           );
         })}
       </ScrollView>
@@ -134,60 +124,12 @@ export function AiTextActionMenu({
         </Text>
       )}
 
-      <Modal
-        visible={reviewOpen}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setReviewOpen(false)}
-      >
-        <View style={[styles.modalContainer, {backgroundColor: tokens.canvas}]}>
-          <View style={[styles.modalHeader, {borderBottomColor: tokens.hairline}]}>
-            <Pressable onPress={() => setReviewOpen(false)} accessibilityRole="button">
-              <Text variant="bodyMd" color="secondary">
-                Discard
-              </Text>
-            </Pressable>
-            <Text variant="headingSm">Review AI suggestion</Text>
-            <Pressable
-              onPress={() => {
-                onApply(proposedText);
-                setReviewOpen(false);
-              }}
-              accessibilityRole="button"
-            >
-              <Text variant="labelMd" color="brand">
-                Apply
-              </Text>
-            </Pressable>
-          </View>
-
-          <ScrollView contentContainerStyle={styles.modalBody} keyboardShouldPersistTaps="handled">
-            <Text variant="labelSm" color="secondary">
-              Original text (preserved until applied)
-            </Text>
-            <View style={[styles.compareBox, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
-              <Text variant="bodySm" color="secondary">
-                {text}
-              </Text>
-            </View>
-
-            <Text variant="labelSm" color="secondary">
-              Proposed result (editable)
-            </Text>
-            <TextInput
-              value={proposedText}
-              onChangeText={setProposedText}
-              multiline
-              style={[
-                styles.editor,
-                {
-                  color: tokens.textPrimary,
-                  backgroundColor: tokens.surface,
-                  borderColor: tokens.borderDefault,
-                },
-              ]}
-            />
-
+      {reviewOpen && (
+        <Sheet
+          title="Review AI suggestion"
+          onClose={() => setReviewOpen(false)}
+          maxHeight="90%"
+          footer={
             <View style={styles.modalActions}>
               <Button
                 label="Regenerate"
@@ -208,45 +150,39 @@ export function AiTextActionMenu({
                 }}
               />
             </View>
-          </ScrollView>
-        </View>
-      </Modal>
+          }
+        >
+          <View style={styles.modalBody}>
+            <Text variant="labelSm" color="secondary">
+              Original text (preserved until applied)
+            </Text>
+            <View style={[styles.compareBox, {backgroundColor: tokens.canvas, borderColor: tokens.hairline}]}>
+              <Text variant="bodySm" color="secondary">
+                {text}
+              </Text>
+            </View>
+
+            <TextField
+              label="Proposed result (editable)"
+              value={proposedText}
+              onChangeText={setProposedText}
+              multiline
+            />
+          </View>
+        </Sheet>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrapper: {gap: spacing.xs, marginTop: spacing.xs},
-  chipRow: {flexDirection: 'row', gap: spacing.xs},
-  chip: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-  },
-  modalContainer: {flex: 1},
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.base,
-    paddingVertical: spacing.md,
-    borderBottomWidth: hairlineWidth,
-  },
+  chipRow: {flexDirection: 'row', gap: spacing.xs, paddingVertical: 2},
   modalBody: {padding: spacing.base, gap: spacing.md},
   compareBox: {
     borderWidth: hairlineWidth,
     borderRadius: radius.md,
     padding: spacing.md,
-  },
-  editor: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    minHeight: 140,
-    textAlignVertical: 'top',
-    fontFamily: fontFamilies.sansRegular,
-    fontSize: 14,
   },
   modalActions: {gap: spacing.sm},
 });

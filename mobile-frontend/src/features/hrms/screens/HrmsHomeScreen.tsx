@@ -1,14 +1,17 @@
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useState} from 'react';
-import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
+import {Pressable, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {MetricCard, MetricGrid} from '../../../components/charts';
 import {Panel} from '../../../components/Panel';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
+import {Icon, type IconName} from '../../../design/components/Icon';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {fetchHrmsDashboard, fetchHrmsStatus, type HrmsDashboard, type HrmsSubscriptionState} from '../api';
@@ -48,6 +51,7 @@ export function HrmsHomeScreen({navigation}: Props): React.JSX.Element {
   const [data, setData] = useState<HrmsDashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [moreToolsOpen, setMoreToolsOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -92,6 +96,51 @@ export function HrmsHomeScreen({navigation}: Props): React.JSX.Element {
     );
   }
 
+  const heroActions: Array<{
+    key: string;
+    label: string;
+    hint: string;
+    icon: IconName;
+    onPress: () => void;
+    visible: boolean;
+  }> = [
+    {
+      key: 'apply-leave',
+      label: 'Apply leave',
+      hint: 'Balances & requests',
+      icon: 'calendar',
+      onPress: () => navigation.navigate('HrmsLeave'),
+      visible: canLeave,
+    },
+    {
+      key: 'payslips',
+      label: 'My payslips',
+      hint: 'Salary statements',
+      icon: 'shield',
+      onPress: () => navigation.navigate('HrmsPayslips'),
+      visible: canPayslips,
+    },
+    {
+      key: 'shifts',
+      label: 'My shifts',
+      hint: 'Roster & holidays',
+      icon: 'clock',
+      onPress: () => navigation.navigate('HrmsShifts'),
+      visible: canShifts,
+    },
+    {
+      key: 'expenses',
+      label: 'Submit expense',
+      hint: 'Claims & loans',
+      icon: 'inbox',
+      onPress: () => navigation.navigate('HrmsExpenses'),
+      visible: canExpenses,
+    },
+  ];
+  const visibleHero = heroActions.filter(a => a.visible);
+  const hasComplianceOrAdminTools =
+    canDocuments || canPolicies || canHelpdesk || canGrievance || canOffboarding || canApprovals || canManagerHub || canAnalytics;
+
   return (
     <ScrollView
       style={{backgroundColor: tokens.canvas}}
@@ -114,7 +163,11 @@ export function HrmsHomeScreen({navigation}: Props): React.JSX.Element {
         </Panel>
       )}
 
-      {data != null && (
+      {loading && data == null ? (
+        <View style={styles.skeletonPad}>
+          <SkeletonList rows={4} />
+        </View>
+      ) : data != null ? (
         <Panel title="Workforce summary">
           <MetricGrid>
             <MetricCard label="Headcount" value={String(data.summary.totalHeadcount)} />
@@ -130,147 +183,218 @@ export function HrmsHomeScreen({navigation}: Props): React.JSX.Element {
             />
           </MetricGrid>
         </Panel>
+      ) : null}
+
+      {visibleHero.length > 0 && (
+        <Panel title="Quick actions">
+          <View style={styles.heroGrid}>
+            {visibleHero.map(item => (
+              <Pressable
+                key={item.key}
+                onPress={item.onPress}
+                accessibilityRole="button"
+                accessibilityLabel={`${item.label}, ${item.hint}`}
+                style={({pressed}) => [
+                  styles.heroTile,
+                  {
+                    borderColor: tokens.borderDefault,
+                    backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceElevated,
+                  },
+                ]}
+              >
+                <View style={styles.heroRow}>
+                  <Icon name={item.icon} size={sizes.icon.sm} color={tokens.brandFill} />
+                  <Text variant="labelSm" numberOfLines={1}>
+                    {item.label}
+                  </Text>
+                </View>
+                <Text variant="caption" color="muted" numberOfLines={1}>
+                  {item.hint}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </Panel>
       )}
 
-      <SectionHeader title="HRMS sections" />
-      {canSelfService && (
-        <ListRow
-          title="My HR portal"
-          subtitle="Profile, restricted corrections, payslips, tax declarations & tasks"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsSelfService')}
-        />
-      )}
-      {canManagerHub && (
-        <ListRow
-          title="Manager hub"
-          subtitle="Team availability, direct reports, probations & transfer requests"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsManagerHub')}
-        />
-      )}
-      {canAnalytics && (
-        <ListRow
-          title="HR analytics"
-          subtitle="Headcount growth, retention, attendance and dataset reports"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsAnalytics')}
-        />
-      )}
-      {canDirectory && (
-        <ListRow
-          title="People directory"
-          subtitle="Search employees, statuses, departments and profiles"
-          meta={data != null ? String(data.summary.totalHeadcount) : null}
-          showChevron
-          onPress={() => navigation.navigate('HrmsDirectory')}
-        />
-      )}
-      {canOrg && (
-        <ListRow
-          title="Organization chart"
-          subtitle="Reporting hierarchy, primary and secondary managers"
-          meta={data != null ? `${data.summary.departmentsCount} depts` : null}
-          showChevron
-          onPress={() => navigation.navigate('HrmsOrgChart')}
-        />
-      )}
-      {canDocuments && (
-        <ListRow
-          title="Employee documents"
-          subtitle="Contracts, certificates, expiry alerts and acknowledgments"
-          meta={data != null && data.summary.expiringDocumentsCount > 0 ? `${data.summary.expiringDocumentsCount} expiring` : null}
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsDocuments')}
-        />
-      )}
-      {canLeave && (
-        <ListRow
-          title="Leave & balances"
-          subtitle="Balances, apply half/hourly/multi-day leave and history"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsLeave')}
-        />
-      )}
-      {canShifts && (
-        <ListRow
-          title="Shift planner & requests"
-          subtitle="Weekly roster, WFH, overtime claims and regularizations"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsShifts')}
-        />
-      )}
-      {canPolicies && (
-        <ListRow
-          title="Workforce policies"
-          subtitle="Versioned attendance, leave and conduct policies"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsPolicies')}
-        />
-      )}
-      {canApprovals && (
-        <ListRow
-          title="Approval inbox"
-          subtitle="Review pending leave, shift swap, overtime and WFH requests"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsApprovals')}
-        />
-      )}
-      {canPayslips && (
-        <ListRow
-          title="My payslips"
-          subtitle="Masked salary statements, published breakdowns and history"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsPayslips')}
-        />
-      )}
-      {canExpenses && (
-        <ListRow
-          title="Expenses & loans"
-          subtitle="Reimbursement claims, approval actions and active loan balances"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsExpenses')}
-        />
-      )}
-      {canOnboarding && (
-        <ListRow
-          title="Onboarding & probation"
-          subtitle="Pre-joining checklists, induction tasks and probation status"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsOnboarding')}
-        />
-      )}
-      {canPerformance && (
-        <ListRow
-          title="Performance & OKRs"
-          subtitle="Goals progress, review cycles and appraisal acknowledgments"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsPerformance')}
-        />
-      )}
-      {(canLearning || canAssets) && (
-        <ListRow
-          title="Learning & company assets"
-          subtitle="Assigned trainings, certifications and company hardware"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsLearningAssets')}
-        />
-      )}
-      {(canHelpdesk || canGrievance || canOffboarding) && (
-        <ListRow
-          title="HR helpdesk & exit"
-          subtitle="Support tickets, encrypted grievances and offboarding status"
-          showChevron
-          onPress={(): void => navigation.navigate('HrmsHelpdesk')}
-        />
+      {(canSelfService || canLeave || canShifts || canExpenses || canPayslips) && (
+        <>
+          <SectionHeader title="Daily & self-service" />
+          {canSelfService && (
+            <ListRow
+              icon="user"
+              title="My HR portal"
+              subtitle="Profile, restricted corrections, payslips, tax & tasks"
+              showChevron
+              onPress={(): void => navigation.navigate('HrmsSelfService')}
+            />
+          )}
+          {canLeave && (
+            <ListRow
+              icon="calendar"
+              title="Leave & balances"
+              subtitle="Balances, apply half/hourly/multi-day leave and history"
+              showChevron
+              onPress={(): void => navigation.navigate('HrmsLeave')}
+            />
+          )}
+          {canShifts && (
+            <ListRow
+              icon="clock"
+              title="Shift planner & requests"
+              subtitle="Weekly roster, WFH, overtime claims and regularizations"
+              showChevron
+              onPress={(): void => navigation.navigate('HrmsShifts')}
+            />
+          )}
+          {canPayslips && (
+            <ListRow
+              icon="shield"
+              title="My payslips"
+              subtitle="Masked salary statements, published breakdowns and history"
+              showChevron
+              onPress={(): void => navigation.navigate('HrmsPayslips')}
+            />
+          )}
+          {canExpenses && (
+            <ListRow
+              icon="inbox"
+              title="Expenses & loans"
+              subtitle="Reimbursement claims, approval actions and active loan balances"
+              showChevron
+              onPress={(): void => navigation.navigate('HrmsExpenses')}
+            />
+          )}
+        </>
       )}
 
-      {data != null && data.departmentBreakdown.length > 0 && (
-        <View style={styles.section}>
-          <SectionHeader title="Headcount by department" />
-          {data.departmentBreakdown.slice(0, 8).map(dept => (
-            <ListRow key={dept.id} title={dept.name} meta={String(dept.count)} />
-          ))}
+      {(canDirectory || canOrg || canPerformance || canLearning || canAssets || canOnboarding) && (
+        <>
+          <SectionHeader title="People & growth" />
+          {canDirectory && (
+            <ListRow
+              icon="users"
+              title="People directory"
+              subtitle="Search employees, statuses, departments and profiles"
+              meta={data != null ? String(data.summary.totalHeadcount) : null}
+              showChevron
+              onPress={() => navigation.navigate('HrmsDirectory')}
+            />
+          )}
+          {canOrg && (
+            <ListRow
+              icon="layers"
+              title="Organization chart"
+              subtitle="Reporting hierarchy, primary and secondary managers"
+              meta={data != null ? `${data.summary.departmentsCount} depts` : null}
+              showChevron
+              onPress={() => navigation.navigate('HrmsOrgChart')}
+            />
+          )}
+          {canPerformance && (
+            <ListRow
+              icon="star"
+              title="Performance & OKRs"
+              subtitle="Goals progress, review cycles and appraisal acknowledgments"
+              showChevron
+              onPress={(): void => navigation.navigate('HrmsPerformance')}
+            />
+          )}
+          {(canLearning || canAssets) && (
+            <ListRow
+              icon="check-circle"
+              title="Learning & company assets"
+              subtitle="Assigned trainings, certifications and company hardware"
+              showChevron
+              onPress={(): void => navigation.navigate('HrmsLearningAssets')}
+            />
+          )}
+          {canOnboarding && (
+            <ListRow
+              icon="list"
+              title="Onboarding & probation"
+              subtitle="Pre-joining checklists, induction tasks and probation status"
+              showChevron
+              onPress={(): void => navigation.navigate('HrmsOnboarding')}
+            />
+          )}
+        </>
+      )}
+
+      {hasComplianceOrAdminTools && (
+        <View style={styles.moreWrap}>
+          <MoreOptionsToggle
+            label="More HR tools & compliance"
+            summary="Documents, policies, helpdesk & management"
+            expanded={moreToolsOpen}
+            onToggle={() => setMoreToolsOpen(v => !v)}
+          >
+            <View style={styles.moreStack}>
+              {canApprovals && (
+                <ListRow
+                  icon="inbox"
+                  title="Approval inbox"
+                  subtitle="Review pending leave, shift swap, overtime and WFH requests"
+                  showChevron
+                  onPress={(): void => navigation.navigate('HrmsApprovals')}
+                />
+              )}
+              {canManagerHub && (
+                <ListRow
+                  icon="users"
+                  title="Manager hub"
+                  subtitle="Team availability, direct reports, probations & transfers"
+                  showChevron
+                  onPress={(): void => navigation.navigate('HrmsManagerHub')}
+                />
+              )}
+              {canAnalytics && (
+                <ListRow
+                  icon="sliders"
+                  title="HR analytics"
+                  subtitle="Headcount growth, retention, attendance and dataset reports"
+                  showChevron
+                  onPress={(): void => navigation.navigate('HrmsAnalytics')}
+                />
+              )}
+              {canDocuments && (
+                <ListRow
+                  icon="list"
+                  title="Employee documents"
+                  subtitle="Contracts, certificates, expiry alerts and acknowledgments"
+                  meta={data != null && data.summary.expiringDocumentsCount > 0 ? `${data.summary.expiringDocumentsCount} expiring` : null}
+                  showChevron
+                  onPress={(): void => navigation.navigate('HrmsDocuments')}
+                />
+              )}
+              {canPolicies && (
+                <ListRow
+                  icon="shield"
+                  title="Workforce policies"
+                  subtitle="Versioned attendance, leave and conduct policies"
+                  showChevron
+                  onPress={(): void => navigation.navigate('HrmsPolicies')}
+                />
+              )}
+              {(canHelpdesk || canGrievance || canOffboarding) && (
+                <ListRow
+                  icon="bell"
+                  title="HR helpdesk & exit"
+                  subtitle="Support tickets, encrypted grievances and offboarding status"
+                  showChevron
+                  onPress={(): void => navigation.navigate('HrmsHelpdesk')}
+                />
+              )}
+              {data != null && data.departmentBreakdown.length > 0 && (
+                <View style={styles.section}>
+                  <SectionHeader title="Headcount by department" />
+                  {data.departmentBreakdown.slice(0, 8).map(dept => (
+                    <ListRow key={dept.id} title={dept.name} meta={String(dept.count)} />
+                  ))}
+                </View>
+              )}
+            </View>
+          </MoreOptionsToggle>
         </View>
       )}
     </ScrollView>
@@ -279,5 +403,19 @@ export function HrmsHomeScreen({navigation}: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   content: {paddingBottom: spacing['2xl']},
+  skeletonPad: {padding: spacing.base},
+  heroGrid: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
+  heroTile: {
+    width: '48%',
+    minHeight: 58,
+    borderWidth: hairlineWidth,
+    borderRadius: radius.md,
+    padding: spacing.sm,
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  heroRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  moreWrap: {paddingHorizontal: spacing.base, paddingTop: spacing.md},
+  moreStack: {gap: spacing.xs},
   section: {marginTop: spacing.sm},
 });

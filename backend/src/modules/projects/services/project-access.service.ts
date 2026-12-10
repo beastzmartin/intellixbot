@@ -606,9 +606,7 @@ export class ProjectAccessService {
         PermissionKey.TASK_CREATE,
         { workspaceId: project.workspaceId },
       );
-      if (workspaceMember?.role?.key === 'ADMIN') {
-        projectRole = 'MANAGER';
-      } else if (canUpdateWorkspaceProjects) {
+      if (canUpdateWorkspaceProjects || (workspaceMember?.role?.key === 'ADMIN' && canCreateTasks)) {
         projectRole = 'MANAGER';
       } else if (canCreateTasks) {
         // Public visibility does not automatically grant project editing or management permissions
@@ -622,10 +620,15 @@ export class ProjectAccessService {
       const hasRoleAccess =
         workspaceMember?.roleId &&
         project.accessRoles?.some((ar: any) => ar.roleId === workspaceMember.roleId);
+      const canAdminWorkspaceProjects =
+        workspaceMember?.role?.key === 'ADMIN' &&
+        (await this.authz.can(userId, PermissionKey.PROJECT_MANAGE_MEMBERS, { workspaceId: project.workspaceId }).catch(() => false));
+      const canUpdateAllProjects =
+        (await this.authz.getEffectiveScope?.(userId, PermissionKey.PROJECT_UPDATE, { workspaceId: project.workspaceId }).catch(() => null)) === 'ALL';
       if (hasRoleAccess) {
         projectRole = 'MEMBER';
-      } else if (workspaceMember?.role?.key === 'ADMIN') {
-        // Workspace admins can administer restricted projects if workspace permits
+      } else if (canAdminWorkspaceProjects || canUpdateAllProjects) {
+        // Workspace admins can administer restricted projects only when workspace project management permission holds
         projectRole = 'MANAGER';
       }
     } else if (visibility === 'PRIVATE') {
@@ -722,7 +725,17 @@ export class ProjectAccessService {
 
       const isWorkspaceOwner = workspace.ownerId === userId;
       const workspaceMember = workspace.members?.[0];
-      const isWorkspaceAdmin = workspaceMember?.role?.key === 'ADMIN';
+      const hasAllProjectManagePerm =
+        (await this.authz
+          .can(userId, PermissionKey.PROJECT_MANAGE_MEMBERS, { workspaceId })
+          .catch(() => false)) &&
+        (await this.authz
+          .getEffectiveScope?.(userId, PermissionKey.PROJECT_READ, { workspaceId })
+          .catch(() => null)) === 'ALL';
+      const isWorkspaceAdmin =
+        (workspaceMember?.role?.key === 'ADMIN' &&
+          (await this.authz.can(userId, PermissionKey.PROJECT_READ, { workspaceId }).catch(() => false))) ||
+        hasAllProjectManagePerm;
 
       const where: any = {
         workspaceId,
@@ -1404,7 +1417,7 @@ export class ProjectAccessService {
           projectRole = 'VIEWER';
         }
       } else if (visibility === 'PUBLIC') {
-        if (workspaceMember?.role?.key === 'ADMIN' || canWsUpdate) {
+        if (canWsUpdate || (workspaceMember?.role?.key === 'ADMIN' && canWsCreateTasks)) {
           projectRole = 'MANAGER';
         } else if (canWsCreateTasks) {
           projectRole = 'VIEWER';
@@ -1417,7 +1430,7 @@ export class ProjectAccessService {
           project.accessRoles?.some((ar) => ar.roleId === workspaceMember.roleId);
         if (hasRoleAccess) {
           projectRole = 'MEMBER';
-        } else if (workspaceMember?.role?.key === 'ADMIN') {
+        } else if (canWsUpdate && workspaceMember?.role?.key === 'ADMIN') {
           projectRole = 'MANAGER';
         }
       } else if (visibility === 'PRIVATE' && project.createdBy === userId) {

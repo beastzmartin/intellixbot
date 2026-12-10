@@ -1,15 +1,18 @@
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useMemo, useState} from 'react';
-import {FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
 import {ProgressBar} from '../../../components/charts';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {Chip} from '../../../design/components/Chip';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useRealtimeEventSubscription} from '../../../infrastructure/realtime';
@@ -79,33 +82,24 @@ export function WorkloadScreen({navigation}: Props): React.JSX.Element {
         <View>
           <SyncNotice stale={workload.stale} syncedAt={workload.syncedAt} offline={!online} />
           <View style={styles.searchWrap}>
-            <TextInput
+            <SearchField
               value={search}
               onChangeText={setSearch}
               placeholder="Search people"
-              placeholderTextColor={tokens.textMuted}
               accessibilityLabel="Search people"
-              style={[styles.search, {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.surface}]}
             />
           </View>
           {departments.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-              {[{id: null as string | null, name: 'All departments'}, ...departments].map(d => {
-                const on = d.id === departmentId;
-                return (
-                  <Pressable
-                    key={d.id ?? 'all'}
-                    accessibilityRole="radio"
-                    accessibilityState={{selected: on}}
-                    onPress={() => setDepartmentId(d.id)}
-                    style={[styles.chip, {borderColor: on ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: tokens.surface}]}
-                  >
-                    <Text variant="labelSm" color={on ? 'brand' : 'secondary'}>
-                      {d.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+              {[{id: null as string | null, name: 'All departments'}, ...departments].map(d => (
+                <Chip
+                  key={d.id ?? 'all'}
+                  label={d.name}
+                  selected={d.id === departmentId}
+                  role="radio"
+                  onPress={() => setDepartmentId(d.id)}
+                />
+              ))}
             </ScrollView>
           )}
           {workload.data != null && (
@@ -118,7 +112,7 @@ export function WorkloadScreen({navigation}: Props): React.JSX.Element {
       ListEmptyComponent={
         workload.data == null ? (
           workload.status === 'loading' ? (
-            <ScreenState kind="loading" />
+            <SkeletonList rows={5} leading="circle" label="Loading team workload" />
           ) : (
             <ScreenState
               kind={workload.status === 'offline' ? 'offline' : workload.status === 'denied' ? 'denied' : 'error'}
@@ -188,9 +182,7 @@ export function initials(name: string): string {
 
 const styles = StyleSheet.create({
   searchWrap: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
-  search: {minHeight: 44, borderWidth: hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.md},
   chips: {gap: spacing.sm, paddingHorizontal: spacing.base, paddingVertical: spacing.sm},
-  chip: {minHeight: 36, paddingHorizontal: spacing.md, justifyContent: 'center', borderRadius: radius.full, borderWidth: hairlineWidth},
   note: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm},
   row: {paddingHorizontal: spacing.base, paddingVertical: spacing.md, gap: spacing.sm, borderBottomWidth: hairlineWidth},
   rowHead: {flexDirection: 'row', alignItems: 'center', gap: spacing.md},

@@ -766,6 +766,15 @@ export class AccountProvisioningService {
         failedAt: d.deliveryStatus === 'FAILED' ? new Date() : null,
       },
     });
+    if (invitation.workspaceId && invitation.activationMethod !== 'DIRECT') {
+      await this.invitations.announceInvited(actorId, {
+        id: invitation.id,
+        workspaceId: invitation.workspaceId,
+        fullName: invitation.fullName,
+        roleName,
+        inviterName: actor?.displayName || null,
+      });
+    }
     return d;
   }
 
@@ -910,6 +919,8 @@ export class AccountProvisioningService {
     const res = await this.invitations.createInvitation(
       actorId,
       {
+        // Direct adds skip the "invited" announcement; the join itself is announced.
+        ...({ activationMethod: dto.activationMethod } as Record<string, unknown>),
         workspaceId,
         fullName: dto.fullName,
         recipientPhoneNumber: contact.phone || undefined,

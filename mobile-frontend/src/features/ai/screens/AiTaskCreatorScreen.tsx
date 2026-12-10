@@ -9,15 +9,16 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Alert, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
+import {Toast} from '../../../design/components/Toast';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import type {TasksStackParamList} from '../../../navigation/types';
 import {linkIdeaAiTasks} from '../../ideas/api/ideasApi';
 import {useScope} from '../../workspaces';
@@ -42,6 +43,39 @@ import {validateDraftsOnServer} from '../validation/draftValidator';
 
 type Props = NativeStackScreenProps<TasksStackParamList, 'AiTaskCreator'>;
 
+function aiStatusLabel(state: AiProcessingState): string {
+  switch (state) {
+    case 'IDLE':
+      return 'Ready';
+    case 'RECORDING':
+      return 'Recording voice…';
+    case 'RECORDING_PAUSED':
+      return 'Recording paused';
+    case 'RECORDING_READY':
+      return 'Audio ready';
+    case 'UPLOADING':
+      return 'Uploading audio…';
+    case 'TRANSCRIBING':
+      return 'Transcribing voice…';
+    case 'TRANSCRIPT_READY':
+      return 'Voice transcript ready';
+    case 'GENERATING':
+      return 'Drafting tasks…';
+    case 'DRAFT_READY':
+      return 'Review drafts below';
+    case 'VALIDATING':
+      return 'Checking drafts…';
+    case 'SUBMITTING':
+      return 'Creating tasks…';
+    case 'COMPLETED':
+      return 'Tasks created';
+    case 'CANCELLED':
+      return 'Cancelled';
+    case 'FAILED':
+      return 'Check details below';
+  }
+}
+
 export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Element {
   const params = route.params;
   const scope = useScope();
@@ -60,7 +94,16 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
   const [validating, setValidating] = useState(false);
   const [creating, setCreating] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [createResult, setCreateResult] = useState<CreateTasksResult | null>(null);
+
+  useEffect(() => {
+    if (toastMessage == null) {
+      return;
+    }
+    const t = setTimeout(() => setToastMessage(null), 3500);
+    return () => clearTimeout(t);
+  }, [toastMessage]);
 
   const refreshOfflineDrafts = useCallback(() => {
     void loadAiDrafts(scope).then(setOfflineDrafts);
@@ -137,7 +180,7 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
         setDrafts(res.drafts);
         setProcessingState(prev => transitionAiState(prev, 'VALIDATE_SUCCEEDED'));
         if (res.ready === true) {
-          Alert.alert('Ready to create', `All ${res.drafts.length} task(s) passed server validation.`);
+          setToastMessage(`All ${res.drafts.length} task(s) passed server validation.`);
         } else {
           setErrorText('Some drafts have validation issues marked on their cards.');
         }
@@ -238,11 +281,12 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
   }
 
   return (
-    <ScrollView
-      style={{backgroundColor: tokens.canvas}}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled"
-    >
+    <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
       {!ctx.available && (
         <View style={[styles.notice, {backgroundColor: tokens.semanticWarningSurface}]}>
           <Text variant="bodySm" color="warning">
@@ -262,20 +306,13 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
       />
 
       <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-        <Text variant="labelSm" color="secondary">
-          Describe what needs doing (English, Hindi, Hinglish) · {ctx.timezone} ({processingState})
-        </Text>
-        <TextInput
+        <TextField
+          label={`Describe what needs doing (English, Hindi, Hinglish) · ${ctx.timezone} · ${aiStatusLabel(processingState)}`}
           value={instruction}
           onChangeText={setInstruction}
           placeholder="e.g. Create onboarding checklist for Raj by Friday 5pm..."
-          placeholderTextColor={tokens.textMuted}
           multiline
           maxLength={ctx.limits.maxInputChars}
-          style={[
-            styles.instructionInput,
-            {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-          ]}
         />
         <View style={styles.rowActions}>
           <Button
@@ -418,7 +455,11 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
           )}
         </View>
       )}
-    </ScrollView>
+      </ScrollView>
+      {toastMessage != null && (
+        <Toast message={toastMessage} actionLabel="Dismiss" onAction={() => setToastMessage(null)} />
+      )}
+    </View>
   );
 }
 
@@ -431,15 +472,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     padding: spacing.base,
     gap: spacing.sm,
-  },
-  instructionInput: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    minHeight: 96,
-    textAlignVertical: 'top',
-    fontFamily: fontFamilies.sansRegular,
-    fontSize: 14,
   },
   rowActions: {flexDirection: 'row', gap: spacing.sm},
   flexOne: {flex: 1},

@@ -1333,6 +1333,12 @@ export class TaskCompletionEngineService {
       });
     }
 
+    await this.assertProofAttachmentsOnTask(
+      task,
+      [...atts, ...(evidence?.signature ? [evidence.signature as { attachmentId?: string; storageKey?: string }] : [])],
+      isDev,
+    );
+
     if (atts.length < this.attachmentsNeeded(allowedTypes, mode, minAttachments, atts.length)) {
       throw new BadRequestException({
         code: 'COMPLETION_PROOF_MIN_ATTACHMENTS',
@@ -1569,6 +1575,79 @@ export class TaskCompletionEngineService {
    * Reviews (approves or rejects/requests changes) on the latest submitted task completion proof.
    * Preserves all historical proof evidence rows.
    */
+  /**
+   * Every file named in a proof must be a live attachment of this task in this workspace, matched by
+   * attachmentId or storageKey. Stops a proof from pointing at another task's (or tenant's) files.
+   */
+  private async assertProofAttachmentsOnTask(
+    task: any,
+    atts: Array<{ attachmentId?: string; storageKey?: string }>,
+    isDev: boolean,
+  ) {
+    const refs = atts.filter((a) => a.attachmentId || a.storageKey);
+    if (!refs.length) return;
+    let live: Array<{ id: string; storageKey?: string | null }> = [];
+    if (isDev) {
+      live = (this.devStore?.taskAttachments.get(task.id) || []).filter((a: any) => !a.deletedAt);
+    } else if (typeof (this.prisma as any)?.taskAttachment?.findMany === 'function') {
+      live = await this.prisma.taskAttachment.findMany({
+        where: {
+          taskId: task.id,
+          workspaceId: task.workspaceId,
+          deletedAt: null,
+          OR: [
+            { id: { in: refs.map((a) => a.attachmentId).filter((v): v is string => Boolean(v)) } },
+            { storageKey: { in: refs.map((a) => a.storageKey).filter((v): v is string => Boolean(v)) } },
+          ],
+        },
+        select: { id: true, storageKey: true },
+      });
+    } else {
+      return;
+    }
+    const ids = new Set(live.map((a) => a.id));
+    const keys = new Set(live.map((a) => a.storageKey).filter(Boolean));
+    const foreign = refs.filter((a) =>
+      a.attachmentId ? !ids.has(a.attachmentId) : !keys.has(a.storageKey as string),
+    );
+    if (foreign.length) {
+      throw new BadRequestException({
+        code: 'PROOF_ATTACHMENT_NOT_ON_TASK',
+        message: 'Proof files must be uploaded to this task.',
+        attachmentIds: foreign.map((a) => a.attachmentId || null),
+      });
+    }
+  }
+
+  /** task.proof.approved / task.proof.rejected for the submitter and assignees. */
+  private async recordProofReviewed(
+    task: any,
+    actorId: string,
+    decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT',
+    note: string | null,
+    submittedById: string | null | undefined,
+  ) {
+    await this.outboxService
+      ?.recordEvent({
+        eventType: decision === 'APPROVE' ? 'task.proof.approved' : 'task.proof.rejected',
+        workspaceId: task.workspaceId,
+        actorId,
+        resourceType: 'task',
+        resourceId: task.id,
+        data: {
+          taskId: task.id,
+          taskKey: task.taskKey || '',
+          taskTitle: task.title || '',
+          projectId: task.projectId || null,
+          departmentId: task.departmentId || null,
+          submittedById: submittedById || null,
+          decision,
+          reviewNote: (note || '').slice(0, 200),
+        },
+      })
+      ?.catch?.(() => null);
+  }
+
   async reviewCompletionProof(
     userId: string,
     taskId: string,
@@ -1645,8 +1724,10 @@ export class TaskCompletionEngineService {
         resourceType: 'task',
         resourceId: taskId,
         resourceVersion: raw.version,
-        data: { taskId, proofStatus: nextStatus },
+        // The explicit proof event below carries the notification.
+        data: { taskId, proofStatus: nextStatus, suppressNotification: true },
       });
+      await this.recordProofReviewed(task, userId, dto.decision, note, target.submittedById);
       return target;
     }
 
@@ -1700,8 +1781,9 @@ export class TaskCompletionEngineService {
       resourceType: 'task',
       resourceId: taskId,
       resourceVersion: updatedTask.version,
-      data: { taskId, proofStatus: nextStatus },
+      data: { taskId, proofStatus: nextStatus, suppressNotification: true },
     });
+    await this.recordProofReviewed(task, userId, dto.decision, note, latest.submittedById);
 
     return {
       ...updated,

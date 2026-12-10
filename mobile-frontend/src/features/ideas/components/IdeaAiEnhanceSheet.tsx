@@ -8,13 +8,14 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import {StyleSheet, View} from 'react-native';
 
 import {Button} from '../../../design/components/Button';
-import {Modal} from '../../../design/components/Modal';
+import {Chip} from '../../../design/components/Chip';
+import {Sheet} from '../../../design/components/Sheet';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {
   fetchIdeaDiscussionSummary,
@@ -41,6 +42,39 @@ const ACTIONS: ReadonlyArray<{key: IdeaAiAction; label: string}> = [
   {key: 'action_plan', label: 'Action plan'},
 ];
 
+function formatAiValue(value: unknown, depth = 0): string {
+  if (value == null) {
+    return '';
+  }
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map(item => {
+        const text = formatAiValue(item, depth + 1);
+        return text !== '' ? `• ${text}` : '';
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (typeof value === 'object') {
+    const indent = '  '.repeat(depth);
+    return Object.entries(value as Record<string, unknown>)
+      .map(([k, v]) => {
+        const formatted = formatAiValue(v, depth + 1);
+        if (formatted === '') {
+          return '';
+        }
+        const label = k.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()).trim();
+        return formatted.includes('\n') ? `${indent}${label}:\n${formatted}` : `${indent}${label}: ${formatted}`;
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+  return '';
+}
+
 function formatActionResult(action: IdeaAiAction, result: Record<string, unknown>): string {
   if (action === 'improve') {
     const title = typeof result.title === 'string' ? result.title : '';
@@ -57,7 +91,7 @@ function formatActionResult(action: IdeaAiAction, result: Record<string, unknown
       : '';
     return [sum, pts].filter(Boolean).join('\n\n');
   }
-  return JSON.stringify(result, null, 2);
+  return formatAiValue(result);
 }
 
 export function IdeaAiEnhanceSheet({
@@ -66,7 +100,7 @@ export function IdeaAiEnhanceSheet({
   idea,
   onClose,
   onApplied,
-}: Props): React.JSX.Element {
+}: Props): React.JSX.Element | null {
   const tokens = useTheme();
   const [selectedAction, setSelectedAction] = useState<IdeaAiAction>('improve');
   const [note, setNote] = useState('');
@@ -215,170 +249,106 @@ export function IdeaAiEnhanceSheet({
     onClose,
   ]);
 
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={[styles.backdrop, {backgroundColor: tokens.overlay}]}>
-        <View style={[styles.sheet, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-          <View style={styles.header}>
-            <Text variant="headingMd">AI Idea Studio</Text>
-            <Pressable onPress={onClose}>
-              <Text variant="labelMd" color="secondary">
-                Close
-              </Text>
-            </Pressable>
-          </View>
+  if (!visible) {
+    return null;
+  }
 
-          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-            <View style={styles.chipRow}>
-              {ACTIONS.map(a => {
-                const active = a.key === selectedAction;
-                return (
-                  <Pressable
-                    key={a.key}
-                    onPress={() => setSelectedAction(a.key)}
-                    style={[
-                      styles.chip,
-                      {
-                        borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
-                        backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
-                      },
-                    ]}
-                  >
-                    <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                      {a.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+  return (
+    <Sheet title="AI Idea Studio" onClose={onClose} maxHeight="90%">
+      <View style={styles.body}>
+        <View style={styles.chipRow}>
+          {ACTIONS.map(a => (
+            <Chip
+              key={a.key}
+              label={a.label}
+              role="radio"
+              selected={a.key === selectedAction}
+              onPress={() => setSelectedAction(a.key)}
+            />
+          ))}
+        </View>
+
+        <TextField
+          value={note}
+          onChangeText={setNote}
+          placeholder="Optional focus note for AI..."
+        />
+
+        <View style={styles.row}>
+          <Button label="Run AI action" loading={running} style={styles.flexOne} onPress={() => void runAction(false)} />
+          <Button label="Discussion" size="sm" variant="secondary" disabled={running} onPress={() => void handleDiscussionSummary()} />
+          <Button label="Similar" size="sm" variant="secondary" disabled={running} onPress={() => void handleSimilar()} />
+        </View>
+
+        {errorText != null && (
+          <Text variant="bodySm" color="danger">
+            {errorText}
+          </Text>
+        )}
+
+        {extraInfo != null && (
+          <View style={[styles.compareBox, {borderColor: tokens.borderDefault, backgroundColor: tokens.canvas}]}>
+            <Text variant="bodySm">{extraInfo}</Text>
+          </View>
+        )}
+
+        {proposedText != null && (
+          <View style={styles.compareWrap}>
+            <View style={[styles.compareBox, {borderColor: tokens.borderDefault, backgroundColor: tokens.canvas}]}>
+              <Text variant="labelSm" color="muted">
+                Original
+              </Text>
+              <Text variant="bodySm" color="secondary">
+                {idea.title}
+                {idea.description != null ? `\n${idea.description}` : ''}
+              </Text>
             </View>
 
-            <TextInput
-              value={note}
-              onChangeText={setNote}
-              placeholder="Optional focus note for AI..."
-              placeholderTextColor={tokens.textMuted}
-              style={[
-                styles.input,
-                {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-              ]}
+            <Text variant="labelSm" color="secondary">
+              Proposed enhancement (editable)
+            </Text>
+            {proposedTitle != null && (
+              <TextField
+                value={proposedTitle}
+                onChangeText={setProposedTitle}
+              />
+            )}
+            <TextField
+              value={proposedText}
+              onChangeText={setProposedText}
+              multiline
             />
 
             <View style={styles.row}>
-              <Button label="Run AI action" loading={running} style={styles.flexOne} onPress={() => void runAction(false)} />
-              <Button label="Discussion" size="sm" variant="secondary" disabled={running} onPress={() => void handleDiscussionSummary()} />
-              <Button label="Similar" size="sm" variant="secondary" disabled={running} onPress={() => void handleSimilar()} />
-            </View>
-
-            {errorText != null && (
-              <Text variant="bodySm" color="danger">
-                {errorText}
-              </Text>
-            )}
-
-            {extraInfo != null && (
-              <View style={[styles.compareBox, {borderColor: tokens.borderDefault, backgroundColor: tokens.canvas}]}>
-                <Text variant="bodySm">{extraInfo}</Text>
-              </View>
-            )}
-
-            {proposedText != null && (
-              <View style={styles.compareWrap}>
-                <View style={[styles.compareBox, {borderColor: tokens.borderDefault, backgroundColor: tokens.canvas}]}>
-                  <Text variant="labelSm" color="muted">
-                    Original
-                  </Text>
-                  <Text variant="bodySm" color="secondary">
-                    {idea.title}
-                    {idea.description != null ? `\n${idea.description}` : ''}
-                  </Text>
-                </View>
-
-                <Text variant="labelSm" color="secondary">
-                  Proposed enhancement (editable)
-                </Text>
-                {proposedTitle != null && (
-                  <TextInput
-                    value={proposedTitle}
-                    onChangeText={setProposedTitle}
-                    style={[
-                      styles.input,
-                      {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-                    ]}
-                  />
-                )}
-                <TextInput
-                  value={proposedText}
-                  onChangeText={setProposedText}
-                  multiline
-                  style={[
-                    styles.input,
-                    styles.multiline,
-                    {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-                  ]}
+              {canApply && (
+                <Button
+                  label="Apply to idea"
+                  loading={applying}
+                  style={styles.flexOne}
+                  onPress={() => void handleConfirmApply()}
                 />
-
-                <View style={styles.row}>
-                  {canApply && (
-                    <Button
-                      label="Apply to idea"
-                      loading={applying}
-                      style={styles.flexOne}
-                      onPress={() => void handleConfirmApply()}
-                    />
-                  )}
-                  <Button label="Regenerate" size="sm" variant="secondary" onPress={() => void runAction(true)} />
-                  <Button
-                    label="Discard"
-                    size="sm"
-                    variant="ghost"
-                    onPress={() => {
-                      setProposedTitle(null);
-                      setProposedText(null);
-                    }}
-                  />
-                </View>
-              </View>
-            )}
-          </ScrollView>
-        </View>
+              )}
+              <Button label="Regenerate" size="sm" variant="secondary" onPress={() => void runAction(true)} />
+              <Button
+                label="Discard"
+                size="sm"
+                variant="ghost"
+                onPress={() => {
+                  setProposedTitle(null);
+                  setProposedText(null);
+                }}
+              />
+            </View>
+          </View>
+        )}
       </View>
-    </Modal>
+    </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {flex: 1, justifyContent: 'flex-end'},
-  sheet: {
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    borderTopWidth: hairlineWidth,
-    maxHeight: '90%',
-    paddingBottom: spacing.xl,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: spacing.base,
-    paddingVertical: spacing.md,
-  },
   body: {paddingHorizontal: spacing.base, gap: spacing.sm, paddingBottom: spacing.lg},
   chipRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  chip: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-  },
-  input: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    fontFamily: fontFamilies.sansRegular,
-    fontSize: 14,
-  },
-  multiline: {minHeight: 120, textAlignVertical: 'top'},
   row: {flexDirection: 'row', gap: spacing.sm, alignItems: 'center'},
   flexOne: {flex: 1},
   compareWrap: {gap: spacing.sm, marginTop: spacing.xs},

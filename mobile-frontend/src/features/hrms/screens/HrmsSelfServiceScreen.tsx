@@ -1,14 +1,19 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {RefreshControl, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {MetricCard, MetricGrid} from '../../../components/charts';
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {Segmented} from '../../../design/components/Segmented';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {TextField} from '../../../design/components/TextField';
+import {spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
 import {
   fetchHrmsEmployeePortal,
@@ -16,6 +21,14 @@ import {
   upsertHrmsTaxDeclaration,
   type HrmsEmployeePortal,
 } from '../api';
+
+const CORRECTION_FIELDS = [
+  {key: 'bankAccountNumber', label: 'Bank account'},
+  {key: 'emergencyContact', label: 'Emergency contact'},
+  {key: 'taxId', label: 'Tax / ID'},
+  {key: 'designation', label: 'Designation'},
+  {key: 'OTHER', label: 'Other'},
+] as const;
 
 export function HrmsSelfServiceScreen(): React.JSX.Element {
   const scope = useScope();
@@ -28,9 +41,11 @@ export function HrmsSelfServiceScreen(): React.JSX.Element {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [payDetailsOpen, setPayDetailsOpen] = useState(false);
 
   // Restricted profile correction
-  const [fieldKey, setFieldKey] = useState('bankAccountNumber');
+  const [selectedField, setSelectedField] = useState<(typeof CORRECTION_FIELDS)[number]['key']>('bankAccountNumber');
+  const [customFieldKey, setCustomFieldKey] = useState('');
   const [fieldValue, setFieldValue] = useState('');
   const [corrReason, setCorrReason] = useState('');
 
@@ -59,15 +74,16 @@ export function HrmsSelfServiceScreen(): React.JSX.Element {
   }, [canView, load]);
 
   const handleSubmitCorrection = async (): Promise<void> => {
-    if (fieldKey.trim() === '' || fieldValue.trim() === '' || corrReason.trim() === '' || submitting) {
+    const resolvedField = selectedField === 'OTHER' ? customFieldKey.trim() : selectedField;
+    if (resolvedField === '' || fieldValue.trim() === '' || corrReason.trim() === '' || submitting) {
       return;
     }
     setSubmitting(true);
     setError(null);
     setNotice(null);
     const res = await submitHrmsProfileCorrection(scope, {
-      section: fieldKey.toLowerCase().includes('bank') ? 'BANK' : 'EMPLOYMENT',
-      requestedChanges: {[fieldKey.trim()]: fieldValue.trim()},
+      section: resolvedField.toLowerCase().includes('bank') ? 'BANK' : 'EMPLOYMENT',
+      requestedChanges: {[resolvedField]: fieldValue.trim()},
       reason: corrReason.trim(),
     });
     setSubmitting(false);
@@ -111,226 +127,272 @@ export function HrmsSelfServiceScreen(): React.JSX.Element {
   const counts = portal?.actionCounts;
 
   return (
-    <ScrollView
-      style={{backgroundColor: tokens.canvas}}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl
-          refreshing={loading}
-          onRefresh={(): void => {
-            void load();
-          }}
-          tintColor={tokens.textMuted}
-        />
-      }
+    <KeyboardAvoidingView
+      style={styles.flex}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      {error != null && (
-        <Panel title="Self-service notice">
-          <Text variant="bodySm" color="secondary">
-            {error}
-          </Text>
-        </Panel>
-      )}
-      {notice != null && (
-        <Panel title="Updated">
-          <Text variant="bodySm" color="secondary">
-            {notice}
-          </Text>
-        </Panel>
-      )}
-
-      {emp == null && !loading ? (
-        <Panel title="Account not linked">
-          <Text variant="bodySm" color="secondary">
-            {portal?.message ?? 'Ask HR to link your workspace account to an employee record.'}
-          </Text>
-        </Panel>
-      ) : emp != null ? (
-        <>
-          <Panel title={`${emp.fullName} (${emp.employeeCode})`}>
-            <Text variant="bodySm" color="secondary">
-              {[emp.designation ?? 'Employee', emp.department?.name, emp.branch?.name].filter(Boolean).join(' · ')}
+      <ScrollView
+        style={{backgroundColor: tokens.canvas}}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={loading}
+            onRefresh={(): void => {
+              void load();
+            }}
+            tintColor={tokens.textMuted}
+          />
+        }
+      >
+        {error != null && (
+          <Panel title="Self-service notice">
+            <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+              {error}
             </Text>
-            {counts != null && (
-              <View style={styles.sectionGap}>
-                <MetricGrid>
-                  <MetricCard label="Policies" value={String(counts.pendingPolicies)} />
-                  <MetricCard label="Docs to ack" value={String(counts.pendingDocuments)} />
-                  <MetricCard label="Reviews" value={String(counts.pendingSelfReviews)} />
-                  <MetricCard label="Trainings" value={String(counts.pendingTrainings)} />
-                </MetricGrid>
-              </View>
-            )}
           </Panel>
+        )}
+        {notice != null && (
+          <Panel title="Updated">
+            <Text variant="bodySm" color="success" accessibilityLiveRegion="polite">
+              {notice}
+            </Text>
+          </Panel>
+        )}
 
-          {(() : React.JSX.Element | null => {
-            const pExt = portal as {
-              attendanceSummary?: {
-                present?: number;
-                onDuty?: number;
-                totalWorkMinutes?: number;
-                approvedOvertimeMinutes?: number;
-                currentPeriodKey?: string;
-                lopDayBasis?: string;
-                payableDays?: number;
-                lopDays?: number;
-                lateDeductionDays?: number;
-                periodClosingStatus?: string;
-                allowances?: {totalAmount?: number};
-                overtimeBreakdown?: {
-                  weekdayMinutes?: number;
-                  weekendMinutes?: number;
-                  holidayMinutes?: number;
-                  nightMinutes?: number;
+        {loading && portal == null ? (
+          <View style={styles.sectionGap}>
+            <SkeletonList rows={4} />
+          </View>
+        ) : emp == null && !loading ? (
+          <Panel title="Account not linked">
+            <Text variant="bodySm" color="secondary">
+              {portal?.message ?? 'Ask HR to link your workspace account to an employee record.'}
+            </Text>
+          </Panel>
+        ) : emp != null ? (
+          <>
+            <Panel title={`${emp.fullName} (${emp.employeeCode})`}>
+              <Text variant="bodySm" color="secondary">
+                {[emp.designation ?? 'Employee', emp.department?.name, emp.branch?.name].filter(Boolean).join(' · ')}
+              </Text>
+              {counts != null && (
+                <View style={styles.sectionGap}>
+                  <MetricGrid>
+                    <MetricCard label="Policies" value={String(counts.pendingPolicies)} />
+                    <MetricCard label="Docs to ack" value={String(counts.pendingDocuments)} />
+                    <MetricCard label="Reviews" value={String(counts.pendingSelfReviews)} />
+                    <MetricCard label="Trainings" value={String(counts.pendingTrainings)} />
+                  </MetricGrid>
+                </View>
+              )}
+            </Panel>
+
+            {(() : React.JSX.Element | null => {
+              const pExt = portal as {
+                attendanceSummary?: {
+                  present?: number;
+                  onDuty?: number;
+                  totalWorkMinutes?: number;
+                  approvedOvertimeMinutes?: number;
+                  currentPeriodKey?: string;
+                  lopDayBasis?: string;
+                  payableDays?: number;
+                  lopDays?: number;
+                  lateDeductionDays?: number;
+                  periodClosingStatus?: string;
+                  allowances?: {totalAmount?: number};
+                  overtimeBreakdown?: {
+                    weekdayMinutes?: number;
+                    weekendMinutes?: number;
+                    holidayMinutes?: number;
+                    nightMinutes?: number;
+                  };
                 };
-              };
-              compOffSummary?: {activeDays?: number; nextExpiryDate?: string | null; nextExpiringDays?: number};
-              leaveAttendanceConflicts?: Array<{dateKey?: string; code?: string}>;
-              retroAdjustments?: Array<{id: string; status: string}>;
-            } | null;
-            const att = pExt?.attendanceSummary;
-            if (!att) {
-              return null;
-            }
-            const compOff = pExt?.compOffSummary;
-            const conflictsCount = pExt?.leaveAttendanceConflicts?.length ?? 0;
-            const retroCount = pExt?.retroAdjustments?.length ?? 0;
-            return (
-              <Panel title={`Attendance & cycle (${att.currentPeriodKey ?? 'Current'})`}>
+                compOffSummary?: {activeDays?: number; nextExpiryDate?: string | null; nextExpiringDays?: number};
+                leaveAttendanceConflicts?: Array<{dateKey?: string; code?: string}>;
+                retroAdjustments?: Array<{id: string; status: string}>;
+              } | null;
+              const att = pExt?.attendanceSummary;
+              if (!att) {
+                return null;
+              }
+              const compOff = pExt?.compOffSummary;
+              const conflictsCount = pExt?.leaveAttendanceConflicts?.length ?? 0;
+              const retroCount = pExt?.retroAdjustments?.length ?? 0;
+              return (
+                <Panel title={`Attendance & cycle (${att.currentPeriodKey ?? 'Current'})`}>
+                  <MetricGrid>
+                    <MetricCard label="Payable / LOP" value={`${att.payableDays ?? 0} / ${att.lopDays ?? 0}d`} />
+                    <MetricCard label="Worked hrs" value={`${((att.totalWorkMinutes ?? 0) / 60).toFixed(1)}h`} />
+                    <MetricCard label="Approved OT" value={`${((att.approvedOvertimeMinutes ?? 0) / 60).toFixed(1)}h`} />
+                    <MetricCard label="Comp-Off" value={`${compOff?.activeDays ?? 0}d`} />
+                  </MetricGrid>
+                  <View style={styles.sectionGap}>
+                    <MoreOptionsToggle
+                      label="Detailed pay hours & overtime"
+                      summary={`${String(att.lopDayBasis ?? 'Calendar days').replace(/_/g, ' ')} · Late ded. ${att.lateDeductionDays ?? 0}d`}
+                      expanded={payDetailsOpen}
+                      onToggle={() => setPayDetailsOpen(v => !v)}
+                    >
+                      <View style={styles.rowGap}>
+                        <Text variant="numericTabular" color="secondary">
+                          Basis {String(att.lopDayBasis ?? 'CALENDAR_DAYS').replace(/_/g, ' ')} · Late deduction {att.lateDeductionDays ?? 0}d · Allowances {Number(att.allowances?.totalAmount ?? 0).toLocaleString()}
+                        </Text>
+                        <Text variant="numericTabular" color="muted">
+                          Weekday {((att.overtimeBreakdown?.weekdayMinutes ?? 0) / 60).toFixed(1)}h · Weekend {((att.overtimeBreakdown?.weekendMinutes ?? 0) / 60).toFixed(1)}h · Holiday {((att.overtimeBreakdown?.holidayMinutes ?? 0) / 60).toFixed(1)}h · Night {((att.overtimeBreakdown?.nightMinutes ?? 0) / 60).toFixed(1)}h
+                        </Text>
+                        {(compOff?.nextExpiryDate != null || conflictsCount > 0 || retroCount > 0) && (
+                          <Text variant="caption" color="muted">
+                            {[
+                              compOff?.nextExpiryDate ? `Comp-Off expires ${compOff.nextExpiryDate}` : null,
+                              conflictsCount > 0 ? `${conflictsCount} conflict notice(s)` : null,
+                              retroCount > 0 ? `${retroCount} retro adjustment(s)` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </Text>
+                        )}
+                      </View>
+                    </MoreOptionsToggle>
+                  </View>
+                </Panel>
+              );
+            })()}
+
+            {portal?.compensationSummary != null && (
+              <Panel title="Compensation & payslips">
                 <MetricGrid>
-                  <MetricCard label="Payable / LOP" value={`${att.payableDays ?? 0} / ${att.lopDays ?? 0}d`} />
-                  <MetricCard label="Worked hrs" value={`${((att.totalWorkMinutes ?? 0) / 60).toFixed(1)}h`} />
-                  <MetricCard label="Approved OT" value={`${((att.approvedOvertimeMinutes ?? 0) / 60).toFixed(1)}h`} />
-                  <MetricCard label="Comp-Off" value={`${compOff?.activeDays ?? 0}d`} />
+                  <MetricCard label="Annual CTC" value={portal.compensationSummary.annualCtc} />
+                  <MetricCard label="Monthly net" value={portal.compensationSummary.monthlyNetEstimate} />
                 </MetricGrid>
                 <View style={styles.sectionGap}>
-                  <Text variant="caption" color="secondary">
-                    {`Basis ${String(att.lopDayBasis ?? 'CALENDAR_DAYS').replace(/_/g, ' ')} · Late ded. ${att.lateDeductionDays ?? 0}d · Allow. ${Number(att.allowances?.totalAmount ?? 0).toLocaleString()}`}
-                  </Text>
-                  <Text variant="caption" color="muted">
-                    {`OT (WD/WK/HL/NG): ${((att.overtimeBreakdown?.weekdayMinutes ?? 0) / 60).toFixed(1)}/${((att.overtimeBreakdown?.weekendMinutes ?? 0) / 60).toFixed(1)}/${((att.overtimeBreakdown?.holidayMinutes ?? 0) / 60).toFixed(1)}/${((att.overtimeBreakdown?.nightMinutes ?? 0) / 60).toFixed(1)}h`}
-                    {compOff?.nextExpiryDate ? ` · Exp ${compOff.nextExpiryDate}` : ''}
-                    {conflictsCount > 0 ? ` · ${conflictsCount} conflict notice(s)` : ''}
-                    {retroCount > 0 ? ` · ${retroCount} retro adj.` : ''}
-                  </Text>
+                  <Button
+                    label={revealSalary ? 'Mask salary amounts' : 'Reveal salary amounts'}
+                    icon={revealSalary ? 'eye-off' : 'eye'}
+                    variant="secondary"
+                    accessibilityLabel={revealSalary ? 'Hide salary figures' : 'Reveal salary figures'}
+                    onPress={(): void => setRevealSalary(v => !v)}
+                  />
                 </View>
               </Panel>
-            );
-          })()}
+            )}
 
-          {portal?.compensationSummary != null && (
-            <Panel title="Compensation & payslips">
-              <MetricGrid>
-                <MetricCard label="Annual CTC" value={portal.compensationSummary.annualCtc} />
-                <MetricCard label="Monthly net" value={portal.compensationSummary.monthlyNetEstimate} />
-              </MetricGrid>
-              <View style={styles.sectionGap}>
+            {portal != null && portal.payslips.length > 0 && (
+              <>
+                <SectionHeader title="Published payslips" />
+                {portal.payslips.slice(0, 6).map(ps => (
+                  <ListRow
+                    key={ps.id}
+                    title={ps.periodKey}
+                    subtitle={ps.payslipNumber}
+                    meta={revealSalary ? `${ps.currency} ${String(ps.netPay)}` : `${ps.currency} ••••••`}
+                  />
+                ))}
+              </>
+            )}
+
+            <SectionHeader title="Fiscal tax declaration" />
+            <Panel title={`FY ${portal?.fiscalYear ?? '2026-27'}`}>
+              <View style={styles.rowGap}>
+                <Segmented
+                  style={styles.segZero}
+                  options={[
+                    {value: 'NEW_REGIME', label: 'New regime'},
+                    {value: 'OLD_REGIME', label: 'Old regime'},
+                  ]}
+                  value={taxRegime}
+                  onChange={v => setTaxRegime(v as 'NEW_REGIME' | 'OLD_REGIME')}
+                />
+                <TextField
+                  label="Section 80C declared amount"
+                  value={section80C}
+                  onChangeText={setSection80C}
+                  keyboardType="numeric"
+                  placeholder="Section 80C declared amount"
+                  accessibilityLabel="Section 80C declared amount"
+                />
                 <Button
-                  label={revealSalary ? 'Mask salary amounts' : 'Reveal salary amounts'}
-                  variant="secondary"
-                  onPress={(): void => setRevealSalary(v => !v)}
+                  label={submitting ? 'Submitting…' : 'Submit tax declaration'}
+                  loading={submitting}
+                  disabled={submitting}
+                  accessibilityLabel="Submit tax declaration"
+                  onPress={(): void => {
+                    void handleSubmitTax();
+                  }}
                 />
               </View>
             </Panel>
-          )}
 
-          {portal != null && portal.payslips.length > 0 && (
-            <>
-              <SectionHeader title="Published payslips" />
-              {portal.payslips.slice(0, 6).map(ps => (
-                <ListRow
-                  key={ps.id}
-                  title={ps.periodKey}
-                  subtitle={ps.payslipNumber}
-                  meta={revealSalary ? `${ps.currency} ${String(ps.netPay)}` : `${ps.currency} ••••••`}
+            <SectionHeader title="Request profile correction" />
+            <Panel title="Encrypted HR review">
+              <View style={styles.rowGap}>
+                <Text variant="labelSm" color="secondary">
+                  What needs correcting?
+                </Text>
+                <View style={styles.chipWrap} accessibilityRole="radiogroup" accessibilityLabel="Profile correction field">
+                  {CORRECTION_FIELDS.map(f => (
+                    <Chip
+                      key={f.key}
+                      label={f.label}
+                      role="radio"
+                      selected={selectedField === f.key}
+                      onPress={() => setSelectedField(f.key)}
+                    />
+                  ))}
+                </View>
+                {selectedField === 'OTHER' && (
+                  <TextField
+                    label="Specify field"
+                    value={customFieldKey}
+                    onChangeText={setCustomFieldKey}
+                    placeholder="Enter field name"
+                  />
+                )}
+                <TextField
+                  label="Requested new value"
+                  value={fieldValue}
+                  onChangeText={setFieldValue}
+                  placeholder="Enter updated details"
                 />
-              ))}
-            </>
-          )}
+                <TextField
+                  label="Reason for correction"
+                  value={corrReason}
+                  onChangeText={setCorrReason}
+                  placeholder="Why should HR update this?"
+                />
+                <Button
+                  label={submitting ? 'Submitting…' : 'Submit correction request'}
+                  loading={submitting}
+                  disabled={submitting}
+                  accessibilityLabel="Submit profile correction request"
+                  onPress={(): void => {
+                    void handleSubmitCorrection();
+                  }}
+                />
+              </View>
+            </Panel>
 
-          <SectionHeader title="Fiscal tax declaration" />
-          <Panel title={`FY ${portal?.fiscalYear ?? '2026-27'}`}>
-            <View style={styles.rowGap}>
-              <Button
-                label={taxRegime === 'NEW_REGIME' ? 'Regime: New (tap to switch)' : 'Regime: Old (tap to switch)'}
-                variant="secondary"
-                onPress={(): void => setTaxRegime(r => (r === 'NEW_REGIME' ? 'OLD_REGIME' : 'NEW_REGIME'))}
-              />
-              <TextInput
-                value={section80C}
-                onChangeText={setSection80C}
-                keyboardType="numeric"
-                placeholder="Section 80C declared amount"
-                placeholderTextColor={tokens.textMuted}
-                style={[styles.input, {borderColor: tokens.hairline, color: tokens.textPrimary, backgroundColor: tokens.surface}]}
-              />
-              <Button
-                label={submitting ? 'Submitting…' : 'Submit tax declaration'}
-                disabled={submitting}
-                onPress={(): void => {
-                  void handleSubmitTax();
-                }}
-              />
-            </View>
-          </Panel>
-
-          <SectionHeader title="Request restricted profile correction" />
-          <Panel title="Encrypted HR review">
-            <View style={styles.rowGap}>
-              <TextInput
-                value={fieldKey}
-                onChangeText={setFieldKey}
-                placeholder="Field name (e.g. bankAccountNumber, designation)"
-                placeholderTextColor={tokens.textMuted}
-                style={[styles.input, {borderColor: tokens.hairline, color: tokens.textPrimary, backgroundColor: tokens.surface}]}
-              />
-              <TextInput
-                value={fieldValue}
-                onChangeText={setFieldValue}
-                placeholder="Requested new value"
-                placeholderTextColor={tokens.textMuted}
-                style={[styles.input, {borderColor: tokens.hairline, color: tokens.textPrimary, backgroundColor: tokens.surface}]}
-              />
-              <TextInput
-                value={corrReason}
-                onChangeText={setCorrReason}
-                placeholder="Reason for correction"
-                placeholderTextColor={tokens.textMuted}
-                style={[styles.input, {borderColor: tokens.hairline, color: tokens.textPrimary, backgroundColor: tokens.surface}]}
-              />
-              <Button
-                label={submitting ? 'Submitting…' : 'Submit correction request'}
-                disabled={submitting}
-                onPress={(): void => {
-                  void handleSubmitCorrection();
-                }}
-              />
-            </View>
-          </Panel>
-
-          {portal != null && portal.correctionRequests.length > 0 && (
-            <>
-              <SectionHeader title="Correction history" />
-              {portal.correctionRequests.slice(0, 6).map(c => (
-                <ListRow key={c.id} title={`${c.requestNumber} · ${c.section}`} subtitle={c.reason} meta={c.status} />
-              ))}
-            </>
-          )}
-        </>
-      ) : null}
-    </ScrollView>
+            {portal != null && portal.correctionRequests.length > 0 && (
+              <>
+                <SectionHeader title="Correction history" />
+                {portal.correctionRequests.slice(0, 6).map(c => (
+                  <ListRow key={c.id} title={`${c.requestNumber} · ${c.section}`} subtitle={c.reason} meta={c.status} />
+                ))}
+              </>
+            )}
+          </>
+        ) : null}
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: {flex: 1},
   content: {paddingBottom: spacing['2xl']},
   sectionGap: {marginTop: spacing.md},
   rowGap: {gap: spacing.sm},
-  input: {
-    borderWidth: 1,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    fontSize: 14,
-  },
+  segZero: {marginHorizontal: 0, marginVertical: 0},
+  chipWrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
 });

@@ -12,23 +12,25 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useState} from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {ActionMenuSheet, ConfirmActionSheet, type ActionMenuItem} from '../../../design/components/ActionMenuSheet';
+import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
+import {Icon} from '../../../design/components/Icon';
+import {IconButton} from '../../../design/components/IconButton';
+import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
-import {useTheme, spacing, radius} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {SkeletonList} from '../../../design/components/Skeleton';
+import {Text} from '../../../design/components/Text';
+import {Toast} from '../../../design/components/Toast';
+import {spacing, useTheme} from '../../../design/theme';
+import {triggerHaptic} from '../../../infrastructure/haptics/hapticsAdapter';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {realtimeClient, useRealtimeEventSubscription, type RealtimeDomainEvent} from '../../../infrastructure/realtime';
 import type {TasksStackParamList} from '../../../navigation/types';
@@ -58,7 +60,7 @@ import {RelationsSection} from '../structure/RelationsSection';
 import {SubtasksSection} from '../structure/SubtasksSection';
 import {TimeTrackingSection} from '../time/TimeTrackingSection';
 import {PRIORITY_NAMES, dueLabel, isClosed} from '../workspace/logic';
-import {Avatar, Icon, Sheet, SheetRow, Skeleton} from '../workspace/ui';
+import {Avatar} from '../workspace/ui';
 
 import {ActivityTab, WatchersPanel} from './ActivityAndWatchers';
 import {CommentsTab} from './CommentsTab';
@@ -86,6 +88,10 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   const [managingLabels, setManagingLabels] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [confirmTrashOpen, setConfirmTrashOpen] = useState(false);
+  const [moreMeta, setMoreMeta] = useState(false);
+  const [morePanels, setMorePanels] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [picking, setPicking] = useState<'status' | 'priority' | 'due' | 'assignees' | null>(null);
   const insets = useSafeAreaInsets();
   const [typingNames, setTypingNames] = useState<string[]>([]);
@@ -124,18 +130,22 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
       const headerButtons = (): React.JSX.Element => (
         <View style={styles.headerActions}>
           {canUpdate === 'allowed' && !trashed && (
-            <Pressable onPress={() => setEditing(true)} accessibilityRole="button" accessibilityLabel="Edit task" style={styles.headerBtn}>
-              <Text style={{fontFamily: fontFamilies.sansSemiBold, color: tokens.brandPrimary, fontSize: 15}}>Edit</Text>
-            </Pressable>
+            <Button label="Edit" variant="ghost" size="sm" onPress={() => setEditing(true)} accessibilityLabel="Edit task" />
           )}
-          <Pressable onPress={() => setMenu(true)} accessibilityRole="button" accessibilityLabel="More task actions" style={styles.headerBtn}>
-            <Icon name="more" color={tokens.textPrimary} />
-          </Pressable>
+          <IconButton icon="more" label="More task actions" color={tokens.textPrimary} onPress={() => setMenu(true)} />
         </View>
       );
       navigation.setOptions({title: taskQuery.data.taskKey ?? 'Task', headerRight: headerButtons});
     }
-  }, [navigation, taskQuery.data, canUpdate, tokens.brandPrimary, tokens.textPrimary]);
+  }, [navigation, taskQuery.data, canUpdate, tokens.textPrimary]);
+
+  useEffect(() => {
+    if (notice == null) {
+      return;
+    }
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   // Repo unit 10: join the task room for presence and task-scoped events; announce viewing.
   useEffect(() => {
@@ -226,7 +236,7 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
             }
             taskQuery.refresh();
           } else {
-            Alert.alert('Action failed', result.problem?.detail ?? 'Something went wrong.');
+            setNotice(result.problem?.detail ?? 'Action failed. Please try again.');
           }
         }
       } finally {
@@ -238,18 +248,17 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
 
   if (scope != null && route.params.workspaceId !== scope.workspaceId) {
     return (
-      <View style={[styles.center, {backgroundColor: tokens.canvas}]}>
-        <Text style={[styles.errorText, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
-          This task belongs to another workspace. Switch workspace to open it.
-        </Text>
-      </View>
+      <ScreenState
+        kind="error"
+        message="This task belongs to another workspace. Switch workspace to open it."
+      />
     );
   }
 
   if (scope == null || taskQuery.status === 'loading') {
     return (
       <View style={[styles.scroll, {backgroundColor: tokens.canvas}]}>
-        <Skeleton rows={6} />
+        <SkeletonList rows={6} leading="circle" label="Loading task" />
       </View>
     );
   }
@@ -257,20 +266,17 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   // An offline refresh keeps the task already on screen.
   if (taskQuery.status === 'error' || (taskQuery.status === 'offline' && taskQuery.data == null) || taskQuery.status === 'denied') {
     return (
-      <View style={[styles.center, {backgroundColor: tokens.canvas}]}>
-        <Text style={[styles.errorText, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
-          {taskQuery.error ?? 'Could not load task.'}
-        </Text>
-        <Pressable onPress={taskQuery.refresh} accessibilityRole="button" style={styles.headerBtn}>
-          <Text style={{fontFamily: fontFamilies.sansMedium, color: tokens.brandPrimary, fontSize: 14}}>Try again</Text>
-        </Pressable>
-      </View>
+      <ScreenState
+        kind={taskQuery.status}
+        message={taskQuery.error ?? 'Could not load task.'}
+        onRetry={taskQuery.refresh}
+      />
     );
   }
 
   const task = taskQuery.data;
   if (task == null) {
-    return <View style={[styles.center, {backgroundColor: tokens.canvas}]} />;
+    return <ScreenState kind="error" message="Task could not be loaded." onRetry={refreshDetail} />;
   }
 
   const isCompleted = task.completedAt != null;
@@ -307,22 +313,11 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
         invalidateScoped(['me-tasks'], scope);
         (navigation as unknown as {push: (n: string, p: object) => void}).push('TaskDetail', {taskId: result.data.id, workspaceId: scope.workspaceId});
       } else {
-        Alert.alert('Could not duplicate', result.problem.detail ?? 'Something went wrong.');
+        setNotice(result.problem.detail ?? 'Could not duplicate task.');
       }
     } finally {
       setActing(null);
     }
-  };
-
-  const confirmTrash = (): void =>
-    Alert.alert('Move this task to trash?', task.title, [
-      {text: 'Cancel', style: 'cancel'},
-      {text: 'Move to trash', style: 'destructive', onPress: () => void performAction('trash', () => trashTask(scope, taskId))},
-    ]);
-
-  const fromMenu = (run: () => void) => (): void => {
-    setMenu(false);
-    run();
   };
 
   // The one persistent action for the state the task is in.
@@ -335,20 +330,74 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
           ? canReopen === 'allowed' ? {label: 'Reopen task', key: 'reopen', run: () => void performAction('reopen', () => reopenTask(scope, taskId))} : null
           : canComplete === 'allowed' ? {label: 'Complete task', key: 'complete', run: () => setCompleting(true)} : null;
 
+  const hasSecondaryMeta =
+    task.startDate != null ||
+    task.taskList != null ||
+    task.creator?.displayName != null ||
+    (task.owner?.displayName != null && task.owner.id !== task.creator?.id) ||
+    task.estimatedMinutes != null;
+
+  const menuItems: ActionMenuItem[] = [];
+  if (editable) {
+    menuItems.push({key: 'edit', icon: 'edit', label: 'Edit task', onPress: () => setEditing(true)});
+  }
+  if (!isTrashed && (task.requiresCompletionProof === true || task.requiresLocationVerification === true)) {
+    menuItems.push({
+      key: 'requirements',
+      icon: 'check-circle',
+      label: isCompleted ? 'Proof and on-site checks' : 'Completion requirements',
+      onPress: () => setCompleting(true),
+    });
+  }
+  if (!isTrashed && canDuplicate === 'allowed') {
+    menuItems.push({key: 'duplicate', icon: 'copy', label: 'Duplicate', onPress: () => void duplicate()});
+  }
+  if (!isTrashed && canStructure === 'allowed') {
+    menuItems.push({key: 'reparent', icon: 'layers', label: 'Move under another task', onPress: () => setReparenting(true)});
+  }
+  if (!isTrashed && canStructure === 'allowed' && task.parentTaskId != null) {
+    menuItems.push({
+      key: 'promote',
+      icon: 'external-link',
+      label: 'Make a top-level task',
+      onPress: () => void performAction('promote', () => reparentTask(scope, taskId, null)),
+    });
+  }
+  if (!isArchived && !isTrashed && canArchive === 'allowed') {
+    menuItems.push({
+      key: 'archive',
+      icon: 'folder',
+      label: 'Archive',
+      onPress: () => void performAction('archive', () => archiveTask(scope, taskId)),
+    });
+  }
+  if (!isTrashed && canTrash === 'allowed') {
+    menuItems.push({
+      key: 'trash',
+      icon: 'trash',
+      label: 'Move to trash',
+      destructive: true,
+      onPress: () => setConfirmTrashOpen(true),
+    });
+  }
+  menuItems.push({key: 'refresh', icon: 'refresh', label: 'Refresh', onPress: refreshDetail});
+
   return (
     <>
     <ScrollView style={[styles.scroll, {backgroundColor: tokens.canvas}]} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       {!online && <SyncNotice stale offline syncedAt={null} />}
       <View style={[styles.titleBlock, {backgroundColor: tokens.surface}]}>
-        <Text accessibilityRole="header" style={[styles.title, {fontFamily: fontFamilies.sansSemiBold, color: done ? tokens.textMuted : tokens.textPrimary}]}>{task.title}</Text>
+        <Text variant="headingMd" color={done ? 'muted' : 'primary'} accessibilityRole="header">
+          {task.title}
+        </Text>
         {task.taskKey != null && (
-          <Text style={[styles.taskKey, {fontFamily: fontFamilies.monoRegular, color: tokens.textMuted}]}>
+          <Text variant="codeRegular" color="muted">
             {task.taskKey}
             {isTrashed ? ' · In trash' : isArchived ? ' · Archived' : ''}
           </Text>
         )}
         {viewerNames.length > 0 && (
-          <Text style={[styles.presence, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]} accessibilityLiveRegion="polite">
+          <Text variant="caption" color="muted" accessibilityLiveRegion="polite">
             {viewerNames.length === 1 ? `${viewerNames[0]} is also viewing` : `${viewerNames.length} others are viewing`}
           </Text>
         )}
@@ -382,24 +431,38 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
           onPress={canAssign === 'allowed' && !isTrashed && !isArchived ? () => setPicking('assignees') : undefined}
         />
         <Property label="Due date" value={due?.text ?? 'None'} valueColor={due?.overdue === true ? tokens.semanticDanger : undefined} onPress={editable ? () => setPicking('due') : undefined} />
-        {task.startDate != null && <Property label="Start date" value={task.startDate.slice(0, 10)} />}
         <Property label="Project" value={task.project?.name ?? 'None'} />
-        {task.taskList != null && <Property label="List" value={task.taskList.name} />}
-        {task.creator?.displayName != null && <Property label="Creator" value={task.creator.displayName} />}
-        {task.owner?.displayName != null && task.owner.id !== task.creator?.id && <Property label="Owner" value={task.owner.displayName} />}
-        {task.estimatedMinutes != null && <Property label="Estimate" value={`${task.estimatedMinutes} min`} />}
+        {hasSecondaryMeta && (
+          <View style={styles.metaDisclosure}>
+            <MoreOptionsToggle label="More details" expanded={moreMeta} onToggle={() => setMoreMeta(v => !v)}>
+              {task.startDate != null && <Property label="Start date" value={task.startDate.slice(0, 10)} />}
+              {task.taskList != null && <Property label="List" value={task.taskList.name} />}
+              {task.creator?.displayName != null && <Property label="Creator" value={task.creator.displayName} />}
+              {task.owner?.displayName != null && task.owner.id !== task.creator?.id && <Property label="Owner" value={task.owner.displayName} />}
+              {task.estimatedMinutes != null && <Property label="Estimate" value={`${task.estimatedMinutes} min`} />}
+            </MoreOptionsToggle>
+          </View>
+        )}
       </View>
 
       <View style={[styles.block, styles.padded, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
-        <Text style={[styles.blockTitle, {fontFamily: fontFamilies.sansMedium, color: tokens.textMuted}]}>Description</Text>
+        <Text variant="caption" color="muted">
+          Description
+        </Text>
         {task.description != null && task.description.length > 0 ? (
-          <Text selectable style={[styles.desc, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary}]}>{task.description}</Text>
+          <Text variant="bodyLg" selectable>
+            {task.description}
+          </Text>
         ) : editable ? (
           <Pressable onPress={() => setEditing(true)} accessibilityRole="button" style={styles.addRow}>
-            <Text style={{fontFamily: fontFamilies.sansRegular, color: tokens.brandPrimary, fontSize: 14}}>Add a description</Text>
+            <Text variant="bodyMd" color="brand">
+              Add a description
+            </Text>
           </Pressable>
         ) : (
-          <Text style={[styles.desc, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>None</Text>
+          <Text variant="bodyLg" color="muted">
+            None
+          </Text>
         )}
       </View>
 
@@ -407,11 +470,11 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
       {((task.labels ?? []).length > 0 || canManageLabels === 'allowed') && (
         <View style={[styles.block, styles.padded, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
           <View style={styles.labelHead}>
-            <Text style={[styles.blockTitle, {fontFamily: fontFamilies.sansMedium, color: tokens.textMuted}]}>Labels</Text>
+            <Text variant="caption" color="muted">
+              Labels
+            </Text>
             {canManageLabels === 'allowed' && (
-              <Pressable onPress={() => setManagingLabels(true)} accessibilityRole="button" accessibilityLabel="Manage workspace labels" style={styles.smallBtn}>
-                <Text style={{fontFamily: fontFamilies.sansMedium, color: tokens.brandPrimary, fontSize: 13}}>Manage</Text>
-              </Pressable>
+              <Button label="Manage" variant="ghost" size="sm" onPress={() => setManagingLabels(true)} accessibilityLabel="Manage workspace labels" />
             )}
           </View>
           <View style={styles.chips}>
@@ -419,21 +482,13 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
               const id = l.labelId ?? l.label?.id;
               const name = l.label?.name ?? 'Label';
               return id == null ? null : (
-                <View key={id} style={[styles.chip, {borderColor: tokens.borderDefault}]}>
-                  <Text style={{fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary, fontSize: 12}}>{name}</Text>
-                  {canLabel === 'allowed' && !isTrashed ? (
-                    <Pressable
-                      onPress={() => void performAction(`label-${id}`, () => detachTaskLabel(scope, taskId, id))}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove label ${name}`}
-                      style={styles.chipX}
-                    >
-                      <Icon name="close" color={tokens.textMuted} size={12} />
-                    </Pressable>
-                  ) : (
-                    <View style={styles.chipPad} />
-                  )}
-                </View>
+                <Chip
+                  key={id}
+                  label={name}
+                  {...(canLabel === 'allowed' && !isTrashed
+                    ? {onRemove: () => void performAction(`label-${id}`, () => detachTaskLabel(scope, taskId, id))}
+                    : {})}
+                />
               );
             })}
           </View>
@@ -447,56 +502,65 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
         onOpenApproval={approvalId => openApproval(approvalId)}
       />
 
-      {/* Execution */}
+      {/* Primary Execution & Secondary Panels */}
       <View style={styles.sections}>
         {!isTrashed && task.locationVerificationConfig != null && task.locationVerificationConfig !== '' && (
           <LocationPanel scope={scope} taskId={taskId} onChanged={afterEdit} />
         )}
         <SubtasksSection scope={scope} taskId={taskId} />
         <ChecklistsSection scope={scope} taskId={taskId} />
-        <RelationsSection scope={scope} taskId={taskId} />
-        <DependenciesSection scope={scope} taskId={taskId} />
-        <CustomFieldsSection scope={scope} taskId={taskId} taskVersion={task.version} canEdit={canUpdate === 'allowed'} />
-        <TimeTrackingSection scope={scope} taskId={taskId} />
-        <ScheduleSection scope={scope} task={task} onChanged={afterEdit} />
+        <MoreOptionsToggle
+          label="More task panels"
+          summary="Relations, dependencies, time, schedule, fields"
+          expanded={morePanels}
+          onToggle={() => setMorePanels(v => !v)}
+        >
+          <View style={styles.panelStack}>
+            <RelationsSection scope={scope} taskId={taskId} />
+            <DependenciesSection scope={scope} taskId={taskId} />
+            <CustomFieldsSection scope={scope} taskId={taskId} taskVersion={task.version} canEdit={canUpdate === 'allowed'} />
+            <TimeTrackingSection scope={scope} taskId={taskId} />
+            <ScheduleSection scope={scope} task={task} onChanged={afterEdit} />
+          </View>
+        </MoreOptionsToggle>
       </View>
       </>
       )}
     </ScrollView>
 
     {primary != null && tab !== 'comments' && (
-      <View style={[styles.bottomBar, {backgroundColor: tokens.surface, borderTopColor: tokens.hairline, paddingBottom: spacing.sm + (insets.bottom > 0 ? spacing.xs : 0)}]}>
-        <Pressable
-          onPress={primary.run}
-          disabled={acting != null || !online}
-          accessibilityRole="button"
-          accessibilityState={{disabled: acting != null || !online, busy: acting === primary.key}}
-          style={[styles.primary, {backgroundColor: online ? tokens.brandPrimary : tokens.textDisabled}]}
-        >
-          {acting === primary.key ? (
-            <ActivityIndicator size="small" color={tokens.textOnBrand} />
-          ) : (
-            <Text style={{fontFamily: fontFamilies.sansSemiBold, color: tokens.textOnBrand, fontSize: 15}}>{online ? primary.label : `${primary.label} needs a connection`}</Text>
-          )}
-        </Pressable>
+      <View style={[styles.bottomBar, {backgroundColor: tokens.surface, borderTopColor: tokens.hairline, paddingBottom: Math.max(insets.bottom, spacing.sm)}]}>
+        <View style={styles.primaryWrap}>
+          <Button
+            label={online ? primary.label : `${primary.label} needs a connection`}
+            variant="primary"
+            size="lg"
+            fullWidth
+            loading={acting === primary.key}
+            disabled={acting != null || !online}
+            onPress={primary.run}
+          />
+        </View>
       </View>
     )}
 
-    {menu && (
-      <Sheet title={task.title} onClose={() => setMenu(false)}>
-        {!isTrashed && (task.requiresCompletionProof === true || task.requiresLocationVerification === true) && (
-          <SheetRow label={isCompleted ? 'Proof and on-site checks' : 'Completion requirements'} onPress={fromMenu(() => setCompleting(true))} />
-        )}
-        {!isTrashed && canDuplicate === 'allowed' && <SheetRow label="Duplicate" onPress={fromMenu(() => void duplicate())} />}
-        {!isTrashed && canStructure === 'allowed' && <SheetRow label="Move under another task" onPress={fromMenu(() => setReparenting(true))} />}
-        {!isTrashed && canStructure === 'allowed' && task.parentTaskId != null && (
-          <SheetRow label="Make a top-level task" onPress={fromMenu(() => void performAction('promote', () => reparentTask(scope, taskId, null)))} />
-        )}
-        {!isArchived && !isTrashed && canArchive === 'allowed' && <SheetRow label="Archive" onPress={fromMenu(() => void performAction('archive', () => archiveTask(scope, taskId)))} />}
-        {!isTrashed && canTrash === 'allowed' && <SheetRow label="Move to trash" danger onPress={fromMenu(confirmTrash)} />}
-        <SheetRow label="Refresh" onPress={fromMenu(refreshDetail)} />
-      </Sheet>
-    )}
+    {notice != null && <Toast message={notice} />}
+
+    <ActionMenuSheet visible={menu} title={task.title} items={menuItems} onClose={() => setMenu(false)} />
+
+    <ConfirmActionSheet
+      visible={confirmTrashOpen}
+      title="Move this task to trash?"
+      summary={task.title}
+      confirmLabel="Move to trash"
+      destructive
+      busy={acting === 'trash'}
+      onClose={() => setConfirmTrashOpen(false)}
+      onConfirm={() => {
+        setConfirmTrashOpen(false);
+        void performAction('trash', () => trashTask(scope, taskId));
+      }}
+    />
 
     {(picking === 'status' || picking === 'priority') && (
       <FieldPicker
@@ -557,14 +621,17 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
           setCompleting(false);
           refreshDetail();
         }}
-        onCompleted={afterEdit}
+        onCompleted={() => {
+          triggerHaptic('success');
+          afterEdit();
+        }}
         onOpenApproval={openApproval}
       />
     )}
     {editing && (
       <EditTaskSheet scope={scope} task={task} visible={editing} onClose={() => setEditing(false)} onSaved={afterEdit} />
     )}
-    {reparenting && (
+      {reparenting && (
       <ReparentPicker
         scope={scope}
         task={task}
@@ -573,6 +640,7 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
           setReparenting(false);
           afterEdit();
         }}
+        onError={msg => setNotice(msg)}
       />
     )}
     {managingLabels && <LabelManagerSheet scope={scope} onClose={() => { setManagingLabels(false); refreshDetail(); }} />}
@@ -586,11 +654,13 @@ function ReparentPicker({
   task,
   onClose,
   onDone,
+  onError,
 }: {
   scope: NonNullable<ReturnType<typeof useScope>>;
   task: TaskDetail;
   onClose: () => void;
   onDone: () => void;
+  onError: (msg: string) => void;
 }): React.JSX.Element {
   const projectId = task.projectId ?? task.project?.id ?? undefined;
   const candidates = useScopedQuery({
@@ -634,7 +704,7 @@ function ReparentPicker({
             return;
           }
           if (!result.ok) {
-            Alert.alert('Could not move the task', result.problem.detail ?? 'Something went wrong.');
+            onError(result.problem.detail ?? 'Could not move the task.');
             return;
           }
           onDone();
@@ -707,10 +777,14 @@ function Property({
       accessibilityHint={onPress != null ? 'Change' : undefined}
       style={({pressed}) => [propertyStyles.row, {backgroundColor: pressed ? tokens.surfaceElevated : 'transparent'}]}
     >
-      <Text style={[propertyStyles.label, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>{label}</Text>
+      <Text variant="labelSm" color="muted" style={propertyStyles.label}>
+        {label}
+      </Text>
       <View style={propertyStyles.value}>
         {avatar != null && <Avatar name={avatar.displayName} url={avatar.avatarUrl} size={20} />}
-        <Text numberOfLines={2} style={[propertyStyles.text, {fontFamily: fontFamilies.sansRegular, color: valueColor ?? tokens.textPrimary}]}>{value}</Text>
+        <Text variant="bodyMd" numberOfLines={2} style={[propertyStyles.text, valueColor != null ? {color: valueColor} : null]}>
+          {value}
+        </Text>
       </View>
       <View style={propertyStyles.chevron}>{onPress != null && <Icon name="chevron-right" color={tokens.textMuted} size={14} />}</View>
     </Pressable>
@@ -719,35 +793,25 @@ function Property({
 
 const propertyStyles = StyleSheet.create({
   row: {flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingLeft: spacing.base, paddingRight: spacing.sm},
-  label: {fontSize: 13, width: 96},
+  label: {width: 96},
   value: {flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
-  text: {fontSize: 14, flexShrink: 1},
+  text: {flexShrink: 1},
   chevron: {width: 16, alignItems: 'center'},
 });
 
 const styles = StyleSheet.create({
   scroll: {flex: 1},
   content: {paddingBottom: spacing.xl, width: '100%', maxWidth: 760, alignSelf: 'center'},
-  center: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
-  errorText: {fontSize: 14, textAlign: 'center'},
   headerActions: {flexDirection: 'row', alignItems: 'center'},
-  headerBtn: {minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
   titleBlock: {paddingHorizontal: spacing.base, paddingTop: spacing.base, paddingBottom: spacing.md, gap: spacing.xs},
-  title: {fontSize: 20, lineHeight: 28},
-  taskKey: {fontSize: 12},
-  presence: {fontSize: 12},
   block: {borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, marginBottom: spacing.sm},
+  metaDisclosure: {paddingHorizontal: spacing.base, paddingBottom: spacing.xs},
   padded: {paddingHorizontal: spacing.base, paddingVertical: spacing.md, gap: spacing.xs},
-  blockTitle: {fontSize: 12},
-  desc: {fontSize: 15, lineHeight: 22},
   addRow: {minHeight: 44, justifyContent: 'center'},
   sections: {paddingHorizontal: spacing.base, gap: spacing.sm},
+  panelStack: {gap: spacing.sm},
   labelHead: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
-  smallBtn: {minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end'},
   chips: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  chip: {flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: radius.md, paddingLeft: spacing.sm},
-  chipX: {minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center'},
-  chipPad: {width: spacing.sm, height: 32},
   bottomBar: {borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
-  primary: {minHeight: 48, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', width: '100%', maxWidth: 728, alignSelf: 'center'},
+  primaryWrap: {width: '100%', maxWidth: 728, alignSelf: 'center'},
 });

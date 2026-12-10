@@ -59,6 +59,32 @@ export class UserContextService {
     }
   }
 
+  private resolveValidActiveModule(
+    requested: string | null | undefined,
+    navigation?: { attendanceAvailable?: boolean; hrmsAvailable?: boolean } | null,
+    workspaceType?: string | null,
+  ): 'tasks' | 'attendance' | 'hrms' {
+    if ((workspaceType || '').toUpperCase() === 'PERSONAL') return 'tasks';
+    const mod = (requested || '').toLowerCase();
+    if (mod === 'hrms' && navigation?.hrmsAvailable) return 'hrms';
+    if (mod === 'attendance' && navigation?.attendanceAvailable) return 'attendance';
+    return 'tasks';
+  }
+
+  private filterEntitledWorkspaceModules(
+    modules: string[],
+    entitlement: WorkspaceEntitlements | null | undefined,
+    userId: string,
+  ): string[] {
+    if (!entitlement) return modules;
+    return modules.filter(
+      (m) =>
+        ALWAYS_ALLOWED_MODULES.includes(m) ||
+        (entitlement.modules.has(m) &&
+          (this.entitlements ? this.entitlements.hasSeatFor(entitlement, m, userId) : true)),
+    );
+  }
+
   private async buildResolvedWorkspaceBundle(
     userId: string,
     workspaceId: string | null,
@@ -366,6 +392,15 @@ export class UserContextService {
         activeWsState?.preferredDashboard || null,
       );
 
+      const activeWsObj = resolvedActiveWorkspaceId
+        ? workspaces.find((w: any) => w.id === resolvedActiveWorkspaceId) || null
+        : null;
+      const resolvedLastActiveModule = this.resolveValidActiveModule(
+        activeWsState?.lastModule || lastActiveModule,
+        resolvedBundle.navigation,
+        (activeWsObj as any)?.type || resolvedBundle.securityContext?.workspaceType,
+      );
+
       return {
         user,
         accountType: (user as any)?.accountType || 'INTERNAL',
@@ -387,7 +422,7 @@ export class UserContextService {
           lastActiveRestored,
           personalWorkspaceId: personalWorkspace?.id || null,
           defaultWorkspaceId: resolvedActiveWorkspaceId,
-          lastActiveModule: lastActiveModule || 'tasks',
+          lastActiveModule: resolvedLastActiveModule,
           preferredDashboard: resolvedBundle.dashboardContext?.preferredDashboard || null,
           activeDashboard: resolvedBundle.dashboardContext?.activeDashboard || 'MY_WORK',
           permissionRevision: resolvedBundle.securityContext?.permissionRevision || 1,
@@ -408,6 +443,7 @@ export class UserContextService {
         workspaces: workspaces.map((ws: any) => {
           const state = stateByWsId.get(ws.id);
           const myMembership = ws.members?.[0];
+          const isWsOwner = ws.ownerId === userId;
           return {
             id: ws.id,
             name: ws.name,
@@ -432,21 +468,22 @@ export class UserContextService {
             timeFormat: ws.timeFormat,
             createdAt: ws.createdAt,
             updatedAt: ws.updatedAt,
-            enabledModules: this.parseModules(
-              ws.enabledModules || ws.workspaceSettings?.enabledModules,
-              ws.type,
-            ).filter((m) => {
-              const e = entitlements.get(ws.id);
-              return !e || ALWAYS_ALLOWED_MODULES.includes(m) || e.modules.has(m);
-            }),
+            enabledModules: this.filterEntitledWorkspaceModules(
+              this.parseModules(
+                ws.enabledModules || ws.workspaceSettings?.enabledModules,
+                ws.type,
+              ),
+              entitlements.get(ws.id),
+              userId,
+            ),
             access: entitlements.get(ws.id)?.access || 'FULL',
             subscriptionStatus: entitlements.get(ws.id)?.status || null,
-            isOwner: ws.ownerId === userId,
+            isOwner: isWsOwner,
             isPersonal: ws.type === 'PERSONAL',
             signInRequirements: unmetByWsId.get(ws.id) || [],
             memberCount: isExternalClientOnly ? undefined : (ws._count?.members ?? 1),
-            memberType: ws.ownerId === userId ? 'OWNER' : myMembership?.memberType || 'EMPLOYEE',
-            memberModuleAccess: this.parseModuleAccess(myMembership?.moduleAccess),
+            memberType: isWsOwner ? 'OWNER' : myMembership?.memberType || 'EMPLOYEE',
+            memberModuleAccess: isWsOwner ? {} : this.parseModuleAccess(myMembership?.moduleAccess),
             expiresAt: myMembership?.expiresAt || null,
             isFavorite: Boolean(state?.isFavorite),
             isPinned: Boolean(state?.isPinned),
@@ -823,12 +860,42 @@ export class UserContextService {
 
     await this.authz?.assertSignInPolicy?.(userId, workspace.id);
 
-    const resolvedModule =
-      workspace.type === 'PERSONAL'
-        ? 'tasks'
-        : lastModule === 'attendance'
-          ? 'attendance'
-          : 'tasks';
+    this.authz?.invalidatePermissionCache?.(workspace.id, userId, false);
+
+    let savedPrefDashboard: string | null = null;
+    let savedWsModule: string | null = null;
+    if (typeof (this.prisma as any).userWorkspaceState?.findUnique === 'function') {
+      const wsState = await (this.prisma as any).userWorkspaceState
+        .findUnique({ where: { userId_workspaceId: { userId, workspaceId: workspace.id } } })
+        .catch(() => null);
+      savedPrefDashboard = wsState?.preferredDashboard || null;
+      savedWsModule = wsState?.lastModule || null;
+    }
+    if (this.devStore?.workspaceStates.get(`${userId}:${workspace.id}`)) {
+      const devState = this.devStore.workspaceStates.get(`${userId}:${workspace.id}`);
+      if (!savedPrefDashboard) savedPrefDashboard = devState?.preferredDashboard || null;
+      if (!savedWsModule) savedWsModule = devState?.lastModule || null;
+    }
+
+    const effectivePermissions = this.authz
+      ? await this.authz.getUserEffectivePermissions(userId, { workspaceId: workspace.id })
+      : [];
+    const permissionMatrix = this.authz
+      ? await this.authz.resolveEffectivePermissionMatrix(userId, workspace.id)
+      : null;
+
+    const resolvedBundle = await this.buildResolvedWorkspaceBundle(
+      userId,
+      workspace.id,
+      false,
+      savedPrefDashboard,
+    );
+
+    const resolvedModule = this.resolveValidActiveModule(
+      lastModule || savedWsModule,
+      resolvedBundle.navigation,
+      workspace.type,
+    );
 
     if ((this.prisma as any).userWorkspacePreference?.upsert) {
       await this.prisma.userWorkspacePreference
@@ -843,7 +910,7 @@ export class UserContextService {
           update: {
             lastActiveWorkspaceId: workspace.id,
             lastActiveOrganizationId: workspace.organizationId,
-            ...(lastModule ? { lastActiveModule: resolvedModule } : {}),
+            lastActiveModule: resolvedModule,
           } as any,
         })
         .catch(() => null);
@@ -861,7 +928,9 @@ export class UserContextService {
           },
           update: {
             lastVisitedAt: new Date(),
-            ...(lastModule ? { lastModule: resolvedModule } : {}),
+            ...(lastModule || (savedWsModule && savedWsModule !== resolvedModule)
+              ? { lastModule: resolvedModule }
+              : {}),
           },
         })
         .catch(() => null);
@@ -891,37 +960,25 @@ export class UserContextService {
       resourceId: workspace.id,
     });
 
-    this.authz?.invalidatePermissionCache?.(workspace.id, userId, false);
-
-    let savedPrefDashboard: string | null = null;
-    if (typeof (this.prisma as any).userWorkspaceState?.findUnique === 'function') {
-      const wsState = await (this.prisma as any).userWorkspaceState
-        .findUnique({ where: { userId_workspaceId: { userId, workspaceId: workspace.id } } })
-        .catch(() => null);
-      savedPrefDashboard = wsState?.preferredDashboard || null;
-    }
-    if (!savedPrefDashboard && this.devStore?.workspaceStates.get(`${userId}:${workspace.id}`)) {
-      savedPrefDashboard =
-        this.devStore.workspaceStates.get(`${userId}:${workspace.id}`)?.preferredDashboard || null;
-    }
-
-    const effectivePermissions = this.authz
-      ? await this.authz.getUserEffectivePermissions(userId, { workspaceId: workspace.id })
-      : [];
-    const permissionMatrix = this.authz
-      ? await this.authz.resolveEffectivePermissionMatrix(userId, workspace.id)
+    const entitlement = this.entitlements
+      ? await this.entitlements.forWorkspace(workspace.id).catch(() => null)
       : null;
-
-    const resolvedBundle = await this.buildResolvedWorkspaceBundle(
-      userId,
-      workspace.id,
-      false,
-      savedPrefDashboard,
-    );
+    const isWsOwner = workspace.ownerId === userId;
+    const entitledModules =
+      resolvedBundle.securityContext?.enabledModules ||
+      this.filterEntitledWorkspaceModules(
+        this.parseModules(
+          workspace.enabledModules || workspace.workspaceSettings?.enabledModules,
+          workspace.type,
+        ),
+        entitlement,
+        userId,
+      );
 
     return {
       success: true,
       activeWorkspaceId: workspace.id,
+      activeModule: resolvedModule,
       workspace: {
         id: workspace.id,
         name: workspace.name,
@@ -934,16 +991,15 @@ export class UserContextService {
         type: workspace.type,
         status: workspace.status,
         timezone: workspace.timezone,
-        enabledModules: this.parseModules(
-          workspace.enabledModules || workspace.workspaceSettings?.enabledModules,
-          workspace.type,
-        ),
-        isOwner: workspace.ownerId === userId,
+        enabledModules: entitledModules,
+        isOwner: isWsOwner,
         isPersonal: workspace.type === 'PERSONAL',
-        memberType: workspace.ownerId === userId ? 'OWNER' : activeMembership?.memberType || 'EMPLOYEE',
-        memberModuleAccess: this.parseModuleAccess(activeMembership?.moduleAccess),
+        memberType: isWsOwner ? 'OWNER' : activeMembership?.memberType || 'EMPLOYEE',
+        memberModuleAccess: isWsOwner ? {} : this.parseModuleAccess(activeMembership?.moduleAccess),
         preferredDashboard: resolvedBundle.dashboardContext?.preferredDashboard || null,
-        role: activeMembership?.role || null,
+        role:
+          activeMembership?.role ||
+          (isWsOwner ? { id: 'owner', name: 'Workspace Owner', key: 'OWNER' } : null),
         organization: workspace.organization,
       },
       effectivePermissions,
@@ -1047,6 +1103,30 @@ export class UserContextService {
       }
     }
 
+    let validatedLastModule: 'tasks' | 'attendance' | 'hrms' | undefined = undefined;
+    if (dto.lastModule !== undefined) {
+      const requestedMod = String(dto.lastModule || '').trim().toLowerCase();
+      if (!['tasks', 'attendance', 'hrms'].includes(requestedMod)) {
+        throw new ForbiddenException({
+          code: 'INVALID_MODULE',
+          message: `Module '${dto.lastModule}' is not recognized.`,
+        });
+      }
+      const bundle = await this.buildResolvedWorkspaceBundle(userId, workspaceId, false, null);
+      const nav = bundle.navigation;
+      const wsType = bundle.securityContext?.workspaceType;
+      if (
+        (requestedMod === 'hrms' && ((wsType || '').toUpperCase() === 'PERSONAL' || !nav?.hrmsAvailable)) ||
+        (requestedMod === 'attendance' && ((wsType || '').toUpperCase() === 'PERSONAL' || !nav?.attendanceAvailable))
+      ) {
+        throw new ForbiddenException({
+          code: 'MODULE_ACCESS_DENIED',
+          message: `Module '${requestedMod}' is not available for your role or workspace.`,
+        });
+      }
+      validatedLastModule = requestedMod as 'tasks' | 'attendance' | 'hrms';
+    }
+
     if (this.devStore?.isDevModeActive()) {
       const key = `${userId}:${workspaceId}`;
       const existing = this.devStore.workspaceStates.get(key) || {};
@@ -1055,7 +1135,7 @@ export class UserContextService {
         ...(dto.isFavorite !== undefined ? { isFavorite: dto.isFavorite } : {}),
         ...(dto.isPinned !== undefined ? { isPinned: dto.isPinned } : {}),
         ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
-        ...(dto.lastModule !== undefined ? { lastModule: dto.lastModule } : {}),
+        ...(validatedLastModule !== undefined ? { lastModule: validatedLastModule } : {}),
         ...(validatedPreferredDashboard !== undefined
           ? { preferredDashboard: validatedPreferredDashboard }
           : {}),
@@ -1065,6 +1145,14 @@ export class UserContextService {
 
     if (typeof (this.prisma as any).userWorkspaceState?.upsert === 'function') {
       try {
+        if (validatedLastModule && (this.prisma as any).userWorkspacePreference?.updateMany) {
+          await (this.prisma as any).userWorkspacePreference
+            .updateMany({
+              where: { userId, lastActiveWorkspaceId: workspaceId },
+              data: { lastActiveModule: validatedLastModule },
+            })
+            .catch(() => null);
+        }
         return await (this.prisma as any).userWorkspaceState.upsert({
           where: { userId_workspaceId: { userId, workspaceId } },
           create: {
@@ -1073,7 +1161,7 @@ export class UserContextService {
             isFavorite: dto.isFavorite ?? false,
             isPinned: dto.isPinned ?? false,
             sortOrder: dto.sortOrder ?? 0,
-            lastModule: dto.lastModule || null,
+            lastModule: validatedLastModule || null,
             preferredDashboard: validatedPreferredDashboard || null,
             navigationPrefs: dto.navigationPrefs ? JSON.stringify(dto.navigationPrefs) : null,
           },
@@ -1081,7 +1169,7 @@ export class UserContextService {
             ...(dto.isFavorite !== undefined ? { isFavorite: dto.isFavorite } : {}),
             ...(dto.isPinned !== undefined ? { isPinned: dto.isPinned } : {}),
             ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
-            ...(dto.lastModule !== undefined ? { lastModule: dto.lastModule } : {}),
+            ...(validatedLastModule !== undefined ? { lastModule: validatedLastModule } : {}),
             ...(validatedPreferredDashboard !== undefined
               ? { preferredDashboard: validatedPreferredDashboard }
               : {}),
@@ -1098,6 +1186,7 @@ export class UserContextService {
       userId,
       workspaceId,
       ...dto,
+      ...(validatedLastModule ? { lastModule: validatedLastModule } : {}),
       ...(validatedPreferredDashboard ? { preferredDashboard: validatedPreferredDashboard } : {}),
     };
   }

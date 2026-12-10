@@ -66,9 +66,11 @@ export default function AttendanceReportsPage() {
   const canExportAttendance =
     hasPermission('attendance.export') ||
     hasPermission('reports.export') ||
-    hasPermission('reports.export.csv');
+    hasPermission('reports.export_csv');
   const canViewAttendance = hasPermission('attendance.view');
   const canViewLeaves = hasPermission('leave.view');
+  const canViewEmployees =
+    hasPermission('employees.view') || hasPermission('hrms.directory.view');
 
   const loadData = useCallback(async () => {
     if (!activeWorkspaceId) {
@@ -83,7 +85,9 @@ export default function AttendanceReportsPage() {
     setErrorMsg(null);
     try {
       const [empList, attList, leaveList] = await Promise.all([
-        hrApi.listEmployees(activeWorkspaceId).catch(() => []),
+        canViewEmployees
+          ? hrApi.listEmployees(activeWorkspaceId).catch(() => [])
+          : Promise.resolve([]),
         canViewAttendance
           ? hrApi.listAttendance(activeWorkspaceId, { from, to, limit: 5000 })
           : Promise.resolve([]),
@@ -101,7 +105,7 @@ export default function AttendanceReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [activeWorkspaceId, selectedMonth, canViewAttendance, canViewLeaves]);
+  }, [activeWorkspaceId, selectedMonth, canViewAttendance, canViewLeaves, canViewEmployees]);
 
   useEffect(() => {
     loadData();

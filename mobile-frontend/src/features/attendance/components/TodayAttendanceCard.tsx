@@ -3,17 +3,20 @@ import {Pressable, StyleSheet, View} from 'react-native';
 
 import {ProgressBar} from '../../../components/charts';
 import {formatDayKey, formatTime, serverDayKey} from '../../../components/dates';
+import {ActionMenuSheet, type ActionMenuItem} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {Icon} from '../../../design/components/Icon';
 import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {useDisplayPrefs, useT} from '../../../i18n';
 import {scanOfficeQrCode} from '../../../infrastructure/camera/attendanceCaptureAdapter';
+import {triggerHaptic} from '../../../infrastructure/haptics/hapticsAdapter';
 import {
   captureSelfieWithGuidance,
   captureVerifiedGpsWithGuidance,
@@ -42,6 +45,18 @@ import {evaluateVerificationRequirements, type VerificationMethodKey} from '../v
 
 const DEFAULT_WORK_MODES = ['ON_SITE', 'HYBRID', 'REMOTE', 'FIELD'] as const;
 const BREAK_CATEGORIES = ['LUNCH', 'TEA', 'PERSONAL', 'REST'] as const;
+const BREAK_LABEL: Readonly<Record<(typeof BREAK_CATEGORIES)[number], string>> = {
+  LUNCH: 'Lunch',
+  TEA: 'Tea / coffee',
+  PERSONAL: 'Personal',
+  REST: 'Rest',
+};
+const WORK_MODE_LABEL: Readonly<Record<string, string>> = {
+  ON_SITE: 'On site',
+  HYBRID: 'Hybrid',
+  REMOTE: 'Remote',
+  FIELD: 'Field duty',
+};
 
 export interface AttendancePolicyHints {
   readonly gpsMode?: string | null | undefined;
@@ -180,6 +195,8 @@ export function TodayAttendanceCard({
   const [fallbackReason, setFallbackReason] = useState('');
   const [fallbackConfirmed, setFallbackConfirmed] = useState(false);
   const [syncSheetOpen, setSyncSheetOpen] = useState(false);
+  const [breakSheetOpen, setBreakSheetOpen] = useState(false);
+  const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
   const [tickNowMs, setTickNowMs] = useState(() => Date.now());
 
   const anchoredNowMs = getAnchoredNowMs(today.clockAnchor, tickNowMs);
@@ -412,6 +429,7 @@ export function TodayAttendanceCard({
     };
 
     await today.act(kind, opts);
+    triggerHaptic('success');
     setQrToken('');
     setSelfieAssetId(null);
     setCaptureChallengeId(null);
@@ -464,9 +482,7 @@ export function TodayAttendanceCard({
               </Text>
             )}
           </View>
-          <Text variant="caption" color="secondary">
-            Manage ›
-          </Text>
+          <Icon name="chevron-right" size={14} color={tokens.textMuted} />
         </View>
       </Pressable>
     );
@@ -513,13 +529,13 @@ export function TodayAttendanceCard({
                   </Text>
                   <StatusTag label={stateText} semantic={stateTone} />
                 </View>
-                <Text variant="caption" color="secondary" style={styles.mono}>
+                <Text variant="numericTabular" color="secondary">
                   Recorded{' '}
                   {formatTime(item.payload.occurredAt, {
                     timeZone: prefs.workspaceTimezone,
                     hour12: prefs.timeFormat !== '24H',
                   })}{' '}
-                  ({item.payload.workMode ?? 'ON_SITE'})
+                  ({WORK_MODE_LABEL[item.payload.workMode ?? 'ON_SITE'] ?? item.payload.workMode ?? 'On site'})
                 </Text>
                 {item.lastError != null && (
                   <Text variant="caption" color="danger">
@@ -571,7 +587,7 @@ export function TodayAttendanceCard({
                     <Text variant="labelSm">{r.eventType.replace(/_/g, ' ')}</Text>
                     <StatusTag label={t('sync.synced')} semantic="success" />
                   </View>
-                  <Text variant="caption" color="muted" style={styles.mono}>
+                  <Text variant="numericTabular" color="muted">
                     Punch {formatTime(r.occurredAt, {timeZone: prefs.workspaceTimezone, hour12: prefs.timeFormat !== '24H'})} ·
                     Synced {formatTime(r.syncedAt, {timeZone: prefs.workspaceTimezone, hour12: prefs.timeFormat !== '24H'})}
                   </Text>
@@ -585,11 +601,7 @@ export function TodayAttendanceCard({
   };
 
   if (today.status === 'loading') {
-    return (
-      <Text variant="bodySm" color="muted">
-        Loading today’s attendance…
-      </Text>
-    );
+    return <SkeletonList rows={2} />;
   }
 
   if (today.status !== 'ready' || state == null) {
@@ -719,11 +731,8 @@ export function TodayAttendanceCard({
         </View>
 
         <Text
-          variant="headingMd"
-          style={[
-            styles.mono,
-            {color: timers.liveState === 'ON_BREAK' ? tokens.semanticWarning : tokens.textPrimary},
-          ]}
+          variant="numericTabular"
+          style={{color: timers.liveState === 'ON_BREAK' ? tokens.semanticWarning : tokens.textPrimary}}
           accessibilityLabel={`Worked ${formatTimerDuration(timers.workedMs)}`}
         >
           {timers.workedMs > 0 || timers.liveState === 'WORKING' || timers.liveState === 'ON_BREAK'
@@ -776,12 +785,12 @@ export function TodayAttendanceCard({
           />
           <View style={styles.rowWrap}>
             {timers.breakMinutes > 0 && (
-              <Text variant="caption" color="muted" style={styles.mono}>
+              <Text variant="numericTabular" color="muted">
                 Break total: {formatHoursMinutes(timers.breakMinutes)}
               </Text>
             )}
             {rawOvertimeMins > 0 && (
-              <Text variant="caption" color="secondary" style={styles.mono}>
+              <Text variant="numericTabular" color="secondary">
                 {t('attendance.overtimeRaw')}: {formatHoursMinutes(rawOvertimeMins)} ·{' '}
                 {t('attendance.overtimeApproved')}: {formatHoursMinutes(timers.approvedOvertimeMinutes)}
               </Text>
@@ -809,184 +818,229 @@ export function TodayAttendanceCard({
         </View>
       )}
 
+      {effectiveCanAct && (
+        <View style={styles.rowWrap}>
+          {(state.kind === 'not-checked-in' ||
+            state.kind === 'recorded' ||
+            state.kind === 'checked-out' ||
+            record?.canCheckIn) && (
+            <Button
+              label={
+                state.kind === 'checked-out'
+                  ? t('attendance.checkInNewSession')
+                  : online
+                    ? t('attendance.checkIn')
+                    : t('attendance.queueCheckIn')
+              }
+              size="lg"
+              loading={today.busy === 'in'}
+              disabled={
+                today.busy != null ||
+                gpsBusy ||
+                selfieBusy ||
+                !verificationEval.canInitiatePunch
+              }
+              onPress={() => void performPunch('in')}
+            />
+          )}
+          {(state.kind === 'checked-in' || record?.canCheckOut) && (
+            <Button
+              label={online ? t('attendance.checkOut') : t('attendance.queueCheckOut')}
+              variant="secondary"
+              size="lg"
+              loading={today.busy === 'out'}
+              disabled={today.busy != null || gpsBusy || selfieBusy}
+              onPress={() => void performPunch('out')}
+            />
+          )}
+        </View>
+      )}
+
       {canBreakNow && (
         <View style={styles.breakBlock}>
-          {!compact && !today.onBreak && (
-            <View style={styles.rowWrap}>
-              {BREAK_CATEGORIES.map(cat => (
-                <Chip
-                  key={cat}
-                  label={cat}
-                  selected={breakCategory === cat}
-                  onPress={() => setBreakCategory(cat)}
-                />
-              ))}
-            </View>
-          )}
-          <Button
-            label={
-              today.onBreak
-                ? online
-                  ? t('attendance.endBreak')
-                  : t('attendance.queueEndBreak')
-                : online
-                  ? t('attendance.startBreak')
-                  : t('attendance.queueStartBreak')
-            }
-            variant="secondary"
-            size="sm"
-            loading={today.busy === 'break-start' || today.busy === 'break-end'}
-            disabled={today.busy != null || !effectiveCanAct}
-            onPress={() =>
-              void today.toggleBreak(today.onBreak ? 'end' : 'start', {
-                breakCategory,
-                workMode,
-                allowOffline,
-              })
-            }
-          />
+          <View style={styles.rowWrap}>
+            <Button
+              label={
+                today.onBreak
+                  ? online
+                    ? t('attendance.endBreak')
+                    : t('attendance.queueEndBreak')
+                  : online
+                    ? t('attendance.startBreak')
+                    : t('attendance.queueStartBreak')
+              }
+              icon={today.onBreak ? 'play' : 'pause'}
+              variant="secondary"
+              size="sm"
+              loading={today.busy === 'break-start' || today.busy === 'break-end'}
+              disabled={today.busy != null || !effectiveCanAct}
+              onPress={() =>
+                void today.toggleBreak(today.onBreak ? 'end' : 'start', {
+                  breakCategory,
+                  workMode,
+                  allowOffline,
+                })
+              }
+            />
+            {!compact && !today.onBreak && (
+              <Chip
+                label={`Break: ${BREAK_LABEL[breakCategory]}`}
+                accessibilityLabel={`Change break type, currently ${BREAK_LABEL[breakCategory]}`}
+                onPress={() => setBreakSheetOpen(true)}
+              />
+            )}
+          </View>
         </View>
       )}
 
       {!compact && effectiveCanAct && (
-        <View style={[styles.panelBox, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
-          <Text variant="labelSm" color="secondary">
-            Work mode
-          </Text>
-          <View style={styles.rowWrap}>
-            {workModeOptions.map(mode => (
-              <Chip
-                key={mode}
-                label={mode.replace('_', ' ')}
-                selected={workMode === mode}
-                onPress={() => setWorkMode(normalizeWorkMode(mode))}
-              />
-            ))}
-          </View>
-
-          {verificationEval.items.length > 0 && (
-            <>
-              <Text variant="labelSm" color="secondary" style={styles.sectionTop}>
-                {t('attendance.verificationChecklist')} ({currentAction === 'CHECK_OUT' ? 'Check out' : 'Check in'})
-              </Text>
-              {verificationEval.combinations.length > 1 && (
-                <Text variant="caption" color="muted">
-                  Complete any option:{' '}
-                  {verificationEval.combinations.map(c => c.methods.join(' + ')).join('  OR  ')}
-                </Text>
-              )}
-              <View style={styles.checklist}>
-                {verificationEval.items.map(item => (
-                  <View key={item.method} style={styles.checkItemRow}>
-                    <View style={styles.flex1}>
-                      <Text variant="bodySm" color="primary">
-                        {item.label} {item.required ? '(Required)' : '(Optional)'}
-                      </Text>
-                      <Text
-                        variant="caption"
-                        color={item.hardwareBlocked ? 'danger' : item.satisfied ? 'secondary' : 'muted'}
-                      >
-                        {item.statusLabel} — {item.detail}
-                      </Text>
-                    </View>
-                    {item.fixAction !== 'NONE' && (
-                      <Button
-                        label={
-                          item.fixAction === 'OPEN_SETTINGS'
-                            ? t('permissions.openSettings')
-                            : item.fixAction === 'CONSENT_PROMPT'
-                              ? 'Grant'
-                              : 'Verify'
-                        }
-                        size="sm"
-                        variant={item.hardwareBlocked ? 'secondary' : 'ghost'}
-                        disabled={gpsBusy || selfieBusy}
-                        onPress={() => handleChecklistFix(item.method, item.fixAction)}
-                      />
-                    )}
-                  </View>
-                ))}
-              </View>
-            </>
-          )}
-
-          <View style={styles.rowWrap}>
-            {allowGps && (
-              <Button
-                label={gpsReading ? 'Refresh GPS' : 'Capture GPS'}
-                size="sm"
-                variant="secondary"
-                loading={gpsBusy}
-                disabled={gpsBusy || selfieBusy}
-                onPress={() => void handleCaptureGps()}
-              />
-            )}
-            {allowQr && (
-              <Button
-                label={qrToken.trim() ? 'QR attached' : 'Office QR'}
-                size="sm"
-                variant="secondary"
-                disabled={gpsBusy || selfieBusy}
-                onPress={() => void handleScanQr()}
-              />
-            )}
-            {allowSelfie && online && (
-              <Button
-                label={selfieAssetId ? 'Retake selfie' : 'Capture selfie'}
-                size="sm"
-                variant="secondary"
-                loading={selfieBusy}
-                disabled={selfieBusy || gpsBusy}
-                onPress={() => void handleCaptureSelfie()}
-              />
-            )}
-            {allowSelfie && (
-              <Button
-                label={showFallback ? 'Hide fallback' : 'Camera unavailable'}
-                size="sm"
-                variant="ghost"
-                onPress={() => setShowFallback(v => !v)}
-              />
-            )}
-          </View>
-
-          {selfieStatus != null && (
-            <Text variant="caption" color={selfieAssetId != null ? 'success' : 'secondary'}>
-              {selfieStatus}
+        <MoreOptionsToggle
+          label="More options (work mode & verification)"
+          summary={`${WORK_MODE_LABEL[workMode] ?? workMode} · ${verificationEval.blockingReasons.length > 0 ? verificationEval.blockingReasons[0] : 'Ready'}`}
+          expanded={moreOptionsOpen || !verificationEval.canInitiatePunch}
+          onToggle={() => setMoreOptionsOpen(v => !v)}
+        >
+          <View style={[styles.panelBox, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+            <Text variant="labelSm" color="secondary">
+              Work mode
             </Text>
-          )}
-
-          {showQrInput && (
-            <TextField
-              label="Office QR code"
-              value={qrToken}
-              onChangeText={setQrToken}
-              placeholder="Scan or paste workplace terminal code"
-              autoCapitalize="none"
-            />
-          )}
-
-          {showFallback && (
-            <View style={styles.fallbackBox}>
-              <Text variant="caption" color="secondary">
-                Policy exception notice: this punch will be flagged for supervisor verification.
-              </Text>
-              <TextField
-                label="Camera exception reason (min 5 characters)"
-                value={fallbackReason}
-                onChangeText={setFallbackReason}
-                placeholder="Explain why front camera could not be used"
-              />
-              <Button
-                label={fallbackConfirmed ? 'Exception attached' : 'Attach camera exception'}
-                size="sm"
-                variant={fallbackConfirmed ? 'secondary' : 'ghost'}
-                disabled={fallbackReason.trim().length < 5}
-                onPress={() => setFallbackConfirmed(true)}
-              />
+            <View style={styles.rowWrap}>
+              {workModeOptions.map(mode => (
+                <Chip
+                  key={mode}
+                  label={WORK_MODE_LABEL[mode] ?? mode.replace('_', ' ')}
+                  role="radio"
+                  selected={workMode === mode}
+                  onPress={() => setWorkMode(normalizeWorkMode(mode))}
+                />
+              ))}
             </View>
-          )}
-        </View>
+
+            {verificationEval.items.length > 0 && (
+              <>
+                <Text variant="labelSm" color="secondary" style={styles.sectionTop}>
+                  {t('attendance.verificationChecklist')} ({currentAction === 'CHECK_OUT' ? 'Check out' : 'Check in'})
+                </Text>
+                {verificationEval.combinations.length > 1 && (
+                  <Text variant="caption" color="muted">
+                    Complete any option:{' '}
+                    {verificationEval.combinations.map(c => c.methods.join(' + ')).join('  OR  ')}
+                  </Text>
+                )}
+                <View style={styles.checklist}>
+                  {verificationEval.items.map(item => (
+                    <View key={item.method} style={styles.checkItemRow}>
+                      <View style={styles.flex1}>
+                        <Text variant="bodySm" color="primary">
+                          {item.label} {item.required ? '(Required)' : '(Optional)'}
+                        </Text>
+                        <Text
+                          variant="caption"
+                          color={item.hardwareBlocked ? 'danger' : item.satisfied ? 'secondary' : 'muted'}
+                        >
+                          {item.statusLabel} — {item.detail}
+                        </Text>
+                      </View>
+                      {item.fixAction !== 'NONE' && (
+                        <Button
+                          label={
+                            item.fixAction === 'OPEN_SETTINGS'
+                              ? t('permissions.openSettings')
+                              : item.fixAction === 'CONSENT_PROMPT'
+                                ? 'Grant'
+                                : 'Verify'
+                          }
+                          size="sm"
+                          variant={item.hardwareBlocked ? 'secondary' : 'ghost'}
+                          disabled={gpsBusy || selfieBusy}
+                          onPress={() => handleChecklistFix(item.method, item.fixAction)}
+                        />
+                      )}
+                    </View>
+                  ))}
+                </View>
+              </>
+            )}
+
+            <View style={styles.rowWrap}>
+              {allowGps && (
+                <Button
+                  label={gpsReading ? 'Refresh GPS' : 'Capture GPS'}
+                  icon="pin"
+                  size="sm"
+                  variant="secondary"
+                  loading={gpsBusy}
+                  disabled={gpsBusy || selfieBusy}
+                  onPress={() => void handleCaptureGps()}
+                />
+              )}
+              {allowQr && (
+                <Button
+                  label={qrToken.trim() ? 'QR attached' : 'Office QR'}
+                  size="sm"
+                  variant="secondary"
+                  disabled={gpsBusy || selfieBusy}
+                  onPress={() => void handleScanQr()}
+                />
+              )}
+              {allowSelfie && online && (
+                <Button
+                  label={selfieAssetId ? 'Retake selfie' : 'Capture selfie'}
+                  size="sm"
+                  variant="secondary"
+                  loading={selfieBusy}
+                  disabled={selfieBusy || gpsBusy}
+                  onPress={() => void handleCaptureSelfie()}
+                />
+              )}
+              {allowSelfie && (
+                <Button
+                  label={showFallback ? 'Hide fallback' : 'Camera unavailable'}
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => setShowFallback(v => !v)}
+                />
+              )}
+            </View>
+
+            {selfieStatus != null && (
+              <Text variant="caption" color={selfieAssetId != null ? 'success' : 'secondary'}>
+                {selfieStatus}
+              </Text>
+            )}
+
+            {showQrInput && (
+              <TextField
+                label="Office QR code"
+                value={qrToken}
+                onChangeText={setQrToken}
+                placeholder="Scan or paste workplace terminal code"
+                autoCapitalize="none"
+              />
+            )}
+
+            {showFallback && (
+              <View style={styles.fallbackBox}>
+                <Text variant="caption" color="secondary">
+                  Policy exception notice: this punch will be flagged for supervisor verification.
+                </Text>
+                <TextField
+                  label="Camera exception reason (min 5 characters)"
+                  value={fallbackReason}
+                  onChangeText={setFallbackReason}
+                  placeholder="Explain why front camera could not be used"
+                />
+                <Button
+                  label={fallbackConfirmed ? 'Exception attached' : 'Attach camera exception'}
+                  size="sm"
+                  variant={fallbackConfirmed ? 'secondary' : 'ghost'}
+                  disabled={fallbackReason.trim().length < 5}
+                  onPress={() => setFallbackConfirmed(true)}
+                />
+              </View>
+            )}
+          </View>
+        </MoreOptionsToggle>
       )}
 
       {permissionBanner != null && (
@@ -1027,44 +1081,21 @@ export function TodayAttendanceCard({
         </Text>
       )}
 
-      {effectiveCanAct && (
-        <View style={styles.rowWrap}>
-          {(state.kind === 'not-checked-in' ||
-            state.kind === 'recorded' ||
-            state.kind === 'checked-out' ||
-            record?.canCheckIn) && (
-            <Button
-              label={
-                state.kind === 'checked-out'
-                  ? t('attendance.checkInNewSession')
-                  : online
-                    ? t('attendance.checkIn')
-                    : t('attendance.queueCheckIn')
-              }
-              loading={today.busy === 'in'}
-              disabled={
-                today.busy != null ||
-                gpsBusy ||
-                selfieBusy ||
-                !verificationEval.canInitiatePunch
-              }
-              onPress={() => void performPunch('in')}
-            />
-          )}
-          {(state.kind === 'checked-in' || record?.canCheckOut) && (
-            <Button
-              label={online ? t('attendance.checkOut') : t('attendance.queueCheckOut')}
-              variant="secondary"
-              loading={today.busy === 'out'}
-              disabled={today.busy != null || gpsBusy || selfieBusy}
-              onPress={() => void performPunch('out')}
-            />
-          )}
-        </View>
-      )}
-
       {renderSyncPill()}
       {renderSyncSheet()}
+
+      <ActionMenuSheet
+        visible={breakSheetOpen}
+        title="Break type"
+        subtitle="Applies when you tap Start break"
+        items={BREAK_CATEGORIES.map((cat): ActionMenuItem => ({
+          key: cat,
+          label: BREAK_LABEL[cat],
+          icon: breakCategory === cat ? 'check' : 'clock',
+          onPress: () => setBreakCategory(cat),
+        }))}
+        onClose={() => setBreakSheetOpen(false)}
+      />
 
       {today.notice != null && (
         <Text
@@ -1102,7 +1133,6 @@ const styles = StyleSheet.create({
   rowWrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center'},
   spaceBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm},
   flex1: {flex: 1, gap: 2},
-  mono: {fontFamily: fontFamilies.monoRegular, fontVariant: ['tabular-nums']},
   timerPanel: {gap: spacing.xs, paddingTop: spacing.xs},
   summaryBlock: {gap: 2},
   breakBlock: {gap: spacing.xs, paddingTop: spacing.xs},

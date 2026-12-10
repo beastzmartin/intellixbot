@@ -3,33 +3,54 @@
  * Tasks here can be restored via POST /tasks/{id}/trash/restore.
  */
 
-import React, {useCallback, useState} from 'react';
-import {ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View} from 'react-native';
+import React, {useCallback, useEffect, useState} from 'react';
+import {FlatList, StyleSheet, View} from 'react-native';
 
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
-import {useTheme, spacing} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {Button} from '../../../design/components/Button';
+import {ScreenState} from '../../../design/components/ScreenState';
+import {Text} from '../../../design/components/Text';
+import {Toast} from '../../../design/components/Toast';
+import {spacing, useTheme} from '../../../design/theme';
+import {useScope} from '../../workspaces';
 import type {ConfirmedScope} from '../../workspaces/types';
 import type {TaskRow} from '../api/schemas';
 import {fetchTrashedTasks, restoreFromTrash} from '../api/tasks';
 
 interface Props {
-  scope: ConfirmedScope;
+  scope?: ConfirmedScope | undefined;
 }
 
-export function TrashView({scope}: Props): React.JSX.Element {
+export function TrashView({scope: propScope}: Props): React.JSX.Element {
+  const contextScope = useScope();
+  const scope = propScope ?? contextScope;
   const tokens = useTheme();
   const [restoring, setRestoring] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (notice == null) {
+      return;
+    }
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const query = useScopedQuery({
     scope,
     key: ['tasks-trash'],
-    enabled: true,
-    load: useCallback((signal: AbortSignal) => fetchTrashedTasks(scope, signal), [scope]),
+    enabled: scope != null,
+    load: useCallback(
+      (signal: AbortSignal) => (scope == null ? Promise.resolve(null) : fetchTrashedTasks(scope, signal)),
+      [scope],
+    ),
   });
 
   const handleRestore = useCallback(
     async (taskId: string) => {
+      if (scope == null) {
+        return;
+      }
       setRestoring(taskId);
       try {
         const {result, stillCurrent} = await restoreFromTrash(scope, taskId);
@@ -37,8 +58,9 @@ export function TrashView({scope}: Props): React.JSX.Element {
           if (result.ok) {
             invalidateScoped(['tasks-trash'], scope);
             query.refresh();
+            setNotice('Task restored.');
           } else {
-            Alert.alert('Could not restore', result.problem.detail ?? 'Something went wrong.');
+            setNotice(result.problem.detail ?? 'Could not restore task.');
           }
         }
       } finally {
@@ -48,88 +70,73 @@ export function TrashView({scope}: Props): React.JSX.Element {
     [scope, query],
   );
 
-  if (query.status === 'loading') {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator color={tokens.textMuted} />
-      </View>
-    );
+  if (scope == null || query.status === 'loading') {
+    return <ScreenState kind="loading" />;
   }
 
   if (query.status === 'error' || query.status === 'offline' || query.status === 'denied') {
     return (
-      <View style={styles.center}>
-        <Text style={[styles.message, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
-          {query.error ?? 'Could not load trash.'}
-        </Text>
-      </View>
+      <ScreenState
+        kind={query.status}
+        message={query.error ?? 'Could not load trash.'}
+        onRetry={query.refresh}
+      />
     );
   }
 
+  const items = query.data ?? [];
+
   return (
-    <FlatList
-      data={query.data ?? []}
-      keyExtractor={(item: TaskRow) => item.id}
-      renderItem={({item}: {item: TaskRow}) => (
-        <View style={[styles.row, {borderBottomColor: tokens.hairline, backgroundColor: tokens.surface}]}>
-          <View style={styles.body}>
-            <Text style={[styles.title, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]} numberOfLines={2}>
-              {item.title}
-            </Text>
-            {item.deletedAt != null && (
-              <Text style={[styles.meta, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
-                Deleted {new Date(item.deletedAt).toLocaleDateString()}
+    <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+      <FlatList
+        data={items}
+        keyExtractor={(item: TaskRow) => item.id}
+        renderItem={({item}: {item: TaskRow}) => (
+          <View style={[styles.row, {borderBottomColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+            <View style={styles.body}>
+              <Text variant="bodyMd" color="secondary" numberOfLines={2}>
+                {item.title}
               </Text>
-            )}
+              {item.deletedAt != null && (
+                <Text variant="caption" color="muted" style={styles.meta}>
+                  Deleted {new Date(item.deletedAt).toLocaleDateString()}
+                </Text>
+              )}
+            </View>
+            <Button
+              label="Restore"
+              variant="secondary"
+              size="sm"
+              loading={restoring === item.id}
+              disabled={restoring != null}
+              onPress={() => void handleRestore(item.id)}
+              accessibilityLabel={`Restore ${item.title}`}
+            />
           </View>
-          <Pressable
-            onPress={() => void handleRestore(item.id)}
-            disabled={restoring === item.id}
-            style={[styles.restoreBtn, {borderColor: tokens.borderDefault}]}
-          >
-            {restoring === item.id ? (
-              <ActivityIndicator size="small" color={tokens.textMuted} />
-            ) : (
-              <Text style={[styles.restoreText, {fontFamily: fontFamilies.sansMedium, color: tokens.textPrimary}]}>Restore</Text>
-            )}
-          </Pressable>
-        </View>
-      )}
-      refreshing={query.refreshing}
-      onRefresh={query.refresh}
-      contentContainerStyle={(query.data ?? []).length === 0 ? styles.emptyContainer : undefined}
-      ListEmptyComponent={
-        <Text style={[styles.message, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
-          Trash is empty.
-        </Text>
-      }
-      style={{backgroundColor: tokens.canvas}}
-    />
+        )}
+        refreshing={query.refreshing}
+        onRefresh={query.refresh}
+        contentContainerStyle={items.length === 0 ? styles.emptyContainer : undefined}
+        ListEmptyComponent={<ScreenState kind="empty" message="Trash is empty." />}
+        style={{backgroundColor: tokens.canvas}}
+      />
+      {notice != null && <Toast message={notice} />}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  center: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
+  flex: {flex: 1},
   emptyContainer: {flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
-  message: {fontSize: 14, textAlign: 'center'},
   row: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: spacing.sm,
     paddingHorizontal: spacing.base,
     paddingVertical: spacing.sm,
-    borderBottomWidth: 0.5,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     minHeight: 56,
   },
   body: {flex: 1},
-  title: {fontSize: 14, lineHeight: 20},
-  meta: {fontSize: 11, marginTop: 2},
-  restoreBtn: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 6,
-    borderWidth: 0.5,
-    borderRadius: 6,
-    minWidth: 64,
-    alignItems: 'center',
-  },
-  restoreText: {fontSize: 12},
+  meta: {marginTop: 2},
 });

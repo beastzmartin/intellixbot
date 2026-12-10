@@ -11,17 +11,21 @@
  */
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React, {useCallback, useState} from 'react';
-import {Alert, FlatList, RefreshControl, StyleSheet, View} from 'react-native';
+import React, {useCallback, useEffect, useState} from 'react';
+import {FlatList, RefreshControl, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import type {ScopedWriteResult} from '../../../api/scoped';
 import {Chips, Field, SheetModal} from '../../../components/forms';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {ActionMenuSheet, ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {IconButton} from '../../../design/components/IconButton';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
+import {Toast} from '../../../design/components/Toast';
 import {spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -44,10 +48,21 @@ export function SavedViewsScreen({navigation}: NativeStackScreenProps<TasksStack
   const q = useCachedScopedQuery({scope, key: ['saved-views'], enabled: true, namespace: 'saved-views', schema: SavedViewsSchema, load: useCallback((s: AbortSignal) => loadViews(scope, s), [scope])});
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<{view: SavedView | null} | null>(null);
+  const [menuView, setMenuView] = useState<SavedView | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SavedView | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (toastMessage == null) {
+      return;
+    }
+    const timer = setTimeout(() => setToastMessage(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
 
   const write = async (work: () => Promise<ScopedWriteResult<unknown>>, after?: () => void): Promise<void> => {
     if (!online) {
-      Alert.alert(canManage ? 'Offline' : 'Not allowed', canManage ? 'Changing views needs a connection.' : 'Your role can use views but not change them.');
+      setToastMessage(canManage ? 'Changing views needs a connection.' : 'Your role can use views but not change them.');
       return;
     }
     setBusy(true);
@@ -57,7 +72,7 @@ export function SavedViewsScreen({navigation}: NativeStackScreenProps<TasksStack
       return;
     }
     if (!r.result.ok) {
-      Alert.alert('Not changed', r.result.isNetworkError ? 'This needs a connection.' : r.result.problem.detail ?? 'Try again.');
+      setToastMessage(r.result.isNetworkError ? 'This needs a connection.' : r.result.problem.detail ?? 'Could not save change.');
     }
     after?.();
     q.refresh();
@@ -65,7 +80,14 @@ export function SavedViewsScreen({navigation}: NativeStackScreenProps<TasksStack
 
   const views = q.data ?? [];
   if (q.data == null) {
-    return <ScreenState kind={q.status === 'loading' ? 'loading' : q.status === 'offline' ? 'offline' : q.status === 'denied' ? 'denied' : 'error'} message={q.error} onRetry={q.refresh} />;
+    if (q.status === 'loading') {
+      return (
+        <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+          <SkeletonList rows={5} leading="none" label="Loading saved views" />
+        </View>
+      );
+    }
+    return <ScreenState kind={q.status === 'offline' ? 'offline' : q.status === 'denied' ? 'denied' : 'error'} message={q.error} onRetry={q.refresh} />;
   }
 
   const move = (index: number, dir: -1 | 1): void => {
@@ -100,25 +122,9 @@ export function SavedViewsScreen({navigation}: NativeStackScreenProps<TasksStack
             onPress={() => navigation.navigate('ViewTasks', {viewId: item.id, name: item.name})}
             trailing={
               <View style={styles.inline}>
-                <Button label="↑" size="sm" variant="ghost" accessibilityLabel={`Move ${item.name} up`} disabled={index === 0 || busy || !online} onPress={() => move(index, -1)} />
-                <Button label="↓" size="sm" variant="ghost" accessibilityLabel={`Move ${item.name} down`} disabled={index === views.length - 1 || busy || !online} onPress={() => move(index, 1)} />
-                <Button
-                  label="More"
-                  size="sm"
-                  variant="ghost"
-                  accessibilityLabel={`More actions for ${item.name}`}
-                  disabled={busy || !online}
-                  onPress={() =>
-                    Alert.alert(item.name, undefined, [
-                      ...(item.ownerId === scope.accountId ? [{text: 'Rename or change type', onPress: () => setEditing({view: item})}] : []),
-                      {text: 'Duplicate', onPress: () => void write(() => duplicateView(scope, item.id))},
-                      ...(item.ownerId === scope.accountId
-                        ? [{text: 'Delete', style: 'destructive' as const, onPress: () => Alert.alert(`Delete “${item.name}”?`, 'Tasks are not affected.', [{text: 'Cancel', style: 'cancel'}, {text: 'Delete', style: 'destructive', onPress: () => void write(() => deleteView(scope, item.id))}])}]
-                        : []),
-                      {text: 'Cancel', style: 'cancel' as const},
-                    ])
-                  }
-                />
+                <IconButton icon="chevron-up" label={`Move ${item.name} up`} disabled={index === 0 || busy || !online} onPress={() => move(index, -1)} />
+                <IconButton icon="chevron-down" label={`Move ${item.name} down`} disabled={index === views.length - 1 || busy || !online} onPress={() => move(index, 1)} />
+                <IconButton icon="more" label={`More actions for ${item.name}`} disabled={busy || !online} onPress={() => setMenuView(item)} />
               </View>
             }
           />
@@ -145,6 +151,62 @@ export function SavedViewsScreen({navigation}: NativeStackScreenProps<TasksStack
           }
         />
       )}
+      <ActionMenuSheet
+        visible={menuView !== null}
+        title={menuView?.name ?? 'View actions'}
+        onClose={() => setMenuView(null)}
+        items={
+          menuView != null
+            ? [
+                ...(menuView.ownerId === scope.accountId
+                  ? [
+                      {
+                        key: 'rename',
+                        label: 'Rename or change layout',
+                        icon: 'edit' as const,
+                        onPress: () => setEditing({view: menuView}),
+                      },
+                    ]
+                  : []),
+                {
+                  key: 'duplicate',
+                  label: 'Duplicate',
+                  icon: 'copy',
+                  onPress: () => void write(() => duplicateView(scope, menuView.id)),
+                },
+                ...(menuView.ownerId === scope.accountId
+                  ? [
+                      {
+                        key: 'delete',
+                        label: 'Delete view',
+                        icon: 'trash' as const,
+                        destructive: true,
+                        onPress: () => setDeleteTarget(menuView),
+                      },
+                    ]
+                  : []),
+              ]
+            : []
+        }
+      />
+      <ConfirmActionSheet
+        visible={deleteTarget !== null}
+        title={deleteTarget != null ? `Delete “${deleteTarget.name}”?` : 'Delete view?'}
+        summary="Tasks in your workspace are not affected."
+        confirmLabel="Delete view"
+        destructive
+        busy={busy}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget == null) {
+            return;
+          }
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          void write(() => deleteView(scope, target.id));
+        }}
+      />
+      {toastMessage != null && <Toast message={toastMessage} />}
     </View>
   );
 }

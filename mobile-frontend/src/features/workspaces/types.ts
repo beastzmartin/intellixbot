@@ -8,6 +8,8 @@
 
 import type {ContextOrganization, ContextWorkspace, MeContext, PendingInvitation} from '../../api/responses';
 
+export type AppModule = 'tasks' | 'attendance' | 'hrms';
+
 export interface ConfirmedScope {
   readonly epoch: number;
   readonly accountId: string;
@@ -22,6 +24,11 @@ export interface ConfirmedScope {
   readonly roleName: string | null;
   /** Effective workspace grants, exactly as the server returned them. */
   readonly grants: ReadonlySet<string>;
+  readonly enabledModules?: ReadonlyArray<string> | null;
+  readonly memberModuleAccess?: Readonly<Record<string, boolean>> | null;
+  readonly navigationAttendanceAvailable?: boolean | null;
+  readonly navigationHrmsAvailable?: boolean | null;
+  readonly activeModule?: AppModule;
   readonly confirmedAt: number;
 }
 
@@ -31,6 +38,10 @@ export interface ContextSnapshot {
   readonly displayName: string | null;
   readonly isExternalClientOnly: boolean;
   readonly personalWorkspaceId: string | null;
+  readonly lastActiveWorkspaceId?: string | null;
+  readonly lastActiveModule?: AppModule | null;
+  readonly navigationAttendanceAvailable?: boolean | null;
+  readonly navigationHrmsAvailable?: boolean | null;
   readonly workspaces: ReadonlyArray<ContextWorkspace>;
   readonly organizations: ReadonlyArray<ContextOrganization>;
   readonly pendingInvitations: ReadonlyArray<PendingInvitation>;

@@ -5,16 +5,20 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Alert, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
-import {useTheme, spacing, radius} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
+import {Button} from '../../../design/components/Button';
+import {Icon} from '../../../design/components/Icon';
+import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {reorderTask, reparentTask} from '../api/collaboration';
 import type {Subtask} from '../api/schemas';
-import {fetchTaskDetail, createSubtask} from '../api/tasks';
+import {createSubtask, fetchTaskDetail} from '../api/tasks';
 import {sortOrderForMove} from '../collab/structureOps';
 
 function newKey(): string {
@@ -35,6 +39,8 @@ export function SubtasksSection({scope, taskId}: Props): React.JSX.Element {
   const [adding, setAdding] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDetach, setConfirmDetach] = useState<Subtask | null>(null);
 
   const taskQuery = useScopedQuery({
     scope,
@@ -50,6 +56,7 @@ export function SubtasksSection({scope, taskId}: Props): React.JSX.Element {
       return;
     }
     setCreating(true);
+    setError(null);
     try {
       const {result, stillCurrent} = await createSubtask(scope, taskId, {
         title: newTitle.trim(),
@@ -62,7 +69,7 @@ export function SubtasksSection({scope, taskId}: Props): React.JSX.Element {
           setNewTitle('');
           setAdding(false);
         } else {
-          Alert.alert('Could not create subtask', result.problem.detail ?? 'Something went wrong.');
+          setError(result.problem.detail ?? 'Could not create subtask.');
         }
       }
     } finally {
@@ -76,13 +83,14 @@ export function SubtasksSection({scope, taskId}: Props): React.JSX.Element {
         return;
       }
       setBusyId(subId);
+      setError(null);
       try {
         const {result, stillCurrent} = await op();
         if (!stillCurrent) {
           return;
         }
         if (!result.ok) {
-          Alert.alert('Could not change the order', result.problem?.detail ?? 'Something went wrong.');
+          setError(result.problem?.detail ?? 'Could not change the order.');
         }
         invalidateScoped(['task-detail', taskId], scope);
         invalidateScoped(['task-detail', subId], scope);
@@ -103,109 +111,117 @@ export function SubtasksSection({scope, taskId}: Props): React.JSX.Element {
   return (
     <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
       <View style={styles.headerRow}>
-        <Text style={[styles.sectionTitle, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>
-          Subtasks ({subtasks.length})
-        </Text>
+        <Text variant="labelMd">Subtasks ({subtasks.length})</Text>
         {canCreate === 'allowed' && (
-          <Pressable onPress={() => setAdding(a => !a)}>
-            <Text style={[styles.addBtn, {fontFamily: fontFamilies.sansRegular, color: tokens.brandPrimary}]}>+ Add</Text>
-          </Pressable>
+          <Button label={adding ? 'Close' : '+ Add'} variant="ghost" size="sm" onPress={() => setAdding(a => !a)} />
         )}
       </View>
 
-      {ordered.map(sub => (
-        <View key={sub.id} style={[styles.row, {borderTopColor: tokens.hairline}]}>
-          <View style={[styles.checkbox, {borderColor: sub.completedAt != null ? tokens.semanticSuccess : tokens.borderDefault, backgroundColor: sub.completedAt != null ? tokens.semanticSuccessSurface : 'transparent'}]} />
-          <Text
-            style={[
-              styles.subTitle,
-              {
-                fontFamily: fontFamilies.sansRegular,
-                color: sub.completedAt != null ? tokens.textMuted : tokens.textPrimary,
-                textDecorationLine: sub.completedAt != null ? 'line-through' : 'none',
-              },
-            ]}
-            numberOfLines={2}
-          >
-            {sub.title}
-          </Text>
-          {sub.status != null && (
-            <Text style={[styles.subStatus, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>{sub.status.name}</Text>
-          )}
-          {canStructure && (
-            <View style={styles.orderBtns}>
-              {(['up', 'down'] as const).map(dir => {
-                const target = sortOrderForMove(ordered, sub.id, dir);
-                return (
-                  <Pressable
-                    key={dir}
-                    disabled={target == null || busyId != null}
-                    onPress={() => target != null && void runStructure(sub.id, () => reorderTask(scope, sub.id, target))}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Move ${sub.title} ${dir}`}
-                    accessibilityState={{disabled: target == null || busyId != null}}
-                    style={styles.orderBtn}
-                  >
-                    <Text style={[styles.subStatus, {fontFamily: fontFamilies.sansMedium, color: target == null ? tokens.textDisabled : tokens.brandPrimary}]}>
-                      {dir === 'up' ? 'Up' : 'Down'}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-              <Pressable
-                disabled={busyId != null}
-                onPress={() =>
-                  Alert.alert('Make a separate task?', `“${sub.title}” will no longer be a subtask of this task.`, [
-                    {text: 'Cancel', style: 'cancel'},
-                    {text: 'Make separate', onPress: () => void runStructure(sub.id, () => reparentTask(scope, sub.id, null))},
-                  ])
-                }
-                accessibilityRole="button"
-                accessibilityLabel={`Make ${sub.title} a separate task`}
-                style={styles.orderBtn}
-              >
-                <Text style={[styles.subStatus, {fontFamily: fontFamilies.sansMedium, color: tokens.brandPrimary}]}>Detach</Text>
-              </Pressable>
+      {error != null && (
+        <Text variant="bodySm" color="danger" style={styles.errorText} accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      )}
+
+      {ordered.map(sub => {
+        const done = sub.completedAt != null;
+        return (
+          <View key={sub.id} style={[styles.row, {borderTopColor: tokens.hairline}]}>
+            <View style={[styles.checkbox, {borderColor: done ? tokens.semanticSuccess : tokens.borderDefault, backgroundColor: done ? tokens.semanticSuccess : 'transparent'}]}>
+              {done && <Icon name="check" color={tokens.textOnBrand} size={11} />}
             </View>
-          )}
-        </View>
-      ))}
+            <Text variant="bodySm" color={done ? 'muted' : 'primary'} style={[styles.subTitle, done ? styles.struck : null]} numberOfLines={2}>
+              {sub.title}
+            </Text>
+            {sub.status != null && (
+              <Text variant="caption" color="muted">
+                {sub.status.name}
+              </Text>
+            )}
+            {canStructure && (
+              <View style={styles.orderBtns}>
+                {(['up', 'down'] as const).map(dir => {
+                  const target = sortOrderForMove(ordered, sub.id, dir);
+                  return (
+                    <Pressable
+                      key={dir}
+                      disabled={target == null || busyId != null}
+                      onPress={() => target != null && void runStructure(sub.id, () => reorderTask(scope, sub.id, target))}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Move ${sub.title} ${dir}`}
+                      accessibilityState={{disabled: target == null || busyId != null}}
+                      style={styles.orderBtn}
+                    >
+                      <Text variant="caption" color={target == null ? 'disabled' : 'brand'}>
+                        {dir === 'up' ? 'Up' : 'Down'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                <Pressable
+                  disabled={busyId != null}
+                  onPress={() => setConfirmDetach(sub)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Make ${sub.title} a separate task`}
+                  style={styles.orderBtn}
+                >
+                  <Text variant="caption" color="brand">
+                    Detach
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        );
+      })}
 
       {adding && (
         <View style={[styles.addRow, {borderTopColor: tokens.hairline}]}>
-          <TextInput
-            style={[styles.addInput, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary, borderColor: tokens.borderFocus}]}
-            placeholder="Subtask title"
-            placeholderTextColor={tokens.textMuted}
-            value={newTitle}
-            onChangeText={setNewTitle}
-            autoFocus
-            returnKeyType="done"
-            onSubmitEditing={() => void handleAdd()}
-            editable={!creating}
-          />
-          <Pressable onPress={() => void handleAdd()} disabled={creating} style={[styles.saveBtn, {backgroundColor: tokens.brandPrimary}]}>
-            <Text style={[styles.saveBtnText, {fontFamily: fontFamilies.sansMedium, color: tokens.textOnBrand}]}>Add</Text>
-          </Pressable>
+          <View style={styles.flex}>
+            <TextField
+              placeholder="Subtask title"
+              value={newTitle}
+              onChangeText={setNewTitle}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={() => void handleAdd()}
+              editable={!creating}
+              accessibilityLabel="Subtask title"
+            />
+          </View>
+          <Button label="Add" size="sm" loading={creating} disabled={creating || newTitle.trim() === ''} onPress={() => void handleAdd()} />
         </View>
+      )}
+
+      {confirmDetach != null && (
+        <ConfirmActionSheet
+          visible
+          title="Make a separate task?"
+          summary={`“${confirmDetach.title}” will no longer be a subtask of this task.`}
+          confirmLabel="Make separate"
+          busy={busyId === confirmDetach.id}
+          onClose={() => setConfirmDetach(null)}
+          onConfirm={() => {
+            const target = confirmDetach;
+            setConfirmDetach(null);
+            void runStructure(target.id, () => reparentTask(scope, target.id, null));
+          }}
+        />
       )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {borderRadius: radius.md, borderWidth: 0.5, overflow: 'hidden'},
-  headerRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.base},
-  sectionTitle: {fontSize: 14},
-  addBtn: {fontSize: 13},
-  row: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderTopWidth: 0.5, gap: spacing.sm},
-  checkbox: {width: 16, height: 16, borderRadius: 4, borderWidth: 1.5},
-  subTitle: {flex: 1, fontSize: 13},
-  subStatus: {fontSize: 11},
+  card: {borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden'},
+  headerRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.base, paddingVertical: spacing.xs},
+  errorText: {paddingHorizontal: spacing.base, paddingBottom: spacing.xs},
+  row: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, gap: spacing.sm},
+  checkbox: {width: 16, height: 16, borderRadius: 4, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center'},
+  subTitle: {flex: 1},
+  struck: {textDecorationLine: 'line-through'},
   orderBtns: {flexDirection: 'row', gap: 2},
   orderBtn: {minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
-  addRow: {flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderTopWidth: 0.5, gap: spacing.sm},
-  addInput: {flex: 1, fontSize: 13, borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 6},
-  saveBtn: {paddingHorizontal: spacing.sm, paddingVertical: 6, borderRadius: radius.sm},
-  saveBtnText: {fontSize: 13},
+  addRow: {flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, gap: spacing.sm},
+  flex: {flex: 1},
 });

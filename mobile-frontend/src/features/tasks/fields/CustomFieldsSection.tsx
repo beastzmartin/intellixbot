@@ -11,13 +11,18 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Alert, Pressable, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
+import {Pressable, StyleSheet, Switch, View} from 'react-native';
 
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
-import {useTheme, spacing, radius} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {DateField} from '../../../components/DateField';
+import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
+import {Icon} from '../../../design/components/Icon';
+import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
-import type {TaskFieldForm, FieldDefinition} from '../api/schemas';
+import type {FieldDefinition, TaskFieldForm} from '../api/schemas';
 import {fetchTaskFieldForm, setTaskFieldValues} from '../api/tasks';
 
 import {specForType} from './fieldTypes';
@@ -39,6 +44,7 @@ export function CustomFieldsSection({scope, taskId, taskVersion: _taskVersion, c
   const [localValues, setLocalValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldIssue[]>([]);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
 
   const query = useScopedQuery<TaskFieldForm>({
@@ -57,16 +63,17 @@ export function CustomFieldsSection({scope, taskId, taskVersion: _taskVersion, c
     return localValues[fieldId] ?? serverValue;
   };
 
-  const handleChange = (fieldId: string, value: string) => {
+  const handleChange = (fieldId: string, value: string): void => {
     setLocalValues(prev => ({...prev, [fieldId]: value}));
   };
 
-  const handleSave = async () => {
+  const handleSave = async (): Promise<void> => {
     if (!canEdit) {
       return;
     }
     setSaving(true);
     setFieldErrors([]);
+    setSaveError(null);
     try {
       const fieldValues = form.fields.map(f => ({
         fieldId: f.id,
@@ -83,7 +90,7 @@ export function CustomFieldsSection({scope, taskId, taskVersion: _taskVersion, c
           if (issues.length > 0) {
             setFieldErrors(issues);
           } else {
-            Alert.alert('Could not save fields', result.problem.detail ?? 'Something went wrong.');
+            setSaveError(result.problem.detail ?? 'Could not save fields.');
           }
         }
       }
@@ -97,17 +104,23 @@ export function CustomFieldsSection({scope, taskId, taskVersion: _taskVersion, c
   return (
     <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
       <View style={styles.headerRow}>
-        <Text style={[styles.sectionTitle, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>
-          Custom fields
-        </Text>
+        <Text variant="labelMd">Custom fields</Text>
         {hasUnsaved && canEdit && (
-          <Pressable onPress={() => void handleSave()} disabled={saving} style={[styles.saveBtn, {backgroundColor: tokens.brandPrimary}]}>
-            <Text style={[styles.saveBtnText, {fontFamily: fontFamilies.sansMedium, color: tokens.textOnBrand}]}>
-              {saving ? 'Saving…' : 'Save'}
-            </Text>
-          </Pressable>
+          <Button
+            label={saving ? 'Saving…' : 'Save'}
+            size="sm"
+            loading={saving}
+            disabled={saving}
+            onPress={() => void handleSave()}
+          />
         )}
       </View>
+
+      {saveError != null && (
+        <Text variant="bodySm" color="danger" style={styles.bannerError} accessibilityLiveRegion="polite">
+          {saveError}
+        </Text>
+      )}
 
       {form.fields.map(field => {
         const value = getLocalValue(field.id, field.value);
@@ -115,21 +128,23 @@ export function CustomFieldsSection({scope, taskId, taskVersion: _taskVersion, c
 
         return (
           <View key={field.id} style={[styles.fieldRow, {borderTopColor: tokens.hairline}]}>
-            <Text style={[styles.fieldLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>
+            <Text variant="bodySm" color="secondary" style={styles.fieldLabel}>
               {field.name}
-              {field.isRequired === true && <Text style={{color: tokens.semanticDanger}}> *</Text>}
+              {field.isRequired === true && <Text variant="bodySm" color="danger"> *</Text>}
             </Text>
 
-            <FieldControl
-              field={field}
-              value={value}
-              canEdit={canEdit && field.canEdit !== false}
-              tokens={tokens}
-              onChange={v => handleChange(field.id, v)}
-            />
+            <View style={styles.controlWrap}>
+              <FieldControl
+                field={field}
+                value={value}
+                canEdit={canEdit && field.canEdit !== false}
+                tokens={tokens}
+                onChange={v => handleChange(field.id, v)}
+              />
+            </View>
 
             {fieldError != null && (
-              <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>
+              <Text variant="caption" color="danger" style={styles.fieldError}>
                 {fieldError.message}
               </Text>
             )}
@@ -139,24 +154,41 @@ export function CustomFieldsSection({scope, taskId, taskVersion: _taskVersion, c
 
       {form.history.length > 0 && (
         <View style={[styles.historySection, {borderTopColor: tokens.hairline}]}>
-          <Pressable onPress={() => setShowHistory(h => !h)} style={styles.historyToggle}>
-            <Text style={[styles.historyLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
-              Earlier answers ({form.history.length}) {showHistory ? '▲' : '▼'}
+          <Pressable
+            onPress={() => setShowHistory(h => !h)}
+            accessibilityRole="button"
+            accessibilityState={{expanded: showHistory}}
+            style={styles.historyToggle}
+          >
+            <Text variant="caption" color="muted">
+              Earlier answers ({form.history.length})
             </Text>
+            <Icon name={showHistory ? 'chevron-up' : 'chevron-down'} color={tokens.textMuted} size={14} />
           </Pressable>
-          {showHistory && form.history.map(h => (
-            <View key={h.id} style={[styles.historyRow, {borderTopColor: tokens.hairline}]}>
-              <Text style={[styles.fieldLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>{h.name}</Text>
-              <Text style={[styles.historyValue, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>{h.display}</Text>
-            </View>
-          ))}
+          {showHistory &&
+            form.history.map(h => (
+              <View key={h.id} style={[styles.historyRow, {borderTopColor: tokens.hairline}]}>
+                <Text variant="bodySm" color="muted" style={styles.fieldLabel}>
+                  {h.name}
+                </Text>
+                <Text variant="caption" color="muted">
+                  {h.display}
+                </Text>
+              </View>
+            ))}
         </View>
       )}
     </View>
   );
 }
 
-function FieldControl({field, value, canEdit, tokens, onChange}: {
+function FieldControl({
+  field,
+  value,
+  canEdit,
+  tokens,
+  onChange,
+}: {
   field: FieldDefinition & {value: string; display: string};
   value: string;
   canEdit: boolean;
@@ -171,34 +203,26 @@ function FieldControl({field, value, canEdit, tokens, onChange}: {
         value={value === 'true'}
         onValueChange={v => onChange(v ? 'true' : 'false')}
         disabled={!canEdit}
-        trackColor={{true: tokens.brandPrimary}}
+        trackColor={{true: tokens.brandFill}}
+        accessibilityLabel={field.name}
       />
     );
   }
 
   if (field.fieldType === 'SELECT' && field.options != null) {
     return (
-      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>
-        {field.options.filter(o => o.isActive !== false).map(opt => (
-          <Pressable
-            key={opt.key}
-            onPress={() => canEdit && onChange(value === opt.key ? '' : opt.key)}
-            style={[
-              {
-                paddingHorizontal: 10,
-                paddingVertical: 4,
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: value === opt.key ? tokens.brandPrimary : tokens.borderDefault,
-                backgroundColor: value === opt.key ? tokens.brandPrimary : 'transparent',
-              },
-            ]}
-          >
-            <Text style={{fontSize: 12, fontFamily: fontFamilies.sansRegular, color: value === opt.key ? tokens.textOnBrand : tokens.textSecondary}}>
-              {opt.label}
-            </Text>
-          </Pressable>
-        ))}
+      <View style={styles.chipWrap}>
+        {field.options
+          .filter(o => o.isActive !== false)
+          .map(opt => (
+            <Chip
+              key={opt.key}
+              label={opt.label}
+              selected={value === opt.key}
+              disabled={!canEdit}
+              onPress={() => canEdit && onChange(value === opt.key ? '' : opt.key)}
+            />
+          ))}
       </View>
     );
   }
@@ -209,101 +233,81 @@ function FieldControl({field, value, canEdit, tokens, onChange}: {
       selected = JSON.parse(value || '[]');
     } catch {}
     return (
-      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>
-        {field.options.filter(o => o.isActive !== false).map(opt => {
-          const isSelected = selected.includes(opt.key);
-          return (
-            <Pressable
-              key={opt.key}
-              onPress={() => {
-                if (!canEdit) {
-                  return;
-                }
-                const next = isSelected ? selected.filter(k => k !== opt.key) : [...selected, opt.key];
-                onChange(JSON.stringify(next));
-              }}
-              style={[
-                {
-                  paddingHorizontal: 10,
-                  paddingVertical: 4,
-                  borderRadius: 12,
-                  borderWidth: 1,
-                  borderColor: isSelected ? tokens.brandPrimary : tokens.borderDefault,
-                  backgroundColor: isSelected ? tokens.brandPrimary : 'transparent',
-                },
-              ]}
-            >
-              <Text style={{fontSize: 12, color: isSelected ? tokens.textOnBrand : tokens.textSecondary}}>{opt.label}</Text>
-            </Pressable>
-          );
-        })}
+      <View style={styles.chipWrap}>
+        {field.options
+          .filter(o => o.isActive !== false)
+          .map(opt => {
+            const isSelected = selected.includes(opt.key);
+            return (
+              <Chip
+                key={opt.key}
+                label={opt.label}
+                selected={isSelected}
+                disabled={!canEdit}
+                onPress={() => {
+                  if (!canEdit) {
+                    return;
+                  }
+                  const next = isSelected ? selected.filter(k => k !== opt.key) : [...selected, opt.key];
+                  onChange(JSON.stringify(next));
+                }}
+              />
+            );
+          })}
       </View>
     );
   }
 
-  // DATE / DATETIME: show as text with a placeholder; full picker integration requires DeadlinePicker extension
+  if (field.fieldType === 'DATE' && canEdit) {
+    return <DateField label={field.name} value={value} onChange={onChange} placeholder={spec.placeholder} />;
+  }
+
   if (field.fieldType === 'DATE' || field.fieldType === 'DATETIME') {
     return (
-      <TextInput
-        style={{fontSize: 13, color: value ? tokens.textPrimary : tokens.textDisabled}}
+      <TextField
         placeholder={spec.placeholder}
-        placeholderTextColor={tokens.textMuted}
         value={value}
         onChangeText={onChange}
         editable={canEdit}
-        keyboardType="default"
+        accessibilityLabel={field.name}
       />
     );
   }
 
-  // Default: text input
   return (
-    <TextInput
-      style={{
-        fontSize: 13,
-        color: tokens.textPrimary,
-        flex: 1,
-        textAlign: 'right',
-        minHeight: spec.multiline ? 60 : undefined,
-      }}
+    <TextField
       placeholder={field.placeholder ?? spec.placeholder}
-      placeholderTextColor={tokens.textMuted}
       value={value}
       onChangeText={onChange}
       editable={canEdit}
       keyboardType={spec.inputMode === 'decimal' ? 'decimal-pad' : spec.inputMode === 'url' ? 'url' : 'default'}
       multiline={spec.multiline}
-      textAlignVertical={spec.multiline ? 'top' : 'center'}
+      accessibilityLabel={field.name}
     />
   );
 }
 
 const styles = StyleSheet.create({
-  card: {borderRadius: radius.md, borderWidth: 0.5, overflow: 'hidden'},
+  card: {borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden'},
   headerRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.base},
-  sectionTitle: {fontSize: 14},
-  saveBtn: {paddingHorizontal: spacing.sm, paddingVertical: 5, borderRadius: radius.sm},
-  saveBtnText: {fontSize: 12},
+  bannerError: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm},
   fieldRow: {
     paddingHorizontal: spacing.base,
     paddingVertical: spacing.sm,
-    borderTopWidth: 0.5,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    flexWrap: 'wrap',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: spacing.xs,
   },
-  fieldLabel: {fontSize: 13, flex: 1},
-  fieldError: {fontSize: 11, width: '100%', marginTop: 2},
-  historySection: {borderTopWidth: 0.5},
-  historyToggle: {padding: spacing.base},
-  historyLabel: {fontSize: 12},
+  fieldLabel: {flexShrink: 1},
+  controlWrap: {width: '100%'},
+  chipWrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  fieldError: {width: '100%', marginTop: 2},
+  historySection: {borderTopWidth: StyleSheet.hairlineWidth},
+  historyToggle: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: spacing.base},
   historyRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.base,
     paddingVertical: spacing.sm,
-    borderTopWidth: 0.5,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
-  historyValue: {fontSize: 12},
 });

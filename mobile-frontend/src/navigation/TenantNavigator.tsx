@@ -17,8 +17,9 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {evaluateCapability, type CapabilityId} from '../access/capabilities';
 import {organizationAnswers} from '../access/organizationAnswers';
 import {Glyph, type GlyphName} from '../design/components/Glyph';
+import {IconButton} from '../design/components/IconButton';
 import {useTheme} from '../design/theme';
-import {fontFamilies} from '../design/typography';
+import {fontFamilies, typographyScale} from '../design/typography';
 import {AccountHomeScreen} from '../features/account/screens/AccountHomeScreen';
 import {ChangePasswordScreen} from '../features/account/screens/ChangePasswordScreen';
 import {DevicesScreen} from '../features/account/screens/DevicesScreen';
@@ -98,14 +99,17 @@ import {registerChecklistSyncHandlers} from '../features/tasks/collab/checklistO
 import {registerTaskSyncHandlers} from '../features/tasks/collab/taskOfflineService';
 import {TaskDetailScreen} from '../features/tasks/detail/TaskDetailScreen';
 import {registerLocationSyncHandlers} from '../features/tasks/location/locationOfflineService';
+import {ArchiveView} from '../features/tasks/views/ArchiveView';
 import {ChecklistReviewScreen} from '../features/tasks/views/ChecklistReviewScreen';
+import {InboxView} from '../features/tasks/views/InboxView';
 import {TasksHomeScreen} from '../features/tasks/views/TasksHomeScreen';
 import {TaskTemplatesScreen} from '../features/tasks/views/TaskTemplatesScreen';
+import {TrashView} from '../features/tasks/views/TrashView';
 import {WorkloadMemberScreen} from '../features/workload/screens/WorkloadMemberScreen';
 import {WorkloadScreen} from '../features/workload/screens/WorkloadScreen';
 import {useScope, useShellState, workspaceContext} from '../features/workspaces';
 import {openAcrossWorkspaces} from '../features/workspaces/openAcrossWorkspaces';
-import {WorkspaceHeaderTitle} from '../features/workspaces/screens/WorkspaceHeaderTitle';
+import {TenantHeaderActions, WorkspaceHeaderTitle} from '../features/workspaces/screens/WorkspaceHeaderTitle';
 import {WorkspaceHomeScreen} from '../features/workspaces/screens/WorkspaceHomeScreen';
 import {isDeepLinkInScope, parseDeepLink} from '../infrastructure/deep-linking';
 import type {DeepLinkTarget} from '../infrastructure/deep-linking';
@@ -128,10 +132,24 @@ import {useReducedMotion} from './useReducedMotion';
 
 const Tabs = createBottomTabNavigator<TenantTabParamList>();
 
-/** Stable header renderer (defined once, not per render). */
+/** Stable header renderers (defined once, not per render). */
 function renderWorkspaceHeader(): React.JSX.Element {
   return <WorkspaceHeaderTitle />;
 }
+function renderTenantHeaderActions(): React.JSX.Element {
+  return <TenantHeaderActions />;
+}
+function renderEmptyTitle(): React.JSX.Element | null {
+  return null;
+}
+
+const ROOT_HEADER_OPTIONS: NativeStackNavigationOptions = {
+  title: '',
+  headerTitle: renderEmptyTitle,
+  headerLeft: renderWorkspaceHeader,
+  headerRight: renderTenantHeaderActions,
+};
+
 const WorkspaceStack = createNativeStackNavigator<WorkspaceStackParamList>();
 const DirectoryStack = createNativeStackNavigator<DirectoryStackParamList>();
 const TasksStack = createNativeStackNavigator<TasksStackParamList>();
@@ -145,7 +163,7 @@ export function useStackOptions(): NativeStackNavigationOptions {
   return {
     headerStyle: {backgroundColor: tokens.surface},
     headerTintColor: tokens.textPrimary,
-    headerTitleStyle: {fontFamily: fontFamilies.sansSemiBold, fontSize: 17, color: tokens.textPrimary},
+    headerTitleStyle: {fontFamily: fontFamilies.sansSemiBold, fontSize: typographyScale.headingSm.fontSize, color: tokens.textPrimary},
     // A hairline under the header only, never a drop shadow; back shows the arrow without the previous title.
     headerShadowVisible: false,
     headerBackTitleVisible: false,
@@ -158,7 +176,7 @@ function WorkspaceTabStack(): React.JSX.Element {
   const options = useStackOptions();
   return (
     <WorkspaceStack.Navigator screenOptions={options}>
-      <WorkspaceStack.Screen name="WorkspaceHome" component={WorkspaceHomeScreen} options={{headerTitle: renderWorkspaceHeader}} />
+      <WorkspaceStack.Screen name="WorkspaceHome" component={WorkspaceHomeScreen} options={ROOT_HEADER_OPTIONS} />
       <WorkspaceStack.Screen name="Invitations" options={{title: 'Invitations'}}>
         {({route}) => <InvitationsScreen initialTab={route.params?.initialTab ?? 'received'} />}
       </WorkspaceStack.Screen>
@@ -217,7 +235,7 @@ function ApprovalsTabStack(): React.JSX.Element {
   const options = useStackOptions();
   return (
     <ApprovalsStack.Navigator screenOptions={options}>
-      <ApprovalsStack.Screen name="ApprovalsInbox" component={ApprovalsInboxScreen} options={{headerTitle: renderWorkspaceHeader}} />
+      <ApprovalsStack.Screen name="ApprovalsInbox" component={ApprovalsInboxScreen} options={ROOT_HEADER_OPTIONS} />
       <ApprovalsStack.Screen name="ApprovalDetail" component={ApprovalDetailScreen} options={{title: 'Approval'}} />
       <ApprovalsStack.Screen name="TaskDetail" component={TaskDetailScreen} options={{title: 'Task'}} />
     </ApprovalsStack.Navigator>
@@ -228,7 +246,7 @@ function IdeasTabStack(): React.JSX.Element {
   const options = useStackOptions();
   return (
     <IdeasStack.Navigator screenOptions={options}>
-      <IdeasStack.Screen name="IdeasHome" component={IdeasHomeScreen} options={{headerTitle: renderWorkspaceHeader}} />
+      <IdeasStack.Screen name="IdeasHome" component={IdeasHomeScreen} options={ROOT_HEADER_OPTIONS} />
       <IdeasStack.Screen name="IdeaDetail" component={IdeaDetailScreen} options={{title: 'Idea'}} />
       <IdeasStack.Screen name="IdeaConvert" component={IdeaConvertScreen} options={{title: 'Convert idea'}} />
       <IdeasStack.Screen name="AiTaskCreator" component={AiTaskCreatorScreen} options={{title: 'Plan tasks with AI'}} />
@@ -241,7 +259,7 @@ function DirectoryTabStack(): React.JSX.Element {
   const options = useStackOptions();
   return (
     <DirectoryStack.Navigator screenOptions={options}>
-      <DirectoryStack.Screen name="DirectoryHome" component={DirectoryHomeScreen} options={{headerTitle: renderWorkspaceHeader}} />
+      <DirectoryStack.Screen name="DirectoryHome" component={DirectoryHomeScreen} options={ROOT_HEADER_OPTIONS} />
       <DirectoryStack.Screen name="PersonDetail" component={PersonDetailScreen} options={({route}) => ({title: route.params.name})} />
       <DirectoryStack.Screen name="DepartmentDetail" component={DepartmentDetailScreen} options={({route}) => ({title: route.params.name})} />
       <DirectoryStack.Screen name="TeamDetail" component={TeamDetailScreen} options={({route}) => ({title: route.params.name})} />
@@ -252,14 +270,31 @@ function DirectoryTabStack(): React.JSX.Element {
   );
 }
 
-export function AccountStackScreens({withWorkspaceHeader}: {withWorkspaceHeader: boolean}): React.JSX.Element {
+export function AccountStackScreens({
+  withWorkspaceHeader,
+  showBackToTenant = false,
+}: {
+  withWorkspaceHeader: boolean;
+  showBackToTenant?: boolean;
+}): React.JSX.Element {
   const options = useStackOptions();
+  const rootNavigation = useNavigation();
+  const backButton = showBackToTenant
+    ? (): React.JSX.Element => <IconButton icon="arrow-left" label="Back" onPress={() => rootNavigation.goBack()} />
+    : undefined;
   return (
     <AccountStack.Navigator screenOptions={options}>
       <AccountStack.Screen
         name="AccountSecurity"
         component={AccountHomeScreen}
-        options={withWorkspaceHeader ? {headerTitle: renderWorkspaceHeader} : {title: 'Account'}}
+        options={
+          withWorkspaceHeader
+            ? ROOT_HEADER_OPTIONS
+            : {
+                title: 'Account',
+                ...(backButton != null ? {headerLeft: backButton} : {}),
+              }
+        }
       />
       <AccountStack.Screen name="Preferences" component={PreferencesScreen} options={{title: 'Preferences'}} />
       <AccountStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{title: 'Notification settings'}} />
@@ -282,7 +317,10 @@ function TasksTabStack(): React.JSX.Element {
   const options = useStackOptions();
   return (
     <TasksStack.Navigator screenOptions={options}>
-      <TasksStack.Screen name="TasksHome" component={TasksHomeScreen} options={{headerTitle: renderWorkspaceHeader}} />
+      <TasksStack.Screen name="TasksHome" component={TasksHomeScreen} options={ROOT_HEADER_OPTIONS} />
+      <TasksStack.Screen name="TaskInbox" component={InboxView} options={{title: 'Inbox'}} />
+      <TasksStack.Screen name="TaskArchive" component={ArchiveView} options={{title: 'Archive'}} />
+      <TasksStack.Screen name="TaskTrash" component={TrashView} options={{title: 'Trash'}} />
       <TasksStack.Screen name="TaskDetail" component={TaskDetailScreen} options={{title: 'Task'}} />
       <TasksStack.Screen name="AiTaskCreator" component={AiTaskCreatorScreen} options={{title: 'AI Task Creator'}} />
       <TasksStack.Screen name="ChecklistReview" component={ChecklistReviewScreen} options={{title: 'Checklist reviews'}} />
@@ -291,10 +329,6 @@ function TasksTabStack(): React.JSX.Element {
       <TasksStack.Screen name="ViewTasks" component={ViewTasksScreen} options={({route}) => ({title: route.params.name})} />
     </TasksStack.Navigator>
   );
-}
-
-function AccountTabStack(): React.JSX.Element {
-  return <AccountStackScreens withWorkspaceHeader />;
 }
 
 /** Bottom tab height above the device safe area (the bar grows by the inset). */
@@ -328,17 +362,18 @@ function tabIconRenderer(name: GlyphName): (p: TabIconProps) => React.JSX.Elemen
 
 const styles = StyleSheet.create({
   tabPill: {
-    width: 56,
-    height: 30,
-    borderRadius: 15,
+    minWidth: 68,
+    paddingHorizontal: 14,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
 });
 
-/** Tab order: Workspace, Tasks, Approvals, Ideas, Directory, Account. */
+/** 5 well-spaced primary bottom tabs: Home, Tasks, Approvals, Ideas, Directory. Account lives in the global header Avatar. */
 export const TENANT_TABS: ReadonlyArray<TenantTabDefinition> = [
-  {name: 'WorkspaceTab', title: 'Workspace', glyph: 'workspace', anyOf: null, component: WorkspaceTabStack},
+  {name: 'WorkspaceTab', title: 'Home', glyph: 'workspace', anyOf: null, component: WorkspaceTabStack},
   {name: 'TasksTab', title: 'Tasks', glyph: 'tasks', anyOf: ['tasks.read'], component: TasksTabStack},
   {name: 'ApprovalsTab', title: 'Approvals', glyph: 'approvals', anyOf: ['approvals.read'], component: ApprovalsTabStack},
   {name: 'IdeasTab', title: 'Ideas', glyph: 'ideas', anyOf: ['ideas.read'], component: IdeasTabStack},
@@ -349,7 +384,6 @@ export const TENANT_TABS: ReadonlyArray<TenantTabDefinition> = [
     anyOf: ['directory.people', 'directory.departments', 'directory.teams'],
     component: DirectoryTabStack,
   },
-  {name: 'AccountTab', title: 'Account', glyph: 'account', anyOf: null, component: AccountTabStack},
 ];
 
 export function TenantNavigator(): React.JSX.Element {
@@ -642,7 +676,7 @@ export function TenantNavigator(): React.JSX.Element {
         return;
       }
       if (accountLink?.kind === 'invite') {
-        rootNavigation.navigate('Tenant', {screen: 'AccountTab', params: {screen: 'ReceivedInvitations'}});
+        rootNavigation.navigate('TenantAccount', {screen: 'ReceivedInvitations'});
         return;
       }
       const target = parseDeepLink(url);
@@ -686,7 +720,7 @@ export function TenantNavigator(): React.JSX.Element {
             shadowOpacity: 0,
           },
           tabBarItemStyle: {paddingVertical: 0},
-          tabBarLabelStyle: {fontFamily: fontFamilies.sansMedium, fontSize: 11, lineHeight: 14, marginTop: 2},
+          tabBarLabelStyle: {fontFamily: fontFamilies.sansMedium, fontSize: typographyScale.caption.fontSize, lineHeight: 14, marginTop: 2},
           ...(def != null ? {tabBarIcon: tabIconRenderer(def.glyph)} : {}),
         };
       }}
@@ -694,7 +728,7 @@ export function TenantNavigator(): React.JSX.Element {
       {tabs.map(t => (
         <Tabs.Screen key={t.name} name={t.name} component={t.component} options={
             t.name === 'ApprovalsTab' && awaiting > 0
-              ? {title: t.title, tabBarBadge: awaiting > 99 ? '99+' : awaiting, tabBarAccessibilityLabel: `${t.title}, ${awaiting} awaiting your decision`, tabBarBadgeStyle: {backgroundColor: tokens.brandFill, color: tokens.textOnBrand, fontSize: 11, fontFamily: fontFamilies.sansMedium}}
+              ? {title: t.title, tabBarBadge: awaiting > 99 ? '99+' : awaiting, tabBarAccessibilityLabel: `${t.title}, ${awaiting} awaiting your decision`, tabBarBadgeStyle: {backgroundColor: tokens.brandFill, color: tokens.textOnBrand, fontSize: typographyScale.caption.fontSize, fontFamily: fontFamilies.sansMedium}}
               : {title: t.title, tabBarAccessibilityLabel: t.title}
           } />
       ))}

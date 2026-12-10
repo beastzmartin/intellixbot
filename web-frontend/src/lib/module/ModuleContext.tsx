@@ -3,6 +3,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
+import { workspacesApi } from '@/lib/api/workspaces.api';
+import {
+  filterFallbackNavigationGroups,
+  type ModuleVisibilityPredicate,
+} from '@/lib/navigation/navigation-fallback';
+import type { NavigationRegistryItem } from '@/lib/api/workspaces.api';
+import { isWorkspaceModuleVisible, WorkspaceModuleKey } from '@/lib/workspace/module-visibility';
 
 export type AppModule = 'tasks' | 'attendance' | 'hrms';
 
@@ -12,6 +19,7 @@ interface ModuleContextType {
   switchModule: (module: AppModule) => void;
   attendanceAvailable: boolean;
   hrmsAvailable: boolean;
+  getLandingRoute: (module: AppModule) => string;
 }
 
 const ModuleContext = createContext<ModuleContextType | undefined>(undefined);
@@ -46,6 +54,9 @@ const TASKS_PATH_PREFIXES = [
   '/workload',
   '/settings',
   '/dashboards',
+  '/billing',
+  '/integrations',
+  '/location-intelligence',
 ];
 
 function isTasksPath(pathname: string | null): boolean {
@@ -63,42 +74,124 @@ function isHrmsPath(pathname: string | null): boolean {
   return pathname === '/hrms' || pathname.startsWith('/hrms/');
 }
 
+const MODULE_HOME_PRIORITY: Record<AppModule, string[]> = {
+  tasks: ['/dashboard', '/my-tasks', '/tasks', '/projects', '/client-portal'],
+  attendance: ['/attendance', '/attendance/leave', '/attendance/calendar', '/attendance/corrections'],
+  hrms: ['/hrms', '/hrms/me', '/hrms/directory', '/hrms/leave', '/hrms/shifts'],
+};
+
 export function ModuleProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { activeWorkspace, isExternalClientOnly, isModuleEnabled } = useWorkspace();
+  const {
+    activeWorkspace,
+    activeWorkspaceId,
+    activePermissionMatrix,
+    navigationItems,
+    navigationMeta,
+    isExternalClientOnly,
+    hasPermission,
+    isModuleEnabled,
+    hasResolvedContext,
+    isLoading,
+    isSwitching,
+  } = useWorkspace();
 
   const [activeModule, setActiveModuleState] = useState<AppModule>('tasks');
 
   const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
-  const attendanceAvailable = useMemo(
-    () =>
-      !isExternalClientOnly &&
-      !isPersonal &&
-      (isModuleEnabled('attendance') || isModuleEnabled('leave')),
-    [isExternalClientOnly, isPersonal, isModuleEnabled],
-  );
-  const hrmsAvailable = useMemo(
-    () => !isExternalClientOnly && !isPersonal && isModuleEnabled('hrms'),
-    [isExternalClientOnly, isPersonal, isModuleEnabled],
+  const isGuest =
+    (activePermissionMatrix?.memberType || '').toUpperCase() === 'GUEST' ||
+    (activePermissionMatrix?.role?.key || '').toUpperCase() === 'GUEST';
+  const contextSettled =
+    hasResolvedContext && !isLoading && !isSwitching && (Boolean(activeWorkspace) || isExternalClientOnly);
+
+  const authorizedNavItems = useMemo<NavigationRegistryItem[]>(() => {
+    if (navigationItems && navigationItems.length > 0) {
+      return navigationItems;
+    }
+    const visibilityCheck: ModuleVisibilityPredicate = (p) =>
+      isWorkspaceModuleVisible({
+        moduleKey: p.moduleKey as WorkspaceModuleKey,
+        workspaceType: p.workspaceType,
+        enabledModules: p.enabledModules,
+        memberModuleAccess: p.memberModuleAccess,
+        isOwner: p.isOwner,
+      });
+    const groups = filterFallbackNavigationGroups(
+      {
+        workspaceType: activeWorkspace?.type,
+        isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
+        isExternalClientOnly,
+        memberType: activePermissionMatrix?.memberType,
+        enabledModules:
+          activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
+        memberModuleAccess:
+          activeWorkspace?.memberModuleAccess ||
+          activePermissionMatrix?.memberModuleAccess ||
+          null,
+        hasPermission,
+      },
+      visibilityCheck,
+    );
+    return groups.flatMap((g) => g.items);
+  }, [navigationItems, activeWorkspace, activePermissionMatrix, isExternalClientOnly, hasPermission]);
+
+  const attendanceAvailable = useMemo(() => {
+    if (isExternalClientOnly || isPersonal || isGuest || !activeWorkspace) return false;
+    if (!(isModuleEnabled('attendance') || isModuleEnabled('leave'))) return false;
+    if (navigationMeta !== null) return navigationMeta.attendanceAvailable;
+    return authorizedNavItems.some(
+      (i) =>
+        i.moduleGroup === 'attendance' &&
+        (i.requiredModule === 'attendance' || i.requiredModule === 'leave'),
+    );
+  }, [isExternalClientOnly, isPersonal, isGuest, activeWorkspace, isModuleEnabled, navigationMeta, authorizedNavItems]);
+
+  const hrmsAvailable = useMemo(() => {
+    if (isExternalClientOnly || isPersonal || isGuest || !activeWorkspace) return false;
+    if (!isModuleEnabled('hrms')) return false;
+    if (navigationMeta !== null) return navigationMeta.hrmsAvailable;
+    return authorizedNavItems.some((i) => i.moduleGroup === 'hrms');
+  }, [isExternalClientOnly, isPersonal, isGuest, activeWorkspace, isModuleEnabled, navigationMeta, authorizedNavItems]);
+
+  const getLandingRoute = useCallback(
+    (mod: AppModule): string => {
+      if (isExternalClientOnly) return '/client-portal';
+      const modItems = authorizedNavItems.filter((i) => i.moduleGroup === mod);
+      for (const preferredHref of MODULE_HOME_PRIORITY[mod]) {
+        if (modItems.some((i) => i.href === preferredHref)) {
+          return preferredHref;
+        }
+      }
+      if (modItems.length > 0) return modItems[0].href;
+      if (mod === 'hrms') return '/hrms';
+      if (mod === 'attendance') return '/attendance';
+      return '/dashboard';
+    },
+    [authorizedNavItems, isExternalClientOnly],
   );
 
   useEffect(() => {
     if (isHrmsPath(pathname)) {
-      if (hrmsAvailable) {
+      if (!contextSettled) {
         setActiveModuleState('hrms');
-      } else {
-        setActiveModuleState('tasks');
+        return;
       }
+      setActiveModuleState(hrmsAvailable ? 'hrms' : 'tasks');
       return;
     }
 
     if (isAttendancePath(pathname)) {
+      if (!contextSettled) {
+        setActiveModuleState('attendance');
+        return;
+      }
       if (attendanceAvailable) {
         setActiveModuleState('attendance');
       } else {
         setActiveModuleState('tasks');
-        router.replace('/dashboard');
+        router.replace(getLandingRoute('tasks'));
       }
       return;
     }
@@ -108,7 +201,7 @@ export function ModuleProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    if (typeof window !== 'undefined') {
+    if (contextSettled && typeof window !== 'undefined') {
       const saved = localStorage.getItem('atmp_active_module');
       if (saved === 'hrms' && hrmsAvailable) {
         setActiveModuleState('hrms');
@@ -118,7 +211,7 @@ export function ModuleProvider({ children }: { children: React.ReactNode }) {
         setActiveModuleState('tasks');
       }
     }
-  }, [pathname, attendanceAvailable, hrmsAvailable, router]);
+  }, [pathname, contextSettled, attendanceAvailable, hrmsAvailable, router, getLandingRoute]);
 
   const setActiveModule = useCallback(
     (mod: AppModule) => {
@@ -130,7 +223,9 @@ export function ModuleProvider({ children }: { children: React.ReactNode }) {
             : mod;
       setActiveModuleState(next);
       if (typeof window !== 'undefined') {
-        localStorage.setItem('atmp_active_module', next);
+        try {
+          localStorage.setItem('atmp_active_module', next);
+        } catch {}
       }
     },
     [attendanceAvailable, hrmsAvailable],
@@ -145,19 +240,23 @@ export function ModuleProvider({ children }: { children: React.ReactNode }) {
             ? 'tasks'
             : mod;
       setActiveModule(next);
+      if (activeWorkspaceId) {
+        void workspacesApi.updateWorkspacePreference(activeWorkspaceId, { lastModule: next }).catch(() => null);
+      }
+      const targetHref = getLandingRoute(next);
       if (next === 'hrms') {
         if (!isHrmsPath(pathname)) {
-          router.push('/hrms');
+          router.push(targetHref);
         }
       } else if (next === 'attendance') {
         if (!isAttendancePath(pathname)) {
-          router.push('/attendance');
+          router.push(targetHref);
         }
       } else if (isAttendancePath(pathname) || isHrmsPath(pathname)) {
-        router.push('/dashboard');
+        router.push(targetHref);
       }
     },
-    [attendanceAvailable, hrmsAvailable, pathname, router, setActiveModule],
+    [attendanceAvailable, hrmsAvailable, activeWorkspaceId, pathname, router, setActiveModule, getLandingRoute],
   );
 
   return (
@@ -168,6 +267,7 @@ export function ModuleProvider({ children }: { children: React.ReactNode }) {
         switchModule,
         attendanceAvailable,
         hrmsAvailable,
+        getLandingRoute,
       }}
     >
       {children}

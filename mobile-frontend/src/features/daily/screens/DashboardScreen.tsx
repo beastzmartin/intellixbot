@@ -14,15 +14,21 @@
  */
 
 import React, {useCallback, useEffect, useState} from 'react';
-import {Alert, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
+import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {BarChart, LineChart, MetricCard, MetricGrid, ProgressBar} from '../../../components/charts';
-import {Chips, SheetModal} from '../../../components/forms';
+import {InPanelContext} from '../../../components/Panel';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
+import {IconButton} from '../../../design/components/IconButton';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonBlock, SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
+import {Toast} from '../../../design/components/Toast';
 import {radius, spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -51,9 +57,26 @@ export function DashboardScreen(): React.JSX.Element {
   const [draft, setDraft] = useState<LayoutSlot[] | null>(null);
   const [catalog, setCatalog] = useState<WidgetDef[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (toastMessage == null) {
+      return;
+    }
+    const timer = setTimeout(() => setToastMessage(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
 
   if (resolve.data == null) {
-    return <ScreenState kind={resolve.status === 'loading' ? 'loading' : resolve.status === 'denied' ? 'denied' : resolve.status === 'offline' ? 'offline' : 'error'} message={resolve.error} onRetry={resolve.refresh} />;
+    if (resolve.status === 'loading') {
+      return (
+        <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+          <SkeletonList rows={5} leading="none" label="Loading dashboard" />
+        </View>
+      );
+    }
+    return <ScreenState kind={resolve.status === 'denied' ? 'denied' : resolve.status === 'offline' ? 'offline' : 'error'} message={resolve.error} onRetry={resolve.refresh} />;
   }
   const slots = draft ?? layout.data?.widgets ?? [];
   const editing = draft != null;
@@ -74,37 +97,34 @@ export function DashboardScreen(): React.JSX.Element {
     }
     if (!r.result.ok) {
       if (r.result.status === 409) {
-        Alert.alert('Layout changed elsewhere', 'Your dashboard was updated on another device. It has been reloaded; make your change again.');
+        setToastMessage('Your dashboard was updated on another device and reloaded.');
         setDraft(null);
         layout.refresh();
         return;
       }
-      Alert.alert('Not saved', r.result.isNetworkError ? 'Saving the layout needs a connection.' : r.result.problem.detail ?? 'Try again.');
+      setToastMessage(r.result.isNetworkError ? 'Saving the layout needs a connection.' : r.result.problem.detail ?? 'Could not save layout.');
       return;
     }
     setDraft(null);
+    setToastMessage('Dashboard layout saved.');
     layout.refresh();
   };
 
-  const reset = (): void => {
+  const confirmReset = async (): Promise<void> => {
     if (perspective == null) {
       return;
     }
-    Alert.alert('Reset dashboard?', 'Your arrangement is replaced by the default for this dashboard.', [
-      {text: 'Cancel', style: 'cancel'},
-      {
-        text: 'Reset',
-        style: 'destructive',
-        onPress: async () => {
-          const r = await resetLayout(scope, perspective);
-          if (r.stillCurrent && !r.result.ok) {
-            Alert.alert('Not reset', r.result.isNetworkError ? 'This needs a connection.' : r.result.problem.detail ?? 'Try again.');
-          }
-          setDraft(null);
-          layout.refresh();
-        },
-      },
-    ]);
+    setBusy(true);
+    const r = await resetLayout(scope, perspective);
+    setBusy(false);
+    setResetConfirmOpen(false);
+    if (r.stillCurrent && !r.result.ok) {
+      setToastMessage(r.result.isNetworkError ? 'This needs a connection.' : r.result.problem.detail ?? 'Could not reset layout.');
+    } else if (r.stillCurrent) {
+      setToastMessage('Dashboard reset to default.');
+    }
+    setDraft(null);
+    layout.refresh();
   };
 
   const openCatalog = async (): Promise<void> => {
@@ -115,11 +135,12 @@ export function DashboardScreen(): React.JSX.Element {
     if (r != null && r.ok) {
       setCatalog(r.data.widgets);
     } else {
-      Alert.alert('Catalog unavailable', 'The widget list could not be loaded.');
+      setToastMessage('The widget list could not be loaded.');
     }
   };
 
   return (
+    <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
     <ScrollView
       style={{backgroundColor: tokens.canvas}}
       contentContainerStyle={styles.body}
@@ -128,13 +149,24 @@ export function DashboardScreen(): React.JSX.Element {
     >
       {(layout.stale || overview.stale) && <SyncNotice stale syncedAt={overview.syncedAt ?? layout.syncedAt} offline={!online} />}
       {resolve.data.eligibleDashboards.length > 1 && (
-        <Chips label="Dashboard" options={resolve.data.eligibleDashboards.map(d => ({value: d.key, label: d.label}))} value={perspective} disabled={editing} onChange={k => setPerspective(k)} />
+        <View style={styles.row} accessibilityRole="radiogroup" accessibilityLabel="Dashboard view">
+          {resolve.data.eligibleDashboards.map(d => (
+            <Chip
+              key={d.key}
+              label={d.label}
+              role="radio"
+              selected={perspective === d.key}
+              disabled={editing}
+              onPress={() => setPerspective(d.key)}
+            />
+          ))}
+        </View>
       )}
       <View style={styles.row}>
         {!editing ? (
           <>
             <Button label="Edit layout" size="sm" variant="secondary" disabled={!online || layout.data == null} onPress={() => setDraft([...(layout.data?.widgets ?? [])])} />
-            <Button label="Reset" size="sm" variant="ghost" disabled={!online || layout.data?.isCustomized !== true} onPress={reset} />
+            <Button label="Reset" size="sm" variant="ghost" disabled={!online || layout.data?.isCustomized !== true} onPress={() => setResetConfirmOpen(true)} />
           </>
         ) : (
           <>
@@ -146,7 +178,11 @@ export function DashboardScreen(): React.JSX.Element {
       </View>
 
       {layout.data == null ? (
-        <ScreenState kind={layout.status === 'loading' ? 'loading' : layout.status === 'offline' ? 'offline' : 'error'} message={layout.error} onRetry={layout.refresh} />
+        layout.status === 'loading' ? (
+          <SkeletonList rows={4} leading="none" label="Loading widgets" />
+        ) : (
+          <ScreenState kind={layout.status === 'offline' ? 'offline' : 'error'} message={layout.error} onRetry={layout.refresh} />
+        )
       ) : (
         slots.map((slot, i) => (
           <View key={slot.instanceId} style={[styles.card, {borderColor: tokens.borderDefault, backgroundColor: tokens.surface}]}>
@@ -156,19 +192,21 @@ export function DashboardScreen(): React.JSX.Element {
               </Text>
               {editing && (
                 <View style={styles.row}>
-                  <Button label="↑" size="sm" variant="ghost" accessibilityLabel={`Move ${slot.title ?? slot.widgetId} up`} disabled={i === 0} onPress={() => setDraft(d => moveItem(d ?? [], i, -1))} />
-                  <Button label="↓" size="sm" variant="ghost" accessibilityLabel={`Move ${slot.title ?? slot.widgetId} down`} disabled={i === slots.length - 1} onPress={() => setDraft(d => moveItem(d ?? [], i, 1))} />
+                  <IconButton icon="chevron-up" label={`Move ${slot.title ?? slot.widgetId} up`} disabled={i === 0} onPress={() => setDraft(d => moveItem(d ?? [], i, -1))} />
+                  <IconButton icon="chevron-down" label={`Move ${slot.title ?? slot.widgetId} down`} disabled={i === slots.length - 1} onPress={() => setDraft(d => moveItem(d ?? [], i, 1))} />
                   <Button label="Remove" size="sm" variant="ghost" accessibilityLabel={`Remove ${slot.title ?? slot.widgetId}`} onPress={() => setDraft(d => removeSlot(d ?? [], slot.instanceId))} />
                 </View>
               )}
             </View>
-            <WidgetBody widgetId={slot.widgetId} overview={overview.data} />
+            <InPanelContext.Provider value>
+              <WidgetBody widgetId={slot.widgetId} overview={overview.data} />
+            </InPanelContext.Provider>
           </View>
         ))
       )}
 
       {catalog != null && (
-        <SheetModal visible title="Add a widget" onClose={() => setCatalog(null)}>
+        <Sheet title="Add a widget" onClose={() => setCatalog(null)}>
           {catalog.map(def => (
             <ListRow
               key={def.id}
@@ -177,7 +215,7 @@ export function DashboardScreen(): React.JSX.Element {
               onPress={() => {
                 const next = addSlot(slots, def);
                 if (next == null) {
-                  Alert.alert('Already on the dashboard', 'This widget can appear only once.');
+                  setToastMessage('This widget is already on the dashboard.');
                   return;
                 }
                 setDraft(next);
@@ -185,9 +223,21 @@ export function DashboardScreen(): React.JSX.Element {
               }}
             />
           ))}
-        </SheetModal>
+        </Sheet>
       )}
     </ScrollView>
+    <ConfirmActionSheet
+      visible={resetConfirmOpen}
+      title="Reset dashboard?"
+      summary="Your custom widget arrangement will be replaced by the default layout."
+      confirmLabel="Reset layout"
+      destructive
+      busy={busy}
+      onClose={() => setResetConfirmOpen(false)}
+      onConfirm={confirmReset}
+    />
+    {toastMessage != null && <Toast message={toastMessage} />}
+    </View>
   );
 }
 
@@ -206,9 +256,10 @@ export function WidgetBody({widgetId, overview}: {widgetId: string; overview: Ov
   }
   if (overview == null) {
     return (
-      <Text variant="bodySm" color="muted">
-        Loading…
-      </Text>
+      <View style={styles.stack}>
+        <SkeletonBlock width="70%" height={14} />
+        <SkeletonBlock width="45%" height={12} />
+      </View>
     );
   }
   const num = (k: string): number | null => {

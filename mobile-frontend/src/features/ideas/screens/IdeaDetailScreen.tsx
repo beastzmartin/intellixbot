@@ -15,6 +15,8 @@ import {apiPaths} from '../../../config/api';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
+import {Sheet, SheetRow} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
 import {secureImageSource} from '../../../infrastructure/downloads/secureAttachment';
@@ -22,7 +24,6 @@ import type {IdeasStackParamList} from '../../../navigation/types';
 import {Avatar} from '../../account/Avatar';
 import {TONE_TEXT} from '../../approvals/components/ApprovalRow';
 import {humanize, relativeTime, stamp} from '../../approvals/logic';
-import {Sheet, SheetRow, Skeleton} from '../../tasks/workspace/ui';
 import {useScope} from '../../workspaces';
 import {
   addIdeaComment,
@@ -139,7 +140,7 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
   }
   if (idea == null) {
     if (query.status === 'loading') {
-      return frame(<Skeleton rows={6} />);
+      return frame(<SkeletonList rows={6} leading="circle" label="Loading idea details" />);
     }
     return frame(
       <ScreenState
@@ -242,7 +243,7 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
 
   return (
     <KeyboardAvoidingView style={[styles.flex, {backgroundColor: tokens.canvas}]} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={insets.top + 44}>
-      <ScrollView keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={query.refreshing} onRefresh={refreshAll} tintColor={tokens.brandPrimary} />} contentContainerStyle={styles.content}>
+      <ScrollView keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={query.refreshing} onRefresh={refreshAll} tintColor={tokens.brandFill} />} contentContainerStyle={styles.content}>
         <View style={[styles.column, {backgroundColor: tokens.surface}]}>
           {stale && <Notice tone="warning" text="Offline. This may be out of date, and changes need a connection." />}
           {banner != null && <Notice tone={banner.tone} text={banner.text} />}
@@ -361,7 +362,7 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
                 }}
               />
             </View>
-            {thread.status === 'loading' && <Text variant="bodySm" color="secondary">Loading…</Text>}
+            {thread.status === 'loading' && <SkeletonList rows={3} leading="circle" label="Loading discussion" />}
             {thread.error != null && <TextAction label="Could not load. Try again" onPress={thread.refresh} />}
             {thread.status === 'ready' && threadItems.length === 0 && (
               <Text variant="bodySm" color="secondary">
@@ -455,7 +456,7 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
       {sheet?.kind === 'voters' && (
         <Sheet title="Voters" onClose={closeSheet}>
           {voters.data?.map((v, i) => <SheetRow key={v.id ?? i} label={v.displayName ?? 'Member'} onPress={closeSheet} />)}
-          {voters.status === 'loading' && <Skeleton rows={2} />}
+          {voters.status === 'loading' && <SkeletonList rows={2} leading="none" label="Loading voters" />}
         </Sheet>
       )}
       {sheet?.kind === 'comment' && (

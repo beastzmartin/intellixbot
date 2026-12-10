@@ -80,7 +80,8 @@ export const AI_FEATURE_SETS: Record<
   voice: {
     label: 'Voice transcription',
     kind: 'TRANSCRIPTION',
-    matches: (f) => f.startsWith('audio.') || /(^|[._])voice$/.test(f),
+    // Any speech-to-text feature, including voice comment transcription (tasks.ai_comment_transcribe).
+    matches: (f) => f.startsWith('audio.') || /(^|[._])voice$/.test(f) || /_transcribe$/.test(f),
   },
   insights: {
     label: 'AI Business Insights',

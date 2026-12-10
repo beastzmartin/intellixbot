@@ -11,11 +11,14 @@
  */
 
 import React, {useEffect} from 'react';
-import {View, ScrollView, ActivityIndicator, StyleSheet} from 'react-native';
+import {ScrollView, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {getEnvironment} from '../../../config/environment';
+import {BrandIcon} from '../../../design/components/BrandIcon';
 import {Button} from '../../../design/components/Button';
+import {ScreenState} from '../../../design/components/ScreenState';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {useTheme} from '../../../design/theme';
 import {accountFlowCoordinator} from '../accountFlows/coordinator';
@@ -78,10 +81,15 @@ export function MethodPickerScreen(): React.JSX.Element {
         </Text>
 
         {isDiscovering ? (
-          <ActivityIndicator
-            color={tokens.brandPrimary}
-            style={styles.loadingIndicator}
-            accessibilityLabel="Loading sign-in options"
+          <View accessibilityLabel="Loading sign-in options" accessibilityRole="progressbar" style={styles.loadingIndicator}>
+            <SkeletonList rows={3} />
+          </View>
+        ) : !hasProviders ? (
+          <ScreenState
+            kind="error"
+            title="Unable to load sign-in options"
+            message={state.error ?? 'Check your connection and try again.'}
+            onRetry={() => void actions.loadProviders()}
           />
         ) : (
           <View style={styles.methods}>
@@ -91,6 +99,7 @@ export function MethodPickerScreen(): React.JSX.Element {
                 variant="primary"
                 size="lg"
                 label="Continue with WhatsApp"
+                leading={<BrandIcon name="whatsapp" size={20} />}
                 onPress={actions.selectWhatsApp}
                 accessibilityHint="Sign in by receiving a one-time code on WhatsApp"
                 style={styles.methodButton}
@@ -103,6 +112,7 @@ export function MethodPickerScreen(): React.JSX.Element {
                 variant="secondary"
                 size="lg"
                 label="Continue with Google"
+                leading={<BrandIcon name="google" size={20} />}
                 onPress={actions.signInWithGoogle}
                 loading={state.phase === 'google-signing'}
                 accessibilityHint="Sign in with your Google account"
@@ -116,6 +126,7 @@ export function MethodPickerScreen(): React.JSX.Element {
                 variant="secondary"
                 size="lg"
                 label="Continue with Email"
+                icon="mail"
                 onPress={actions.selectEmailPassword}
                 accessibilityHint="Sign in with your email address and password"
                 style={styles.methodButton}
@@ -128,6 +139,7 @@ export function MethodPickerScreen(): React.JSX.Element {
                 variant="ghost"
                 size="lg"
                 label="Sign in with Email Code"
+                icon="key"
                 onPress={actions.selectEmailOtp}
                 accessibilityHint="Sign in by receiving a one-time code by email"
                 style={styles.methodButton}
@@ -145,7 +157,7 @@ export function MethodPickerScreen(): React.JSX.Element {
           </View>
         )}
 
-        {state.error != null && (
+        {hasProviders && state.error != null && (
           <Text
             variant="caption"
             color="danger"

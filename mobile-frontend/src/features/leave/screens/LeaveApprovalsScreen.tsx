@@ -1,11 +1,13 @@
 import React, {useCallback, useState} from 'react';
-import {FlatList, RefreshControl, StyleSheet, TextInput, View} from 'react-native';
+import {FlatList, RefreshControl, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useRealtimeEventSubscription} from '../../../infrastructure/realtime';
@@ -114,15 +116,17 @@ function DecisionCard({
   const tokens = useTheme();
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState<'APPROVE' | 'REJECT' | null>(null);
+  const [rejectConfirmOpen, setRejectConfirmOpen] = useState(false);
   const [message, setMessage] = useState<{kind: 'error' | 'info'; text: string} | null>(null);
 
-  const decide = async (decision: 'APPROVE' | 'REJECT'): Promise<void> => {
+  const decide = async (decision: 'APPROVE' | 'REJECT', reasonOverride?: string): Promise<void> => {
     if (busy != null) {
       return;
     }
     setBusy(decision);
     setMessage(null);
-    const {result, stillCurrent} = await decideLeave(scope, request.id, decision, comment);
+    const note = reasonOverride !== undefined ? reasonOverride : comment;
+    const {result, stillCurrent} = await decideLeave(scope, request.id, decision, note);
     if (!stillCurrent) {
       return;
     }
@@ -161,27 +165,33 @@ function DecisionCard({
           “{request.reason}”
         </Text>
       )}
-      <TextInput
+      <TextField
         value={comment}
         onChangeText={t => setComment(t.slice(0, 1000))}
         placeholder="Comment (optional)"
-        placeholderTextColor={tokens.textMuted}
         accessibilityLabel={`Comment for ${who}'s request`}
-        style={[styles.comment, {color: tokens.textPrimary, borderColor: tokens.borderDefault}]}
       />
       <View style={styles.actions}>
         {canReject && (
           <Button
             label="Reject"
-            variant="secondary"
+            variant="destructive"
             size="sm"
             loading={busy === 'REJECT'}
             disabled={busy != null || !online}
-            onPress={() => void decide('REJECT')}
+            accessibilityLabel={`Reject leave request from ${who}`}
+            onPress={() => setRejectConfirmOpen(true)}
           />
         )}
         {canApprove && (
-          <Button label="Approve" size="sm" loading={busy === 'APPROVE'} disabled={busy != null || !online} onPress={() => void decide('APPROVE')} />
+          <Button
+            label="Approve"
+            size="sm"
+            loading={busy === 'APPROVE'}
+            disabled={busy != null || !online}
+            accessibilityLabel={`Approve leave request from ${who}`}
+            onPress={() => void decide('APPROVE')}
+          />
         )}
       </View>
       {message != null && (
@@ -189,6 +199,22 @@ function DecisionCard({
           {message.text}
         </Text>
       )}
+
+      <ConfirmActionSheet
+        visible={rejectConfirmOpen}
+        title={`Reject ${who}'s leave?`}
+        summary={`${leaveTypeLabel(request.leaveType)} · ${leaveRange(request)}`}
+        confirmLabel="Reject request"
+        destructive
+        busy={busy === 'REJECT'}
+        reasonLabel="Reason for rejection"
+        reasonRequired={false}
+        onClose={() => setRejectConfirmOpen(false)}
+        onConfirm={async reasonText => {
+          await decide('REJECT', reasonText ?? comment);
+          setRejectConfirmOpen(false);
+        }}
+      />
     </View>
   );
 }
@@ -196,6 +222,5 @@ function DecisionCard({
 const styles = StyleSheet.create({
   offline: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   card: {marginHorizontal: spacing.base, marginTop: spacing.md, padding: spacing.base, borderWidth: hairlineWidth, borderRadius: radius.lg, gap: spacing.sm},
-  comment: {minHeight: 40, borderWidth: hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.md},
   actions: {flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm},
 });

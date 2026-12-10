@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -113,6 +114,11 @@ export class HrmsPerformanceService {
       includeTaskInsights: dto.includeTaskInsights ?? true,
     };
 
+    if (dto.id) {
+      const existing = await this.prisma.hrmsPerformanceCycle.findFirst({ where: { id: dto.id, workspaceId } });
+      if (!existing) throw new NotFoundException({ code: 'CYCLE_NOT_FOUND', message: 'Performance cycle not found in this workspace.' });
+    }
+
     const row = dto.id
       ? await this.prisma.hrmsPerformanceCycle.update({ where: { id: dto.id }, data })
       : await this.prisma.hrmsPerformanceCycle.upsert({
@@ -213,14 +219,41 @@ export class HrmsPerformanceService {
   }
 
   async upsertGoal(actorId: string, workspaceId: string, dto: UpsertEmployeeGoalDto) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_VIEW, {
+    const { scope, isOwner } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_VIEW, {
       write: true,
       feature: 'hrms_performance',
       allowSelfServiceWhenRestricted: true,
     });
     const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
-    const employeeId = dto.employeeId || actorEmp?.id;
+    const canManage = isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_MANAGE));
+    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
+    let employeeId = dto.employeeId || actorEmp?.id;
     if (!employeeId) throw new BadRequestException({ code: 'EMPLOYEE_REQUIRED', message: 'employeeId is required.' });
+    const targetEmp = await this.prisma.employee.findFirst({
+      where: { id: employeeId, workspaceId, deletedAt: null },
+      select: { id: true, userId: true },
+    });
+    if (!targetEmp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found in this workspace.' });
+    employeeId = targetEmp.id;
+    if (!canManage && targetEmp.userId !== actorId) {
+      throw new ForbiddenException({ code: 'GOAL_WRITE_FORBIDDEN', message: 'You can only manage goals for yourself.' });
+    }
+    if (canManage && visibleIds !== null && !visibleIds.includes(employeeId)) {
+      throw new ForbiddenException({ code: 'OUT_OF_SCOPE', message: 'Employee is outside your performance scope.' });
+    }
+    if (dto.id) {
+      const existingGoal = await this.prisma.hrmsEmployeeGoal.findFirst({
+        where: { id: dto.id, workspaceId },
+        include: { employee: { select: { userId: true } } },
+      });
+      if (!existingGoal) throw new NotFoundException({ code: 'GOAL_NOT_FOUND', message: 'Goal not found in this workspace.' });
+      if (!canManage && existingGoal.employee?.userId !== actorId) {
+        throw new ForbiddenException({ code: 'GOAL_WRITE_FORBIDDEN', message: 'You cannot edit another employee\'s goal.' });
+      }
+      if (canManage && visibleIds !== null && !visibleIds.includes(existingGoal.employeeId)) {
+        throw new ForbiddenException({ code: 'OUT_OF_SCOPE', message: 'Goal is outside your performance scope.' });
+      }
+    }
 
     const progressPct =
       dto.progressPct !== undefined
@@ -590,15 +623,35 @@ export class HrmsPerformanceService {
   }
 
   async decideRecommendation(actorId: string, workspaceId: string, reviewId: string, decision: 'APPROVED' | 'REJECTED') {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_MANAGE, {
+    const { isOwner, scope } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_MANAGE, {
       write: true,
       feature: 'hrms_performance',
     });
-    return this.reconcileRecommendationApproval(reviewId, decision, actorId);
+    const review = await this.prisma.hrmsPerformanceReview.findFirst({
+      where: { id: reviewId, workspaceId },
+      include: { employee: { select: { id: true, userId: true } } },
+    });
+    if (!review) throw new NotFoundException({ code: 'REVIEW_NOT_FOUND', message: 'Performance review not found in this workspace.' });
+    if (review.employee?.userId === actorId && !isOwner) {
+      throw new ForbiddenException({ code: 'SELF_APPROVAL_DISALLOWED', message: 'You cannot approve your own appraisal recommendation.' });
+    }
+    const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
+    if (visible !== null && !visible.includes(review.employeeId)) {
+      throw new ForbiddenException({ code: 'OUT_OF_SCOPE', message: 'Appraisal recommendation is outside your authorized scope.' });
+    }
+    return this.reconcileRecommendationApproval(review.id, decision, actorId, workspaceId);
   }
 
-  async reconcileRecommendationApproval(reviewId: string, outcome: 'APPROVED' | 'REJECTED' | 'CANCELLED', actorId: string | null) {
-    const review = await this.prisma.hrmsPerformanceReview.findUnique({ where: { id: reviewId }, include: { employee: true } });
+  async reconcileRecommendationApproval(
+    reviewId: string,
+    outcome: 'APPROVED' | 'REJECTED' | 'CANCELLED',
+    actorId: string | null,
+    expectedWorkspaceId?: string,
+  ) {
+    const review = await this.prisma.hrmsPerformanceReview.findFirst({
+      where: expectedWorkspaceId ? { id: reviewId, workspaceId: expectedWorkspaceId } : { id: reviewId },
+      include: { employee: true },
+    });
     if (!review) return null;
     const status = outcome === 'APPROVED' ? 'APPROVED' : 'REJECTED';
     const updated = await this.prisma.hrmsPerformanceReview.update({

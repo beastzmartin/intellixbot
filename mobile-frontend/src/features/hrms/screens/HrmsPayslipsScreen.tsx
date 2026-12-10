@@ -7,6 +7,8 @@ import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
@@ -81,83 +83,107 @@ export function HrmsPayslipsScreen(): React.JSX.Element {
   const snapshotLines = (selected?.snapshotJson?.lines as Array<{name?: string; category?: string; amount?: string | number}> | undefined) ?? [];
 
   return (
-    <ScrollView
-      style={{backgroundColor: tokens.canvas}}
-      contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={(): void => { void load(); }} tintColor={tokens.textMuted} />}
-    >
-      {error != null && (
-        <Panel title="Payslip notice">
-          <Text variant="bodySm" color="secondary">
-            {error}
-          </Text>
-        </Panel>
-      )}
+    <View style={styles.flex}>
+      <ScrollView
+        style={{backgroundColor: tokens.canvas}}
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={(): void => { void load(); }} tintColor={tokens.textMuted} />}
+      >
+        {error != null && (
+          <Panel title="Payslip notice">
+            <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+              {error}
+            </Text>
+          </Panel>
+        )}
 
-      <Panel title="Confidentiality & summary">
-        <MetricGrid>
-          <MetricCard label="Payslips" value={String(payslips.length)} />
-          <MetricCard
-            label="Latest net pay"
-            value={latest ? formatAmount(latest.runItem?.netPay, latest.currency, revealed) : '—'}
-          />
-          <MetricCard label="Scope" value={selfOnly ? 'Own only' : 'Payroll'} />
-          <MetricCard label="Downloads" value={String(payslips.reduce((acc, p) => acc + p.downloadCount, 0))} />
-        </MetricGrid>
-        <View style={styles.actions}>
-          <Button
-            label={revealed ? 'Mask salary figures' : 'Reveal salary figures'}
-            onPress={(): void => setRevealed(v => !v)}
-          />
-        </View>
-      </Panel>
+        <Panel title="Confidentiality & summary">
+          <MetricGrid>
+            <MetricCard label="Payslips" value={String(payslips.length)} />
+            <MetricCard
+              label="Latest net pay"
+              value={latest ? formatAmount(latest.runItem?.netPay, latest.currency, revealed) : '—'}
+            />
+            <MetricCard label="Scope" value={selfOnly ? 'Own only' : 'Payroll'} />
+          </MetricGrid>
+          <View style={styles.actions}>
+            <Button
+              label={revealed ? 'Mask salary figures' : 'Reveal salary figures'}
+              icon={revealed ? 'eye-off' : 'eye'}
+              accessibilityLabel={revealed ? 'Mask salary amounts' : 'Reveal salary amounts'}
+              onPress={(): void => setRevealed(v => !v)}
+            />
+          </View>
+        </Panel>
+
+        <SectionHeader title={`Published payslips (${payslips.length})`} />
+        {loading && payslips.length === 0 ? (
+          <View style={styles.pad}>
+            <SkeletonList rows={4} />
+          </View>
+        ) : !loading && payslips.length === 0 ? (
+          <ScreenState kind="empty" message="No published payslips yet." />
+        ) : (
+          payslips.map(p => (
+            <ListRow
+              key={p.id}
+              icon="shield"
+              title={`${p.periodKey} · ${p.payslipNumber}`}
+              subtitle={`${p.employee?.fullName ?? 'Employee'} · Gross ${formatAmount(p.runItem?.grossPay, p.currency, revealed)} · Ded ${formatAmount(p.runItem?.totalDeductions, p.currency, revealed)}`}
+              meta={loadingDetail ? 'Loading…' : formatAmount(p.runItem?.netPay, p.currency, revealed)}
+              showChevron
+              accessibilityHint="Opens itemized payslip breakdown sheet"
+              onPress={(): void => {
+                void handleOpenDetail(p.id);
+              }}
+            />
+          ))
+        )}
+      </ScrollView>
 
       {selected != null && (
-        <Panel title={`Payslip ${selected.payslipNumber} (${selected.periodKey})`}>
-          <Text variant="bodySm" color="secondary">
-            Status: {selected.status} · Access log entries: {selected.accessLogs.length}
-          </Text>
-          {snapshotLines.length > 0 && (
-            <View style={styles.breakdown}>
-              {snapshotLines.slice(0, 12).map((line, idx) => (
+        <Sheet
+          title={`Payslip ${selected.payslipNumber}`}
+          subtitle={`Period ${selected.periodKey} · Status ${selected.status}`}
+          onClose={() => setSelected(null)}
+          footer={
+            <Button
+              label={revealed ? 'Mask amounts' : 'Reveal amounts'}
+              icon={revealed ? 'eye-off' : 'eye'}
+              variant="secondary"
+              onPress={() => setRevealed(v => !v)}
+            />
+          }
+        >
+          <View style={styles.sheetBody}>
+            <Text variant="caption" color="muted">
+              Breakdown view available on mobile (PDF export available on web).
+            </Text>
+            {snapshotLines.length === 0 ? (
+              <Text variant="bodySm" color="muted">
+                No itemized salary components in this snapshot.
+              </Text>
+            ) : (
+              snapshotLines.slice(0, 20).map((line, idx) => (
                 <ListRow
                   key={`${line.name ?? 'line'}-${idx}`}
                   title={line.name ?? 'Component'}
                   subtitle={line.category ?? 'PAYROLL'}
                   meta={formatAmount(line.amount, selected.currency, revealed)}
                 />
-              ))}
-            </View>
-          )}
-          <View style={styles.actions}>
-            <Button label="Close breakdown" onPress={(): void => setSelected(null)} />
+              ))
+            )}
           </View>
-        </Panel>
+        </Sheet>
       )}
-
-      <SectionHeader title={`Published payslips (${payslips.length})`} />
-      {!loading && payslips.length === 0 ? (
-        <ScreenState kind="empty" message="No published payslips yet." />
-      ) : (
-        payslips.map(p => (
-          <ListRow
-            key={p.id}
-            title={`${p.periodKey} · ${p.payslipNumber}`}
-            subtitle={`${p.employee?.fullName ?? 'Employee'} · Gross ${formatAmount(p.runItem?.grossPay, p.currency, revealed)} · Ded ${formatAmount(p.runItem?.totalDeductions, p.currency, revealed)}`}
-            meta={loadingDetail ? '...' : formatAmount(p.runItem?.netPay, p.currency, revealed)}
-            showChevron
-            onPress={(): void => {
-              void handleOpenDetail(p.id);
-            }}
-          />
-        ))
-      )}
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: {flex: 1},
   actions: {marginTop: spacing.sm},
-  breakdown: {marginTop: spacing.xs},
+  pad: {padding: spacing.base},
+  sheetBody: {padding: spacing.base, gap: spacing.xs},
   content: {paddingBottom: spacing['2xl']},
 });

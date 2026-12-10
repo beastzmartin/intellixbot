@@ -13,6 +13,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {Chips, Field, ToggleRow} from '../../../components/forms';
 import {Button} from '../../../design/components/Button';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {spacing, useTheme} from '../../../design/theme';
 import {AuthBrandHeader} from '../components/AuthBrandHeader';
@@ -103,11 +104,7 @@ function StepBody({s}: {s: AccountFlowState}): React.JSX.Element | null {
     case 'activate-loading':
     case 'invite-loading':
     case null:
-      return (
-        <Text variant="bodyMd" color="secondary">
-          Loading…
-        </Text>
-      );
+      return <SkeletonList rows={3} leading="none" label="Preparing account details" />;
   }
 }
 

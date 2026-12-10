@@ -23,6 +23,8 @@ interface ButtonProps extends Omit<PressableProps, 'children'> {
   loading?: boolean;
   /** Leading icon from the shared set. */
   icon?: IconName;
+  /** Optional custom leading element (e.g. a brand mark SVG). */
+  leading?: React.ReactNode;
   /** Stretch to the container width (sheet footers, auth screens). */
   fullWidth?: boolean;
   accessibilityLabel?: string;
@@ -38,6 +40,7 @@ export function Button({
   size = 'md',
   loading = false,
   icon,
+  leading,
   fullWidth,
   disabled,
   style,
@@ -95,7 +98,7 @@ export function Button({
         </View>
       ) : (
         <View style={styles.row}>
-          {icon != null && <Icon name={icon} color={foreground} size={size === 'lg' ? sizes.icon.md : sizes.icon.sm} />}
+          {leading != null ? leading : icon != null && <Icon name={icon} color={foreground} size={size === 'lg' ? sizes.icon.md : sizes.icon.sm} />}
           <Text variant={LABEL[size]} style={{color: foreground}} numberOfLines={2}>
             {label}
           </Text>

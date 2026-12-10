@@ -6,13 +6,19 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Pressable, StyleSheet, TextInput, View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
 
+import {ActionMenuSheet, type ActionMenuItem} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
+import {Icon} from '../../../design/components/Icon';
+import {IconButton} from '../../../design/components/IconButton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {DeadlinePicker} from '../../tasks/deadlines/DeadlinePicker';
+import {OptionPickerSheet} from '../../tasks/pickers/OptionPickerSheet';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {regenerateAiTaskDraft, runAiTaskAssist} from '../api/aiApi';
 import {summarizeDraft} from '../generation/taskDraftManager';
@@ -42,6 +48,10 @@ export function AiDraftCard({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<TaskDraft | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [assistMenuOpen, setAssistMenuOpen] = useState(false);
+  const [deadlineOpen, setDeadlineOpen] = useState(false);
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
+  const [assigneePickerOpen, setAssigneePickerOpen] = useState(false);
 
   const errorCount = draft.warnings.filter(w => w.severity === 'error').length;
 
@@ -124,11 +134,37 @@ export function AiDraftCard({
 
   const project = context.projects.find(p => p.id === draft.projectId);
 
+  const assistItems: ActionMenuItem[] = [
+    {key: 'improve', label: 'Improve description', icon: 'sparkles', onPress: () => void runAssist('improve')},
+    {key: 'expand', label: 'Expand details', icon: 'edit', onPress: () => void runAssist('expand')},
+    {key: 'shorten', label: 'Make concise', icon: 'sliders', onPress: () => void runAssist('shorten')},
+    {key: 'checklist', label: 'Suggest checklist steps', icon: 'check-circle', onPress: () => void runAssist('checklist')},
+    {key: 'subtasks', label: 'Suggest subtasks', icon: 'layers', onPress: () => void runAssist('subtasks')},
+    {key: 'regenerate', label: 'Regenerate entire draft', icon: 'refresh', onPress: () => void handleRegenerate()},
+  ];
+
+  const quickProjects = context.projects.slice(0, 6);
+  const hiddenSelectedProject = draft.projectId != null && !quickProjects.some(p => p.id === draft.projectId)
+    ? context.projects.find(p => p.id === draft.projectId) ?? null
+    : null;
+  const visibleProjects = hiddenSelectedProject != null ? [hiddenSelectedProject, ...quickProjects] : quickProjects;
+
+  const quickMembers = context.members.slice(0, 6);
+  const hiddenSelectedMembers = context.members.filter(
+    m => draft.assigneeIds.includes(m.id) && !quickMembers.some(q => q.id === m.id),
+  );
+  const visibleMembers = [...hiddenSelectedMembers, ...quickMembers];
+
   return (
     <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-      <Pressable onPress={() => setExpanded(e => !e)} style={styles.headerRow}>
+      <Pressable
+        onPress={() => setExpanded(e => !e)}
+        accessibilityRole="button"
+        accessibilityState={{expanded}}
+        style={styles.headerRow}
+      >
         <View style={styles.headerLeft}>
-          <Text variant="labelSm" color="muted" style={styles.mono}>
+          <Text variant="codeRegular" color="muted">
             {draft.ref}
           </Text>
           <Text variant="labelMd" numberOfLines={2}>
@@ -139,7 +175,10 @@ export function AiDraftCard({
             {project != null ? ` · ${project.name}` : ''}
           </Text>
         </View>
-        {errorCount > 0 && <StatusTag label={`${errorCount} issue(s)`} semantic="danger" />}
+        <View style={styles.headerRight}>
+          {errorCount > 0 && <StatusTag label={`${errorCount} issue(s)`} semantic="danger" />}
+          <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={tokens.textMuted} />
+        </View>
       </Pressable>
 
       {draft.warnings.length > 0 && (
@@ -158,64 +197,37 @@ export function AiDraftCard({
 
       {expanded && (
         <View style={styles.body}>
-          <Text variant="labelSm" color="secondary">
-            Title
-          </Text>
-          <TextInput
+          <TextField
+            label="Title"
             value={draft.title}
             onChangeText={val => onChange({...draft, title: val})}
             placeholder="Task title"
-            placeholderTextColor={tokens.textMuted}
-            style={[
-              styles.input,
-              {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-            ]}
           />
 
-          <Text variant="labelSm" color="secondary">
-            Description
-          </Text>
-          <TextInput
+          <TextField
+            label="Description"
             value={draft.description}
             onChangeText={val => onChange({...draft, description: val})}
             placeholder="Details, acceptance criteria..."
-            placeholderTextColor={tokens.textMuted}
             multiline
-            style={[
-              styles.input,
-              styles.multiline,
-              {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-            ]}
           />
 
           <View style={styles.assistRow}>
             <Button
               label="Improve"
+              icon="sparkles"
               size="sm"
               variant="secondary"
               loading={busyAction === 'improve'}
               onPress={() => void runAssist('improve')}
             />
             <Button
-              label="+ Checklist"
+              label="AI assist"
+              icon="more"
               size="sm"
               variant="secondary"
-              loading={busyAction === 'checklist'}
-              onPress={() => void runAssist('checklist')}
-            />
-            <Button
-              label="+ Subtasks"
-              size="sm"
-              variant="secondary"
-              loading={busyAction === 'subtasks'}
-              onPress={() => void runAssist('subtasks')}
-            />
-            <Button
-              label="Regenerate"
-              size="sm"
-              variant="ghost"
-              loading={busyAction === 'regenerate'}
-              onPress={() => void handleRegenerate()}
+              loading={busyAction != null && busyAction !== 'improve'}
+              onPress={() => setAssistMenuOpen(true)}
             />
             {undoStack != null && (
               <Button
@@ -240,26 +252,15 @@ export function AiDraftCard({
             Priority
           </Text>
           <View style={styles.chipRow}>
-            {PRIORITIES.map(p => {
-              const active = draft.priority === p;
-              return (
-                <Pressable
-                  key={p}
-                  onPress={() => onChange({...draft, priority: p})}
-                  style={[
-                    styles.chip,
-                    {
-                      borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
-                      backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
-                    },
-                  ]}
-                >
-                  <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                    {p}
-                  </Text>
-                </Pressable>
-              );
-            })}
+            {PRIORITIES.map(p => (
+              <Chip
+                key={p}
+                label={p}
+                role="radio"
+                selected={draft.priority === p}
+                onPress={() => onChange({...draft, priority: p})}
+              />
+            ))}
           </View>
 
           {context.projects.length > 0 && (
@@ -268,52 +269,49 @@ export function AiDraftCard({
                 Project
               </Text>
               <View style={styles.chipRow}>
-                <Pressable
+                <Chip
+                  label="No project"
+                  role="radio"
+                  selected={draft.projectId == null}
                   onPress={() => onChange({...draft, projectId: null})}
-                  style={[
-                    styles.chip,
-                    {
-                      borderColor: draft.projectId == null ? tokens.brandPrimary : tokens.borderDefault,
-                      backgroundColor: draft.projectId == null ? tokens.surfaceElevated : tokens.canvas,
-                    },
-                  ]}
-                >
-                  <Text variant="labelSm" color={draft.projectId == null ? 'brand' : 'secondary'}>
-                    No project
-                  </Text>
-                </Pressable>
-                {context.projects.slice(0, 8).map(proj => {
-                  const active = draft.projectId === proj.id;
-                  return (
-                    <Pressable
-                      key={proj.id}
-                      onPress={() => onChange({...draft, projectId: proj.id})}
-                      style={[
-                        styles.chip,
-                        {
-                          borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
-                          backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
-                        },
-                      ]}
-                    >
-                      <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                        {proj.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+                />
+                {visibleProjects.map(proj => (
+                  <Chip
+                    key={proj.id}
+                    label={proj.name}
+                    role="radio"
+                    selected={draft.projectId === proj.id}
+                    onPress={() => onChange({...draft, projectId: proj.id})}
+                  />
+                ))}
+                {context.projects.length > 6 && (
+                  <Chip
+                    label={`All (${context.projects.length})`}
+                    onPress={() => setProjectPickerOpen(true)}
+                  />
+                )}
               </View>
             </>
           )}
 
-          <Text variant="labelSm" color="secondary">
-            Deadline ({context.timezone})
-          </Text>
-          <Text variant="bodySm" color="secondary">
-            {draft.dueDate != null
-              ? `Due ${draft.dueDate} at ${draft.dueTime ?? `${context.defaultDueTime} (workspace default)`}`
-              : 'No deadline set'}
-          </Text>
+          <Pressable
+            onPress={() => setDeadlineOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Edit deadline"
+            style={[styles.pickerRow, {borderColor: tokens.borderDefault, backgroundColor: tokens.canvas}]}
+          >
+            <View style={styles.flexOne}>
+              <Text variant="labelSm" color="secondary">
+                Deadline ({context.timezone})
+              </Text>
+              <Text variant="bodySm" color="primary">
+                {draft.dueDate != null
+                  ? `Due ${draft.dueDate} at ${draft.dueTime ?? `${context.defaultDueTime} (workspace default)`}`
+                  : 'No deadline set'}
+              </Text>
+            </View>
+            <Icon name="chevron-right" size={16} color={tokens.textMuted} />
+          </Pressable>
           {draft.warnings.some(w => /date|deadline|time|ambiguous/i.test(`${w.field} ${w.code} ${w.message}`)) && (
             <Text variant="bodySm" color="warning">
               Review resolved deadline before confirming.
@@ -329,11 +327,14 @@ export function AiDraftCard({
                   : ''}
               </Text>
               <View style={styles.chipRow}>
-                {context.members.slice(0, 10).map(member => {
+                {visibleMembers.map(member => {
                   const active = draft.assigneeIds.includes(member.id);
                   return (
-                    <Pressable
+                    <Chip
                       key={member.id}
+                      label={member.name}
+                      role="checkbox"
+                      selected={active}
                       onPress={() =>
                         onChange({
                           ...draft,
@@ -342,52 +343,192 @@ export function AiDraftCard({
                             : [...draft.assigneeIds, member.id],
                         })
                       }
-                      style={[
-                        styles.chip,
-                        {
-                          borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
-                          backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
-                        },
-                      ]}
-                    >
-                      <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                        {member.name}
-                      </Text>
-                    </Pressable>
+                    />
                   );
                 })}
+                {context.members.length > 6 && (
+                  <Chip
+                    label={`All (${context.members.length})`}
+                    onPress={() => setAssigneePickerOpen(true)}
+                  />
+                )}
               </View>
             </>
           )}
 
-          {draft.checklist.length > 0 && (
-            <View style={styles.subList}>
+          <View style={styles.subList}>
+            <View style={styles.subListHeader}>
               <Text variant="labelSm" color="secondary">
                 Checklist ({draft.checklist.length})
               </Text>
-              {draft.checklist.map((item, idx) => (
-                <Text key={idx} variant="bodySm" color="secondary">
-                  • {item}
-                </Text>
-              ))}
+              <Button
+                label="Add step"
+                icon="plus"
+                size="sm"
+                variant="ghost"
+                onPress={() => onChange({...draft, checklist: [...draft.checklist, '']})}
+              />
             </View>
-          )}
+            {draft.checklist.map((item, idx) => (
+              <View key={idx} style={styles.editableRow}>
+                <View style={styles.flexOne}>
+                  <TextField
+                    value={item}
+                    placeholder="Checklist item"
+                    onChangeText={text => {
+                      const next = [...draft.checklist];
+                      next[idx] = text;
+                      onChange({...draft, checklist: next});
+                    }}
+                  />
+                </View>
+                <IconButton
+                  icon="close"
+                  label="Remove checklist item"
+                  onPress={() =>
+                    onChange({
+                      ...draft,
+                      checklist: draft.checklist.filter((_, i) => i !== idx),
+                    })
+                  }
+                />
+              </View>
+            ))}
+          </View>
 
-          {draft.subtasks.length > 0 && (
-            <View style={styles.subList}>
+          <View style={styles.subList}>
+            <View style={styles.subListHeader}>
               <Text variant="labelSm" color="secondary">
                 Subtasks ({draft.subtasks.length})
               </Text>
-              {draft.subtasks.map((sub, idx) => (
-                <Text key={idx} variant="bodySm" color="secondary">
-                  • {sub.title} ({sub.priority})
-                </Text>
-              ))}
+              <Button
+                label="Add subtask"
+                icon="plus"
+                size="sm"
+                variant="ghost"
+                onPress={() =>
+                  onChange({
+                    ...draft,
+                    subtasks: [
+                      ...draft.subtasks,
+                      {title: '', assigneeId: null, dueDate: null, priority: draft.priority},
+                    ],
+                  })
+                }
+              />
             </View>
-          )}
+            {draft.subtasks.map((sub, idx) => (
+              <View key={idx} style={styles.editableRow}>
+                <View style={styles.flexOne}>
+                  <TextField
+                    value={sub.title}
+                    placeholder="Subtask title"
+                    onChangeText={text => {
+                      const next = [...draft.subtasks];
+                      next[idx] = {...sub, title: text};
+                      onChange({...draft, subtasks: next});
+                    }}
+                  />
+                </View>
+                <Chip
+                  label={sub.priority}
+                  onPress={() => {
+                    const order = PRIORITIES;
+                    const nextPriority = order[(order.indexOf(sub.priority) + 1) % order.length] ?? 'MEDIUM';
+                    const next = [...draft.subtasks];
+                    next[idx] = {...sub, priority: nextPriority};
+                    onChange({...draft, subtasks: next});
+                  }}
+                />
+                <IconButton
+                  icon="close"
+                  label="Remove subtask"
+                  onPress={() =>
+                    onChange({
+                      ...draft,
+                      subtasks: draft.subtasks.filter((_, i) => i !== idx),
+                    })
+                  }
+                />
+              </View>
+            ))}
+          </View>
 
           <Button label="Remove draft" size="sm" variant="destructive" onPress={onRemove} />
         </View>
+      )}
+
+      <ActionMenuSheet
+        visible={assistMenuOpen}
+        title="AI draft actions"
+        items={assistItems}
+        onClose={() => setAssistMenuOpen(false)}
+      />
+
+      {deadlineOpen && (
+        <DeadlinePicker
+          scope={scope}
+          initialDate={
+            draft.dueDate != null
+              ? draft.dueTime != null
+                ? `${draft.dueDate}T${draft.dueTime}:00`
+                : draft.dueDate
+              : null
+          }
+          initialIsAllDay={draft.dueTime == null}
+          initialTimezone={context.timezone}
+          onConfirm={(date, allDay) => {
+            onChange({
+              ...draft,
+              dueDate: date.slice(0, 10),
+              dueTime: allDay ? null : date.slice(11, 16) || null,
+            });
+            setDeadlineOpen(false);
+          }}
+          onClear={() => {
+            onChange({...draft, dueDate: null, dueTime: null});
+            setDeadlineOpen(false);
+          }}
+          onDismiss={() => setDeadlineOpen(false)}
+        />
+      )}
+
+      {projectPickerOpen && (
+        <OptionPickerSheet
+          visible
+          title="Select project"
+          options={[
+            {id: '', label: 'No project', detail: null},
+            ...context.projects.map(p => ({id: p.id, label: p.name, detail: null})),
+          ]}
+          state="ready"
+          mode="single"
+          selected={draft.projectId != null ? [draft.projectId] : ['']}
+          emptyMessage="No projects available."
+          onDismiss={() => setProjectPickerOpen(false)}
+          onConfirm={ids => {
+            const id = ids[0];
+            onChange({...draft, projectId: id === '' || id == null ? null : id});
+            setProjectPickerOpen(false);
+          }}
+        />
+      )}
+
+      {assigneePickerOpen && (
+        <OptionPickerSheet
+          visible
+          title="Select assignees"
+          options={context.members.map(m => ({id: m.id, label: m.name, detail: null}))}
+          state="ready"
+          mode="multiple"
+          selected={draft.assigneeIds}
+          emptyMessage="No assignable members."
+          onDismiss={() => setAssigneePickerOpen(false)}
+          onConfirm={ids => {
+            onChange({...draft, assigneeIds: ids});
+            setAssigneePickerOpen(false);
+          }}
+        />
       )}
     </View>
   );
@@ -407,25 +548,24 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   headerLeft: {flex: 1, gap: 2},
-  mono: {fontFamily: fontFamilies.monoRegular, fontSize: 11},
+  headerRight: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   warningList: {gap: 2},
   body: {gap: spacing.sm, marginTop: spacing.xs},
-  input: {
+  assistRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  chipRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  pickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     borderWidth: hairlineWidth,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    fontFamily: fontFamilies.sansRegular,
-    fontSize: 14,
+    minHeight: 44,
+    gap: spacing.sm,
   },
-  multiline: {minHeight: 72, textAlignVertical: 'top'},
-  assistRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  chipRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  chip: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-  },
-  subList: {gap: 2},
+  flexOne: {flex: 1},
+  subList: {gap: spacing.xs},
+  subListHeader: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
+  editableRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
 });

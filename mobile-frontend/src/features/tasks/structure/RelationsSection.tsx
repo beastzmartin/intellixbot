@@ -4,13 +4,13 @@
  * DELETE /task-relationships/{relationshipId}
  */
 
-import React, {useCallback} from 'react';
-import {Alert, Pressable, StyleSheet, Text, View} from 'react-native';
+import React, {useCallback, useState} from 'react';
+import {Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
-import {useTheme, spacing, radius} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {Text} from '../../../design/components/Text';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
 import type {Relationship} from '../api/schemas';
 import {fetchRelationships, removeRelationship} from '../api/tasks';
@@ -31,6 +31,7 @@ interface Props {
 export function RelationsSection({scope, taskId}: Props): React.JSX.Element {
   const tokens = useTheme();
   const canManage = useCapability('relations.manage');
+  const [error, setError] = useState<string | null>(null);
 
   const query = useScopedQuery<Relationship[]>({
     scope,
@@ -43,13 +44,14 @@ export function RelationsSection({scope, taskId}: Props): React.JSX.Element {
 
   const handleRemove = useCallback(
     async (relationshipId: string) => {
+      setError(null);
       const {result, stillCurrent} = await removeRelationship(scope, relationshipId);
       if (stillCurrent) {
         if (result.ok) {
           invalidateScoped(['task-relations', taskId], scope);
           query.refresh();
         } else {
-          Alert.alert('Could not remove relation', result.problem.detail ?? 'Something went wrong.');
+          setError(result.problem.detail ?? 'Could not remove relation.');
         }
       }
     },
@@ -62,24 +64,35 @@ export function RelationsSection({scope, taskId}: Props): React.JSX.Element {
 
   return (
     <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
-      <Text style={[styles.sectionTitle, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>
+      <Text variant="labelMd" style={styles.sectionTitle}>
         Relations ({relations.length})
       </Text>
+      {error != null && (
+        <Text variant="bodySm" color="danger" style={styles.errorText} accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      )}
       {relations.map(rel => {
         const peer = rel.sourceTaskId === taskId ? rel.targetTask : rel.sourceTask;
         const label = REL_LABEL[rel.relationshipType] ?? rel.relationshipType;
         return (
           <View key={rel.id} style={[styles.row, {borderTopColor: tokens.hairline}]}>
-            <Text style={[styles.relType, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>{label}</Text>
-            <Text style={[styles.peerTitle, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary}]} numberOfLines={1}>
+            <Text variant="caption" color="muted" style={styles.relType}>
+              {label}
+            </Text>
+            <Text variant="bodySm" style={styles.peerTitle} numberOfLines={1}>
               {peer?.title ?? 'Unknown task'}
             </Text>
             {peer?.taskKey != null && (
-              <Text style={[styles.taskKey, {fontFamily: fontFamilies.monoRegular, color: tokens.textMuted}]}>{peer.taskKey}</Text>
+              <Text variant="codeRegular" color="muted">
+                {peer.taskKey}
+              </Text>
             )}
             {canManage === 'allowed' && (
-              <Pressable onPress={() => void handleRemove(rel.id)} style={styles.removeBtn}>
-                <Text style={[styles.removeText, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>Remove</Text>
+              <Pressable onPress={() => void handleRemove(rel.id)} accessibilityRole="button" accessibilityLabel="Remove relation" style={styles.removeBtn}>
+                <Text variant="caption" color="danger">
+                  Remove
+                </Text>
               </Pressable>
             )}
           </View>
@@ -90,12 +103,11 @@ export function RelationsSection({scope, taskId}: Props): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  card: {borderRadius: radius.md, borderWidth: 0.5, overflow: 'hidden', padding: spacing.base},
-  sectionTitle: {fontSize: 14, marginBottom: spacing.xs},
-  row: {flexDirection: 'row', alignItems: 'center', paddingVertical: spacing.xs, borderTopWidth: 0.5, gap: spacing.sm},
-  relType: {fontSize: 11, minWidth: 72},
-  peerTitle: {flex: 1, fontSize: 13},
-  taskKey: {fontSize: 10},
-  removeBtn: {paddingHorizontal: spacing.xs},
-  removeText: {fontSize: 12},
+  card: {borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden', padding: spacing.base},
+  sectionTitle: {marginBottom: spacing.xs},
+  errorText: {marginBottom: spacing.xs},
+  row: {flexDirection: 'row', alignItems: 'center', paddingVertical: spacing.xs, borderTopWidth: StyleSheet.hairlineWidth, gap: spacing.sm},
+  relType: {minWidth: 72},
+  peerTitle: {flex: 1},
+  removeBtn: {paddingHorizontal: spacing.xs, minHeight: 36, justifyContent: 'center'},
 });

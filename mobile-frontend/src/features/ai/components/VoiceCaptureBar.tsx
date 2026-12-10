@@ -7,13 +7,14 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Pressable, StyleSheet, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
 
 import {useScopedQuery} from '../../../api/scoped';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
+import {Icon} from '../../../design/components/Icon';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import type {RecordedAudioPayload} from '../../../infrastructure/audio';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {useVoiceRecorder} from '../recording/useVoiceRecorder';
@@ -96,26 +97,15 @@ export function VoiceCaptureBar({
           Voice note
         </Text>
         <View style={styles.langRow}>
-          {LANGUAGES.map(l => {
-            const active = l.code === language;
-            return (
-              <Pressable
-                key={l.code}
-                onPress={() => setLanguage(l.code)}
-                style={[
-                  styles.langChip,
-                  {
-                    borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
-                    backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
-                  },
-                ]}
-              >
-                <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                  {l.label}
-                </Text>
-              </Pressable>
-            );
-          })}
+          {LANGUAGES.map(l => (
+            <Chip
+              key={l.code}
+              label={l.label}
+              role="radio"
+              selected={l.code === language}
+              onPress={() => setLanguage(l.code)}
+            />
+          ))}
         </View>
       </View>
 
@@ -128,14 +118,16 @@ export function VoiceCaptureBar({
       {availability.kind === 'cloud' && recorder.state === 'idle' && (
         <View style={styles.controlsRow}>
           <Button
-            label={recorder.recorderAvailable ? 'Record voice' : 'Mic requires native module'}
+            label={recorder.recorderAvailable ? 'Record voice' : 'Mic unavailable'}
+            icon="mic"
             size="sm"
             variant="secondary"
             disabled={disabled || !recorder.recorderAvailable}
             onPress={() => void recorder.start()}
           />
           <Button
-            label={recorder.pickerAvailable ? 'Upload audio' : 'Picker unavailable'}
+            label={recorder.pickerAvailable ? 'Upload audio' : 'File picker unavailable'}
+            icon="upload"
             size="sm"
             variant="ghost"
             disabled={disabled || !recorder.pickerAvailable}
@@ -146,16 +138,25 @@ export function VoiceCaptureBar({
 
       {(recorder.state === 'recording' || recorder.state === 'paused') && (
         <View style={styles.controlsRow}>
-          <Text variant="labelMd" color="danger" style={styles.timer}>
-            {recorder.state === 'recording' ? '● REC ' : '❚❚ PAUSED '}
-            {formatSeconds(recorder.elapsedSeconds)}
-          </Text>
+          <View style={styles.recStatus}>
+            <Icon
+              name={recorder.state === 'recording' ? 'mic' : 'pause'}
+              size={14}
+              color={recorder.state === 'recording' ? tokens.semanticDanger : tokens.semanticWarning}
+            />
+            <Text variant="labelMd" color={recorder.state === 'recording' ? 'danger' : 'warning'}>
+              {recorder.state === 'recording' ? 'Recording' : 'Paused'}
+            </Text>
+            <Text variant="numericTabular" color={recorder.state === 'recording' ? 'danger' : 'warning'}>
+              {formatSeconds(recorder.elapsedSeconds)}
+            </Text>
+          </View>
           {recorder.state === 'recording' ? (
-            <Button label="Pause" size="sm" variant="secondary" onPress={() => void recorder.pause()} />
+            <Button label="Pause" icon="pause" size="sm" variant="secondary" onPress={() => void recorder.pause()} />
           ) : (
-            <Button label="Resume" size="sm" variant="secondary" onPress={() => void recorder.resume()} />
+            <Button label="Resume" icon="play" size="sm" variant="secondary" onPress={() => void recorder.resume()} />
           )}
-          <Button label="Stop" size="sm" variant="primary" onPress={() => void recorder.stop()} />
+          <Button label="Stop" icon="stop" size="sm" variant="primary" onPress={() => void recorder.stop()} />
           <Button label="Cancel" size="sm" variant="ghost" onPress={() => void recorder.discard()} />
         </View>
       )}
@@ -213,13 +214,8 @@ const styles = StyleSheet.create({
   },
   langRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.xs,
-  },
-  langChip: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
   },
   controlsRow: {
     flexDirection: 'row',
@@ -227,8 +223,10 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: spacing.sm,
   },
-  timer: {
-    fontFamily: fontFamilies.monoMedium,
+  recStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
   flexOne: {flex: 1},
 });

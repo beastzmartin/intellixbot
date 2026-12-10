@@ -7,17 +7,18 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Alert, FlatList, StyleSheet, Switch, TextInput, View} from 'react-native';
+import {FlatList, StyleSheet, Switch, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {TextField} from '../../../design/components/TextField';
+import {spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useScope} from '../../workspaces';
 import {createTemplate, deleteTemplate, fetchTemplates, updateTemplate} from '../api/unit11';
@@ -36,6 +37,7 @@ export function TaskTemplatesScreen(): React.JSX.Element {
   const canDelete = useCapability('templates.delete', scope) === 'allowed';
   const [form, setForm] = useState<{name: string; title: string; description: string; priority: string; checklist: string; personal: boolean} | null>(null);
   const [renaming, setRenaming] = useState<{id: string; name: string} | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<TaskTemplate | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -102,8 +104,6 @@ export function TaskTemplatesScreen(): React.JSX.Element {
     );
   };
 
-  const input = [styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}];
-
   return (
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
       {error != null && (
@@ -113,21 +113,22 @@ export function TaskTemplatesScreen(): React.JSX.Element {
       )}
       {form != null ? (
         <View style={styles.form}>
-          <TextInput value={form.name} onChangeText={v => setForm({...form, name: v})} placeholder="Template name" placeholderTextColor={tokens.textMuted} maxLength={120} accessibilityLabel="Template name" style={input} />
-          <TextInput value={form.title} onChangeText={v => setForm({...form, title: v})} placeholder="Task title" placeholderTextColor={tokens.textMuted} maxLength={255} accessibilityLabel="Task title" style={input} />
-          <TextInput value={form.description} onChangeText={v => setForm({...form, description: v})} placeholder="Description" placeholderTextColor={tokens.textMuted} multiline accessibilityLabel="Description" style={[...input, styles.multi]} />
+          <TextField value={form.name} onChangeText={v => setForm({...form, name: v})} placeholder="Template name" maxLength={120} accessibilityLabel="Template name" />
+          <TextField value={form.title} onChangeText={v => setForm({...form, title: v})} placeholder="Task title" maxLength={255} accessibilityLabel="Task title" />
+          <TextField value={form.description} onChangeText={v => setForm({...form, description: v})} placeholder="Description" multiline numberOfLines={3} accessibilityLabel="Description" />
           <Segmented options={PRIORITY_OPTIONS.filter(p => p.id !== 'NONE').map(p => ({value: p.id, label: p.label}))} value={form.priority} onChange={v => setForm({...form, priority: v})} />
-          <TextInput
+          <TextField
             value={form.checklist}
             onChangeText={v => setForm({...form, checklist: v})}
             placeholder="Checklist items, one per line (optional)"
-            placeholderTextColor={tokens.textMuted}
             multiline
+            numberOfLines={3}
             accessibilityLabel="Checklist items, one per line"
-            style={[...input, styles.multi]}
           />
           <View style={styles.switchRow}>
-            <Text style={styles.flex}>Only for me</Text>
+            <Text variant="bodyMd" style={styles.flex}>
+              Only for me
+            </Text>
             <Switch value={form.personal} onValueChange={v => setForm({...form, personal: v})} accessibilityLabel="Personal template" />
           </View>
           <View style={styles.actions}>
@@ -157,13 +158,15 @@ export function TaskTemplatesScreen(): React.JSX.Element {
             <View style={[styles.row, {borderBottomColor: tokens.hairline, backgroundColor: tokens.surface}]}>
               {renaming?.id === item.id ? (
                 <View style={styles.actions}>
-                  <TextInput value={renaming.name} onChangeText={v => setRenaming({id: item.id, name: v})} maxLength={120} accessibilityLabel="Template name" style={[...input, styles.flex]} />
+                  <View style={styles.flex}>
+                    <TextField value={renaming.name} onChangeText={v => setRenaming({id: item.id, name: v})} maxLength={120} accessibilityLabel="Template name" />
+                  </View>
                   <Button label="Save" size="sm" disabled={!online || renaming.name.trim() === ''} onPress={() => void run('rename', () => updateTemplate(scope, item.id, {name: renaming.name.trim()}), () => setRenaming(null))} />
                 </View>
               ) : (
                 <View style={styles.actions}>
                   <View style={styles.flex}>
-                    <Text>{item.name}</Text>
+                    <Text variant="bodyMd">{item.name}</Text>
                     {item.description != null && item.description !== '' && (
                       <Text variant="bodySm" color="muted" numberOfLines={2}>
                         {item.description}
@@ -192,18 +195,30 @@ export function TaskTemplatesScreen(): React.JSX.Element {
                       variant="ghost"
                       size="sm"
                       disabled={!online || busy != null}
-                      onPress={() =>
-                        Alert.alert('Delete template?', `“${item.name}” will no longer be offered. Tasks made from it stay.`, [
-                          {text: 'Cancel', style: 'cancel'},
-                          {text: 'Delete', style: 'destructive', onPress: () => void run('delete', () => deleteTemplate(scope, item.id))},
-                        ])
-                      }
+                      onPress={() => setConfirmDelete(item)}
                     />
                   )}
                 </View>
               )}
             </View>
           )}
+        />
+      )}
+
+      {confirmDelete != null && (
+        <ConfirmActionSheet
+          visible
+          title="Delete template?"
+          summary={`“${confirmDelete.name}” will no longer be offered. Tasks made from it stay.`}
+          confirmLabel="Delete"
+          destructive
+          busy={busy === 'delete'}
+          onClose={() => setConfirmDelete(null)}
+          onConfirm={() => {
+            const target = confirmDelete;
+            setConfirmDelete(null);
+            void run('delete', () => deleteTemplate(scope, target.id));
+          }}
         />
       )}
     </View>
@@ -214,9 +229,7 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   pad: {padding: spacing.sm},
   form: {padding: spacing.base, gap: spacing.xs},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
-  multi: {minHeight: 72, paddingTop: spacing.sm, textAlignVertical: 'top'},
   switchRow: {flexDirection: 'row', alignItems: 'center', minHeight: 44},
   actions: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs},
-  row: {borderBottomWidth: 0.5, padding: spacing.base, gap: spacing.xs},
+  row: {borderBottomWidth: StyleSheet.hairlineWidth, padding: spacing.base, gap: spacing.xs},
 });

@@ -1,42 +1,76 @@
-/**
- * Bottom sheet for menus, filters and quick actions, plus its option row.
- *
- * A grabber marks it as a sheet, the backdrop and Android Back close it, and
- * it fades in (no animation when Reduce Motion is on). Width is capped so it reads as a
- * sheet on tablets and the web preview.
- */
-
 import React from 'react';
-import {Modal, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+  type DimensionValue,
+} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
-import {radius, sizes, spacing, useTheme} from '../theme';
+import {radius, spacing, useTheme} from '../theme';
 import {useReducedMotion} from '../useReducedMotion';
 
 import {Icon, type IconName} from './Icon';
 import {IconButton} from './IconButton';
 import {Text} from './Text';
 
-export function Sheet({title, onClose, children, footer}: {title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode}): React.JSX.Element {
+export function Sheet({
+  title,
+  subtitle,
+  onClose,
+  children,
+  footer,
+  maxHeight = '85%',
+  dismissDisabled = false,
+}: {
+  title: string;
+  subtitle?: string | null | undefined;
+  onClose: () => void;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+  maxHeight?: DimensionValue;
+  dismissDisabled?: boolean | undefined;
+}): React.JSX.Element {
   const tokens = useTheme();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
+  const safeClose = dismissDisabled === true ? (): void => undefined : onClose;
   return (
-    <Modal visible transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={onClose} statusBarTranslucent>
-      <View style={[styles.backdrop, {backgroundColor: tokens.overlay}]}>
-        <Pressable style={styles.flex} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
-        <View style={[styles.sheet, {backgroundColor: tokens.surface, paddingBottom: insets.bottom + spacing.sm}]} accessibilityViewIsModal>
+    <Modal visible transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={safeClose} statusBarTranslucent>
+      <KeyboardAvoidingView
+        style={[styles.backdrop, {backgroundColor: tokens.overlay}]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <Pressable style={styles.flex} onPress={safeClose} accessibilityRole="button" accessibilityLabel="Close" />
+        <View
+          style={[
+            styles.sheet,
+            {backgroundColor: tokens.surface, maxHeight, paddingBottom: insets.bottom + spacing.sm},
+          ]}
+          accessibilityViewIsModal
+        >
           <SheetGrabber />
           <View style={styles.head}>
-            <Text variant="headingSm" accessibilityRole="header" numberOfLines={1} style={styles.flex}>
-              {title}
-            </Text>
-            <IconButton icon="close" label="Close" onPress={onClose} />
+            <View style={styles.titleCol}>
+              <Text variant="headingSm" accessibilityRole="header" numberOfLines={2}>
+                {title}
+              </Text>
+              {subtitle != null && subtitle !== '' && (
+                <Text variant="bodySm" color="secondary" numberOfLines={2}>
+                  {subtitle}
+                </Text>
+              )}
+            </View>
+            <IconButton icon="close" label="Close" onPress={safeClose} disabled={dismissDisabled === true} />
           </View>
           <ScrollView keyboardShouldPersistTaps="handled">{children}</ScrollView>
           {footer}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -44,7 +78,13 @@ export function Sheet({title, onClose, children, footer}: {title: string; onClos
 /** The small handle at the top of every sheet. Decorative. */
 export function SheetGrabber(): React.JSX.Element {
   const tokens = useTheme();
-  return <View style={[styles.grabber, {backgroundColor: tokens.borderStrong}]} importantForAccessibility="no" accessibilityElementsHidden />;
+  return (
+    <View
+      style={[styles.grabber, {backgroundColor: tokens.borderStrong}]}
+      importantForAccessibility="no"
+      accessibilityElementsHidden
+    />
+  );
 }
 
 export function SheetRow({
@@ -72,10 +112,22 @@ export function SheetRow({
       accessibilityRole="button"
       accessibilityState={{selected: selected === true, disabled: disabled === true}}
       accessibilityLabel={detail != null ? `${label}, ${detail}` : label}
-      style={({pressed}) => [styles.row, {backgroundColor: pressed ? tokens.surfacePressed : 'transparent', opacity: disabled === true ? 0.4 : 1}]}
+      style={({pressed}) => [
+        styles.row,
+        {
+          backgroundColor: pressed ? tokens.surfacePressed : 'transparent',
+          opacity: disabled === true ? 0.4 : 1,
+        },
+      ]}
     >
-      {icon != null && <Icon name={icon} color={danger === true ? tokens.semanticDanger : tokens.textSecondary} size={sizes.icon.md} />}
-      <Text variant="bodyMd" color={danger === true ? 'danger' : 'primary'} style={styles.flex}>
+      {icon != null && (
+        <Icon
+          name={icon}
+          color={danger === true ? tokens.semanticDanger : selected === true ? tokens.brandPrimary : tokens.textSecondary}
+          size={20}
+        />
+      )}
+      <Text variant="bodyMd" color={danger === true ? 'danger' : selected === true ? 'brand' : 'primary'} style={styles.flex}>
         {label}
       </Text>
       {detail != null && (
@@ -91,8 +143,22 @@ export function SheetRow({
 const styles = StyleSheet.create({
   flex: {flex: 1},
   backdrop: {flex: 1, justifyContent: 'flex-end'},
-  sheet: {maxHeight: '82%', borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, width: '100%', maxWidth: 640, alignSelf: 'center'},
+  sheet: {
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
+  },
   grabber: {alignSelf: 'center', width: 36, height: 4, borderRadius: 2, marginTop: spacing.sm},
-  head: {flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.base, paddingRight: spacing.xs},
+  head: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: spacing.base,
+    paddingRight: spacing.xs,
+    paddingVertical: spacing.xs,
+    gap: spacing.sm,
+  },
+  titleCol: {flex: 1, gap: 2},
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 48, paddingHorizontal: spacing.base},
 });

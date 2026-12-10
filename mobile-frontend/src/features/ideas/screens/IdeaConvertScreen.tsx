@@ -12,17 +12,20 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useRef, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
+import {Icon} from '../../../design/components/Icon';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {generateUuidV4} from '../../../infrastructure/offline';
 import type {IdeasStackParamList} from '../../../navigation/types';
+import {OptionPickerSheet} from '../../tasks/pickers/OptionPickerSheet';
 import {useScope} from '../../workspaces';
 import {
   convertIdeaToTask,
@@ -64,6 +67,7 @@ export function IdeaConvertScreen({route, navigation}: Props): React.JSX.Element
   const [confirmShare, setConfirmShare] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [loadingPlan, setLoadingPlan] = useState(false);
+  const [pickingProject, setPickingProject] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   if (!canPromote) {
@@ -188,11 +192,27 @@ export function IdeaConvertScreen({route, navigation}: Props): React.JSX.Element
       {data.requiresShareConfirmation && (
         <Pressable
           onPress={() => setConfirmShare(v => !v)}
+          accessibilityRole="checkbox"
+          accessibilityState={{checked: confirmShare}}
+          accessibilityLabel="Confirm sharing private idea"
           style={[styles.card, {backgroundColor: tokens.semanticWarningSurface, borderColor: tokens.semanticWarning}]}
         >
-          <Text variant="labelMd" color="warning">
-            {confirmShare ? '☑' : '☐'} Confirm sharing private idea
-          </Text>
+          <View style={styles.checkRow}>
+            <View
+              style={[
+                styles.checkboxBox,
+                {
+                  borderColor: confirmShare ? tokens.brandFill : tokens.semanticWarning,
+                  backgroundColor: confirmShare ? tokens.brandFill : tokens.surface,
+                },
+              ]}
+            >
+              {confirmShare && <Icon name="check" size={14} color={tokens.textOnBrand} />}
+            </View>
+            <Text variant="labelMd" color="warning" style={styles.flexOne}>
+              Confirm sharing private idea
+            </Text>
+          </View>
           <Text variant="bodySm" color="secondary">
             Converting a Sketchpad (private) idea creates workspace task(s) visible to project/task members.
           </Text>
@@ -200,101 +220,72 @@ export function IdeaConvertScreen({route, navigation}: Props): React.JSX.Element
       )}
 
       <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-        <Text variant="labelSm" color="secondary">
-          Task title
-        </Text>
-        <TextInput
+        <TextField
+          label="Task title"
           value={effectiveTitle}
           onChangeText={setTitle}
-          style={[
-            styles.input,
-            {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-          ]}
         />
 
-        <Text variant="labelSm" color="secondary">
-          Description
-        </Text>
-        <TextInput
+        <TextField
+          label="Description"
           value={effectiveDescription}
           onChangeText={setDescription}
           multiline
-          style={[
-            styles.input,
-            styles.multiline,
-            {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-          ]}
         />
 
         <Text variant="labelSm" color="secondary">
           Priority
         </Text>
         <View style={styles.chipRow}>
-          {PRIORITIES.map(p => {
-            const active = p === effectivePriority;
-            return (
-              <Pressable
-                key={p}
-                onPress={() => setPriority(p)}
-                style={[
-                  styles.chip,
-                  {
-                    borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
-                    backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
-                  },
-                ]}
-              >
-                <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                  {p}
-                </Text>
-              </Pressable>
-            );
-          })}
+          {PRIORITIES.map(p => (
+            <Chip
+              key={p}
+              label={p}
+              role="radio"
+              selected={p === effectivePriority}
+              onPress={() => setPriority(p)}
+            />
+          ))}
         </View>
 
-        {(projectsQuery.data ?? []).length > 0 && (
-          <>
-            <Text variant="labelSm" color="secondary">
-              Target project
-            </Text>
-            <View style={styles.chipRow}>
-              <Pressable
-                onPress={() => setProjectId(null)}
-                style={[
-                  styles.chip,
-                  {
-                    borderColor: effectiveProjectId == null ? tokens.brandPrimary : tokens.borderDefault,
-                    backgroundColor: effectiveProjectId == null ? tokens.surfaceElevated : tokens.canvas,
-                  },
-                ]}
-              >
-                <Text variant="labelSm" color={effectiveProjectId == null ? 'brand' : 'secondary'}>
-                  No project
-                </Text>
-              </Pressable>
-              {(projectsQuery.data ?? []).slice(0, 10).map(proj => {
-                const active = effectiveProjectId === proj.id;
-                return (
-                  <Pressable
+        {(projectsQuery.data ?? []).length > 0 && (() => {
+          const allProjects = projectsQuery.data ?? [];
+          const quickProjects = allProjects.slice(0, 8);
+          const selectedHidden = effectiveProjectId != null && !quickProjects.some(p => p.id === effectiveProjectId)
+            ? allProjects.find(p => p.id === effectiveProjectId) ?? null
+            : null;
+          const visibleProjects = selectedHidden != null ? [selectedHidden, ...quickProjects] : quickProjects;
+          return (
+            <>
+              <Text variant="labelSm" color="secondary">
+                Target project
+              </Text>
+              <View style={styles.chipRow}>
+                <Chip
+                  label="No project"
+                  role="radio"
+                  selected={effectiveProjectId == null}
+                  onPress={() => setProjectId(null)}
+                />
+                {visibleProjects.map(proj => (
+                  <Chip
                     key={proj.id}
+                    label={proj.name}
+                    role="radio"
+                    selected={effectiveProjectId === proj.id}
                     onPress={() => setProjectId(proj.id)}
-                    style={[
-                      styles.chip,
-                      {
-                        borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
-                        backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
-                      },
-                    ]}
-                  >
-                    <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                      {proj.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </>
-        )}
+                  />
+                ))}
+                {allProjects.length > 8 && (
+                  <Chip
+                    label={`All (${allProjects.length})`}
+                    onPress={() => setPickingProject(true)}
+                  />
+                )}
+              </View>
+            </>
+          );
+        })()}
       </View>
 
       {errorText != null && (
@@ -323,6 +314,27 @@ export function IdeaConvertScreen({route, navigation}: Props): React.JSX.Element
           onPress={() => void handlePlanMultiTaskWithAi()}
         />
       )}
+
+      {pickingProject && (
+        <OptionPickerSheet
+          visible
+          title="Target project"
+          options={[
+            {id: '', label: 'No project', detail: null},
+            ...(projectsQuery.data ?? []).map(p => ({id: p.id, label: p.name, detail: null})),
+          ]}
+          state="ready"
+          mode="single"
+          selected={effectiveProjectId != null ? [effectiveProjectId] : ['']}
+          emptyMessage="No projects in this workspace."
+          onDismiss={() => setPickingProject(false)}
+          onConfirm={ids => {
+            const picked = ids[0];
+            setProjectId(picked === '' || picked == null ? null : picked);
+            setPickingProject(false);
+          }}
+        />
+      )}
     </ScrollView>
   );
 }
@@ -337,20 +349,15 @@ const styles = StyleSheet.create({
     padding: spacing.base,
     gap: spacing.sm,
   },
-  input: {
+  checkRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
+  checkboxBox: {
+    width: 20,
+    height: 20,
+    borderRadius: radius.sm,
     borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    fontFamily: fontFamilies.sansRegular,
-    fontSize: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  multiline: {minHeight: 100, textAlignVertical: 'top'},
+  flexOne: {flex: 1},
   chipRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  chip: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-  },
 });

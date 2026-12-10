@@ -7,18 +7,20 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useState} from 'react';
-import {FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View} from 'react-native';
+import {FlatList, Pressable, RefreshControl, StyleSheet, View} from 'react-native';
 
+import {useCapability} from '../../../access/usePermission';
 import {MAX_COLUMN, Notice, TextAction} from '../../../components/workflow';
 import {Button} from '../../../design/components/Button';
+import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
 import {Segmented} from '../../../design/components/Segmented';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
 import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline';
 import type {ApprovalsStackParamList} from '../../../navigation/types';
-import {IconButton, Skeleton} from '../../tasks/workspace/ui';
 import {useScope} from '../../workspaces';
 import {ApprovalRow} from '../components/ApprovalRow';
 import {InboxFilterSheet} from '../components/InboxFilterSheet';
@@ -43,6 +45,9 @@ function useUnsentDecisions(accountId: string, workspaceId: string): ReadonlyArr
 export function ApprovalsInboxScreen({navigation}: Props): React.JSX.Element {
   const tokens = useTheme();
   const scope = useScope();
+  const leaveApproveCap = useCapability('hrms.leaveApprove');
+  const workforceApproveCap = useCapability('hrms.workforceApprove');
+  const canHrmsApprovals = leaveApproveCap === 'allowed' || workforceApproveCap === 'allowed';
   const [view, setView] = useState('AWAITING_MY_APPROVAL');
   const [text, setText] = useState('');
   const [search, setSearch] = useState('');
@@ -86,15 +91,12 @@ export function ApprovalsInboxScreen({navigation}: Props): React.JSX.Element {
         <View style={[styles.header, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}>
           <Segmented options={segments} value={view} onChange={setView} />
           <View style={styles.searchRow}>
-            <TextInput
+            <SearchField
               value={text}
               onChangeText={setText}
               placeholder="Search title, task ID or person"
-              placeholderTextColor={tokens.textMuted}
               accessibilityLabel="Search approvals"
-              autoCorrect={false}
-              returnKeyType="search"
-              style={[styles.search, {color: tokens.textPrimary, backgroundColor: tokens.canvas, borderColor: tokens.borderDefault}]}
+              style={styles.flex}
             />
             <IconButton icon="filter" label={count > 0 ? `Filter and sort, ${count} active` : 'Filter and sort'} active={count > 0 || filters.sort !== ''} onPress={() => setFiltersOpen(true)} />
           </View>
@@ -122,6 +124,13 @@ export function ApprovalsInboxScreen({navigation}: Props): React.JSX.Element {
               />
             )}
           </View>
+          {canHrmsApprovals && (
+            <View style={styles.hrmsHint}>
+              <Text variant="caption" color="muted">
+                Leave and shift approvals live in HRMS → HR Approvals.
+              </Text>
+            </View>
+          )}
         </View>
 
         {unsent.length > 0 && (
@@ -133,7 +142,7 @@ export function ApprovalsInboxScreen({navigation}: Props): React.JSX.Element {
         {list.status === 'ready' && list.error != null && <Notice tone="danger" text={list.error} />}
 
         {list.status === 'loading' && items.length === 0 ? (
-          <Skeleton rows={6} />
+          <SkeletonList rows={6} leading="circle" label="Loading approvals" />
         ) : (list.status === 'error' || list.status === 'offline' || list.status === 'denied') && items.length === 0 ? (
           <ScreenState kind={list.status} message={list.error} onRetry={list.refresh} />
         ) : (
@@ -205,7 +214,7 @@ const styles = StyleSheet.create({
   column: {flex: 1, width: '100%', maxWidth: MAX_COLUMN, alignSelf: 'center'},
   header: {borderBottomWidth: hairlineWidth},
   searchRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingLeft: spacing.base, paddingRight: spacing.xs},
-  search: {flex: 1, height: 40, borderWidth: hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.md, fontFamily: fontFamilies.sansRegular, fontSize: 16},
   summary: {flexDirection: 'row', alignItems: 'center', minHeight: 36, paddingHorizontal: spacing.base},
+  hrmsHint: {paddingHorizontal: spacing.base, paddingBottom: spacing.xs},
   more: {minHeight: 48, alignItems: 'center', justifyContent: 'center'},
 });

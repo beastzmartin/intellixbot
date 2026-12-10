@@ -77,3 +77,16 @@ export function normalizeDepartmentReports(raw: Raw | null | undefined): Departm
     })),
   };
 }
+
+/**
+ * Message for one part of the department page that failed to load (members, tasks, activity,
+ * reports). Says plainly when it is a permission problem rather than showing an empty list.
+ */
+export function describeSectionError(section: string, err: unknown): string {
+  const status = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 0;
+  if (status === 403) return `You do not have access to this department's ${section}.`;
+  if (status === 404) return `This department's ${section} could not be found.`;
+  if (status === 0 || status === 408) return `Could not reach the server to load ${section}.`;
+  const msg = err instanceof Error && err.message ? err.message : '';
+  return msg ? `${section[0].toUpperCase()}${section.slice(1)} could not be loaded: ${msg}` : `${section[0].toUpperCase()}${section.slice(1)} could not be loaded.`;
+}

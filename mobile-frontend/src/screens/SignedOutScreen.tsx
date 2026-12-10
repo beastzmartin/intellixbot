@@ -1,9 +1,6 @@
 /**
- * Signed-out screen — entry point for Part 2.
- *
- * Renders only the brand identity and a placeholder until Part 2
- * provides the OTP / Google / social auth flow.
- * No authentication action is performed here — this screen is a hand-off surface.
+ * Signed-out screen — brand-aware fallback surface when no session is active
+ * outside an explicit auth screen route.
  */
 
 import React, {useEffect, useState} from 'react';
@@ -43,8 +40,8 @@ export function SignedOutScreen(): React.JSX.Element {
       </View>
 
       <View style={styles.authArea}>
-        <Text variant="bodySm" color="muted" style={styles.partNote}>
-          Auth screens — Part 2
+        <Text variant="bodyMd" color="secondary" style={styles.partNote}>
+          Sign in with your workspace account to continue.
         </Text>
       </View>
     </SafeAreaView>

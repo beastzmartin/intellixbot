@@ -10,11 +10,12 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useReducer, useRef, useState} from 'react';
-import {Alert, Linking, StyleSheet, View} from 'react-native';
+import {Linking, StyleSheet, View} from 'react-native';
 
 import type {ApiError} from '../../../api/client';
 import {isStepUpRequired} from '../../../api/problem-details';
 import {Field, ToggleRow} from '../../../components/forms';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
@@ -41,6 +42,7 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
   const [remaining, setRemaining] = useState<number | null>(null);
   const [justEnabled, setJustEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmKind, setConfirmKind] = useState<'regenerate' | 'disable' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
 
@@ -209,7 +211,7 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
           </Text>
           <View style={[styles.codes, {borderColor: tokens.borderDefault}]}>
             {flow.codes.map(c => (
-              <Text key={c} selectable style={[styles.code, {color: tokens.textPrimary}]}>
+              <Text key={c} selectable variant="numericTabular" style={[styles.code, {color: tokens.textPrimary}]}>
                 {c}
               </Text>
             ))}
@@ -231,27 +233,7 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
             label="Create new recovery codes"
             variant="secondary"
             loading={busy}
-            onPress={() =>
-              Alert.alert('Create new recovery codes?', 'Your current recovery codes stop working.', [
-                {text: 'Cancel', style: 'cancel'},
-                {
-                  text: 'Create',
-                  onPress: () =>
-                    void handle(async () => {
-                      const r = await regenerateRecoveryCodes();
-                      if (!mounted.current) {
-                        return;
-                      }
-                      if (r.ok) {
-                        setRemaining(r.data.recoveryCodes.length);
-                        dispatch({type: 'regenerated', recoveryCodes: r.data.recoveryCodes});
-                      } else {
-                        await failed(r, 'Create recovery codes');
-                      }
-                    }),
-                },
-              ])
-            }
+            onPress={() => setConfirmKind('regenerate')}
           />
           <Text variant="labelSm" style={styles.top}>
             Turn off
@@ -263,28 +245,57 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
             variant="destructive"
             loading={busy}
             disabled={code.trim() === '' || (!useRecovery && !isTotpCode(code))}
-            onPress={() =>
-              Alert.alert('Turn off two-factor authentication?', 'Signing in will no longer ask for an authenticator code, and your recovery codes stop working.', [
-                {text: 'Cancel', style: 'cancel'},
-                {text: 'Turn off', style: 'destructive', onPress: () => void handle(async () => {
-                const r = await disableTotp(useRecovery ? {recoveryCode: code.trim()} : {code: code.trim()});
-                if (!mounted.current) {
-                  return;
-                }
-                setCode('');
-                if (r.ok) {
-                  setServerEnabled(false);
-                  setJustEnabled(false);
-                  dispatch({type: 'disabled'});
-                } else {
-                  await failed(r, 'Turn off two-factor authentication');
-                }
-              })},
-              ])
-            }
+            onPress={() => setConfirmKind('disable')}
           />
         </>
       )}
+
+      <ConfirmActionSheet
+        visible={confirmKind !== null}
+        title={confirmKind === 'regenerate' ? 'Create new recovery codes?' : 'Turn off two-factor authentication?'}
+        summary={
+          confirmKind === 'regenerate'
+            ? 'Your current recovery codes will stop working immediately.'
+            : 'Signing in will no longer ask for an authenticator code, and your recovery codes will stop working.'
+        }
+        confirmLabel={confirmKind === 'regenerate' ? 'Create codes' : 'Turn off 2FA'}
+        destructive={confirmKind === 'disable'}
+        busy={busy}
+        onClose={() => setConfirmKind(null)}
+        onConfirm={async () => {
+          const current = confirmKind;
+          setConfirmKind(null);
+          if (current === 'regenerate') {
+            await handle(async () => {
+              const r = await regenerateRecoveryCodes();
+              if (!mounted.current) {
+                return;
+              }
+              if (r.ok) {
+                setRemaining(r.data.recoveryCodes.length);
+                dispatch({type: 'regenerated', recoveryCodes: r.data.recoveryCodes});
+              } else {
+                await failed(r, 'Create recovery codes');
+              }
+            });
+          } else if (current === 'disable') {
+            await handle(async () => {
+              const r = await disableTotp(useRecovery ? {recoveryCode: code.trim()} : {code: code.trim()});
+              if (!mounted.current) {
+                return;
+              }
+              setCode('');
+              if (r.ok) {
+                setServerEnabled(false);
+                setJustEnabled(false);
+                dispatch({type: 'disabled'});
+              } else {
+                await failed(r, 'Turn off two-factor authentication');
+              }
+            });
+          }
+        }}
+      />
 
       {error != null && (
         <Text variant="bodySm" color={error.startsWith('Identity confirmed') ? 'success' : 'danger'} accessibilityRole="alert">
@@ -297,8 +308,8 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   cover: {flex: 1, alignItems: 'center', justifyContent: 'center'},
-  secret: {fontFamily: fontFamilies.monoRegular, fontSize: 18, letterSpacing: 1, padding: spacing.sm, borderWidth: 1, borderRadius: radius.md},
+  secret: {fontFamily: fontFamilies.monoRegular, letterSpacing: 1, padding: spacing.sm, borderWidth: 1, borderRadius: radius.md},
   codes: {borderWidth: 1, borderRadius: radius.md, padding: spacing.sm, flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
-  code: {fontFamily: fontFamilies.monoRegular, fontSize: 16, width: '45%'},
+  code: {fontFamily: fontFamilies.monoRegular, width: '45%'},
   top: {marginTop: spacing.lg},
 });

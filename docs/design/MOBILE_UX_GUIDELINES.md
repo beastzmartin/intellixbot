@@ -1,5 +1,7 @@
 # Mobile User Experience & Interaction Guidelines
 
+> **SUPERSEDED (2026-12-09, `DEC-326`).** This Phase 0 draft no longer describes the app (it shows 4 tabs with Profile, a card carousel and swipe-to-reschedule, none of which exist). The canonical mobile design system is under `.ai/`: start with [`.ai/MOBILE_DESIGN_SYSTEM.md`](../../.ai/MOBILE_DESIGN_SYSTEM.md), then [`MOBILE_UI_UX_RULES.md`](../../.ai/MOBILE_UI_UX_RULES.md) and [`MOBILE_NAVIGATION_STANDARDS.md`](../../.ai/MOBILE_NAVIGATION_STANDARDS.md). Kept for history only; do not implement from it.
+
 ## 1. Mobile UX Principles
 
 The mobile interface is designed for **one-handed touch ergonomics, rapid task capture, and offline resilience**.

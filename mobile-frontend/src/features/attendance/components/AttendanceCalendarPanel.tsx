@@ -6,14 +6,17 @@ import {formatDayKey, formatTime, serverDayKey} from '../../../components/dates'
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
+import {TimePickerSheet} from '../../../design/components/DateTimePickerSheet';
+import {Icon} from '../../../design/components/Icon';
+import {IconButton} from '../../../design/components/IconButton';
 import {ListRow} from '../../../design/components/ListRow';
 import {Segmented} from '../../../design/components/Segmented';
 import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {useDisplayPrefs} from '../../../i18n';
 import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline/outboxQueue';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -146,6 +149,9 @@ export function AttendanceCalendarPanel({
   const [detailBusy, setDetailBusy] = useState(false);
 
   const [monthJumpOpen, setMonthJumpOpen] = useState(false);
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [legendSheetOpen, setLegendSheetOpen] = useState(false);
+  const [timePickerTarget, setTimePickerTarget] = useState<'in' | 'out' | null>(null);
   const [jumpYear, setJumpYear] = useState(() => calendar?.range.year ?? new Date().getFullYear());
 
   // Inline quick correction fallback inside Day Detail sheet
@@ -200,6 +206,18 @@ export function AttendanceCalendarPanel({
     }
     return buildCalendarMonthGrid(cells);
   }, [cells, viewMode]);
+
+  const rowsOfSeven = useMemo(() => {
+    const out: Array<Array<(typeof grid)[number]>> = [];
+    for (let i = 0; i < grid.length; i += 7) {
+      const slice = grid.slice(i, i + 7);
+      while (slice.length < 7) {
+        slice.push(null);
+      }
+      out.push(slice);
+    }
+    return out;
+  }, [grid]);
 
   const openCellDetail = async (cell: CalendarDayCell): Promise<void> => {
     setSelectedCell(cell);
@@ -328,7 +346,7 @@ export function AttendanceCalendarPanel({
               />
             </MetricGrid>
           </View>
-          <Text variant="caption" color="muted" style={styles.mono}>
+          <Text variant="numericTabular" color="muted" style={styles.summaryMeta}>
             Worked {formatHoursMinutes(summary.totalActualMinutes)} / Expected {formatHoursMinutes(summary.totalExpectedMinutes)} ·
             Raw OT {formatHoursMinutes(summary.totalRawOvertimeMinutes)} · Approved OT {formatHoursMinutes(summary.totalApprovedOvertimeMinutes)} ·
             Payable {summary.payableUnits}d
@@ -339,7 +357,7 @@ export function AttendanceCalendarPanel({
       {/* Navigation, View Mode Toggle & Year/Month Jump */}
       <Panel title={monthLabel}>
         <View style={styles.navRow}>
-          <Button label="‹ Prev" size="sm" variant="ghost" onPress={onPrevMonth} />
+          <Button label="Prev" icon="chevron-left" size="sm" variant="ghost" accessibilityLabel="Previous month" onPress={onPrevMonth} />
           <Button
             label="Pick month"
             size="sm"
@@ -350,53 +368,56 @@ export function AttendanceCalendarPanel({
             }}
           />
           <Button label="Today" size="sm" variant="ghost" onPress={onToday} />
-          <Button label="Next ›" size="sm" variant="ghost" onPress={onNextMonth} />
+          <Button label="Next" icon="chevron-right" size="sm" variant="ghost" accessibilityLabel="Next month" onPress={onNextMonth} />
         </View>
 
         {onChangeViewMode != null && (
-          <View style={styles.modeToggle}>
-            <Segmented
-              style={styles.zeroMargin}
-              options={[
-                {value: 'MONTHLY', label: 'Monthly'},
-                {value: 'WEEKLY', label: 'Weekly'},
-              ]}
-              value={viewMode}
-              onChange={v => onChangeViewMode(v as 'MONTHLY' | 'WEEKLY')}
+          <View style={styles.modeToggleRow}>
+            <View style={styles.flexOne}>
+              <Segmented
+                style={styles.zeroMargin}
+                options={[
+                  {value: 'MONTHLY', label: 'Monthly'},
+                  {value: 'WEEKLY', label: 'Weekly'},
+                ]}
+                value={viewMode}
+                onChange={v => onChangeViewMode(v as 'MONTHLY' | 'WEEKLY')}
+              />
+            </View>
+            <IconButton
+              icon="filter"
+              label="Filter calendar days"
+              active={statusFilter !== 'ALL' || exceptionsOnly}
+              badge={statusFilter !== 'ALL' || exceptionsOnly}
+              onPress={() => setFilterSheetOpen(true)}
+            />
+            <Button
+              label="Legend"
+              size="sm"
+              variant="ghost"
+              accessibilityLabel="Calendar status legend"
+              onPress={() => setLegendSheetOpen(true)}
             />
           </View>
         )}
 
         {/* 6 Display Modes */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipRow}
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Calendar display mode"
+        >
           {DISPLAY_MODES.map(m => (
             <Chip
               key={m.key}
               label={m.label}
+              role="radio"
               selected={displayMode === m.key}
               onPress={() => setDisplayMode(m.key)}
             />
           ))}
-        </ScrollView>
-
-        {/* Status Filters + Exceptions Only */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          {STATUS_FILTERS.map(st => (
-            <Chip
-              key={st}
-              label={st === 'ALL' ? 'All days' : attendanceStatusLabel(st)}
-              selected={statusFilter === st && !exceptionsOnly}
-              onPress={() => {
-                setStatusFilter(st);
-                setExceptionsOnly(false);
-              }}
-            />
-          ))}
-          <Chip
-            label="Exceptions only"
-            selected={exceptionsOnly}
-            onPress={() => setExceptionsOnly(v => !v)}
-          />
         </ScrollView>
 
         {/* Calendar Grid */}
@@ -408,53 +429,50 @@ export function AttendanceCalendarPanel({
           ))}
         </View>
 
-        <View {...pan.panHandlers} style={styles.grid}>
-          {grid.map((cell, idx) => {
-            if (cell == null) {
-              return <View key={`pad-${idx}`} style={styles.cellSlot} />;
-            }
-            const cStyle = cellStyleFor(cell);
-            const active = filteredDates.has(cell.dateKey);
-            const hasAlert =
-              cell.indicators.hasException || cell.verification.hasIssue || cell.correction.hasPending;
-            return (
-              <Pressable
-                key={cell.dateKey}
-                onPress={() => void openCellDetail(cell)}
-                accessibilityRole="button"
-                accessibilityLabel={`${cell.dateKey}, ${cell.isFuture ? 'Upcoming shift' : attendanceStatusLabel(cell.primaryStatus)}`}
-                style={[
-                  styles.cell,
-                  {
-                    backgroundColor: cStyle.bg,
-                    borderColor: cell.isToday ? tokens.brandPrimary : cStyle.border,
-                    borderWidth: cell.isToday ? 2 : 1,
-                    opacity: active ? 1 : 0.25,
-                  },
-                ]}
-              >
-                <View style={styles.cellTop}>
-                  <Text
-                    variant="caption"
-                    style={[styles.cellNum, {color: cell.isFuture ? tokens.textMuted : tokens.textPrimary}]}
+        <View {...pan.panHandlers} style={styles.gridWrap}>
+          {rowsOfSeven.map((weekRow, rIdx) => (
+            <View key={`row-${rIdx}`} style={styles.gridRow}>
+              {weekRow.map((cell, cIdx) => {
+                if (cell == null) {
+                  return <View key={`pad-${rIdx}-${cIdx}`} style={styles.cellSlot} />;
+                }
+                const cStyle = cellStyleFor(cell);
+                const active = filteredDates.has(cell.dateKey);
+                const hasAlert =
+                  cell.indicators.hasException || cell.verification.hasIssue || cell.correction.hasPending;
+                return (
+                  <Pressable
+                    key={cell.dateKey}
+                    onPress={() => void openCellDetail(cell)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${cell.dateKey}, ${cell.isFuture ? 'Upcoming shift' : attendanceStatusLabel(cell.primaryStatus)}`}
+                    style={[
+                      styles.cell,
+                      {
+                        backgroundColor: cStyle.bg,
+                        borderColor: cell.isToday ? tokens.brandFill : cStyle.border,
+                        borderWidth: cell.isToday ? 2 : 1,
+                        opacity: active ? 1 : 0.25,
+                      },
+                    ]}
                   >
-                    {cell.dayOfMonth}
-                  </Text>
-                  {hasAlert && <View style={[styles.dot, {backgroundColor: tokens.semanticWarning}]} />}
-                </View>
-                <Text variant="caption" numberOfLines={1} style={[styles.cellBadge, {color: cStyle.fg}]}>
-                  {cellLabelForMode(cell, displayMode)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {/* Clear Legend separating future scheduled vs absent */}
-        <View style={styles.legend}>
-          <Text variant="caption" color="muted">
-            P Present · L Late · LV Leave · WO/H Off · MP Missing · • Future scheduled (not absent)
-          </Text>
+                    <View style={styles.cellTop}>
+                      <Text
+                        variant="numericTabular"
+                        style={{color: cell.isFuture ? tokens.textMuted : tokens.textPrimary}}
+                      >
+                        {cell.dayOfMonth}
+                      </Text>
+                      {hasAlert && <View style={[styles.dot, {backgroundColor: tokens.semanticWarning}]} />}
+                    </View>
+                    <Text variant="caption" numberOfLines={1} style={{color: cStyle.fg}}>
+                      {cellLabelForMode(cell, displayMode)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
         </View>
       </Panel>
 
@@ -482,11 +500,11 @@ export function AttendanceCalendarPanel({
         <Sheet title="Jump to month & year" onClose={() => setMonthJumpOpen(false)}>
           <View style={styles.sheetPad}>
             <View style={styles.yearRow}>
-              <Button label={`‹ ${jumpYear - 1}`} size="sm" variant="ghost" onPress={() => setJumpYear(y => y - 1)} />
-              <Text variant="headingSm" style={styles.mono}>
+              <Button label={String(jumpYear - 1)} icon="chevron-left" size="sm" variant="ghost" onPress={() => setJumpYear(y => y - 1)} />
+              <Text variant="numericTabular">
                 {jumpYear}
               </Text>
-              <Button label={`${jumpYear + 1} ›`} size="sm" variant="ghost" onPress={() => setJumpYear(y => y + 1)} />
+              <Button label={String(jumpYear + 1)} icon="chevron-right" size="sm" variant="ghost" onPress={() => setJumpYear(y => y + 1)} />
             </View>
             <View style={styles.monthGrid}>
               {MONTHS_SHORT.map((mName, idx) => (
@@ -552,7 +570,7 @@ export function AttendanceCalendarPanel({
             {/* Hours, Breaks & Punches */}
             <View style={[styles.detailCard, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
               <Text variant="labelSm">Punches & Working Breakdown</Text>
-              <Text variant="caption" color="primary" style={styles.mono}>
+              <Text variant="numericTabular" color="primary">
                 Check-in:{' '}
                 {selectedCell.punches.firstCheckInAt != null
                   ? formatTime(selectedCell.punches.firstCheckInAt, {
@@ -568,16 +586,16 @@ export function AttendanceCalendarPanel({
                     })
                   : '—'}
               </Text>
-              <Text variant="caption" color="secondary" style={styles.mono}>
+              <Text variant="numericTabular" color="secondary">
                 Worked: {formatHoursMinutes(selectedCell.hours.workMinutes)} / Expected:{' '}
                 {formatHoursMinutes(selectedCell.hours.expectedMinutes)} · Paid break:{' '}
                 {selectedCell.hours.paidBreakMinutes}m · Unpaid break: {selectedCell.hours.unpaidBreakMinutes}m
               </Text>
-              <Text variant="caption" color="secondary" style={styles.mono}>
+              <Text variant="numericTabular" color="secondary">
                 Late: {selectedCell.hours.lateMinutes}m · Early exit: {selectedCell.hours.earlyDepartureMinutes}m · Undertime:{' '}
                 {selectedCell.hours.undertimeMinutes}m
               </Text>
-              <Text variant="caption" color="secondary" style={styles.mono}>
+              <Text variant="numericTabular" color="secondary">
                 Raw OT: {formatHoursMinutes(selectedCell.hours.rawOvertimeMinutes)} · Approved OT:{' '}
                 {formatHoursMinutes(selectedCell.hours.approvedOvertimeMinutes)} · Payable: {selectedCell.payroll.payableUnits}d
               </Text>
@@ -618,9 +636,7 @@ export function AttendanceCalendarPanel({
 
             {/* Authoritative Chronological Timeline */}
             {detailBusy ? (
-              <Text variant="bodySm" color="muted">
-                Loading full day timeline & evidence…
-              </Text>
+              <SkeletonList rows={3} />
             ) : dayDetail != null && dayDetail.timeline.length > 0 ? (
               <View style={styles.timelineWrap}>
                 <Text variant="labelSm" color="secondary">
@@ -663,8 +679,32 @@ export function AttendanceCalendarPanel({
 
             {corrOpen ? (
               <View style={styles.corrForm}>
-                <TextField label="Requested Check-in (HH:MM)" value={corrCheckIn} onChangeText={setCorrCheckIn} />
-                <TextField label="Requested Check-out (HH:MM)" value={corrCheckOut} onChangeText={setCorrCheckOut} />
+                <View style={styles.rowGap}>
+                  <Pressable
+                    onPress={() => setTimePickerTarget('in')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Pick requested check-in time"
+                    style={[styles.timePickerRow, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+                  >
+                    <View>
+                      <Text variant="caption" color="secondary">Check-in</Text>
+                      <Text variant="numericTabular">{corrCheckIn}</Text>
+                    </View>
+                    <Icon name="clock" size={16} color={tokens.textMuted} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setTimePickerTarget('out')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Pick requested check-out time"
+                    style={[styles.timePickerRow, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+                  >
+                    <View>
+                      <Text variant="caption" color="secondary">Check-out</Text>
+                      <Text variant="numericTabular">{corrCheckOut}</Text>
+                    </View>
+                    <Icon name="clock" size={16} color={tokens.textMuted} />
+                  </Pressable>
+                </View>
                 <TextField label="Reason" value={corrReason} onChangeText={setCorrReason} multiline placeholder="Explain attendance adjustment" />
                 <View style={styles.rowGap}>
                   <Button
@@ -707,6 +747,89 @@ export function AttendanceCalendarPanel({
           </View>
         </Sheet>
       )}
+
+      {filterSheetOpen && (
+        <Sheet
+          title="Filter calendar"
+          onClose={() => setFilterSheetOpen(false)}
+          footer={
+            <View style={styles.spaceBetween}>
+              <Button
+                label="Reset"
+                size="sm"
+                variant="ghost"
+                onPress={() => {
+                  setStatusFilter('ALL');
+                  setExceptionsOnly(false);
+                }}
+              />
+              <Button label="Done" size="sm" onPress={() => setFilterSheetOpen(false)} />
+            </View>
+          }
+        >
+          <View style={styles.sheetPad}>
+            <Text variant="labelSm" color="secondary">Day status</Text>
+            <View style={styles.chipWrap}>
+              {STATUS_FILTERS.map(st => (
+                <Chip
+                  key={st}
+                  label={st === 'ALL' ? 'All days' : attendanceStatusLabel(st)}
+                  role="radio"
+                  selected={statusFilter === st && !exceptionsOnly}
+                  onPress={() => {
+                    setStatusFilter(st);
+                    setExceptionsOnly(false);
+                  }}
+                />
+              ))}
+              <Chip
+                label="Exceptions only"
+                role="checkbox"
+                selected={exceptionsOnly}
+                onPress={() => setExceptionsOnly(v => !v)}
+              />
+            </View>
+          </View>
+        </Sheet>
+      )}
+
+      {legendSheetOpen && (
+        <Sheet title="Calendar legend" onClose={() => setLegendSheetOpen(false)}>
+          <View style={styles.sheetPad}>
+            {[
+              {code: 'P', label: 'Present — recorded workday meeting policy'},
+              {code: 'L', label: 'Late — arrived after shift grace window'},
+              {code: 'A', label: 'Absent — scheduled past workday with no attendance'},
+              {code: 'HD', label: 'Half day — partial shift duration worked'},
+              {code: 'LV', label: 'On leave — approved leave request'},
+              {code: 'H', label: 'Holiday — workspace public/restricted holiday'},
+              {code: 'WO', label: 'Weekly off — non-working weekend / rest day'},
+              {code: 'MP', label: 'Missing punch — incomplete check-in or check-out'},
+              {code: 'PV', label: 'Pending verification — awaiting review'},
+              {code: 'PC', label: 'Pending correction — adjustment submitted'},
+              {code: 'OD', label: 'On duty — off-site / client assignment'},
+              {code: '•', label: 'Upcoming scheduled shift (not marked absent)'},
+            ].map(item => (
+              <ListRow key={item.code} title={item.code} subtitle={item.label} />
+            ))}
+          </View>
+        </Sheet>
+      )}
+
+      <TimePickerSheet
+        visible={timePickerTarget != null}
+        title={timePickerTarget === 'in' ? 'Check-in time' : 'Check-out time'}
+        value={timePickerTarget === 'in' ? corrCheckIn : corrCheckOut}
+        onSelect={next => {
+          if (timePickerTarget === 'in') {
+            setCorrCheckIn(next);
+          } else if (timePickerTarget === 'out') {
+            setCorrCheckOut(next);
+          }
+          setTimePickerTarget(null);
+        }}
+        onClose={() => setTimePickerTarget(null)}
+      />
     </View>
   );
 }
@@ -714,27 +837,27 @@ export function AttendanceCalendarPanel({
 const styles = StyleSheet.create({
   root: {gap: spacing.sm},
   bleed: {marginHorizontal: -spacing.base},
-  mono: {fontFamily: fontFamilies.monoRegular, fontVariant: ['tabular-nums'], marginTop: spacing.xs},
+  summaryMeta: {marginTop: spacing.xs},
   navRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.xs},
-  modeToggle: {marginBottom: spacing.sm},
+  modeToggleRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.sm},
+  flexOne: {flex: 1},
   zeroMargin: {marginHorizontal: 0},
   chipRow: {gap: spacing.xs, paddingBottom: spacing.sm},
-  weekHeader: {flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.xs, marginBottom: 4},
-  weekHeadCell: {width: '13.5%', textAlign: 'center'},
-  grid: {flexDirection: 'row', flexWrap: 'wrap', gap: 4},
-  cellSlot: {width: '13.5%', minHeight: 46},
+  chipWrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  weekHeader: {flexDirection: 'row', gap: 4, marginTop: spacing.xs, marginBottom: 4},
+  weekHeadCell: {flex: 1, textAlign: 'center'},
+  gridWrap: {gap: 4},
+  gridRow: {flexDirection: 'row', gap: 4},
+  cellSlot: {flex: 1, minHeight: 48},
   cell: {
-    width: '13.5%',
-    minHeight: 46,
+    flex: 1,
+    minHeight: 48,
     borderRadius: radius.sm,
     padding: 4,
     justifyContent: 'space-between',
   },
   cellTop: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
-  cellNum: {fontSize: 11, fontFamily: fontFamilies.monoRegular},
-  cellBadge: {fontSize: 10, fontFamily: fontFamilies.monoRegular},
   dot: {width: 6, height: 6, borderRadius: 3},
-  legend: {marginTop: spacing.sm},
   sheetPad: {padding: spacing.base, gap: spacing.sm},
   yearRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
   monthGrid: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
@@ -751,4 +874,16 @@ const styles = StyleSheet.create({
   detailCard: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: 4},
   timelineWrap: {gap: 2},
   corrForm: {gap: spacing.sm, paddingTop: spacing.xs},
+  timePickerRow: {
+    flex: 1,
+    minHeight: 48,
+    borderWidth: hairlineWidth,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+  },
 });

@@ -1,27 +1,39 @@
 /**
- * Timezone-safe deadline picker.
+ * Timezone-safe visual deadline picker.
  *
  * Implements TaskDeadlineService semantics:
  *   - Date-only deadlines are stored as calendar dates (no time component).
  *   - Timed deadlines: wall-clock HH:mm in the task's timezone, stored UTC.
- *   - Due-time precedence: picked time → workspace default from /task-settings/due-time/resolve.
+ *   - Due-time precedence: picked time -> workspace default from /task-settings/due-time/resolve.
  *   - DST gap: if the resolved HH:mm falls in a gap, the server moves forward.
  *   - Date displayed to user is the wall-clock date in the task's timezone.
  *
  * Zero Socket.IO connections. No invented enums.
  */
 
-import React, {useCallback, useEffect, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
+import {Button} from '../../../design/components/Button';
+import {
+  InlineCalendarGrid,
+  SearchableSelectSheet,
+  TimePickerSheet,
+  type SelectOption,
+} from '../../../design/components/DateTimePickerSheet';
+import {Icon} from '../../../design/components/Icon';
+import {IconButton} from '../../../design/components/IconButton';
 import {Modal} from '../../../design/components/Modal';
-import {useTheme, spacing, radius} from '../../../design/theme';
+import {Text} from '../../../design/components/Text';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {resolveDueTime} from '../api/tasks';
 
-const TIMEZONES = [
+const CURATED_TIMEZONES = [
   'UTC',
+  'Asia/Kolkata',
   'America/New_York',
   'America/Chicago',
   'America/Denver',
@@ -29,11 +41,27 @@ const TIMEZONES = [
   'Europe/London',
   'Europe/Paris',
   'Europe/Berlin',
-  'Asia/Kolkata',
-  'Asia/Tokyo',
+  'Asia/Dubai',
   'Asia/Singapore',
+  'Asia/Tokyo',
   'Australia/Sydney',
 ];
+
+function allIanaTimezones(): string[] {
+  try {
+    const intl = Intl as unknown as {supportedValuesOf?: (key: string) => string[]};
+    if (typeof intl.supportedValuesOf === 'function') {
+      const supported = intl.supportedValuesOf('timeZone');
+      if (supported.length > 0) {
+        const merged = new Set([...CURATED_TIMEZONES, ...supported]);
+        return Array.from(merged);
+      }
+    }
+  } catch {
+    // Fallback to curated list on older runtimes
+  }
+  return CURATED_TIMEZONES;
+}
 
 function todayISO(): string {
   const d = new Date();
@@ -54,14 +82,29 @@ interface Props {
   onDismiss: () => void;
 }
 
-export function DeadlinePicker({scope, initialDate, initialIsAllDay, initialTimezone, onConfirm, onClear, onDismiss}: Props): React.JSX.Element {
+export function DeadlinePicker({
+  scope,
+  initialDate,
+  initialIsAllDay,
+  initialTimezone,
+  onConfirm,
+  onClear,
+  onDismiss,
+}: Props): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const [dateStr, setDateStr] = useState(formatDateInput(initialDate));
   const [isAllDay, setIsAllDay] = useState(initialIsAllDay);
   const [timeStr, setTimeStr] = useState('19:00');
   const [timezone, setTimezone] = useState<string | null>(initialTimezone);
   const [resolvedTime, setResolvedTime] = useState<string | null>(null);
+  const [showTimePicker, setShowTimePicker] = useState(false);
   const [showTzPicker, setShowTzPicker] = useState(false);
+
+  const tzOptions = useMemo<SelectOption[]>(
+    () => allIanaTimezones().map(tz => ({value: tz, label: tz.replace(/_/g, ' '), detail: tz})),
+    [],
+  );
 
   // Resolve due time from workspace settings when date changes
   useEffect(() => {
@@ -100,101 +143,127 @@ export function DeadlinePicker({scope, initialDate, initialIsAllDay, initialTime
 
   return (
     <Modal visible animationType="slide" presentationStyle="formSheet" onRequestClose={onDismiss}>
-      <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
-        <View style={[styles.header, {borderBottomColor: tokens.hairline}]}>
-          <Pressable onPress={onDismiss}>
-            <Text style={[styles.headerBtn, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Cancel</Text>
-          </Pressable>
-          <Text style={[styles.headerTitle, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>Deadline</Text>
-          <Pressable onPress={handleConfirm}>
-            <Text style={[styles.headerBtn, {fontFamily: fontFamilies.sansSemiBold, color: tokens.brandPrimary}]}>Done</Text>
-          </Pressable>
+      <KeyboardAvoidingView
+        style={[
+          styles.container,
+          {backgroundColor: tokens.canvas, paddingTop: Platform.OS === 'android' ? insets.top : 0},
+        ]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View style={[styles.header, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}>
+          <IconButton icon="close" label="Cancel" onPress={onDismiss} />
+          <Text variant="headingSm" accessibilityRole="header" style={styles.headerTitle}>
+            Deadline
+          </Text>
+          <Button label="Done" variant="ghost" size="sm" onPress={handleConfirm} disabled={dateStr.length < 10} />
         </View>
 
-        <ScrollView style={styles.body}>
-          {/* Date input */}
-          <View style={[styles.row, {borderBottomColor: tokens.hairline}]}>
-            <Text style={[styles.label, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Date</Text>
-            <TextInput
-              style={[styles.input, {fontFamily: fontFamilies.monoRegular, color: tokens.textPrimary, borderColor: tokens.borderDefault}]}
+        <ScrollView
+          style={styles.body}
+          contentContainerStyle={[styles.scrollContent, {paddingBottom: insets.bottom + spacing.xl}]}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
+            <InlineCalendarGrid
               value={dateStr}
-              onChangeText={setDateStr}
-              placeholder="YYYY-MM-DD"
-              placeholderTextColor={tokens.textMuted}
-              keyboardType="numbers-and-punctuation"
-              maxLength={10}
+              onSelect={setDateStr}
+              showQuickPresets
+              showManualFallback
             />
           </View>
 
-          {/* All-day toggle */}
-          <View style={[styles.row, {borderBottomColor: tokens.hairline}]}>
-            <Text style={[styles.label, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>All day</Text>
-            <Switch
-              value={isAllDay}
-              onValueChange={setIsAllDay}
-              trackColor={{true: tokens.brandPrimary}}
-            />
-          </View>
-
-          {/* Time input (shown only when not all-day) */}
-          {!isAllDay && (
-            <View style={[styles.row, {borderBottomColor: tokens.hairline}]}>
-              <View>
-                <Text style={[styles.label, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Time</Text>
-                {resolvedTime != null && (
-                  <Text style={[styles.hint, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
-                    Default: {resolvedTime}
-                  </Text>
-                )}
+          <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
+            <View style={[styles.row, {borderBottomColor: !isAllDay ? tokens.hairline : 'transparent'}]}>
+              <View style={styles.labelCol}>
+                <Text variant="bodyMd">All day</Text>
+                <Text variant="caption" color="muted">
+                  Store as date-only deadline
+                </Text>
               </View>
-              <TextInput
-                style={[styles.input, {fontFamily: fontFamilies.monoRegular, color: tokens.textPrimary, borderColor: tokens.borderDefault}]}
-                value={timeStr}
-                onChangeText={setTimeStr}
-                placeholder="HH:MM"
-                placeholderTextColor={tokens.textMuted}
-                keyboardType="numbers-and-punctuation"
-                maxLength={5}
+              <Switch
+                value={isAllDay}
+                onValueChange={setIsAllDay}
+                accessibilityLabel="All day"
+                trackColor={{true: tokens.brandFill, false: tokens.borderStrong}}
               />
             </View>
-          )}
 
-          {/* Timezone (shown only when not all-day) */}
-          {!isAllDay && (
-            <View style={[styles.row, {borderBottomColor: tokens.hairline}]}>
-              <Text style={[styles.label, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Timezone</Text>
-              <Pressable onPress={() => setShowTzPicker(p => !p)}>
-                <Text style={[styles.tzValue, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary}]}>
-                  {timezone ?? 'Workspace default'} ▾
+            {!isAllDay && (
+              <Pressable
+                onPress={() => setShowTimePicker(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`Time: ${timeStr}`}
+                accessibilityHint="Opens time picker"
+                style={({pressed}) => [
+                  styles.row,
+                  {borderBottomColor: tokens.hairline, backgroundColor: pressed ? tokens.surfacePressed : 'transparent'},
+                ]}
+              >
+                <Icon name="clock" color={tokens.brandPrimary} size={sizes.icon.sm} />
+                <View style={styles.labelCol}>
+                  <Text variant="bodyMd">Due time</Text>
+                  {resolvedTime != null && (
+                    <Text variant="caption" color="muted">
+                      Workspace default: {resolvedTime}
+                    </Text>
+                  )}
+                </View>
+                <Text variant="labelMd" style={styles.mono}>
+                  {timeStr}
                 </Text>
+                <Icon name="chevron-right" color={tokens.textMuted} size={14} />
               </Pressable>
-            </View>
-          )}
+            )}
 
-          {/* Timezone list */}
-          {showTzPicker && !isAllDay && (
-            <View style={[styles.tzList, {borderColor: tokens.hairline}]}>
-              <Pressable onPress={() => { setTimezone(null); setShowTzPicker(false); }}>
-                <Text style={[styles.tzOption, {fontFamily: fontFamilies.sansRegular, color: timezone == null ? tokens.brandPrimary : tokens.textSecondary}]}>
-                  Workspace default
-                </Text>
-              </Pressable>
-              {TIMEZONES.map(tz => (
-                <Pressable key={tz} onPress={() => { setTimezone(tz); setShowTzPicker(false); }}>
-                  <Text style={[styles.tzOption, {fontFamily: fontFamilies.sansRegular, color: timezone === tz ? tokens.brandPrimary : tokens.textSecondary}]}>
-                    {tz}
+            {!isAllDay && (
+              <Pressable
+                onPress={() => setShowTzPicker(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`Timezone: ${timezone ?? 'Workspace default'}`}
+                accessibilityHint="Opens searchable timezone list"
+                style={({pressed}) => [
+                  styles.row,
+                  styles.lastRow,
+                  {backgroundColor: pressed ? tokens.surfacePressed : 'transparent'},
+                ]}
+              >
+                <Icon name="compass" color={tokens.textSecondary} size={sizes.icon.sm} />
+                <View style={styles.labelCol}>
+                  <Text variant="bodyMd">Timezone</Text>
+                  <Text variant="caption" color="muted" numberOfLines={1}>
+                    {timezone ?? 'Workspace default'}
                   </Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
+                </View>
+                <Icon name="chevron-right" color={tokens.textMuted} size={14} />
+              </Pressable>
+            )}
+          </View>
         </ScrollView>
 
-        {/* Clear button */}
-        <Pressable onPress={onClear} style={[styles.clearBtn, {borderTopColor: tokens.hairline}]}>
-          <Text style={[styles.clearText, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>Clear deadline</Text>
-        </Pressable>
-      </View>
+        <View style={[styles.footer, {borderTopColor: tokens.hairline, backgroundColor: tokens.surface, paddingBottom: insets.bottom + spacing.sm}]}>
+          <Button label="Clear deadline" variant="ghost" onPress={onClear} style={styles.clearBtn} />
+        </View>
+      </KeyboardAvoidingView>
+
+      <TimePickerSheet
+        visible={showTimePicker}
+        title="Due time"
+        value={timeStr}
+        onSelect={setTimeStr}
+        onClose={() => setShowTimePicker(false)}
+      />
+
+      <SearchableSelectSheet
+        visible={showTzPicker}
+        title="Select timezone"
+        searchPlaceholder="Search city or timezone"
+        options={tzOptions}
+        selectedValue={timezone}
+        allowClear
+        clearLabel="Workspace default"
+        onSelect={setTimezone}
+        onClose={() => setShowTzPicker(false)}
+      />
     </Modal>
   );
 }
@@ -205,34 +274,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: spacing.base,
-    borderBottomWidth: 0.5,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.xs,
+    borderBottomWidth: hairlineWidth,
   },
-  headerBtn: {fontSize: 15},
-  headerTitle: {fontSize: 15},
+  headerTitle: {flex: 1, textAlign: 'center'},
   body: {flex: 1},
+  scrollContent: {padding: spacing.base, gap: spacing.md},
+  card: {
+    borderWidth: hairlineWidth,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
+    minHeight: 52,
+    paddingVertical: spacing.xs,
+    borderBottomWidth: hairlineWidth,
+  },
+  lastRow: {borderBottomWidth: 0},
+  labelCol: {flex: 1, gap: 2},
+  mono: {fontFamily: fontFamilies.monoRegular, fontVariant: ['tabular-nums']},
+  footer: {
+    borderTopWidth: hairlineWidth,
     paddingHorizontal: spacing.base,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 0.5,
+    paddingTop: spacing.xs,
   },
-  label: {fontSize: 14},
-  hint: {fontSize: 11, marginTop: 2},
-  input: {
-    fontSize: 14,
-    borderWidth: 1,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 6,
-    minWidth: 100,
-    textAlign: 'right',
-  },
-  tzValue: {fontSize: 14},
-  tzList: {borderWidth: 0.5, margin: spacing.base, borderRadius: radius.md, overflow: 'hidden'},
-  tzOption: {fontSize: 14, paddingHorizontal: spacing.base, paddingVertical: spacing.sm},
-  clearBtn: {padding: spacing.base, alignItems: 'center', borderTopWidth: 0.5},
-  clearText: {fontSize: 15},
+  clearBtn: {alignSelf: 'stretch'},
 });

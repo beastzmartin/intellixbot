@@ -1285,7 +1285,7 @@ export class HrmsAttendancePeriodService {
     decision: 'APPROVE' | 'REJECT',
     comment?: string,
   ) {
-    await this.access.assertAnyAccess(
+    const { isOwner } = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [
@@ -1313,7 +1313,18 @@ export class HrmsAttendancePeriodService {
       if (ar && ['PENDING', 'IN_REVIEW'].includes(ar.status)) {
         try {
           await this.approvalEngine.decide(actorId, ar.id, { decision, comment });
-        } catch {
+        } catch (err: any) {
+          const code = err?.response?.code || err?.getResponse?.()?.code;
+          const canPayrollApprove =
+            isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_PAYROLL_APPROVE));
+          if (
+            code === 'SELF_APPROVAL_DISALLOWED' ||
+            code === 'APPROVAL_STALE' ||
+            code === 'APPROVAL_ALREADY_RESOLVED' ||
+            !canPayrollApprove
+          ) {
+            throw err;
+          }
           await this.prisma.approvalRequest
             .update({
               where: { id: ar.id },

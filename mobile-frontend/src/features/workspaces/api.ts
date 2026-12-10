@@ -23,6 +23,8 @@ import {
 import {API_PATHS, apiPaths} from '../../config/api';
 import {sessionManager} from '../../session';
 
+import type {AppModule} from './types';
+
 export async function fetchMeContext(signal?: AbortSignal): Promise<ApiResult<MeContext>> {
   const result = await sessionManager.performProtectedRequest<unknown>(API_PATHS.ME_CONTEXT, {
     method: 'GET',
@@ -55,4 +57,17 @@ export async function fetchWorkspacePermissions(
     {method: 'GET', signal},
   );
   return parseResult(result, z.array(z.string()));
+}
+
+export async function postWorkspacePreference(
+  workspaceId: string,
+  lastModule: AppModule,
+): Promise<void> {
+  await sessionManager.performProtectedRequest<unknown>(
+    apiPaths.meWorkspacePreference(workspaceId),
+    {
+      method: 'PUT',
+      body: {lastModule},
+    },
+  );
 }

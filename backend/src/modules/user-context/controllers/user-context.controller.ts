@@ -11,7 +11,7 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsBoolean, IsInt, IsString, IsArray, Min } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsBoolean, IsIn, IsInt, IsString, IsArray, Min } from 'class-validator';
 import { IsEntityId } from '../../../common/dto/id-validators';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -25,8 +25,9 @@ export class SwitchWorkspaceDto {
   @IsNotEmpty()
   workspaceId!: string;
 
-  @ApiPropertyOptional({ enum: ['tasks', 'attendance'] })
+  @ApiPropertyOptional({ enum: ['tasks', 'attendance', 'hrms'] })
   @IsString()
+  @IsIn(['tasks', 'attendance', 'hrms'])
   @IsOptional()
   lastModule?: string;
 
@@ -52,7 +53,9 @@ export class UpdateWorkspacePreferenceDto {
   @IsOptional()
   sortOrder?: number;
 
+  @ApiPropertyOptional({ enum: ['tasks', 'attendance', 'hrms'] })
   @IsString()
+  @IsIn(['tasks', 'attendance', 'hrms'])
   @IsOptional()
   lastModule?: string;
 

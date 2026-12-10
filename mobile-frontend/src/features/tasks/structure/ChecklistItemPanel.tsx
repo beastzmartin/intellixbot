@@ -9,15 +9,16 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Alert, StyleSheet, Switch, TextInput, View} from 'react-native';
+import {StyleSheet, Switch, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {TextField} from '../../../design/components/TextField';
+import {spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {fetchFileAsset} from '../api/collaboration';
@@ -62,6 +63,7 @@ export function ChecklistItemPanel({
   const [files, setFiles] = useState<ChecklistProofFile[]>([]);
   const [reviewNote, setReviewNote] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const subs = useScopedQuery<ChecklistSubmission[]>({
@@ -172,7 +174,6 @@ export function ChecklistItemPanel({
   const latest = (subs.data ?? [])[0];
   // Waiting for review: the item says SUBMITTED_FOR_REVIEW (or the newest submission is still SUBMITTED).
   const pendingReview = item.approvalStatus === 'SUBMITTED_FOR_REVIEW' || latest?.status === 'SUBMITTED';
-  const input = [styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}];
 
   return (
     <View style={[styles.panel, {borderTopColor: tokens.hairline}]}>
@@ -213,28 +214,35 @@ export function ChecklistItemPanel({
             variant="ghost"
             size="sm"
             disabled={!online || busy != null}
-            onPress={() =>
-              Alert.alert('Delete this item?', item.isRequired !== false ? 'Required items can only be deleted by people who configure checklists.' : 'This cannot be undone.', [
-                {text: 'Cancel', style: 'cancel'},
-                {text: 'Delete', style: 'destructive', onPress: () => void run('del', () => deleteChecklistItem(scope, item.id))},
-              ])
-            }
+            onPress={() => setConfirmDelete(true)}
           />
         )}
       </View>
 
       {mode === 'edit' && (
         <View style={styles.form}>
-          <TextInput value={title} onChangeText={setTitle} maxLength={255} accessibilityLabel="Item title" style={input} />
-          <TextInput value={instructions} onChangeText={setInstructions} maxLength={2000} multiline placeholder="Instructions" placeholderTextColor={tokens.textMuted} accessibilityLabel="Instructions" style={[...input, styles.multi]} />
+          <TextField value={title} onChangeText={setTitle} maxLength={255} accessibilityLabel="Item title" />
+          <TextField
+            value={instructions}
+            onChangeText={setInstructions}
+            maxLength={2000}
+            multiline
+            numberOfLines={3}
+            placeholder="Instructions"
+            accessibilityLabel="Instructions"
+          />
           {canConfigure && (
             <>
               <View style={styles.switchRow}>
-                <Text style={styles.flex}>Required</Text>
+                <Text variant="bodySm" style={styles.flex}>
+                  Required
+                </Text>
                 <Switch value={isRequired} onValueChange={setIsRequired} accessibilityLabel="Required" />
               </View>
               <View style={styles.switchRow}>
-                <Text style={styles.flex}>Needs proof</Text>
+                <Text variant="bodySm" style={styles.flex}>
+                  Needs proof
+                </Text>
                 <Switch value={proofRequired} onValueChange={setProofRequired} accessibilityLabel="Needs proof" />
               </View>
             </>
@@ -245,10 +253,27 @@ export function ChecklistItemPanel({
 
       {mode === 'proof' && (
         <View style={styles.form}>
-          <TextInput value={comment} onChangeText={setComment} multiline maxLength={2000} placeholder="Comment" placeholderTextColor={tokens.textMuted} accessibilityLabel="Proof comment" style={[...input, styles.multi]} />
+          <TextField
+            value={comment}
+            onChangeText={setComment}
+            multiline
+            numberOfLines={3}
+            maxLength={2000}
+            placeholder="Comment"
+            accessibilityLabel="Proof comment"
+          />
           {canFiles && (
             <View style={styles.actions}>
-              <TextInput value={assetId} onChangeText={setAssetId} autoCapitalize="none" autoCorrect={false} placeholder="Stored file id (optional)" placeholderTextColor={tokens.textMuted} accessibilityLabel="Stored file id" style={[...input, styles.flex]} />
+              <View style={styles.flex}>
+                <TextField
+                  value={assetId}
+                  onChangeText={setAssetId}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  placeholder="Stored file id (optional)"
+                  accessibilityLabel="Stored file id"
+                />
+              </View>
               <Button label="Add file" variant="secondary" size="sm" onPress={() => void addFile()} />
             </View>
           )}
@@ -285,7 +310,13 @@ export function ChecklistItemPanel({
 
       {canReview && pendingReview && (
         <View style={styles.form}>
-          <TextInput value={reviewNote} onChangeText={setReviewNote} maxLength={500} placeholder="Note (required to request changes)" placeholderTextColor={tokens.textMuted} accessibilityLabel="Review note" style={input} />
+          <TextField
+            value={reviewNote}
+            onChangeText={setReviewNote}
+            maxLength={500}
+            placeholder="Note (required to request changes)"
+            accessibilityLabel="Review note"
+          />
           <View style={styles.actions}>
             <Button label="Approve" size="sm" loading={busy === 'APPROVE'} disabled={!online || busy != null} onPress={() => review('APPROVE')} />
             <Button label="Request changes" size="sm" variant="secondary" loading={busy === 'REQUEST_CHANGES'} disabled={!online || busy != null} onPress={() => review('REQUEST_CHANGES')} />
@@ -298,16 +329,28 @@ export function ChecklistItemPanel({
           {error}
         </Text>
       )}
+
+      <ConfirmActionSheet
+        visible={confirmDelete}
+        title="Delete this item?"
+        summary={item.isRequired !== false ? 'Required items can only be deleted by people who configure checklists.' : 'This cannot be undone.'}
+        confirmLabel="Delete"
+        destructive
+        busy={busy === 'del'}
+        onClose={() => setConfirmDelete(false)}
+        onConfirm={() => {
+          setConfirmDelete(false);
+          void run('del', () => deleteChecklistItem(scope, item.id));
+        }}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  panel: {borderTopWidth: 0.5, paddingHorizontal: 16, paddingVertical: 8, gap: 6},
+  panel: {borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16, paddingVertical: 8, gap: 6},
   actions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, alignItems: 'center'},
   form: {gap: spacing.xs},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
-  multi: {minHeight: 72, paddingTop: spacing.sm, textAlignVertical: 'top'},
   switchRow: {flexDirection: 'row', alignItems: 'center', minHeight: 44},
   flex: {flex: 1},
   subs: {gap: 4},

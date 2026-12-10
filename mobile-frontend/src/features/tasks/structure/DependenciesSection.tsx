@@ -5,12 +5,13 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Alert, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
-import {useTheme, spacing, radius} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {updateDependency} from '../api/collaboration';
 import type {Dependencies} from '../api/schemas';
@@ -24,6 +25,7 @@ interface Props {
 export function DependenciesSection({scope, taskId}: Props): React.JSX.Element {
   const tokens = useTheme();
   const canManage = useCapability('dependencies.manage');
+  const [error, setError] = useState<string | null>(null);
 
   const query = useScopedQuery<Dependencies>({
     scope,
@@ -40,9 +42,10 @@ export function DependenciesSection({scope, taskId}: Props): React.JSX.Element {
     }
     const lag = Number(editing.text);
     if (!Number.isInteger(lag) || lag < 0) {
-      Alert.alert('Lag must be a whole number of minutes.');
+      setError('Lag must be a whole number of minutes.');
       return;
     }
+    setError(null);
     const {result, stillCurrent} = await updateDependency(scope, editing.id, {lagMinutes: lag});
     if (!stillCurrent) {
       return;
@@ -52,7 +55,7 @@ export function DependenciesSection({scope, taskId}: Props): React.JSX.Element {
       invalidateScoped(['task-deps', taskId], scope);
       query.refresh();
     } else {
-      Alert.alert('Could not update dependency', result.problem.detail ?? 'Something went wrong.');
+      setError(result.problem.detail ?? 'Could not update dependency.');
     }
   }, [editing, scope, taskId, query]);
 
@@ -62,13 +65,14 @@ export function DependenciesSection({scope, taskId}: Props): React.JSX.Element {
 
   const handleRemove = useCallback(
     async (depId: string) => {
+      setError(null);
       const {result, stillCurrent} = await removeDependency(scope, depId);
       if (stillCurrent) {
         if (result.ok) {
           invalidateScoped(['task-deps', taskId], scope);
           query.refresh();
         } else {
-          Alert.alert('Could not remove dependency', result.problem.detail ?? 'Something went wrong.');
+          setError(result.problem.detail ?? 'Could not remove dependency.');
         }
       }
     },
@@ -81,22 +85,30 @@ export function DependenciesSection({scope, taskId}: Props): React.JSX.Element {
 
   return (
     <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
-      <Text style={[styles.sectionTitle, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>
+      <Text variant="labelMd" style={styles.sectionTitle}>
         Dependencies
       </Text>
 
+      {error != null && (
+        <Text variant="bodySm" color="danger" style={styles.errorText} accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      )}
+
       {predecessors.length > 0 && (
         <View>
-          <Text style={[styles.groupLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
+          <Text variant="caption" color="muted" style={styles.groupLabel}>
             Waiting on ({predecessors.length})
           </Text>
           {predecessors.map(dep => (
             <View key={dep.id} style={[styles.row, {borderTopColor: tokens.hairline}]}>
-              <Text style={[styles.peerTitle, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary}]} numberOfLines={1}>
+              <Text variant="bodySm" style={styles.peerTitle} numberOfLines={1}>
                 {dep.predecessor?.title ?? dep.predecessorTaskId}
               </Text>
               {dep.predecessor?.taskKey != null && (
-                <Text style={[styles.taskKey, {fontFamily: fontFamilies.monoRegular, color: tokens.textMuted}]}>{dep.predecessor.taskKey}</Text>
+                <Text variant="codeRegular" color="muted">
+                  {dep.predecessor.taskKey}
+                </Text>
               )}
               {canManage === 'allowed' && editing?.id !== dep.id && (
                 <Pressable
@@ -105,28 +117,33 @@ export function DependenciesSection({scope, taskId}: Props): React.JSX.Element {
                   accessibilityLabel={`Edit lag, currently ${dep.lagMinutes ?? 0} minutes`}
                   style={styles.action}
                 >
-                  <Text style={[styles.removeText, {fontFamily: fontFamilies.sansRegular, color: tokens.brandPrimary}]}>
+                  <Text variant="caption" color="brand">
                     {`Lag ${dep.lagMinutes ?? 0}m`}
                   </Text>
                 </Pressable>
               )}
               {canManage === 'allowed' && editing?.id === dep.id && (
                 <>
-                  <TextInput
-                    value={editing.text}
-                    onChangeText={t => setEditing({id: dep.id, text: t.replace(/[^0-9]/g, '').slice(0, 6)})}
-                    keyboardType="number-pad"
-                    accessibilityLabel="Lag in minutes"
-                    style={[styles.lagInput, {borderColor: tokens.borderDefault, color: tokens.textPrimary}]}
-                  />
+                  <View style={styles.lagInput}>
+                    <TextField
+                      value={editing.text}
+                      onChangeText={t => setEditing({id: dep.id, text: t.replace(/[^0-9]/g, '').slice(0, 6)})}
+                      keyboardType="number-pad"
+                      accessibilityLabel="Lag in minutes"
+                    />
+                  </View>
                   <Pressable onPress={() => void saveLag()} accessibilityRole="button" accessibilityLabel="Save lag" style={styles.action}>
-                    <Text style={[styles.removeText, {fontFamily: fontFamilies.sansMedium, color: tokens.brandPrimary}]}>Save</Text>
+                    <Text variant="caption" color="brand">
+                      Save
+                    </Text>
                   </Pressable>
                 </>
               )}
               {canManage === 'allowed' && (
                 <Pressable onPress={() => void handleRemove(dep.id)} accessibilityRole="button" accessibilityLabel="Remove dependency" style={styles.action}>
-                  <Text style={[styles.removeText, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>Remove</Text>
+                  <Text variant="caption" color="danger">
+                    Remove
+                  </Text>
                 </Pressable>
               )}
             </View>
@@ -136,20 +153,24 @@ export function DependenciesSection({scope, taskId}: Props): React.JSX.Element {
 
       {successors.length > 0 && (
         <View style={predecessors.length > 0 ? styles.groupGap : undefined}>
-          <Text style={[styles.groupLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
+          <Text variant="caption" color="muted" style={styles.groupLabel}>
             Blocking ({successors.length})
           </Text>
           {successors.map(dep => (
             <View key={dep.id} style={[styles.row, {borderTopColor: tokens.hairline}]}>
-              <Text style={[styles.peerTitle, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary}]} numberOfLines={1}>
+              <Text variant="bodySm" style={styles.peerTitle} numberOfLines={1}>
                 {dep.successor?.title ?? dep.successorTaskId}
               </Text>
               {dep.successor?.taskKey != null && (
-                <Text style={[styles.taskKey, {fontFamily: fontFamilies.monoRegular, color: tokens.textMuted}]}>{dep.successor.taskKey}</Text>
+                <Text variant="codeRegular" color="muted">
+                  {dep.successor.taskKey}
+                </Text>
               )}
               {canManage === 'allowed' && (
-                <Pressable onPress={() => void handleRemove(dep.id)}>
-                  <Text style={[styles.removeText, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>Remove</Text>
+                <Pressable onPress={() => void handleRemove(dep.id)} accessibilityRole="button" accessibilityLabel="Remove dependency" style={styles.action}>
+                  <Text variant="caption" color="danger">
+                    Remove
+                  </Text>
                 </Pressable>
               )}
             </View>
@@ -161,14 +182,13 @@ export function DependenciesSection({scope, taskId}: Props): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  card: {borderRadius: radius.md, borderWidth: 0.5, overflow: 'hidden', padding: spacing.base},
-  sectionTitle: {fontSize: 14, marginBottom: spacing.xs},
-  groupLabel: {fontSize: 11, marginBottom: 4},
+  card: {borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden', padding: spacing.base},
+  sectionTitle: {marginBottom: spacing.xs},
+  errorText: {marginBottom: spacing.xs},
+  groupLabel: {marginBottom: 4},
   groupGap: {marginTop: spacing.sm},
-  row: {flexDirection: 'row', alignItems: 'center', paddingVertical: spacing.xs, borderTopWidth: 0.5, gap: spacing.sm},
-  peerTitle: {flex: 1, fontSize: 13},
-  taskKey: {fontSize: 10},
-  removeText: {fontSize: 12},
+  row: {flexDirection: 'row', alignItems: 'center', paddingVertical: spacing.xs, borderTopWidth: StyleSheet.hairlineWidth, gap: spacing.sm},
+  peerTitle: {flex: 1},
   action: {minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center'},
-  lagInput: {width: 64, minHeight: 36, borderWidth: 1, borderRadius: 6, paddingHorizontal: 6, fontSize: 13},
+  lagInput: {width: 80},
 });

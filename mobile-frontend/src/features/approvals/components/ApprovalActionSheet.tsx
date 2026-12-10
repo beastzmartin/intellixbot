@@ -13,6 +13,7 @@ import {Field, FormSheet, Notice} from '../../../components/workflow';
 import {Button} from '../../../design/components/Button';
 import {Text} from '../../../design/components/Text';
 import {radius, spacing, useTheme} from '../../../design/theme';
+import {triggerHaptic} from '../../../infrastructure/haptics/hapticsAdapter';
 import {generateUuidV4} from '../../../infrastructure/offline';
 import {stepUpBroker} from '../../auth/stepUp';
 import {Icon} from '../../tasks/workspace/ui';
@@ -138,6 +139,7 @@ export function ApprovalActionSheet({scope, details, action, onClose, onResult}:
       if (!stillCurrent) {
         onClose();
       } else if (result.ok) {
+        triggerHaptic(action.danger ? 'warning' : 'success');
         approvalsChanged(scope);
         onResult(action.done, 'success');
         onClose();
@@ -183,7 +185,7 @@ export function ApprovalActionSheet({scope, details, action, onClose, onResult}:
                 accessibilityLabel={c.label}
                 style={styles.check}
               >
-                <View style={[styles.box, {borderColor: on ? tokens.brandPrimary : tokens.textMuted, backgroundColor: on ? tokens.brandPrimary : 'transparent'}]}>
+                <View style={[styles.box, {borderColor: on ? tokens.brandFill : tokens.textMuted, backgroundColor: on ? tokens.brandFill : 'transparent'}]}>
                   {on && <Icon name="check" color={tokens.textOnBrand} size={14} />}
                 </View>
                 <Text variant="bodyMd" style={styles.flex}>

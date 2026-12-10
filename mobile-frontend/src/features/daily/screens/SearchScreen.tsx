@@ -14,13 +14,15 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {SectionList, StyleSheet, TextInput, View} from 'react-native';
+import {SectionList, StyleSheet, View} from 'react-native';
 
 import {Button} from '../../../design/components/Button';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {spacing, useTheme} from '../../../design/theme';
 import {getPersistentStorage} from '../../../infrastructure/offline/storageAdapter';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope, useShellState} from '../../workspaces';
@@ -84,22 +86,21 @@ export function SearchScreen({route}: Props): React.JSX.Element {
 
   return (
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
-      <TextInput
-        value={text}
-        onChangeText={setText}
-        autoFocus
-        placeholder={`Search ${scope.workspaceName}`}
-        placeholderTextColor={tokens.textMuted}
-        accessibilityLabel={`Search ${scope.workspaceName}`}
-        autoCorrect={false}
-        autoCapitalize="none"
-        returnKeyType="search"
-        clearButtonMode="while-editing"
-        style={[styles.input, {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.surface}]}
-      />
+      <View style={styles.searchWrap}>
+        <SearchField
+          value={text}
+          onChangeText={setText}
+          autoFocus
+          placeholder={`Search ${scope.workspaceName}`}
+          accessibilityLabel={`Search ${scope.workspaceName}`}
+        />
+      </View>
       <Text variant="caption" color="muted" style={styles.pad} accessibilityLiveRegion="polite">
         {state.status === 'loading' ? 'Searching…' : state.status === 'ready' ? `${sections.reduce((n, s) => n + s.data.length, 0)} results in ${scope.workspaceName}` : `Searches ${scope.workspaceName} only.`}
       </Text>
+      {state.status === 'loading' && sections.length === 0 && (
+        <SkeletonList rows={4} leading="square" label="Searching workspace" />
+      )}
       {state.status === 'idle' && recents.length > 0 && (
         <View>
           <SectionHeader title="Recent" />
@@ -128,6 +129,6 @@ export function SearchScreen({route}: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  input: {margin: spacing.base, marginBottom: 0, minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 16},
+  searchWrap: {paddingHorizontal: spacing.base, paddingTop: spacing.base},
   pad: {paddingHorizontal: spacing.base, paddingVertical: spacing.xs},
 });

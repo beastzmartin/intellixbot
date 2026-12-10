@@ -614,14 +614,27 @@ export class HrmsExpensesBenefitsService {
   }
 
   async decideLoanOrAdvance(actorId: string, workspaceId: string, loanId: string, dto: DecideExpenseOrLoanDto) {
-    await this.access.assertPayrollAccess(
+    const auth = await this.access.assertPayrollAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_LOANS_MANAGE, PermissionKey.HRMS_PAYROLL_APPROVE],
       { write: true, feature: 'hrms_expenses' },
     );
-    const loan = await this.prisma.hrmsLoanAdvance.findFirst({ where: { id: loanId, workspaceId } });
+    const loan = await this.prisma.hrmsLoanAdvance.findFirst({
+      where: { id: loanId, workspaceId },
+      include: { employee: { select: { userId: true } } },
+    });
     if (!loan) throw new NotFoundException({ code: 'LOAN_NOT_FOUND', message: 'Loan/advance record not found.' });
+    if (loan.employee?.userId === actorId && !auth.isOwner) {
+      throw new ForbiddenException({
+        code: 'SELF_APPROVAL_BLOCKED',
+        message: 'You cannot approve or reject your own loan or advance request.',
+      });
+    }
+    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+    if (visibleIds !== null && !visibleIds.includes(loan.employeeId)) {
+      throw new ForbiddenException({ code: 'OUT_OF_SCOPE', message: 'This loan or advance request is outside your scope.' });
+    }
     if (loan.status !== 'PENDING_APPROVAL') {
       throw new BadRequestException({ code: 'LOAN_ALREADY_DECIDED', message: `Loan is already ${loan.status}.` });
     }

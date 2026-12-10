@@ -1,12 +1,14 @@
 import React, {useCallback, useMemo, useState} from 'react';
-import {Pressable, StyleSheet, View} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useScopedQuery} from '../../../api/scoped';
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
+import {Icon} from '../../../design/components/Icon';
 import {ListRow} from '../../../design/components/ListRow';
 import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag, type StatusSemantic} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
@@ -31,6 +33,21 @@ const FIELD_STATE_FILTERS = [
   'WORKING_OFFICE',
   'WORKING_REMOTE',
 ] as const;
+
+const FIELD_STATE_LABEL: Readonly<Record<string, string>> = {
+  ALL: 'All states',
+  WORKING_CLIENT_SITE: 'At client site',
+  FIELD_DUTY_ACTIVE: 'Field duty',
+  TRAVELLING: 'Travelling',
+  LOCATION_UNAVAILABLE: 'Signal unavailable',
+  EXCEPTION_REVIEW: 'Exception review',
+  WORKING_OFFICE: 'In office',
+  WORKING_REMOTE: 'Remote',
+};
+
+function fieldStateLabel(state: string): string {
+  return FIELD_STATE_LABEL[state] ?? state.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
 
 function availabilitySemantic(state: string): StatusSemantic {
   switch (state) {
@@ -169,25 +186,29 @@ export function MobileTeamFieldBoardPanel({
               Location Intelligence module is inactive — showing authoritative attendance sessions, visits, and field time without live map GPS streams.
             </Text>
           )}
-          <View style={styles.chipWrap}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipWrap}
+            accessibilityRole="radiogroup"
+            accessibilityLabel="Filter by field availability state"
+          >
             {FIELD_STATE_FILTERS.map(f => (
               <Chip
                 key={f}
-                label={f === 'ALL' ? 'All states' : f.replace(/_/g, ' ')}
+                label={fieldStateLabel(f)}
                 role="radio"
                 selected={stateFilter === f}
                 onPress={() => setStateFilter(f)}
               />
             ))}
-          </View>
+          </ScrollView>
           {!online ? (
             <Text variant="caption" color="muted">
               Connect to the network to view live team field status.
             </Text>
           ) : boardQ.status === 'loading' && boardQ.data == null ? (
-            <Text variant="caption" color="muted">
-              Loading field board…
-            </Text>
+            <SkeletonList rows={3} />
           ) : filteredRows.length === 0 ? (
             <Text variant="caption" color="muted">
               No employees match this availability state.
@@ -206,7 +227,7 @@ export function MobileTeamFieldBoardPanel({
                     {row.fullName}
                   </Text>
                   <StatusTag
-                    label={row.availabilityState.replace(/_/g, ' ')}
+                    label={fieldStateLabel(row.availabilityState)}
                     semantic={availabilitySemantic(row.availabilityState)}
                   />
                 </View>
@@ -229,9 +250,7 @@ export function MobileTeamFieldBoardPanel({
                       ? `Live GPS (±${Math.round(row.liveLocation.accuracyMeters)}m)`
                       : `Visibility: ${row.locationVisibility.replace(/_/g, ' ')}`}
                   </Text>
-                  <Text variant="caption" color="secondary">
-                    Timeline ›
-                  </Text>
+                  <Icon name="chevron-right" size={14} color={tokens.textMuted} />
                 </View>
               </Pressable>
             ))
@@ -308,9 +327,7 @@ export function MobileTeamFieldBoardPanel({
         >
           <View style={styles.sheetPad}>
             {timelineLoading ? (
-              <Text variant="bodySm" color="muted">
-                Loading field timeline…
-              </Text>
+              <SkeletonList rows={3} />
             ) : timeline == null ? (
               <Text variant="bodySm" color="muted">
                 Could not load field timeline.
@@ -376,7 +393,7 @@ export function MobileTeamFieldBoardPanel({
 const styles = StyleSheet.create({
   root: {gap: spacing.md},
   panelBody: {gap: spacing.sm},
-  chipWrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  chipWrap: {flexDirection: 'row', gap: spacing.xs, paddingBottom: spacing.xs},
   card: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs},
   rowBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.xs},
   flexOne: {flex: 1},

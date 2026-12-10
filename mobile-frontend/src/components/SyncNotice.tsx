@@ -1,8 +1,9 @@
 import React from 'react';
 import {StyleSheet, View} from 'react-native';
 
+import {Icon} from '../design/components/Icon';
 import {Text} from '../design/components/Text';
-import {hairlineWidth, spacing, useTheme} from '../design/theme';
+import {hairlineWidth, radius, spacing, useTheme} from '../design/theme';
 
 /** "14:05" today, "3 Dec, 14:05" otherwise (device locale and time zone). */
 export function formatSyncedAt(at: number, now: number = Date.now()): string {
@@ -38,7 +39,8 @@ export function SyncNotice({
       accessibilityLiveRegion="polite"
       accessibilityRole="alert"
     >
-      <Text variant="bodySm" color="warning">
+      <Icon name={offline ? 'info' : 'alert'} color={tokens.semanticWarning} size={16} />
+      <Text variant="bodySm" color="warning" style={styles.flex}>
         {text}
       </Text>
     </View>
@@ -47,11 +49,15 @@ export function SyncNotice({
 
 const styles = StyleSheet.create({
   box: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
     marginHorizontal: spacing.base,
     marginTop: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    borderRadius: 8,
+    borderRadius: radius.md,
     borderWidth: hairlineWidth,
   },
+  flex: {flex: 1},
 });

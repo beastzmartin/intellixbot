@@ -7,10 +7,13 @@ import {StatusDot} from '../../../design/components/Badge';
 import {Chip} from '../../../design/components/Chip';
 import {ListGroup, ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
+import {Sheet} from '../../../design/components/Sheet';
+import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
-import {fetchLive, LIVE_STATUSES, STATUS_TEXT} from '../api';
+import {fetchLive, LIVE_STATUSES, STATUS_TEXT, type LivePerson} from '../api';
 
 const ago = (iso?: string | null): string => {
   if (!iso) {return 'no reading';}
@@ -28,8 +31,24 @@ export function TeamLocationScreen(): React.JSX.Element {
   const scope = useScope();
   const allowed = useCapability('locationIntel.live') === 'allowed';
   const [status, setStatus] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [selectedPerson, setSelectedPerson] = useState<LivePerson | null>(null);
   const live = useScopedQuery({scope, key: ['location', 'live'], enabled: allowed, load: useCallback((signal: AbortSignal) => fetchLive(scope, signal), [scope])});
-  const people = useMemo(() => (live.data?.people ?? []).filter(p => !status || p.status === status), [live.data, status]);
+  const people = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (live.data?.people ?? []).filter(p => {
+      if (status && p.status !== status) {
+        return false;
+      }
+      if (!q) {
+        return true;
+      }
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.departments.some(d => d.name.toLowerCase().includes(q))
+      );
+    });
+  }, [live.data, status, search]);
 
   if (!allowed) {return <ScreenState kind="denied" message="Viewing team locations isn’t part of your role." />;}
   if (!live.data) {
@@ -37,14 +56,30 @@ export function TeamLocationScreen(): React.JSX.Element {
   }
   const counts = live.data.counts;
   return (
-    <ScrollView style={{backgroundColor: tokens.canvas}} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={false} onRefresh={live.refresh} tintColor={tokens.textMuted} />}>
-      <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Filter by status">
+    <ScrollView
+      style={{backgroundColor: tokens.canvas}}
+      contentContainerStyle={styles.content}
+      refreshControl={<RefreshControl refreshing={live.refreshing} onRefresh={live.refresh} tintColor={tokens.textMuted} />}
+    >
+      <SearchField
+        value={search}
+        onChangeText={setSearch}
+        placeholder="Search member or department..."
+        accessibilityLabel="Search team member locations"
+      />
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chips}
+        accessibilityRole="radiogroup"
+        accessibilityLabel="Filter by status"
+      >
         {LIVE_STATUSES.map(s => (
           <Chip key={s} role="radio" label={STATUS_TEXT[s] ?? s} count={countFor(counts, s)} selected={status === s} onPress={() => setStatus(s === status ? null : s)} />
         ))}
-      </View>
+      </ScrollView>
       {people.length === 0 ? (
-        <ScreenState kind={live.data.people.length ? 'empty-search' : 'empty'} message={live.data.people.length ? 'No one matches this status.' : 'Nobody in your scope is covered by a tracking policy.'} />
+        <ScreenState kind={live.data.people.length ? 'empty-search' : 'empty'} message={live.data.people.length ? 'No one matches this search or status.' : 'Nobody in your scope is covered by a tracking policy.'} />
       ) : (
         <ListGroup title={`People · ${people.length}`}>
         {people.map(p => (
@@ -61,11 +96,67 @@ export function TeamLocationScreen(): React.JSX.Element {
               .filter(Boolean)
               .join(' · ')}
             meta={p.batteryPct != null ? `${p.batteryPct}%` : null}
+            showChevron
+            onPress={() => setSelectedPerson(p)}
           />
         ))}
         </ListGroup>
       )}
-      <Text variant="caption" color="muted">Updated {ago(live.data.generatedAt)}. The live map, travel history and reports are in Location Intelligence on the web.</Text>
+      <Text variant="caption" color="muted">Updated {ago(live.data.generatedAt)} · Tap any member for telemetry details.</Text>
+
+      {selectedPerson != null && (
+        <Sheet
+          title={selectedPerson.name}
+          subtitle={selectedPerson.departments.map(d => d.name).join(', ') || undefined}
+          onClose={() => setSelectedPerson(null)}
+        >
+          <View style={styles.sheetBody}>
+            <View style={styles.rowBetween}>
+              <StatusTag
+                label={STATUS_TEXT[selectedPerson.status] ?? selectedPerson.status}
+                semantic={STATUS_TONE[selectedPerson.status] ?? 'neutral'}
+              />
+              {selectedPerson.batteryPct != null && (
+                <Text variant="numericTabular" color="secondary">
+                  Battery {selectedPerson.batteryPct}%
+                </Text>
+              )}
+            </View>
+            {selectedPerson.policyName != null && (
+              <ListRow title="Tracking policy" meta={selectedPerson.policyName} />
+            )}
+            {selectedPerson.location != null ? (
+              <>
+                <ListRow
+                  title="Last reading"
+                  subtitle={`±${Math.round(selectedPerson.location.accuracyMeters)} m accuracy`}
+                  meta={ago(selectedPerson.location.recordedAt)}
+                />
+                <ListRow
+                  title="Coordinates"
+                  meta={`${selectedPerson.location.latitude.toFixed(5)}, ${selectedPerson.location.longitude.toFixed(5)}`}
+                />
+                {selectedPerson.location.speedMps != null && (
+                  <ListRow
+                    title="Speed"
+                    meta={`${(selectedPerson.location.speedMps * 3.6).toFixed(1)} km/h`}
+                  />
+                )}
+              </>
+            ) : (
+              <Text variant="bodySm" color="muted">
+                No recent location coordinates recorded.
+              </Text>
+            )}
+            {selectedPerson.deviceStatus != null && (
+              <ListRow title="Device status" meta={selectedPerson.deviceStatus} />
+            )}
+            {selectedPerson.pauseReason != null && (
+              <ListRow title="Pause reason" subtitle={selectedPerson.pauseReason} />
+            )}
+          </View>
+        </Sheet>
+      )}
     </ScrollView>
   );
 }
@@ -87,5 +178,7 @@ const STATUS_TONE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'n
 
 const styles = StyleSheet.create({
   content: {padding: spacing.base, paddingBottom: spacing['2xl'], gap: spacing.md, width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
-  chips: {flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm},
+  chips: {flexDirection: 'row', gap: spacing.sm, paddingVertical: 2},
+  sheetBody: {padding: spacing.base, gap: spacing.sm},
+  rowBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
 });

@@ -68,6 +68,15 @@ describe('Attendance, Leave, Field & HRMS deep links and FCM notifications', () 
     ).toEqual({kind: 'hrms_home', workspaceId: 'ws-1', tab: 'payslips'});
   });
 
+  it('routes the newer HR notices (HRMS leave, expenses, loans, rosters) and overdue milestones', () => {
+    const at = (resourceType: string): ReturnType<typeof notificationTarget> => notificationTarget({resourceType, resourceId: 'r-1', workspaceId: 'ws-1'});
+    expect(at('HRMS_LEAVE')).toEqual({kind: 'leave_home', workspaceId: 'ws-1'});
+    expect(at('HRMS_EXPENSE')).toEqual({kind: 'hrms_home', workspaceId: 'ws-1', tab: 'self_service'});
+    expect(at('HRMS_LOAN')).toEqual({kind: 'hrms_home', workspaceId: 'ws-1', tab: 'self_service'});
+    expect(at('HRMS_ROSTER')).toEqual({kind: 'hrms_home', workspaceId: 'ws-1', tab: 'shifts'});
+    expect(at('MILESTONE')).toEqual({kind: 'projects_home', workspaceId: 'ws-1'});
+  });
+
   it('parses atmp:// and https:// Attendance & HRMS URLs and enforces workspace isolation', () => {
     expect(parseDeepLink('atmp://attendance/calendar')).toEqual({
       kind: 'attendance_home',

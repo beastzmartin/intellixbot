@@ -1,5 +1,5 @@
 import React, {useCallback, useMemo, useState} from 'react';
-import {Pressable, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
+import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
@@ -8,11 +8,14 @@ import {DateField} from '../../../components/DateField';
 import {formatDayKey, isValidDayKey, serverDayKey} from '../../../components/dates';
 import {Panel} from '../../../components/Panel';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {Chip} from '../../../design/components/Chip';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useScope} from '../../workspaces';
@@ -94,6 +97,7 @@ export function AnalyticsScreen(): React.JSX.Element {
   });
   const [projectId, setProjectId] = useState<string | null>(null);
   const [departmentId, setDepartmentId] = useState<string | null>(null);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
 
   const project = useCachedScopedQuery({
     scope,
@@ -185,9 +189,18 @@ export function AnalyticsScreen(): React.JSX.Element {
                 <Panel>
                   <DonutChart title="Tasks by status" data={categoryData(d.statusCategoryBreakdown)} centerLabel="tasks" />
                 </Panel>
-                <Panel>
-                  <BarChart title="Tasks by priority" data={priorityData(d.priorityBreakdown)} />
-                </Panel>
+                <View style={styles.breakdownWrap}>
+                  <MoreOptionsToggle
+                    label="More breakdown"
+                    summary="Tasks by priority chart"
+                    expanded={breakdownOpen}
+                    onToggle={() => setBreakdownOpen(v => !v)}
+                  >
+                    <Panel>
+                      <BarChart title="Tasks by priority" data={priorityData(d.priorityBreakdown)} />
+                    </Panel>
+                  </MoreOptionsToggle>
+                </View>
               </>
             )}
           </QueryBody>
@@ -325,7 +338,7 @@ function QueryBody<T>({
     return <>{children(q.data)}</>;
   }
   if (q.status === 'loading' || q.status === 'disabled') {
-    return <ScreenState kind="loading" />;
+    return <SkeletonList rows={4} leading="none" label="Loading analytics" />;
   }
   const kind = q.status === 'offline' ? 'offline' : q.status === 'denied' ? 'denied' : 'error';
   return <ScreenState kind={kind} message={q.error} onRetry={q.refresh} />;
@@ -344,9 +357,8 @@ function Picker({
   selected: string | null;
   onSelect: (id: string) => void;
 }): React.JSX.Element {
-  const tokens = useTheme();
   if (status === 'loading') {
-    return <ScreenState kind="loading" />;
+    return <SkeletonList rows={2} leading="none" label={`Loading ${label.toLowerCase()}`} />;
   }
   if (items.length === 0) {
     return (
@@ -362,25 +374,15 @@ function Picker({
         {label}
       </Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-        {items.map(i => {
-          const on = i.id === selected;
-          return (
-            <Pressable
-              key={i.id}
-              accessibilityRole="radio"
-              accessibilityState={{selected: on}}
-              onPress={() => onSelect(i.id)}
-              style={[
-                styles.chip,
-                {borderColor: on ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: on ? tokens.surface : tokens.surfaceElevated},
-              ]}
-            >
-              <Text variant="labelSm" color={on ? 'brand' : 'secondary'} numberOfLines={1}>
-                {i.name}
-              </Text>
-            </Pressable>
-          );
-        })}
+        {items.map(i => (
+          <Chip
+            key={i.id}
+            label={i.name}
+            selected={i.id === selected}
+            role="radio"
+            onPress={() => onSelect(i.id)}
+          />
+        ))}
       </ScrollView>
       {selected == null && (
         <Text variant="caption" color="muted">
@@ -397,7 +399,7 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   note: {paddingHorizontal: spacing.base, paddingTop: spacing.xs},
   bleed: {marginHorizontal: -spacing.base},
+  breakdownWrap: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   pickerWrap: {paddingHorizontal: spacing.base, paddingTop: spacing.sm, gap: spacing.sm},
   chips: {gap: spacing.sm},
-  chip: {minHeight: 36, paddingHorizontal: spacing.md, justifyContent: 'center', borderRadius: radius.full, borderWidth: hairlineWidth},
 });

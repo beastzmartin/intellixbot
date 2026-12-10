@@ -10,7 +10,7 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useRef, useState} from 'react';
-import {Alert, ScrollView, Share, StyleSheet, View} from 'react-native';
+import {ScrollView, Share, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
@@ -19,6 +19,7 @@ import {Button} from '../../../design/components/Button';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {spacing, useTheme} from '../../../design/theme';
 import {getFilePicker} from '../../../infrastructure/files/filePicker';
@@ -74,6 +75,7 @@ function OnePerson({onOpenPerson}: {onOpenPerson: (memberId: string, name: strin
   const [delivery, setDelivery] = useState<'WHATSAPP' | 'EMAIL' | 'LINK'>('WHATSAPP');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [doneOutcome, setDoneOutcome] = useState<{message: string; memberId: string | null; fullName: string} | null>(null);
   // One idempotency key per filled-in form: a retried tap never creates two accounts.
   const idempotencyKey = useRef(generateUuidV4());
 
@@ -86,6 +88,7 @@ function OnePerson({onOpenPerson}: {onOpenPerson: (memberId: string, name: strin
     }
     setBusy(true);
     setError(null);
+    setDoneOutcome(null);
     const r = await checkIdentity(scope, kind === 'phone' ? {phoneNumber: contact} : {email: contact});
     setBusy(false);
     if (!r.stillCurrent) {
@@ -143,7 +146,7 @@ function OnePerson({onOpenPerson}: {onOpenPerson: (memberId: string, name: strin
       // System share only on this explicit choice; the link is never displayed or stored.
       await Share.share({message: `Activate your account: ${res.activationUrl}`});
     }
-    Alert.alert('Done', message + warnings, [{text: 'OK', onPress: () => res.memberId != null && onOpenPerson(res.memberId, res.fullName)}]);
+    setDoneOutcome({message: message + warnings, memberId: res.memberId ?? null, fullName: res.fullName});
   };
 
   return (
@@ -177,9 +180,11 @@ function OnePerson({onOpenPerson}: {onOpenPerson: (memberId: string, name: strin
           <Field label="Designation (optional)" value={designation} onChangeText={setDesignation} />
           {allowedPresets.length > 0 ? (
             <Chips label="Access" options={allowedPresets.map(p => ({value: p.type, label: p.label}))} value={preset} onChange={setPreset} />
+          ) : presets.status === 'loading' ? (
+            <SkeletonList rows={2} leading="none" label="Loading access types" />
           ) : (
             <Text variant="bodySm" color="muted">
-              {presets.status === 'loading' ? 'Loading access types…' : 'No access types you can grant.'}
+              No access types you can grant.
             </Text>
           )}
           {allowedPresets.find(p => p.type === preset) != null && (
@@ -197,6 +202,20 @@ function OnePerson({onOpenPerson}: {onOpenPerson: (memberId: string, name: strin
           )}
           <Button label={identity.result === 'EXISTING_ACCOUNT' ? 'Invite' : 'Create account'} loading={busy} disabled={busy || allowedPresets.length === 0} onPress={() => void create()} />
         </>
+      )}
+      {doneOutcome != null && (
+        <View style={styles.stack}>
+          <Text variant="bodySm" color="success" accessibilityLiveRegion="polite">
+            {doneOutcome.message}
+          </Text>
+          {doneOutcome.memberId != null && (
+            <Button
+              label={`Open ${doneOutcome.fullName}’s profile`}
+              variant="secondary"
+              onPress={() => onOpenPerson(doneOutcome.memberId as string, doneOutcome.fullName)}
+            />
+          )}
+        </View>
       )}
       {error != null && (
         <Text variant="bodySm" color="danger" accessibilityRole="alert">
@@ -216,6 +235,7 @@ function SeveralPeople(): React.JSX.Element {
   const [rows, setRows] = useState<EntryRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [doneSummary, setDoneSummary] = useState<string | null>(null);
   const batchKey = useRef(generateUuidV4());
 
   const parsed = parseBulkEntry(text);
@@ -227,6 +247,9 @@ function SeveralPeople(): React.JSX.Element {
     }
     setBusy(true);
     setError(null);
+    if (dryRun) {
+      setDoneSummary(null);
+    }
     const r = await bulkAccounts(scope, valid, 'EMPLOYEE', dryRun, batchKey.current);
     setBusy(false);
     if (!r.stillCurrent) {
@@ -241,7 +264,7 @@ function SeveralPeople(): React.JSX.Element {
     if (!dryRun) {
       afterMemberChange(scope, null);
       batchKey.current = generateUuidV4();
-      Alert.alert('Accounts created', `${r.result.data.created ?? 0} created, ${r.result.data.skipped ?? 0} skipped, ${r.result.data.failed ?? 0} failed. Activations go out on each person’s contact.`);
+      setDoneSummary(`${r.result.data.created ?? 0} created, ${r.result.data.skipped ?? 0} skipped, ${r.result.data.failed ?? 0} failed. Activations go out on each person’s contact.`);
     }
   };
 
@@ -250,7 +273,7 @@ function SeveralPeople(): React.JSX.Element {
       <Field
         label="One person per line: name, email or mobile"
         value={text}
-        onChangeText={t => {setText(t); setPreview(null);}}
+        onChangeText={t => {setText(t); setPreview(null); setDoneSummary(null);}}
         multiline
         autoCapitalize="words"
         hint="Example: Asha Rao, +919800000000"
@@ -278,6 +301,11 @@ function SeveralPeople(): React.JSX.Element {
           <Button label="Create accounts" loading={busy} disabled={(preview.ready ?? 0) === 0} onPress={() => void run(false)} />
         </>
       )}
+      {doneSummary != null && (
+        <Text variant="bodySm" color="success" accessibilityLiveRegion="polite">
+          {doneSummary}
+        </Text>
+      )}
       {error != null && (
         <Text variant="bodySm" color="danger" accessibilityRole="alert">
           {error}
@@ -297,24 +325,26 @@ function CsvImport(): React.JSX.Element {
   const [deliver, setDeliver] = useState<'yes' | 'no'>('yes');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
   const picker = getFilePicker();
   const parsed = csv.trim() === '' ? null : parseCsv(csv);
   const valid = parsed?.ok === true ? parsed.rows.filter(r => r.error == null) : [];
 
   const pick = async (): Promise<void> => {
+    setFileError(null);
     const file = await picker.pickFile().catch(() => null);
     if (file == null) {
       return;
     }
     if (file.sizeBytes > 512 * 1024) {
-      Alert.alert('File too large', 'Choose a CSV under 512 KB.');
+      setFileError('Choose a CSV under 512 KB.');
       return;
     }
     try {
       const text = await (await fetch(file.uri)).text();
       setCsv(text);
     } catch {
-      Alert.alert('Couldn’t read the file', 'Paste the CSV text instead.');
+      setFileError('Couldn’t read the file. Paste the CSV text instead.');
     }
   };
 
@@ -323,6 +353,7 @@ function CsvImport(): React.JSX.Element {
       return;
     }
     setBusy(true);
+    setFileError(null);
     const r = await importInvitationsCsv(scope, toCsv(valid), roleId, deliver === 'yes');
     setBusy(false);
     if (!r.stillCurrent) {
@@ -343,6 +374,11 @@ function CsvImport(): React.JSX.Element {
         Columns: name, email or phone (with country code), optional role, department, designation. Each person gets an invitation.
       </Text>
       <Button label={picker.isAvailable() ? 'Choose CSV file' : 'Choose CSV file (not in this build)'} variant="secondary" disabled={!picker.isAvailable()} onPress={() => void pick()} />
+      {fileError != null && (
+        <Text variant="bodySm" color="danger" accessibilityRole="alert">
+          {fileError}
+        </Text>
+      )}
       <Field label="Or paste CSV" value={csv} onChangeText={t => {setCsv(t); setResult(null);}} multiline autoCapitalize="none" />
       {parsed?.ok === false && (
         <Text variant="bodySm" color="danger">

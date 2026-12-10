@@ -28,6 +28,7 @@ import {
 import {
   getRequiredModuleForRoute,
   isWorkspaceModuleVisible,
+  ORGANIZATIONAL_ONLY_MODULES,
   WorkspaceModuleKey,
 } from './module-visibility';
 import { canOpenRoute, evaluateRouteAccess } from './route-access';
@@ -62,6 +63,7 @@ interface WorkspaceContextType {
   dashboardContext: ResolvedDashboardContext | null;
   navigationGroups: NavigationGroupOutput[];
   navigationItems: NavigationRegistryItem[];
+  navigationMeta: { attendanceAvailable: boolean; hrmsAvailable: boolean } | null;
   permissionRevision: number;
   pendingInvitations: any[];
   workspaceEpoch: number;
@@ -107,6 +109,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [dashboardContext, setDashboardContext] = useState<ResolvedDashboardContext | null>(null);
   const [navigationGroups, setNavigationGroups] = useState<NavigationGroupOutput[]>([]);
   const [navigationItems, setNavigationItems] = useState<NavigationRegistryItem[]>([]);
+  const [navigationMeta, setNavigationMeta] = useState<{
+    attendanceAvailable: boolean;
+    hrmsAvailable: boolean;
+  } | null>(null);
   const [permissionRevision, setPermissionRevision] = useState<number>(1);
   const [pendingInvitations, setPendingInvitations] = useState<any[]>([]);
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
@@ -155,6 +161,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setDashboardContext(null);
       setNavigationGroups([]);
       setNavigationItems([]);
+      setNavigationMeta(null);
       setPermissionRevision(1);
       setPendingInvitations([]);
       setHasResolvedContext(true);
@@ -228,6 +235,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           setDashboardContext(switched.dashboardContext || null);
           setNavigationGroups(switched.navigation?.groups || []);
           setNavigationItems(switched.navigation?.items || []);
+          setNavigationMeta(
+            switched.navigation
+              ? {
+                  attendanceAvailable: Boolean(switched.navigation.attendanceAvailable),
+                  hrmsAvailable: Boolean(switched.navigation.hrmsAvailable),
+                }
+              : null,
+          );
           setPermissionRevision(
             switched.securityContext?.permissionRevision ||
               switched.permissionMatrix?.permissionRevision ||
@@ -240,6 +255,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           setDashboardContext(snapshot.dashboardContext || null);
           setNavigationGroups(snapshot.navigation?.groups || []);
           setNavigationItems(snapshot.navigation?.items || []);
+          setNavigationMeta(
+            snapshot.navigation
+              ? {
+                  attendanceAvailable: Boolean(snapshot.navigation.attendanceAvailable),
+                  hrmsAvailable: Boolean(snapshot.navigation.hrmsAvailable),
+                }
+              : null,
+          );
           setPermissionRevision(snapshot.securityContext?.permissionRevision || 1);
         }
       } else {
@@ -249,6 +272,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setDashboardContext(snapshot.dashboardContext || null);
         setNavigationGroups(snapshot.navigation?.groups || []);
         setNavigationItems(snapshot.navigation?.items || []);
+        setNavigationMeta(
+          snapshot.navigation
+            ? {
+                attendanceAvailable: Boolean(snapshot.navigation.attendanceAvailable),
+                hrmsAvailable: Boolean(snapshot.navigation.hrmsAvailable),
+              }
+            : null,
+        );
         setPermissionRevision(snapshot.securityContext?.permissionRevision || 1);
       }
     } catch {
@@ -317,7 +348,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         const nextEpoch = workspaceEpoch + 1;
         setClientWorkspaceEpoch(nextEpoch);
 
-        const res = await workspacesApi.switchWorkspace(workspaceId);
+        const inferredPathModule = pathname?.startsWith('/hrms')
+          ? 'hrms'
+          : pathname === '/leave' || pathname?.startsWith('/attendance')
+            ? 'attendance'
+            : 'tasks';
+        const res = await workspacesApi.switchWorkspace(workspaceId, inferredPathModule);
         // Drop outdated response if user clicked another workspace mid-flight
         if (seq !== switchSeqRef.current) return false;
 
@@ -328,6 +364,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setDashboardContext(res.dashboardContext || null);
         setNavigationGroups(res.navigation?.groups || []);
         setNavigationItems(res.navigation?.items || []);
+        setNavigationMeta(
+          res.navigation
+            ? {
+                attendanceAvailable: Boolean(res.navigation.attendanceAvailable),
+                hrmsAvailable: Boolean(res.navigation.hrmsAvailable),
+              }
+            : null,
+        );
         setPermissionRevision(
           res.securityContext?.permissionRevision ||
             res.permissionMatrix?.permissionRevision ||
@@ -348,8 +392,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         );
         setWorkspaceEpoch(nextEpoch);
         if (typeof window !== 'undefined') {
+          if (res.activeModule) {
+            try {
+              localStorage.setItem('atmp_active_module', res.activeModule);
+            } catch {}
+          }
           window.dispatchEvent(
-            new CustomEvent('atmp:workspace-switched', { detail: { workspaceId: res.activeWorkspaceId } })
+            new CustomEvent('atmp:workspace-switched', { detail: { workspaceId: res.activeWorkspaceId, activeModule: res.activeModule } })
           );
         }
 
@@ -397,10 +446,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const hasPermission = useCallback(
     (permissionKey: string) => {
       if (!activeWorkspace) return false;
+      if (Array.isArray(activeWorkspace.signInRequirements) && activeWorkspace.signInRequirements.length > 0) {
+        return false;
+      }
       if (activePermissionMatrix?.permissions?.[permissionKey]) {
         return activePermissionMatrix.permissions[permissionKey].granted;
       }
-      if (activeWorkspace.isOwner || activePermissionMatrix?.isOwner) return true;
+      if (!activePermissionMatrix && activeWorkspace.isOwner) {
+        return true;
+      }
       return activePermissions.includes(permissionKey);
     },
     [activeWorkspace, activePermissionMatrix, activePermissions]
@@ -409,8 +463,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const getPermissionScope = useCallback(
     (permissionKey: string) => {
       if (!activeWorkspace) return 'NO_ACCESS';
-      if (activeWorkspace.isOwner || activePermissionMatrix?.isOwner) return 'ALL';
-      return activePermissionMatrix?.permissions?.[permissionKey]?.scope || 'NO_ACCESS';
+      if (Array.isArray(activeWorkspace.signInRequirements) && activeWorkspace.signInRequirements.length > 0) {
+        return 'NO_ACCESS';
+      }
+      if (activePermissionMatrix?.permissions?.[permissionKey]) {
+        return activePermissionMatrix.permissions[permissionKey].scope || 'NO_ACCESS';
+      }
+      if (!activePermissionMatrix && activeWorkspace.isOwner) return 'ALL';
+      return 'NO_ACCESS';
     },
     [activeWorkspace, activePermissionMatrix]
   );
@@ -418,7 +478,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const isModuleEnabled = useCallback(
     (moduleKey: WorkspaceModuleKey) => {
       if (isExternalClientOnly) return false;
-      if (!activeWorkspace) return true;
+      if (!activeWorkspace) return !ORGANIZATIONAL_ONLY_MODULES.has(moduleKey);
       return isWorkspaceModuleVisible({
         moduleKey,
         workspaceType: activeWorkspace.type,
@@ -514,6 +574,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         dashboardContext,
         navigationGroups,
         navigationItems,
+        navigationMeta,
         permissionRevision,
         pendingInvitations,
         workspaceEpoch,

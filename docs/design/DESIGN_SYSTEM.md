@@ -1,5 +1,7 @@
 # Design System Specification & Visual Foundations
 
+> **Scope: web frontend.** The values below (indigo `#4f46e5`, Inter, slate neutrals) are the Phase 0 web draft and do **not** apply to the mobile app. Mobile is governed by [`.ai/MOBILE_DESIGN_SYSTEM.md`](../../.ai/MOBILE_DESIGN_SYSTEM.md) (`DEC-326`).
+
 ## 1. Visual Identity & Brand Foundations
 
 The platform's visual design embodies **modern, professional, distraction-free productivity**, mirroring the polish and crisp typography of Linear and Raycast.

@@ -7,8 +7,10 @@ import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
 import {Panel} from '../../../components/Panel';
 import {formatSyncedAt} from '../../../components/SyncNotice';
 import {Button} from '../../../design/components/Button';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
@@ -115,7 +117,7 @@ export function ReportDetailScreen({route}: Props): React.JSX.Element {
   }
   if (report.data == null) {
     return report.status === 'loading' ? (
-      <ScreenState kind="loading" />
+      <SkeletonList rows={5} leading="none" label="Loading report details" />
     ) : (
       <ScreenState kind={report.status === 'offline' ? 'offline' : report.status === 'denied' ? 'denied' : 'error'} message={report.error} onRetry={report.refresh} />
     );
@@ -277,28 +279,38 @@ function ReportTable({reportId}: {reportId: string}): React.JSX.Element {
   const scope = useScope();
   const tokens = useTheme();
   const [page, setPage] = useState(1);
+  const [expanded, setExpanded] = useState(false);
   const q = useScopedQuery<ReportData>({
     scope,
     key: ['reports', 'data', reportId, page],
-    enabled: true,
+    enabled: expanded,
     load: useCallback((signal: AbortSignal) => fetchReportData(scope, reportId, page, signal), [scope, reportId, page]),
   });
   return (
-    <Panel title="Report">
-      {q.data == null ? (
-        q.status === 'loading' ? (
-          <ScreenState kind="loading" />
-        ) : (
-          <ScreenState kind={q.status === 'offline' ? 'offline' : q.status === 'denied' ? 'denied' : 'error'} message={q.error} onRetry={q.refresh} />
-        )
-      ) : q.data.rows.length === 0 ? (
-        <Text variant="bodySm" color="muted">
-          This report has no rows.
-        </Text>
-      ) : (
-        <TableBody data={q.data} page={page} setPage={setPage} hairline={tokens.hairline} />
-      )}
-    </Panel>
+    <View style={styles.breakdownWrap}>
+      <MoreOptionsToggle
+        label="More breakdown"
+        summary={q.data != null ? `${q.data.meta.total} rows · Page ${q.data.meta.page} of ${q.data.meta.totalPages}` : 'Inspect itemized report table rows'}
+        expanded={expanded}
+        onToggle={() => setExpanded(v => !v)}
+      >
+        <Panel title="Report rows">
+          {q.data == null ? (
+            q.status === 'loading' ? (
+              <SkeletonList rows={4} leading="none" label="Loading report rows" />
+            ) : (
+              <ScreenState kind={q.status === 'offline' ? 'offline' : q.status === 'denied' ? 'denied' : 'error'} message={q.error} onRetry={q.refresh} />
+            )
+          ) : q.data.rows.length === 0 ? (
+            <Text variant="bodySm" color="muted">
+              This report has no rows.
+            </Text>
+          ) : (
+            <TableBody data={q.data} page={page} setPage={setPage} hairline={tokens.hairline} />
+          )}
+        </Panel>
+      </MoreOptionsToggle>
+    </View>
   );
 }
 
@@ -443,6 +455,7 @@ const styles = StyleSheet.create({
   head: {paddingHorizontal: spacing.base, paddingTop: spacing.base, gap: spacing.sm},
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
   bleed: {marginHorizontal: -spacing.base},
+  breakdownWrap: {paddingHorizontal: spacing.base, paddingTop: spacing.md},
   gap: {gap: spacing.sm},
   tr: {flexDirection: 'row', borderBottomWidth: hairlineWidth, paddingVertical: spacing.sm},
   td: {width: 140, paddingRight: spacing.sm},

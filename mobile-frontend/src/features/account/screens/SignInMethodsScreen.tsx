@@ -5,9 +5,10 @@
  */
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React from 'react';
-import {Alert, Switch} from 'react-native';
+import React, {useState} from 'react';
+import {Switch} from 'react-native';
 
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {useTheme} from '../../../design/theme';
 import type {AccountStackParamList} from '../../../navigation/types';
@@ -31,6 +32,12 @@ export function SignInMethodsScreen({navigation}: Props): React.JSX.Element {
   const tokens = useTheme();
   const security = useResource(() => loadAccountSecurity());
   const action = useAction();
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    button: string;
+    run: () => void;
+  } | null>(null);
 
   if (security.data == null) {
     return security.error != null ? <ScreenState kind={security.error.kind} message={security.error.message} onRetry={() => void security.reload()} /> : <Skeleton rows={4} />;
@@ -39,10 +46,7 @@ export function SignInMethodsScreen({navigation}: Props): React.JSX.Element {
   const after = async (): Promise<void> => void (await security.reload());
 
   const confirm = (title: string, message: string, button: string, run: () => void): void =>
-    Alert.alert(title, message, [
-      {text: 'Cancel', style: 'cancel'},
-      {text: button, style: 'destructive', onPress: run},
-    ]);
+    setConfirmState({title, message, button, run});
 
   const toggle = (method: LoginMethod, enabled: boolean): void => {
     const name = METHOD_LABEL[method] ?? method;
@@ -98,6 +102,20 @@ export function SignInMethodsScreen({navigation}: Props): React.JSX.Element {
       ) : null}
 
       <Message tone={action.notice?.tone ?? 'neutral'} text={action.notice?.text ?? null} />
+      <ConfirmActionSheet
+        visible={confirmState !== null}
+        title={confirmState?.title ?? ''}
+        summary={confirmState?.message ?? null}
+        confirmLabel={confirmState?.button ?? 'Confirm'}
+        destructive
+        busy={action.busy != null}
+        onClose={() => setConfirmState(null)}
+        onConfirm={() => {
+          const run = confirmState?.run;
+          setConfirmState(null);
+          run?.();
+        }}
+      />
     </Page>
   );
 }

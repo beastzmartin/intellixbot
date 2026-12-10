@@ -158,20 +158,29 @@ export class HrmsAccessService {
       this.prisma.hrmsWorkspaceSettings
         ?.findUnique({ where: { workspaceId }, select: { workspaceFeatureToggles: true } })
         .catch(() => null) ?? Promise.resolve(null),
-      this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { enabledModules: true } }),
+      this.prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: {
+          enabledModules: true,
+          workspaceSettings: { select: { enabledModules: true } },
+        },
+      }),
     ]);
 
+    const rawEnabledModules =
+      wsEnabledRow?.enabledModules ?? (wsEnabledRow as any)?.workspaceSettings?.enabledModules;
     let wsEnabledSet: Set<string> | null = null;
-    if (wsEnabledRow?.enabledModules) {
+    if (rawEnabledModules) {
       try {
-        const parsed = JSON.parse(wsEnabledRow.enabledModules);
+        const parsed = JSON.parse(rawEnabledModules);
         if (Array.isArray(parsed)) wsEnabledSet = new Set(parsed.map((x) => String(x).toLowerCase()));
       } catch {
         wsEnabledSet = null;
       }
     }
 
-    const hrmsModuleGranted = ent ? ent.modules.has('hrms') : true;
+    const hrmsModuleEnabled = !wsEnabledSet || wsEnabledSet.has('hrms');
+    const hrmsModuleGranted = (ent ? ent.modules.has('hrms') : true) && hrmsModuleEnabled;
     const status = ent?.status || sub?.status || 'ACTIVE';
     const isExpiredOrCancelled = status === 'EXPIRED' || status === 'CANCELLED';
 
@@ -243,8 +252,10 @@ export class HrmsAccessService {
         tasksModuleSubscribed: hasKey('tasks'),
       },
       workspaceToggles: toggles,
-      reason: !hrmsModuleGranted
-        ? 'HRMS is not active on this workspace subscription. Subscribe to HRMS in Billing to unlock it.'
+      reason: !hrmsModuleEnabled
+        ? 'HRMS is turned off in Workspace Settings. Enable the HRMS module to use HR records.'
+        : !hrmsModuleGranted
+          ? 'HRMS is not active on this workspace subscription. Subscribe to HRMS in Billing to unlock it.'
         : effectiveAccess === 'BLOCKED'
           ? 'HRMS access is restricted because the workspace subscription has expired or is suspended. Employee records are safely preserved.'
           : effectiveAccess === 'READ_ONLY'
@@ -318,10 +329,13 @@ export class HrmsAccessService {
     }
     this.assertWorkspaceFeatureToggle(state, options?.feature);
 
+    const preSecCtx = await this.authz.resolveUserSecurityContext(actorId, workspaceId);
+    this.assertActorHrmsModuleAccess(preSecCtx, workspaceId);
+
     await this.authz.assertPermission(actorId, permission, { workspaceId });
     const [scope, secCtx] = await Promise.all([
       this.authz.getEffectiveScope(actorId, permission, { workspaceId }),
-      this.authz.resolveUserSecurityContext(actorId, workspaceId),
+      Promise.resolve(preSecCtx),
     ]);
 
     return {
@@ -395,6 +409,9 @@ export class HrmsAccessService {
     }
     this.assertWorkspaceFeatureToggle(state, options?.feature);
 
+    const preSecCtx = await this.authz.resolveUserSecurityContext(actorId, workspaceId);
+    this.assertActorHrmsModuleAccess(preSecCtx, workspaceId);
+
     let matched: PermissionKey | null = null;
     for (const perm of permissions) {
       if (await this.authz.can(actorId, perm, { workspaceId })) {
@@ -409,7 +426,7 @@ export class HrmsAccessService {
 
     const [scope, secCtx] = await Promise.all([
       this.authz.getEffectiveScope(actorId, matched, { workspaceId }),
-      this.authz.resolveUserSecurityContext(actorId, workspaceId),
+      Promise.resolve(preSecCtx),
     ]);
 
     return {
@@ -451,9 +468,73 @@ export class HrmsAccessService {
 
   async hasPermission(actorId: string, workspaceId: string, permission: PermissionKey): Promise<boolean> {
     try {
+      const [secCtx, ws] = await Promise.all([
+        this.authz.resolveUserSecurityContext(actorId, workspaceId).catch(() => null),
+        this.prisma.workspace
+          .findUnique({
+            where: { id: workspaceId },
+            select: {
+              type: true,
+              enabledModules: true,
+              workspaceSettings: { select: { enabledModules: true } },
+            },
+          })
+          .catch(() => null),
+      ]);
+      if (ws) {
+        if ((ws.type || '').toUpperCase() === 'PERSONAL') {
+          return false;
+        }
+        const rawEnabled =
+          ws.enabledModules ?? (ws as any)?.workspaceSettings?.enabledModules;
+        if (rawEnabled) {
+          try {
+            const parsed = JSON.parse(rawEnabled);
+            if (Array.isArray(parsed) && !parsed.map((x) => String(x).toLowerCase()).includes('hrms')) {
+              return false;
+            }
+          } catch {
+            // ignore malformed JSON
+          }
+        }
+      }
+      if (secCtx && !secCtx.isOwner) {
+        if (
+          ['GUEST', 'EXTERNAL_CLIENT'].includes((secCtx.memberType || '').toUpperCase()) ||
+          (secCtx.role?.key || '').toUpperCase() === 'GUEST' ||
+          secCtx.memberModuleAccess?.hrms === false
+        ) {
+          return false;
+        }
+      }
       return await this.authz.can(actorId, permission, { workspaceId });
     } catch {
       return false;
+    }
+  }
+
+  private assertActorHrmsModuleAccess(
+    secCtx: { isOwner?: boolean; memberType?: string | null; role?: { key?: string | null } | null; memberModuleAccess?: Record<string, boolean> | null } | null,
+    workspaceId: string,
+  ): void {
+    if (!secCtx || secCtx.isOwner) return;
+    const memberType = (secCtx.memberType || '').toUpperCase();
+    const roleKey = (secCtx.role?.key || '').toUpperCase();
+    if (memberType === 'GUEST' || memberType === 'EXTERNAL_CLIENT' || roleKey === 'GUEST') {
+      throw new ForbiddenException({
+        code: 'HRMS_GUEST_FORBIDDEN',
+        message: 'External guests cannot access internal HRMS records.',
+        workspaceId,
+        feature: 'hrms',
+      });
+    }
+    if (secCtx.memberModuleAccess?.hrms === false) {
+      throw new ForbiddenException({
+        code: 'HRMS_MODULE_ACCESS_REVOKED',
+        message: 'HRMS access is disabled for your account in this workspace.',
+        workspaceId,
+        feature: 'hrms',
+      });
     }
   }
 
@@ -613,11 +694,12 @@ export class HrmsAccessService {
     isOwner: boolean,
     isSelf: boolean,
   ) {
-    const [canConfidentialView, canConfidentialEdit, canCompensationView, canCompensationManage, settingsRow] = await Promise.all([
+    const [canConfidentialView, canConfidentialEdit, canCompensationView, canCompensationManage, canHrEdit, settingsRow] = await Promise.all([
       this.authz.can(actorId, PermissionKey.HRMS_CONFIDENTIAL_VIEW, { workspaceId }),
       this.authz.can(actorId, PermissionKey.HRMS_CONFIDENTIAL_EDIT, { workspaceId }),
       this.authz.can(actorId, PermissionKey.HRMS_COMPENSATION_VIEW, { workspaceId }),
       this.authz.can(actorId, PermissionKey.HRMS_COMPENSATION_MANAGE, { workspaceId }),
+      this.authz.can(actorId, PermissionKey.HRMS_EMPLOYEES_EDIT, { workspaceId }),
       this.prisma.hrmsWorkspaceSettings.findUnique({
         where: { workspaceId },
         select: { fieldPermissions: true },
@@ -627,12 +709,23 @@ export class HrmsAccessService {
     const defaults = defaultFieldPermissions();
     const custom = (settingsRow?.fieldPermissions as HrmsFieldPolicyMap | null) || {};
     const rk = isOwner ? 'HR_ADMIN' : (roleKey || 'MEMBER').toUpperCase();
-    const policy = custom[rk] || defaults[rk] || defaults.MEMBER;
+    const explicitPolicy = custom[rk] || defaults[rk];
+    const hasExplicitPolicy = Boolean(explicitPolicy);
+    const permissionFallbackKey = isOwner
+      ? 'HR_ADMIN'
+      : canConfidentialEdit && canHrEdit
+        ? 'HR_ADMIN'
+        : canHrEdit
+          ? 'HR_EXECUTIVE'
+          : canCompensationView || canCompensationManage
+            ? 'PAYROLL_MANAGER'
+            : 'MEMBER';
+    const policy = explicitPolicy || defaults[permissionFallbackKey] || defaults.MEMBER;
 
     return {
       employment: {
         view: isOwner || isSelf || Boolean(policy.employment?.view),
-        edit: isOwner || Boolean(policy.employment?.edit),
+        edit: isOwner || canHrEdit && (hasExplicitPolicy ? Boolean(policy.employment?.edit) : true),
       },
       personal: {
         view: isOwner || isSelf || Boolean(policy.personal?.view),
@@ -647,12 +740,12 @@ export class HrmsAccessService {
         edit: isOwner || (isSelf && Boolean(defaults.MEMBER.qualifications.edit)) || Boolean(policy.qualifications?.edit),
       },
       bank: {
-        view: (isOwner || (canConfidentialView && Boolean(policy.bank?.view))),
-        edit: (isOwner || (canConfidentialEdit && Boolean(policy.bank?.edit))),
+        view: isOwner || (canConfidentialView && (hasExplicitPolicy ? Boolean(policy.bank?.view) : true)),
+        edit: isOwner || (canConfidentialEdit && (hasExplicitPolicy ? Boolean(policy.bank?.edit) : true)),
       },
       confidential: {
-        view: (isOwner || (canConfidentialView && Boolean(policy.confidential?.view))),
-        edit: (isOwner || (canConfidentialEdit && Boolean(policy.confidential?.edit))),
+        view: isOwner || (canConfidentialView && (hasExplicitPolicy ? Boolean(policy.confidential?.view) : true)),
+        edit: isOwner || (canConfidentialEdit && (hasExplicitPolicy ? Boolean(policy.confidential?.edit) : true)),
       },
       compensation: {
         view: isOwner || canCompensationView || isSelf,
@@ -684,8 +777,9 @@ export class HrmsAccessService {
     const isSelf = Boolean(employeeUserId && employeeUserId === actorId);
     const rk = (roleKey || 'MEMBER').toUpperCase();
 
-    const [canConfidentialDocs, settingsRow] = await Promise.all([
+    const [canConfidentialDocs, canUploadDocs, settingsRow] = await Promise.all([
       this.authz.can(actorId, PermissionKey.HRMS_DOCUMENTS_CONFIDENTIAL, { workspaceId }),
+      this.authz.can(actorId, PermissionKey.HRMS_DOCUMENTS_MANAGE, { workspaceId }),
       this.prisma.hrmsWorkspaceSettings.findUnique({
         where: { workspaceId },
         select: { documentPermissions: true },
@@ -708,8 +802,8 @@ export class HrmsAccessService {
       return Boolean(catPolicy.employeeSelfView);
     }
 
-    if (catPolicy.rolesAllowed.includes(rk)) {
-      if (['DEPARTMENT_HEAD', 'REPORTING_MANAGER', 'MANAGER'].includes(rk)) {
+    if (catPolicy.rolesAllowed.includes(rk) || canConfidentialDocs || canUploadDocs) {
+      if (['DEPARTMENT_HEAD', 'REPORTING_MANAGER', 'MANAGER'].includes(rk) && !canUploadDocs) {
         return document.visibility === 'MANAGER_AND_HR' && Boolean(catPolicy.managerView);
       }
       return true;

@@ -18,16 +18,21 @@
  */
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {Modal} from '../../../design/components/Modal';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {Sheet} from '../../../design/components/Sheet';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
+import {Toast} from '../../../design/components/Toast';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {attachmentImageSource, fetchAttachmentText} from '../../../infrastructure/downloads/secureAttachment';
 import {getFilePicker, type PickedFile} from '../../../infrastructure/files/filePicker';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -58,8 +63,19 @@ export function FilesTab({scope, taskId}: Props): React.JSX.Element {
   const [now, setNow] = useState(Date.now());
   const cancelRef = useRef<AbortController | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
+  const [linkDisclosure, setLinkDisclosure] = useState(false);
   const [preview, setPreview] = useState<TaskAttachment | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<TaskAttachment | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (notice == null) {
+      return;
+    }
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const q = useScopedQuery<TaskAttachment[]>({
     scope,
@@ -128,33 +144,22 @@ export function FilesTab({scope, taskId}: Props): React.JSX.Element {
     }
   }, [send]);
 
-  const remove = useCallback(
-    (a: TaskAttachment) => {
-      Alert.alert('Remove file?', `“${a.originalFileName}” will be removed from this task.`, [
-        {text: 'Cancel', style: 'cancel'},
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              setRemoving(a.id);
-              try {
-                const {result, stillCurrent} = await deleteAttachment(scope, a.id);
-                if (!stillCurrent) {
-                  return;
-                }
-                if (!result.ok) {
-                  Alert.alert('Could not remove', result.problem.detail ?? 'You may not be allowed to remove this file.');
-                }
-                invalidateScoped(['task-attachments', taskId], scope);
-                q.refresh();
-              } finally {
-                setRemoving(null);
-              }
-            })();
-          },
-        },
-      ]);
+  const executeRemove = useCallback(
+    async (a: TaskAttachment) => {
+      setRemoving(a.id);
+      try {
+        const {result, stillCurrent} = await deleteAttachment(scope, a.id);
+        if (!stillCurrent) {
+          return;
+        }
+        if (!result.ok) {
+          setNotice(result.problem.detail ?? 'You may not be allowed to remove this file.');
+        }
+        invalidateScoped(['task-attachments', taskId], scope);
+        q.refresh();
+      } finally {
+        setRemoving(null);
+      }
     },
     [scope, taskId, q],
   );
@@ -185,13 +190,28 @@ export function FilesTab({scope, taskId}: Props): React.JSX.Element {
               <View style={styles.actions}>
                 <Button
                   label="Upload from device"
+                  icon="upload"
                   size="sm"
                   disabled={!online || !pickerAvailable}
                   onPress={() => void pick()}
                   accessibilityLabel="Upload a file from this device"
                 />
-                {canUseFiles && <Button label="Link a stored file" variant="secondary" size="sm" disabled={!online} onPress={() => setLinkOpen(true)} />}
               </View>
+              {canUseFiles && (
+                <MoreOptionsToggle
+                  label="Link existing asset ID"
+                  expanded={linkDisclosure}
+                  onToggle={() => setLinkDisclosure(v => !v)}
+                >
+                  <Button
+                    label="Link a stored file"
+                    variant="secondary"
+                    size="sm"
+                    disabled={!online}
+                    onPress={() => setLinkOpen(true)}
+                  />
+                </MoreOptionsToggle>
+              )}
               {!online && (
                 <Text variant="bodySm" color="muted">
                   Uploading and linking files need a connection.
@@ -244,7 +264,7 @@ export function FilesTab({scope, taskId}: Props): React.JSX.Element {
               <Pressable
                 onPress={() =>
                   kind === 'none'
-                    ? Alert.alert('Preview not available', 'Opening this file type on the phone needs a file module that is not in this build yet. Open it from the web app.')
+                    ? setNotice('Preview is unavailable for this file type in this build. Open it on the web app.')
                     : setPreview(a)
                 }
                 accessibilityRole="button"
@@ -258,7 +278,7 @@ export function FilesTab({scope, taskId}: Props): React.JSX.Element {
             )}
             {canAttach && (
               <Pressable
-                onPress={() => remove(a)}
+                onPress={() => setConfirmRemove(a)}
                 disabled={removing === a.id}
                 accessibilityRole="button"
                 accessibilityLabel={`Remove ${a.originalFileName}`}
@@ -272,6 +292,25 @@ export function FilesTab({scope, taskId}: Props): React.JSX.Element {
           </View>
         );
       })}
+
+      {notice != null && <Toast message={notice} />}
+
+      {confirmRemove != null && (
+        <ConfirmActionSheet
+          visible
+          title="Remove file?"
+          summary={`“${confirmRemove.originalFileName}” will be removed from this task.`}
+          confirmLabel="Remove"
+          destructive
+          busy={removing === confirmRemove.id}
+          onClose={() => setConfirmRemove(null)}
+          onConfirm={() => {
+            const target = confirmRemove;
+            setConfirmRemove(null);
+            void executeRemove(target);
+          }}
+        />
+      )}
 
       {linkOpen && (
         <LinkAssetSheet
@@ -347,15 +386,24 @@ function LinkAssetSheet({scope, taskId, onClose, onLinked}: {scope: ConfirmedSco
   };
 
   return (
-    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={[styles.sheet, {backgroundColor: tokens.canvas}]}>
-        <Text variant="headingSm" accessibilityRole="header">
-          Link a stored file
-        </Text>
-        <Text variant="bodySm" color="secondary">
-          Files uploaded to this workspace have an id. Enter it to attach the same file to this task.
-        </Text>
-        <TextInput
+    <Sheet
+      title="Link a stored file"
+      subtitle="Enter a workspace file id to attach it to this task."
+      onClose={onClose}
+      footer={
+        <View style={styles.sheetFooter}>
+          <Button label="Cancel" variant="secondary" onPress={onClose} />
+          {asset == null ? (
+            <Button label="Find file" loading={busy} onPress={() => void look()} />
+          ) : (
+            <Button label="Attach to task" loading={busy} onPress={() => void link()} />
+          )}
+        </View>
+      }
+    >
+      <View style={styles.sheetBody}>
+        <TextField
+          label="File id"
           value={assetId}
           onChangeText={t => {
             setAssetId(t);
@@ -364,34 +412,25 @@ function LinkAssetSheet({scope, taskId, onClose, onLinked}: {scope: ConfirmedSco
           autoCapitalize="none"
           autoCorrect={false}
           placeholder="File id"
-          placeholderTextColor={tokens.textMuted}
+          error={error}
           accessibilityLabel="File id"
-          style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
         />
         {asset != null && (
-          <View style={[styles.box, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
-            <Text>{asset.originalFileName}</Text>
+          <View style={[styles.box, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+            <Text variant="labelMd">{asset.originalFileName}</Text>
             <Text variant="bodySm" color="muted">
               {asset.mimeType} · {formatBytes(asset.sizeBytes)}
             </Text>
           </View>
         )}
-        {error != null && (
-          <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
-            {error}
-          </Text>
-        )}
-        <View style={styles.actions}>
-          <Button label="Cancel" variant="ghost" onPress={onClose} />
-          {asset == null ? <Button label="Find file" loading={busy} onPress={() => void look()} /> : <Button label="Attach to task" loading={busy} onPress={() => void link()} />}
-        </View>
       </View>
-    </Modal>
+    </Sheet>
   );
 }
 
 function PreviewSheet({attachment, onClose}: {attachment: TaskAttachment; onClose: () => void}): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const kind = previewKind(attachment.mimeType, attachment.sizeBytes);
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -419,7 +458,16 @@ function PreviewSheet({attachment, onClose}: {attachment: TaskAttachment; onClos
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={[styles.sheet, {backgroundColor: tokens.canvas}]}>
+      <View
+        style={[
+          styles.sheet,
+          {
+            backgroundColor: tokens.canvas,
+            paddingTop: Math.max(insets.top, spacing.base),
+            paddingBottom: Math.max(insets.bottom, spacing.base),
+          },
+        ]}
+      >
         <View style={styles.previewHead}>
           <Text variant="headingSm" numberOfLines={1} style={styles.flex}>
             {attachment.originalFileName}
@@ -430,10 +478,10 @@ function PreviewSheet({attachment, onClose}: {attachment: TaskAttachment; onClos
           <Image source={image.source} resizeMode="contain" style={styles.image} accessibilityLabel={`Image ${attachment.originalFileName}`} onError={() => setError('The image could not be loaded.')} />
         )}
         {image != null && !image.ok && <Text color="danger">{image.message}</Text>}
-        {kind === 'text' && text == null && error == null && <ActivityIndicator color={tokens.textMuted} />}
+        {kind === 'text' && text == null && error == null && <ScreenState kind="loading" />}
         {text != null && (
           <ScrollView style={[styles.textBox, {borderColor: tokens.hairline}]}>
-            <Text selectable style={{fontFamily: fontFamilies.monoRegular}}>
+            <Text variant="codeRegular" selectable>
               {text}
             </Text>
           </ScrollView>
@@ -447,15 +495,16 @@ function PreviewSheet({attachment, onClose}: {attachment: TaskAttachment; onClos
 const styles = StyleSheet.create({
   wrap: {gap: spacing.sm},
   flex: {flex: 1},
-  box: {padding: spacing.sm, borderRadius: radius.md, borderWidth: 0.5, gap: spacing.xs},
+  box: {padding: spacing.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, gap: spacing.xs},
   actions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center'},
   uploadRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
   failed: {gap: spacing.xs},
-  file: {flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderRadius: radius.md, borderWidth: 0.5, gap: spacing.xs},
+  file: {flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, gap: spacing.xs},
   iconBtn: {minWidth: 56, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
-  sheet: {flex: 1, padding: spacing.base, gap: spacing.sm},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
+  sheet: {flex: 1, paddingHorizontal: spacing.base, gap: spacing.sm},
+  sheetBody: {paddingHorizontal: spacing.base, paddingVertical: spacing.sm, gap: spacing.sm},
+  sheetFooter: {flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   previewHead: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
   image: {flex: 1, width: '100%'},
-  textBox: {flex: 1, borderWidth: 0.5, borderRadius: radius.md, padding: spacing.sm},
+  textBox: {flex: 1, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.sm},
 });

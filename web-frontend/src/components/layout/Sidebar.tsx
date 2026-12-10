@@ -56,6 +56,7 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
     dashboardContext,
     workspaceEpoch,
     hasPermission,
+    isModuleEnabled,
     isExternalClientOnly,
     isLoading,
   } = useWorkspace();
@@ -70,15 +71,31 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
 
   const loadCounts = useCallback(async () => {
     if (!activeWorkspaceId || isExternalClientOnly) return;
+    const isPersonalWs = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
+    const isGuestMember =
+      (activePermissionMatrix?.memberType || '').toUpperCase() === 'GUEST' ||
+      (activePermissionMatrix?.role?.key || '').toUpperCase() === 'GUEST';
+    const canFetchTasks = isModuleEnabled('tasks') && hasPermission('task.read');
+    const canFetchProjects = isModuleEnabled('projects') && (hasPermission('project.read') || hasPermission('projects.view'));
+    const canFetchApprovals =
+      !isPersonalWs &&
+      !isGuestMember &&
+      isModuleEnabled('approvals') &&
+      hasPermission('approval.read');
+
     const [notifRes, todayRes, upcomingRes, projectsRes, approvalsRes] =
       await Promise.allSettled([
         notificationsApi.getUnreadCount(activeWorkspaceId),
-        tasksApi.getMyTasks('today', activeWorkspaceId),
-        tasksApi.getMyTasks('upcoming', activeWorkspaceId),
-        hasPermission('project.read')
+        canFetchTasks && !isGuestMember
+          ? tasksApi.getMyTasks('today', activeWorkspaceId)
+          : Promise.resolve([]),
+        canFetchTasks && !isGuestMember
+          ? tasksApi.getMyTasks('upcoming', activeWorkspaceId)
+          : Promise.resolve([]),
+        canFetchProjects
           ? projectsApi.getProjects(activeWorkspaceId)
           : Promise.resolve([]),
-        !((activeWorkspace?.type || '').toUpperCase() === 'PERSONAL')
+        canFetchApprovals
           ? approvalsApi.getDashboardSummary(activeWorkspaceId)
           : Promise.resolve(null),
       ]);
@@ -100,7 +117,7 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
       next['/approvals'] = approvalsRes.value.metrics.awaitingMyApproval;
     }
     setNavCounts(next);
-  }, [activeWorkspaceId, isExternalClientOnly, activeWorkspace?.type, hasPermission]);
+  }, [activeWorkspaceId, isExternalClientOnly, activeWorkspace?.type, activePermissionMatrix?.memberType, activePermissionMatrix?.role?.key, hasPermission, isModuleEnabled]);
 
   useEffect(() => {
     setNavCounts({});

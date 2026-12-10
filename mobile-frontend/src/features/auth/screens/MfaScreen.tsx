@@ -98,7 +98,7 @@ export function MfaScreen(): React.JSX.Element {
                 style={[
                   styles.factorTab,
                   activeFactor === factor && {
-                    backgroundColor: tokens.brandPrimary,
+                    backgroundColor: tokens.brandFill,
                   },
                 ]}
                 accessibilityRole="tab"
@@ -107,7 +107,7 @@ export function MfaScreen(): React.JSX.Element {
               >
                 <Text
                   variant="caption"
-                  color={activeFactor === factor ? 'inverse' : 'secondary'}
+                  color={activeFactor === factor ? 'onBrand' : 'secondary'}
                 >
                   {FACTOR_LABELS[factor] ?? factor}
                 </Text>

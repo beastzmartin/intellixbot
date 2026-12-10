@@ -5,24 +5,39 @@
  * server still decides, and a 403 is shown.
  */
 
-import React, {useCallback, useState} from 'react';
-import {Alert, FlatList, Pressable, StyleSheet, TextInput, View} from 'react-native';
+import React, {useCallback, useEffect, useState} from 'react';
+import {FlatList, Platform, Pressable, StyleSheet, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {Modal} from '../../../design/components/Modal';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {TextField} from '../../../design/components/TextField';
+import {Toast} from '../../../design/components/Toast';
+import {spacing, useTheme} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {deleteLabel, fetchLabels, updateLabel} from '../api/collaboration';
 import type {Label} from '../api/schemas';
 
 export function LabelManagerSheet({scope, onClose}: {scope: ConfirmedScope; onClose: () => void}): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const [editing, setEditing] = useState<{id: string; name: string} | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<Label | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (notice == null) {
+      return;
+    }
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   const q = useScopedQuery<Label[]>({
     scope,
     key: ['labels'],
@@ -33,7 +48,7 @@ export function LabelManagerSheet({scope, onClose}: {scope: ConfirmedScope; onCl
   const after = useCallback(
     (ok: boolean, detail: string | undefined) => {
       if (!ok) {
-        Alert.alert('Label not changed', detail ?? 'You may not be allowed to manage labels.');
+        setNotice(detail ?? 'You may not be allowed to manage labels.');
       }
       invalidateScoped(['labels'], scope);
       invalidateScoped(['picker-context'], scope);
@@ -60,32 +75,30 @@ export function LabelManagerSheet({scope, onClose}: {scope: ConfirmedScope; onCl
     }
   };
 
-  const remove = (label: Label): void => {
-    Alert.alert('Delete label?', `“${label.name}” will be removed from every task in this workspace.`, [
-      {text: 'Cancel', style: 'cancel'},
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          void (async () => {
-            setBusy(true);
-            try {
-              const {result, stillCurrent} = await deleteLabel(scope, label.id);
-              if (stillCurrent) {
-                after(result.ok, result.ok ? undefined : result.problem.detail);
-              }
-            } finally {
-              setBusy(false);
-            }
-          })();
-        },
-      },
-    ]);
+  const executeRemove = async (label: Label): Promise<void> => {
+    setBusy(true);
+    try {
+      const {result, stillCurrent} = await deleteLabel(scope, label.id);
+      if (stillCurrent) {
+        after(result.ok, result.ok ? undefined : result.problem.detail);
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={[styles.sheet, {backgroundColor: tokens.canvas}]}>
+      <View
+        style={[
+          styles.sheet,
+          {
+            backgroundColor: tokens.canvas,
+            paddingTop: Platform.OS === 'android' ? Math.max(insets.top, spacing.base) : spacing.base,
+            paddingBottom: Math.max(insets.bottom, spacing.base),
+          },
+        ]}
+      >
         <View style={styles.head}>
           <Text variant="headingSm" accessibilityRole="header">
             Workspace labels
@@ -106,26 +119,29 @@ export function LabelManagerSheet({scope, onClose}: {scope: ConfirmedScope; onCl
             renderItem={({item}) =>
               editing?.id === item.id ? (
                 <View style={[styles.row, {borderBottomColor: tokens.hairline}]}>
-                  <TextInput
-                    value={editing.name}
-                    onChangeText={t => setEditing({id: item.id, name: t})}
-                    autoFocus
-                    maxLength={50}
-                    accessibilityLabel={`New name for ${item.name}`}
-                    style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
-                  />
+                  <View style={styles.flex}>
+                    <TextField
+                      value={editing.name}
+                      onChangeText={t => setEditing({id: item.id, name: t})}
+                      autoFocus
+                      maxLength={50}
+                      accessibilityLabel={`New name for ${item.name}`}
+                    />
+                  </View>
                   <Button label="Save" size="sm" loading={busy} onPress={() => void rename()} />
                   <Button label="Cancel" variant="ghost" size="sm" onPress={() => setEditing(null)} />
                 </View>
               ) : (
                 <View style={[styles.row, {borderBottomColor: tokens.hairline}]}>
-                  <Text style={styles.flex}>{item.name}</Text>
+                  <Text variant="bodyMd" style={styles.flex}>
+                    {item.name}
+                  </Text>
                   <Pressable onPress={() => setEditing({id: item.id, name: item.name})} disabled={busy} accessibilityRole="button" accessibilityLabel={`Rename ${item.name}`} style={styles.btn}>
                     <Text variant="bodySm" color="brand">
                       Rename
                     </Text>
                   </Pressable>
-                  <Pressable onPress={() => remove(item)} disabled={busy} accessibilityRole="button" accessibilityLabel={`Delete ${item.name}`} style={styles.btn}>
+                  <Pressable onPress={() => setConfirmDelete(item)} disabled={busy} accessibilityRole="button" accessibilityLabel={`Delete ${item.name}`} style={styles.btn}>
                     <Text variant="bodySm" color="danger">
                       Delete
                     </Text>
@@ -135,16 +151,32 @@ export function LabelManagerSheet({scope, onClose}: {scope: ConfirmedScope; onCl
             }
           />
         )}
+        {notice != null && <Toast message={notice} />}
+        {confirmDelete != null && (
+          <ConfirmActionSheet
+            visible
+            title="Delete label?"
+            summary={`“${confirmDelete.name}” will be removed from every task in this workspace.`}
+            confirmLabel="Delete"
+            destructive
+            busy={busy}
+            onClose={() => setConfirmDelete(null)}
+            onConfirm={() => {
+              const target = confirmDelete;
+              setConfirmDelete(null);
+              void executeRemove(target);
+            }}
+          />
+        )}
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  sheet: {flex: 1, padding: spacing.base, gap: spacing.sm},
+  sheet: {flex: 1, paddingHorizontal: spacing.base, gap: spacing.sm},
   head: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
-  row: {flexDirection: 'row', alignItems: 'center', minHeight: 52, borderBottomWidth: 0.5, gap: spacing.xs},
+  row: {flexDirection: 'row', alignItems: 'center', minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth, gap: spacing.xs},
   flex: {flex: 1},
   btn: {minWidth: 64, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
-  input: {flex: 1, minHeight: 40, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm},
 });

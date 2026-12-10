@@ -13,16 +13,20 @@
  * - Structural changes are online only.
  */
 
-import React, {useCallback, useMemo, useState} from 'react';
-import {Alert, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {Icon} from '../../../design/components/Icon';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
+import {Toast} from '../../../design/components/Toast';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {queryWorkspaceTasks} from '../../tasks/api/collaboration';
 import {sortOrderForMove} from '../../tasks/collab/structureOps';
@@ -79,6 +83,16 @@ export function StructureTab({
   const [moving, setMoving] = useState<Moving | null>(null);
   const [openList, setOpenList] = useState<TaskListRow | null>(null);
   const [adding, setAdding] = useState<TaskListRow | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<{kind: 'folder' | 'list' | 'group'; id: string; title: string; summary: string} | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (notice == null) {
+      return;
+    }
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const folders = useScopedQuery<Folder[]>({
     scope,
@@ -129,7 +143,7 @@ export function StructureTab({
       if (result.ok) {
         after?.();
       } else {
-        Alert.alert('Not changed', result.problem?.detail ?? 'The server refused this change.');
+        setNotice(result.problem?.detail ?? 'The server refused this change.');
       }
       reloadTree();
       groups.refresh();
@@ -176,7 +190,7 @@ export function StructureTab({
         const w = await moveTaskList(scope, m.row.id, dest);
         // The server answer names the new parent; a mismatch means the move did not land where asked.
         if (w.result.ok && (w.result.data.folderId ?? null) !== dest) {
-          Alert.alert('Moved somewhere else', 'The server placed the list differently; the tree below shows where it is.');
+          setNotice('The server placed the list differently; the tree shows its new location.');
         }
         return w;
       });
@@ -208,10 +222,13 @@ export function StructureTab({
     return (
       <View key={l.id} style={[styles.node, {marginLeft: depth * 12, borderColor: tokens.hairline}]}>
         <Pressable onPress={() => setOpenList(o => (o?.id === l.id ? null : l))} accessibilityRole="button" accessibilityLabel={`List ${l.name}, ${l._count?.tasks ?? 0} tasks`} style={styles.nodeHead}>
-          <Text style={styles.flex}>List · {l.name}</Text>
+          <Text variant="bodyMd" style={styles.flex}>
+            List · {l.name}
+          </Text>
           <Text variant="bodySm" color="muted">
             {l._count?.tasks ?? 0}
           </Text>
+          <Icon name={openList?.id === l.id ? 'chevron-down' : 'chevron-right'} color={tokens.textMuted} size={14} />
         </Pressable>
         <View style={styles.actions}>
           {canListUpdate && <Small label="Up" a11y={`Move ${l.name} up`} disabled={!online || idx <= 0} onPress={() => moveList(l, 'up')} />}
@@ -225,13 +242,13 @@ export function StructureTab({
               label="Delete"
               danger
               disabled={!online}
-              onPress={() => Alert.alert(`Delete list “${l.name}”?`, `${l._count?.tasks ?? 0} task(s) in it are affected.`, [{text: 'Cancel', style: 'cancel'}, {text: 'Delete', style: 'destructive', onPress: () => void run('del', () => deleteTaskList(scope, l.id))}])}
+              onPress={() => setConfirmDelete({kind: 'list', id: l.id, title: `Delete list “${l.name}”?`, summary: `${l._count?.tasks ?? 0} task(s) in it are affected.`})}
             />
           )}
         </View>
         {openList?.id === l.id && (
           <View style={styles.tasks}>
-            {tasks.data == null && <Text variant="bodySm" color="muted">{tasks.status === 'loading' ? 'Loading…' : tasks.error ?? 'Tasks could not be loaded.'}</Text>}
+            {tasks.data == null && (tasks.status === 'loading' ? <SkeletonList rows={3} /> : <Text variant="bodySm" color="muted">{tasks.error ?? 'Tasks could not be loaded.'}</Text>)}
             {tasks.data?.data.length === 0 && <Text variant="bodySm" color="muted">No tasks in this list.</Text>}
             {(tasks.data?.data ?? []).map(t => (
               <Pressable key={t.id} onPress={() => onOpenTask(t.id)} accessibilityRole="link" style={styles.taskRow}>
@@ -255,7 +272,9 @@ export function StructureTab({
     <View key={n.folder.id} style={{marginLeft: (n.depth - 1) * 12}}>
       <View style={[styles.node, {borderColor: tokens.hairline}]}>
         <View style={styles.nodeHead}>
-          <Text style={styles.flex}>Folder · {n.folder.name}</Text>
+          <Text variant="labelMd" style={styles.flex}>
+            Folder · {n.folder.name}
+          </Text>
         </View>
         <View style={styles.actions}>
           {canListCreate && <Small label="+ List" disabled={!online} onPress={() => setNaming({kind: 'list', parentId: n.folder.id, text: ''})} />}
@@ -267,7 +286,7 @@ export function StructureTab({
               label="Delete"
               danger
               disabled={!online}
-              onPress={() => Alert.alert(`Delete folder “${n.folder.name}”?`, 'Its lists and sub-folders are affected; the server decides what happens to them.', [{text: 'Cancel', style: 'cancel'}, {text: 'Delete', style: 'destructive', onPress: () => void run('del', () => deleteFolder(scope, n.folder.id))}])}
+              onPress={() => setConfirmDelete({kind: 'folder', id: n.folder.id, title: `Delete folder “${n.folder.name}”?`, summary: 'Its lists and sub-folders are affected; the server decides what happens to them.'})}
             />
           )}
         </View>
@@ -279,13 +298,22 @@ export function StructureTab({
 
   const loading = folders.data == null || lists.data == null;
   const failed = folders.status === 'denied' || lists.status === 'denied' || folders.status === 'offline' || lists.status === 'offline' || folders.status === 'error' || lists.status === 'error';
-  const input = [styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}];
 
   return (
+    <View style={styles.flex}>
     <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
       {naming != null && (
         <View style={styles.actions}>
-          <TextInput value={naming.text} onChangeText={t => setNaming({...naming, text: t})} autoFocus maxLength={80} placeholder="Name" placeholderTextColor={tokens.textMuted} accessibilityLabel="Name" style={[...input, styles.flex]} />
+          <View style={styles.flex}>
+            <TextField
+              value={naming.text}
+              onChangeText={t => setNaming({...naming, text: t})}
+              autoFocus
+              maxLength={80}
+              placeholder="Name"
+              accessibilityLabel="Name"
+            />
+          </View>
           <Button label="Save" size="sm" loading={busy === 'name'} disabled={!online || naming.text.trim() === ''} onPress={submitName} />
           <Button label="Cancel" variant="ghost" size="sm" onPress={() => setNaming(null)} />
         </View>
@@ -323,7 +351,7 @@ export function StructureTab({
                   label="Delete"
                   danger
                   disabled={!online}
-                  onPress={() => Alert.alert(`Delete group “${g.name}”?`, `${g.taskCount ?? 0} task(s) lose this group.`, [{text: 'Cancel', style: 'cancel'}, {text: 'Delete', style: 'destructive', onPress: () => void run('gdel', () => deleteTaskGroup(scope, project.id, g.id))}])}
+                  onPress={() => setConfirmDelete({kind: 'group', id: g.id, title: `Delete group “${g.name}”?`, summary: `${g.taskCount ?? 0} task(s) lose this group.`})}
                 />
               </View>
             )}
@@ -365,14 +393,39 @@ export function StructureTab({
         />
       )}
     </ScrollView>
+
+    {confirmDelete != null && (
+      <ConfirmActionSheet
+        visible
+        title={confirmDelete.title}
+        summary={confirmDelete.summary}
+        confirmLabel="Delete"
+        destructive
+        busy={busy === 'del' || busy === 'gdel'}
+        onClose={() => setConfirmDelete(null)}
+        onConfirm={() => {
+          const target = confirmDelete;
+          setConfirmDelete(null);
+          if (target.kind === 'list') {
+            void run('del', () => deleteTaskList(scope, target.id));
+          } else if (target.kind === 'folder') {
+            void run('del', () => deleteFolder(scope, target.id));
+          } else {
+            void run('gdel', () => deleteTaskGroup(scope, project.id, target.id));
+          }
+        }}
+      />
+    )}
+
+    {notice != null && <Toast message={notice} />}
+    </View>
   );
 }
 
 function Small({label, a11y, onPress, disabled, danger}: {label: string; a11y?: string; onPress: () => void; disabled?: boolean; danger?: boolean}): React.JSX.Element {
-  const tokens = useTheme();
   return (
     <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={a11y ?? label} accessibilityState={{disabled: disabled === true}} style={styles.small}>
-      <Text variant="bodySm" style={{color: disabled === true ? tokens.textDisabled : danger === true ? tokens.semanticDanger : tokens.brandPrimary}}>
+      <Text variant="bodySm" color={disabled === true ? 'disabled' : danger === true ? 'danger' : 'brand'}>
         {label}
       </Text>
     </Pressable>
@@ -381,13 +434,12 @@ function Small({label, a11y, onPress, disabled, danger}: {label: string; a11y?: 
 
 const styles = StyleSheet.create({
   body: {padding: spacing.base, gap: spacing.xs, paddingBottom: spacing.xl * 2},
-  node: {borderWidth: 0.5, borderRadius: radius.md, paddingHorizontal: spacing.sm, marginBottom: 4},
+  node: {borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.sm, marginBottom: 4},
   nodeHead: {flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.xs},
   flex: {flex: 1},
   actions: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 2},
   small: {minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4},
   tasks: {gap: 2, paddingBottom: spacing.xs},
   taskRow: {flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.xs},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
   section: {marginTop: spacing.base},
 });

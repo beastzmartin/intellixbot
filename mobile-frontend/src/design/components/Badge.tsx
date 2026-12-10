@@ -2,6 +2,7 @@ import React from 'react';
 import {StyleSheet, View} from 'react-native';
 
 import {radius, useTheme} from '../theme';
+import {typographyScale} from '../typography';
 
 import {Text} from './Text';
 
@@ -17,7 +18,7 @@ export function CountBadge({count, tone = 'brand', accessibilityLabel}: {count: 
   const bg = tone === 'danger' ? tokens.dangerFill : tone === 'neutral' ? tokens.surfaceElevated : tokens.brandFill;
   return (
     <View style={[styles.badge, {backgroundColor: bg}]} accessibilityLabel={accessibilityLabel ?? `${count}`}>
-      <Text variant="labelSm" style={[styles.text, {color: tone === 'neutral' ? tokens.textSecondary : tokens.textOnBrand}]}>
+      <Text variant="caption" style={[styles.text, {color: tone === 'neutral' ? tokens.textSecondary : tokens.textOnBrand}]}>
         {count > 99 ? '99+' : String(count)}
       </Text>
     </View>
@@ -33,6 +34,6 @@ export function StatusDot({tone}: {tone: 'success' | 'warning' | 'danger' | 'inf
 
 const styles = StyleSheet.create({
   badge: {minWidth: 20, height: 20, paddingHorizontal: 6, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center'},
-  text: {fontSize: 11, lineHeight: 14, fontVariant: ['tabular-nums']},
+  text: {...typographyScale.caption, lineHeight: 14, fontVariant: ['tabular-nums']},
   dot: {width: 8, height: 8, borderRadius: 4},
 });

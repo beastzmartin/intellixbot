@@ -4241,7 +4241,26 @@ export class AttendanceOperationsService implements OnModuleInit {
 
   // ======================== 9. SLA REMINDERS & ESCALATIONS (DEDUPLICATED) ========================
 
-  async runApprovalSlaSweep(workspaceId: string, actorId?: string | null) {
+  async runApprovalSlaSweep(
+    workspaceId: string,
+    actorId?: string | null,
+    options?: { systemSweep?: boolean },
+  ) {
+    if (!options?.systemSweep) {
+      if (!actorId) {
+        throw new ForbiddenException({
+          code: 'ATTENDANCE_SWEEP_UNAUTHORIZED',
+          message: 'Authenticated workspace approval permission is required to trigger an SLA sweep.',
+        });
+      }
+      const canManage = await this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }).catch(() => false);
+      if (!canManage) {
+        await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_APPROVE, { workspaceId });
+      }
+      if (this.entitlements) {
+        await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
+      }
+    }
     const now = new Date();
     const mcDefaults = await this.getWorkspaceMakerCheckerDefaults(workspaceId);
     const reminderLeadMs = Math.max(1, mcDefaults.slaReminderHours || 24) * 3600_000;

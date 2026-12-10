@@ -13,6 +13,7 @@ import {
 } from '@/lib/navigation/navigation-registry';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { ModuleSwitcher } from './ModuleSwitcher';
+import { useLocationNavVisible } from '@/lib/location-intel/useLocationNav';
 
 const PRESERVED_ACRONYMS = new Set(['HR', 'AI', 'UI', 'QA']);
 
@@ -51,6 +52,7 @@ export function MobileNav({
 
   const {
     activeWorkspace,
+    activeWorkspaceId,
     activePermissionMatrix,
     navigationGroups,
     securityContext,
@@ -58,6 +60,11 @@ export function MobileNav({
     isExternalClientOnly,
   } = useWorkspace();
   const { activeModule, attendanceAvailable, hrmsAvailable } = useModule();
+  const locationNavVisible = useLocationNavVisible(
+    activeWorkspaceId,
+    !!hasPermission?.('location_intel.settings_manage'),
+    ['location_intel.tracked', 'location_intel.live_view', 'location_intel.reports_view', 'location_intel.settings_manage'].some((p) => hasPermission?.(p)),
+  );
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -121,7 +128,9 @@ export function MobileNav({
       .map((g) => ({
         ...g,
         items: g.items.filter(
-          (i) => i.moduleGroup === targetModGroup || i.moduleGroup === 'client',
+          (i) =>
+            (i.moduleGroup === targetModGroup || i.moduleGroup === 'client') &&
+            (i.id !== 'location-intelligence' || locationNavVisible),
         ),
       }))
       .filter((g) => g.items.length > 0);
@@ -134,6 +143,7 @@ export function MobileNav({
     activeModule,
     attendanceAvailable,
     hrmsAvailable,
+    locationNavVisible,
   ]);
 
   return (

@@ -2,8 +2,7 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
-  BadRequestException,
-} from '@nestjs/common';
+  BadRequestException, Optional } from '@nestjs/common';
 import { memberTypeForRole, SCOPED_ACCOUNT_PERMISSIONS } from '../../people/people.constants';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuthorizationService } from './authorization.service';
@@ -15,6 +14,7 @@ import {
   UpdateMemberPermissionOverridesDto,
 } from '../dto/rbac-advanced.dto';
 import { AuditService } from '../../audit/audit.service';
+import { OutboxService } from '../../events/services/outbox.service';
 import {
   PermissionKey,
   PermissionScope,
@@ -31,6 +31,7 @@ export class RolesService {
     private readonly prisma: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly audit: AuditService,
+    @Optional() private readonly outbox?: OutboxService,
   ) {}
 
   async listPermissions() {
@@ -925,6 +926,20 @@ export class RolesService {
     });
 
     this.authz.invalidatePermissionCache(workspaceId, membership.userId);
+
+    await this.outbox
+      ?.recordEvent({
+        eventType: 'workspace.permission.changed',
+        workspaceId,
+        actorId: userId,
+        resourceType: 'workspace',
+        resourceId: workspaceId,
+        data: {
+          targetUserId: membership.userId,
+          change_summary: `${dto.overrides?.length || 0} individual permission setting(s) changed`,
+        },
+      })
+      .catch(() => null);
 
     await this.audit.logEvent({
       userId,

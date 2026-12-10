@@ -1,7 +1,27 @@
+## 91. Notifications overhaul & member lifecycle alerts (2026-12-10)
+
+- **NOTIF-V2-TEAMS (`RESOLVED`)**: org-shared teams now resolve for `SELECTED_TEAMS`/`TEAM_LEADERS` (DEC-332).
+- **N5A-004 (`RESOLVED`)**: `milestone.overdue` dispatched as `MILESTONE`, so the dispatch guard drops it once the milestone closes.
+- **EVD-002 (`RESOLVED`, report-only)**: `TaskEvidenceRetentionService`; owner must set `EVIDENCE_RETENTION_MODE=apply` for it to act (DEC-331).
+- **EVD-003 (`RESOLVED`)**: proof files and signatures must be live attachments of the same task and workspace.
+- **DEPT-004 (`RESOLVED`)**: department page reports each failed section (403/network/other) with Retry.
+- **TEST-002 (`RESOLVED`)**: `cross-tenant-security.e2e-spec.ts` now runs on the real-database AppModule fixture.
+- **AI-CC-001 (`RESOLVED`)**: `ai-control-center.spec.ts` updated; `tasks.ai_comment_transcribe` is now inside the "Voice transcription" set (was outside its switch and price).
+- **DEVDB-001 (`BLOCKED`, owner)**: `task_management_dev` has 6 pending migrations; the first (`20270110000000_remove_automations`) drops automation tables with data, so `prisma migrate deploy` was not run on the dev DB. Owner to decide (back up and apply, or keep).
+- **NOTIF-012 (`INFO`)**: workload threshold is server-wide (`NOTIFICATION_WORKLOAD_THRESHOLD`, default 25); no per-workspace setting yet.
+- **NOTIF-013 (`INFO`)**: an admin adding someone who already has an account goes through an invitation row, so admins see "accepted the invitation" rather than "joined".
+- **VC-002 (`OPEN`, narrowed)**: notification previews of voice-only comments are fixed (`[Voice] …` / `[Voice comment]`); the mobile comment list still needs a voice player.
+
 ## 90. Voice comments (2026-12-10)
 
 - **VC-001 (`INFO`)**: transcription runs during the comment request (same as the existing AI transcribe endpoints); long recordings make posting slower. Max recorder length on web is 5 minutes.
 - **VC-002 (`OPEN`)**: mobile shows voice comments only after its UI is built; until then mobile users see an empty comment body for voice-only comments.
+
+## 90. Module Switcher Hardening & End-to-End RBAC Audit (2026-12-10)
+
+- **SEC-AI-001 (`OPEN`, pre-existing unrelated)**: `backend/test/unit/ai-control-center.spec.ts:275` fails (`featureCatalog()` now includes `tasks.ai_comment_transcribe` added by upstream voice-comment work). Left untouched per audit scope containment.
+- **TEST-TIMEOUT-001 (`INFO`, host load)**: `backend/test/e2e/team-access.e2e-spec.ts:154` sets no explicit per-test timeout (defaults to `5000 ms`) and timed out once under sequential 6-suite PG16 load before passing cleanly (`53.5 s`) with `--testTimeout=15000`.
+- **ENV-MIG-TEST (`INFO`)**: Applied upstream additive migration `20270116000000_task_voice_comments` to `task_management_hierarchy_test` and `task_management_test` so PostgreSQL E2E suites match current Prisma schema.
 
 ## 89. Evidence rules v2 (2026-12-10)
 
@@ -18,6 +38,25 @@
 - **DEPT-004 (`OPEN`)**: department detail page still swallows load errors for members/tasks/activity/reports (`.catch(() => [])`), so a permission error looks like "no data".
 - **OPS-001 (`OPEN`)**: chat, process runs and LMS courses do not exist yet; see `docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md`.
 - **OPS-002 (`INFO`)**: 244 uncommitted files on `feat/mobile-app` from earlier sessions (mobile Graphite v2 + backend permission scoping in hr/hrms/rbac/user-context) are not recorded as finished.
+
+## 87. Mobile design governance audit (2026-12-09, `DEC-326`)
+
+- **UIX-014 (`RESOLVED` — 2026-12-10, `DEC-327`)**: Closed across `mobile-frontend/src/access/capabilities.ts`, `features/workspaces/contextStore.ts`, `api/responses.ts`, and `WorkspaceHomeScreen.tsx`: capabilities, navigation tabs, and home tiles now intersect RBAC permissions with `enabledModules`, `!isOwner => memberModuleAccess`, `excludeForGuest`, and top-level server `navigation.{attendanceAvailable,hrmsAvailable}`. (Original note: `TenantNavigator` tabs checked capabilities only.)
+- **UIX-015 (`OPEN` — duplicate avatar)**: two avatar implementations (`features/account/Avatar.tsx`, `features/tasks/workspace/ui.tsx`); no `AvatarStack`.
+- **UIX-016 (`OPEN` — duplicate form kits)**: `Field`/`Chips` exist in both `components/forms.tsx` and `components/workflow.tsx` alongside `design/components/TextField` and `Chip`; legacy `SheetModal`/`FormSheet` beside `Sheet`.
+- **UIX-017 (`OPEN` — icon scale/stroke drift)**: `Icon` default size 18 and stroke 1.75, `Glyph` stroke 2; off-scale sizes 15, 18, 19, 28 in feature code.
+- **UIX-018 (`OPEN` — tokens vs canonical palette)**: `tokens.ts` still holds Graphite v2 values (canvas #fafafa, accent #3b3bff, status #15803d/#b45309/#b91c1c); canonical values in `.ai/MOBILE_DESIGN_SYSTEM.md` §3 are not yet applied. No `surfaceInverse`, `titleScreen` (24–28/700), `radius` 20, `spacing` 40 or `motion.chart`; metrics use JetBrains Mono via `numericTabular` instead of tabular sans; `sizes.touch` is 44 (target 48).
+- **UIX-019 (`OPEN` — fonts not bundled)**: IBM Plex Sans / JetBrains Mono referenced in `typography.ts` but `assets/fonts/` holds only `FONTS.md` (still true after Graphite v2, previously noted as A17).
+- **UIX-020 (`OPEN` — list virtualisation)**: 78 files under `src/features` use `ScrollView` and many render lists with `.map`; only ~29 use `FlatList`/`SectionList`. Unbounded lists must be audited against `.ai/MOBILE_UI_UX_RULES.md` §8.
+- **UIX-021 (`PENDING` — owner)**: the visual reference image named in the master prompt was not attached; `.ai/MOBILE_DESIGN_REFERENCE.md` §3 waits for it.
+- **UIX-022 (`OPEN` — governance entry not applied)**: the `AGENTS.md` §5 mobile rule and 10-step procedure could not be written by the agent (permission classifier blocks edits to agent-instruction files). The text is drafted (see `.ai/HANDOFF.md`) and duplicated in `.ai/MOBILE_DESIGN_SYSTEM.md` §11. Stale lines remain: `AGENTS.md` §3 "NO PREMATURE MOBILE CODING", `.ai/RULES.md` §2 "DO NOT scaffold mobile code", `.ai/MEMORY.md` §2–3 "Mobile Development: Blocked".
+- **UIX-023 (`INFO` — data gaps for widgets)**: no endpoint for a per-day task completion series, a "my upcoming reminders" feed, or a project health score; those widgets stay `PROPOSED` (`.ai/MOBILE_DASHBOARD_WIDGETS.md`). OpenAPI responses for `/me/analytics`, `/workload`, `/approval-dashboard`, `/me/my-work` carry no response schema, so mobile relies on its own zod schemas.
+
+## 86. Mobile Graphite v2 Full-App UI/UX Transformation & Approved Native Libraries (2026-12-09)
+
+- **UIX-001, UIX-003, UIX-004, UIX-006 & UIX-011 (`RESOLVED` — `DEC-325`)**: Owner approved `react-native-svg@15.11.2`, `lucide-react-native@0.475.0`, `@react-native-community/datetimepicker@8.1.1`, `@react-native-documents/picker@10.1.7`, and `react-native-haptic-feedback@2.3.4`; SVG icons/glyphs/charts/illustrations, native pickers, document picking, and haptics are wired cleanly behind `turboModule.ts` + Web/Jest shims. Full-app Graphite pass eliminated direct RN `Text` imports in `src/features/`, `src/screens/`, and `src/navigation/` (`0` hits), cut explicit `fontSize` overrides to `5` intentional chrome/PIN entries, replaced form `<TextInput>`s (retaining `PhoneInput.tsx` & `OtpInput.tsx`), eliminated option/confirm `Alert.alert` menus (`5` system notices remain), eliminated UI/share `JSON.stringify` dumps, fixed dark-mode contrast, added `<ScreenState kind="error" onRetry>` recovery to `MethodPickerScreen`, and raised HRMS accessibility coverage to **18/18** screens.
+- **UIX-012 (`OPEN` / `REL-BLK-001` — physical device QA)**: Per owner choice, `mobile-frontend/{android,ios}` stay as `NATIVE_CONFIG.md` specifications only, so physical iOS/Android VoiceOver, TalkBack & Dynamic Type (`1.3x`–`1.5x`) visual runtime checks (`UIX-007`) wait until native Xcode/Gradle projects are created; `12` env-gated live integration Jest suites (`72` tests) remain skipped when `MOBILE_API_URL` and QA fixtures are unset.
+- **UIX-013 (`INFO` — intentional controlled modal wrappers & non-fatal linter chatter)**: `12` sheet modal wrappers (`tasks/detail/FilesTab`, `LabelManagerSheet`, `CompletionSheet`, `DeadlinePicker`, `OptionPickerSheet`, `CreateTaskSheet`, `EditTaskSheet`, `StepUpHost`, `projects/tabs/FilesTab`, `ProjectFormSheet`, `components/workflow`, `components/forms`) use `<Modal>` directly with `SafeAreaView`/insets and `useReducedMotion` while standard dialogs use `design/components/Sheet` and `design/components/Modal`. Running `npx eslint` prints benign parser log chatter when `import/resolver` traverses third-party `react-native/Libraries/Types/CodegenTypes.js` Flow syntax (`exit 0`, `0` project ESLint errors).
 
 ## 85. Voroa database move (2026-12-09)
 

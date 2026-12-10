@@ -16,15 +16,19 @@
  */
 
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
 import {DateField} from '../../../components/DateField';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
+import {Icon} from '../../../design/components/Icon';
 import {Modal} from '../../../design/components/Modal';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {outboxQueue} from '../../../infrastructure/offline/outboxQueue';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -106,6 +110,7 @@ function knownNamesOf(task: TaskDetail): Record<string, string> {
 
 export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const online = useIsOnline();
   const canAssign = useCapability('tasks.assign', scope) === 'allowed';
   const canMove = useCapability('tasks.move', scope) === 'allowed';
@@ -122,6 +127,9 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
   const [estimateText, setEstimateText] = useState(task.estimatedMinutes != null ? String(task.estimatedMinutes) : '');
   const [startText, setStartText] = useState(task.startDate?.slice(0, 10) ?? '');
   const [showDeadline, setShowDeadline] = useState(false);
+  const [more, setMore] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [offlineSaved, setOfflineSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [issues, setIssues] = useState<Array<{field: EditableKey | 'other'; message: string}>>([]);
   const [stepErrors, setStepErrors] = useState<EditSaveOutcome['failures']>([]);
@@ -148,6 +156,8 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
     setStepErrors([]);
     setConflict(null);
     setNotice(null);
+    setConfirmDiscard(false);
+    setOfflineSaved(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
@@ -236,8 +246,7 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
         return;
       }
       await outboxQueue.enqueueTaskPatch(scope, {taskId: task.id, expectedVersion: version, patch});
-      Alert.alert('Saved offline', 'Your changes will be sent when you are back online. If someone changes this task first, you will be asked to review.');
-      onClose();
+      setOfflineSaved(true);
       return;
     }
 
@@ -315,29 +324,39 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
       }
       return;
     }
-    Alert.alert('Discard changes?', 'Your edits to this task will be lost.', [
-      {text: 'Keep editing', style: 'cancel'},
-      {text: 'Discard', style: 'destructive', onPress: onClose},
-    ]);
+    setConfirmDiscard(true);
   }, [dirty, saving, onClose]);
 
   const issueFor = (k: EditableKey): string | null => issues.find(i => i.field === k)?.message ?? null;
   const otherIssues = issues.filter(i => i.field === 'other');
 
-  const pickerFields = [
+  const primaryPickerFields = [
     'status',
     'priority',
-    ...(canMove ? (['project', 'taskList'] as const) : []),
     ...(canAssign ? (['assignees'] as const) : []),
+  ] as const;
+
+  const secondaryPickerFields = [
+    ...(canMove ? (['project', 'taskList'] as const) : []),
     ...(canLabel ? (['labels'] as const) : []),
   ] as const;
 
+  const moreSetCount = (startText.trim() !== '' ? 1 : 0) + (estimateText.trim() !== '' ? 1 : 0) + labels.length;
+
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={dismiss}>
-      <KeyboardAvoidingView style={[styles.flex, {backgroundColor: tokens.canvas}]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView
+        style={[
+          styles.flex,
+          {backgroundColor: tokens.canvas, paddingTop: Platform.OS === 'android' ? insets.top : 0},
+        ]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <View style={[styles.header, {borderBottomColor: tokens.hairline}]}>
           <Pressable onPress={dismiss} style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Cancel editing">
-            <Text color="secondary">Cancel</Text>
+            <Text variant="bodyLg" color="secondary">
+              Cancel
+            </Text>
           </Pressable>
           <Text variant="headingSm" accessibilityRole="header">
             Edit task
@@ -350,11 +369,17 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
             accessibilityLabel={online ? 'Save changes' : 'Save changes offline'}
             accessibilityState={{disabled: !dirty || saving || conflict != null, busy: saving}}
           >
-            <Text color={!dirty || conflict != null ? 'disabled' : 'brand'}>{saving ? 'Saving…' : 'Save'}</Text>
+            <Text variant="labelMd" color={!dirty || conflict != null ? 'disabled' : 'brand'}>
+              {saving ? 'Saving…' : 'Save'}
+            </Text>
           </Pressable>
         </View>
 
-        <ScrollView style={styles.flex} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={[styles.body, {paddingBottom: Math.max(insets.bottom, spacing.xl)}]}
+          keyboardShouldPersistTaps="handled"
+        >
           {!online && (
             <Banner tone="warning" text="Offline. Text, status, priority, dates and estimate can be saved and sent later." />
           )}
@@ -386,7 +411,9 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
 
           {stepErrors.length > 0 && (
             <View style={[styles.errorBox, {borderColor: tokens.semanticDanger, backgroundColor: tokens.semanticDangerSurface}]} accessibilityRole="alert">
-              <Text color="danger">Some changes were not saved:</Text>
+              <Text variant="labelMd" color="danger">
+                Some changes were not saved:
+              </Text>
               {stepErrors.map((f, i) => (
                 <Text key={`${f.step}-${i}`} variant="bodySm" color="danger">
                   {STEP_NAMES[f.step]}: {f.message}
@@ -398,47 +425,38 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
             </View>
           )}
 
-          <Field label="Title" error={issueFor('title')}>
-            <TextInput
-              value={draft.title}
-              onChangeText={t => set('title', t)}
-              maxLength={255}
-              accessibilityLabel="Title"
-              style={[styles.input, {borderColor: issueFor('title') != null ? tokens.semanticDanger : tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
-            />
-          </Field>
+          <TextField
+            label="Title"
+            value={draft.title}
+            onChangeText={t => set('title', t)}
+            maxLength={255}
+            error={issueFor('title')}
+            accessibilityLabel="Title"
+          />
 
-          <Field label="Description" error={issueFor('description')}>
-            <TextInput
-              value={draft.description ?? ''}
-              onChangeText={t => set('description', t)}
-              multiline
-              textAlignVertical="top"
-              maxLength={20000}
-              accessibilityLabel="Description"
-              style={[styles.input, styles.multiline, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
-            />
-          </Field>
+          <TextField
+            label="Description"
+            value={draft.description ?? ''}
+            onChangeText={t => set('description', t)}
+            multiline
+            numberOfLines={4}
+            maxLength={20000}
+            error={issueFor('description')}
+            accessibilityLabel="Description"
+          />
 
           <TaskPickerFields
             scope={scope}
             enabled={visible}
             values={pickerValues}
             onChange={onPickerChange}
-            fields={pickerFields}
+            fields={primaryPickerFields}
             knownNames={knownNames}
             fieldErrors={{
               status: issueFor('statusId') ?? undefined,
               priority: issueFor('priority') ?? undefined,
-              project: issueFor('projectId') ?? undefined,
-              taskList: issueFor('taskListId') ?? undefined,
             }}
           />
-          {!canMove && (
-            <Text variant="bodySm" color="muted">
-              Moving this task to another project needs the “move tasks” permission.
-            </Text>
-          )}
 
           <Pressable
             onPress={() => setShowDeadline(true)}
@@ -446,8 +464,15 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
             accessibilityLabel={`Due date: ${draft.dueDate != null ? draft.dueDate.slice(0, 10) : 'none'}`}
             style={[styles.row, {borderBottomColor: tokens.hairline}]}
           >
-            <Text color="secondary">Due date</Text>
-            <Text>{draft.dueDate != null ? `${draft.dueDate.slice(0, 10)}${draft.isAllDay ? '' : ` ${draft.dueDate.slice(11, 16)}`}` : 'None'}</Text>
+            <Text variant="bodyMd" color="secondary">
+              Due date
+            </Text>
+            <View style={styles.rowRight}>
+              <Text variant="bodyMd" color={draft.dueDate != null ? 'primary' : 'muted'}>
+                {draft.dueDate != null ? `${draft.dueDate.slice(0, 10)}${draft.isAllDay ? '' : ` ${draft.dueDate.slice(11, 16)}`}` : 'None'}
+              </Text>
+              <Icon name="chevron-right" color={tokens.textMuted} size={14} />
+            </View>
           </Pressable>
           {issueFor('dueDate') != null && (
             <Text variant="bodySm" color="danger">
@@ -455,17 +480,42 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
             </Text>
           )}
 
-          <DateField label="Start date" value={startText} onChange={setStartText} error={issueFor('startDate')} />
+          <MoreOptionsToggle
+            expanded={more}
+            onToggle={() => setMore(v => !v)}
+            summary={moreSetCount > 0 ? `${moreSetCount} set` : 'Project, list, labels, start date, estimate'}
+          >
+            {secondaryPickerFields.length > 0 && (
+              <TaskPickerFields
+                scope={scope}
+                enabled={visible}
+                values={pickerValues}
+                onChange={onPickerChange}
+                fields={secondaryPickerFields}
+                knownNames={knownNames}
+                fieldErrors={{
+                  project: issueFor('projectId') ?? undefined,
+                  taskList: issueFor('taskListId') ?? undefined,
+                }}
+              />
+            )}
+            {!canMove && (
+              <Text variant="bodySm" color="muted">
+                Moving this task to another project needs the “move tasks” permission.
+              </Text>
+            )}
 
-          <Field label="Estimate (minutes)" error={issueFor('estimatedMinutes')}>
-            <TextInput
+            <DateField label="Start date" value={startText} onChange={setStartText} error={issueFor('startDate')} />
+
+            <TextField
+              label="Estimate (minutes)"
               value={estimateText}
               onChangeText={t => setEstimateText(t.replace(/[^0-9]/g, '').slice(0, 6))}
               keyboardType="number-pad"
+              error={issueFor('estimatedMinutes')}
               accessibilityLabel="Estimate in minutes"
-              style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
             />
-          </Field>
+          </MoreOptionsToggle>
 
           {otherIssues.map((i, idx) => (
             <Text key={idx} variant="bodySm" color="danger">
@@ -492,23 +542,37 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
           onDismiss={() => setShowDeadline(false)}
         />
       )}
-    </Modal>
-  );
-}
 
-function Field({label, error, children}: {label: string; error: string | null; children: React.ReactNode}): React.JSX.Element {
-  return (
-    <View style={styles.field}>
-      <Text variant="labelSm" color="secondary">
-        {label}
-      </Text>
-      {children}
-      {error != null && (
-        <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
-          {error}
-        </Text>
-      )}
-    </View>
+      <ConfirmActionSheet
+        visible={confirmDiscard}
+        title="Discard changes?"
+        summary="Your edits to this task will be lost."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        destructive
+        onClose={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          onClose();
+        }}
+      />
+
+      <ConfirmActionSheet
+        visible={offlineSaved}
+        title="Saved offline"
+        summary="Your changes will be sent when you are back online. If someone changes this task first, you will be asked to review."
+        confirmLabel="Done"
+        cancelLabel="Keep editing"
+        onClose={() => {
+          setOfflineSaved(false);
+          onClose();
+        }}
+        onConfirm={() => {
+          setOfflineSaved(false);
+          onClose();
+        }}
+      />
+    </Modal>
   );
 }
 
@@ -547,14 +611,12 @@ function ConflictPanel({view, onUseLatest, onReapply}: {view: ConflictView; onUs
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: 0.5},
-  headerBtn: {minWidth: 64, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
-  body: {padding: spacing.base, gap: spacing.sm, paddingBottom: spacing.xl * 2},
-  field: {gap: 4},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
-  multiline: {minHeight: 96, paddingTop: spacing.sm},
-  row: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 48, borderBottomWidth: 0.5},
-  banner: {padding: spacing.sm, borderRadius: radius.md, borderWidth: 0.5},
+  header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth},
+  headerBtn: {minWidth: 64, minHeight: 44, justifyContent: 'center'},
+  body: {padding: spacing.base, gap: spacing.sm},
+  row: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 48, borderBottomWidth: StyleSheet.hairlineWidth},
+  rowRight: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  banner: {padding: spacing.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth},
   errorBox: {padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, gap: 4},
   conflict: {padding: spacing.base, borderRadius: radius.md, borderWidth: 1, gap: spacing.xs},
   conflictActions: {flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs, flexWrap: 'wrap'},

@@ -14,14 +14,17 @@
  */
 
 import React, {useEffect, useMemo, useState} from 'react';
-import {ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View} from 'react-native';
+import {ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {Button} from '../../../design/components/Button';
+import {Icon} from '../../../design/components/Icon';
 import {Modal} from '../../../design/components/Modal';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {pageOptions, type PickerOption} from '../collab/pickerState';
 
 export type PickerLoadState = 'loading' | 'ready' | 'denied' | 'offline' | 'error';
@@ -62,6 +65,7 @@ export function OptionPickerSheet({
   createLabel = 'Create',
 }: Props): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const [search, setSearch] = useState('');
   const [pages, setPages] = useState(1);
   const [picked, setPicked] = useState<string[]>([...selected]);
@@ -123,35 +127,49 @@ export function OptionPickerSheet({
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onDismiss}>
-      <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
-        <View style={[styles.header, {borderBottomColor: tokens.hairline}]}>
+      <KeyboardAvoidingView
+        style={[
+          styles.container,
+          {backgroundColor: tokens.canvas, paddingTop: Platform.OS === 'android' ? insets.top : 0},
+        ]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View style={[styles.header, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}>
           <Pressable onPress={onDismiss} style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Cancel">
-            <Text color="secondary">Cancel</Text>
+            <Text variant="labelMd" color="secondary">
+              Cancel
+            </Text>
           </Pressable>
-          <Text variant="headingSm" accessibilityRole="header">
+          <Text variant="headingSm" accessibilityRole="header" numberOfLines={1} style={styles.headerTitle}>
             {title}
           </Text>
           {mode === 'multiple' ? (
-            <Pressable onPress={() => onConfirm(picked)} style={styles.headerBtn} accessibilityRole="button" accessibilityLabel={`Done, ${picked.length} selected`}>
-              <Text color="brand">Done</Text>
+            <Pressable
+              onPress={() => onConfirm(picked)}
+              style={styles.headerBtn}
+              accessibilityRole="button"
+              accessibilityLabel={`Done, ${picked.length} selected`}
+            >
+              <Text variant="labelMd" color="brand">
+                Done
+              </Text>
             </Pressable>
           ) : (
             <View style={styles.headerBtn} />
           )}
         </View>
 
-        <TextInput
-          value={search}
-          onChangeText={t => {
-            setSearch(t);
-            setPages(1);
-          }}
-          placeholder="Search"
-          placeholderTextColor={tokens.textMuted}
-          accessibilityLabel={`Search ${title.toLowerCase()}`}
-          autoCorrect={false}
-          style={[styles.search, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
-        />
+        <View style={styles.searchWrap}>
+          <SearchField
+            value={search}
+            onChangeText={t => {
+              setSearch(t);
+              setPages(1);
+            }}
+            placeholder="Search"
+            accessibilityLabel={`Search ${title.toLowerCase()}`}
+          />
+        </View>
 
         {onCreate != null && trimmed !== '' && !exactExists && (
           <View style={styles.createRow}>
@@ -172,20 +190,27 @@ export function OptionPickerSheet({
         )}
 
         {state === 'loading' && all.length === 0 ? (
-          <ScreenState kind="loading" />
+          <SkeletonList rows={6} label={`Loading ${title.toLowerCase()}`} />
         ) : state !== 'ready' && all.length === 0 ? (
-          <ScreenState kind={state === 'denied' ? 'denied' : state === 'offline' ? 'offline' : 'error'} message={errorMessage ?? null} {...(onRetry != null ? {onRetry} : {})} />
+          <ScreenState
+            kind={state === 'denied' ? 'denied' : state === 'offline' ? 'offline' : 'error'}
+            message={errorMessage ?? null}
+            {...(onRetry != null ? {onRetry} : {})}
+          />
         ) : (
           <FlatList
             data={page.items}
             keyExtractor={o => o.id}
             keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{paddingBottom: insets.bottom + spacing.xl}}
             ListHeaderComponent={
               allowClear === true && mode === 'single' && trimmed === '' ? (
                 <OptionRow label="None" selected={selected.length === 0} onPress={() => onConfirm([])} />
               ) : null
             }
-            ListEmptyComponent={<ScreenState kind={trimmed === '' ? 'empty' : 'empty-search'} message={trimmed === '' ? emptyMessage ?? null : null} />}
+            ListEmptyComponent={
+              <ScreenState kind={trimmed === '' ? 'empty' : 'empty-search'} message={trimmed === '' ? emptyMessage ?? null : null} />
+            }
             ListFooterComponent={
               page.hasMore ? (
                 <View style={styles.more}>
@@ -206,7 +231,7 @@ export function OptionPickerSheet({
             )}
           />
         )}
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -231,35 +256,70 @@ function OptionRow({
       accessibilityRole={multiple === true ? 'checkbox' : 'button'}
       accessibilityState={multiple === true ? {checked: selected} : {selected}}
       accessibilityLabel={detail != null ? `${label}, ${detail}` : label}
-      style={({pressed}) => [styles.row, {borderBottomColor: tokens.hairline, backgroundColor: pressed ? tokens.surfaceElevated : tokens.surface}]}
+      style={({pressed}) => [
+        styles.row,
+        {borderBottomColor: tokens.hairline, backgroundColor: pressed ? tokens.surfacePressed : tokens.surface},
+      ]}
     >
       <View style={styles.rowBody}>
-        <Text>{label}</Text>
+        <Text variant="bodyMd">{label}</Text>
         {detail != null && (
           <Text variant="bodySm" color="muted">
             {detail}
           </Text>
         )}
       </View>
-      <View
-        style={[
-          multiple === true ? styles.check : styles.radio,
-          {borderColor: selected ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: selected ? tokens.brandPrimary : 'transparent'},
-        ]}
-      />
+      {multiple === true ? (
+        <View
+          style={[
+            styles.check,
+            {
+              borderColor: selected ? tokens.brandFill : tokens.borderDefault,
+              backgroundColor: selected ? tokens.brandFill : 'transparent',
+            },
+          ]}
+        >
+          {selected && <Icon name="check" color={tokens.textOnBrand} size={12} />}
+        </View>
+      ) : (
+        <View
+          style={[
+            styles.radio,
+            {borderColor: selected ? tokens.brandPrimary : tokens.borderDefault},
+          ]}
+        >
+          {selected && <View style={[styles.radioDot, {backgroundColor: tokens.brandPrimary}]} />}
+        </View>
+      )}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   container: {flex: 1},
-  header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: 0.5},
-  headerBtn: {minWidth: 64, minHeight: 44, justifyContent: 'center', alignItems: 'center'},
-  search: {margin: spacing.base, minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.base,
+    paddingVertical: spacing.xs,
+    borderBottomWidth: hairlineWidth,
+  },
+  headerBtn: {minWidth: 64, minHeight: sizes.touch, justifyContent: 'center', alignItems: 'center'},
+  headerTitle: {flex: 1, textAlign: 'center'},
+  searchWrap: {padding: spacing.base, paddingBottom: spacing.sm},
   createRow: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm, gap: spacing.xs},
-  row: {flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: spacing.base, borderBottomWidth: 0.5, gap: spacing.sm},
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 52,
+    paddingHorizontal: spacing.base,
+    borderBottomWidth: hairlineWidth,
+    gap: spacing.sm,
+  },
   rowBody: {flex: 1, gap: 2},
-  check: {width: 20, height: 20, borderRadius: 4, borderWidth: 1.5},
-  radio: {width: 20, height: 20, borderRadius: 10, borderWidth: 1.5},
+  check: {width: 20, height: 20, borderRadius: radius.sm, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center'},
+  radio: {width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center'},
+  radioDot: {width: 10, height: 10, borderRadius: 5},
   more: {padding: spacing.base, alignItems: 'center'},
 });

@@ -5,21 +5,23 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useState} from 'react';
-import {FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View} from 'react-native';
+import {FlatList, Pressable, RefreshControl, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {Chips, FormSheet, MAX_COLUMN, Notice, TextAction} from '../../../components/workflow';
 import {Button} from '../../../design/components/Button';
+import {FloatingActionButton} from '../../../design/components/FloatingActionButton';
+import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
 import {Segmented} from '../../../design/components/Segmented';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
 import type {IdeasStackParamList} from '../../../navigation/types';
 import {Avatar} from '../../account/Avatar';
 import {TONE_TEXT} from '../../approvals/components/ApprovalRow';
 import {relativeTime} from '../../approvals/logic';
-import {IconButton, Skeleton} from '../../tasks/workspace/ui';
+import {Skeleton} from '../../tasks/workspace/ui';
 import {useScope} from '../../workspaces';
 import {QuickIdeaCaptureSheet} from '../components/QuickIdeaCaptureSheet';
 import {useIdeasInbox} from '../hooks/useIdeas';
@@ -135,17 +137,21 @@ export function IdeasHomeScreen({navigation}: Props): React.JSX.Element {
         <View style={[styles.header, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}>
           <Segmented options={IDEA_VIEWS} value={view as (typeof IDEA_VIEWS)[number]['value']} onChange={setView} />
           <View style={styles.searchRow}>
-            <TextInput
-              value={text}
-              onChangeText={setText}
-              placeholder="Search ideas"
-              placeholderTextColor={tokens.textMuted}
-              accessibilityLabel="Search ideas"
-              returnKeyType="search"
-              style={[styles.search, {color: tokens.textPrimary, backgroundColor: tokens.canvas, borderColor: tokens.borderDefault}]}
+            <View style={styles.flex}>
+              <SearchField
+                value={text}
+                onChangeText={setText}
+                placeholder="Search ideas"
+                accessibilityLabel="Search ideas"
+              />
+            </View>
+            <IconButton
+              icon="filter"
+              label={count > 0 || filters.sort !== '' ? `Filter and sort, ${count} active` : 'Filter and sort'}
+              active={count > 0 || filters.sort !== ''}
+              badge={count > 0 || filters.sort !== ''}
+              onPress={() => setFiltersOpen(true)}
             />
-            <IconButton icon="filter" label={count > 0 ? `Filter and sort, ${count} active` : 'Filter and sort'} active={count > 0 || filters.sort !== ''} onPress={() => setFiltersOpen(true)} />
-            {canCreate && <IconButton icon="plus" label="New idea" onPress={() => setCapture({draft: null})} color={tokens.brandPrimary} />}
           </View>
           <View style={styles.summary}>
             <Text variant="bodySm" color="secondary" style={styles.flex}>
@@ -180,11 +186,12 @@ export function IdeasHomeScreen({navigation}: Props): React.JSX.Element {
             data={items}
             keyExtractor={i => i.id}
             renderItem={({item}) => <IdeaRow idea={item} meta={meta.data} onPress={() => open(item.id)} />}
-            refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={tokens.brandPrimary} />}
+            refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={tokens.brandFill} />}
             onEndReached={list.hasMore ? list.loadMore : undefined}
             onEndReachedThreshold={0.4}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
+            contentContainerStyle={canCreate ? styles.listContent : undefined}
             ListEmptyComponent={
               <ScreenState
                 kind={narrowed ? 'empty-search' : 'empty'}
@@ -222,6 +229,7 @@ export function IdeasHomeScreen({navigation}: Props): React.JSX.Element {
           }
         }}
       />
+      {canCreate && <FloatingActionButton accessibilityLabel="New idea" onPress={() => setCapture({draft: null})} />}
     </View>
   );
 }
@@ -230,8 +238,8 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   column: {flex: 1, width: '100%', maxWidth: MAX_COLUMN, alignSelf: 'center'},
   header: {borderBottomWidth: hairlineWidth},
-  searchRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingLeft: spacing.base, paddingRight: spacing.xs},
-  search: {flex: 1, height: 40, borderWidth: hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.md, fontFamily: fontFamilies.sansRegular, fontSize: 16},
+  searchRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.base, paddingBottom: spacing.xs},
+  listContent: {paddingBottom: 88},
   summary: {flexDirection: 'row', alignItems: 'center', minHeight: 36, paddingHorizontal: spacing.base},
   row: {flexDirection: 'row', gap: spacing.md, paddingHorizontal: spacing.base, paddingVertical: spacing.md, borderBottomWidth: hairlineWidth},
   rowBody: {flex: 1, gap: 3},

@@ -973,7 +973,12 @@ export function resolveAuthorizedNavigation(params: {
     !isPersonal &&
     !isGuest &&
     !params.isExternalClientOnly &&
-    items.some((i) => i.moduleGroup === 'attendance');
+    (isModAllowed('attendance') || isModAllowed('leave')) &&
+    items.some(
+      (i) =>
+        i.moduleGroup === 'attendance' &&
+        (i.requiredModule === 'attendance' || i.requiredModule === 'leave'),
+    );
 
   const hrmsAvailable =
     !isPersonal &&

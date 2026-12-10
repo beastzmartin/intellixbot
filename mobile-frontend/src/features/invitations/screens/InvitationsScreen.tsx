@@ -7,16 +7,19 @@
  */
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Alert, FlatList, RefreshControl, StyleSheet, View} from 'react-native';
+import {FlatList, RefreshControl, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import type {PendingInvitation, SentInvitation} from '../../../api/responses';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState, type ScreenStateKind} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
+import {Toast} from '../../../design/components/Toast';
 import {spacing, useTheme} from '../../../design/theme';
 import {InvitationManageSheet} from '../../people/screens/InvitationManageSheet';
 import {useOptionalScope, workspaceContext} from '../../workspaces';
@@ -107,14 +110,16 @@ function ReceivedList(): React.JSX.Element {
     if (busyRef.current) {return;} // one action at a time; prevents double submits
     busyRef.current = true;
     setBusyId(inv.id);
+    setError(null);
     const r = action === 'accept' ? await acceptInvitation(inv.id) : await declineInvitation(inv.id);
     busyRef.current = false;
     if (!mounted.current) {return;}
     setBusyId(null);
     if (!r.ok) {
-      Alert.alert(
-        action === 'accept' ? 'Couldn’t accept' : 'Couldn’t decline',
-        r.isNetworkError ? 'You are offline. Nothing was changed.' : invitationErrorMessage(r.problem.code, r.problem.detail),
+      setError(
+        r.isNetworkError
+          ? 'You are offline. Nothing was changed.'
+          : invitationErrorMessage(r.problem.code, r.problem.detail),
       );
     }
     // Canonical state either way: the invitation list and the eligible contexts.
@@ -122,6 +127,9 @@ function ReceivedList(): React.JSX.Element {
     void workspaceContext.revalidate();
   };
 
+  if (status === 'loading') {
+    return <SkeletonList rows={5} leading="circle" label="Loading received invitations" />;
+  }
   if (status !== 'ready') {
     return <ScreenState kind={status} message={error} onRetry={() => void load('initial')} />;
   }
@@ -130,6 +138,13 @@ function ReceivedList(): React.JSX.Element {
       data={items ?? []}
       keyExtractor={i => i.id}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load('refresh')} />}
+      ListHeaderComponent={
+        error != null ? (
+          <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite" style={styles.note}>
+            {error}
+          </Text>
+        ) : null
+      }
       ListEmptyComponent={<ScreenState kind="empty" message="No invitations are waiting for you." />}
       renderItem={({item}) => {
         const destination = item.workspace?.name ?? item.organization?.name ?? 'A workspace';
@@ -179,9 +194,19 @@ function SentList({scope}: {scope: ConfirmedScope}): React.JSX.Element {
   const busyRef = useRef(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [managing, setManaging] = useState<SentInvitation | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<SentInvitation | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const canEditInvite = useCapability('invitations.edit') === 'allowed';
   const canExtendInvite = useCapability('invitations.extend') === 'allowed';
   const canManage = canEditInvite || canExtendInvite;
+
+  useEffect(() => {
+    if (toastMessage == null) {
+      return;
+    }
+    const timer = setTimeout(() => setToastMessage(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
 
   const run = async (inv: SentInvitation, action: 'resend' | 'revoke'): Promise<void> => {
     if (busyRef.current) {return;}
@@ -193,26 +218,22 @@ function SentList({scope}: {scope: ConfirmedScope}): React.JSX.Element {
     if (!stillCurrent) {return;} // the write belongs to its original scope; that UI is gone
     setBusyId(null);
     if (!result.ok) {
-      Alert.alert(
-        action === 'resend' ? 'Couldn’t resend' : 'Couldn’t revoke',
+      setToastMessage(
         result.isNetworkError
           ? 'You are offline. Check the list before trying again.'
           : invitationErrorMessage(result.problem.code, result.problem.detail),
       );
+    } else {
+      setToastMessage(action === 'resend' ? 'Invitation sent again.' : 'Invitation revoked.');
     }
     invalidateScoped(['invitations'], scope);
     q.refresh();
   };
 
-  const confirmRevoke = (inv: SentInvitation): void => {
-    const who = inv.fullName ?? inv.recipientEmail ?? inv.recipientPhoneNumber ?? 'this person';
-    Alert.alert('Revoke invitation?', `${who} won’t be able to join ${scope.workspaceName} with it.`, [
-      {text: 'Cancel', style: 'cancel'},
-      {text: 'Revoke', style: 'destructive', onPress: () => void run(inv, 'revoke')},
-    ]);
-  };
-
   if (q.data == null) {
+    if (q.status === 'loading') {
+      return <SkeletonList rows={5} leading="circle" label="Loading sent invitations" />;
+    }
     return (
       <ScreenState
         kind={q.status === 'ready' || q.status === 'disabled' ? 'error' : q.status}
@@ -221,6 +242,8 @@ function SentList({scope}: {scope: ConfirmedScope}): React.JSX.Element {
       />
     );
   }
+  const revokeWho =
+    revokeTarget?.fullName ?? revokeTarget?.recipientEmail ?? revokeTarget?.recipientPhoneNumber ?? 'this person';
   return (
     <>
     <FlatList
@@ -247,7 +270,7 @@ function SentList({scope}: {scope: ConfirmedScope}): React.JSX.Element {
                   <Button label="Manage" size="sm" variant="secondary" disabled={busyId != null} accessibilityLabel={`Manage invitation for ${who}`} onPress={() => setManaging(item)} />
                 )}
                 {canRevoke && (
-                  <Button label="Revoke" size="sm" variant="ghost" disabled={busyId != null} onPress={() => confirmRevoke(item)} />
+                  <Button label="Revoke" size="sm" variant="ghost" disabled={busyId != null} onPress={() => setRevokeTarget(item)} />
                 )}
               </View>
             )}
@@ -265,6 +288,24 @@ function SentList({scope}: {scope: ConfirmedScope}): React.JSX.Element {
     {managing != null && (
       <InvitationManageSheet scope={scope} invitation={managing} onClose={() => setManaging(null)} onChanged={() => {setManaging(null); q.refresh();}} />
     )}
+    <ConfirmActionSheet
+      visible={revokeTarget !== null}
+      title="Revoke invitation?"
+      summary={`${revokeWho} won’t be able to join ${scope.workspaceName} with it.`}
+      confirmLabel="Revoke invitation"
+      destructive
+      busy={revokeTarget != null && busyId === revokeTarget.id}
+      onClose={() => setRevokeTarget(null)}
+      onConfirm={async () => {
+        if (revokeTarget == null) {
+          return;
+        }
+        const target = revokeTarget;
+        setRevokeTarget(null);
+        await run(target, 'revoke');
+      }}
+    />
+    {toastMessage != null && <Toast message={toastMessage} />}
     </>
   );
 }

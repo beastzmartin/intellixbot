@@ -12,14 +12,14 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useState} from 'react';
-import {ScrollView, StyleSheet, View} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped} from '../../../api/scoped';
 import {SyncNotice} from '../../../components/SyncNotice';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import {removeScopedCache} from '../../../infrastructure/offline/cacheStore';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -43,11 +43,11 @@ export type ProjectTab = 'overview' | 'tasks' | 'milestones' | 'people' | 'files
 const TABS: ReadonlyArray<{value: ProjectTab; label: string}> = [
   {value: 'overview', label: 'Overview'},
   {value: 'tasks', label: 'Tasks'},
+  {value: 'discussion', label: 'Discussion'},
+  {value: 'files', label: 'Files'},
   {value: 'milestones', label: 'Milestones'},
   {value: 'people', label: 'People'},
-  {value: 'files', label: 'Files'},
-  {value: 'discussion', label: 'Discussion'},
-  {value: 'activity', label: 'Activity'},
+  {value: 'activity', label: 'Reports'},
 ];
 
 /** Saved snapshots that belong to one project (deleted when access is refused). */
@@ -143,20 +143,38 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
   return (
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
       <SyncNotice stale={q.stale} syncedAt={q.syncedAt} offline={!online} />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.tabs, {borderBottomColor: tokens.hairline}]}>
-        {TABS.map(t => (
-          <Text
-            key={t.value}
-            onPress={() => setTab(t.value)}
-            accessibilityRole="tab"
-            accessibilityState={{selected: tab === t.value}}
-            style={[styles.tab, tab === t.value ? {borderBottomColor: tokens.brandPrimary, borderBottomWidth: 2} : null]}
-            color={tab === t.value ? 'primary' : 'secondary'}
-          >
-            {t.label}
-            {t.value === 'discussion' && (project.counts?.unreadComments ?? 0) > 0 ? ` (${project.counts?.unreadComments})` : ''}
-          </Text>
-        ))}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        accessibilityRole="tablist"
+        contentContainerStyle={[styles.tabs, {borderBottomColor: tokens.hairline, backgroundColor: tokens.surface}]}
+        style={styles.tabScroll}
+      >
+        {TABS.map(t => {
+          const active = tab === t.value;
+          const unread = t.value === 'discussion' ? (project.counts?.unreadComments ?? 0) : 0;
+          const pillLabel = unread > 0 ? `${t.label} (${unread})` : t.label;
+          return (
+            <Pressable
+              key={t.value}
+              onPress={() => setTab(t.value)}
+              accessibilityRole="tab"
+              accessibilityState={{selected: active}}
+              accessibilityLabel={pillLabel}
+              style={[
+                styles.tabPill,
+                {
+                  backgroundColor: active ? tokens.brandFill : tokens.surfaceElevated,
+                  borderColor: active ? tokens.brandFill : tokens.hairline,
+                },
+              ]}
+            >
+              <Text variant="labelSm" color={active ? 'onBrand' : 'secondary'}>
+                {pillLabel}
+              </Text>
+            </Pressable>
+          );
+        })}
       </ScrollView>
       {tab === 'overview' && <OverviewTab scope={scope} project={project} onChanged={reread} onGone={() => navigation.goBack()} onOpenProject={id => navigation.push('ProjectDetail', {projectId: id, workspaceId: scope.workspaceId})} />}
       {tab === 'tasks' && <StructureTab scope={scope} project={project} perms={perms} onOpenTask={taskId => navigation.navigate('TaskDetail', {taskId, workspaceId: scope.workspaceId})} />}
@@ -171,6 +189,7 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  tabs: {flexDirection: 'row', paddingHorizontal: spacing.sm, borderBottomWidth: 0.5},
-  tab: {minHeight: 44, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, textAlignVertical: 'center'},
+  tabScroll: {flexGrow: 0},
+  tabs: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth},
+  tabPill: {minHeight: 36, paddingHorizontal: spacing.md, borderRadius: radius.full, borderWidth: StyleSheet.hairlineWidth, justifyContent: 'center', alignItems: 'center'},
 });

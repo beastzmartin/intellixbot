@@ -8,15 +8,19 @@
  */
 
 import React, {useCallback, useEffect, useState} from 'react';
-import {AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import {AccessibilityInfo, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import type {ApiError} from '../../../api/client';
 import type {ReauthOption} from '../../../api/responses';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
+import {IconButton} from '../../../design/components/IconButton';
 import {Modal} from '../../../design/components/Modal';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {TextField} from '../../../design/components/TextField';
+import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
 import {
   fetchRecentAuth,
   reauthenticate,
@@ -163,7 +167,6 @@ function StepUpSheet({request}: {request: StepUpRequest}): React.JSX.Element {
       stepUpBroker.complete('verified');
       return;
     }
-    // MFA accounts: a first factor alone is not enough (account-security.service.ts).
     const m = modesFrom(result.data.options);
     setModes(m);
     setMode(m[0] ?? null);
@@ -177,22 +180,29 @@ function StepUpSheet({request}: {request: StepUpRequest}): React.JSX.Element {
   return (
     <Modal visible presentationStyle="pageSheet" animationType="slide" onRequestClose={cancel}>
       <KeyboardAvoidingView
-        style={[styles.flex, {backgroundColor: tokens.surface}]}
+        style={[
+          styles.flex,
+          {backgroundColor: tokens.surface, paddingTop: Platform.OS === 'android' ? insets.top : 0},
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
+        <View style={[styles.header, {borderBottomColor: tokens.hairline}]}>
+          <View style={styles.headerSpacer} />
+          <Text variant="headingSm" accessibilityRole="header" style={styles.headerTitle}>
+            Confirm it’s you
+          </Text>
+          <IconButton icon="close" label="Cancel verification" onPress={cancel} disabled={busy} />
+        </View>
         <ScrollView
           contentContainerStyle={[styles.content, {paddingBottom: insets.bottom + spacing.xl}]}
           keyboardShouldPersistTaps="handled"
         >
-          <Text variant="headingMd" accessibilityRole="header">
-            Confirm it’s you
-          </Text>
-          <Text variant="bodyMd" color="secondary" style={styles.gap}>
+          <Text variant="bodyMd" color="secondary">
             {request.action}: {request.target}
           </Text>
 
           {modes == null ? (
-            <ActivityIndicator color={tokens.brandPrimary} style={styles.gap} />
+            <SkeletonList rows={2} label="Loading verification methods" />
           ) : modes.length === 0 ? (
             <Text variant="bodyMd" color="secondary" style={styles.gap}>
               No way to confirm is available on this account. Use the web to continue.
@@ -202,12 +212,10 @@ function StepUpSheet({request}: {request: StepUpRequest}): React.JSX.Element {
               {modes.length > 1 && (
                 <View style={styles.modes} accessibilityRole="tablist">
                   {modes.map(m => (
-                    <Button
+                    <Chip
                       key={m}
                       label={MODE_LABEL[m]}
-                      size="sm"
-                      variant={m === mode ? 'secondary' : 'ghost'}
-                      accessibilityState={{selected: m === mode}}
+                      selected={m === mode}
                       onPress={() => pick(m)}
                     />
                   ))}
@@ -225,8 +233,9 @@ function StepUpSheet({request}: {request: StepUpRequest}): React.JSX.Element {
                   style={styles.gap}
                 />
               ) : (
-                <>
-                  <TextInput
+                <View style={styles.gap}>
+                  <TextField
+                    label={mode != null ? MODE_LABEL[mode] : 'Code'}
                     value={value}
                     onChangeText={setValue}
                     secureTextEntry={mode === 'PASSWORD'}
@@ -236,15 +245,10 @@ function StepUpSheet({request}: {request: StepUpRequest}): React.JSX.Element {
                     autoCapitalize="none"
                     autoCorrect={false}
                     autoFocus
-                    accessibilityLabel={mode != null ? MODE_LABEL[mode] : 'Code'}
                     placeholder={mode != null ? MODE_LABEL[mode] : ''}
-                    placeholderTextColor={tokens.textMuted}
                     editable={!busy}
                     onSubmitEditing={() => void submit()}
-                    style={[
-                      styles.input,
-                      {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-                    ]}
+                    tone="canvas"
                   />
                   <Button
                     label="Confirm"
@@ -254,7 +258,7 @@ function StepUpSheet({request}: {request: StepUpRequest}): React.JSX.Element {
                     onPress={() => void submit()}
                     style={styles.gap}
                   />
-                </>
+                </View>
               )}
             </>
           )}
@@ -274,16 +278,18 @@ function StepUpSheet({request}: {request: StepUpRequest}): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  content: {padding: spacing.xl},
-  gap: {marginTop: spacing.base},
-  modes: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.base},
-  input: {
-    marginTop: spacing.base,
-    minHeight: 48,
-    borderWidth: hairlineWidth * 2,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    fontSize: 16,
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.xs,
+    borderBottomWidth: hairlineWidth,
   },
+  headerSpacer: {width: 44},
+  headerTitle: {flex: 1, textAlign: 'center'},
+  content: {padding: spacing.xl, gap: spacing.sm},
+  gap: {marginTop: spacing.base},
+  modes: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: spacing.sm},
   cancel: {alignSelf: 'center', marginTop: spacing.xl},
 });

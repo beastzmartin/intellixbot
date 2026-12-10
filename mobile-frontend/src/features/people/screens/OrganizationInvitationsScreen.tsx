@@ -5,7 +5,7 @@
  */
 
 import React, {useCallback, useEffect, useState} from 'react';
-import {Alert, FlatList, RefreshControl, StyleSheet, View} from 'react-native';
+import {FlatList, RefreshControl, StyleSheet, View} from 'react-native';
 
 import {organizationAnswers} from '../../../access/organizationAnswers';
 import {useCapability} from '../../../access/usePermission';
@@ -14,6 +14,8 @@ import {Field, SheetModal, ToggleRow} from '../../../components/forms';
 import {Button} from '../../../design/components/Button';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SkeletonList} from '../../../design/components/Skeleton';
+import {Text} from '../../../design/components/Text';
 import {spacing, useTheme} from '../../../design/theme';
 import {isEmail} from '../../auth/accountFlows/logic';
 import {useScope} from '../../workspaces';
@@ -45,6 +47,13 @@ export function OrganizationInvitationsScreen(): React.JSX.Element {
     return <ScreenState kind="denied" />;
   }
   if (q.data == null) {
+    if (q.status === 'loading') {
+      return (
+        <View style={[styles.flex, {backgroundColor: theme.canvas}]}>
+          <SkeletonList rows={4} leading="none" label="Loading organization invitations" />
+        </View>
+      );
+    }
     return <ScreenState kind={q.status === 'ready' || q.status === 'disabled' ? 'error' : q.status} message={q.error} onRetry={q.refresh} />;
   }
   return (
@@ -68,6 +77,7 @@ function CreateSheet({onClose, onCreated}: {onClose: () => void; onCreated: () =
   const [contact, setContact] = useState('');
   const [deliver, setDeliver] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const email = isEmail(contact) ? contact.trim() : null;
   const phone = /^\+[1-9]\d{7,14}$/.test(contact.replace(/[\s()-]/g, '')) ? contact.replace(/[\s()-]/g, '') : null;
   const save = async (): Promise<void> => {
@@ -75,19 +85,25 @@ function CreateSheet({onClose, onCreated}: {onClose: () => void; onCreated: () =
       return;
     }
     setBusy(true);
+    setError(null);
     const r = await createOrganizationInvitation(scope, {fullName: name.trim(), ...(email != null ? {email} : {}), ...(phone != null ? {phoneNumber: phone} : {}), deliver});
     setBusy(false);
     if (r == null || !r.stillCurrent) {
       return;
     }
     if (!r.result.ok) {
-      Alert.alert('Not sent', r.result.isNetworkError ? 'You are offline.' : peopleError(r.result.problem.code, r.result.problem.detail ?? undefined));
+      setError(r.result.isNetworkError ? 'You are offline.' : peopleError(r.result.problem.code, r.result.problem.detail ?? undefined));
       return;
     }
     onCreated();
   };
   return (
     <SheetModal visible title="Invite to organization" onClose={onClose} actionLabel="Invite" busy={busy} onAction={() => void save()}>
+      {error != null && (
+        <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      )}
       <Field label="Full name" value={name} onChangeText={setName} />
       <Field label="Email or mobile (+country code)" value={contact} onChangeText={setContact} autoCapitalize="none" error={contact !== '' && email == null && phone == null ? 'Enter an email or an international mobile number.' : null} />
       <ToggleRow label="Send the invitation now" value={deliver} onChange={setDeliver} />

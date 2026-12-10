@@ -164,7 +164,12 @@ export class HrmsRecruitmentService {
       auth.isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_RECRUITMENT_MANAGE));
     if (!isRecruitmentManager) {
       const managerRoles = ['MANAGER', 'DEPARTMENT_HEAD', 'REPORTING_MANAGER', 'HR_ADMIN', 'HR_MANAGER', 'ADMIN'];
-      if (!managerRoles.includes((auth.roleKey || '').toUpperCase())) {
+      const hasElevatedRoleKey = managerRoles.includes((auth.roleKey || '').toUpperCase());
+      const hasManagerPerm =
+        auth.scope !== 'OWN' ||
+        (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_WORKFORCE_REQUEST_APPROVE)) ||
+        (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_LEAVE_APPROVE));
+      if (!hasElevatedRoleKey && !hasManagerPerm) {
         throw new ForbiddenException({
           code: 'HIRING_REQUEST_MANAGER_ONLY',
           message: 'Only managers or recruitment administrators can submit hiring requisitions.',

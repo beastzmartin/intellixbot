@@ -9,7 +9,6 @@
 
 import React, {useState} from 'react';
 import {
-  TextInput,
   ScrollView,
   KeyboardAvoidingView,
   Platform,
@@ -19,6 +18,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {Button} from '../../../design/components/Button';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {useTheme} from '../../../design/theme';
 import {useAuthFlow} from '../hooks/useAuthFlow';
 
@@ -72,11 +72,10 @@ export function EmailInputScreen(): React.JSX.Element {
             : 'Next, you will enter your password.'}
         </Text>
 
-        <TextInput
+        <TextField
           value={email}
           onChangeText={setEmail}
           placeholder="you@example.com"
-          placeholderTextColor={tokens.textMuted}
           keyboardType="email-address"
           textContentType="emailAddress"
           autoComplete="email"
@@ -86,16 +85,8 @@ export function EmailInputScreen(): React.JSX.Element {
           autoFocus
           returnKeyType="next"
           onSubmitEditing={handleSubmit}
-          style={[
-            styles.input,
-            {
-              backgroundColor: tokens.surface,
-              borderColor: tokens.borderDefault,
-              color: tokens.textPrimary,
-              fontFamily: 'IBMPlexSans-Regular',
-            },
-          ]}
           accessibilityLabel="Email address"
+          style={styles.fieldGap}
         />
 
         {state.error != null && (
@@ -130,14 +121,7 @@ const styles = StyleSheet.create({
   backButton: {alignSelf: 'flex-start', marginBottom: 8},
   title: {marginBottom: 8},
   subtitle: {marginBottom: 16},
-  input: {
-    height: 52,
-    paddingHorizontal: 16,
-    borderRadius: 10,
-    borderWidth: 1,
-    fontSize: 16,
-    marginBottom: 8,
-  },
+  fieldGap: {marginBottom: 8},
   error: {textAlign: 'center', marginBottom: 8},
   button: {marginTop: 8},
 });

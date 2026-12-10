@@ -3,6 +3,7 @@
 import React from 'react';
 import { Briefcase, CheckSquare, Clock, type LucideIcon } from 'lucide-react';
 import { AppModule, useModule } from '@/lib/module/ModuleContext';
+import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { cn } from '@/lib/utils';
 
@@ -13,6 +14,7 @@ interface ModuleSwitcherProps {
 
 export function ModuleSwitcher({ collapsed = false, className }: ModuleSwitcherProps) {
   const { activeModule, switchModule, attendanceAvailable, hrmsAvailable } = useModule();
+  const { isSwitching } = useWorkspace();
 
   const tabs: Array<{ key: AppModule; label: string; aria: string; Icon: LucideIcon }> = [
     { key: 'tasks', label: 'Tasks', aria: 'Tasks module', Icon: CheckSquare },
@@ -41,11 +43,12 @@ export function ModuleSwitcher({ collapsed = false, className }: ModuleSwitcherP
               <button
                 type="button"
                 role="tab"
+                disabled={isSwitching}
                 aria-selected={active}
                 aria-label={aria}
                 onClick={() => switchModule(key)}
                 className={cn(
-                  'relative flex h-9 w-9 items-center justify-center rounded-lg border transition-colors duration-150 ease-unslop cursor-pointer',
+                  'relative flex h-9 w-9 items-center justify-center rounded-lg border transition-colors duration-150 ease-unslop cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed',
                   active
                     ? 'bg-sidebar-active border-border text-foreground shadow-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                     : 'border-transparent text-muted-foreground hover:bg-sidebar-hover hover:text-foreground',
@@ -83,10 +86,11 @@ export function ModuleSwitcher({ collapsed = false, className }: ModuleSwitcherP
             key={key}
             type="button"
             role="tab"
+            disabled={isSwitching}
             aria-selected={active}
             onClick={() => switchModule(key)}
             className={cn(
-              'flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors duration-150 ease-unslop cursor-pointer',
+              'flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors duration-150 ease-unslop cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed',
               active
                 ? 'bg-surface text-foreground border border-border shadow-card'
                 : 'border border-transparent text-muted-foreground hover:text-foreground',

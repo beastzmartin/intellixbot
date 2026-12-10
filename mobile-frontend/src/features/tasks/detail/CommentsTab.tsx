@@ -13,15 +13,17 @@
  */
 
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Alert, Pressable, StyleSheet, TextInput, View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
+import {Toast} from '../../../design/components/Toast';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline/outboxQueue';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {realtimeClient} from '../../../infrastructure/realtime';
@@ -67,8 +69,18 @@ export function CommentsTab({scope, taskId, projectId, typingNames}: Props): Rea
   const [chosen, setChosen] = useState<ChosenMention[]>([]);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyComment, setBusyComment] = useState<string | null>(null);
   const typingRef = useRef(false);
+
+  useEffect(() => {
+    if (notice == null) {
+      return;
+    }
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const q = useScopedQuery<TaskComment[]>({
     scope,
@@ -187,7 +199,7 @@ export function CommentsTab({scope, taskId, projectId, typingNames}: Props): Rea
         const {result, stillCurrent} = await toggleReaction(scope, taskId, commentId, emoji);
         if (stillCurrent) {
           if (!result.ok) {
-            Alert.alert('Reaction not saved', result.problem.detail ?? 'Try again.');
+            setNotice(result.problem.detail ?? 'Reaction not saved. Try again.');
           }
           q.refresh();
         }
@@ -198,32 +210,21 @@ export function CommentsTab({scope, taskId, projectId, typingNames}: Props): Rea
     [busyComment, scope, taskId, q],
   );
 
-  const remove = useCallback(
-    (commentId: string) => {
-      Alert.alert('Delete comment?', 'This cannot be undone.', [
-        {text: 'Cancel', style: 'cancel'},
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              setBusyComment(commentId);
-              try {
-                const {result, stillCurrent} = await deleteComment(scope, commentId);
-                if (!stillCurrent) {
-                  return;
-                }
-                if (!result.ok) {
-                  Alert.alert('Could not delete', result.problem.detail ?? 'You may not be allowed to delete this comment.');
-                }
-                q.refresh();
-              } finally {
-                setBusyComment(null);
-              }
-            })();
-          },
-        },
-      ]);
+  const executeRemove = useCallback(
+    async (commentId: string) => {
+      setBusyComment(commentId);
+      try {
+        const {result, stillCurrent} = await deleteComment(scope, commentId);
+        if (!stillCurrent) {
+          return;
+        }
+        if (!result.ok) {
+          setNotice(result.problem.detail ?? 'You may not be allowed to delete this comment.');
+        }
+        q.refresh();
+      } finally {
+        setBusyComment(null);
+      }
     },
     [scope, q],
   );
@@ -251,7 +252,7 @@ export function CommentsTab({scope, taskId, projectId, typingNames}: Props): Rea
           canDelete={canComment}
           busy={busyComment === c.id}
           onReact={emoji => void react(c.id, emoji)}
-          onDelete={() => remove(c.id)}
+          onDelete={() => setConfirmDeleteId(c.id)}
         />
       ))}
 
@@ -295,30 +296,43 @@ export function CommentsTab({scope, taskId, projectId, typingNames}: Props): Rea
               ))}
             </View>
           )}
-          <TextInput
+          <TextField
             value={text}
             onChangeText={onChangeText}
             onSelectionChange={e => setCursor(e.nativeEvent.selection.end)}
             onBlur={stopTyping}
             placeholder={online ? 'Write a comment. Type @ to mention someone.' : 'Offline: your comment will be sent later.'}
-            placeholderTextColor={tokens.textMuted}
             multiline
+            numberOfLines={3}
             maxLength={10000}
+            error={sendError}
             accessibilityLabel="Comment"
-            style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
           />
-          {sendError != null && (
-            <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
-              {sendError}
-            </Text>
-          )}
           <Button label={online ? 'Post comment' : 'Queue comment'} loading={sending} disabled={text.trim() === ''} onPress={() => void send()} />
         </View>
       ) : (
         <Text variant="bodySm" color="muted">
-          You can read comments here but not post them.
+          You don’t have permission to comment on this task.
         </Text>
       )}
+      {notice != null && <Toast message={notice} />}
+      <ConfirmActionSheet
+        visible={confirmDeleteId != null}
+        title="Delete comment?"
+        summary="This cannot be undone."
+        confirmLabel="Delete"
+        destructive
+        busy={confirmDeleteId != null && busyComment === confirmDeleteId}
+        onClose={() => setConfirmDeleteId(null)}
+        onConfirm={() => {
+          if (confirmDeleteId == null) {
+            return;
+          }
+          const targetId = confirmDeleteId;
+          setConfirmDeleteId(null);
+          void executeRemove(targetId);
+        }}
+      />
     </View>
   );
 }
@@ -381,7 +395,13 @@ function CommentItem({
               accessibilityRole="button"
               accessibilityState={{selected: c?.mine === true, disabled: busy}}
               accessibilityLabel={`${c?.mine === true ? 'Remove' : 'Add'} ${r.name} reaction${c != null ? `, ${c.n} so far` : ''}`}
-              style={[styles.reaction, {borderColor: c?.mine === true ? tokens.brandPrimary : tokens.borderDefault}]}
+              style={[
+                styles.reaction,
+                {
+                  borderColor: c?.mine === true ? tokens.brandFill : tokens.borderDefault,
+                  backgroundColor: c?.mine === true ? tokens.brandSubtle : 'transparent',
+                },
+              ]}
             >
               <Text variant="bodySm">{c != null ? `${r.emoji} ${c.n}` : r.emoji}</Text>
             </Pressable>
@@ -401,12 +421,11 @@ function CommentItem({
 
 const styles = StyleSheet.create({
   wrap: {gap: spacing.sm},
-  comment: {padding: spacing.sm, borderRadius: radius.md, borderWidth: 0.5, gap: 4},
+  comment: {padding: spacing.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, gap: 4},
   commentHead: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
   reactions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: 4},
-  reaction: {minHeight: 44, minWidth: 44, paddingHorizontal: spacing.sm, borderRadius: radius.full, borderWidth: 0.5, alignItems: 'center', justifyContent: 'center'},
+  reaction: {minHeight: 44, minWidth: 44, paddingHorizontal: spacing.sm, borderRadius: radius.full, borderWidth: 1, alignItems: 'center', justifyContent: 'center'},
   composer: {gap: spacing.xs},
-  input: {minHeight: 72, borderWidth: 1, borderRadius: radius.md, padding: spacing.sm, fontSize: 15, textAlignVertical: 'top'},
-  suggest: {borderWidth: 0.5, borderRadius: radius.md},
+  suggest: {borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md},
   suggestRow: {minHeight: 44, paddingHorizontal: spacing.sm, justifyContent: 'center'},
 });

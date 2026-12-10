@@ -356,16 +356,19 @@ export function TaskDetailDrawer({
     }
   }, [isOpen, taskId]);
 
-  // Load workspace statuses and eligible assignees
+  // Load workspace statuses and eligible assignees only when the drawer or full page is open
   useEffect(() => {
-    if (!workspaceId) return;
+    if (!workspaceId || (!isOpen && !isFullPage)) return;
+    const canReadMembers = Boolean(activeWorkspace?.isOwner) || hasPermission('workspace.members.read');
+    const fallbackMembers = () =>
+      canReadMembers ? workspacesApi.getMembers(workspaceId).catch(() => []) : Promise.resolve([]);
     const fetchMetadata = async () => {
       try {
         const [statusList, memberList, labelList, currentTimer] = await Promise.all([
           tasksApi.getWorkspaceStatuses(workspaceId, task?.projectId || undefined).catch(() => []),
           task?.projectId
-            ? projectsApi.getEligibleAssignees(task.projectId).then((r) => r.members || []).catch(() => workspacesApi.getMembers(workspaceId).catch(() => []))
-            : workspacesApi.getMembers(workspaceId).catch(() => []),
+            ? projectsApi.getEligibleAssignees(task.projectId).then((r) => r.members || []).catch(fallbackMembers)
+            : fallbackMembers(),
           tasksApi.getWorkspaceLabels(workspaceId).catch(() => []),
           tasksApi.getActiveTimer().catch(() => null),
         ]);
@@ -384,7 +387,7 @@ export function TaskDetailDrawer({
       }
     };
     fetchMetadata();
-  }, [workspaceId, taskId, task?.projectId]);
+  }, [workspaceId, taskId, task?.projectId, isOpen, isFullPage, activeWorkspace?.isOwner, hasPermission]);
 
   // Timer interval
   useEffect(() => {

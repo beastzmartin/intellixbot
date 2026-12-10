@@ -139,3 +139,59 @@ Native builds: **not run** — the repo has no `android/` or `ios/` projects (on
 - UIX-008: QA backend returned 500 for today's attendance during the walkthrough (backend build vs test DB, not UI).
 - UIX-009: the auth logo image does not load in the preview (branding URL), pre-existing.
 - UIX-010: comment reaction emoji are API data and were kept.
+
+---
+
+## 12. Full-App Graphite v2 Pass & Progressive Disclosure Completion (2026-12-09)
+
+Following the 2026-12-05 foundation (`fc896fd`), all remaining feature modules (`tasks`, `projects`, `ideas`, `ai`, `attendance`, `location-intel`, `hrms`, `leave`, `approvals`, `notifications`, `directory`, `people`, `invitations`, `reports`, `analytics`, `workload`, `billing`, `daily`, `workspaces`, `dashboards`, `account`, `auth`) and shared UI kits (`src/design/**`, `src/components/**`, `src/navigation/**`, `src/screens/SignedOutScreen.tsx`) were upgraded across Phases 0–7 (**159** changed/new paths inside `mobile-frontend/`, zero changes to `package.json`, backend code, or API schemas).
+
+### 12.1 Key Architectural & UX Changes Completed
+
+- **Unified Graphite v2 & WCAG AA Contrast (UIX-004 resolved):**
+  - Eliminated all direct `'react-native'` `Text` imports across `src/features/`, `src/screens/`, and `src/navigation/`.
+  - Reduced explicit `fontSize:` overrides from ~143 to `5` intentional chrome/PIN entries (`PhoneInput`, `OtpInput`, tab header/bar/badge sizing in `TenantNavigator.tsx`).
+  - Migrated all form `<TextInput>` fields to `<TextField>` and search inputs to `<SearchField>` (retaining raw `<TextInput>` only inside specialized masked `PhoneInput.tsx` and PIN `OtpInput.tsx`).
+  - Replaced dark-mode `tokens.brandPrimary` + white label pairs on filled buttons/badges/toggles/checkboxes/tabs with `tokens.brandFill` + `tokens.textOnBrand` or `tokens.brandSubtle` + `<Chip>`.
+- **New Shared Primitives & Adapters:**
+  - Expanded [`src/design/components/Icon.tsx`](../src/design/components/Icon.tsx) (`edit`, `copy`, `share`, `eye`, `eye-off`, `download`, `upload`, `shield`, `users`, `layers`, `sliders`, `pause`, `play`, `stop`, `sparkles`, `refresh`, `star`, `external-link`, `building`, `check-circle`, `trash`, `inbox`, etc.) behind the `DEC-226` zero-dependency vector adapter.
+  - Added [`Disclosure.tsx`](../src/design/components/Disclosure.tsx) (`<MoreOptionsToggle>`), [`ActionMenuSheet.tsx`](../src/design/components/ActionMenuSheet.tsx) (`<ActionMenuSheet>` and `<ConfirmActionSheet>`), [`FloatingActionButton.tsx`](../src/design/components/FloatingActionButton.tsx) + safe-area `Toast` clearance coordination (`useToastBottomClearance`), [`DateTimePickerSheet.tsx`](../src/design/components/DateTimePickerSheet.tsx) (visual calendar, preset chips, `TimePickerSheet`, `SearchableSelectSheet`), and fail-closed [`hapticsAdapter.ts`](../src/infrastructure/haptics/hapticsAdapter.ts).
+- **Navigation, Workspace Home & Dashboards:**
+  - Consolidated bottom tabs in [`TenantNavigator.tsx`](../src/navigation/TenantNavigator.tsx) cleanly around primary routes (`Home`, `Tasks`, `Approvals` with live `CountBadge`, `Attendance`, `Hub`) while putting Search, Notifications Bell, and Account Access in the header chrome; upgraded `WorkspaceSwitcherSheet.tsx` reorder/search controls and `WorkspaceHomeScreen.tsx` + `HomeDashboard.tsx` with categorized Quick Access tiles, `"More workspace tools"` / `"More dashboard insights"`, and `<SkeletonList>`/`<SkeletonBlock>` loaders.
+- **Tasks, Projects, Ideas & AI (UIX-003 resolved):**
+  - `TasksHomeScreen`: Decluttered toolbar into expandable search + Filter + `More` (`⋯`) view sheet; preserved `+` FAB visibility above toasts.
+  - `CreateTaskSheet` & `EditTaskSheet`: Promoted `Manual | AI Text | Voice` selector to top, fixed top safe-area insets, and moved secondary metadata/rules/dependencies under `<MoreOptionsToggle>`.
+  - `TaskDetailScreen`, `ProjectsHomeScreen`, `ProjectDetailScreen`, `OverviewTab`, `QuickIdeaCaptureSheet`, `AiDraftCard`, `AiTaskCreatorScreen`: Eliminated raw `JSON.stringify` share dumps, enum/glyph leaks (`● REC`, `({processingState})`, `☑`/`☐`), inline notification switch walls, and contrast issues; moved secondary project settings/reports/custom-permissions and AI credits/tools into sheets and `<MoreOptionsToggle>`.
+- **Attendance, Field Duty & Location Intelligence:**
+  - Fixed `TeamAttendanceScreen` tab leakage so `Daily` filters/KPIs/queues render strictly inside `viewTab === 'DAILY'`, collapsed multi-row filter walls into a Filter `<Sheet>`, upgraded verification modal to `<Sheet>`, and validated `>= 3`-char review notes.
+  - Decluttered `TodayAttendanceCard` around live timers + primary Punch CTA + Break category `<Sheet>`, tucking work mode switches, retry methods, consent toggles, and trusted-device details behind `"More options"`; added human before/after diffs via [`snapshotDiff.ts`](../src/features/attendance/snapshotDiff.ts) and GPS-first Field Duty coordinate capture.
+  - Updated `MyTrackingScreen` & `TeamLocationScreen` with `Tracking Policy & Privacy` disclosures, search, and member detail `<Sheet>`.
+- **HRMS, Leave, Approvals, Notifications, Directory, Reports, Analytics, Account & Auth:**
+  - Grouped `HrmsHomeScreen` routes + Quick Actions (`Apply Leave`, `My Payslips`, `My Shifts`, `Submit Expense`), lazy-loaded `HrmsShiftsScreen` per active tab, unified Entry-point hints between Leave & HRMS Leave, separated `HrmsHelpdeskScreen` grievances with explicit anonymous toggle, fixed hardcoded `+7d` transfer date (`HrmsManagerHubScreen`), camelCase `bankAccountNumber` prompt (`HrmsSelfServiceScreen`), and instant `"Tap to ack"`/`"Reject"` mutations via `<ConfirmActionSheet>` preview sheets across Documents, Policies, Performance, Onboarding, Learning/Assets, Expenses, Employee Profile, and Approvals.
+  - Added `accessibility*` attributes across all **18/18** `src/features/hrms/screens/*.tsx` files.
+  - Eliminated option/confirm `Alert.alert` menus across Notifications, Directory, People, Invitations, Daily/Saved Views, Approvals, and Account (leaving only `5` system alert dialogs in `AssigneeSheet`, `openAcrossWorkspaces`, and `TenantNavigator` deep-link guards).
+
+### 12.2 Verification Results (2026-12-09, Post-Final Edit)
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` | **0 errors** |
+| `npx eslint src tests --ext .ts,.tsx --quiet` | **0 errors** |
+| `npm run check:api-drift` | **OK** (`generated types match the OpenAPI contract`) |
+| `npm run check:permissions-drift` | **OK** (`306` permission keys match backend registry) |
+| `npm test -- --runInBand` | **66 passed, 12 pre-existing env-gated skipped (78 total); 1,117 passed, 72 skipped (1,189 total)** in 5.998 s (includes `tests/unit/design/graphite-v2-ui.test.tsx` `12/12`) |
+| `npx vite build --config vite.web.config.ts` | **0 errors** (`2,579` modules, `5.61 s`, `2,484.63 kB` / `708.44 kB` gzip; temporary output cleaned) |
+| Live Vite Web Preview (`http://127.0.0.1:5173/`, `390x844`) | **Verified** (`0` console JS errors; `<ScreenState kind="error">` renders `2` `<svg>`s + functional `"Try again"` button on `MethodPickerScreen`) |
+| Metro `v0.81.5` release bundle (`ios`) | **0 errors** (`5.9M`, `4` assets, temporary output cleaned) |
+| Metro `v0.81.5` release bundle (`android`) | **0 errors** (`5.9M`, `6` assets, temporary output cleaned) |
+
+### 12.3 Owner-Approved Native Packages, Brand SVGs, Dashboard Customization & Remaining Scope (DEC-325)
+
+Approved and wired (`mobile-frontend/package.json`) behind web/Jest-safe shims and `src/infrastructure/native/turboModule.ts` linking guards:
+
+- **DEC-226 (`APPROVED & IMPLEMENTED`)**: `react-native-svg@15.11.2` + `lucide-react-native@0.475.0` — migrated all **57** icons in `Icon.tsx`, **8** tab glyphs in `Glyph.tsx`, all **14** roles in `features/account/icons.tsx`, `ScreenState.tsx` double-ring artwork, `DonutChart.tsx`, `LineChart.tsx`, `BarChart.tsx`, and new `Sparkline.tsx`; added official brand vector SVGs (`BrandIcon.tsx`: Google, WhatsApp, Microsoft, Slack) + `Button.leading` prop wired onto `MethodPickerScreen`.
+- **Dashboard Customization & Microinteractions**: Added `useDashboardPrefs.ts` & `"Customize home"` sheet in `HomeDashboard.tsx` (show/hide, reorder `up/down`, expand insights default, reset to default, link to workspace widget layout), added `InPanelContext.Provider` & `Chip` perspective selector in `DashboardScreen.tsx` (eliminating card-inside-card borders), added reduced-motion-aware `ProgressBar` animation (`return () => animation.stop()`), and replaced remaining `‹ Prev` / `Next ›` text glyphs in `AttendanceHistoryScreen.tsx` with `IconButton`s.
+- **MOB9-006 (`APPROVED & IMPLEMENTED`)**: `@react-native-community/datetimepicker@8.1.1` — integrated via `isNativeDateTimePickerAvailable()` & `<NativeSystemPickerRow>` inside `DateTimePickerSheet.tsx` (`InlineCalendarGrid` / `CalendarPickerSheet` / `TimePickerSheet` / `DeadlinePicker`), keeping visual calendar & presets active on Web/unlinked shells.
+- **DEC-132 (`APPROVED & IMPLEMENTED`)**: `@react-native-documents/picker@10.1.7` — wired in `filePicker.ts` (and browser `<input type="file">` shim `web-preview/shims/documentPicker.ts`), failing closed (`FILE_PICKER_UNAVAILABLE`) only when native `RNDocumentPicker` and Web DOM are both absent.
+- **DEC-227 (`APPROVED & IMPLEMENTED`)**: `react-native-haptic-feedback@2.3.4` — wired in `hapticsAdapter.ts` (and `navigator.vibrate` Web shim `web-preview/shims/hapticFeedback.ts`).
+- **Remaining Deferred (`REL-BLK-001` / `UIX-007`)**: Per owner confirmation, `mobile-frontend/ios/` and `mobile-frontend/android/` remain `NATIVE_CONFIG.md` specs without Xcode/Gradle binaries; physical device VoiceOver, TalkBack & Dynamic Type (`1.3x`–`1.5x`) visual checks wait until native projects are initialized.

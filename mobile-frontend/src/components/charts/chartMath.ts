@@ -124,3 +124,51 @@ export function formatNumber(v: number): string {
   }
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
 }
+
+export interface DonutArcSegment {
+  readonly index: number;
+  readonly length: number;
+  readonly offset: number;
+}
+
+/**
+ * Splits a ring of `circumference` into proportional SVG stroke segments for
+ * DonutChart (`strokeDasharray` / `strokeDashoffset`).
+ */
+export function donutArcs(values: ReadonlyArray<number>, circumference: number): DonutArcSegment[] {
+  const clean = values.map(safeValue);
+  const total = clean.reduce((a, b) => a + b, 0);
+  if (total <= 0 || circumference <= 0) {
+    return [];
+  }
+  let offset = 0;
+  const out: DonutArcSegment[] = [];
+  clean.forEach((v, index) => {
+    if (v <= 0) {
+      return;
+    }
+    const length = (v / total) * circumference;
+    out.push({index, length, offset});
+    offset += length;
+  });
+  return out;
+}
+
+/** Builds SVG polyline and closed baseline area paths for LineChart. */
+export function linePaths(
+  points: ReadonlyArray<{x: number; y: number}>,
+  height: number,
+): {strokePath: string; areaPath: string} {
+  if (points.length === 0) {
+    return {strokePath: '', areaPath: ''};
+  }
+  const cmds = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`);
+  const strokePath = cmds.join(' ');
+  const first = points[0];
+  const last = points[points.length - 1];
+  const areaPath =
+    first != null && last != null && points.length >= 2
+      ? `${strokePath} L ${last.x.toFixed(2)} ${height.toFixed(2)} L ${first.x.toFixed(2)} ${height.toFixed(2)} Z`
+      : '';
+  return {strokePath, areaPath};
+}

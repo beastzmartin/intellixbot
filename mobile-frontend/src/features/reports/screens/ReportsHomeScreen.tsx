@@ -8,6 +8,7 @@ import {useScopedQuery} from '../../../api/scoped';
 import {SyncNotice, formatSyncedAt} from '../../../components/SyncNotice';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {spacing, useTheme} from '../../../design/theme';
@@ -90,7 +91,7 @@ export function ReportsHomeScreen({navigation}: Props): React.JSX.Element {
       {canCreate && (
         <>
           <SectionHeader title="Generate report" />
-          {types.status === 'loading' && <ScreenState kind="loading" />}
+          {types.status === 'loading' && <SkeletonList rows={3} leading="none" label="Loading report types" />}
           {types.data != null && types.data.length === 0 && <ScreenState kind="empty" message="No report types are available to you." />}
           {types.data?.map(t => (
             <ListRow
@@ -117,7 +118,7 @@ export function ReportsHomeScreen({navigation}: Props): React.JSX.Element {
       <SyncNotice stale={recent.stale} syncedAt={recent.syncedAt} offline={!online} />
       {recent.data == null ? (
         recent.status === 'loading' ? (
-          <ScreenState kind="loading" />
+          <SkeletonList rows={4} leading="none" label="Loading recent reports" />
         ) : (
           <ScreenState kind={recent.status === 'offline' ? 'offline' : recent.status === 'denied' ? 'denied' : 'error'} message={recent.error} onRetry={recent.refresh} />
         )

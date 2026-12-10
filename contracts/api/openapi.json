@@ -25050,7 +25050,7 @@
             "name": "module",
             "required": false,
             "in": "query",
-            "description": "Filter by source module (TASKS, PROJECTS, APPROVALS, ...)",
+            "description": "Filter by source module (TASKS, PROJECTS, APPROVALS, ATTENDANCE, ...). HRMS selects HRMS and leave notices.",
             "schema": {
               "type": "string"
             }
@@ -61553,7 +61553,16 @@
       "put": {
         "operationId": "PlatformNotificationsController_updateChannel",
         "summary": "Update global notification channel availability, limits & routing",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "channel",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -61583,7 +61592,16 @@
       "post": {
         "operationId": "PlatformNotificationsController_emergencyKillSwitch",
         "summary": "Toggle emergency channel disable switch across entire platform",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "channel",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -83899,14 +83917,24 @@
             "type": "string",
             "enum": [
               "tasks",
-              "attendance"
+              "attendance",
+              "hrms"
             ]
           }
         }
       },
       "UpdateWorkspacePreferenceDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "lastModule": {
+            "type": "string",
+            "enum": [
+              "tasks",
+              "attendance",
+              "hrms"
+            ]
+          }
+        }
       },
       "ReorderWorkspacesDto": {
         "type": "object",

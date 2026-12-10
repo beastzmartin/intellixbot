@@ -22,6 +22,7 @@ import { Department, DepartmentActivity, DepartmentMember, DepartmentReports, De
 import { cn } from '@/lib/utils';
 import { apiClient } from '@/lib/api/client';
 import {
+  describeSectionError,
   normalizeDepartment,
   normalizeDepartmentMember,
   normalizeDepartmentReports,
@@ -57,6 +58,7 @@ export default function DepartmentDetailPage() {
   const [reports, setReports] = useState<DepartmentReports | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sectionErrors, setSectionErrors] = useState<string[]>([]);
 
   const [memberSearch, setMemberSearch] = useState('');
   const [taskSearch, setTaskSearch] = useState('');
@@ -82,15 +84,21 @@ export default function DepartmentDetailPage() {
     try {
       setLoading(true);
       setError(null);
+      // Each section fails on its own and says why, instead of quietly showing an empty list.
+      const failed: string[] = [];
+      const section = <T,>(name: string, p: Promise<T>, fallback: T) =>
+        p.catch((err) => {
+          failed.push(describeSectionError(name, err));
+          return fallback;
+        });
       const [deptRes, membersRes, tasksRes, actRes, reportsRes] = await Promise.all([
         apiClient<Record<string, any>>(`/departments/${departmentId}`).then(normalizeDepartment),
-        apiClient<Record<string, any>[]>(`/departments/${departmentId}/members`).catch(() => []),
-        apiClient<TaskItem[]>(`/departments/${departmentId}/tasks`).catch(() => []),
-        apiClient<DepartmentActivity[]>(`/departments/${departmentId}/activity`).catch(() => []),
-        apiClient<Record<string, any>>(`/departments/${departmentId}/reports`)
-          .then(normalizeDepartmentReports)
-          .catch(() => null),
+        section('members', apiClient<Record<string, any>[]>(`/departments/${departmentId}/members`), null),
+        section('tasks', apiClient<TaskItem[]>(`/departments/${departmentId}/tasks`), [] as TaskItem[]),
+        section('activity', apiClient<DepartmentActivity[]>(`/departments/${departmentId}/activity`), [] as DepartmentActivity[]),
+        section('reports', apiClient<Record<string, any>>(`/departments/${departmentId}/reports`).then(normalizeDepartmentReports), null),
       ]);
+      setSectionErrors(failed);
 
       setDept(deptRes);
       setSettingsName(deptRes.name || '');
@@ -105,7 +113,11 @@ export default function DepartmentDetailPage() {
 
       const wsId = activeWorkspaceId || deptRes.workspaceId;
       if (wsId) {
-        const wsMems = await workspacesApi.getMembersAssignable(wsId).catch(() => []);
+        const wsMems = await workspacesApi.getMembersAssignable(wsId).catch((err) => {
+          // Only used to pick people to add; the page still works without it.
+          setSectionErrors((prev) => [...prev, describeSectionError('workspace members', err)]);
+          return [];
+        });
         setWorkspaceMembers(Array.isArray(wsMems) ? wsMems : []);
       }
     } catch (err: any) {
@@ -204,6 +216,18 @@ export default function DepartmentDetailPage() {
 
   return (
     <div className="space-y-6">
+      {sectionErrors.length > 0 && (
+        <div role="alert" className="flex items-start justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-xs">
+          <ul className="space-y-0.5 text-destructive">
+            {sectionErrors.map((m) => (
+              <li key={m}>{m}</li>
+            ))}
+          </ul>
+          <button type="button" onClick={() => void loadDepartmentData()} className="shrink-0 font-medium text-foreground hover:underline">
+            Retry
+          </button>
+        </div>
+      )}
       {/* Breadcrumb & Navigation */}
       <div className="flex items-center space-x-2 text-sm text-slate-500">
         <Link

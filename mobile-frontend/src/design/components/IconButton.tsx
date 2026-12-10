@@ -15,6 +15,7 @@ export function IconButton({
   label,
   onPress,
   active,
+  badge,
   color,
   disabled,
   size = sizes.icon.md - 2,
@@ -22,12 +23,14 @@ export function IconButton({
   icon: IconName;
   label: string;
   onPress: () => void;
-  active?: boolean;
-  color?: string;
-  disabled?: boolean;
-  size?: number;
+  active?: boolean | undefined;
+  badge?: boolean | undefined;
+  color?: string | undefined;
+  disabled?: boolean | undefined;
+  size?: number | undefined;
 }): React.JSX.Element {
   const tokens = useTheme();
+  const showDot = active === true || badge === true;
   return (
     <Pressable
       onPress={onPress}
@@ -41,7 +44,7 @@ export function IconButton({
       ]}
     >
       <Icon name={icon} color={color ?? (active === true ? tokens.brandPrimary : tokens.textSecondary)} size={size} />
-      {active === true && <View style={[styles.dot, {backgroundColor: tokens.brandPrimary}]} />}
+      {showDot && <View style={[styles.dot, {backgroundColor: tokens.brandPrimary}]} />}
     </Pressable>
   );
 }

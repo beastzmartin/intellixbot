@@ -4,6 +4,7 @@ import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {formatMinutes} from '../../../components/dates';
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {attendanceStatusSemantic, type AttendanceCalendarMatrixResponse} from '../api';
@@ -71,16 +72,14 @@ export function TeamMatrixPanel({
   return (
     <View style={styles.wrap}>
       <View style={styles.navRow}>
-        <Button label="Prev" variant="ghost" size="sm" onPress={onPrevMonth} />
+        <Button label="Previous" icon="chevron-left" variant="ghost" size="sm" accessibilityLabel="Previous month" onPress={onPrevMonth} />
         <Text variant="labelMd">{monthLabel}</Text>
-        <Button label="Next" variant="ghost" size="sm" onPress={onNextMonth} />
+        <Button label="Next" icon="chevron-right" variant="ghost" size="sm" accessibilityLabel="Next month" onPress={onNextMonth} />
       </View>
 
       {loading && matrix == null ? (
         <Panel>
-          <Text variant="caption" color="muted">
-            Loading team monthly matrix…
-          </Text>
+          <SkeletonList rows={4} />
         </Panel>
       ) : matrix == null || matrix.rows.length === 0 ? (
         <Panel>

@@ -15,6 +15,8 @@ export const MODULE_FILTERS: Array<{ value: string; label: string }> = [
   { value: 'PROJECTS', label: 'Projects' },
   { value: 'APPROVALS', label: 'Approvals' },
   { value: 'DEPARTMENTS_EMPLOYEES', label: 'People & departments' },
+  { value: 'ATTENDANCE', label: 'Attendance' },
+  { value: 'HRMS', label: 'HR & payroll' },
   { value: 'IDEAS', label: 'Ideas' },
   { value: 'REPORTS', label: 'Reports' },
   { value: 'WORKSPACE_ACCOUNT', label: 'Workspace & account' },
@@ -48,6 +50,7 @@ export function resolveNotificationTargetPath(n: Pick<AppNotification, 'deepLink
   const id = n.resourceId ? encodeURIComponent(n.resourceId) : '';
   if (type === 'TASK' && id) return `/tasks/${id}`;
   if (type === 'PROJECT' && id) return `/projects/${id}`;
+  if (type === 'MILESTONE') return '/projects';
   if (type === 'APPROVAL') return id ? `/approvals?request=${id}` : '/approvals';
   if (type === 'DEPARTMENT' && id) return `/departments/${id}`;
   if (type === 'LEAVE') return '/attendance/leave';
@@ -55,8 +58,38 @@ export function resolveNotificationTargetPath(n: Pick<AppNotification, 'deepLink
   if (type === 'INVITATION') return '/account?tab=invitations';
   if (type === 'IDEA') return id ? `/ideas?idea=${id}` : '/ideas';
   if (type === 'REPORT') return id ? `/reports?report=${id}` : '/reports';
+  const hr = HR_RESOURCE_PATHS[type];
+  if (hr) return hr;
   return '/notifications';
 }
+
+/**
+ * HR and field resources open their module screen. These screens load the person's own records and
+ * check access server-side, so no record id is put in the URL.
+ */
+export const HR_RESOURCE_PATHS: Record<string, string> = {
+  HRMS_PAYSLIP: '/hrms/payroll/payslips',
+  HRMS_PAYROLL: '/hrms/payroll',
+  HRMS_LEAVE: '/hrms/leave',
+  HRMS_EXPENSE: '/hrms/payroll/expenses',
+  HRMS_LOAN: '/hrms/payroll/expenses',
+  HRMS_ROSTER: '/hrms/shifts',
+  HRMS_ROSTER_PUBLICATION: '/hrms/shifts',
+  HRMS_SHIFT_ROSTER_ENTRY: '/hrms/shifts',
+  HRMS_OPEN_SHIFT: '/hrms/shifts',
+  HRMS_WORKFORCE_REQUEST: '/hrms/shifts',
+  HRMS_EMPLOYEE: '/hrms/me',
+  HRMS_DOCUMENT: '/hrms/documents',
+  HRMS_POLICY: '/hrms/policies',
+  HRMS_PERFORMANCE_REVIEW: '/hrms/performance',
+  HRMS_TRAINING_ENROLLMENT: '/hrms/learning',
+  HRMS_CERTIFICATION: '/hrms/learning',
+  HRMS_ONBOARDING_TASK: '/hrms/onboarding',
+  HRMS_ASSET_ASSIGNMENT: '/hrms/assets',
+  HRMS_HELPDESK_TICKET: '/hrms/helpdesk',
+  FIELD_CLIENT_VISIT: '/attendance/field',
+  FIELD_LOCATION_AUTHORIZATION: '/attendance/field',
+};
 
 export interface NotificationGroup {
   key: string;

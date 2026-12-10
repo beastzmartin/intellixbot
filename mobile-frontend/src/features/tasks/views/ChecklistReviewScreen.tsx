@@ -10,16 +10,16 @@
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import React, {useCallback, useState} from 'react';
-import {FlatList, Pressable, StyleSheet, TextInput, View} from 'react-native';
+import {FlatList, Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
 import {Segmented} from '../../../design/components/Segmented';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {spacing, useTheme} from '../../../design/theme';
 import type {TasksStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {fetchChecklistReviewQueue} from '../api/unit11';
@@ -64,13 +64,11 @@ export function ChecklistReviewScreen(): React.JSX.Element {
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
       <View style={styles.filters}>
         <Segmented options={FILTERS} value={status} onChange={setStatus} />
-        <TextInput
+        <SearchField
           value={search}
           onChangeText={setSearch}
           placeholder="Search items"
-          placeholderTextColor={tokens.textMuted}
           accessibilityLabel="Search checklist items"
-          style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
         />
       </View>
       {q.data == null ? (
@@ -128,8 +126,7 @@ export function ChecklistReviewScreen(): React.JSX.Element {
 const styles = StyleSheet.create({
   flex: {flex: 1},
   filters: {padding: spacing.sm, gap: spacing.xs},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
-  row: {borderBottomWidth: 0.5},
+  row: {borderBottomWidth: StyleSheet.hairlineWidth},
   rowHead: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.base, minHeight: 56},
   open: {minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.base},
 });

@@ -105,6 +105,20 @@ export function parseScopedAllowlist(
   }
 }
 
+/**
+ * Modules an event belongs to for the HR module gate. `leave.*` is shared by legacy attendance leave and
+ * HRMS leave, so either module being available is enough. Returns null for events outside HR.
+ */
+export function hrModulesForEvent(eventKey: string | null | undefined): string[] | null {
+  const key = String(eventKey || '');
+  if (key.startsWith('hrms.')) return ['hrms'];
+  if (key.startsWith('attendance.')) return ['attendance'];
+  if (key.startsWith('leave.')) return ['hrms', 'attendance'];
+  return null;
+}
+
+const HR_BLOCKED_MEMBER_TYPES = new Set(['GUEST', 'PROJECT_COLLABORATOR', 'EXTERNAL_CLIENT', 'CLIENT']);
+
 @Injectable()
 export class NotificationRecipientService {
   private readonly logger = new Logger(NotificationRecipientService.name);
@@ -317,6 +331,15 @@ export class NotificationRecipientService {
     // Fast path for personal security notice when active membership is intact
     if (isPersonalNotice) {
       return { allowed: true, isPrivateResource: false };
+    }
+
+    // HR / HRMS / attendance notices follow the same module gate as the HRMS screens: the module must be
+    // on for this (non-personal) workspace, and guests or members whose module access was revoked never
+    // receive or read them.
+    const hrModules = hrModulesForEvent(canonicalEventKey);
+    if (hrModules) {
+      const gate = await this.checkHrModuleAccess(userId, params.workspaceId, hrModules, ws, mem);
+      if (!gate.allowed) return { allowed: false, isPrivateResource: false, reason: gate.reason };
     }
 
     let taskRow = params.preloaded?.taskRow ?? null;
@@ -616,6 +639,67 @@ export class NotificationRecipientService {
     }
 
     return { allowed: true, isPrivateResource };
+  }
+
+  /**
+   * HR module gate shared by delivery and inbox reads. `anyOf` lists acceptable modules; the user passes
+   * when at least one is enabled for the workspace and not revoked for them.
+   */
+  private async checkHrModuleAccess(
+    userId: string,
+    workspaceId: string,
+    anyOf: string[],
+    ws: any,
+    mem: any,
+  ): Promise<{ allowed: boolean; reason?: string }> {
+    const wsRow =
+      ws && ws.type !== undefined && ws.enabledModules !== undefined
+        ? ws
+        : await this.prisma.workspace
+            .findUnique({
+              where: { id: workspaceId },
+              select: { ownerId: true, type: true, enabledModules: true, workspaceSettings: { select: { enabledModules: true } } },
+            })
+            .catch(() => null);
+    if (!wsRow) return { allowed: false, reason: 'WORKSPACE_NOT_FOUND' };
+    if (String(wsRow.type || '').toUpperCase() === 'PERSONAL') return { allowed: false, reason: 'HR_PERSONAL_WORKSPACE' };
+
+    const parseList = (raw: unknown): Set<string> | null => {
+      if (!raw || typeof raw !== 'string') return null;
+      try {
+        const v = JSON.parse(raw);
+        return Array.isArray(v) ? new Set(v.map((x) => String(x).toLowerCase())) : null;
+      } catch {
+        return null;
+      }
+    };
+    const enabled = parseList(wsRow.enabledModules ?? wsRow.workspaceSettings?.enabledModules);
+    const onForWorkspace = anyOf.filter((m) => !enabled || enabled.has(m));
+    if (!onForWorkspace.length) return { allowed: false, reason: 'HR_MODULE_DISABLED' };
+
+    if (wsRow.ownerId === userId) return { allowed: true };
+
+    const memRow =
+      mem && mem.moduleAccess !== undefined
+        ? mem
+        : await this.prisma.workspaceMembership
+            .findFirst({
+              where: { workspaceId, userId, status: 'ACTIVE' },
+              select: { memberType: true, moduleAccess: true, role: { select: { key: true } } },
+            })
+            .catch(() => null);
+    if (!memRow) return { allowed: false, reason: 'NO_ACTIVE_MEMBERSHIP' };
+    if (HR_BLOCKED_MEMBER_TYPES.has(String(memRow.memberType || '').toUpperCase()) || String(memRow.role?.key || '').toUpperCase() === 'GUEST') {
+      return { allowed: false, reason: 'HR_GUEST_DENIED' };
+    }
+    let access: Record<string, unknown> = {};
+    try {
+      access = memRow.moduleAccess ? JSON.parse(String(memRow.moduleAccess)) || {} : {};
+    } catch {
+      access = {};
+    }
+    if (onForWorkspace.every((m) => access[m] === false)) return { allowed: false, reason: 'HR_MODULE_REVOKED' };
+    return { allowed: true };
   }
 
   /**
@@ -1070,15 +1154,24 @@ export class NotificationRecipientService {
     }
 
     if (wsId && (types.has('SELECTED_TEAMS') || types.has('TEAM_LEADERS')) && ws?.organizationId) {
-      // Only active workspace-linked teams count; legacy unmapped org-only teams (workspaceId = null)
-      // and teams in sibling workspaces stay excluded from workspace notification targeting.
+      // Teams linked to this workspace count, and so do the organization's shared teams
+      // (workspaceId = null, not PRIVATE). Teams owned by sibling workspaces never count, and
+      // members of a shared team are only reached when they belong to this workspace.
+      const teamScope = {
+        organizationId: ws.organizationId,
+        status: 'ACTIVE',
+        OR: [{ workspaceId: wsId }, { workspaceId: null, visibility: { not: 'PRIVATE' } }],
+      };
+      const wsMemberFilter = {
+        user: { workspaceMemberships: { some: { workspaceId: wsId, status: 'ACTIVE' } } },
+      };
       let teamIds = audience.teamIds || [];
       if (types.has('TEAM_LEADERS') && teamIds.length === 0) {
         const subjectTeams = await this.prisma.teamMember
           .findMany({
             where: {
               userId: { in: hierarchySubjects() },
-              team: { organizationId: ws.organizationId, workspaceId: wsId, status: 'ACTIVE' },
+              team: teamScope,
             },
             select: { teamId: true },
           })
@@ -1090,7 +1183,8 @@ export class NotificationRecipientService {
           .findMany({
             where: {
               teamId: { in: teamIds },
-              team: { organizationId: ws.organizationId, workspaceId: wsId, status: 'ACTIVE' },
+              team: teamScope,
+              ...wsMemberFilter,
             },
             select: { userId: true, role: true, teamId: true },
           })

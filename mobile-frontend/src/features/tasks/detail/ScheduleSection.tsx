@@ -15,16 +15,19 @@
  */
 
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Alert, Pressable, StyleSheet, Switch, TextInput, View} from 'react-native';
+import {StyleSheet, Switch, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
 import {DateField} from '../../../components/DateField';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
 import {Segmented} from '../../../design/components/Segmented';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {ConfirmedScope} from '../../workspaces/types';
 import type {TaskDetail} from '../api/schemas';
@@ -86,6 +89,7 @@ function RecurrenceCard({scope, task, onChanged}: {scope: ConfirmedScope; task: 
   const [issues, setIssues] = useState<FormIssue[]>([]);
   const [scopeChoice, setScopeChoice] = useState<NonNullable<RecurrenceBody['editScope']>>('ENTIRE_SERIES');
   const [busy, setBusy] = useState<string | null>(null);
+  const [confirmKind, setConfirmKind] = useState<'next' | 'delete' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const isOccurrence = task.isRecurrenceOccurrence === true || (task.recurrenceSeriesId != null && task.recurrenceSeriesId !== task.id);
 
@@ -161,7 +165,7 @@ function RecurrenceCard({scope, task, onChanged}: {scope: ConfirmedScope; task: 
           />
         )}
       </View>
-      {q.status === 'loading' && q.data == null && <Text variant="bodySm" color="muted">Loading…</Text>}
+      {q.status === 'loading' && q.data == null && <SkeletonList rows={2} leading="none" label="Loading recurrence settings" />}
       {q.data == null && q.status !== 'loading' && q.status !== 'ready' && <Text variant="bodySm" color="muted">{q.error ?? 'Repeat settings could not be loaded.'}</Text>}
       {!editing && q.status === 'ready' && rule == null && <Text variant="bodySm" color="muted">Does not repeat.</Text>}
       {!editing && rule != null && (
@@ -199,12 +203,7 @@ function RecurrenceCard({scope, task, onChanged}: {scope: ConfirmedScope; task: 
                 size="sm"
                 loading={busy === 'next'}
                 disabled={!online || busy != null || rule.status !== 'ACTIVE'}
-                onPress={() =>
-                  Alert.alert('Create the next occurrence now?', 'A new task is created immediately for the next date in this series.', [
-                    {text: 'Cancel', style: 'cancel'},
-                    {text: 'Create', onPress: () => void run('next', () => createNextOccurrence(scope, task.id))},
-                  ])
-                }
+                onPress={() => setConfirmKind('next')}
               />
               <Button
                 label="Stop repeating"
@@ -212,12 +211,7 @@ function RecurrenceCard({scope, task, onChanged}: {scope: ConfirmedScope; task: 
                 size="sm"
                 loading={busy === 'delete'}
                 disabled={!online || busy != null}
-                onPress={() =>
-                  Alert.alert('Stop repeating?', 'Tasks already created stay. No new ones will be created.', [
-                    {text: 'Cancel', style: 'cancel'},
-                    {text: 'Stop', style: 'destructive', onPress: () => void run('delete', () => deleteRecurrence(scope, task.id))},
-                  ])
-                }
+                onPress={() => setConfirmKind('delete')}
               />
             </View>
           )}
@@ -230,18 +224,13 @@ function RecurrenceCard({scope, task, onChanged}: {scope: ConfirmedScope; task: 
             {RECURRENCE_TYPES.map(t => {
               const on = form.recurrenceType === t;
               return (
-                <Pressable
+                <Chip
                   key={t}
+                  label={TYPE_LABEL[t]}
+                  selected={on}
+                  role="radio"
                   onPress={() => setForm(f => ({...f, recurrenceType: t}))}
-                  accessibilityRole="radio"
-                  accessibilityState={{selected: on}}
-                  accessibilityLabel={TYPE_LABEL[t]}
-                  style={[styles.chip, {borderColor: on ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: on ? tokens.brandPrimary : 'transparent'}]}
-                >
-                  <Text variant="bodySm" color={on ? 'onBrand' : 'secondary'}>
-                    {TYPE_LABEL[t]}
-                  </Text>
-                </Pressable>
+                />
               );
             })}
           </View>
@@ -255,18 +244,13 @@ function RecurrenceCard({scope, task, onChanged}: {scope: ConfirmedScope; task: 
                 {WEEK_DAYS.map(d => {
                   const on = form.daysOfWeek.includes(d);
                   return (
-                    <Pressable
+                    <Chip
                       key={d}
-                      onPress={() => setForm(f => ({...f, daysOfWeek: on ? f.daysOfWeek.filter(x => x !== d) : [...f.daysOfWeek, d]}))}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{checked: on}}
+                      label={d.charAt(0) + d.slice(1).toLowerCase()}
+                      selected={on}
                       accessibilityLabel={d}
-                      style={[styles.day, {borderColor: on ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: on ? tokens.brandPrimary : 'transparent'}]}
-                    >
-                      <Text variant="bodySm" color={on ? 'onBrand' : 'secondary'}>
-                        {d.charAt(0) + d.slice(1).toLowerCase()}
-                      </Text>
-                    </Pressable>
+                      onPress={() => setForm(f => ({...f, daysOfWeek: on ? f.daysOfWeek.filter(x => x !== d) : [...f.daysOfWeek, d]}))}
+                    />
                   );
                 })}
               </View>
@@ -338,26 +322,45 @@ function RecurrenceCard({scope, task, onChanged}: {scope: ConfirmedScope; task: 
         </View>
       )}
       {!editing && error != null && <Text variant="bodySm" color="danger">{error}</Text>}
+
+      {confirmKind != null && (
+        <ConfirmActionSheet
+          visible
+          title={confirmKind === 'next' ? 'Create the next occurrence now?' : 'Stop repeating?'}
+          summary={
+            confirmKind === 'next'
+              ? 'A new task is created immediately for the next date in this series.'
+              : 'Tasks already created stay. No new ones will be created.'
+          }
+          confirmLabel={confirmKind === 'next' ? 'Create' : 'Stop'}
+          destructive={confirmKind === 'delete'}
+          busy={busy === confirmKind}
+          onClose={() => setConfirmKind(null)}
+          onConfirm={() => {
+            const kind = confirmKind;
+            setConfirmKind(null);
+            if (kind === 'next') {
+              void run('next', () => createNextOccurrence(scope, task.id));
+            } else {
+              void run('delete', () => deleteRecurrence(scope, task.id));
+            }
+          }}
+        />
+      )}
     </View>
   );
 }
 
 function NumberField({label, value, onChange, error}: {label: string; value: string; onChange: (v: string) => void; error: string | null}): React.JSX.Element {
-  const tokens = useTheme();
   return (
-    <View style={styles.field}>
-      <Text variant="bodySm" color="secondary">
-        {label}
-      </Text>
-      <TextInput
-        value={value}
-        onChangeText={t => onChange(t.replace(/[^0-9]/g, '').slice(0, 4))}
-        keyboardType="number-pad"
-        accessibilityLabel={label}
-        style={[styles.input, {borderColor: error != null ? tokens.semanticDanger : tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
-      />
-      {error != null && <Text variant="bodySm" color="danger">{error}</Text>}
-    </View>
+    <TextField
+      label={label}
+      value={value}
+      onChangeText={t => onChange(t.replace(/[^0-9]/g, '').slice(0, 4))}
+      keyboardType="number-pad"
+      error={error}
+      accessibilityLabel={label}
+    />
   );
 }
 
@@ -445,18 +448,12 @@ function RemindersCard({scope, task}: {scope: ConfirmedScope; task: TaskDetail})
             {REMINDER_PRESETS.map(p => {
               const on = chosen.includes(p.offset);
               return (
-                <Pressable
+                <Chip
                   key={p.offset}
+                  label={p.label}
+                  selected={on}
                   onPress={() => toggle(p.offset)}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{checked: on}}
-                  accessibilityLabel={p.label}
-                  style={[styles.chip, {borderColor: on ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: on ? tokens.brandPrimary : 'transparent'}]}
-                >
-                  <Text variant="bodySm" color={on ? 'onBrand' : 'secondary'}>
-                    {p.label}
-                  </Text>
-                </Pressable>
+                />
               );
             })}
           </View>
@@ -473,7 +470,15 @@ function RemindersCard({scope, task}: {scope: ConfirmedScope; task: TaskDetail})
       )}
       {showLogs && (
         <View style={styles.logs}>
-          {logs.data == null && <Text variant="bodySm" color="muted">{logs.status === 'loading' ? 'Loading…' : logs.error ?? 'No log.'}</Text>}
+          {logs.data == null && (
+            logs.status === 'loading' ? (
+              <SkeletonList rows={2} leading="none" label="Loading reminder logs" />
+            ) : (
+              <Text variant="bodySm" color="muted">
+                {logs.error ?? 'No log.'}
+              </Text>
+            )
+          )}
           {logs.data != null && logs.data.length === 0 && <Text variant="bodySm" color="muted">No reminders sent yet.</Text>}
           {(logs.data ?? []).slice(0, 20).map(l => (
             <Text key={l.id} variant="bodySm" color={l.status === 'SENT' ? 'secondary' : 'warning'}>
@@ -489,15 +494,11 @@ function RemindersCard({scope, task}: {scope: ConfirmedScope; task: TaskDetail})
 
 const styles = StyleSheet.create({
   wrap: {gap: spacing.sm},
-  card: {padding: spacing.base, borderRadius: radius.md, borderWidth: 0.5, gap: spacing.xs},
+  card: {padding: spacing.base, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, gap: spacing.xs},
   head: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
   actions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
   form: {gap: spacing.xs},
-  field: {gap: 2},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
   days: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  day: {minWidth: 44, minHeight: 44, borderWidth: 1, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs},
-  chip: {minHeight: 44, borderWidth: 1, borderRadius: radius.full, paddingHorizontal: spacing.sm, justifyContent: 'center'},
   switchRow: {flexDirection: 'row', alignItems: 'center', minHeight: 44},
   flex: {flex: 1},
   logs: {gap: 2},

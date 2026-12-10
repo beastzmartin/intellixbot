@@ -9,16 +9,19 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
+import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {Sheet} from '../../../design/components/Sheet';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {
@@ -47,6 +50,7 @@ export function AiAssistantScreen({navigation}: Props): React.JSX.Element {
   const [running, setRunning] = useState(false);
   const [output, setOutput] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [creditsOpen, setCreditsOpen] = useState(false);
 
   const overview = useScopedQuery({
     scope,
@@ -113,25 +117,23 @@ export function AiAssistantScreen({navigation}: Props): React.JSX.Element {
       <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
         <View style={styles.rowBetween}>
           <Text variant="headingSm">Workspace AI status</Text>
-          <StatusTag
-            label={aiAvailable ? 'Available' : 'Unavailable'}
-            semantic={aiAvailable ? 'success' : 'warning'}
-          />
+          <View style={styles.statusActions}>
+            {billing.data != null && (
+              <IconButton
+                icon="sliders"
+                label="AI usage and credits"
+                onPress={() => setCreditsOpen(true)}
+              />
+            )}
+            <StatusTag
+              label={aiAvailable ? 'Available' : 'Unavailable'}
+              semantic={aiAvailable ? 'success' : 'warning'}
+            />
+          </View>
         </View>
         {overview.data?.reason != null && (
           <Text variant="bodySm" color="secondary">
             {overview.data.reason}
-          </Text>
-        )}
-        {billing.data != null && (
-          <Text variant="bodySm" color="secondary" style={styles.mono}>
-            Mode: {billing.data.billingMode ?? 'MANAGED'}
-            {billing.data.creditBalanceUsd != null
-              ? ` · Balance: $${billing.data.creditBalanceUsd.toFixed(2)}`
-              : ''}
-            {billing.data.voiceMinutesRemaining != null
-              ? ` · Voice left: ${billing.data.voiceMinutesRemaining} min`
-              : ''}
           </Text>
         )}
       </View>
@@ -147,53 +149,33 @@ export function AiAssistantScreen({navigation}: Props): React.JSX.Element {
 
       {canUse && (
         <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-          <Text variant="headingSm">Quick AI Writing Assistant</Text>
+          <Text variant="headingSm">Quick AI writing assistant</Text>
           <View style={styles.modeRow}>
-            {(['generate', 'summarize', 'rewrite', 'translate'] as const).map(m => {
-              const active = m === mode;
-              return (
-                <Pressable
-                  key={m}
-                  onPress={() => setMode(m)}
-                  style={[
-                    styles.modeChip,
-                    {
-                      borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
-                      backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
-                    },
-                  ]}
-                >
-                  <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                    {m.charAt(0).toUpperCase() + m.slice(1)}
-                  </Text>
-                </Pressable>
-              );
-            })}
+            {(['generate', 'summarize', 'rewrite', 'translate'] as const).map(m => (
+              <Chip
+                key={m}
+                label={m.charAt(0).toUpperCase() + m.slice(1)}
+                role="radio"
+                selected={m === mode}
+                onPress={() => setMode(m)}
+              />
+            ))}
           </View>
 
           {mode === 'translate' && (
-            <TextInput
+            <TextField
+              label="Target language"
               value={targetLanguage}
               onChangeText={setTargetLanguage}
-              placeholder="Target language (e.g. hinglish, Hindi, Spanish)"
-              placeholderTextColor={tokens.textMuted}
-              style={[
-                styles.langInput,
-                {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-              ]}
+              placeholder="e.g. hinglish, Hindi, Spanish"
             />
           )}
 
-          <TextInput
+          <TextField
             value={input}
             onChangeText={setInput}
             placeholder="Enter prompt or text..."
-            placeholderTextColor={tokens.textMuted}
             multiline
-            style={[
-              styles.textArea,
-              {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-            ]}
           />
 
           <Button
@@ -221,6 +203,41 @@ export function AiAssistantScreen({navigation}: Props): React.JSX.Element {
           )}
         </View>
       )}
+
+      {creditsOpen && billing.data != null && (
+        <Sheet title="AI usage & credits" onClose={() => setCreditsOpen(false)}>
+          <View style={styles.sheetBody}>
+            <View style={styles.rowBetween}>
+              <Text variant="bodyMd" color="secondary">
+                Plan mode
+              </Text>
+              <Text variant="labelMd">
+                {billing.data.billingMode ?? 'Managed'}
+              </Text>
+            </View>
+            {billing.data.creditBalanceUsd != null && (
+              <View style={styles.rowBetween}>
+                <Text variant="bodyMd" color="secondary">
+                  Credit balance
+                </Text>
+                <Text variant="numericTabular">
+                  ${billing.data.creditBalanceUsd.toFixed(2)}
+                </Text>
+              </View>
+            )}
+            {billing.data.voiceMinutesRemaining != null && (
+              <View style={styles.rowBetween}>
+                <Text variant="bodyMd" color="secondary">
+                  Voice transcription left
+                </Text>
+                <Text variant="numericTabular">
+                  {billing.data.voiceMinutesRemaining} min
+                </Text>
+              </View>
+            )}
+          </View>
+        </Sheet>
+      )}
     </ScrollView>
   );
 }
@@ -235,35 +252,13 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   rowBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
-  mono: {fontFamily: fontFamilies.monoRegular, fontSize: 12},
+  statusActions: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   modeRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  modeChip: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 4,
-  },
-  langInput: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    height: 36,
-    fontFamily: fontFamilies.sansRegular,
-    fontSize: 13,
-  },
-  textArea: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    minHeight: 96,
-    textAlignVertical: 'top',
-    fontFamily: fontFamilies.sansRegular,
-    fontSize: 14,
-  },
   outputBox: {
     borderWidth: hairlineWidth,
     borderRadius: radius.md,
     padding: spacing.md,
     gap: spacing.xs,
   },
+  sheetBody: {padding: spacing.base, gap: spacing.base},
 });

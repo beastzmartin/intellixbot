@@ -18,14 +18,14 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Alert, Linking, Platform, StyleSheet, TextInput, View} from 'react-native';
+import {Linking, Platform, StyleSheet, View} from 'react-native';
 
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
 import {Button} from '../../../design/components/Button';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {getLocationAdapter, newClientEventId, verifyBodyFor, type LocationCapture} from '../../../infrastructure/location/locationAdapter';
 import {outboxQueue} from '../../../infrastructure/offline/outboxQueue';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -208,7 +208,7 @@ export function LocationPanel({scope, taskId, onChanged}: Props): React.JSX.Elem
           return;
         }
         if (!result.ok) {
-          Alert.alert('Decision not saved', result.problem.detail ?? 'Someone may have decided already.');
+          setNotice({tone: 'error', text: result.problem.detail ?? 'Decision not saved. Someone may have decided already.'});
         } else {
           setNote('');
         }
@@ -221,7 +221,9 @@ export function LocationPanel({scope, taskId, onChanged}: Props): React.JSX.Elem
 
   const openDirections = (): void => {
     if (site == null) {return;}
-    void Linking.openURL(directionsUrl(site.latitude, site.longitude)).catch(() => Alert.alert('No maps app', 'Could not open directions on this device.'));
+    void Linking.openURL(directionsUrl(site.latitude, site.longitude)).catch(() =>
+      setNotice({tone: 'error', text: 'Could not open directions on this device.'}),
+    );
   };
 
   const stepRow = (key: string, done: boolean, label: string, action: React.ReactNode) => (
@@ -344,15 +346,13 @@ export function LocationPanel({scope, taskId, onChanged}: Props): React.JSX.Elem
 
       {enforced && me.canVerify && online && !me.pendingException && mineFailed != null && (
         <View style={styles.exception}>
-          <TextInput
+          <TextField
             value={reason}
             onChangeText={setReason}
             placeholder="Why can the location not be verified?"
-            placeholderTextColor={tokens.textMuted}
             maxLength={1500}
             multiline
             accessibilityLabel="Reason for a location exception"
-            style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
           />
           <Button
             label={`Request an exception for the ${PHASE_LABEL[mineFailed.phase ?? 'CHECK_OUT']}`}
@@ -380,14 +380,12 @@ export function LocationPanel({scope, taskId, onChanged}: Props): React.JSX.Elem
                 </Text>
               ) : (
                 <>
-                  <TextInput
+                  <TextField
                     value={note}
                     onChangeText={setNote}
                     placeholder="Note (optional)"
-                    placeholderTextColor={tokens.textMuted}
                     maxLength={1500}
                     accessibilityLabel="Decision note"
-                    style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
                   />
                   <View style={styles.row}>
                     <Button label="Approve" size="sm" loading={busy === 'APPROVE'} disabled={!online || busy != null} onPress={() => decide('APPROVE', r.id)} />
@@ -421,12 +419,11 @@ export function LocationPanel({scope, taskId, onChanged}: Props): React.JSX.Elem
 }
 
 const styles = StyleSheet.create({
-  card: {padding: spacing.base, borderRadius: radius.md, borderWidth: 0.5, gap: spacing.xs},
+  card: {padding: spacing.base, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, gap: spacing.xs},
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexWrap: 'wrap'},
   steps: {gap: spacing.xs, marginTop: spacing.xs},
   step: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44},
   flex: {flex: 1},
   exception: {gap: spacing.xs, marginTop: spacing.xs},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
   history: {gap: 2, marginTop: spacing.xs},
 });

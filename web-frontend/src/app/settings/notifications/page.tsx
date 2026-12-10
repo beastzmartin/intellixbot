@@ -19,20 +19,22 @@ export default function WorkspaceNotificationsSettingsPage() {
     <div className="mx-auto max-w-6xl space-y-6 p-4 md:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold">
-            <Bell className="h-5 w-5 text-indigo-600" />
-            Workspace Notification Settings
+          <h1 className="flex items-center gap-2 text-xl font-semibold text-foreground">
+            <Bell className="h-5 w-5 text-muted-foreground" strokeWidth={1.5} aria-hidden />
+            Notification settings
           </h1>
-          <p className="text-xs text-slate-500">
-            Configure event matrix, channels, recipient rules, escalations, quiet hours, templates & usage.
+          <p className="text-xs text-muted-foreground">
+            {canManage
+              ? 'Events, channels, recipients, escalations, quiet hours, templates and usage for this workspace.'
+              : 'Choose how you hear about activity in this workspace.'}
           </p>
         </div>
         <div className="flex gap-2">
           <Link
             href="/account?tab=notifications"
-            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
           >
-            <Shield className="h-3.5 w-3.5" /> Personal Preferences
+            <Shield className="h-3.5 w-3.5" aria-hidden /> Personal preferences
           </Link>
         </div>
       </div>

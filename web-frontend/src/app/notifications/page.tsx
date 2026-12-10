@@ -1,41 +1,46 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-  Bell,
-  CheckCheck,
-  Check,
-  Archive,
-  Clock,
-  Filter,
-  UserCheck,
-  AtSign,
-  MessageSquare,
-  Building2,
-  Calendar,
-  RotateCcw,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { Archive, Bell, BellOff, Check, CheckCheck, Clock, RotateCcw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
+import { Avatar } from '@/components/ui/Avatar';
 import { notificationsApi, AppNotification } from '@/lib/api/notifications.api';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useRealtimeUser } from '@/lib/realtime/useRealtime';
-import { Avatar } from '@/components/ui/Avatar';
-import Link from 'next/link';
+import { cn } from '@/lib/utils';
+import {
+  formatRelativeTime,
+  groupNotifications,
+  MODULE_FILTERS,
+  MUTABLE_RESOURCE_TYPES,
+  needsAcknowledgement,
+  PRIORITY_FILTERS,
+  resolveNotificationTargetPath,
+} from '@/lib/notifications/inbox';
+import { buildInboxQuery, InboxTab, INBOX_TABS } from '@/lib/notifications/inbox-query';
 
-type TabKey = 'ALL' | 'UNREAD' | 'MENTIONS' | 'ASSIGNED' | 'REMINDERS' | 'ARCHIVED';
+const SNOOZE_OPTIONS: Array<{ hours: number; label: string }> = [
+  { hours: 1, label: '1 hour' },
+  { hours: 4, label: '4 hours' },
+  { hours: 24, label: 'Until tomorrow' },
+  { hours: 168, label: 'Next week' },
+];
 
 export default function NotificationsPage() {
   const router = useRouter();
   const { user } = useAuth();
   const { activeWorkspaceId, workspaceEpoch, switchWorkspace } = useWorkspace();
-  const [activeTab, setActiveTab] = useState<TabKey>('ALL');
+  const [tab, setTab] = useState<InboxTab>('all');
+  const [moduleFilter, setModuleFilter] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [snoozeMenuId, setSnoozeMenuId] = useState<string | null>(null);
 
   const fetchNotifications = useCallback(async () => {
@@ -44,55 +49,51 @@ export default function NotificationsPage() {
       setIsLoading(false);
       return;
     }
+    setIsLoading(true);
+    setLoadError(null);
     try {
-      setIsLoading(true);
-      const query: Parameters<typeof notificationsApi.getNotifications>[0] = {
-        limit: 50,
-        isArchived: activeTab === 'ARCHIVED',
-        workspaceId: activeWorkspaceId,
-        ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
-      };
-
-      if (activeTab === 'UNREAD') {
-        query.isRead = false;
-      } else if (activeTab === 'MENTIONS') {
-        query.category = 'MENTION';
-      } else if (activeTab === 'ASSIGNED') {
-        query.category = 'TASK_ASSIGNED';
-      } else if (activeTab === 'REMINDERS') {
-        query.category = 'REMINDER';
-      }
-
-      const res = await notificationsApi.getNotifications(query);
+      const res = await notificationsApi.getNotifications(
+        buildInboxQuery(tab, {
+          workspaceId: activeWorkspaceId,
+          module: moduleFilter,
+          priority: priorityFilter,
+          search: searchTerm,
+        }),
+      );
       setNotifications(res.data || []);
-    } catch {
-      // Graceful error fallback
+    } catch (err) {
+      setNotifications([]);
+      setLoadError(err instanceof Error && err.message ? err.message : 'Notifications could not be loaded.');
     } finally {
       setIsLoading(false);
     }
-  }, [activeTab, activeWorkspaceId, workspaceEpoch, searchTerm]);
+    // workspaceEpoch refetches after a permission change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, activeWorkspaceId, workspaceEpoch, moduleFilter, priorityFilter, searchTerm]);
 
   useEffect(() => {
-    fetchNotifications();
+    void fetchNotifications();
   }, [fetchNotifications]);
 
-  // Realtime notification reception & multi-device read/archive sync
   useRealtimeUser(user?.id, {
     'notification.created': (event: { workspaceId?: string; data?: { notification?: AppNotification } }) => {
       const notif = event?.data?.notification;
       if (!notif) return;
       const targetWs = notif.workspaceId || event.workspaceId;
       if (activeWorkspaceId && targetWs && targetWs !== activeWorkspaceId) return;
+      // Filtered views ask the server, which applies the same filters and access checks.
+      if (tab !== 'all' || moduleFilter || priorityFilter || searchTerm.trim()) {
+        void fetchNotifications();
+        return;
+      }
       setNotifications((prev) => [notif, ...prev.filter((x) => x.id !== notif.id)]);
     },
     'notification.read': (event: { data?: { notificationId?: string; all?: boolean; readAt?: string } }) => {
+      const ts = event?.data?.readAt || new Date().toISOString();
       if (event?.data?.all) {
-        const ts = new Date().toISOString();
         setNotifications((prev) => prev.map((n) => ({ ...n, readAt: n.readAt || ts })));
       } else if (event?.data?.notificationId) {
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === event.data!.notificationId ? { ...n, readAt: event.data!.readAt || new Date().toISOString() } : n)),
-        );
+        setNotifications((prev) => prev.map((n) => (n.id === event.data!.notificationId ? { ...n, readAt: ts } : n)));
       }
     },
     'notification.updated': () => {
@@ -100,309 +101,307 @@ export default function NotificationsPage() {
     },
   });
 
-  const handleMarkAsRead = async (id: string) => {
+  const groups = useMemo(() => groupNotifications(notifications), [notifications]);
+
+  const run = async (action: () => Promise<unknown>, failure: string) => {
     try {
-      await notificationsApi.markAsRead(id);
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, readAt: new Date().toISOString() } : n))
-      );
-    } catch {
-      // Ignore
+      await action();
+      return true;
+    } catch (err) {
+      setActionMessage(err instanceof Error && err.message ? err.message : failure);
+      return false;
     }
   };
 
-  const handleMarkAsUnread = async (id: string) => {
+  const setRead = async (ids: string[], read: boolean) => {
+    const ok = await run(
+      () => Promise.all(ids.map((id) => (read ? notificationsApi.markAsRead(id) : notificationsApi.markAsUnread(id)))),
+      'Could not update the notification.',
+    );
+    if (!ok) return;
+    const ts = new Date().toISOString();
+    setNotifications((prev) => prev.map((n) => (ids.includes(n.id) ? { ...n, readAt: read ? n.readAt || ts : null } : n)));
+  };
+
+  const removeFromList = (ids: string[]) => setNotifications((prev) => prev.filter((n) => !ids.includes(n.id)));
+
+  const archive = async (ids: string[]) => {
+    if (await run(() => Promise.all(ids.map((id) => notificationsApi.archiveNotification(id))), 'Could not archive.')) {
+      removeFromList(ids);
+    }
+  };
+
+  const snooze = async (ids: string[], hours: number) => {
+    const until = new Date(Date.now() + hours * 3_600_000).toISOString();
+    setSnoozeMenuId(null);
+    if (await run(() => Promise.all(ids.map((id) => notificationsApi.snoozeNotification(id, until))), 'Could not snooze.')) {
+      removeFromList(ids);
+    }
+  };
+
+  const acknowledge = async (n: AppNotification) => {
+    if (!(await run(() => notificationsApi.acknowledge(n.id), 'Could not acknowledge.'))) return;
+    const ts = new Date().toISOString();
+    setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, acknowledgedAt: ts, readAt: x.readAt || ts } : x)));
+    if (tab === 'needs_ack') removeFromList([n.id]);
+  };
+
+  const mute = async (n: AppNotification) => {
+    const ok = await run(
+      () =>
+        notificationsApi.muteResource({
+          workspaceId: n.workspaceId,
+          resourceType: n.resourceType.toUpperCase(),
+          resourceId: n.resourceId,
+        }),
+      'Could not mute updates.',
+    );
+    if (ok) setActionMessage('Muted. You can unmute it in notification preferences.');
+  };
+
+  const markAllAsRead = async () => {
+    if (!(await run(() => notificationsApi.markAllAsRead(activeWorkspaceId || undefined), 'Could not mark all as read.'))) return;
+    const ts = new Date().toISOString();
+    setNotifications((prev) => prev.map((n) => ({ ...n, readAt: n.readAt || ts })));
+  };
+
+  /** Opens the item, switching workspace first when it belongs to another one (as the bell popover does). */
+  const open = async (n: AppNotification) => {
+    let deepLink = n.deepLink;
+    let workspaceId = n.workspaceId;
     try {
-      await notificationsApi.markAsUnread(id);
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, readAt: null } : n))
-      );
-    } catch {
-      // Ignore
+      const opened = await notificationsApi.openNotification(n.id);
+      if (opened?.deepLink) deepLink = opened.deepLink;
+      if (opened?.workspaceId) workspaceId = opened.workspaceId;
+    } catch (err) {
+      setActionMessage(err instanceof Error && err.message ? err.message : 'You no longer have access to this item.');
+      return;
     }
-  };
-
-  const handleArchive = async (id: string) => {
-    try {
-      await notificationsApi.archiveNotification(id);
-      setNotifications((prev) => prev.filter((n) => n.id !== id));
-    } catch {
-      // Ignore
+    if (!n.readAt) {
+      notificationsApi.markAsRead(n.id).catch(() => null);
+      const ts = new Date().toISOString();
+      setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, readAt: ts } : x)));
     }
-  };
-
-  const handleSnooze = async (id: string, hours: number) => {
-    try {
-      const until = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
-      await notificationsApi.snoozeNotification(id, until);
-      setNotifications((prev) => prev.filter((n) => n.id !== id));
-      setSnoozeMenuId(null);
-    } catch {
-      // Ignore
+    const target = resolveNotificationTargetPath({ ...n, deepLink });
+    if (workspaceId && workspaceId !== activeWorkspaceId) {
+      await switchWorkspace(workspaceId, { redirectTo: target });
+      return;
     }
+    router.push(target);
   };
 
-  const handleMarkAllAsRead = async () => {
-    try {
-      await notificationsApi.markAllAsRead(activeWorkspaceId || undefined);
-      setNotifications((prev) =>
-        prev.map((n) => ({ ...n, readAt: new Date().toISOString() }))
-      );
-    } catch {
-      // Ignore
-    }
-  };
-
-  const getCategoryIcon = (category: string) => {
-    switch (category) {
-      case 'TASK_ASSIGNED':
-        return <UserCheck className="w-4 h-4 text-primary" />;
-      case 'MENTION':
-        return <AtSign className="w-4 h-4 text-warning" />;
-      case 'COMMENT':
-        return <MessageSquare className="w-4 h-4 text-info" />;
-      case 'DEPARTMENT_UPDATE':
-        return <Building2 className="w-4 h-4 text-emerald-500" />;
-      default:
-        return <Bell className="w-4 h-4 text-muted-foreground" />;
-    }
-  };
-
-  const formatTime = (isoString: string) => {
-    const diff = Math.floor((Date.now() - new Date(isoString).getTime()) / 1000);
-    if (diff < 60) return 'just now';
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    return `${Math.floor(diff / 86400)}d ago`;
-  };
-
-  const tabs: Array<{ id: TabKey; label: string; icon: any }> = [
-    { id: 'ALL', label: 'All', icon: Bell },
-    { id: 'UNREAD', label: 'Unread', icon: CheckCheck },
-    { id: 'MENTIONS', label: 'Mentions', icon: AtSign },
-    { id: 'ASSIGNED', label: 'Assigned to Me', icon: UserCheck },
-    { id: 'REMINDERS', label: 'Reminders', icon: Clock },
-    { id: 'ARCHIVED', label: 'Archived', icon: Archive },
-  ];
+  const fieldClass =
+    'rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary';
 
   return (
-    <div className="space-y-6 max-w-4xl">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="max-w-4xl space-y-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-extrabold text-foreground tracking-tight flex items-center space-x-2.5">
-            <Bell className="w-6 h-6 text-primary" />
-            <span>Notifications Center</span>
-          </h1>
-          <p className="text-xs text-muted-foreground mt-1">
-            Real-time updates, task assignments, mentions, and collaborative activity.
-          </p>
+          <h1 className="text-xl font-semibold text-foreground">Notifications</h1>
+          <p className="mt-1 text-xs text-muted-foreground">Assignments, mentions, approvals and HR updates for this workspace.</p>
         </div>
-
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="search"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search notifications..."
-            className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs"
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleMarkAllAsRead}
-            className="text-xs font-semibold"
-          >
-            <CheckCheck className="w-3.5 h-3.5 mr-1.5" />
-            <span>Mark all read</span>
+          <Button variant="outline" size="sm" onClick={markAllAsRead} className="text-xs">
+            <CheckCheck className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+            Mark all read
           </Button>
-          <Link href="/settings/notifications">
-            <Button variant="ghost" size="sm" className="text-xs font-semibold text-muted-foreground">
-              <SlidersHorizontal className="w-3.5 h-3.5 mr-1.5" />
-              <span>Preferences</span>
-            </Button>
+          <Link
+            href="/settings/notifications"
+            className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+            Preferences
           </Link>
         </div>
       </div>
 
-      {/* Tabs Filter Bar */}
-      <div className="border-b border-border flex space-x-2 overflow-x-auto">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`py-3 px-3 text-xs font-semibold border-b-2 flex items-center space-x-2 transition-colors cursor-pointer shrink-0 ${activeTab === tab.id
-                ? 'border-primary text-primary'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-                }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+      <div className="flex gap-1 overflow-x-auto border-b border-border" role="tablist" aria-label="Notification views">
+        {INBOX_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => setTab(t.id)}
+            className={cn(
+              'shrink-0 border-b-2 px-3 py-2.5 text-xs font-medium transition-colors',
+              tab === t.id ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
-      {/* List Content */}
-      <div className="bg-surface border border-border rounded-2xl shadow-xs overflow-hidden">
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="search"
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          placeholder="Search"
+          aria-label="Search notifications"
+          className={cn(fieldClass, 'w-48')}
+        />
+        <select aria-label="Module" value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)} className={fieldClass}>
+          {MODULE_FILTERS.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+        <select aria-label="Priority" value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className={fieldClass}>
+          {PRIORITY_FILTERS.map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {actionMessage && (
+        <div role="status" className="flex items-center justify-between rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">
+          <span>{actionMessage}</span>
+          <button type="button" onClick={() => setActionMessage(null)} className="text-muted-foreground hover:text-foreground">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="overflow-hidden rounded-lg border border-border bg-surface">
         {isLoading ? (
-          <div className="py-16 text-center text-muted-foreground flex flex-col items-center">
-            <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin mb-3" />
-            <p className="text-xs font-medium">Loading notifications...</p>
+          <p className="py-14 text-center text-xs text-muted-foreground">Loading notifications…</p>
+        ) : loadError ? (
+          <div role="alert" className="py-12 text-center">
+            <p className="text-sm font-medium text-destructive">Notifications could not be loaded</p>
+            <p className="mt-1 text-xs text-muted-foreground">{loadError}</p>
+            <Button variant="outline" size="sm" className="mt-3 text-xs" onClick={() => void fetchNotifications()}>
+              Try again
+            </Button>
           </div>
-        ) : notifications.length === 0 ? (
-          <div className="py-20 text-center text-muted-foreground flex flex-col items-center">
-            <div className="w-12 h-12 rounded-2xl bg-muted/60 flex items-center justify-center mb-3">
-              <Bell className="w-6 h-6 text-muted-foreground/40" />
-            </div>
-            <h3 className="font-bold text-foreground text-sm">No notifications found</h3>
-            <p className="text-xs text-muted-foreground max-w-xs mt-1">
-              {activeTab === 'UNREAD'
-                ? 'You have read all your notifications.'
-                : 'Activity and mentions related to you will appear here.'}
+        ) : groups.length === 0 ? (
+          <div className="py-16 text-center">
+            <Bell className="mx-auto mb-2 h-5 w-5 text-muted-foreground" strokeWidth={1.5} aria-hidden />
+            <p className="text-sm font-medium text-foreground">Nothing here</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {tab === 'unread'
+                ? 'You have read everything.'
+                : tab === 'needs_ack'
+                  ? 'Nothing is waiting for your acknowledgement.'
+                  : 'New activity for you will show up here.'}
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-border">
-            {notifications.map((n) => {
-              const isUnread = !n.readAt;
+          <ul className="divide-y divide-border">
+            {groups.map((g) => {
+              const n = g.latest;
+              const ids = g.items.map((x) => x.id);
+              const unread = g.unreadCount > 0;
+              const ack = needsAcknowledgement(n);
+              const mutable = MUTABLE_RESOURCE_TYPES.has((n.resourceType || '').toUpperCase()) && Boolean(n.resourceId);
+              const important = n.priority === 'URGENT' || n.priority === 'HIGH';
               return (
-                <div
-                  key={n.id}
-                  className={`p-4 flex items-start justify-between gap-4 transition-colors hover:bg-surface-hover group ${isUnread ? 'bg-primary/5' : ''
-                    }`}
-                >
-                  <div className="flex items-start space-x-3.5 flex-1 min-w-0">
-                    <div className="shrink-0 mt-0.5 relative">
-                      {n.actor ? (
-                        <Avatar name={n.actor.displayName || 'User'} size="md" />
-                      ) : (
-                        <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center">
-                          {getCategoryIcon(n.category)}
-                        </div>
-                      )}
-                      {isUnread && (
-                        <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-primary ring-2 ring-surface" />
-                      )}
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center space-x-2 mb-1">
-                        <span className={`text-xs ${isUnread ? 'font-bold text-foreground' : 'font-semibold text-foreground/85'}`}>
-                          {n.title}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground">·</span>
-                        <span className="text-[10px] text-muted-foreground">{formatTime(n.createdAt)}</span>
-                      </div>
-                      <p className="text-xs text-muted-foreground leading-relaxed">{n.body}</p>
-
-                      {/* Resource Context Link */}
-                      {n.resourceType === 'report' && (
-                        <div className="mt-2">
-                          <Link
-                            href={`/reports?report=${n.resourceId}`}
-                            className="inline-flex items-center text-[11px] font-semibold text-primary hover:underline"
-                          >
-                            <span>Open report</span>
-                            <span className="ml-1">→</span>
-                          </Link>
-                        </div>
-                      )}
-                      {n.resourceType === 'task' && (
-                        <div className="mt-2">
-                          <Link
-                            href={`/my-tasks?taskId=${n.resourceId}`}
-                            className="inline-flex items-center text-[11px] font-semibold text-primary hover:underline"
-                          >
-                            <span>Open Task</span>
-                            <span className="ml-1">→</span>
-                          </Link>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Actions Row */}
-                  <div className="flex items-center space-x-1 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity">
-                    {isUnread ? (
-                      <button
-                        onClick={() => handleMarkAsRead(n.id)}
-                        title="Mark as read"
-                        className="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-surface transition-colors"
-                      >
-                        <Check className="w-4 h-4" />
-                      </button>
+                <li key={g.key} className={cn('flex items-start gap-3 px-4 py-3.5 hover:bg-muted/40', unread && 'bg-muted/30')}>
+                  <div className="relative mt-0.5 shrink-0">
+                    {n.actor ? (
+                      <Avatar name={n.actor.displayName || 'User'} size="md" />
                     ) : (
-                      <button
-                        onClick={() => handleMarkAsUnread(n.id)}
-                        title="Mark as unread"
-                        className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-surface transition-colors"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                      </button>
+                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-muted">
+                        <Bell className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} aria-hidden />
+                      </span>
                     )}
-
-                    {/* Snooze button with dropdown */}
-                    <div className="relative">
-                      <button
-                        onClick={() => setSnoozeMenuId(snoozeMenuId === n.id ? null : n.id)}
-                        title="Snooze"
-                        className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-surface transition-colors"
-                      >
-                        <Clock className="w-4 h-4" />
-                      </button>
-                      {snoozeMenuId === n.id && (
-                        <div
-                          className="absolute right-0 top-8 w-44 bg-surface border border-border rounded-xl shadow-xl py-1 z-30 text-xs animate-in fade-in"
-                          onMouseLeave={() => setSnoozeMenuId(null)}
-                        >
-                          <div className="px-3 py-1 font-semibold text-muted-foreground text-[10px] uppercase">
-                            Snooze for
-                          </div>
-                          <button
-                            onClick={() => handleSnooze(n.id, 1)}
-                            className="w-full text-left px-3 py-1.5 hover:bg-surface-hover text-foreground"
-                          >
-                            1 hour
-                          </button>
-                          <button
-                            onClick={() => handleSnooze(n.id, 4)}
-                            className="w-full text-left px-3 py-1.5 hover:bg-surface-hover text-foreground"
-                          >
-                            4 hours
-                          </button>
-                          <button
-                            onClick={() => handleSnooze(n.id, 24)}
-                            className="w-full text-left px-3 py-1.5 hover:bg-surface-hover text-foreground"
-                          >
-                            Until tomorrow
-                          </button>
-                          <button
-                            onClick={() => handleSnooze(n.id, 168)}
-                            className="w-full text-left px-3 py-1.5 hover:bg-surface-hover text-foreground"
-                          >
-                            Next week
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <button
-                      onClick={() => handleArchive(n.id)}
-                      title="Archive"
-                      className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-surface transition-colors"
-                    >
-                      <Archive className="w-4 h-4" />
-                    </button>
+                    {unread && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-primary" aria-label="Unread" />}
                   </div>
-                </div>
+
+                  <button type="button" onClick={() => void open(n)} className="min-w-0 flex-1 text-left">
+                    <span className="flex items-baseline gap-2">
+                      <span className={cn('truncate text-sm text-foreground', unread && 'font-semibold')}>{n.title}</span>
+                      {g.items.length > 1 && <span className="shrink-0 text-[11px] text-muted-foreground">{g.items.length} updates</span>}
+                      <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                        {formatRelativeTime(n.createdAt)}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">{n.body}</span>
+                    {(important || ack) && (
+                      <span className="mt-1.5 flex gap-1.5">
+                        {important && (
+                          <span className="rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                            {n.priority === 'URGENT' ? 'Urgent' : 'High'}
+                          </span>
+                        )}
+                        {ack && (
+                          <span className="rounded border border-primary/40 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                            Acknowledgement needed
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {ack && (
+                      <Button variant="outline" size="sm" className="mr-1 h-7 px-2 text-[11px]" onClick={() => void acknowledge(n)}>
+                        <ShieldCheck className="mr-1 h-3.5 w-3.5" aria-hidden />
+                        Acknowledge
+                      </Button>
+                    )}
+                    <IconButton label={unread ? 'Mark as read' : 'Mark as unread'} onClick={() => void setRead(ids, unread)}>
+                      {unread ? <Check className="h-4 w-4" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                    </IconButton>
+                    {mutable && (
+                      <IconButton label="Mute updates" onClick={() => void mute(n)}>
+                        <BellOff className="h-4 w-4" />
+                      </IconButton>
+                    )}
+                    {tab !== 'archived' && (
+                      <div className="relative">
+                        <IconButton label="Snooze" onClick={() => setSnoozeMenuId(snoozeMenuId === g.key ? null : g.key)}>
+                          <Clock className="h-4 w-4" />
+                        </IconButton>
+                        {snoozeMenuId === g.key && (
+                          <div
+                            className="absolute right-0 top-8 z-30 w-40 rounded-md border border-border bg-surface py-1 text-xs shadow-md"
+                            onMouseLeave={() => setSnoozeMenuId(null)}
+                          >
+                            {SNOOZE_OPTIONS.map((o) => (
+                              <button
+                                key={o.hours}
+                                type="button"
+                                onClick={() => void snooze(ids, o.hours)}
+                                className="block w-full px-3 py-1.5 text-left text-foreground hover:bg-muted"
+                              >
+                                {o.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {tab !== 'archived' && (
+                      <IconButton label="Archive" onClick={() => void archive(ids)}>
+                        <Archive className="h-4 w-4" />
+                      </IconButton>
+                    )}
+                  </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
       </div>
     </div>
+  );
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      onClick={onClick}
+      className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+    >
+      {children}
+    </button>
   );
 }

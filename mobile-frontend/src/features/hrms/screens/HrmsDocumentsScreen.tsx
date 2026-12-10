@@ -2,9 +2,14 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
+import {Button} from '../../../design/components/Button';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
+import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
+import {Toast} from '../../../design/components/Toast';
 import {spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
 import {acknowledgeHrmsDocument, fetchHrmsDocuments, type HrmsDocument} from '../api';
@@ -15,7 +20,18 @@ export function HrmsDocumentsScreen(): React.JSX.Element {
   const canDocs = useCapability('hrms.documents') === 'allowed';
   const [docs, setDocs] = useState<HrmsDocument[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [selectedDoc, setSelectedDoc] = useState<HrmsDocument | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (toastMessage == null) {
+      return;
+    }
+    const timer = setTimeout(() => setToastMessage(null), 3000);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -37,48 +53,131 @@ export function HrmsDocumentsScreen(): React.JSX.Element {
     }
   }, [canDocs, load]);
 
+  const handleAcknowledge = async (): Promise<void> => {
+    if (selectedDoc == null || busyId != null) {
+      return;
+    }
+    setBusyId(selectedDoc.id);
+    try {
+      const res = await acknowledgeHrmsDocument(scope, selectedDoc.id);
+      if (res.result.ok) {
+        setToastMessage(`Acknowledged ${selectedDoc.title}.`);
+        setSelectedDoc(null);
+        await load();
+      } else {
+        setError(res.result.problem.detail ?? res.result.problem.title);
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   if (!canDocs) {
     return <ScreenState kind="denied" message="Employee documents aren’t available for your role." />;
   }
 
   return (
-    <ScrollView
-      style={{backgroundColor: tokens.canvas}}
-      contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={tokens.textMuted} />}
-    >
-      {error != null && (
-        <View style={styles.pad}>
-          <Text variant="bodySm" color="secondary">
-            {error}
-          </Text>
-        </View>
+    <View style={styles.flex}>
+      <ScrollView
+        style={{backgroundColor: tokens.canvas}}
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={tokens.textMuted} />}
+      >
+        {error != null && (
+          <View style={styles.pad}>
+            <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+              {error}
+            </Text>
+          </View>
+        )}
+        <SectionHeader title={`Employee documents (${docs.length})`} />
+        {loading && docs.length === 0 ? (
+          <View style={styles.pad}>
+            <SkeletonList rows={4} />
+          </View>
+        ) : !loading && docs.length === 0 ? (
+          <ScreenState kind="empty" message="No employee documents uploaded yet." />
+        ) : (
+          docs.map(doc => {
+            const pendingAck = doc.requiresAcknowledgment && !doc.acknowledgedAt;
+            return (
+              <ListRow
+                key={doc.id}
+                icon="list"
+                title={doc.title}
+                subtitle={`${doc.employee?.fullName ?? 'Employee'} · ${doc.category} · v${doc.currentVersion}${doc.expiryDate ? ` · Exp ${doc.expiryDate.slice(0, 10)}` : ''}`}
+                meta={doc.acknowledgedAt ? 'Acknowledged' : pendingAck ? 'Needs review' : doc.computedStatus ?? undefined}
+                showChevron
+                accessibilityHint={pendingAck ? 'Opens preview sheet to review and acknowledge document' : 'Opens document details'}
+                onPress={() => setSelectedDoc(doc)}
+              />
+            );
+          })
+        )}
+      </ScrollView>
+
+      {selectedDoc != null && (
+        <Sheet
+          title={selectedDoc.title}
+          subtitle={`${selectedDoc.category} · Version ${selectedDoc.currentVersion}`}
+          onClose={() => setSelectedDoc(null)}
+          footer={
+            selectedDoc.requiresAcknowledgment && !selectedDoc.acknowledgedAt ? (
+              <Button
+                label="Acknowledge document"
+                icon="check-circle"
+                size="lg"
+                loading={busyId === selectedDoc.id}
+                disabled={busyId != null}
+                accessibilityLabel={`Confirm acknowledgment of ${selectedDoc.title}`}
+                onPress={() => void handleAcknowledge()}
+              />
+            ) : (
+              <Button label="Close" variant="secondary" onPress={() => setSelectedDoc(null)} />
+            )
+          }
+        >
+          <View style={styles.sheetBody}>
+            <StatusTag
+              label={
+                selectedDoc.acknowledgedAt
+                  ? 'Acknowledged'
+                  : selectedDoc.requiresAcknowledgment
+                    ? 'Acknowledgment required'
+                    : selectedDoc.computedStatus ?? 'On file'
+              }
+              semantic={
+                selectedDoc.acknowledgedAt ? 'success' : selectedDoc.requiresAcknowledgment ? 'warning' : 'neutral'
+              }
+            />
+            <ListRow title="Employee" meta={selectedDoc.employee?.fullName ?? '—'} />
+            <ListRow title="Category" meta={selectedDoc.category} />
+            <ListRow title="Version" meta={`v${selectedDoc.currentVersion}`} />
+            {selectedDoc.expiryDate != null && (
+              <ListRow title="Expiry date" meta={selectedDoc.expiryDate.slice(0, 10)} />
+            )}
+            {selectedDoc.acknowledgedAt != null && (
+              <ListRow title="Acknowledged on" meta={selectedDoc.acknowledgedAt.slice(0, 10)} />
+            )}
+            {selectedDoc.requiresAcknowledgment && !selectedDoc.acknowledgedAt && (
+              <Text variant="bodySm" color="secondary">
+                Confirming acknowledgment records a timestamped legal audit entry on your employee file.
+              </Text>
+            )}
+          </View>
+        </Sheet>
       )}
-      <SectionHeader title={`Employee documents (${docs.length})`} />
-      {!loading && docs.length === 0 ? (
-        <ScreenState kind="empty" message="No employee documents uploaded yet." />
-      ) : (
-        docs.map(doc => (
-          <ListRow
-            key={doc.id}
-            title={doc.title}
-            subtitle={`${doc.employee?.fullName ?? 'Employee'} · ${doc.category} · v${doc.currentVersion}${doc.expiryDate ? ` · Exp ${doc.expiryDate.slice(0, 10)}` : ''}`}
-            meta={doc.acknowledgedAt ? 'Ack' : doc.requiresAcknowledgment ? 'Tap to ack' : doc.computedStatus ?? undefined}
-            onPress={
-              doc.requiresAcknowledgment && !doc.acknowledgedAt
-                ? (): void => {
-                    void acknowledgeHrmsDocument(scope, doc.id).then(load);
-                  }
-                : undefined
-            }
-          />
-        ))
+
+      {toastMessage != null && (
+        <Toast message={toastMessage} actionLabel="Dismiss" onAction={() => setToastMessage(null)} />
       )}
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: {flex: 1},
   content: {paddingBottom: spacing['2xl']},
   pad: {padding: spacing.md},
+  sheetBody: {padding: spacing.base, gap: spacing.sm},
 });

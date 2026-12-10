@@ -10,15 +10,21 @@
  * (create-context with projectId). Approval structure: roles → people.
  */
 
-import React, {useCallback, useState} from 'react';
-import {Alert, ScrollView, StyleSheet, Switch, View} from 'react-native';
+import React, {useCallback, useEffect, useState} from 'react';
+import {Pressable, ScrollView, StyleSheet, Switch, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
+import {Icon} from '../../../design/components/Icon';
 import {Segmented} from '../../../design/components/Segmented';
+import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
+import {Toast} from '../../../design/components/Toast';
 import {radius, spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {loadDepartmentsPage} from '../../directory/api';
@@ -60,9 +66,19 @@ export function PeopleTab({scope, project, perms, onAccessChanged}: {scope: Conf
   const canDeptList = useCapability('directory.departments', scope) === 'allowed';
   const [busy, setBusy] = useState<string | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  const [managingId, setManagingId] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<ProjectMember | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [deptOptions, setDeptOptions] = useState<Array<{id: string; label: string}>>([]);
+
+  useEffect(() => {
+    if (notice == null) {
+      return;
+    }
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const members = useScopedQuery({scope, key: ['project-members', project.id], enabled: true, load: useCallback((s: AbortSignal) => fetchMembers(scope, project.id, s), [scope, project.id])});
   const depts = useScopedQuery({scope, key: ['project-depts', project.id], enabled: true, load: useCallback((s: AbortSignal) => fetchProjectDepartments(scope, project.id, s), [scope, project.id])});
@@ -99,7 +115,7 @@ export function PeopleTab({scope, project, perms, onAccessChanged}: {scope: Conf
         return;
       }
       if (!result.ok) {
-        Alert.alert('Not changed', result.problem?.detail ?? 'The server refused this.');
+        setNotice(result.problem?.detail ?? 'The server refused this.');
       }
       reload(access);
     } finally {
@@ -114,9 +130,11 @@ export function PeopleTab({scope, project, perms, onAccessChanged}: {scope: Conf
   };
 
   const list = members.data ?? [];
+  const managed = list.find(m => m.userId === managingId) ?? null;
   const nameOf = (id: string): string => list.find(m => m.userId === id)?.user?.displayName ?? 'Member';
 
   return (
+    <View style={styles.flex}>
     <ScrollView contentContainerStyle={styles.body}>
       <View style={styles.row}>
         <Text variant="labelSm" style={styles.flex}>
@@ -124,53 +142,37 @@ export function PeopleTab({scope, project, perms, onAccessChanged}: {scope: Conf
         </Text>
         {canMembers && <Button label="Add people" size="sm" disabled={!online} onPress={() => setPicker({kind: 'add'})} />}
       </View>
-      {members.data == null && <Text variant="bodySm" color="muted">{members.status === 'loading' ? 'Loading…' : members.error ?? 'Members could not be loaded.'}</Text>}
+      {members.data == null && (members.status === 'loading' ? <SkeletonList rows={3} /> : <Text variant="bodySm" color="muted">{members.error ?? 'Members could not be loaded.'}</Text>)}
       {list.map(m => (
-        <View key={m.userId} style={[styles.card, {borderColor: tokens.hairline}]}>
+        <Pressable
+          key={m.userId}
+          disabled={!canMembers}
+          onPress={() => setManagingId(m.userId)}
+          accessibilityRole={canMembers ? 'button' : 'text'}
+          accessibilityLabel={`${m.user?.displayName ?? 'Member'}, ${label(m.role)}`}
+          style={({pressed}) => [styles.card, {borderColor: tokens.hairline, backgroundColor: pressed && canMembers ? tokens.surfacePressed : tokens.surface}]}
+        >
           <View style={styles.row}>
-            <Text style={styles.flex} onPress={() => setOpen(o => (o === m.userId ? null : m.userId))} accessibilityRole="button" accessibilityLabel={`${m.user?.displayName ?? 'Member'}, ${label(m.role)}`}>
-              {m.user?.displayName ?? 'Member'}
-            </Text>
-            <StatusTag label={label(m.role)} semantic="neutral" />
-          </View>
-          <Text variant="bodySm" color="muted">
-            {m.membershipSource != null ? label(m.membershipSource) : m.isDirect === true ? 'Added directly' : 'Through a department'}
-            {m.workload?.activeTasks != null ? ` · ${m.workload.activeTasks} open tasks` : ''}
-          </Text>
-          {canMembers && open === m.userId && (
-            <View style={styles.form}>
-              <Segmented options={PROJECT_ROLES.filter(r => r !== 'OWNER').map(r => ({value: r, label: label(r)}))} value={(PROJECT_ROLES.includes(m.role as ProjectRole) && m.role !== 'OWNER' ? m.role : 'MEMBER') as Exclude<ProjectRole, 'OWNER'>} onChange={r => void run('role', () => setMemberRole(scope, project.id, m.userId, r))} />
-              {PERMISSION_KEYS.map(k => (
-                <View key={k} style={styles.row}>
-                  <Text variant="bodySm" style={styles.flex}>
-                    {label(k)}
-                  </Text>
-                  <Switch
-                    value={m.customPermissions?.[k] ?? false}
-                    disabled={!online || busy != null}
-                    onValueChange={v => void run('perm', () => setMemberPermissions(scope, project.id, m.userId, {...(m.customPermissions ?? {}), [k]: v}))}
-                    accessibilityLabel={`${label(k)} for ${m.user?.displayName ?? 'member'}`}
-                  />
-                </View>
-              ))}
-              {m.role !== 'OWNER' && (
-                <View style={styles.row}>
-                  <Button label="Remove" variant="destructive" size="sm" disabled={!online} onPress={() => Alert.alert(`Remove ${m.user?.displayName ?? 'this person'}?`, 'They lose access to this project.', [{text: 'Cancel', style: 'cancel'}, {text: 'Remove', style: 'destructive', onPress: () => void run('rm', () => removeMember(scope, project.id, m.userId))}])} />
-                  <Button label="Remove and hand over tasks" variant="ghost" size="sm" disabled={!online || list.length < 2} onPress={() => setPicker({kind: 'transfer', member: m})} />
-                </View>
-              )}
+            <View style={styles.flex}>
+              <Text variant="labelMd">{m.user?.displayName ?? 'Member'}</Text>
+              <Text variant="bodySm" color="muted">
+                {m.membershipSource != null ? label(m.membershipSource) : m.isDirect === true ? 'Added directly' : 'Through a department'}
+                {m.workload?.activeTasks != null ? ` · ${m.workload.activeTasks} open tasks` : ''}
+              </Text>
             </View>
-          )}
-        </View>
+            <StatusTag label={label(m.role)} semantic="neutral" />
+            {canMembers && <Icon name="chevron-right" color={tokens.textMuted} size={14} />}
+          </View>
+        </Pressable>
       ))}
-      <Button label={showHistory ? 'Hide membership history' : 'Membership history'} variant="ghost" size="sm" onPress={() => setShowHistory(v => !v)} />
-      {showHistory &&
-        (history.data ?? []).slice(0, 20).map(h => (
+      <MoreOptionsToggle label="Membership history" expanded={showHistory} onToggle={() => setShowHistory(v => !v)}>
+        {(history.data ?? []).slice(0, 20).map(h => (
           <Text key={h.id} variant="bodySm" color="secondary">
             {new Date(h.createdAt).toLocaleDateString()} · {h.user?.displayName ?? 'Member'} · {label(h.action ?? h.activityType ?? 'changed')}
             {h.newRole != null ? ` → ${label(h.newRole)}` : ''}
           </Text>
         ))}
+      </MoreOptionsToggle>
 
       <View style={styles.row}>
         <Text variant="labelSm" style={styles.flex}>
@@ -181,7 +183,9 @@ export function PeopleTab({scope, project, perms, onAccessChanged}: {scope: Conf
       {(depts.data ?? []).length === 0 && <Text variant="bodySm" color="muted">No departments assigned.</Text>}
       {(depts.data ?? []).map(d => (
         <View key={d.departmentId} style={styles.row}>
-          <Text style={styles.flex}>{d.department?.name ?? 'Department'}</Text>
+          <Text variant="bodyMd" style={styles.flex}>
+            {d.department?.name ?? 'Department'}
+          </Text>
           {canMembers && <Button label="Remove" variant="ghost" size="sm" disabled={!online} onPress={() => void run('rmdept', () => removeDepartment(scope, project.id, d.departmentId))} />}
         </View>
       ))}
@@ -264,6 +268,83 @@ export function PeopleTab({scope, project, perms, onAccessChanged}: {scope: Conf
         />
       )}
     </ScrollView>
+
+    {managed != null && canMembers && (
+      <Sheet title={managed.user?.displayName ?? 'Manage permissions'} subtitle={`Current role: ${label(managed.role)}`} onClose={() => setManagingId(null)}>
+        <View style={styles.sheetBody}>
+          <Text variant="labelSm" color="secondary">
+            Role
+          </Text>
+          <Segmented
+            options={PROJECT_ROLES.filter(r => r !== 'OWNER').map(r => ({value: r, label: label(r)}))}
+            value={(PROJECT_ROLES.includes(managed.role as ProjectRole) && managed.role !== 'OWNER' ? managed.role : 'MEMBER') as Exclude<ProjectRole, 'OWNER'>}
+            onChange={r => void run('role', () => setMemberRole(scope, project.id, managed.userId, r))}
+          />
+          <Text variant="labelSm" color="secondary">
+            Custom permissions
+          </Text>
+          {PERMISSION_KEYS.map(k => (
+            <View key={k} style={styles.row}>
+              <Text variant="bodySm" style={styles.flex}>
+                {label(k)}
+              </Text>
+              <Switch
+                value={managed.customPermissions?.[k] ?? false}
+                disabled={!online || busy != null}
+                onValueChange={v => void run('perm', () => setMemberPermissions(scope, project.id, managed.userId, {...(managed.customPermissions ?? {}), [k]: v}))}
+                accessibilityLabel={`${label(k)} for ${managed.user?.displayName ?? 'member'}`}
+              />
+            </View>
+          ))}
+          {managed.role !== 'OWNER' && (
+            <View style={styles.sheetActions}>
+              <Button
+                label="Remove member"
+                variant="destructive"
+                size="sm"
+                disabled={!online}
+                onPress={() => {
+                  const target = managed;
+                  setManagingId(null);
+                  setConfirmRemove(target);
+                }}
+              />
+              <Button
+                label="Remove & hand over tasks"
+                variant="secondary"
+                size="sm"
+                disabled={!online || list.length < 2}
+                onPress={() => {
+                  const target = managed;
+                  setManagingId(null);
+                  setPicker({kind: 'transfer', member: target});
+                }}
+              />
+            </View>
+          )}
+        </View>
+      </Sheet>
+    )}
+
+    {confirmRemove != null && (
+      <ConfirmActionSheet
+        visible
+        title={`Remove ${confirmRemove.user?.displayName ?? 'this person'}?`}
+        summary="They will lose access to this project."
+        confirmLabel="Remove"
+        destructive
+        busy={busy === 'rm'}
+        onClose={() => setConfirmRemove(null)}
+        onConfirm={() => {
+          const target = confirmRemove;
+          setConfirmRemove(null);
+          void run('rm', () => removeMember(scope, project.id, target.userId));
+        }}
+      />
+    )}
+
+    {notice != null && <Toast message={notice} />}
+    </View>
   );
 }
 
@@ -271,7 +352,8 @@ const styles = StyleSheet.create({
   body: {padding: spacing.base, gap: spacing.xs, paddingBottom: spacing.xl * 2},
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44},
   flex: {flex: 1},
-  card: {borderWidth: 0.5, borderRadius: radius.md, padding: spacing.sm, gap: 2},
-  form: {gap: spacing.xs, marginTop: spacing.xs},
+  card: {borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: 2},
   wrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  sheetBody: {padding: spacing.base, gap: spacing.sm},
+  sheetActions: {gap: spacing.xs, paddingTop: spacing.sm},
 });

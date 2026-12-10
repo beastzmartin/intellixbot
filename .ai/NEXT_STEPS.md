@@ -1,5 +1,17 @@
 # Prioritized Next Steps Queue
 
+## Notifications overhaul follow-ups (2026-12-10)
+
+1. **Owner**: DEVDB-001 — back up and apply pending dev migrations (first one drops automation tables), or leave as is.
+2. **Owner**: decide whether to turn on `EVIDENCE_RETENTION_MODE=apply` in production.
+3. Commit this work (selective staging), push, deploy backend (`deploy-backend.sh`) and web.
+4. Mobile voice comment player (VC-002) and per-workspace workload threshold (NOTIF-012).
+
+## Module Switcher Hardening & End-to-End RBAC Audit Follow-Ups (2026-12-10)
+
+1. **Pre-existing Unrelated AI Unit Assertion**: Update `backend/test/unit/ai-control-center.spec.ts:275` where `featureCatalog()` now includes `tasks.ai_comment_transcribe` (introduced by upstream voice-comment work) alongside the 4 pre-existing `tasks.*` keys.
+2. **Release Deployment Hygiene (`AGENTS.md` §4)**: Review and commit changes cleanly, sync/push to `origin`, deploy Web and run `infrastructure/deploy/deploy-backend.sh` (non-destructive backup + `prisma migrate deploy` only — never reset live data).
+
 ## Business Ops, Automation & UX upgrade (2026-12-10) — plan in `docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md`
 
 1. **Owner**: decide what happens to the 244-file uncommitted change set on `feat/mobile-app` (commit or park) before new phases land; approve Phase 1.
@@ -9,6 +21,23 @@
 5. Phase 3 — Intellix Connect chat (G7–G9).
 6. Phase 4 — Intellix Learn LMS on top of HRMS training (G10–G12).
 7. Phase 5 — Super Admin keys/quotas, unified quick-create/search/mobile home, E2E (G13–G15).
+
+## Mobile design system implementation (2026-12-09, `DEC-326`) — proposed code work, not started
+
+1. **Owner**: apply the drafted `AGENTS.md` §5 mobile governance section (UIX-022) and supply the visual reference image (UIX-021).
+2. Nav gating: read `enabledModules`, `memberModuleAccess` and `/me/context.navigation` in `TenantNavigator`/`registry.ts` (UIX-014). Client-only.
+3. Token migration in `tokens.ts` to the canonical palette with new keys (`surfaceSecondary`, `surfaceTertiary`, `surfaceInverse`, `textTertiary`, `textPlaceholder`, `brandSubtlest`, `status*`), keeping old keys as aliases (UIX-018); `Panel` to `surfaceSecondary` fill.
+4. Type/spacing/radius/motion/size additions: `titleScreen`, tabular sans numerals, `radius['2xl']` 20, `spacing['2.5xl']` 40, `motion.chart`, `sizes.touch` 48.
+5. Bottom tab dark pill + `Glyph` stroke 1.75 (`.ai/MOBILE_NAVIGATION_STANDARDS.md` §2.2).
+6. New shared components: `ScreenContainer`, `HeroMetricCard`, `SemiGauge`, `DonutChart` single-value mode, `ProgressBar` segments, unified `Avatar` + `AvatarStack` (UIX-015), generic `Timeline`.
+7. Converge legacy form kits onto `TextField`/`Chip`/`Sheet` (UIX-016); icon scale cleanup (UIX-017).
+8. Virtualisation audit of unbounded lists (UIX-020).
+9. Bundle IBM Plex Sans / JetBrains Mono font files (UIX-019).
+10. Run `.ai/MOBILE_DESIGN_QA.md` per screen after each step; device checks stay `NOT CHECKED` until native builds exist (UIX-012).
+
+## Mobile UI/UX & Native Device Follow-Ups (2026-12-09)
+
+1. **Physical Device & Screen-Reader Pass (`UIX-007` / `REL-BLK-001`)**: `DEC-226`, `MOB9-006`, `DEC-132`, and `DEC-227` npm packages are installed and wired cleanly behind safe shims (`DEC-325`), while `mobile-frontend/{ios,android}` stay as `NATIVE_CONFIG.md` specs per owner confirmation. When ready for Part 24 (`MOB3-001`), initialize native Xcode/Gradle binaries (`pod install` / Gradle native autolinking) and run VoiceOver (iOS), TalkBack (Android), Dynamic Type `1.3x`–`1.5x`, haptic hardware confirmation, native wheel date pickers, and native document picking checks alongside signed-in Web Preview checks against a live backend (`http://localhost:4000`).
 
 ## Voroa (2026-12-09)
 

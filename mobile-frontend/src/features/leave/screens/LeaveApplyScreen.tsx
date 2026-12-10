@@ -1,6 +1,6 @@
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useEffect, useRef, useState} from 'react';
-import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped} from '../../../api/scoped';
@@ -8,9 +8,11 @@ import {DateField} from '../../../components/DateField';
 import {isValidDayKey} from '../../../components/dates';
 import {formatSyncedAt} from '../../../components/SyncNotice';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {TextField} from '../../../design/components/TextField';
+import {spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
@@ -120,23 +122,16 @@ export function LeaveApplyScreen({navigation}: Props): React.JSX.Element {
         <Text variant="labelSm" color="secondary">
           Leave type
         </Text>
-        <View style={styles.types} accessibilityRole="radiogroup">
-          {LEAVE_TYPES.map(t => {
-            const on = t === leaveType;
-            return (
-              <Pressable
-                key={t}
-                accessibilityRole="radio"
-                accessibilityState={{selected: on}}
-                onPress={() => setLeaveType(t)}
-                style={[styles.chip, {borderColor: on ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: tokens.surface}]}
-              >
-                <Text variant="labelSm" color={on ? 'brand' : 'secondary'}>
-                  {leaveTypeLabel(t)}
-                </Text>
-              </Pressable>
-            );
-          })}
+        <View style={styles.types} accessibilityRole="radiogroup" accessibilityLabel="Leave type">
+          {LEAVE_TYPES.map(t => (
+            <Chip
+              key={t}
+              label={leaveTypeLabel(t)}
+              role="radio"
+              selected={t === leaveType}
+              onPress={() => setLeaveType(t)}
+            />
+          ))}
         </View>
         {errors.leaveType != null && (
           <Text variant="caption" color="danger">
@@ -156,17 +151,13 @@ export function LeaveApplyScreen({navigation}: Props): React.JSX.Element {
           Full days only. The number of days is calculated by the server.
         </Text>
 
-        <Text variant="labelSm" color="secondary">
-          Reason (optional)
-        </Text>
-        <TextInput
+        <TextField
+          label="Reason (optional)"
           value={reason}
           onChangeText={t => setReason(t.slice(0, 2000))}
           multiline
           accessibilityLabel="Reason"
           placeholder="Add a short note for your manager"
-          placeholderTextColor={tokens.textMuted}
-          style={[styles.reason, {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.surface}]}
         />
 
         {serverError != null && (
@@ -189,7 +180,5 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   content: {padding: spacing.base, gap: spacing.md, paddingBottom: spacing['2xl']},
   types: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
-  chip: {minHeight: 36, paddingHorizontal: spacing.md, justifyContent: 'center', borderRadius: radius.full, borderWidth: hairlineWidth},
   row: {flexDirection: 'row', gap: spacing.md},
-  reason: {minHeight: 96, borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.md, textAlignVertical: 'top'},
 });

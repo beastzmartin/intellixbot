@@ -7,6 +7,7 @@ import type {ApiError} from '../../../api/client';
 import type {ScopedWriteResult} from '../../../api/scoped';
 import {Chips, Field, FormSheet, Notice} from '../../../components/workflow';
 import {Button} from '../../../design/components/Button';
+import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {Text} from '../../../design/components/Text';
 import {classifyFailure} from '../../approvals/logic';
 import {SheetRow} from '../../tasks/workspace/ui';
@@ -144,6 +145,7 @@ export function IdeaEditSheet({scope, idea, meta, onClose, onOutcome}: Base & {m
   const [tags, setTags] = useState(idea.tags.join(', '));
   const [visibility, setVisibility] = useState<IdeaVisibility>(idea.visibility);
   const [departments, setDepartments] = useState<string[]>(idea.sharedDepartments.map(d => d.id));
+  const [showMore, setShowMore] = useState(false);
   const w = useIdeaWrite(scope, onOutcome);
   const canShare = idea.capabilities?.share === true;
   const options = meta?.departments.filter(d => d.canShare || departments.includes(d.id)) ?? [];
@@ -189,18 +191,25 @@ export function IdeaEditSheet({scope, idea, meta, onClose, onOutcome}: Base & {m
       <Field label="Title" value={title} onChangeText={setTitle} maxLength={200} />
       <Field label="Description" value={description} onChangeText={setDescription} multiline />
       <Chips label="Priority" value={priority} onChange={setPriority} options={[{value: 'LOW', label: 'Low'}, {value: 'MEDIUM', label: 'Medium'}, {value: 'HIGH', label: 'High'}, {value: 'URGENT', label: 'Urgent'}]} />
-      <Field label="Category" value={category} onChangeText={setCategory} autoCapitalize="characters" />
-      <Field label="Tags (comma separated)" value={tags} onChangeText={setTags} />
-      {canShare && (
-        <Chips label="Visibility" value={visibility} onChange={setVisibility} options={(['PRIVATE', 'WORKSPACE', 'DEPARTMENTS'] as const).map(v => ({value: v, label: VISIBILITY_LABEL[v] as string}))} />
-      )}
-      {canShare && visibility === 'DEPARTMENTS' && (
-        <View>
-          {options.map(d => (
-            <SheetRow key={d.id} label={d.name} selected={departments.includes(d.id)} onPress={() => setDepartments(departments.includes(d.id) ? departments.filter(x => x !== d.id) : [...departments, d.id])} />
-          ))}
-        </View>
-      )}
+      <MoreOptionsToggle
+        label="More options"
+        summary={[category.trim() || 'GENERAL', canShare ? (VISIBILITY_LABEL[visibility] ?? visibility) : null].filter(Boolean).join(' · ')}
+        expanded={showMore}
+        onToggle={() => setShowMore(v => !v)}
+      >
+        <Field label="Category" value={category} onChangeText={setCategory} autoCapitalize="characters" />
+        <Field label="Tags (comma separated)" value={tags} onChangeText={setTags} />
+        {canShare && (
+          <Chips label="Visibility" value={visibility} onChange={setVisibility} options={(['PRIVATE', 'WORKSPACE', 'DEPARTMENTS'] as const).map(v => ({value: v, label: VISIBILITY_LABEL[v] as string}))} />
+        )}
+        {canShare && visibility === 'DEPARTMENTS' && (
+          <View>
+            {options.map(d => (
+              <SheetRow key={d.id} label={d.name} selected={departments.includes(d.id)} onPress={() => setDepartments(departments.includes(d.id) ? departments.filter(x => x !== d.id) : [...departments, d.id])} />
+            ))}
+          </View>
+        )}
+      </MoreOptionsToggle>
     </FormSheet>
   );
 }

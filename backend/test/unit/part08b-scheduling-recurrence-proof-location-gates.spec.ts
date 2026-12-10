@@ -676,13 +676,30 @@ describe('Part 08B: Scheduling, Recurrence, WhatsApp Reminders, Location Verific
       response: { code: 'COMPLETION_EVIDENCE_INCOMPLETE' },
     });
 
+    const goodEvidence = {
+      location: { latitude: 25.20488, longitude: 55.27079, accuracyMeters: 10, capturedAt: new Date().toISOString() },
+      formValues: { outcome: 'Fixed' },
+    };
+    // A file that was not uploaded to this task (EVD-003), as a photo or as the signature.
+    await expect(
+      completionEngine.submitCompletionProof(DEV_ADMIN_USER_ID, taskId, {
+        proofType: 'PHOTO',
+        attachments: [{ ...photo('CAMERA'), attachmentId: 'attachment-of-another-task' }],
+        evidence: goodEvidence,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'PROOF_ATTACHMENT_NOT_ON_TASK' } });
+    await expect(
+      completionEngine.submitCompletionProof(DEV_ADMIN_USER_ID, taskId, {
+        proofType: 'PHOTO',
+        attachments: [photo('CAMERA')],
+        evidence: { ...goodEvidence, signature: { storageKey: 'tasks/other/sig.png' } },
+      }),
+    ).rejects.toMatchObject({ response: { code: 'PROOF_ATTACHMENT_NOT_ON_TASK' } });
+
     await completionEngine.submitCompletionProof(DEV_ADMIN_USER_ID, taskId, {
       proofType: 'PHOTO',
       attachments: [photo('CAMERA')],
-      evidence: {
-        location: { latitude: 25.20488, longitude: 55.27079, accuracyMeters: 10, capturedAt: new Date().toISOString() },
-        formValues: { outcome: 'Fixed' },
-      },
+      evidence: goodEvidence,
     });
 
     const waiting = await completionEngine.evaluateCompletionReadiness(DEV_ADMIN_USER_ID, taskId);
@@ -693,6 +710,14 @@ describe('Part 08B: Scheduling, Recurrence, WhatsApp Reminders, Location Verific
     expect(proofs[0].evidence).toMatchObject({ formValues: { outcome: 'Fixed' }, location: { latitude: 25.20488 } });
 
     await completionEngine.reviewCompletionProof(bobId, taskId, { decision: 'APPROVE' });
+    // The review is announced as its own event, aimed at the submitter, not as a generic task update.
+    const reviewed = outboxMock.recordEvent.mock.calls.map((c: any[]) => c[0]).filter((e: any) => e?.resourceId === taskId);
+    expect(reviewed.find((e: any) => e.eventType === 'task.proof.approved')).toMatchObject({
+      data: { submittedById: DEV_ADMIN_USER_ID, decision: 'APPROVE' },
+    });
+    expect(reviewed.filter((e: any) => e.eventType === 'task.updated' && e.data?.proofStatus === 'APPROVED')).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ suppressNotification: true }) }),
+    ]);
     const ready = await completionEngine.evaluateCompletionReadiness(DEV_ADMIN_USER_ID, taskId);
     expect(ready.blockers.filter((b) => b.category === 'COMPLETION_PROOF')).toEqual([]);
   });

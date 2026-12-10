@@ -23,6 +23,7 @@ import {displayPrefsStore} from '../../i18n';
 import type {WorkspaceHintStore} from './hint';
 import {
   eligibleWorkspaces,
+  type AppModule,
   type ConfirmedScope,
   type ContextSnapshot,
   type ScopeErrorKind,
@@ -33,6 +34,7 @@ export interface ContextStoreDeps {
   fetchContext(signal?: AbortSignal): Promise<ApiResult<MeContext>>;
   postSwitch(workspaceId: string, signal?: AbortSignal): Promise<ApiResult<SwitchWorkspaceResponse>>;
   fetchPermissions(workspaceId: string, signal?: AbortSignal): Promise<ApiResult<string[]>>;
+  updateModulePreference?: (workspaceId: string, lastModule: AppModule) => Promise<void> | void;
   hints: WorkspaceHintStore;
   announce(message: string): void;
   onScopeRevokedOrChanged?: (prev: ConfirmedScope, reason: 'revoked' | 'grants_changed') => void;
@@ -52,6 +54,79 @@ export function isLostResponse(error: ApiError): boolean {
   return error.isNetworkError || (error.status === 0 && !error.isCancelled);
 }
 
+function normalizeModule(value: string | null | undefined): AppModule {
+  if (value === 'attendance' || value === 'hrms' || value === 'tasks') {
+    return value;
+  }
+  return 'tasks';
+}
+
+export function isModuleAvailableForScope(
+  module: AppModule,
+  scope: Pick<
+    ConfirmedScope,
+    | 'isPersonal'
+    | 'isOwner'
+    | 'memberType'
+    | 'grants'
+    | 'enabledModules'
+    | 'memberModuleAccess'
+    | 'navigationAttendanceAvailable'
+    | 'navigationHrmsAvailable'
+  >,
+): boolean {
+  if (module === 'tasks') {
+    return true;
+  }
+  if (scope.isPersonal || (scope.memberType ?? '').toUpperCase() === 'GUEST') {
+    return false;
+  }
+  const mods = scope.enabledModules;
+  const access = scope.memberModuleAccess;
+
+  if (module === 'attendance') {
+    if (scope.navigationAttendanceAvailable === false) {
+      return false;
+    }
+    if (mods != null && !mods.includes('attendance') && !mods.includes('leave')) {
+      return false;
+    }
+    if (!scope.isOwner && access != null) {
+      const canAttendanceMod =
+        (mods == null || mods.includes('attendance')) && access.attendance !== false;
+      const canLeaveMod =
+        (mods == null || mods.includes('leave')) && access.leave !== false;
+      if (!canAttendanceMod && !canLeaveMod) {
+        return false;
+      }
+    }
+    if (scope.navigationAttendanceAvailable === true) {
+      return true;
+    }
+    return scope.grants.has('attendance.view') || scope.grants.has('leave.view');
+  }
+
+  // hrms
+  if (scope.navigationHrmsAvailable === false) {
+    return false;
+  }
+  if (mods != null && !mods.includes('hrms')) {
+    return false;
+  }
+  if (!scope.isOwner && access?.hrms === false) {
+    return false;
+  }
+  if (scope.navigationHrmsAvailable === true) {
+    return true;
+  }
+  for (const grant of scope.grants) {
+    if (grant.startsWith('hrms.')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function snapshotOf(ctx: MeContext, accountId: string): ContextSnapshot {
   displayPrefsStore.update({
     locale: ctx.user?.locale ?? undefined,
@@ -62,6 +137,10 @@ function snapshotOf(ctx: MeContext, accountId: string): ContextSnapshot {
     displayName: ctx.user?.displayName ?? null,
     isExternalClientOnly: ctx.isExternalClientOnly === true,
     personalWorkspaceId: ctx.activeContext.personalWorkspaceId ?? null,
+    lastActiveWorkspaceId: ctx.activeContext.activeWorkspaceId ?? null,
+    lastActiveModule: normalizeModule(ctx.activeContext.lastActiveModule),
+    navigationAttendanceAvailable: ctx.navigation?.attendanceAvailable ?? null,
+    navigationHrmsAvailable: ctx.navigation?.hrmsAvailable ?? null,
     workspaces: ctx.workspaces,
     organizations: ctx.organizations,
     pendingInvitations: ctx.pendingInvitations,
@@ -73,6 +152,33 @@ function sameGrants(a: ReadonlySet<string>, b: ReadonlyArray<string>): boolean {
     return false;
   }
   return b.every(k => a.has(k));
+}
+
+function sameStringArray(
+  a: ReadonlyArray<string> | null | undefined,
+  b: ReadonlyArray<string> | null | undefined,
+): boolean {
+  if (a == null && b == null) {
+    return true;
+  }
+  if (a == null || b == null || a.length !== b.length) {
+    return false;
+  }
+  return a.every((v, i) => v === b[i]);
+}
+
+function sameModuleAccess(
+  a: Readonly<Record<string, boolean>> | null | undefined,
+  b: Readonly<Record<string, boolean>> | null | undefined,
+): boolean {
+  const recA = a ?? {};
+  const recB = b ?? {};
+  const keysA = Object.keys(recA).sort();
+  const keysB = Object.keys(recB).sort();
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  return keysA.every((k, i) => k === keysB[i] && recA[k] === recB[i]);
 }
 
 export class WorkspaceContextStore {
@@ -405,12 +511,46 @@ export class WorkspaceContextStore {
       }
       grants = perms.data;
     }
-    if (sameGrants(scope.grants, grants) && ws.name === scope.workspaceName) {
+    const wsEnabledModules = ws.enabledModules ?? null;
+    const wsMemberModuleAccess = ws.memberModuleAccess ?? null;
+    const isServerActive = res.data.activeContext.activeWorkspaceId === scope.workspaceId;
+    const navAttendance = isServerActive ? snapshot.navigationAttendanceAvailable ?? null : null;
+    const navHrms = isServerActive ? snapshot.navigationHrmsAvailable ?? null : null;
+
+    if (
+      sameGrants(scope.grants, grants) &&
+      ws.name === scope.workspaceName &&
+      (ws.memberType ?? null) === scope.memberType &&
+      (ws.role?.name ?? null) === scope.roleName &&
+      sameStringArray(scope.enabledModules ?? null, wsEnabledModules) &&
+      sameModuleAccess(scope.memberModuleAccess ?? null, wsMemberModuleAccess) &&
+      (scope.navigationAttendanceAvailable ?? null) === navAttendance &&
+      (scope.navigationHrmsAvailable ?? null) === navHrms
+    ) {
       this._emit({phase: 'ready', scope, snapshot});
       return;
     }
     this.deps.onScopeRevokedOrChanged?.(scope, 'grants_changed');
     this._commit(snapshot, scope.workspaceId, grants);
+  }
+
+  /** Switch the active module within the current confirmed workspace cleanly without aborting queries. */
+  setActiveModule(module: AppModule): void {
+    const state = this._state;
+    if (state.phase !== 'ready') {
+      return;
+    }
+    const target = isModuleAvailableForScope(module, state.scope) ? module : 'tasks';
+    if (state.scope.activeModule === target) {
+      return;
+    }
+    const updatedScope: ConfirmedScope = {
+      ...state.scope,
+      activeModule: target,
+    };
+    this._lastConfirmed = updatedScope;
+    this._emit({phase: 'ready', scope: updatedScope, snapshot: state.snapshot});
+    void this.deps.updateModulePreference?.(updatedScope.workspaceId, target);
   }
 
   // ------------------------------------------------------------ internals
@@ -421,9 +561,44 @@ export class WorkspaceContextStore {
     grants: ReadonlyArray<string>,
     confirmed?: SwitchWorkspaceResponse,
   ): void {
+    const previousReady = this._state.phase === 'ready' ? this._state.scope : null;
     const ws = snapshot.workspaces.find(w => w.id === workspaceId);
     const name = confirmed?.workspace.name ?? ws?.name ?? 'Workspace';
     const organization = confirmed?.workspace.organization ?? ws?.organization ?? null;
+    const isServerActive = confirmed != null || snapshot.lastActiveWorkspaceId === workspaceId;
+    const enabledModules = confirmed?.workspace.enabledModules ?? ws?.enabledModules ?? null;
+    const memberModuleAccess = confirmed?.workspace.memberModuleAccess ?? ws?.memberModuleAccess ?? null;
+    const navigationAttendanceAvailable =
+      confirmed?.navigation?.attendanceAvailable ??
+      (isServerActive ? snapshot.navigationAttendanceAvailable ?? null : null);
+    const navigationHrmsAvailable =
+      confirmed?.navigation?.hrmsAvailable ??
+      (isServerActive ? snapshot.navigationHrmsAvailable ?? null : null);
+    const isPersonal = confirmed?.workspace.isPersonal ?? ws?.isPersonal ?? false;
+    const isOwner = confirmed?.workspace.isOwner ?? ws?.isOwner ?? false;
+    const memberType = confirmed?.workspace.memberType ?? ws?.memberType ?? null;
+    const grantSet = new Set(grants);
+    const candidateModule = normalizeModule(
+      confirmed?.activeModule ??
+        (previousReady != null && previousReady.workspaceId === workspaceId
+          ? previousReady.activeModule
+          : isServerActive
+            ? snapshot.lastActiveModule
+            : undefined),
+    );
+    const activeModule = isModuleAvailableForScope(candidateModule, {
+      isPersonal,
+      isOwner,
+      memberType,
+      grants: grantSet,
+      enabledModules,
+      memberModuleAccess,
+      navigationAttendanceAvailable,
+      navigationHrmsAvailable,
+    })
+      ? candidateModule
+      : 'tasks';
+
     this._desired = null;
     this._invalidateScope();
     const scope: ConfirmedScope = {
@@ -432,13 +607,18 @@ export class WorkspaceContextStore {
       workspaceId,
       workspaceName: name,
       workspaceType: confirmed?.workspace.type ?? ws?.type ?? 'TEAM',
-      isPersonal: confirmed?.workspace.isPersonal ?? ws?.isPersonal ?? false,
-      isOwner: confirmed?.workspace.isOwner ?? ws?.isOwner ?? false,
+      isPersonal,
+      isOwner,
       organizationId: organization?.id ?? null,
       organizationName: organization?.name ?? null,
-      memberType: confirmed?.workspace.memberType ?? ws?.memberType ?? null,
+      memberType,
       roleName: confirmed?.workspace.role?.name ?? ws?.role?.name ?? null,
-      grants: new Set(grants),
+      grants: grantSet,
+      enabledModules,
+      memberModuleAccess,
+      navigationAttendanceAvailable,
+      navigationHrmsAvailable,
+      activeModule,
       confirmedAt: Date.now(),
     };
     this._lastConfirmed = scope;

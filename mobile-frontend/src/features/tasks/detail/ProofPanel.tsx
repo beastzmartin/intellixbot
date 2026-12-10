@@ -13,15 +13,16 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Alert, Pressable, StyleSheet, TextInput, View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
 import {Button} from '../../../design/components/Button';
+import {Icon} from '../../../design/components/Icon';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
 import {getFilePicker} from '../../../infrastructure/files/filePicker';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -157,7 +158,7 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
           setReviewNote('');
         } else {
           // A competing review answers 404 PROOF_NOT_FOUND or 409; the re-read shows the real decision.
-          Alert.alert('Review not saved', result.problem.detail ?? 'Try again.');
+          setError(result.problem.detail ?? 'Review not saved. Please try again.');
         }
         after();
       } finally {
@@ -182,26 +183,23 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
               {requirement.prompt}
             </Text>
           )}
-          <TextInput
+          <TextField
             value={notes}
             onChangeText={setNotes}
             placeholder="Note"
-            placeholderTextColor={tokens.textMuted}
             multiline
+            numberOfLines={3}
             maxLength={4000}
             accessibilityLabel="Proof note"
-            style={[styles.input, styles.multi, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
           />
-          <TextInput
+          <TextField
             value={link}
             onChangeText={setLink}
             placeholder="https://… (optional link)"
-            placeholderTextColor={tokens.textMuted}
             autoCapitalize="none"
             keyboardType="url"
             maxLength={1500}
             accessibilityLabel="Proof link"
-            style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
           />
           <Text variant="labelSm" color="secondary">
             Files on this task
@@ -222,7 +220,9 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
                 accessibilityLabel={`${a.originalFileName}, ${formatBytes(a.sizeBytes)}`}
                 style={styles.fileRow}
               >
-                <View style={[styles.check, {borderColor: on ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: on ? tokens.brandPrimary : 'transparent'}]} />
+                <View style={[styles.check, {borderColor: on ? tokens.brandFill : tokens.borderDefault, backgroundColor: on ? tokens.brandFill : 'transparent'}]}>
+                  {on && <Icon name="check" color={tokens.textOnBrand} size={12} />}
+                </View>
                 <Text style={styles.flex} numberOfLines={1}>
                   {a.originalFileName}
                 </Text>
@@ -293,15 +293,13 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
           })}
           {canReview && reviewable && (
             <View style={styles.review}>
-              <TextInput
+              <TextField
                 value={reviewNote}
                 onChangeText={setReviewNote}
                 placeholder="Note to the person (required to reject)"
-                placeholderTextColor={tokens.textMuted}
                 maxLength={1500}
                 multiline
                 accessibilityLabel="Review note"
-                style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
               />
               <View style={styles.actions}>
                 <Button label="Accept" size="sm" loading={busy === 'APPROVE'} disabled={!online || busy != null} onPress={() => review('APPROVE')} />
@@ -323,13 +321,11 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
 
 const styles = StyleSheet.create({
   wrap: {gap: spacing.sm},
-  card: {padding: spacing.base, borderRadius: radius.md, borderWidth: 0.5, gap: spacing.xs},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
-  multi: {minHeight: 72, paddingTop: spacing.sm, textAlignVertical: 'top'},
+  card: {padding: spacing.base, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, gap: spacing.xs},
   fileRow: {flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.sm},
-  check: {width: 20, height: 20, borderRadius: 4, borderWidth: 1.5},
+  check: {width: 20, height: 20, borderRadius: 4, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center'},
   flex: {flex: 1},
-  proof: {borderTopWidth: 0.5, paddingTop: spacing.xs, gap: 2},
+  proof: {borderTopWidth: StyleSheet.hairlineWidth, paddingTop: spacing.xs, gap: 2},
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   review: {gap: spacing.xs, marginTop: spacing.xs},
   actions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},

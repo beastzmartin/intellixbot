@@ -7,7 +7,7 @@ import {AccessibilityInfo} from 'react-native';
 
 import {clearWorkspaceCache} from '../../infrastructure/offline/cacheStore';
 
-import {fetchMeContext, fetchWorkspacePermissions, postSwitchWorkspace} from './api';
+import {fetchMeContext, fetchWorkspacePermissions, postSwitchWorkspace, postWorkspacePreference} from './api';
 import {WorkspaceContextStore} from './contextStore';
 import {asyncStorageHintStore} from './hint';
 import type {ConfirmedScope, ShellState} from './types';
@@ -16,6 +16,7 @@ export const workspaceContext = new WorkspaceContextStore({
   fetchContext: fetchMeContext,
   postSwitch: postSwitchWorkspace,
   fetchPermissions: fetchWorkspacePermissions,
+  updateModulePreference: postWorkspacePreference,
   hints: asyncStorageHintStore,
   announce: message => AccessibilityInfo.announceForAccessibility(message),
   onScopeRevokedOrChanged: prev => {
@@ -46,5 +47,5 @@ export function useOptionalScope(): ConfirmedScope | null {
   return useContext(ScopeContext);
 }
 
-export type {ConfirmedScope, ContextSnapshot, ShellState} from './types';
+export type {AppModule, ConfirmedScope, ContextSnapshot, ShellState} from './types';
 export {eligibleWorkspaces, groupWorkspaces} from './types';
