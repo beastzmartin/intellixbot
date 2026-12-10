@@ -11064,3 +11064,93 @@ model PlatformImpersonation {
   @@index([status])
   @@map("platform_impersonations")
 }
+
+/// Data retention (DEC-344): one run per workspace per monthly cycle. Report-only unless DATA_RETENTION_MODE=apply.
+model DataRetentionRun {
+  id           String    @id @default(uuid())
+  workspaceId  String    @map("workspace_id")
+  cycleKey     String    @map("cycle_key") // YYYY-MM (IST) of the monthly run
+  mode         String // REPORT, APPLY
+  status       String    @default("PLANNED") // PLANNED, EXPORTED, EXPORT_FAILED, COMPLETED, SKIPPED_LEGAL_HOLD, NOTHING_DUE, FAILED
+  cutoffsJson  String    @map("cutoffs_json") // per-category cutoff dates
+  itemsJson    String    @default("[]") @map("items_json") // per-category counts: due, exported, archived, deleted, skipped
+  plannedAt    DateTime  @default(now()) @map("planned_at")
+  exportId     String?   @map("export_id")
+  exportedAt   DateTime? @map("exported_at")
+  noticeSentAt DateTime? @map("notice_sent_at")
+  deleteAfter  DateTime? @map("delete_after")
+  completedAt  DateTime? @map("completed_at")
+  error        String?
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@unique([workspaceId, cycleKey])
+  @@index([status, deleteAfter])
+  @@map("data_retention_runs")
+}
+
+/// An export package for workspace admins. Its files are StoredFileAsset rows (entityType DATA_EXPORT, entityId = id).
+model DataExportPackage {
+  id             String    @id @default(uuid())
+  workspaceId    String    @map("workspace_id")
+  runId          String?   @map("run_id")
+  kind           String // RETENTION, ON_DEMAND
+  status         String    @default("BUILDING") // BUILDING, READY, FAILED, EXPIRED
+  rangeLabel     String    @map("range_label")
+  manifestJson   String?   @map("manifest_json")
+  manifestSha256 String?   @map("manifest_sha256")
+  fileCount      Int       @default(0) @map("file_count")
+  totalBytes     BigInt    @default(0) @map("total_bytes")
+  requestedById  String?   @map("requested_by_id")
+  expiresAt      DateTime  @map("expires_at")
+  readyAt        DateTime? @map("ready_at")
+  error          String?
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([workspaceId, createdAt])
+  @@index([status, expiresAt])
+  @@map("data_export_packages")
+}
+
+/// Monthly attendance totals kept after the daily attendance rows are removed (payroll / labour registers).
+model AttendanceMonthlySummary {
+  id              String   @id @default(uuid())
+  workspaceId     String   @map("workspace_id")
+  employeeId      String   @map("employee_id")
+  userId          String?  @map("user_id")
+  month           String // YYYY-MM
+  recordCount     Int      @map("record_count")
+  presentDays     Int      @map("present_days")
+  lateDays        Int      @map("late_days")
+  halfDays        Int      @map("half_days")
+  absentDays      Int      @map("absent_days")
+  leaveDays       Int      @map("leave_days")
+  holidayDays     Int      @map("holiday_days")
+  weeklyOffDays   Int      @map("weekly_off_days")
+  remoteDays      Int      @map("remote_days")
+  workMinutes     Int      @map("work_minutes")
+  overtimeMinutes Int      @map("overtime_minutes")
+  lateMinutes     Int      @map("late_minutes")
+  payableUnits    Float    @map("payable_units")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@unique([workspaceId, employeeId, month])
+  @@index([workspaceId, month])
+  @@map("attendance_monthly_summaries")
+}
+
+/// Per-workspace retention settings. Overrides may only keep data longer than the platform defaults.
+model WorkspaceDataRetentionSetting {
+  workspaceId      String    @id @map("workspace_id")
+  legalHold        Boolean   @default(false) @map("legal_hold")
+  legalHoldReason  String?   @map("legal_hold_reason")
+  legalHoldSetById String?   @map("legal_hold_set_by_id")
+  legalHoldSetAt   DateTime? @map("legal_hold_set_at")
+  attendanceMonths Int?      @map("attendance_months")
+  taskTrashMonths  Int?      @map("task_trash_months")
+  activityMonths   Int?      @map("activity_months")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@map("workspace_data_retention_settings")
+}

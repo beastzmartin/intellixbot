@@ -1,3 +1,4 @@
+import { DataRetentionModule } from '../data-retention/data-retention.module';
 import { Module } from '@nestjs/common';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { AffiliatesService } from './billing/affiliates.service';
@@ -31,7 +32,7 @@ import { ModularBillingController, PlatformBillingController } from './modular/m
 import { PlatformTeamService } from './platform/team.service';
 
 @Module({
-  imports: [WorkspacesModule],
+  imports: [WorkspacesModule, DataRetentionModule],
   controllers: [
     PlatformAdminController, PlatformNotificationsController, BillingController, SupportController, SupportAccessController, AffiliateController,
     AnnouncementsController, ImpersonationSessionController, PublicController, PaymentWebhookController, ModularBillingController, PlatformBillingController,

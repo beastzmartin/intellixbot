@@ -44,6 +44,7 @@ import {
   IntegrationAuditLogEntry,
   ManagedIntegrationProvider,
   ManagedIntegrationsResponse,
+  StorageStatus,
   buildWriteOnlyCredentialsPayload,
   deriveR2Endpoint,
   formatAllowedTypesText,
@@ -266,12 +267,14 @@ export function IntegrationsPage() {
   const managed = useAdmin<ManagedIntegrationsResponse>('/integrations/managed');
   const envIntegrations = useAdmin<any[]>('/integrations');
   const logs = useAdmin<{ items: IntegrationAuditLogEntry[] }>('/integrations/audit/logs?limit=40');
+  const storageStatus = useAdmin<StorageStatus>('/integrations/storage/status');
 
   const reloadAll = useCallback(() => {
     void managed.reload();
     void envIntegrations.reload();
     void logs.reload();
-  }, [managed, envIntegrations, logs]);
+    void storageStatus.reload();
+  }, [managed, envIntegrations, logs, storageStatus]);
 
   const providers = managed.data?.providers || [];
   const r2Provider = providers.find((p) => p.key === 'CLOUDFLARE_R2');
@@ -338,6 +341,33 @@ export function IntegrationsPage() {
       {bannerMsg && (
         <div className="mb-5" role="status" aria-live="polite">
           <Notice tone={bannerMsg.tone}>{bannerMsg.text}</Notice>
+        </div>
+      )}
+
+      {storageStatus.data && !storageStatus.data.uploadsAvailable && (
+        <div className="mb-5">
+          <Notice tone="error">
+            <strong>File uploads are failing.</strong> No storage provider can take new files: Cloudflare R2 is not
+            enabled or not completely configured, and local uploads are switched off. Fix the Cloudflare R2 settings
+            (or enable Local Server Storage temporarily) to restore uploads.
+          </Notice>
+        </div>
+      )}
+
+      {storageStatus.data && storageStatus.data.uploadsAvailable && (
+        <div className="mb-5">
+          <Notice tone="info">
+            New uploads go to{' '}
+            <strong>{storageStatus.data.uploadTarget === 'CLOUDFLARE_R2' ? 'Cloudflare R2' : 'the server disk'}</strong>.
+            {' '}Local uploads are {storageStatus.data.localUploadsAllowed ? 'allowed' : 'switched off'}.
+            {storageStatus.data.filesStillOnLocalDisk > 0 && (
+              <>
+                {' '}
+                {storageStatus.data.filesStillOnLocalDisk} file record(s) still live on the server disk; they stay
+                downloadable and can be moved with <code>storage:migrate-local-to-r2</code>.
+              </>
+            )}
+          </Notice>
         </div>
       )}
 
@@ -765,7 +795,11 @@ export function IntegrationsPage() {
           }
           description={
             confirmAction.kind === 'default'
-              ? 'New uploads across tasks, projects, employees, avatars, and workspace branding will use this provider immediately. Existing files stay intact and downloadable on their original provider.'
+              ? confirmAction.provider.key === 'LOCAL_STORAGE'
+                ? 'New uploads across tasks, projects, employees, avatars, and workspace branding will be written to the server disk. Existing files stay intact and downloadable on their original provider.'
+                : 'New uploads across tasks, projects, employees, avatars, and workspace branding will use this provider immediately, and local-disk uploads are switched off (no silent fallback). Existing files stay intact and downloadable on their original provider.'
+              : confirmAction.provider.key === 'LOCAL_STORAGE' && !confirmAction.enabled
+                ? 'New files will no longer be written to the server disk. Files already stored there stay downloadable. If the default provider fails, uploads will be refused instead of falling back to disk.'
               : confirmAction.provider.activeFileCount > 0 && !confirmAction.enabled
                 ? `Warning: ${confirmAction.provider.activeFileCount} active file record(s) still reference ${confirmAction.provider.name}. Disabling may prevent downloading those historical files until re-enabled.`
                 : `Confirm updating enabled state for ${confirmAction.provider.name}.`

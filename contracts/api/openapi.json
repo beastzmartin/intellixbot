@@ -59262,6 +59262,105 @@
         ]
       }
     },
+    "/api/v1/platform/data-retention": {
+      "get": {
+        "operationId": "PlatformAdminController_retentionOverview",
+        "summary": "Retention mode, defaults, runs across workspaces, notification cleanup",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/data-retention/mode": {
+      "put": {
+        "operationId": "PlatformAdminController_retentionMode",
+        "summary": "Switch data retention between report-only and apply",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionModeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/data-retention/runs/{id}/retry-export": {
+      "post": {
+        "operationId": "PlatformAdminController_retentionRetry",
+        "summary": "Retry a failed retention export",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/integrations/storage/status": {
+      "get": {
+        "operationId": "PlatformAdminController_storageStatus",
+        "summary": "Where uploads go, whether local uploads are allowed, files still on local disk",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/platform/integrations/audit/logs": {
       "get": {
         "operationId": "PlatformAdminController_integrationAuditLogs",
@@ -65423,6 +65522,224 @@
         },
         "tags": [
           "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/data-retention": {
+      "get": {
+        "operationId": "DataRetentionController_overview",
+        "summary": "Retention policy, what is due, legal hold, recent runs and exports",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Data retention"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/data-retention/legal-hold": {
+      "put": {
+        "operationId": "DataRetentionController_legalHold",
+        "summary": "Pause or resume retention deletion for this workspace (owner only)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegalHoldDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Data retention"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/data-retention/periods": {
+      "put": {
+        "operationId": "DataRetentionController_periods",
+        "summary": "Keep data longer than the platform default (never shorter)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionOverridesDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Data retention"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/data-retention/exports": {
+      "post": {
+        "operationId": "DataRetentionController_exportNow",
+        "summary": "Export all workspace data now (CSV); e-mailed when ready; once per 24 hours",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Data retention"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/data-retention/exports/{exportId}/files": {
+      "get": {
+        "operationId": "DataRetentionController_files",
+        "summary": "Files in an export package",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exportId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Data retention"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/data-retention/exports/{exportId}/files/{assetId}/download": {
+      "get": {
+        "operationId": "DataRetentionController_download",
+        "summary": "Download one export file (logged)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exportId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assetId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Data retention"
         ],
         "security": [
           {
@@ -90603,6 +90920,26 @@
           "reason"
         ]
       },
+      "RetentionModeDto": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "REPORT",
+              "APPLY"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "Recorded in the audit log"
+          }
+        },
+        "required": [
+          "mode",
+          "reason"
+        ]
+      },
       "UpdatePlatformIntegrationDto": {
         "type": "object",
         "properties": {
@@ -91421,6 +91758,44 @@
       "SeatsAdminDto": {
         "type": "object",
         "properties": {}
+      },
+      "LegalHoldDto": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why data must be kept (shown to admins, kept in the audit log)"
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "RetentionOverridesDto": {
+        "type": "object",
+        "properties": {
+          "attendanceMonths": {
+            "type": "object",
+            "nullable": true,
+            "minimum": 12,
+            "maximum": 120
+          },
+          "taskTrashMonths": {
+            "type": "object",
+            "nullable": true,
+            "minimum": 12,
+            "maximum": 120
+          },
+          "activityMonths": {
+            "type": "object",
+            "nullable": true,
+            "minimum": 12,
+            "maximum": 120
+          }
+        }
       },
       "SetEnabledDto": {
         "type": "object",

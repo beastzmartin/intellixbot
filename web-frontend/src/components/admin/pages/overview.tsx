@@ -3,7 +3,8 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { bytes, label, money, moneyMap, num, when } from '@/lib/admin/format';
-import { Bars, Choice, Columns, Facts, LoadState, PageHeader, Panel, Stat, Status, useAdmin } from '../kit';
+import { adminSend, Bars, Choice, Columns, Facts, LoadState, PageHeader, Panel, Stat, Status, useAdmin } from '../kit';
+import { useAdminAccess } from '@/components/admin/AdminShell';
 
 const percent = (v: number | null) => (v === null ? 'No paid customers yet' : `${(v * 100).toFixed(1)}%`);
 
@@ -152,9 +153,24 @@ export function HealthPage() {
                 items={[
                   ['Attachments', bytes(h.storage.attachmentBytes)],
                   ['Server disk free', h.storage.disk ? `${bytes(h.storage.disk.freeBytes)} of ${bytes(h.storage.disk.totalBytes)}` : 'Not available'],
-                  ['Last recorded backup', h.backup.lastRecordedAt || h.backup.note],
+                  ['Last recorded backup', h.backup.lastRecordedAt ? when(h.backup.lastRecordedAt) : h.backup.note],
+                  ...(h.backup.configured
+                    ? ([
+                        ['Backup state', h.backup.state === 'OK' ? 'OK' : <span key="bs" className="font-medium text-destructive">{label(h.backup.state)}</span>],
+                        ['Last backup run', h.backup.lastRun ? `${label(h.backup.lastRun.kind)} · ${label(h.backup.lastRun.status)} · ${when(h.backup.lastRun.finishedAt)}${h.backup.lastRun.sizeBytes ? ` · ${bytes(h.backup.lastRun.sizeBytes)}` : ''}` : 'None yet'],
+                        ['Restore drill', h.backup.lastRestoreDrill ? `${label(h.backup.lastRestoreDrill.status)} · ${when(h.backup.lastRestoreDrill.at)}` : 'Not run yet'],
+                        ['Schedule', h.backup.schedule],
+                      ] as Array<[string, React.ReactNode]>)
+                    : []),
                 ]}
               />
+              {h.backup.problems?.length > 0 && (
+                <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-destructive" role="alert">
+                  {h.backup.problems.map((p: string) => (
+                    <li key={p}>{p}</li>
+                  ))}
+                </ul>
+              )}
             </Panel>
             <Panel title="Messaging">
               <Facts
@@ -179,9 +195,121 @@ export function HealthPage() {
                 ]}
               />
             </Panel>
+            <DataRetentionPanel />
           </div>
         )}
       </LoadState>
     </>
+  );
+}
+
+/** Platform data retention (DEC-344): mode switch, notification cleanup and recent runs across workspaces. */
+function DataRetentionPanel() {
+  const { can } = useAdminAccess();
+  const { data: r, reload } = useAdmin<any>('/data-retention');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  if (!r) return null;
+  const switchMode = async () => {
+    const next = r.mode === 'APPLY' ? 'REPORT' : 'APPLY';
+    const reason = window.prompt(
+      next === 'APPLY'
+        ? 'Switch to APPLY: data older than the retention period will be exported to workspace admins and deleted 14 days later. Reason (recorded in the audit log):'
+        : 'Switch back to REPORT-only (nothing is exported or deleted). Reason:',
+    );
+    if (!reason || reason.trim().length < 5) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      await adminSend('PUT', '/data-retention/mode', { mode: next, reason: reason.trim() });
+      setMessage(`Retention mode is now ${next}.`);
+      reload();
+    } catch (e: any) {
+      setMessage(e?.detail || e?.message || 'Could not change the mode.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const retry = async (id: string) => {
+    setBusy(true);
+    try {
+      await adminSend('POST', `/data-retention/runs/${id}/retry-export`, {});
+      reload();
+    } catch (e: any) {
+      setMessage(e?.detail || e?.message || 'Retry failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const runs: any[] = r.runs || [];
+  const cleanup = r.notificationCleanup;
+  return (
+    <Panel
+      title="Data retention"
+      hint="Monthly per workspace: export to admins, delete 14 days later; completed tasks are only archived."
+      className="lg:col-span-2"
+      actions={
+        can('settings.manage') ? (
+          <button type="button" disabled={busy} onClick={switchMode} className="text-sm text-primary hover:underline disabled:opacity-50">
+            {r.mode === 'APPLY' ? 'Switch to report-only' : 'Switch to apply'}
+          </button>
+        ) : undefined
+      }
+    >
+      {message && (
+        <p role="status" className="mb-3 text-sm">
+          {message}
+        </p>
+      )}
+      <Facts
+        items={[
+          ['Mode', r.mode === 'APPLY' ? <span key="m" className="font-medium text-destructive">Apply (exports and deletes)</span> : 'Report only'],
+          ['Failed exports', num(r.failedExports)],
+          [
+            'Notification cleanup',
+            cleanup
+              ? `${label(cleanup.mode)} · ${when(cleanup.at)} · due ${num(cleanup.due.notifications + cleanup.due.deliveries + cleanup.due.outbox)} · deleted ${num(cleanup.deleted.notifications + cleanup.deleted.deliveries + cleanup.deleted.outbox)}`
+              : 'Not run yet',
+          ],
+        ]}
+      />
+      {runs.length > 0 && (
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs text-muted-foreground">
+              <tr>
+                <th className="py-1 pr-3 font-medium">Workspace</th>
+                <th className="py-1 pr-3 font-medium">Month</th>
+                <th className="py-1 pr-3 font-medium">Status</th>
+                <th className="py-1 pr-3 font-medium">Items</th>
+                <th className="py-1 font-medium" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {runs.slice(0, 25).map((run) => (
+                <tr key={run.id}>
+                  <td className="py-1 pr-3">{run.workspaceName || run.workspaceId}</td>
+                  <td className="py-1 pr-3 tabular-nums">{run.cycleKey}</td>
+                  <td className="py-1 pr-3">{label(run.status)}{run.error ? ` — ${run.error}` : ''}</td>
+                  <td className="py-1 pr-3 text-muted-foreground">
+                    {(run.items || [])
+                      .filter((i: any) => (i.deleted ?? i.archived ?? i.due) > 0)
+                      .map((i: any) => `${label(i.category)} ${num(i.deleted ?? i.archived ?? i.due)}`)
+                      .join(' · ') || '—'}
+                  </td>
+                  <td className="py-1 text-right">
+                    {run.status === 'EXPORT_FAILED' && can('settings.manage') && (
+                      <button type="button" disabled={busy} onClick={() => retry(run.id)} className="text-primary hover:underline">
+                        Retry export
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
   );
 }

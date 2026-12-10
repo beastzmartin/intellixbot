@@ -1,4 +1,6 @@
 import { BadRequestException, forwardRef, Inject, Injectable, Optional } from '@nestjs/common';
+import { isBackupConfigured } from '../../backups/backup-plan';
+import { assessBackupHealth, BackupStatus, readBackupStatus, SettingsStore } from '../../backups/backup-status';
 import { Prisma } from '@prisma/client';
 import * as fs from 'fs';
 import { RedisService } from '../../../core/cache/redis.service';
@@ -215,7 +217,28 @@ export class OperationsService {
       reminders: by(reminders),
       reports24h: by(reports),
       storage: { attachmentBytes: await this.storage(), disk },
-      backup: { lastRecordedAt: lastBackup?.value || null, note: lastBackup ? null : 'No backup has been reported to the platform. Configure database backups on your hosting.' },
+      backup: await this.backupHealth(lastBackup?.value || null),
+    };
+  }
+
+  /** Offsite backup state recorded by the backup scripts (infrastructure/backup). Never includes secrets. */
+  private async backupHealth(lastRecordedAt: string | null) {
+    const configured = isBackupConfigured();
+    const status = await readBackupStatus(this.prisma as unknown as SettingsStore).catch(() => ({ recentRuns: [] }) as BackupStatus);
+    const health = assessBackupHealth(status, new Date());
+    return {
+      lastRecordedAt,
+      configured,
+      state: configured ? health.state : 'NOT_CONFIGURED',
+      problems: configured ? health.problems : [],
+      lastRun: status.lastRun || null,
+      lastSuccess: status.lastSuccess || null,
+      lastRestoreDrill: status.lastRestoreDrill || null,
+      recentRuns: status.recentRuns.slice(0, 10),
+      schedule: configured ? 'Daily 02:30 IST (weekly copy Sunday, monthly on the 1st); restore drill on the 8th' : null,
+      note: configured
+        ? null
+        : 'Offsite backups are not configured. Set BACKUP_R2_* and BACKUP_ENCRYPTION_KEY and install the timers (docs/operations/BACKUP_AND_RESTORE.md).',
     };
   }
 

@@ -1,5 +1,6 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
+import { storageProviderUnavailable } from '../../integrations/storage-errors';
 import { BadRequestException, Inject, Injectable, NotFoundException, Optional, HttpException, forwardRef } from '@nestjs/common';
 import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
 import * as fs from 'fs';
@@ -1284,17 +1285,7 @@ export class ProjectCollaborationService {
         storageBucket = uploaded.bucketName;
         checksum = uploaded.checksumSha256;
       } else {
-        const buffer = Buffer.from(dto.contentBase64, 'base64');
-        if (buffer.byteLength > 25 * 1024 * 1024) {
-          throw new BadRequestException({ code: 'FILE_TOO_LARGE', message: 'Max file size is 25MB.' });
-        }
-        checksum = crypto.createHash('sha256').update(buffer).digest('hex');
-        const fullPath = path.resolve(this.uploadsRoot, storageKey);
-        if (!fullPath.startsWith(this.uploadsRoot)) {
-          throw new BadRequestException({ code: 'INVALID_STORAGE_PATH', message: 'Invalid storage path.' });
-        }
-        fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-        fs.writeFileSync(fullPath, buffer);
+        throw storageProviderUnavailable();
       }
     }
 
@@ -1427,13 +1418,7 @@ export class ProjectCollaborationService {
         storageBucket = uploaded.bucketName;
         checksum = uploaded.checksumSha256;
       } else {
-        const buffer = Buffer.from(dto.contentBase64, 'base64');
-        checksum = crypto.createHash('sha256').update(buffer).digest('hex');
-        const fullPath = path.resolve(this.uploadsRoot, storageKey);
-        if (fullPath.startsWith(this.uploadsRoot)) {
-          fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-          fs.writeFileSync(fullPath, buffer);
-        }
+        throw storageProviderUnavailable();
       }
     }
 

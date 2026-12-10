@@ -20,6 +20,7 @@ import {
   AlertTriangle,
   Wallet,
   Wand2,
+  Database,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -51,7 +52,12 @@ type SettingsTabId =
   | 'notifications';
 
 export default function SettingsPage() {
-  const { activeWorkspace, activeWorkspaceId, hasPermission, refreshContext } = useWorkspace();
+  const { activeWorkspace, activeWorkspaceId, activePermissionMatrix, hasPermission, refreshContext } = useWorkspace();
+  // Same rule as the server: owner, or member type / role OWNER or ADMIN (managers are not admins here).
+  const isWorkspaceAdmin =
+    Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner) ||
+    ['OWNER', 'ADMIN'].includes(String(activePermissionMatrix?.memberType || '')) ||
+    ['OWNER', 'ADMIN'].includes(String((activePermissionMatrix?.role as { key?: string } | null)?.key || ''));
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [activeTab, setActiveTab] = useState<SettingsTabId>('profile');
   const [siteName, setSiteName] = useState('IntellixBot');
@@ -237,6 +243,20 @@ export default function SettingsPage() {
       {activeTab === 'profile' && (
         <div className="space-y-4">
           <AccountSettingsLink />
+          {activeWorkspaceId && isWorkspaceAdmin && (
+            <Link
+              href="/settings/data-retention"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-5 hover:bg-surface-hover"
+            >
+              <span>
+                <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <Database className="h-4 w-4 text-primary" /> Data &amp; retention
+                </span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">What is kept for 12 months, exports, legal hold</span>
+              </span>
+              <ArrowRight className="h-4 w-4 text-muted-foreground" />
+            </Link>
+          )}
           {activeWorkspaceId && hasPermission('task.create') && (
             <Link
               href="/settings/tasks?tab=due-time"

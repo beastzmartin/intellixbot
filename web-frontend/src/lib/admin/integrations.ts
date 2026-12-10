@@ -43,6 +43,21 @@ export interface FutureStorageProvider {
   description: string;
 }
 
+/** GET /platform/integrations/storage/status — where new uploads go and what is left on local disk. */
+export interface StorageStatus {
+  uploadsAvailable: boolean;
+  uploadTarget: string | null;
+  localUploadsAllowed: boolean;
+  filesStillOnLocalDisk: number;
+  cloudflareR2: {
+    isEnabled: boolean;
+    isConfigured: boolean;
+    isDefault: boolean;
+    lastTestStatus: string | null;
+    lastTestedAt: string | null;
+  };
+}
+
 export interface ManagedIntegrationsResponse {
   providers: ManagedIntegrationProvider[];
   futureStorageProviders: FutureStorageProvider[];

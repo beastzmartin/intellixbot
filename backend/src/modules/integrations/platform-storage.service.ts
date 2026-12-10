@@ -34,6 +34,7 @@ export type StoredEntityType =
   | 'WORKSPACE_LOGO'
   | 'PAYMENT_PROOF'
   | 'PAYMENT_QR'
+  | 'DATA_EXPORT'
   | 'GENERAL';
 
 export interface UploadStoredFileInput {
@@ -258,7 +259,7 @@ export class PlatformStorageService {
   async storeGeneratedFile(input: {
     workspaceId: string;
     ownerUserId: string;
-    entityType: 'REPORT_FILE';
+    entityType: 'REPORT_FILE' | 'DATA_EXPORT';
     entityId: string;
     filePath: string;
     displayName: string;
@@ -272,7 +273,10 @@ export class PlatformStorageService {
       ownerUserId: input.ownerUserId,
       entityType: input.entityType,
       entityId: input.entityId,
-      cleanFileName: `report.${input.extension.replace(/[^a-z0-9]/gi, '')}`,
+      cleanFileName:
+        input.entityType === 'DATA_EXPORT'
+          ? path.basename(input.displayName).replace(/[^a-zA-Z0-9._-]/g, '_')
+          : `report.${input.extension.replace(/[^a-z0-9]/gi, '')}`,
     });
     const { driver } = await this.getDriverByProviderKey(active.key);
     const stored = await driver.putFile({ key: storageKey, filePath: input.filePath, contentType: input.mimeType });
@@ -309,6 +313,77 @@ export class PlatformStorageService {
       await driver.deleteObject(stored.storageKey, stored.bucketName).catch(() => undefined);
       throw err;
     }
+  }
+
+  /**
+   * Copies an existing stored file into a data export package (default provider, scoped key). Upload type rules
+   * do not apply: the bytes were accepted when first uploaded. Returns null when the source no longer exists.
+   */
+  async copyIntoExport(input: {
+    workspaceId: string;
+    ownerUserId: string;
+    exportId: string;
+    source: { providerKey?: string | null; storageKey: string; bucketName?: string | null };
+    fileName: string;
+    mimeType: string;
+  }): Promise<UploadedStoredFileResult | null> {
+    const { driver: sourceDriver } = await this.getDriverByProviderKey(input.source.providerKey);
+    const head = await sourceDriver.headObject(input.source.storageKey, input.source.bucketName);
+    if (!head.exists) return null;
+    const buffer = await sourceDriver.getObject(input.source.storageKey, input.source.bucketName);
+    const active = await this.integrations.getDefaultStorageProvider();
+    const cleanName = path.basename(input.fileName || 'file.bin').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const storageKey = this.buildScopedStorageKey({
+      prefix: active.key === 'CLOUDFLARE_R2' ? active.config.pathPrefix : '',
+      workspaceId: input.workspaceId,
+      ownerUserId: input.ownerUserId,
+      entityType: 'DATA_EXPORT',
+      entityId: input.exportId,
+      cleanFileName: `files-${cleanName}`,
+    });
+    const { driver } = await this.getDriverByProviderKey(active.key);
+    const stored = await driver.putObject({ key: storageKey, buffer, contentType: input.mimeType || 'application/octet-stream' });
+    const asset = await this.recordAssetMetadata({
+      workspaceId: input.workspaceId,
+      ownerUserId: input.ownerUserId,
+      entityType: 'DATA_EXPORT',
+      entityId: input.exportId,
+      providerKey: stored.providerKey,
+      bucketName: stored.bucketName,
+      storageKey: stored.storageKey,
+      originalFileName: `files/${cleanName}`,
+      mimeType: input.mimeType || 'application/octet-stream',
+      sizeBytes: stored.sizeBytes,
+      checksum: stored.checksumSha256,
+      isPrivate: true,
+    });
+    return {
+      assetId: asset.id,
+      providerKey: stored.providerKey,
+      bucketName: stored.bucketName,
+      storageKey: stored.storageKey,
+      originalFileName: `files/${cleanName}`,
+      mimeType: input.mimeType,
+      sizeBytes: stored.sizeBytes,
+      checksumSha256: stored.checksumSha256,
+    };
+  }
+
+  /** SHA-256 and size of a stored object, read back from the provider (export verification). */
+  async hashStoredObject(params: {
+    providerKey?: string | null;
+    storageKey: string;
+    bucketName?: string | null;
+  }): Promise<{ sha256: string; sizeBytes: number } | null> {
+    const opened = await this.openObject(params);
+    if (!opened) return null;
+    const hash = crypto.createHash('sha256');
+    let sizeBytes = 0;
+    for await (const chunk of opened.stream as AsyncIterable<Buffer>) {
+      hash.update(chunk);
+      sizeBytes += chunk.length;
+    }
+    return { sha256: hash.digest('hex'), sizeBytes };
   }
 
   async openObject(params: {

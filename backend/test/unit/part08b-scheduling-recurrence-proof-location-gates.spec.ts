@@ -12,6 +12,8 @@ import {
   TaskCompletionEngineService,
   computeHaversineMeters,
 } from '../../src/modules/tasks/services/task-completion-engine.service';
+import { LocalStorageDriver } from '../../src/modules/integrations/local-storage.driver';
+import { PlatformStorageService } from '../../src/modules/integrations/platform-storage.service';
 import { TasksService } from '../../src/modules/tasks/services/tasks.service';
 import { TaskUnifiedService } from '../../src/modules/tasks/services/task-unified.service';
 import { TaskStatusesService } from '../../src/modules/task-statuses/services/task-statuses.service';
@@ -274,6 +276,17 @@ describe('Part 08B: Scheduling, Recurrence, WhatsApp Reminders, Location Verific
       completionEngine,
     );
     refHolder.tasksService = tasksService;
+    // File bytes go only through PlatformStorageService (DEC-342); a local-disk stand-in keeps this suite offline.
+    const localDriver = new LocalStorageDriver();
+    const policy = new PlatformStorageService({} as never, {} as never);
+    (tasksService as unknown as { platformStorage: unknown }).platformStorage = {
+      uploadFile: async (i: { entityId: string; originalFileName: string; mimeType: string; buffer?: Buffer; contentBase64?: string }) => {
+        const buffer = i.buffer && i.buffer.byteLength ? i.buffer : Buffer.from(i.contentBase64 || '', 'base64');
+        const name = policy.validateFilePolicy(i.originalFileName, i.mimeType, buffer.byteLength, { maxUploadSizeMb: 25 });
+        const put = await localDriver.putObject({ key: `tasks/${i.entityId}/${Date.now()}-${name}`, buffer, contentType: i.mimeType });
+        return { assetId: `asset-${Date.now()}`, ...put, originalFileName: name, mimeType: i.mimeType };
+      },
+    };
 
     taskUnifiedService = new TaskUnifiedService(
       prismaMock,

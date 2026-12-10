@@ -29,6 +29,8 @@ fi
 
 echo "==> Uploading backend/ from ${COMMIT:0:7}"
 git archive --format=tar "$COMMIT" backend | ssh "$HOST" "set -e; cd '$DIR'; rm -rf backend.new; mkdir backend.new; tar -x -C backend.new --strip-components=1"
+# Offsite backup scripts and systemd units (installed once by hand, see docs/operations/BACKUP_AND_RESTORE.md).
+git archive --format=tar "$COMMIT" infrastructure/backup | ssh "$HOST" "set -e; mkdir -p '$DIR'; tar -x -C '$DIR'; chmod 700 '$DIR/infrastructure/backup'/*.sh"
 
 echo "==> Building, migrating and restarting on the server"
 ssh "$HOST" "set -e; cd '$DIR'
@@ -51,6 +53,15 @@ ssh "$HOST" "set -e; cd '$DIR'
   fi
   ls -1t backups/pre-deploy-*.sql.gz | tail -n +11 | xargs -r rm -f
   echo \"    Database backed up to $DIR/\$B.gz\"
+  # Also keep it offsite when backups are configured (running backend has the script and BACKUP_R2_BUCKET).
+  # A failure here does not stop the deploy: the local copy above already exists.
+  if [ -n \"\$(docker exec intellix-backend printenv BACKUP_R2_BUCKET 2>/dev/null)\" ] && docker exec intellix-backend test -f dist/scripts/backup-to-r2.js 2>/dev/null; then
+    if { gunzip -c \"\$B.gz\" && printf '\\n#INTELLIX-DUMP-COMPLETE#\\n'; } | docker exec -i intellix-backend node dist/scripts/backup-to-r2.js --kind pre-deploy; then
+      echo '    Pre-deploy backup copied to R2'
+    else
+      echo '    WARNING: offsite copy of the pre-deploy backup failed; the local copy is kept'
+    fi
+  fi
   \$C --profile tools run --rm migrate
   \$C up -d backend
   for i in \$(seq 1 30); do

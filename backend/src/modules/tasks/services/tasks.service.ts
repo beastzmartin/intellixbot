@@ -1,6 +1,7 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { TaskLocationService } from '../location/task-location.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
+import { storageProviderUnavailable } from '../../integrations/storage-errors';
 import { readEvidenceRules, validateEvidenceRules } from '../domain/evidence-rules';
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional, forwardRef } from '@nestjs/common';
 import * as fs from 'fs';
@@ -8214,7 +8215,11 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   private readonly maxAttachmentBytes = 25 * 1024 * 1024;
   private readonly blockedAttachmentExts = new Set(['.exe', '.bat', '.cmd', '.msi', '.com', '.scr', '.ps1']);
 
-  private persistAttachmentBinaryToDisk(
+  /**
+   * Attachment rows without file bytes (metadata only). File bytes always go through PlatformStorageService;
+   * there is no local-disk fallback, so bytes without a storage service are refused.
+   */
+  private metadataOnlyAttachmentKey(
     taskId: string,
     originalFileName: string,
     buffer?: Buffer | null,
@@ -8228,31 +8233,10 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         message: `File extension "${ext}" is blocked for security reasons.`,
       });
     }
-
-    let rawBuffer: Buffer | null = buffer && buffer.length > 0 ? buffer : null;
-    if (!rawBuffer && contentBase64) {
-      const stripped = contentBase64.replace(/^data:[^;]+;base64,/, '');
-      rawBuffer = Buffer.from(stripped, 'base64');
+    if ((buffer && buffer.byteLength > 0) || contentBase64) {
+      throw storageProviderUnavailable();
     }
-
-    const storageKey = `tasks/${taskId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${cleanName}`;
-    if (!rawBuffer) {
-      return { storageKey };
-    }
-    if (rawBuffer.byteLength > this.maxAttachmentBytes) {
-      throw new BadRequestException({
-        code: 'ATTACHMENT_TOO_LARGE',
-        message: 'Attachment exceeds the 25 MB maximum upload size limit.',
-      });
-    }
-    const targetPath = path.resolve(this.uploadsRoot, storageKey);
-    if (!targetPath.startsWith(this.uploadsRoot + path.sep)) {
-      throw new BadRequestException({ code: 'INVALID_STORAGE_PATH', message: 'Invalid storage path.' });
-    }
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, rawBuffer);
-    const checksumSha256 = createHash('sha256').update(rawBuffer).digest('hex');
-    return { storageKey, sizeBytes: rawBuffer.byteLength, checksumSha256 };
+    return { storageKey: `tasks/${taskId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${cleanName}` };
   }
 
   async uploadTaskAttachmentBinary(
@@ -8338,7 +8322,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           checksumSha256: uploaded.checksumSha256,
         };
       } else {
-        persisted = this.persistAttachmentBinaryToDisk(
+        persisted = this.metadataOnlyAttachmentKey(
           taskId,
           dto.originalFileName,
           binaryBuffer,
@@ -8424,7 +8408,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         checksumSha256: uploaded.checksumSha256,
       };
     } else {
-      persisted = this.persistAttachmentBinaryToDisk(
+      persisted = this.metadataOnlyAttachmentKey(
         taskId,
         dto.originalFileName,
         binaryBuffer,

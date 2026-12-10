@@ -1,5 +1,6 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
+import { storageProviderUnavailable } from '../../integrations/storage-errors';
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, forwardRef } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -677,16 +678,7 @@ export class ClientPortalService {
         storageBucket = uploaded.bucketName;
         checksum = uploaded.checksumSha256;
       } else {
-        const buf = Buffer.from(dto.contentBase64, 'base64');
-        if (buf.byteLength > 25 * 1024 * 1024) {
-          throw new BadRequestException({ code: 'FILE_TOO_LARGE', message: 'Max file size is 25MB.' });
-        }
-        checksum = crypto.createHash('sha256').update(buf).digest('hex');
-        const fullPath = path.resolve(this.uploadsRoot, storageKey);
-        if (fullPath.startsWith(this.uploadsRoot)) {
-          fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-          fs.writeFileSync(fullPath, buf);
-        }
+        throw storageProviderUnavailable();
       }
     }
 

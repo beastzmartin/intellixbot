@@ -1,3 +1,5 @@
+import { DataRetentionService } from '../../data-retention/data-retention.service';
+import { RetentionModeDto } from '../../data-retention/data-retention.dto';
 import { BadRequestException, Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -37,6 +39,7 @@ export class PlatformAdminController {
     private readonly integrationsService: PlatformIntegrationsService,
     private readonly attendanceGov: AttendanceGovernanceService,
     private readonly impersonation: ImpersonationService,
+    private readonly retention: DataRetentionService,
   ) { }
 
   @Get('me') @ApiOperation({ summary: 'Current administrator and permissions' })
@@ -140,6 +143,10 @@ export class PlatformAdminController {
   @Post('flags/:id/rollback') @Can('flags.manage') @Sensitive() rollback(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: RollbackDto) { return this.commerce.rollbackFlag(a, id, d.version, d.reason); }
   @Get('integrations') @Can('integrations.read') integrations() { return this.ops.integrations(); }
   @Get('integrations/managed') @Can('integrations.read') managedIntegrations() { return this.integrationsService.listManagedIntegrations(); }
+  @Get('data-retention') @Can('settings.read') @ApiOperation({ summary: 'Retention mode, defaults, runs across workspaces, notification cleanup' }) retentionOverview() { return this.retention.platformOverview(); }
+  @Put('data-retention/mode') @Can('settings.manage') @Sensitive() @ApiOperation({ summary: 'Switch data retention between report-only and apply' }) retentionMode(@Admin() a: AdminContext, @Body() d: RetentionModeDto) { return this.retention.setPlatformMode(a, d.mode, d.reason); }
+  @Post('data-retention/runs/:id/retry-export') @Can('settings.manage') @Sensitive() @ApiOperation({ summary: 'Retry a failed retention export' }) retentionRetry(@Param('id') id: string) { return this.retention.retryExport(id); }
+  @Get('integrations/storage/status') @Can('integrations.read') @ApiOperation({ summary: 'Where uploads go, whether local uploads are allowed, files still on local disk' }) storageStatus() { return this.integrationsService.getStorageStatus(); }
   @Get('integrations/audit/logs') @Can('integrations.read') integrationAuditLogs(@Query() q: IntegrationAuditQueryDto) { return this.integrationsService.listAuditLogs(q); }
   @Get('integrations/managed/:key') @Can('integrations.read') managedIntegrationDetail(@Param('key') key: string) { return this.integrationsService.getIntegrationDetail(key); }
   @Put('integrations/managed/:key') @Can('integrations.manage') @Sensitive() updateManagedIntegration(@Admin() a: AdminContext, @Param('key') key: string, @Body() d: UpdatePlatformIntegrationDto) {

@@ -26,6 +26,9 @@
     "demo:remove": "ts-node src/scripts/seed-demo.ts --remove",
     "demo:generate": "ts-node --transpile-only src/scripts/generate-demo-data.ts",
     "platform:grant-owner": "ts-node src/scripts/grant-platform-owner.ts",
+    "storage:migrate-local-to-r2": "ts-node --transpile-only src/scripts/migrate-local-storage-to-r2.ts",
+    "backup:to-r2": "ts-node --transpile-only src/scripts/backup-to-r2.ts",
+    "backup:restore": "ts-node --transpile-only src/scripts/backup-restore.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy"

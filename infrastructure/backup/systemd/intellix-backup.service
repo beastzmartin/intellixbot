@@ -1,0 +1,11 @@
+[Unit]
+Description=Intellix offsite database backup to Cloudflare R2
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/intellixbot/infrastructure/backup/backup-db.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

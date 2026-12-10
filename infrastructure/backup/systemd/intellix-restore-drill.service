@@ -1,0 +1,9 @@
+[Unit]
+Description=Intellix monthly restore drill (throwaway container)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/intellixbot/infrastructure/backup/restore-drill.sh
+Nice=10

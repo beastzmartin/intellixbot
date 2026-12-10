@@ -1,0 +1,9 @@
+[Unit]
+Description=Monthly Intellix restore drill on the 8th at 04:00 IST
+
+[Timer]
+OnCalendar=*-*-08 04:00:00 Asia/Kolkata
+Persistent=true
+
+[Install]
+WantedBy=timers.target

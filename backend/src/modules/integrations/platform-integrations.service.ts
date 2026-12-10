@@ -17,6 +17,7 @@ import {
   normalizeR2Endpoint,
   sanitizeIntegrationError,
 } from './integration-crypto.util';
+import { storageProviderUnavailable } from './storage-errors';
 import { CloudflareR2Config, CloudflareR2Driver } from './cloudflare-r2.driver';
 import { LocalStorageDriver } from './local-storage.driver';
 import { SmtpEncryptionMode, SmtpTransportService } from '../notifications/services/smtp-transport.service';
@@ -837,7 +838,9 @@ export class PlatformIntegrationsService {
           message: 'Switch the default storage provider to another provider before disabling this one.',
         });
       }
-      const activeFileCount = await this.countActiveStorageFiles(key);
+      // Local files stay readable after LOCAL_STORAGE is disabled (it only stops new uploads), so the
+      // active-file safeguard applies to remote providers only.
+      const activeFileCount = key === 'LOCAL_STORAGE' ? 0 : await this.countActiveStorageFiles(key);
       if (activeFileCount > 0 && !force) {
         throw new ConflictException({
           code: 'ACTIVE_FILE_DEPENDENCIES',
@@ -946,6 +949,16 @@ export class PlatformIntegrationsService {
       changes: { defaultStorageProvider: key },
       reason,
     });
+
+    // Once a remote provider is the default, new uploads must never land on the server disk.
+    if (key !== 'LOCAL_STORAGE' && (await this.isLocalUploadAllowed())) {
+      await this.toggleIntegration(
+        'LOCAL_STORAGE',
+        false,
+        actor,
+        `Local uploads switched off automatically because ${row.name} is now the default storage. ${reason}`.trim(),
+      );
+    }
 
     return this.getIntegrationDetail(key);
   }
@@ -1286,28 +1299,100 @@ export class PlatformIntegrationsService {
   }
 
   /** Server-internal only: resolves the active default storage provider. */
+  /**
+   * The provider new uploads go to. Local disk is used only while the LOCAL_STORAGE integration is enabled
+   * ("local uploads allowed"). When it is disabled and the default provider (e.g. Cloudflare R2) is missing,
+   * disabled or incomplete, this throws STORAGE_PROVIDER_UNAVAILABLE instead of silently writing to disk.
+   * Reading files already stored locally does not go through here and keeps working.
+   */
   async getDefaultStorageProvider(): Promise<{
     key: string;
     config: Record<string, any>;
     credentials: Record<string, string>;
   }> {
+    const localFallback = {
+      key: 'LOCAL_STORAGE',
+      config: { maxUploadSizeMb: 25, allowedFileTypes: [], signedUrlExpirationSeconds: 900 },
+      credentials: {} as Record<string, string>,
+    };
     const mode = await this.ensureSeeded();
     const rows =
       mode === 'DEV'
         ? Array.from(this.devStore!.platformIntegrations.values()).filter((r) => r.category === 'STORAGE')
         : await this.prisma.platformIntegration.findMany({ where: { category: 'STORAGE' } });
+    if (rows.length === 0) return localFallback;
+
+    const localRow = rows.find((r) => r.key === 'LOCAL_STORAGE');
+    const localUploadsAllowed = localRow ? Boolean(localRow.isEnabled) : true;
+    const useLocal = () => {
+      if (!localUploadsAllowed) {
+        this.logger.error(
+          'No storage provider can take uploads: the default provider is unavailable and local uploads are disabled.',
+        );
+        throw storageProviderUnavailable();
+      }
+      const localConfig = localRow ? this.parseJson<Record<string, any>>(localRow.configJson, {}) : {};
+      return { ...localFallback, config: { ...localFallback.config, ...localConfig } };
+    };
 
     const preferred = rows.find((r) => r.isDefault && r.isEnabled);
-    const target = preferred || rows.find((r) => r.key === 'LOCAL_STORAGE') || rows[0];
-    if (!target) {
-      return { key: 'LOCAL_STORAGE', config: { maxUploadSizeMb: 25, allowedFileTypes: [], signedUrlExpirationSeconds: 900 }, credentials: {} };
+    if (!preferred || preferred.key === 'LOCAL_STORAGE') {
+      if (!preferred && rows.some((r) => r.isDefault)) {
+        this.logger.warn('The default storage provider is disabled.');
+      }
+      return useLocal();
     }
-    const config = this.parseJson<Record<string, any>>(target.configJson, {});
-    const credentials = this.openCredentials(target.key, target.credentialsEncrypted);
-    const completeness = this.computeCompleteness(target.key, config, credentials);
+    const config = this.parseJson<Record<string, any>>(preferred.configJson, {});
+    const credentials = this.openCredentials(preferred.key, preferred.credentialsEncrypted);
+    const completeness = this.computeCompleteness(preferred.key, config, credentials);
     if (!completeness.isConfigured) {
-      return { key: 'LOCAL_STORAGE', config: { maxUploadSizeMb: 25, allowedFileTypes: [], signedUrlExpirationSeconds: 900 }, credentials: {} };
+      this.logger.warn(`Default storage provider ${preferred.key} is not completely configured.`);
+      return useLocal();
     }
-    return { key: target.key, config, credentials };
+    return { key: preferred.key, config, credentials };
+  }
+
+  /**
+   * Storage state for Super Admin: where new uploads go, whether local uploads are still allowed, and how many
+   * files still live on the server disk (to be moved with `storage:migrate-local-to-r2`). Reads only; the live
+   * put/head/get/delete probe is the existing "test connection" action.
+   */
+  async getStorageStatus() {
+    const localUploadsAllowed = await this.isLocalUploadAllowed();
+    let uploadTarget: string | null = null;
+    let uploadsAvailable = true;
+    try {
+      uploadTarget = (await this.getDefaultStorageProvider()).key;
+    } catch {
+      uploadsAvailable = false;
+    }
+    const r2 = await this.getInternalProvider('CLOUDFLARE_R2').catch(() => null);
+    const r2Row =
+      this.devStore?.isDevModeActive()
+        ? this.devStore.platformIntegrations.get('CLOUDFLARE_R2')
+        : await this.prisma.platformIntegration.findUnique({ where: { key: 'CLOUDFLARE_R2' } }).catch(() => null);
+    return {
+      uploadsAvailable,
+      uploadTarget,
+      localUploadsAllowed,
+      filesStillOnLocalDisk: await this.countActiveStorageFiles('LOCAL_STORAGE'),
+      cloudflareR2: {
+        isEnabled: Boolean(r2?.isEnabled),
+        isConfigured: Boolean(r2?.isConfigured),
+        isDefault: Boolean(r2?.isDefault),
+        lastTestStatus: r2Row?.lastTestStatus ?? null,
+        lastTestedAt: r2Row?.lastTestedAt ? new Date(r2Row.lastTestedAt).toISOString() : null,
+      },
+    };
+  }
+
+  /** Whether new uploads may be written to the server disk (the LOCAL_STORAGE integration is enabled). */
+  async isLocalUploadAllowed(): Promise<boolean> {
+    const mode = await this.ensureSeeded();
+    const row =
+      mode === 'DEV'
+        ? this.devStore!.platformIntegrations.get('LOCAL_STORAGE')
+        : await this.prisma.platformIntegration.findUnique({ where: { key: 'LOCAL_STORAGE' } });
+    return row ? Boolean(row.isEnabled) : true;
   }
 }

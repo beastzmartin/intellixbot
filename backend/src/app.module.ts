@@ -57,6 +57,7 @@ import { ActivityModule } from './modules/activity/activity.module';
 import { PlatformIntegrationsModule } from './modules/integrations/integrations.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { LocationIntelligenceModule } from './modules/location-intelligence/location-intel.module';
+import { BackupsModule } from './modules/backups/backups.module';
 import { DatabasesModule } from './modules/infrastructure/databases/databases.module';
 import { IdeasModule } from './modules/ideas/ideas.module';
 import { IntegrationsHubModule } from './modules/integrations-hub/integrations-hub.module';
@@ -128,6 +129,7 @@ import { AiModule } from './modules/ai/ai.module';
     AiModule,
     OnboardingModule,
     LocationIntelligenceModule,
+    BackupsModule,
     DatabasesModule,
   ],
   providers: [
