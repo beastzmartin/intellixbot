@@ -6,6 +6,16 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Fixed — Department dashboard shows real data (2026-12-10)
+
+- Web department list and detail pages now read the API's `taskStats`, `totalMembers`, report `summary`/`memberWorkload` and member `activeTasks` through `web-frontend/src/lib/api/departments.normalize.ts` instead of falling back to zeros.
+- Backend department task counts exclude soft-deleted tasks; member active-task counts are limited to the department's workspace; department head e-mail is returned.
+- Reports leaderboard uses department-scoped workload (active, done, overdue).
+
+### Added — Business Ops, Automation & UX upgrade audit (2026-12-10)
+
+- `docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md`: feature audit, gap matrix and five-phase plan. No feature code yet.
+
 ### Operations — Voroa move attempted, rolled back (2026-12-09)
 
 - Production data copied to Voroa and verified identical, but the ~215 ms round trip kept the backend from booting; production returned to the VPS database with no data loss.

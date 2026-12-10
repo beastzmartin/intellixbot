@@ -88,6 +88,7 @@ export interface DepartmentReports {
     role: DepartmentRole;
     activeTasks: number;
     completedTasks: number;
+    overdueTasks?: number;
   }>;
 }
 

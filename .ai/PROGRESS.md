@@ -1,5 +1,12 @@
 # Project Milestone Progress & Verification Record
 
+## Department dashboard real data + Business Ops upgrade audit (2026-12-10)
+
+- **Status**: department fix `COMPLETE (code + unit tests)`, not yet deployed; upgrade `PLANNED` (Phase 1 not started).
+- **Fix**: web read `metrics`/`memberCount`/flat report fields/`activeWorkload` while the API sends `taskStats`/`totalMembers`/`summary`+`memberWorkload`/`activeTasks`, so department list and detail showed zeros. One adapter `web-frontend/src/lib/api/departments.normalize.ts`. Backend: task counts skip soft-deleted tasks, member workload scoped to the department's workspace (was cross-workspace), manager e-mail returned.
+- **Verification**: backend `tsc -p tsconfig.build.json` 0 errors, `test/unit/departments.service.spec.ts` 9/9; web `tsc --noEmit` 0 errors, `tests/unit/departments-normalize.test.ts` 6/6. Signed-in browser check not done.
+- **Audit**: [`docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md`](../docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md) — feature audit, gap matrix G1–G15, five-phase plan, owner decisions.
+
 ## Demo data generator (2026-12-09)
 
 - **Status**: `DEPLOYED & RUN` on production (`bf46d6a`) — 20 demo workspaces for the demo account; see `docs/operations/DEMO_DATA_GENERATOR.md`.

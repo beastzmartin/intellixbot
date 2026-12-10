@@ -1,5 +1,10 @@
 # Active Task Specification
 
+## In progress (2026-12-10): Department dashboard fix ✅ · Business Ops upgrade audit ✅ · Phase 1 ⏳ (owner go-ahead)
+
+- **Deliverables**: `web-frontend/src/lib/api/departments.normalize.ts`, `web-frontend/src/app/departments/[departmentId]/page.tsx`, `web-frontend/src/lib/api/workspaces.api.ts`, `web-frontend/src/types/department.ts`, `web-frontend/tests/unit/departments-normalize.test.ts`, `backend/src/modules/departments/services/departments.service.ts`, `docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md`.
+- **Verification**: see `.ai/PROGRESS.md` top entry. Not committed, not deployed.
+
 ## Completed (2026-12-09): Multi-industry demo data generator + production run
 
 - **Status**: `COMPLETE` — generator committed (`95e8101`, `bf46d6a`), deployed, run on production with `--email-only`; validation report in `docs/operations/DEMO_DATA_GENERATOR.md` §7.

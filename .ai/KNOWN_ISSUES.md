@@ -1,3 +1,12 @@
+## 88. Department dashboard data + Business Ops audit (2026-12-10)
+
+- **DEPT-001 (`FIXED`, not deployed)**: department list/detail showed 0 members, 0 tasks, 0 % and 0 overdue — web/API field-name mismatch. Fixed by `departments.normalize.ts`.
+- **DEPT-002 (`FIXED`, not deployed)**: department member "active tasks" counted tasks in every workspace the user belongs to (no `workspaceId` filter) — numbers leaked across tenants as counts.
+- **DEPT-003 (`FIXED`, not deployed)**: department task totals included soft-deleted tasks.
+- **DEPT-004 (`OPEN`)**: department detail page still swallows load errors for members/tasks/activity/reports (`.catch(() => [])`), so a permission error looks like "no data".
+- **OPS-001 (`OPEN`)**: chat, process runs and LMS courses do not exist yet; see `docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md`.
+- **OPS-002 (`INFO`)**: 244 uncommitted files on `feat/mobile-app` from earlier sessions (mobile Graphite v2 + backend permission scoping in hr/hrms/rbac/user-context) are not recorded as finished.
+
 ## 85. Voroa database move (2026-12-09)
 
 - **VOROA-001** (`BLOCKED` — owner): VPS→Voroa query round trip ~215 ms; the backend could not finish booting in 19 minutes against Voroa (boot-time seeds run thousands of sequential queries). Move rolled back; needs a Voroa region near the VPS or the backend co-located with Voroa.

@@ -21,6 +21,11 @@ import {
 import { Department, DepartmentActivity, DepartmentMember, DepartmentReports, DepartmentRole } from '@/types/department';
 import { cn } from '@/lib/utils';
 import { apiClient } from '@/lib/api/client';
+import {
+  normalizeDepartment,
+  normalizeDepartmentMember,
+  normalizeDepartmentReports,
+} from '@/lib/api/departments.normalize';
 import { workspacesApi, WorkspaceMember } from '@/lib/api/workspaces.api';
 import { tasksApi, TaskItem } from '@/lib/api/tasks.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
@@ -78,18 +83,22 @@ export default function DepartmentDetailPage() {
       setLoading(true);
       setError(null);
       const [deptRes, membersRes, tasksRes, actRes, reportsRes] = await Promise.all([
-        apiClient<Department>(`/departments/${departmentId}`),
-        apiClient<DepartmentMember[]>(`/departments/${departmentId}/members`).catch(() => []),
+        apiClient<Record<string, any>>(`/departments/${departmentId}`).then(normalizeDepartment),
+        apiClient<Record<string, any>[]>(`/departments/${departmentId}/members`).catch(() => []),
         apiClient<TaskItem[]>(`/departments/${departmentId}/tasks`).catch(() => []),
         apiClient<DepartmentActivity[]>(`/departments/${departmentId}/activity`).catch(() => []),
-        apiClient<DepartmentReports>(`/departments/${departmentId}/reports`).catch(() => null),
+        apiClient<Record<string, any>>(`/departments/${departmentId}/reports`)
+          .then(normalizeDepartmentReports)
+          .catch(() => null),
       ]);
 
       setDept(deptRes);
       setSettingsName(deptRes.name || '');
       setSettingsCode(deptRes.code || '');
       setSettingsDesc(deptRes.description || '');
-      setMembers(Array.isArray(membersRes) ? membersRes : deptRes.members || []);
+      setMembers(
+        (Array.isArray(membersRes) ? membersRes : deptRes.members || []).map(normalizeDepartmentMember),
+      );
       setTasks(Array.isArray(tasksRes) ? tasksRes : []);
       setActivities(Array.isArray(actRes) ? actRes : []);
       setReports(reportsRes);
@@ -185,7 +194,7 @@ export default function DepartmentDetailPage() {
     );
   }
 
-  const metrics = dept.metrics || {
+  const metrics = dept.metrics ?? {
     totalTasks: tasks.length,
     completedTasks: tasks.filter((t) => t.status?.category === 'DONE').length,
     pendingTasks: tasks.filter((t) => t.status?.category !== 'DONE').length,
@@ -682,24 +691,46 @@ export default function DepartmentDetailPage() {
             <h4 className="font-bold text-slate-900 text-base mb-4">
               Member Task Distribution Leaderboard
             </h4>
-            <div className="space-y-4">
-              {members.map((m) => (
-                <div key={m.id}>
-                  <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
-                    <span>
-                      {m.user?.displayName || m.userId} ({m.departmentRole})
-                    </span>
-                    <span>{m.activeWorkload || 0} active tasks</span>
-                  </div>
-                  <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-indigo-600 rounded-full"
-                      style={{ width: `${Math.min(((m.activeWorkload || 0) / 10) * 100, 100)}%` }}
-                    />
-                  </div>
+            {(() => {
+              const rows = reports
+                ? [...reports.memberWorkload].sort((a, b) => b.activeTasks - a.activeTasks)
+                : members.map((m) => ({
+                    userId: m.userId,
+                    displayName: m.user?.displayName || m.userId,
+                    role: m.departmentRole,
+                    activeTasks: m.activeWorkload || 0,
+                    completedTasks: 0,
+                    overdueTasks: 0,
+                  }));
+              const peak = Math.max(1, ...rows.map((r) => r.activeTasks));
+              if (rows.length === 0) {
+                return <p className="text-xs text-slate-500">No members in this department yet.</p>;
+              }
+              return (
+                <div className="space-y-4">
+                  {rows.map((r) => (
+                    <div key={r.userId}>
+                      <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
+                        <span>
+                          {r.displayName} ({r.role})
+                        </span>
+                        <span>
+                          {r.activeTasks} active
+                          {reports ? ` · ${r.completedTasks} done` : ''}
+                          {r.overdueTasks ? ` · ${r.overdueTasks} overdue` : ''}
+                        </span>
+                      </div>
+                      <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-indigo-600 rounded-full"
+                          style={{ width: `${Math.round((r.activeTasks / peak) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              );
+            })()}
           </div>
         </div>
       )}

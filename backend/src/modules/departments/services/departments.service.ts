@@ -391,7 +391,7 @@ export class DepartmentsService {
         where,
         include: {
           manager: {
-            select: { id: true, displayName: true, phoneNumber: true, avatarUrl: true },
+            select: { id: true, displayName: true, email: true, phoneNumber: true, avatarUrl: true },
           },
           parentDepartment: { select: { id: true, name: true, code: true } },
           members: {
@@ -401,7 +401,7 @@ export class DepartmentsService {
             },
           },
           _count: {
-            select: { members: true, tasks: true },
+            select: { members: true, tasks: { where: { deletedAt: null } } },
           },
         },
         orderBy: [{ createdAt: 'asc' }],
@@ -524,7 +524,7 @@ export class DepartmentsService {
       where: { id: departmentId },
       include: {
         manager: {
-          select: { id: true, displayName: true, phoneNumber: true, avatarUrl: true },
+          select: { id: true, displayName: true, email: true, phoneNumber: true, avatarUrl: true },
         },
         parentDepartment: { select: { id: true, name: true, code: true, icon: true, color: true } },
         childDepartments: {
@@ -532,7 +532,7 @@ export class DepartmentsService {
           select: { id: true, name: true, code: true, status: true, icon: true, color: true },
         },
         _count: {
-          select: { members: true, tasks: true },
+          select: { members: true, tasks: { where: { deletedAt: null } } },
         },
       },
     });
@@ -913,6 +913,7 @@ export class DepartmentsService {
       eligible.map(async (m) => {
         const activeTasks = await this.prisma.task.count({
           where: {
+            workspaceId: dept.workspaceId,
             assignments: { some: { userId: m.userId } },
             deletedAt: null,
             status: { category: { notIn: ['DONE', 'CANCELLED'] } },

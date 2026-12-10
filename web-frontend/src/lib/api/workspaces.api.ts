@@ -1,4 +1,5 @@
 import { apiClient, apiUploadWithProgress } from './client';
+import { normalizeDepartment } from './departments.normalize';
 
 export interface WorkspaceRoleSummary {
   id: string;
@@ -340,6 +341,7 @@ export const workspacesApi = {
   ): Promise<{
     success: boolean;
     activeWorkspaceId: string;
+    activeModule?: 'tasks' | 'attendance' | 'hrms';
     workspace: Workspace;
     effectivePermissions: string[];
     permissionMatrix: UserContextSnapshot['activePermissionMatrix'];
@@ -688,9 +690,8 @@ export const workspacesApi = {
 
   getDepartments: async (workspaceId: string): Promise<any[]> => {
     const res = await apiClient<any>(`/workspaces/${workspaceId}/departments`);
-    if (Array.isArray(res)) return res;
-    if (res && Array.isArray(res.data)) return res.data;
-    return [];
+    const rows: any[] = Array.isArray(res) ? res : res && Array.isArray(res.data) ? res.data : [];
+    return rows.map(normalizeDepartment);
   },
 
   getMembersAssignable: async (workspaceId: string, search?: string): Promise<WorkspaceMember[]> => {

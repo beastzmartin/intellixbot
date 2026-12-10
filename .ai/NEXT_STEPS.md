@@ -1,5 +1,15 @@
 # Prioritized Next Steps Queue
 
+## Business Ops, Automation & UX upgrade (2026-12-10) — plan in `docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md`
+
+1. **Owner**: decide what happens to the 244-file uncommitted change set on `feat/mobile-app` (commit or park) before new phases land; approve Phase 1.
+2. Deploy the department dashboard fix (push → `deploy-backend.sh`; web via `main`), then check a department page signed in.
+3. Phase 1 — evidence rules v2 (GPS/geofence, live capture/selfie, before/after, signature, form fields, capture-time), evidence rules on templates and AI drafts, AI quick/detailed/SOP formats + workload-aware assignee hints + date ambiguity warnings, voice comments (G1–G4).
+4. Phase 2 — process templates/runs with parallel branches (G5–G6).
+5. Phase 3 — Intellix Connect chat (G7–G9).
+6. Phase 4 — Intellix Learn LMS on top of HRMS training (G10–G12).
+7. Phase 5 — Super Admin keys/quotas, unified quick-create/search/mobile home, E2E (G13–G15).
+
 ## Voroa (2026-12-09)
 
 1. **Owner**: create the Voroa database in the VPS's region (or move the backend near Voroa); then re-measure latency and rerun `/opt/intellixbot/voroa-cutover.sh` + switch `DATABASE_URL` (VOROA-001). Rotate the Voroa password.

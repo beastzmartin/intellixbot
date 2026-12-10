@@ -1,3 +1,11 @@
+# AI Agent Handoff Brief — 2026-12-10 (Department dashboard real data + Business Ops upgrade audit)
+
+- **Fixed (uncommitted)**: department pages showed zeros because web and API field names differed; adapter `web-frontend/src/lib/api/departments.normalize.ts`. Backend `departments.service.ts`: counts skip deleted tasks, member workload scoped to the workspace (was cross-workspace), manager e-mail. Typecheck + unit tests pass; no browser check; not deployed.
+- **Planned**: `docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md` — most of AI task delegation and the evidence engine already exist; chat, process runs and LMS courses are missing. Phase 1 waits for the owner.
+- **Careful**: the working tree also holds 244 earlier uncommitted files from other sessions; commit only the files listed in `.ai/CURRENT_TASK.md` top entry for this fix.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-09 (Voroa move attempted and rolled back; production on the VPS database)
 
 - **Outcome**: production still uses the VPS PostgreSQL (`backend.env` restored from `backend.env.bak-pre-voroa-20261209T061216Z`, healthy 06:31:38 UTC). No data lost: writes were frozen during the copy and the Voroa-side backend never served a request.
