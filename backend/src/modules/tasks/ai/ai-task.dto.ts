@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -93,6 +94,15 @@ class DraftFieldValueDto {
   @IsString() @MaxLength(2000) value!: string;
 }
 
+class DraftProofDto {
+  @IsOptional() @IsBoolean() photo?: boolean;
+  @IsOptional() @IsBoolean() beforeAfter?: boolean;
+  @IsOptional() @IsBoolean() location?: boolean;
+  @IsOptional() @IsBoolean() signature?: boolean;
+  @IsOptional() @IsBoolean() note?: boolean;
+  @IsOptional() @IsBoolean() approval?: boolean;
+}
+
 class DraftWarningDto {
   @IsOptional() @IsString() @MaxLength(80) field!: string;
   @IsOptional() @IsString() @MaxLength(60) code!: string;
@@ -155,6 +165,11 @@ export class AiTaskDraftDto {
   @ValidateNested({ each: true })
   @Type(() => DraftFieldValueDto)
   customFieldValues!: DraftFieldValueDto[];
+  /** Completion requirements; validated again when the task is created. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DraftProofDto)
+  proof?: DraftProofDto | null;
   /** Accepted and ignored: the server recomputes warnings. */
   @IsOptional()
   @IsArray()

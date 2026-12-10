@@ -34,6 +34,7 @@ export const AI_FEATURE_GROUPS: Record<
     features: {
       'tasks.ai_draft': 'Draft tasks',
       'tasks.ai_voice': 'Voice notes for tasks',
+      'tasks.ai_comment_transcribe': 'Voice comment transcription',
       'tasks.ai_assist.improve': 'Description improvement',
       'tasks.ai_assist.breakdown': 'Subtasks and checklists',
     },

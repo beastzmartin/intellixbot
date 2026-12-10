@@ -1,5 +1,13 @@
 # Project Milestone Progress & Verification Record
 
+## Business Ops upgrade — Phase 1 part 2: templates, AI-draft proof, voice comments (2026-12-10)
+
+- **Status**: G2 + G4 done on backend + web. Phase 1 still needs the mobile capture/voice UI and a signed-in browser check.
+- **Templates**: template data keeps proof mode/types/min attachments and evidence rules; rules validated on save (`EVIDENCE_RULES_INVALID`), returned by `resolveTemplateForAddTask`; web form saves and applies them.
+- **AI drafts**: model may set `proof` flags (photo, before/after, on-site location, signature, written note, manager approval) only when the instruction asks; mapped by `proofToTaskFields` to proof settings + evidence rules (never a geofence); editable "Proof of completion" chips in the web review. Evidence that meets the rules now counts as proof on its own.
+- **Voice comments**: `task_comments` gains `voice_attachment_id`, `voice_duration_seconds`, `transcript`, `transcript_status` (migration `20270116000000_task_voice_comments`). `TaskVoiceCommentService` checks the audio belongs to the task, saves the comment, and optionally transcribes through the AI Engine (feature `tasks.ai_comment_transcribe`, metered and switchable like other AI). Failures keep the comment (`FAILED` / `UNAVAILABLE`). Web drawer: record, optional transcript, playback via authorized download.
+- **Verification**: backend `tsc` 0 errors; unit 14 suites 109/109 (new `task-voice-comments.spec.ts` 7/7, template evidence test, AI proof mapping tests); both migrations + rollbacks on a scratch PostgreSQL DB; web `tsc` 0 errors, `npm test` 240/240. Not checked in a signed-in browser.
+
 ## Business Ops upgrade — Phase 1 part 1: evidence rules v2 + AI formats/workload/date hints (2026-12-10)
 
 - **Status**: `PARTIAL` — G1 (backend + web) and G3 done; G2 (rules on templates/AI drafts), G4 (voice comments) and the mobile capture UI open.

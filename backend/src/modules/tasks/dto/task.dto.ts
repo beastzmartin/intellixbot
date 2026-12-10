@@ -17,6 +17,7 @@ import {
   Max,
   ValidateNested,
   IsISO8601,
+  ValidateIf,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import {
@@ -1858,10 +1859,30 @@ export class BulkTaskOperationDto {
 }
 
 export class CreateTaskCommentDto {
-  @ApiProperty({ description: 'Comment body in Markdown format' })
+  @ApiProperty({ description: 'Comment body in Markdown format. May be empty for a voice comment.' })
+  @ValidateIf((o: CreateTaskCommentDto) => !o.voiceAttachmentId)
   @IsString()
   @IsNotEmpty()
+  @MaxLength(20000)
   content!: string;
+
+  @ApiPropertyOptional({ description: 'Audio attachment of this task (uploaded first) to post as a voice comment' })
+  @NormalizeOptionalId()
+  @IsOptional()
+  @IsEntityId()
+  voiceAttachmentId?: string;
+
+  @ApiPropertyOptional({ description: 'Recording length in seconds (device-reported)' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(1800)
+  voiceDurationSeconds?: number;
+
+  @ApiPropertyOptional({ description: 'Transcribe the voice note with the workspace AI (metered like other AI use)' })
+  @IsOptional()
+  @IsBoolean()
+  transcribe?: boolean;
 
   @ApiPropertyOptional({ description: 'Parent comment ID for threaded reply' })
   @NormalizeOptionalId()

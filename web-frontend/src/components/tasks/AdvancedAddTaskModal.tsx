@@ -1137,6 +1137,10 @@ export function AdvancedAddTaskModal({
     if (f.requiresCompletionProof !== undefined) setRequiresCompletionProof(Boolean(f.requiresCompletionProof));
     if (f.completionProofType) setCompletionProofType(f.completionProofType);
     if (f.completionProofPrompt) setCompletionProofPrompt(f.completionProofPrompt);
+    if (f.completionProofMode === 'ALL_SELECTED' || f.completionProofMode === 'ANY_ONE') setCompletionProofMode(f.completionProofMode);
+    if (Array.isArray(f.completionProofTypes) && f.completionProofTypes.length) setCompletionProofTypes(f.completionProofTypes);
+    if (typeof f.completionProofMinAttachments === 'number') setCompletionProofMinAttachments(f.completionProofMinAttachments);
+    if (f.completionEvidenceRules !== undefined) setCompletionEvidenceRules(readEvidenceRules(f.completionEvidenceRules));
     if (f.dueTime) setDueTime(f.dueTime);
     if (f.customFieldValues && Object.keys(f.customFieldValues).length > 0) {
       Object.keys(f.customFieldValues).forEach((id) => touchedFields.current.add(id));
@@ -1258,6 +1262,14 @@ export function AdvancedAddTaskModal({
           requiresCompletionProof,
           completionProofType,
           completionProofPrompt,
+          ...(requiresCompletionProof
+            ? {
+                completionProofMode,
+                completionProofTypes,
+                completionProofMinAttachments,
+                completionEvidenceRules,
+              }
+            : {}),
           ...(dueTime && !isAllDay ? { dueTime } : {}),
           customFieldValues: Object.fromEntries(
             (formFields?.fields || [])

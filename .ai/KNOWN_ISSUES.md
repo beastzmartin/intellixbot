@@ -1,3 +1,8 @@
+## 90. Voice comments (2026-12-10)
+
+- **VC-001 (`INFO`)**: transcription runs during the comment request (same as the existing AI transcribe endpoints); long recordings make posting slower. Max recorder length on web is 5 minutes.
+- **VC-002 (`OPEN`)**: mobile shows voice comments only after its UI is built; until then mobile users see an empty comment body for voice-only comments.
+
 ## 89. Evidence rules v2 (2026-12-10)
 
 - **EVD-001 (`INFO` — trust model)**: GPS, camera source and capture time are device-reported; the server checks range, geofence, age and order but cannot detect spoofing. Supervisor approval (`requireApproval`) is the control.

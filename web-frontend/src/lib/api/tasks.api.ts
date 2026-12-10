@@ -88,6 +88,10 @@ export interface TaskComment {
   createdAt: string;
   updatedAt: string;
   author: { id: string; displayName: string; avatarUrl?: string | null; phoneNumber?: string };
+  voiceAttachmentId?: string | null;
+  voiceDurationSeconds?: number | null;
+  transcript?: string | null;
+  transcriptStatus?: 'NONE' | 'DONE' | 'FAILED' | 'UNAVAILABLE';
   replies?: TaskComment[];
   reactions?: Array<{
     id: string;
@@ -1149,10 +1153,23 @@ export const tasksApi = {
     parentCommentId?: string,
     visibility?: 'INTERNAL_ONLY' | 'CLIENT_VISIBLE' | 'SELECTED_CLIENTS',
     visibleClientIds?: string[],
+    voice?: { attachmentId: string; durationSeconds?: number; transcribe?: boolean },
   ): Promise<TaskComment> => {
     return apiClient<TaskComment>(`/tasks/${taskId}/comments`, {
       method: 'POST',
-      body: JSON.stringify({ content, parentCommentId, visibility, visibleClientIds }),
+      body: JSON.stringify({
+        content,
+        parentCommentId,
+        visibility,
+        visibleClientIds,
+        ...(voice
+          ? {
+              voiceAttachmentId: voice.attachmentId,
+              ...(voice.durationSeconds ? { voiceDurationSeconds: Math.max(1, Math.round(voice.durationSeconds)) } : {}),
+              transcribe: Boolean(voice.transcribe),
+            }
+          : {}),
+      }),
     });
   },
 

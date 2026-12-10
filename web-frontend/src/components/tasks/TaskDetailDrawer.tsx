@@ -83,6 +83,7 @@ import { TaskDuplicateModal } from './TaskDuplicateModal';
 import { AdvancedAddTaskModal } from './AdvancedAddTaskModal';
 import { TaskMoreActionsMenu } from './TaskMoreActionsMenu';
 import { VoiceNoteRecorder, UploadedVoiceAttachment } from './VoiceNoteRecorder';
+import { VoiceCommentPlayer } from './VoiceCommentPlayer';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
 import {
   extractDateAndTimeInTimezone,
@@ -190,6 +191,9 @@ export function TaskDetailDrawer({
 
   // Comments Composer
   const [newComment, setNewComment] = useState('');
+  const [voiceComment, setVoiceComment] = useState<UploadedVoiceAttachment | null>(null);
+  const [transcribeVoice, setTranscribeVoice] = useState(true);
+  const [voiceRecorderKey, setVoiceRecorderKey] = useState(0);
   const [commentVisibility, setCommentVisibility] = useState<'INTERNAL_ONLY' | 'CLIENT_VISIBLE'>('INTERNAL_ONLY');
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
 
@@ -875,11 +879,22 @@ export function TaskDetailDrawer({
   // Comments submit
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!task || !newComment.trim()) return;
+    if (!task || (!newComment.trim() && !voiceComment?.attachmentId)) return;
     try {
       setIsSubmittingComment(true);
-      await tasksApi.createTaskComment(task.id, newComment.trim(), undefined, commentVisibility);
+      await tasksApi.createTaskComment(
+        task.id,
+        newComment.trim(),
+        undefined,
+        commentVisibility,
+        undefined,
+        voiceComment?.attachmentId
+          ? { attachmentId: voiceComment.attachmentId, durationSeconds: voiceComment.durationSeconds, transcribe: transcribeVoice }
+          : undefined,
+      );
       setNewComment('');
+      setVoiceComment(null);
+      setVoiceRecorderKey((k) => k + 1);
       const comms = await tasksApi.getTaskComments(task.id);
       setComments(comms);
     } catch (err: any) {
@@ -2404,9 +2419,19 @@ export function TaskDetailDrawer({
                                         {new Date(comment.createdAt).toLocaleDateString()} {new Date(comment.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                       </span>
                                     </div>
-                                    <div className="p-3 rounded-lg bg-background border border-border text-foreground whitespace-pre-wrap leading-relaxed">
-                                      {comment.content}
-                                    </div>
+                                    {comment.content ? (
+                                      <div className="p-3 rounded-lg bg-background border border-border text-foreground whitespace-pre-wrap leading-relaxed">
+                                        {comment.content}
+                                      </div>
+                                    ) : null}
+                                    {comment.voiceAttachmentId ? (
+                                      <VoiceCommentPlayer
+                                        attachmentId={comment.voiceAttachmentId}
+                                        durationSeconds={comment.voiceDurationSeconds}
+                                        transcript={comment.transcript}
+                                        transcriptStatus={comment.transcriptStatus}
+                                      />
+                                    ) : null}
 
                                     {/* Reactions Row */}
                                     <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
@@ -2473,6 +2498,26 @@ export function TaskDetailDrawer({
                               className="w-full rounded-lg border border-border bg-background p-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary leading-relaxed"
                             />
 
+                            <div className="flex flex-wrap items-center gap-3">
+                              <VoiceNoteRecorder
+                                key={voiceRecorderKey}
+                                taskId={task.id}
+                                maxSeconds={300}
+                                onCaptured={(v) => setVoiceComment(v)}
+                                onCleared={() => setVoiceComment(null)}
+                              />
+                              {voiceComment ? (
+                                <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                                  <input
+                                    type="checkbox"
+                                    checked={transcribeVoice}
+                                    onChange={(e) => setTranscribeVoice(e.target.checked)}
+                                  />
+                                  Add a transcript (uses AI credits)
+                                </label>
+                              ) : null}
+                            </div>
+
                             {/* Typing indicator */}
                             {typingUsers.length > 0 && (
                               <div className="flex items-center space-x-1.5 text-[11px] text-muted-foreground animate-pulse py-0.5">
@@ -2498,7 +2543,7 @@ export function TaskDetailDrawer({
                                   <option value="CLIENT_VISIBLE">🌐 Visible to Client</option>
                                 </select>
                               ) : <span />}
-                              <Button type="submit" size="sm" isLoading={isSubmittingComment} disabled={!newComment.trim()}>
+                              <Button type="submit" size="sm" isLoading={isSubmittingComment} disabled={!newComment.trim() && !voiceComment?.attachmentId}>
                                 Send Comment
                               </Button>
                             </div>

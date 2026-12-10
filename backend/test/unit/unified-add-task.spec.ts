@@ -434,5 +434,38 @@ describe('Unified Add Task System & DevFallback Integration Tests', () => {
       expect(resolved.resolvedFields.assigneeIds).toEqual([user2Id]);
       expect(resolved.warnings.length).toBeGreaterThanOrEqual(2);
     });
+
+    it('validates evidence rules saved in a template and hands them back when applied', async () => {
+      await expect(
+        taskUnifiedService.createTaskTemplate(DEV_ADMIN_USER_ID, DEV_WORKSPACE_ID, {
+          name: 'Broken evidence',
+          scopeType: 'WORKSPACE',
+          templateData: { title: 'x', completionEvidenceRules: { formFields: [{ key: 'Bad Key!', type: 'text' }] } },
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      const tmpl = await taskUnifiedService.createTaskTemplate(DEV_ADMIN_USER_ID, DEV_WORKSPACE_ID, {
+        name: 'Field visit',
+        scopeType: 'PERSONAL',
+        templateData: {
+          title: 'Site visit',
+          requiresCompletionProof: true,
+          completionProofMode: 'ALL_SELECTED',
+          completionProofTypes: ['PHOTO', 'COMMENT'],
+          completionProofMinAttachments: 2,
+          completionEvidenceRules: { signature: { required: true, label: 'Client sign-off' }, requireApproval: true },
+        },
+      });
+      const resolved = await taskUnifiedService.resolveTemplateForAddTask(DEV_ADMIN_USER_ID, DEV_WORKSPACE_ID, tmpl.id);
+      expect(resolved.resolvedFields).toMatchObject({
+        completionProofMode: 'ALL_SELECTED',
+        completionProofTypes: ['PHOTO', 'COMMENT'],
+        completionProofMinAttachments: 2,
+      });
+      expect(resolved.resolvedFields.completionEvidenceRules).toMatchObject({
+        signature: { required: true, label: 'Client sign-off' },
+        requireApproval: true,
+      });
+    });
   });
 });

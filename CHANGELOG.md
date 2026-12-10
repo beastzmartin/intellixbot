@@ -6,6 +6,12 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added — Evidence on templates and AI drafts, voice comments (2026-12-10)
+
+- Task templates keep proof settings and evidence rules (validated on save) and apply them to new tasks.
+- AI task drafts can carry proof requirements (photo, before/after, on-site location, signature, written note, manager approval) when the instruction asks for them; editable before creating.
+- Voice comments on tasks with optional AI transcript (metered; can be switched off as "Voice comment transcription"). Migration `20270116000000_task_voice_comments` adds four columns to `task_comments`.
+
 ### Added — Completion evidence rules v2 and AI drafting hints (2026-12-10)
 
 - Tasks can require GPS within a geofence, before/after or selfie photos (camera-only optional), a signature, answers to questions, a maximum capture age and supervisor approval; enforced by the server on submit and on completion. Migration `20270115000000_task_evidence_rules_v2` adds two nullable columns.

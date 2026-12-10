@@ -19,6 +19,7 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import { TaskVoiceCommentService } from '../services/task-voice-comment.service';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
@@ -67,6 +68,7 @@ export class TasksController {
     @Inject(forwardRef(() => TaskCompletionEngineService))
     private readonly completionEngine?: TaskCompletionEngineService,
     @Optional() private readonly taskRemindersService?: TaskRemindersService,
+    @Optional() private readonly voiceComments?: TaskVoiceCommentService,
   ) {}
 
   @Get('workspaces/:workspaceId/tasks/archived')
@@ -673,13 +675,19 @@ export class TasksController {
 
   @Post('tasks/:taskId/comments')
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Create a comment on a task' })
+  @ApiOperation({
+    summary: 'Create a comment on a task; with voiceAttachmentId it is a voice comment, optionally transcribed',
+  })
   @ApiParam({ name: 'taskId', description: 'Task UUID' })
   async createTaskComment(
     @CurrentUser('id') userId: string,
     @Param('taskId') taskId: string,
     @Body() dto: CreateTaskCommentDto,
   ) {
+    if (dto.voiceAttachmentId && this.voiceComments) return this.voiceComments.create(userId, taskId, dto);
+    if (dto.voiceAttachmentId) {
+      throw new BadRequestException({ code: 'VOICE_COMMENTS_UNAVAILABLE', message: 'Voice comments are not available.' });
+    }
     return this.tasksService.createTaskComment(userId, taskId, dto);
   }
 

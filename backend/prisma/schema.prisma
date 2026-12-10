@@ -2051,6 +2051,11 @@ model TaskComment {
   contentFormat    String    @default("MARKDOWN") @map("content_format")
   visibility       String    @default("INTERNAL_ONLY") // INTERNAL_ONLY, CLIENT_VISIBLE, SELECTED_CLIENTS
   visibleClientIds String?   @map("visible_client_ids") // JSON array
+  /// Voice comment: an audio task attachment, its length and an optional AI transcript.
+  voiceAttachmentId    String?   @map("voice_attachment_id")
+  voiceDurationSeconds Int?      @map("voice_duration_seconds")
+  transcript           String?
+  transcriptStatus     String    @default("NONE") @map("transcript_status") // NONE, DONE, FAILED, UNAVAILABLE
   createdAt        DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @updatedAt @map("updated_at")
   deletedAt        DateTime? @map("deleted_at")

@@ -3,7 +3,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, ChevronDown, Info, ListChecks, Loader2, Plus, RefreshCw, Undo2, Wand2, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import type { AiTaskContext, AssistAction, DraftSection, DraftWarning, Priority, RecurrenceType, TaskDraft } from '@/lib/api/ai-tasks.api';
+import type { AiTaskContext, AssistAction, DraftProof, DraftSection, DraftWarning, Priority, RecurrenceType, TaskDraft } from '@/lib/api/ai-tasks.api';
+import { PROOF_KEYS } from '@/lib/api/ai-tasks.api';
+
+const PROOF_OPTIONS = [
+  ['photo', 'Photo'],
+  ['beforeAfter', 'Before & after photos'],
+  ['location', 'On-site location'],
+  ['signature', 'Signature'],
+  ['note', 'Written note'],
+  ['approval', 'Manager approval'],
+] as const;
+const EMPTY_PROOF: DraftProof = { photo: false, beforeAfter: false, location: false, signature: false, note: false, approval: false };
 import { SECTION_LABELS, TRANSLATE_TARGETS, priorityLabel } from '@/lib/tasks/ai-task-creator';
 import { cn } from '@/lib/utils';
 
@@ -575,6 +586,29 @@ export function AiDraftEditor({ draft: d, ctx, others, busy, onChange, onAssist,
             </button>
           )}
         </div>
+      </Section>
+
+      <Section title="Proof of completion">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Proof of completion">
+          {PROOF_OPTIONS.map(([key, label]) => {
+            const on = Boolean(d.proof?.[key]);
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={on}
+                onClick={() => {
+                  const next = { ...EMPTY_PROOF, ...(d.proof || {}), [key]: !on } as DraftProof;
+                  onChange({ ...d, proof: PROOF_KEYS.some((k) => next[k]) ? next : null }, 'proof');
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-xs ${on ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:text-foreground'}`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        {!d.proof ? <p className="mt-1 text-[11px] text-muted-foreground">No proof needed to complete.</p> : null}
       </Section>
 
       <Section title="Tags">

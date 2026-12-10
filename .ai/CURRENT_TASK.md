@@ -1,9 +1,9 @@
 # Active Task Specification
 
-## In progress (2026-12-10): Business Ops upgrade Phase 1 — part 1 done, part 2 open
+## In progress (2026-12-10): Business Ops upgrade Phase 1 — backend + web done, mobile open
 
-- **Done**: evidence rules v2 (backend + web), AI formats/workload/date hints. See `.ai/PROGRESS.md` top entry.
-- **Open in Phase 1**: evidence rules on task templates and in AI drafts (G2), voice comments + transcription metering (G4), mobile evidence capture UI (needs owner OK for signature/camera libraries), signed-in browser check.
+- **Done**: evidence rules v2, AI formats/workload/date hints, evidence on templates and AI drafts, voice comments with transcription (backend + web). See `.ai/PROGRESS.md` top two entries.
+- **Open in Phase 1**: mobile evidence capture + voice comment UI (needs owner OK for camera/signature libraries), signed-in browser check, deploy (two additive migrations).
 
 ## In progress (2026-12-10): Department dashboard fix ✅ · Business Ops upgrade audit ✅ · Phase 1 ⏳ (owner go-ahead)
 

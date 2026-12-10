@@ -6493,7 +6493,7 @@ export interface paths {
         /** Get all comments for a task */
         get: operations["TasksController_getTaskComments"];
         put?: never;
-        /** Create a comment on a task */
+        /** Create a comment on a task; with voiceAttachmentId it is a voice comment, optionally transcribed */
         post: operations["TasksController_createTaskComment"];
         delete?: never;
         options?: never;
@@ -27013,6 +27013,11 @@ export interface components {
             instruction?: string;
             /** @description Language of the drafts, e.g. "English", "Hindi", "Hinglish". Empty: same as the instruction. */
             outputLanguage?: string;
+            /**
+             * @description quick: short tasks; detailed (default): objectives, deliverables, criteria; sop: step-by-step procedure.
+             * @enum {string}
+             */
+            format?: "quick" | "detailed" | "sop";
         };
         AiTaskRegenerateDto: Record<string, never>;
         AiTaskDraftsDto: Record<string, never>;
@@ -27445,6 +27450,8 @@ export interface components {
             completionProofMinAttachments?: number;
             /** @description Instructions / prompt shown to assignee when submitting proof */
             completionProofPrompt?: string;
+            /** @description Evidence rules v2 (validated server-side): { location: { required, geofence: { latitude, longitude, radiusMeters }, maxAccuracyMeters }, photoSlots: [{ key, label, required, minCount, liveCaptureOnly, selfie }], signature: { required, label }, formFields: [{ key, label, type, required, options, min, max }], maxCaptureAgeMinutes, requireApproval, retentionDays }. null clears. */
+            completionEvidenceRules?: Record<string, never> | null;
             /** @description Client-generated idempotency key to prevent duplicate submissions */
             idempotencyKey?: string;
             /** @description Draft ID or contextKey to clean up upon successful task creation */
@@ -27520,6 +27527,15 @@ export interface components {
             storageKey?: string;
             /** @description Logical media category (IMAGE, VIDEO, AUDIO, FILE) */
             mediaType?: string;
+            /** @description Evidence photo slot key, e.g. "before", "after", "selfie" */
+            slot?: string;
+            /**
+             * @description Where the device took the file from (device-reported)
+             * @enum {string}
+             */
+            captureSource?: "CAMERA" | "GALLERY" | "FILE";
+            /** @description Device capture time, ISO 8601 */
+            capturedAt?: string;
         };
         SubmitTaskCompletionProofDto: {
             /**
@@ -27535,6 +27551,8 @@ export interface components {
             proofData?: Record<string, never>;
             /** @description Uploaded attachment descriptors for this proof submission */
             attachments?: components["schemas"]["ProofAttachmentItemDto"][];
+            /** @description Structured evidence v2: { location: { latitude, longitude, accuracyMeters, capturedAt }, signature: { attachmentId | storageKey, signedName, capturedAt }, formValues: { key: value } } */
+            evidence?: Record<string, never>;
         };
         ReviewTaskCompletionProofDto: {
             /** @enum {string} */
@@ -27755,6 +27773,8 @@ export interface components {
             completionProofMinAttachments?: number;
             /** @description Instructions / prompt shown to assignee when submitting proof */
             completionProofPrompt?: string;
+            /** @description Evidence rules v2 (validated server-side): { location: { required, geofence: { latitude, longitude, radiusMeters }, maxAccuracyMeters }, photoSlots: [{ key, label, required, minCount, liveCaptureOnly, selfie }], signature: { required, label }, formFields: [{ key, label, type, required, options, min, max }], maxCaptureAgeMinutes, requireApproval, retentionDays }. null clears. */
+            completionEvidenceRules?: Record<string, never> | null;
             /** @description Client-generated idempotency key to prevent duplicate submissions */
             idempotencyKey?: string;
             /** @description Draft ID or contextKey to clean up upon successful task creation */
@@ -27853,6 +27873,8 @@ export interface components {
             completionProofMode?: "ANY_ONE" | "ALL_SELECTED";
             completionProofTypes?: string[];
             completionProofMinAttachments?: Record<string, never>;
+            /** @description Evidence rules v2 (validated server-side): { location: { required, geofence: { latitude, longitude, radiusMeters }, maxAccuracyMeters }, photoSlots: [{ key, label, required, minCount, liveCaptureOnly, selfie }], signature: { required, label }, formFields: [{ key, label, type, required, options, min, max }], maxCaptureAgeMinutes, requireApproval, retentionDays }. null clears. */
+            completionEvidenceRules?: Record<string, never> | null;
             completionProofPrompt?: Record<string, never>;
             /** @description Task start date/time (ISO 8601) */
             startDate?: Record<string, never>;
@@ -28077,6 +28099,8 @@ export interface components {
             completionProofMinAttachments?: number;
             /** @description Instructions / prompt shown to assignee when submitting proof */
             completionProofPrompt?: string;
+            /** @description Evidence rules v2 (validated server-side): { location: { required, geofence: { latitude, longitude, radiusMeters }, maxAccuracyMeters }, photoSlots: [{ key, label, required, minCount, liveCaptureOnly, selfie }], signature: { required, label }, formFields: [{ key, label, type, required, options, min, max }], maxCaptureAgeMinutes, requireApproval, retentionDays }. null clears. */
+            completionEvidenceRules?: Record<string, never> | null;
             /** @description Client-generated idempotency key to prevent duplicate submissions */
             idempotencyKey?: string;
             /** @description Draft ID or contextKey to clean up upon successful task creation */
@@ -28407,8 +28431,14 @@ export interface components {
             moveToTrash?: boolean;
         };
         CreateTaskCommentDto: {
-            /** @description Comment body in Markdown format */
+            /** @description Comment body in Markdown format. May be empty for a voice comment. */
             content: string;
+            /** @description Audio attachment of this task (uploaded first) to post as a voice comment */
+            voiceAttachmentId?: string;
+            /** @description Recording length in seconds (device-reported) */
+            voiceDurationSeconds?: number;
+            /** @description Transcribe the voice note with the workspace AI (metered like other AI use) */
+            transcribe?: boolean;
             /** @description Parent comment ID for threaded reply */
             parentCommentId?: string;
             /**

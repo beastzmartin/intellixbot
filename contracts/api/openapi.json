@@ -20878,7 +20878,7 @@
       },
       "post": {
         "operationId": "TasksController_createTaskComment",
-        "summary": "Create a comment on a task",
+        "summary": "Create a comment on a task; with voiceAttachmentId it is a voice comment, optionally transcribed",
         "parameters": [
           {
             "name": "taskId",
@@ -79885,7 +79885,19 @@
         "properties": {
           "content": {
             "type": "string",
-            "description": "Comment body in Markdown format"
+            "description": "Comment body in Markdown format. May be empty for a voice comment."
+          },
+          "voiceAttachmentId": {
+            "type": "string",
+            "description": "Audio attachment of this task (uploaded first) to post as a voice comment"
+          },
+          "voiceDurationSeconds": {
+            "type": "number",
+            "description": "Recording length in seconds (device-reported)"
+          },
+          "transcribe": {
+            "type": "boolean",
+            "description": "Transcribe the voice note with the workspace AI (metered like other AI use)"
           },
           "parentCommentId": {
             "type": "string",

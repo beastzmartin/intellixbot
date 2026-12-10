@@ -125,6 +125,7 @@ export interface ModelTask {
   };
   customFields?: Array<{ field: string; value: string }>;
   missing?: string[];
+  proof?: Partial<DraftProof>;
 }
 export interface ModelOutput {
   tasks: ModelTask[];
@@ -140,6 +141,42 @@ export interface DraftRecurrence {
   dayOfMonth: number | null;
   endDate: string | null;
   count: number | null;
+}
+
+/** What the assignee must hand in to complete the task, as the instruction asked for it. */
+export const PROOF_KEYS = ['photo', 'beforeAfter', 'location', 'signature', 'note', 'approval'] as const;
+export type DraftProof = Record<(typeof PROOF_KEYS)[number], boolean>;
+
+export function cleanProof(p: unknown): DraftProof | null {
+  if (!p || typeof p !== 'object') return null;
+  const src = p as Record<string, unknown>;
+  const out = Object.fromEntries(PROOF_KEYS.map((k) => [k, src[k] === true])) as DraftProof;
+  return PROOF_KEYS.some((k) => out[k]) ? out : null;
+}
+
+/** Turns draft proof flags into the task's proof settings and evidence rules (no geofence: the model never knows coordinates). */
+export function proofToTaskFields(proof: DraftProof | null | undefined): Record<string, unknown> {
+  if (!proof) return {};
+  const types: string[] = [];
+  if (proof.photo || proof.beforeAfter) types.push('PHOTO');
+  if (proof.note) types.push('COMMENT');
+  const rules: Record<string, unknown> = {};
+  if (proof.beforeAfter)
+    rules.photoSlots = [
+      { key: 'before', label: 'Before photo', required: true, minCount: 1, liveCaptureOnly: true },
+      { key: 'after', label: 'After photo', required: true, minCount: 1, liveCaptureOnly: true },
+    ];
+  if (proof.location) rules.location = { required: true };
+  if (proof.signature) rules.signature = { required: true, label: 'Signature' };
+  if (proof.approval) rules.requireApproval = true;
+  return {
+    requiresCompletionProof: true,
+    completionProofTypes: types.length ? types : ['COMMENT'],
+    completionProofType: types[0] || 'COMMENT',
+    completionProofMode: types.length > 1 ? 'ALL_SELECTED' : 'ANY_ONE',
+    completionProofMinAttachments: proof.photo && !proof.beforeAfter ? 1 : 0,
+    ...(Object.keys(rules).length ? { completionEvidenceRules: rules } : {}),
+  };
 }
 
 export interface DraftWarning {
@@ -178,6 +215,8 @@ export interface ResolvedDraft {
   dependsOn: string[];
   recurrence: DraftRecurrence | null;
   customFieldValues: Array<{ customFieldId: string; value: string }>;
+  /** Completion requirements the instruction asked for; null when it asked for none. */
+  proof?: DraftProof | null;
   warnings: DraftWarning[];
 }
 
@@ -259,6 +298,11 @@ export function draftSchema(catalog: DraftCatalog, maxTasks: number): JsonSchema
         additionalProperties: false,
       },
       missing: strings(10, 200),
+      proof: {
+        type: 'object',
+        properties: Object.fromEntries(PROOF_KEYS.map((k) => [k, { type: 'boolean' }])),
+        additionalProperties: false,
+      },
     },
     required: ['ref', 'title', 'description', 'priority', 'taskType'],
     additionalProperties: false,
@@ -339,6 +383,7 @@ export const DRAFT_TEMPLATE: PromptTemplate = {
     '(8) Fill custom fields only with values stated in the instruction, using the option keys shown. ' +
     '(9) When a date or a name could mean more than one thing (for example 05/06, or a first name shared by two people), do not guess: leave it empty and add a short note with both readings to "missing". ' +
     '(10) When the instruction says to give work to "someone" or "the team" without a name, leave assignees empty; the open-task counts in the catalogue are for the person to choose, not for you to decide. ' +
+    '(11) Set "proof" only when the instruction asks for proof of completion: photo, before and after photos, being on site, a signature, a written report, or approval by a manager (e.g. "photo bhejna", "customer se sign lena", "site pe jaake check karo"). ' +
     '{{languageInstruction}}',
   user:
     'Today is {{today}} ({{weekday}}) in time zone {{timezone}}. Default due time: {{defaultDueTime}}. Create at most {{maxTasks}} task(s).\n\n' +
@@ -863,6 +908,7 @@ export function resolveModelOutput(
       dependsOn: clean(t.dependsOn, 5, 3),
       recurrence,
       customFieldValues,
+      proof: cleanProof(t.proof),
       warnings,
     };
     for (const note of clean(t.missing, 10, 200))
@@ -909,6 +955,7 @@ export function mergeSections(
         next.objectives = fresh.objectives;
         next.deliverables = fresh.deliverables;
         next.acceptanceCriteria = fresh.acceptanceCriteria;
+        next.proof = fresh.proof ?? null;
         break;
       case 'people':
         next.assigneeIds = fresh.assigneeIds;

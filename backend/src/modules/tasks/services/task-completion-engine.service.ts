@@ -1363,7 +1363,8 @@ export class TaskCompletionEngineService {
         });
         return missingForSingle.length === 0;
       }).length;
-      if (satisfiedCount === 0 && !dto.proofData) {
+      // Structured evidence that meets the task's evidence rules is proof on its own (checked below).
+      if (satisfiedCount === 0 && !dto.proofData && !(evidence && evidenceRules)) {
         throw new BadRequestException({
           code: 'COMPLETION_PROOF_TYPE_MISMATCH',
           message: `Submitted evidence does not match required proof type(s): ${allowedTypes.join(', ')}.`,

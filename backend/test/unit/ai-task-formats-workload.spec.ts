@@ -1,5 +1,8 @@
+import { validateEvidenceRules } from '../../src/modules/tasks/domain/evidence-rules';
 import {
   DRAFT_TEMPLATE,
+  cleanProof,
+  proofToTaskFields,
   ambiguousDateWarnings,
   formatInstruction,
   renderCatalog,
@@ -62,5 +65,32 @@ describe('AI task drafting — formats, workload hints and date ambiguity', () =
       members, projects: [], departments: [], labels: [], customFields: [], canAssign: true, canCreateLabels: false,
     } as DraftCatalog;
     expect(renderCatalog(catalog)).toContain('M1 = Asha Rao — Technician, Field Ops [14 open tasks]');
+  });
+
+  it('maps proof flags to task proof settings and valid evidence rules', () => {
+    expect(cleanProof({ photo: false })).toBeNull();
+    expect(cleanProof('yes')).toBeNull();
+    const f = proofToTaskFields(cleanProof({ beforeAfter: true, signature: true, approval: true, note: true }));
+    expect(f).toMatchObject({
+      requiresCompletionProof: true,
+      completionProofTypes: ['PHOTO', 'COMMENT'],
+      completionProofMode: 'ALL_SELECTED',
+      completionProofMinAttachments: 0,
+    });
+    const { rules, issues } = validateEvidenceRules(f.completionEvidenceRules);
+    expect(issues).toEqual([]);
+    expect(rules?.photoSlots.map((x) => x.key)).toEqual(['before', 'after']);
+    expect(rules?.signature?.required).toBe(true);
+    expect(rules?.requireApproval).toBe(true);
+    expect(rules?.location).toBeNull();
+
+    const photoOnly = proofToTaskFields(cleanProof({ photo: true }));
+    expect(photoOnly).toMatchObject({ completionProofTypes: ['PHOTO'], completionProofMinAttachments: 1 });
+    expect(photoOnly.completionEvidenceRules).toBeUndefined();
+    expect(proofToTaskFields(null)).toEqual({});
+  });
+
+  it('asks the model for proof only when the instruction requests it', () => {
+    expect(DRAFT_TEMPLATE.system).toMatch(/Set "proof" only when the instruction asks for proof/);
   });
 });

@@ -44,8 +44,13 @@ export interface TaskDraft {
   dependsOn: string[];
   recurrence: DraftRecurrence | null;
   customFieldValues: Array<{ customFieldId: string; value: string }>;
+  /** Completion requirements the AI read from the instruction; the person can change them. */
+  proof?: DraftProof | null;
   warnings: DraftWarning[];
 }
+
+export const PROOF_KEYS = ['photo', 'beforeAfter', 'location', 'signature', 'note', 'approval'] as const;
+export type DraftProof = Record<(typeof PROOF_KEYS)[number], boolean>;
 
 export interface AiFeatureState {
   available: boolean;

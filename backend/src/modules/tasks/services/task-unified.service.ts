@@ -26,6 +26,7 @@ import { TaskListsService } from '../../task-lists/services/task-lists.service';
 import { TaskStatusesService } from '../../task-statuses/services/task-statuses.service';
 import { LabelsService } from '../../labels/services/labels.service';
 import { DUE_TIME_PATTERN } from '../../task-settings/services/task-deadline.service';
+import { readEvidenceRules, validateEvidenceRules } from '../domain/evidence-rules';
 import { CustomFieldsService } from '../../custom-fields/services/custom-fields.service';
 import { ClientsService } from '../../clients/services/clients.service';
 import { TaskConfigurationService } from '../../task-settings/services/task-configuration.service';
@@ -588,9 +589,30 @@ export class TaskUnifiedService {
     }
   }
 
+  /**
+   * Serializes template data. Evidence rules inside it are validated like task rules, so a template can never
+   * hand an invalid rule set to the tasks created from it.
+   */
+  private serializeTemplateData(data: unknown): string {
+    const obj: Record<string, any> =
+      typeof data === 'string' ? this.safeParseJson<Record<string, any>>(data, {}) : { ...((data as Record<string, any>) || {}) };
+    if (obj.completionEvidenceRules !== undefined) {
+      const { rules, issues } = validateEvidenceRules(obj.completionEvidenceRules);
+      if (issues.length) {
+        throw new BadRequestException({
+          code: 'EVIDENCE_RULES_INVALID',
+          message: issues.map((i) => i.message).join(' '),
+          issues,
+        });
+      }
+      obj.completionEvidenceRules = readEvidenceRules(rules);
+    }
+    return JSON.stringify(obj);
+  }
+
   async createTaskTemplate(userId: string, workspaceId: string, dto: CreateTaskTemplateDto) {
     await this.authz.assertPermission(userId, PermissionKey.TASK_CREATE, { workspaceId });
-    const serialized = typeof dto.templateData === 'string' ? dto.templateData : JSON.stringify(dto.templateData || {});
+    const serialized = this.serializeTemplateData(dto.templateData || {});
 
     try {
       const created = await this.prisma.taskTemplate.create({
@@ -648,7 +670,7 @@ export class TaskUnifiedService {
         ...(dto.category ? { category: dto.category } : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
         ...(dto.templateData !== undefined
-          ? { templateData: typeof dto.templateData === 'string' ? dto.templateData : JSON.stringify(dto.templateData) }
+          ? { templateData: this.serializeTemplateData(dto.templateData) }
           : {}),
         updatedAt: new Date(),
       });
@@ -674,8 +696,7 @@ export class TaskUnifiedService {
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
         ...(dto.templateData !== undefined
           ? {
-              templateData:
-                typeof dto.templateData === 'string' ? dto.templateData : JSON.stringify(dto.templateData),
+              templateData: this.serializeTemplateData(dto.templateData),
             }
           : {}),
       },
@@ -791,6 +812,12 @@ export class TaskUnifiedService {
         requiresCompletionProof: Boolean(raw.requiresCompletionProof),
         completionProofType: raw.completionProofType || null,
         completionProofPrompt: raw.completionProofPrompt || null,
+        completionProofMode: raw.completionProofMode === 'ALL_SELECTED' ? 'ALL_SELECTED' : 'ANY_ONE',
+        completionProofTypes: Array.isArray(raw.completionProofTypes) ? raw.completionProofTypes.map(String).slice(0, 10) : [],
+        completionProofMinAttachments: Number.isInteger(raw.completionProofMinAttachments)
+          ? Math.max(0, Math.min(20, raw.completionProofMinAttachments))
+          : null,
+        completionEvidenceRules: readEvidenceRules(raw.completionEvidenceRules),
         customFieldValues,
         dueTime: DUE_TIME_PATTERN.test(raw.dueTime || '') ? raw.dueTime : null,
       },

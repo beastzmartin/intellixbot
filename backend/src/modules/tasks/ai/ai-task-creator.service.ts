@@ -17,6 +17,8 @@ import {
   CatalogField,
   DRAFT_TEMPLATE,
   ambiguousDateWarnings,
+  cleanProof,
+  proofToTaskFields,
   formatInstruction,
   type DraftFormat,
   DraftCatalog,
@@ -565,6 +567,7 @@ export class AiTaskCreatorService {
       ...d,
       dependsOn: d.dependsOn.filter((r) => refs.includes(r) && r !== d.ref),
       customFieldValues: values,
+      proof: cleanProof(d.proof),
       warnings,
     };
     next.warnings.push(...completenessWarnings(next, c));
@@ -892,6 +895,7 @@ export class AiTaskCreatorService {
         ? recurrenceDto(d.recurrence, d, c.timezone, c.today)
         : undefined,
       customFieldValues: d.customFieldValues,
+      ...proofToTaskFields(cleanProof(d.proof)),
       dependencies: d.dependsOn.map((r) => ({
         taskId: createdIds.get(r)!,
         direction: 'BLOCKED_BY',

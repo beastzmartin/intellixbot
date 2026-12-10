@@ -1,3 +1,11 @@
+# AI Agent Handoff Brief — 2026-12-10 (Phase 1 part 2: templates, AI-draft proof, voice comments)
+
+- **Committed** on `feat/mobile-app`, not pushed or deployed. New migrations: `20270115000000_task_evidence_rules_v2`, `20270116000000_task_voice_comments` (both additive; rollbacks in `backend/prisma/rollbacks/`).
+- **Contracts**: only this work's hunks of `contracts/api/openapi.json` and `mobile-frontend/src/api/generated/openapi.ts` were committed; the working tree versions also carry other sessions' uncommitted changes.
+- **Next**: mobile UI for evidence capture and voice comments; Phase 2 (process runs).
+
+---
+
 # AI Agent Handoff Brief — 2026-12-10 (Phase 1 part 1: evidence rules v2 + AI hints)
 
 - **Committed**: evidence rules engine (`backend/src/modules/tasks/domain/evidence-rules.ts`), additive migration `20270115000000_task_evidence_rules_v2`, enforcement in `task-completion-engine.service.ts`, web editor/capture components, AI `format`/workload/date warnings. Tests listed in `.ai/PROGRESS.md`.
