@@ -49,8 +49,14 @@ These are build-time values: setting them only as Worker runtime variables has n
 
 ## Backend changes needed before cut-over
 
-- Add the Worker's public origin (custom domain and/or `*.workers.dev` URL) to `CORS_ALLOWED_ORIGINS` on the VPS.
-  The backend answers requests from a non-allowed `Origin` with HTTP 500, which breaks `/auth/refresh` and sign-in.
+- The Worker is served on `https://dash.intellix.bot` (owner decision 2026-12-11). That origin is already in
+  `CORS_ALLOWED_ORIGINS` and is `APP_WEB_URL` on the VPS (checked 2026-12-11: `POST /auth/refresh` with that Origin
+  returns 401 with `access-control-allow-origin`), so the backend needs no change. Any other origin (e.g. the
+  `*.workers.dev` URL) gets HTTP 500 from the backend and cannot sign in unless it is added to `CORS_ALLOWED_ORIGINS`
+  in `/opt/intellixbot/backend.env` (then `docker compose -f compose.prod.yaml up -d backend`).
+- Cut-over: in the Worker, *Settings → Domains & Routes → Add → Custom domain* `dash.intellix.bot`, after removing the
+  DNS record that points it at Vercel. Google sign-in keeps working because
+  `https://dash.intellix.bot/api/v1/auth/google/callback` is proxied by the Worker.
 - Keep `TRUST_PROXY` in mind: requests now arrive from Cloudflare egress IPs, so per-IP OTP limits count Worker traffic.
 
 ## Local checks
