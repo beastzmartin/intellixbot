@@ -13,7 +13,7 @@ import {SearchField} from '../../../design/components/SearchField';
 import {Segmented} from '../../../design/components/Segmented';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import type {DirectoryStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {
@@ -144,6 +144,7 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
     return (
       <FlatList
         style={{backgroundColor: tokens.canvas}}
+        contentContainerStyle={styles.content}
         data={kind == null ? items : []}
         keyExtractor={t => t.id}
         ListHeaderComponent={header}
@@ -175,6 +176,7 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
   return (
     <FlatList<PersonRow | DepartmentCard>
       style={{backgroundColor: tokens.canvas}}
+      contentContainerStyle={styles.content}
       data={kind == null ? (list.items as ReadonlyArray<PersonRow | DepartmentCard>) : []}
       keyExtractor={item => item.id}
       ListHeaderComponent={header}
@@ -246,6 +248,7 @@ function PersonListRow({person, onPress}: {person: PersonRow; onPress: (p: Perso
 }
 
 const styles = StyleSheet.create({
+  content: {paddingBottom: spacing['2xl'], width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   adminRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   searchWrap: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm},
   footer: {textAlign: 'center', padding: spacing.base, fontVariant: ['tabular-nums']},

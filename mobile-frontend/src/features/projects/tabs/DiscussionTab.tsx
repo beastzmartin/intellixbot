@@ -23,7 +23,7 @@ import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline/outboxQueue';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -304,9 +304,16 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
 }
 
 const styles = StyleSheet.create({
-  body: {padding: spacing.base, gap: spacing.xs, paddingBottom: spacing.xl * 2},
-  card: {borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: 4},
+  body: {
+    padding: spacing.base,
+    gap: spacing.xs,
+    paddingBottom: spacing.xl * 2,
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
+  card: {borderRadius: radius.md, padding: spacing.md, gap: 4},
   row: {flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs, minHeight: 44},
   flex: {flex: 1},
-  reaction: {minWidth: 44, minHeight: 44, borderWidth: 1, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs},
+  reaction: {minWidth: sizes.control.md, minHeight: sizes.control.md, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs},
 });

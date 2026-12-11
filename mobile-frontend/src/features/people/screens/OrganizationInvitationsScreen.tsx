@@ -10,13 +10,14 @@ import {FlatList, RefreshControl, StyleSheet, View} from 'react-native';
 import {organizationAnswers} from '../../../access/organizationAnswers';
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
-import {Field, SheetModal, ToggleRow} from '../../../components/forms';
+import {ActionSheetModal as SheetModal, ToggleRow} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {TextField as Field} from '../../../design/components/TextField';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {isEmail} from '../../auth/accountFlows/logic';
 import {useScope} from '../../workspaces';
 import {createOrganizationInvitation, loadOrganizationInvitations} from '../api';
@@ -60,6 +61,7 @@ export function OrganizationInvitationsScreen(): React.JSX.Element {
     <View style={[styles.flex, {backgroundColor: theme.canvas}]}>
       <FlatList
         data={q.data}
+        contentContainerStyle={styles.listContent}
         keyExtractor={i => i.id}
         refreshControl={<RefreshControl refreshing={q.refreshing} onRefresh={q.refresh} />}
         ListHeaderComponent={<Button label="Invite to organization" style={styles.pad} onPress={() => setCreating(true)} />}
@@ -113,5 +115,11 @@ function CreateSheet({onClose, onCreated}: {onClose: () => void; onCreated: () =
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
+  listContent: {
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+    paddingBottom: spacing['2xl'],
+  },
   pad: {margin: spacing.base},
 });

@@ -16,10 +16,14 @@ import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped} from '../../../api/scoped';
+import {ProgressBar} from '../../../components/charts';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {Icon} from '../../../design/components/Icon';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SkeletonBlock, SkeletonList} from '../../../design/components/Skeleton';
+import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {removeScopedCache} from '../../../infrastructure/offline/cacheStore';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -27,7 +31,7 @@ import {realtimeClient, useRealtimeEventSubscription, type RealtimeDomainEvent} 
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {fetchProject} from '../api';
-import {routeProjectEvent} from '../logic';
+import {isProjectOverdue, knownProgress, label, routeProjectEvent} from '../logic';
 import {ProjectDetailSchema} from '../schemas';
 import {ActivityReportsTab} from '../tabs/ActivityReportsTab';
 import {DiscussionTab} from '../tabs/DiscussionTab';
@@ -136,46 +140,119 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
   }
   const project = q.data;
   if (project == null) {
-    return q.status === 'loading' ? <ScreenState kind="loading" /> : <ScreenState kind={q.status === 'offline' ? 'offline' : 'error'} message={q.error} onRetry={reread} />;
+    if (q.status === 'loading') {
+      return (
+        <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+          <View style={styles.skeletonHeader}>
+            <SkeletonBlock width="70%" height={22} />
+            <SkeletonBlock width="48%" height={12} />
+            <SkeletonBlock width="100%" height={8} />
+          </View>
+          <SkeletonList rows={5} label="Loading project" />
+        </View>
+      );
+    }
+    return <ScreenState kind={q.status === 'offline' ? 'offline' : 'error'} message={q.error} onRetry={reread} />;
   }
   const perms = project.currentUserPermissions;
+  const pct = knownProgress(project.progress);
+  const overdue = isProjectOverdue(project);
+  const progressLabel =
+    project.completedTaskCount != null && project.taskCount != null && project.taskCount > 0
+      ? `${project.completedTaskCount}/${project.taskCount} tasks`
+      : project.progressStatus != null
+        ? label(project.progressStatus)
+        : 'Progress';
+  const metaParts: string[] = [];
+  if (project.owner?.displayName != null && project.owner.displayName.trim() !== '') {
+    metaParts.push(project.owner.displayName);
+  }
+  if (project.dueDate != null) {
+    metaParts.push(overdue ? `Overdue · ${project.dueDate.slice(0, 10)}` : `Due ${project.dueDate.slice(0, 10)}`);
+  }
+  if (project.identifierPrefix != null && project.identifierPrefix !== '') {
+    metaParts.push(project.identifierPrefix);
+  }
 
   return (
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
       <SyncNotice stale={q.stale} syncedAt={q.syncedAt} offline={!online} />
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        accessibilityRole="tablist"
-        contentContainerStyle={[styles.tabs, {borderBottomColor: tokens.hairline, backgroundColor: tokens.surface}]}
-        style={styles.tabScroll}
-      >
-        {TABS.map(t => {
-          const active = tab === t.value;
-          const unread = t.value === 'discussion' ? (project.counts?.unreadComments ?? 0) : 0;
-          const pillLabel = unread > 0 ? `${t.label} (${unread})` : t.label;
-          return (
-            <Pressable
-              key={t.value}
-              onPress={() => setTab(t.value)}
-              accessibilityRole="tab"
-              accessibilityState={{selected: active}}
-              accessibilityLabel={pillLabel}
-              style={[
-                styles.tabPill,
-                {
-                  backgroundColor: active ? tokens.brandFill : tokens.surfaceElevated,
-                  borderColor: active ? tokens.brandFill : tokens.hairline,
-                },
-              ]}
-            >
-              <Text variant="labelSm" color={active ? 'onBrand' : 'secondary'}>
-                {pillLabel}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      <View style={[styles.headerWrap, {borderBottomColor: tokens.hairline, backgroundColor: tokens.canvas}]}>
+        <View style={styles.headerInner}>
+          <View style={styles.titleRow}>
+            <Text variant="headingMd" numberOfLines={2} style={styles.titleText} accessibilityRole="header">
+              {project.name}
+            </Text>
+            <View style={styles.titleBadges}>
+              {project.isBookmarked === true && <Icon name="star" size={14} color={tokens.semanticWarning} />}
+              <StatusTag
+                label={label(project.status)}
+                semantic={project.status === 'COMPLETED' ? 'success' : project.status === 'ON_HOLD' ? 'warning' : overdue ? 'danger' : 'neutral'}
+              />
+            </View>
+          </View>
+          {metaParts.length > 0 && (
+            <Text variant="bodySm" color={overdue ? 'danger' : 'secondary'} numberOfLines={1}>
+              {metaParts.join(' · ')}
+            </Text>
+          )}
+          {pct != null ? (
+            <ProgressBar
+              compact
+              label={progressLabel}
+              value={pct}
+              max={100}
+              valueLabel={`${pct}%`}
+              tone={overdue ? 'danger' : project.status === 'COMPLETED' ? 'success' : 'brand'}
+            />
+          ) : (
+            <View style={styles.emptyProgress} accessible accessibilityLabel="Progress not tracked yet">
+              <View style={styles.emptyProgressHead}>
+                <Text variant="caption" color="muted">
+                  Progress
+                </Text>
+                <Text variant="monoSm" color="muted">
+                  Not set
+                </Text>
+              </View>
+              <View style={[styles.emptyTrack, {backgroundColor: tokens.chartTrack}]} />
+            </View>
+          )}
+        </View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          accessibilityRole="tablist"
+          contentContainerStyle={styles.tabs}
+          style={styles.tabScroll}
+        >
+          {TABS.map(t => {
+            const active = tab === t.value;
+            const unread = t.value === 'discussion' ? (project.counts?.unreadComments ?? 0) : 0;
+            const pillLabel = unread > 0 ? `${t.label} (${unread})` : t.label;
+            return (
+              <Pressable
+                key={t.value}
+                onPress={() => setTab(t.value)}
+                accessibilityRole="tab"
+                accessibilityState={{selected: active}}
+                accessibilityLabel={pillLabel}
+                hitSlop={4}
+                style={[
+                  styles.tabPill,
+                  {
+                    backgroundColor: active ? tokens.brandFill : tokens.surfaceSecondary,
+                  },
+                ]}
+              >
+                <Text variant="labelSm" color={active ? 'onBrand' : 'secondary'}>
+                  {pillLabel}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
       {tab === 'overview' && <OverviewTab scope={scope} project={project} onChanged={reread} onGone={() => navigation.goBack()} onOpenProject={id => navigation.push('ProjectDetail', {projectId: id, workspaceId: scope.workspaceId})} />}
       {tab === 'tasks' && <StructureTab scope={scope} project={project} perms={perms} onOpenTask={taskId => navigation.navigate('TaskDetail', {taskId, workspaceId: scope.workspaceId})} />}
       {tab === 'milestones' && <MilestonesTab scope={scope} project={project} perms={perms} />}
@@ -189,7 +266,16 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  tabScroll: {flexGrow: 0},
-  tabs: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth},
-  tabPill: {minHeight: 36, paddingHorizontal: spacing.md, borderRadius: radius.full, borderWidth: StyleSheet.hairlineWidth, justifyContent: 'center', alignItems: 'center'},
+  skeletonHeader: {padding: spacing.base, gap: spacing.sm},
+  headerWrap: {borderBottomWidth: hairlineWidth},
+  headerInner: {width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center', paddingHorizontal: spacing.base, paddingTop: spacing.md, paddingBottom: spacing.xs, gap: spacing.xs},
+  titleRow: {flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm},
+  titleText: {flex: 1, minWidth: 0},
+  titleBadges: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingTop: 2},
+  emptyProgress: {gap: 4, paddingTop: 2},
+  emptyProgressHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
+  emptyTrack: {height: 6, borderRadius: 3},
+  tabScroll: {flexGrow: 0, width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
+  tabs: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.base, paddingVertical: spacing.sm},
+  tabPill: {minHeight: 38, paddingHorizontal: spacing.md, borderRadius: radius.full, justifyContent: 'center', alignItems: 'center'},
 });

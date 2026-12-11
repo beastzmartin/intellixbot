@@ -55,7 +55,7 @@ export const ProjectRowSchema = z.object({
   taskAssignmentPolicy: nstr,
   startDate: nstr,
   dueDate: nstr,
-  progress: z.number(),
+  progress: nnum,
   progressCalculationMode: nstr,
   progressMode: nstr,
   archivedAt: nstr,

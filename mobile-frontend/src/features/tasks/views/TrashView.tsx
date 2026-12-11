@@ -116,7 +116,7 @@ export function TrashView({scope: propScope}: Props): React.JSX.Element {
         )}
         refreshing={query.refreshing}
         onRefresh={query.refresh}
-        contentContainerStyle={items.length === 0 ? styles.emptyContainer : undefined}
+        contentContainerStyle={items.length === 0 ? styles.emptyContainer : styles.listContent}
         ListEmptyComponent={<ScreenState kind="empty" message="Trash is empty." />}
         style={{backgroundColor: tokens.canvas}}
       />
@@ -127,6 +127,7 @@ export function TrashView({scope: propScope}: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
+  listContent: {width: '100%', maxWidth: 760, alignSelf: 'center', paddingBottom: spacing['2xl']},
   emptyContainer: {flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
   row: {
     flexDirection: 'row',

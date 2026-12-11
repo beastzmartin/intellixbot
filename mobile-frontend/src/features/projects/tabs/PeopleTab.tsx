@@ -25,7 +25,7 @@ import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {Toast} from '../../../design/components/Toast';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {loadDepartmentsPage} from '../../directory/api';
 import {memberOptions} from '../../tasks/collab/pickerState';
@@ -349,10 +349,17 @@ export function PeopleTab({scope, project, perms, onAccessChanged}: {scope: Conf
 }
 
 const styles = StyleSheet.create({
-  body: {padding: spacing.base, gap: spacing.xs, paddingBottom: spacing.xl * 2},
+  body: {
+    padding: spacing.base,
+    gap: spacing.xs,
+    paddingBottom: spacing.xl * 2,
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44},
   flex: {flex: 1},
-  card: {borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: 2},
+  card: {borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: spacing.sm, gap: 2},
   wrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
   sheetBody: {padding: spacing.base, gap: spacing.sm},
   sheetActions: {gap: spacing.xs, paddingTop: spacing.sm},

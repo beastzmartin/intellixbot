@@ -3,12 +3,12 @@
 import React, {useEffect, useState} from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, View} from 'react-native';
 
-import {Field} from '../../../components/workflow';
+import {Icon} from '../../../design/components/Icon';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {TextField} from '../../../design/components/TextField';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {Avatar} from '../../account/Avatar';
 import {loadPeoplePage} from '../../directory/api';
-import {Icon} from '../../tasks/workspace/ui';
 import type {ConfirmedScope} from '../../workspaces/types';
 
 export interface PickedPerson {
@@ -51,7 +51,7 @@ export function PersonPicker({scope, label, selected, onSelect, excludeSelf}: {s
   const rows = (people ?? []).slice(0, 8);
   return (
     <View style={styles.wrap}>
-      <Field label={label} value={query} onChangeText={setQuery} placeholder="Search by name" autoCorrect={false} />
+      <TextField label={label} tone="canvas" value={query} onChangeText={setQuery} placeholder="Search by name" autoCorrect={false} />
       {selected != null && (
         <Text variant="bodySm" color="brand">
           Selected: {selected.name}
@@ -77,7 +77,7 @@ export function PersonPicker({scope, label, selected, onSelect, excludeSelf}: {s
             accessibilityRole="radio"
             accessibilityState={{checked: on}}
             accessibilityLabel={p.name}
-            style={({pressed}) => [styles.row, {backgroundColor: on || pressed ? tokens.surfaceElevated : 'transparent'}]}
+            style={({pressed}) => [styles.row, {backgroundColor: pressed ? tokens.surfacePressed : on ? tokens.surfaceSecondary : 'transparent'}]}
           >
             <Avatar name={p.name} url={p.avatarUrl} size={28} />
             <View style={styles.flex}>
@@ -99,5 +99,5 @@ export function PersonPicker({scope, label, selected, onSelect, excludeSelf}: {s
 const styles = StyleSheet.create({
   flex: {flex: 1},
   wrap: {gap: spacing.xs},
-  row: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.md},
+  row: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: sizes.control.md, paddingHorizontal: spacing.sm, borderRadius: radius.md},
 });

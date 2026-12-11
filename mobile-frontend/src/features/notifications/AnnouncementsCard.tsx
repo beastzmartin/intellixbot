@@ -8,8 +8,9 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Linking, StyleSheet, View} from 'react-native';
 
 import {Button} from '../../design/components/Button';
+import {Icon} from '../../design/components/Icon';
 import {Text} from '../../design/components/Text';
-import {radius, spacing, useTheme} from '../../design/theme';
+import {hairlineWidth, radius, spacing, useTheme} from '../../design/theme';
 
 import {dismissAnnouncement, loadAnnouncements} from './api';
 import type {Announcement} from './schemas';
@@ -39,15 +40,26 @@ export function AnnouncementsCard(): React.JSX.Element | null {
   return (
     <View style={styles.wrap}>
       {items.slice(0, 3).map(a => (
-        <View key={a.id} style={[styles.card, {backgroundColor: tokens.semanticInfoSurface, borderColor: tokens.borderDefault}]} accessibilityRole="summary">
-          <Text variant="labelMd">{a.title}</Text>
+        <View
+          key={a.id}
+          style={[styles.card, {backgroundColor: tokens.canvas, borderColor: tokens.borderDefault}]}
+          accessibilityRole="summary"
+        >
+          <View style={styles.head}>
+            <Icon name="info" size={16} color={tokens.textSecondary} />
+            <Text variant="labelSm" color="secondary" style={styles.flex}>
+              {a.title}
+            </Text>
+          </View>
           {a.body != null && (
-            <Text variant="bodySm" color="secondary">
+            <Text variant="caption" color="muted">
               {a.body}
             </Text>
           )}
           <View style={styles.row}>
-            {a.actionUrl != null && /^https:\/\//.test(a.actionUrl) && <Button label="Learn more" size="sm" variant="secondary" onPress={() => void Linking.openURL(a.actionUrl ?? '')} />}
+            {a.actionUrl != null && /^https:\/\//.test(a.actionUrl) && (
+              <Button label="Learn more" size="sm" variant="ghost" onPress={() => void Linking.openURL(a.actionUrl ?? '')} />
+            )}
             <Button
               label="Dismiss"
               size="sm"
@@ -66,7 +78,9 @@ export function AnnouncementsCard(): React.JSX.Element | null {
 }
 
 const styles = StyleSheet.create({
-  wrap: {paddingHorizontal: spacing.base, gap: spacing.sm, paddingTop: spacing.sm},
-  card: {borderWidth: 1, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs},
-  row: {flexDirection: 'row', gap: spacing.xs},
+  wrap: {paddingHorizontal: spacing.base, gap: spacing.sm},
+  card: {borderRadius: radius.lg, borderWidth: hairlineWidth, padding: spacing.md, gap: spacing.xs},
+  head: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
+  flex: {flex: 1},
+  row: {flexDirection: 'row', gap: spacing.xs, paddingTop: 2},
 });

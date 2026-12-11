@@ -56,8 +56,8 @@ export function MoreOptionsToggle({
         style={({pressed}) => [
           styles.trigger,
           {
-            backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceElevated,
-            borderColor: expanded ? tokens.borderStrong : tokens.hairline,
+            backgroundColor: pressed ? tokens.surfacePressed : expanded ? tokens.surfaceElevated : tokens.surfaceSecondary,
+            borderColor: expanded ? tokens.borderDefault : 'transparent',
           },
         ]}
       >

@@ -5,7 +5,7 @@
   "scripts": {
     "start": "react-native start",
     "web:preview": "vite --config vite.web.config.ts",
-    "web:preview:live": "API_PROXY_TARGET=https://imported-under-tar-conservative.trycloudflare.com vite --config vite.web.config.ts",
+    "web:preview:live": "API_PROXY_TARGET=https://backend.intellix.bot vite --config vite.web.config.ts",
     "ios": "react-native run-ios",
     "android": "react-native run-android",
     "typecheck": "tsc --noEmit",

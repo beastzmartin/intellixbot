@@ -78,16 +78,14 @@ export function isModuleAvailableForScope(
   if (module === 'tasks') {
     return true;
   }
-  if (scope.isPersonal || (scope.memberType ?? '').toUpperCase() === 'GUEST') {
+  const mType = (scope.memberType ?? '').toUpperCase();
+  if (scope.isPersonal || mType === 'GUEST' || mType === 'CLIENT') {
     return false;
   }
   const mods = scope.enabledModules;
   const access = scope.memberModuleAccess;
 
   if (module === 'attendance') {
-    if (scope.navigationAttendanceAvailable === false) {
-      return false;
-    }
     if (mods != null && !mods.includes('attendance') && !mods.includes('leave')) {
       return false;
     }
@@ -100,20 +98,28 @@ export function isModuleAvailableForScope(
         return false;
       }
     }
+    if (scope.navigationAttendanceAvailable === false) {
+      return false;
+    }
     if (scope.navigationAttendanceAvailable === true) {
       return true;
     }
-    return scope.grants.has('attendance.view') || scope.grants.has('leave.view');
+    return (
+      scope.grants.has('attendance.view') ||
+      scope.grants.has('attendance.approve') ||
+      scope.grants.has('attendance.manage') ||
+      scope.grants.has('leave.view')
+    );
   }
 
   // hrms
-  if (scope.navigationHrmsAvailable === false) {
-    return false;
-  }
   if (mods != null && !mods.includes('hrms')) {
     return false;
   }
   if (!scope.isOwner && access?.hrms === false) {
+    return false;
+  }
+  if (scope.navigationHrmsAvailable === false) {
     return false;
   }
   if (scope.navigationHrmsAvailable === true) {
@@ -125,6 +131,30 @@ export function isModuleAvailableForScope(
     }
   }
   return false;
+}
+
+function extractNavigationItemIds(
+  nav:
+    | {
+        items?: ReadonlyArray<{id: string}> | undefined;
+        groups?: ReadonlyArray<{items: ReadonlyArray<{id: string}>}> | undefined;
+      }
+    | null
+    | undefined,
+): string[] | null {
+  if (nav == null) {
+    return null;
+  }
+  const out = new Set<string>();
+  for (const item of nav.items ?? []) {
+    out.add(item.id);
+  }
+  for (const group of nav.groups ?? []) {
+    for (const item of group.items ?? []) {
+      out.add(item.id);
+    }
+  }
+  return out.size > 0 ? [...out].sort() : null;
 }
 
 function snapshotOf(ctx: MeContext, accountId: string): ContextSnapshot {
@@ -141,6 +171,7 @@ function snapshotOf(ctx: MeContext, accountId: string): ContextSnapshot {
     lastActiveModule: normalizeModule(ctx.activeContext.lastActiveModule),
     navigationAttendanceAvailable: ctx.navigation?.attendanceAvailable ?? null,
     navigationHrmsAvailable: ctx.navigation?.hrmsAvailable ?? null,
+    navigationItemIds: extractNavigationItemIds(ctx.navigation),
     workspaces: ctx.workspaces,
     organizations: ctx.organizations,
     pendingInvitations: ctx.pendingInvitations,
@@ -516,6 +547,7 @@ export class WorkspaceContextStore {
     const isServerActive = res.data.activeContext.activeWorkspaceId === scope.workspaceId;
     const navAttendance = isServerActive ? snapshot.navigationAttendanceAvailable ?? null : null;
     const navHrms = isServerActive ? snapshot.navigationHrmsAvailable ?? null : null;
+    const navItems = isServerActive ? snapshot.navigationItemIds ?? null : null;
 
     if (
       sameGrants(scope.grants, grants) &&
@@ -525,7 +557,8 @@ export class WorkspaceContextStore {
       sameStringArray(scope.enabledModules ?? null, wsEnabledModules) &&
       sameModuleAccess(scope.memberModuleAccess ?? null, wsMemberModuleAccess) &&
       (scope.navigationAttendanceAvailable ?? null) === navAttendance &&
-      (scope.navigationHrmsAvailable ?? null) === navHrms
+      (scope.navigationHrmsAvailable ?? null) === navHrms &&
+      sameStringArray(scope.navigationItemIds != null ? [...scope.navigationItemIds].sort() : null, navItems)
     ) {
       this._emit({phase: 'ready', scope, snapshot});
       return;
@@ -574,6 +607,13 @@ export class WorkspaceContextStore {
     const navigationHrmsAvailable =
       confirmed?.navigation?.hrmsAvailable ??
       (isServerActive ? snapshot.navigationHrmsAvailable ?? null : null);
+    const extractedNavIds =
+      confirmed?.navigation != null
+        ? extractNavigationItemIds(confirmed.navigation)
+        : isServerActive
+          ? snapshot.navigationItemIds ?? null
+          : null;
+    const navigationItemIds = extractedNavIds != null ? new Set(extractedNavIds) : null;
     const isPersonal = confirmed?.workspace.isPersonal ?? ws?.isPersonal ?? false;
     const isOwner = confirmed?.workspace.isOwner ?? ws?.isOwner ?? false;
     const memberType = confirmed?.workspace.memberType ?? ws?.memberType ?? null;
@@ -618,6 +658,7 @@ export class WorkspaceContextStore {
       memberModuleAccess,
       navigationAttendanceAvailable,
       navigationHrmsAvailable,
+      navigationItemIds,
       activeModule,
       confirmedAt: Date.now(),
     };

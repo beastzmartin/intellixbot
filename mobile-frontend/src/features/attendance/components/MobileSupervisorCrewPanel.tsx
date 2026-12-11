@@ -8,7 +8,7 @@ import {ListRow} from '../../../design/components/ListRow';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {markSupervisorCrew, type MobileSupervisorRoster} from '../api';
 
@@ -197,7 +197,7 @@ export function MobileSupervisorCrewPanel({
                 onPress={() => setConfirmOpen(true)}
               />
             ) : (
-              <View style={[styles.confirmBox, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}>
+              <View style={[styles.confirmBox, {backgroundColor: tokens.surfaceSecondary}]}>
                 <Text variant="labelSm">
                   Confirm {action.replace(/_/g, ' ')} ({workMode.replace('_', ' ')})
                   {action === 'MARK_STATUS' ? ` → ${markStatus}` : ''}
@@ -250,5 +250,5 @@ const styles = StyleSheet.create({
   root: {gap: spacing.sm, paddingHorizontal: spacing.base},
   chipRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginVertical: spacing.xs},
   formGap: {gap: spacing.xs, marginBottom: spacing.sm},
-  confirmBox: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs},
+  confirmBox: {borderRadius: radius.md, padding: spacing.md, gap: spacing.xs},
 });

@@ -15,7 +15,7 @@ export function CountBadge({count, tone = 'brand', accessibilityLabel}: {count: 
   if (!(count > 0)) {
     return null;
   }
-  const bg = tone === 'danger' ? tokens.dangerFill : tone === 'neutral' ? tokens.surfaceElevated : tokens.brandFill;
+  const bg = tone === 'danger' ? tokens.dangerFill : tone === 'neutral' ? tokens.surfaceTertiary : tokens.brandFill;
   return (
     <View style={[styles.badge, {backgroundColor: bg}]} accessibilityLabel={accessibilityLabel ?? `${count}`}>
       <Text variant="caption" style={[styles.text, {color: tone === 'neutral' ? tokens.textSecondary : tokens.textOnBrand}]}>

@@ -7,6 +7,23 @@
 import {AppRegistry} from 'react-native';
 
 import App from '../src/app/App';
+import {setThemePreference, THEME_PREFERENCE_STORAGE_KEY} from '../src/design/theme';
+
+const urlTheme = new URLSearchParams(window.location.search).get('theme');
+
+try {
+  if (urlTheme === 'light' || urlTheme === 'dark' || urlTheme === 'system') {
+    window.localStorage.setItem(THEME_PREFERENCE_STORAGE_KEY, urlTheme);
+    setThemePreference(urlTheme);
+  } else {
+    const saved = window.localStorage.getItem(THEME_PREFERENCE_STORAGE_KEY);
+    setThemePreference(saved === 'dark' || saved === 'system' ? saved : 'light');
+  }
+} catch {
+  setThemePreference(
+    urlTheme === 'dark' || urlTheme === 'system' ? urlTheme : 'light',
+  );
+}
 
 AppRegistry.registerComponent('AtmpMobile', () => App);
 

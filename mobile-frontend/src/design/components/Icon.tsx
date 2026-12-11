@@ -10,9 +10,11 @@
 import {
   Activity,
   AlertCircle,
+  Archive,
   ArrowLeft,
   BarChart3,
   Bell,
+  Bookmark,
   Briefcase,
   Building2,
   Calendar,
@@ -37,19 +39,24 @@ import {
   Info,
   Key,
   Layers,
+  Link2,
   List,
+  ListChecks,
   Lock,
   LogOut,
   Mail,
   MapPin,
+  MessageSquare,
   Mic,
   Monitor,
   MoreHorizontal,
+  Paperclip,
   Pause,
   Pencil,
   Play,
   Plus,
   RefreshCw,
+  Repeat,
   Search,
   Share2,
   Shield,
@@ -63,6 +70,7 @@ import {
   Upload,
   User,
   Users,
+  Volume2,
   X,
   type LucideProps,
 } from 'lucide-react-native';
@@ -125,7 +133,15 @@ export type IconName =
   | 'monitor'
   | 'log-out'
   | 'activity'
-  | 'compass';
+  | 'compass'
+  | 'archive'
+  | 'bookmark'
+  | 'link'
+  | 'list-checks'
+  | 'message'
+  | 'paperclip'
+  | 'repeat'
+  | 'volume';
 
 export const ICON_NAMES: ReadonlyArray<IconName> = [
   'search',
@@ -184,6 +200,14 @@ export const ICON_NAMES: ReadonlyArray<IconName> = [
   'log-out',
   'activity',
   'compass',
+  'archive',
+  'bookmark',
+  'link',
+  'list-checks',
+  'message',
+  'paperclip',
+  'repeat',
+  'volume',
 ];
 
 const LUCIDE_ICONS: Record<IconName, React.ComponentType<LucideProps>> = {
@@ -243,12 +267,20 @@ const LUCIDE_ICONS: Record<IconName, React.ComponentType<LucideProps>> = {
   'log-out': LogOut,
   activity: Activity,
   compass: Compass,
+  archive: Archive,
+  bookmark: Bookmark,
+  link: Link2,
+  'list-checks': ListChecks,
+  message: MessageSquare,
+  paperclip: Paperclip,
+  repeat: Repeat,
+  volume: Volume2,
 };
 
 export function Icon({
   name,
   color,
-  size = 18,
+  size = 20,
 }: {
   name: IconName;
   color: string;

@@ -20,7 +20,7 @@ import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useScope} from '../../workspaces';
@@ -292,7 +292,7 @@ export function HrmsLeaveScreen(): React.JSX.Element {
           <ScreenState kind="empty" message="No leave requests recorded." />
         ) : (
           requests.map(r => (
-            <View key={r.id} style={[styles.reqCard, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+            <View key={r.id} style={[styles.reqCard, {backgroundColor: tokens.surfaceSecondary}]}>
               <View style={styles.spaceBetween}>
                 <Text variant="labelMd" style={styles.flex1}>
                   {r.leaveTypeConfig?.name ?? r.leaveType} ({r.totalDays}d)
@@ -390,7 +390,7 @@ export function HrmsLeaveScreen(): React.JSX.Element {
                     }>)
                       .slice(0, 6)
                       .map((emp, idx) => (
-                        <View key={emp.employeeId ?? String(idx)} style={[styles.lotBox, {borderColor: tokens.hairline}]}>
+                        <View key={emp.employeeId ?? String(idx)} style={[styles.lotBox, {backgroundColor: tokens.surfaceSecondary}]}>
                           <View style={styles.spaceBetween}>
                             <Text variant="labelSm">{emp.fullName ?? 'My Comp-Off balance'}</Text>
                             <StatusTag label={`${emp.activeDays ?? 0}d active`} semantic="success" />
@@ -564,7 +564,10 @@ export function HrmsLeaveScreen(): React.JSX.Element {
                   onPress={() => setTimePickerTarget('start')}
                   accessibilityRole="button"
                   accessibilityLabel="Pick start time"
-                  style={[styles.timeTile, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+                  style={({pressed}) => [
+                    styles.timeTile,
+                    {backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary},
+                  ]}
                 >
                   <View>
                     <Text variant="caption" color="secondary">From</Text>
@@ -576,7 +579,10 @@ export function HrmsLeaveScreen(): React.JSX.Element {
                   onPress={() => setTimePickerTarget('end')}
                   accessibilityRole="button"
                   accessibilityLabel="Pick end time"
-                  style={[styles.timeTile, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+                  style={({pressed}) => [
+                    styles.timeTile,
+                    {backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary},
+                  ]}
                 >
                   <View>
                     <Text variant="caption" color="secondary">To</Text>
@@ -699,7 +705,12 @@ export function HrmsLeaveScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex1: {flex: 1},
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   ctaPad: {paddingHorizontal: spacing.base, paddingTop: spacing.md},
   feedbackPad: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   sheetBody: {padding: spacing.base, gap: spacing.sm},
@@ -708,8 +719,7 @@ const styles = StyleSheet.create({
   timeRow: {flexDirection: 'row', gap: spacing.sm},
   timeTile: {
     flex: 1,
-    minHeight: 48,
-    borderWidth: hairlineWidth,
+    minHeight: sizes.control.md,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
@@ -721,12 +731,11 @@ const styles = StyleSheet.create({
   moreWrap: {paddingHorizontal: spacing.base, paddingTop: spacing.md},
   moreBody: {gap: spacing.sm},
   spaceBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm},
-  lotBox: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.xs + 2, marginTop: spacing.xs, gap: 2},
+  lotBox: {borderRadius: radius.md, padding: spacing.sm, marginTop: spacing.xs, gap: 2},
   otList: {marginTop: spacing.sm, gap: spacing.xs},
   reqCard: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
-    padding: spacing.sm,
+    padding: spacing.md,
     marginHorizontal: spacing.base,
     marginBottom: spacing.xs,
     gap: spacing.xs,

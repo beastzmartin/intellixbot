@@ -1,16 +1,17 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
+import {FlatList, RefreshControl, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {MetricCard, MetricGrid} from '../../../components/charts';
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
+import {ScreenContainer} from '../../../design/components/Screen';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Sheet} from '../../../design/components/Sheet';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
 import {
   fetchHrmsPayslipDetail,
@@ -76,70 +77,80 @@ export function HrmsPayslipsScreen(): React.JSX.Element {
   };
 
   if (!canView) {
-    return <ScreenState kind="denied" message="Payslips aren’t available for your role in this workspace." />;
+    return (
+      <ScreenContainer>
+        <ScreenState kind="denied" message="Payslips aren’t available for your role in this workspace." />
+      </ScreenContainer>
+    );
   }
 
   const latest = payslips[0] ?? null;
   const snapshotLines = (selected?.snapshotJson?.lines as Array<{name?: string; category?: string; amount?: string | number}> | undefined) ?? [];
 
-  return (
-    <View style={styles.flex}>
-      <ScrollView
-        style={{backgroundColor: tokens.canvas}}
-        contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={(): void => { void load(); }} tintColor={tokens.textMuted} />}
-      >
-        {error != null && (
-          <Panel title="Payslip notice">
-            <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
-              {error}
-            </Text>
-          </Panel>
-        )}
-
-        <Panel title="Confidentiality & summary">
-          <MetricGrid>
-            <MetricCard label="Payslips" value={String(payslips.length)} />
-            <MetricCard
-              label="Latest net pay"
-              value={latest ? formatAmount(latest.runItem?.netPay, latest.currency, revealed) : '—'}
-            />
-            <MetricCard label="Scope" value={selfOnly ? 'Own only' : 'Payroll'} />
-          </MetricGrid>
-          <View style={styles.actions}>
-            <Button
-              label={revealed ? 'Mask salary figures' : 'Reveal salary figures'}
-              icon={revealed ? 'eye-off' : 'eye'}
-              accessibilityLabel={revealed ? 'Mask salary amounts' : 'Reveal salary amounts'}
-              onPress={(): void => setRevealed(v => !v)}
-            />
-          </View>
+  const listHeader = (
+    <View>
+      {error != null && (
+        <Panel title="Payslip notice">
+          <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+            {error}
+          </Text>
         </Panel>
+      )}
 
-        <SectionHeader title={`Published payslips (${payslips.length})`} />
-        {loading && payslips.length === 0 ? (
-          <View style={styles.pad}>
-            <SkeletonList rows={4} />
-          </View>
-        ) : !loading && payslips.length === 0 ? (
-          <ScreenState kind="empty" message="No published payslips yet." />
-        ) : (
-          payslips.map(p => (
-            <ListRow
-              key={p.id}
-              icon="shield"
-              title={`${p.periodKey} · ${p.payslipNumber}`}
-              subtitle={`${p.employee?.fullName ?? 'Employee'} · Gross ${formatAmount(p.runItem?.grossPay, p.currency, revealed)} · Ded ${formatAmount(p.runItem?.totalDeductions, p.currency, revealed)}`}
-              meta={loadingDetail ? 'Loading…' : formatAmount(p.runItem?.netPay, p.currency, revealed)}
-              showChevron
-              accessibilityHint="Opens itemized payslip breakdown sheet"
-              onPress={(): void => {
-                void handleOpenDetail(p.id);
-              }}
-            />
-          ))
+      <Panel title="Confidentiality & summary">
+        <MetricGrid>
+          <MetricCard label="Payslips" value={String(payslips.length)} />
+          <MetricCard
+            label="Latest net pay"
+            value={latest ? formatAmount(latest.runItem?.netPay, latest.currency, revealed) : '—'}
+          />
+          <MetricCard label="Scope" value={selfOnly ? 'Own only' : 'Payroll'} />
+        </MetricGrid>
+        <View style={styles.actions}>
+          <Button
+            label={revealed ? 'Mask salary figures' : 'Reveal salary figures'}
+            icon={revealed ? 'eye-off' : 'eye'}
+            accessibilityLabel={revealed ? 'Mask salary amounts' : 'Reveal salary amounts'}
+            onPress={(): void => setRevealed(v => !v)}
+          />
+        </View>
+      </Panel>
+
+      <SectionHeader title={`Published payslips (${payslips.length})`} />
+    </View>
+  );
+
+  return (
+    <ScreenContainer>
+      <FlatList
+        data={loading && payslips.length === 0 ? [] : payslips}
+        keyExtractor={p => p.id}
+        ListHeaderComponent={listHeader}
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={(): void => { void load(); }} tintColor={tokens.brandPrimary} />}
+        ListEmptyComponent={
+          loading ? (
+            <View style={styles.pad}>
+              <SkeletonList rows={4} />
+            </View>
+          ) : (
+            <ScreenState kind="empty" message="No published payslips yet." />
+          )
+        }
+        renderItem={({item: p}) => (
+          <ListRow
+            icon="shield"
+            title={`${p.periodKey} · ${p.payslipNumber}`}
+            subtitle={`${p.employee?.fullName ?? 'Employee'} · Gross ${formatAmount(p.runItem?.grossPay, p.currency, revealed)} · Ded ${formatAmount(p.runItem?.totalDeductions, p.currency, revealed)}`}
+            meta={loadingDetail ? 'Loading…' : formatAmount(p.runItem?.netPay, p.currency, revealed)}
+            showChevron
+            accessibilityHint="Opens itemized payslip breakdown sheet"
+            onPress={(): void => {
+              void handleOpenDetail(p.id);
+            }}
+          />
         )}
-      </ScrollView>
+      />
 
       {selected != null && (
         <Sheet
@@ -176,14 +187,19 @@ export function HrmsPayslipsScreen(): React.JSX.Element {
           </View>
         </Sheet>
       )}
-    </View>
+    </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: {flex: 1},
   actions: {marginTop: spacing.sm},
   pad: {padding: spacing.base},
   sheetBody: {padding: spacing.base, gap: spacing.xs},
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    flexGrow: 1,
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
 });

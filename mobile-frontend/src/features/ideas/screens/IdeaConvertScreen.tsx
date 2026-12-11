@@ -12,17 +12,18 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useRef, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {Notice} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
 import {Icon} from '../../../design/components/Icon';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {generateUuidV4} from '../../../infrastructure/offline';
 import type {IdeasStackParamList} from '../../../navigation/types';
 import {OptionPickerSheet} from '../../tasks/pickers/OptionPickerSheet';
@@ -176,62 +177,61 @@ export function IdeaConvertScreen({route, navigation}: Props): React.JSX.Element
   };
 
   return (
-    <ScrollView
-      style={{backgroundColor: tokens.canvas}}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled"
-    >
-      {!data.approvalSatisfied && (
-        <View style={[styles.warningBox, {backgroundColor: tokens.semanticWarningSurface}]}>
-          <Text variant="bodySm" color="warning">
-            Approval required: this idea must be approved by a reviewer before conversion.
-          </Text>
-        </View>
-      )}
+    <KeyboardAvoidingView style={[styles.container, {backgroundColor: tokens.canvas}]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+      >
+        {!data.approvalSatisfied && (
+          <Notice tone="warning" text="Approval required: this idea must be approved by a reviewer before conversion." />
+        )}
 
-      {data.requiresShareConfirmation && (
-        <Pressable
-          onPress={() => setConfirmShare(v => !v)}
-          accessibilityRole="checkbox"
-          accessibilityState={{checked: confirmShare}}
-          accessibilityLabel="Confirm sharing private idea"
-          style={[styles.card, {backgroundColor: tokens.semanticWarningSurface, borderColor: tokens.semanticWarning}]}
-        >
-          <View style={styles.checkRow}>
-            <View
-              style={[
-                styles.checkboxBox,
-                {
-                  borderColor: confirmShare ? tokens.brandFill : tokens.semanticWarning,
-                  backgroundColor: confirmShare ? tokens.brandFill : tokens.surface,
-                },
-              ]}
-            >
-              {confirmShare && <Icon name="check" size={14} color={tokens.textOnBrand} />}
+        {data.requiresShareConfirmation && (
+          <Pressable
+            onPress={() => setConfirmShare(v => !v)}
+            accessibilityRole="checkbox"
+            accessibilityState={{checked: confirmShare}}
+            accessibilityLabel="Confirm sharing private idea"
+            style={[styles.card, {backgroundColor: tokens.semanticWarningSurface, borderColor: tokens.semanticWarning}]}
+          >
+            <View style={styles.checkRow}>
+              <View
+                style={[
+                  styles.checkboxBox,
+                  {
+                    borderColor: confirmShare ? tokens.brandFill : tokens.semanticWarning,
+                    backgroundColor: confirmShare ? tokens.brandFill : tokens.surface,
+                  },
+                ]}
+              >
+                {confirmShare && <Icon name="check" size={14} color={tokens.textOnBrand} />}
+              </View>
+              <Text variant="labelMd" color="warning" style={styles.flexOne}>
+                Confirm sharing private idea
+              </Text>
             </View>
-            <Text variant="labelMd" color="warning" style={styles.flexOne}>
-              Confirm sharing private idea
+            <Text variant="bodySm" color="secondary">
+              Converting a Sketchpad (private) idea creates workspace task(s) visible to project/task members.
             </Text>
-          </View>
-          <Text variant="bodySm" color="secondary">
-            Converting a Sketchpad (private) idea creates workspace task(s) visible to project/task members.
-          </Text>
-        </Pressable>
-      )}
+          </Pressable>
+        )}
 
-      <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-        <TextField
-          label="Task title"
-          value={effectiveTitle}
-          onChangeText={setTitle}
-        />
+        <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
+          <TextField
+            label="Task title"
+            prominent
+            value={effectiveTitle}
+            onChangeText={setTitle}
+          />
 
-        <TextField
-          label="Description"
-          value={effectiveDescription}
-          onChangeText={setDescription}
-          multiline
-        />
+          <TextField
+            label="Description"
+            value={effectiveDescription}
+            onChangeText={setDescription}
+            multiline
+          />
 
         <Text variant="labelSm" color="secondary">
           Priority
@@ -288,17 +288,13 @@ export function IdeaConvertScreen({route, navigation}: Props): React.JSX.Element
         })()}
       </View>
 
-      {errorText != null && (
-        <View style={[styles.warningBox, {backgroundColor: tokens.semanticDangerSurface}]}>
-          <Text variant="bodySm" color="danger">
-            {errorText}
-          </Text>
-        </View>
-      )}
+      {errorText != null && <Notice tone="danger" text={errorText} />}
 
       <Button
         label="Convert into 1 task"
+        icon="check-circle"
         size="lg"
+        fullWidth
         loading={submitting}
         disabled={!data.approvalSatisfied || !shareSatisfied}
         onPress={() => void handleConvertSingle()}
@@ -307,8 +303,10 @@ export function IdeaConvertScreen({route, navigation}: Props): React.JSX.Element
       {canUseAi && (
         <Button
           label="Break into multiple tasks with AI"
+          icon="sparkles"
           variant="secondary"
           size="lg"
+          fullWidth
           loading={loadingPlan}
           disabled={!data.approvalSatisfied || !shareSatisfied}
           onPress={() => void handlePlanMultiTaskWithAi()}
@@ -335,17 +333,24 @@ export function IdeaConvertScreen({route, navigation}: Props): React.JSX.Element
           }}
         />
       )}
-    </ScrollView>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {flex: 1},
-  content: {padding: spacing.base, gap: spacing.md, paddingBottom: spacing['2xl']},
-  warningBox: {padding: spacing.md, borderRadius: radius.md},
+  content: {
+    padding: spacing.base,
+    gap: spacing.md,
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   card: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
+    borderWidth: hairlineWidth,
     padding: spacing.base,
     gap: spacing.sm,
   },

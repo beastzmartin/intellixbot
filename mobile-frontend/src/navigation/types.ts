@@ -56,8 +56,11 @@ export type IdeasStackParamList = {
   TaskDetail: TaskDetailParams;
 };
 
-export type WorkspaceStackParamList = {
-  WorkspaceHome: undefined;
+/**
+ * Module screens shared by the Home and More stacks (DEC-336). Registered once per stack from the
+ * same list in TenantNavigator, so a destination opened from Home or from More keeps that tab active.
+ */
+export type ModuleStackParamList = {
   Invitations: {initialTab?: 'received' | 'sent'} | undefined;
   InviteCreate: undefined;
   AiAssistant: undefined;
@@ -120,6 +123,38 @@ export type WorkspaceStackParamList = {
   HrmsAnalytics: undefined;
 };
 
+export type WorkspaceStackParamList = {WorkspaceHome: undefined} & ModuleStackParamList;
+
+/** Projects tab (DEC-336): list → detail, tasks open inside the tab. */
+export type ProjectsStackParamList = {
+  ProjectsHome: undefined;
+  ProjectDetail: ModuleStackParamList['ProjectDetail'];
+  TaskDetail: TaskDetailParams;
+};
+
+/**
+ * More tab (DEC-336): the hub, the destinations that used to be tabs (Ideas, Directory), workspace
+ * administration, and every shared module screen.
+ */
+export type MoreStackParamList = ModuleStackParamList & {
+  MoreHub: undefined;
+  IdeasHome: undefined;
+  IdeaDetail: IdeasStackParamList['IdeaDetail'];
+  IdeaConvert: IdeasStackParamList['IdeaConvert'];
+  DirectoryHome: undefined;
+  PersonDetail: DirectoryStackParamList['PersonDetail'];
+  DepartmentDetail: DirectoryStackParamList['DepartmentDetail'];
+  TeamDetail: DirectoryStackParamList['TeamDetail'];
+  AddPeople: undefined;
+  OrgChart: undefined;
+  OrganizationInvitations: undefined;
+  WorkspaceRoles: undefined;
+  WorkspaceModules: undefined;
+  AttendanceSettingsSummary: undefined;
+  Billing: undefined;
+  NotificationCommandCenter: undefined;
+};
+
 export type DirectoryStackParamList = {
   DirectoryHome: undefined;
   PersonDetail: {workspaceId: string; memberId: string; name: string};
@@ -152,8 +187,8 @@ export type TenantTabParamList = {
   WorkspaceTab: NavigatorScreenParams<WorkspaceStackParamList> | undefined;
   TasksTab: NavigatorScreenParams<TasksStackParamList> | undefined;
   ApprovalsTab: NavigatorScreenParams<ApprovalsStackParamList> | undefined;
-  IdeasTab: NavigatorScreenParams<IdeasStackParamList> | undefined;
-  DirectoryTab: NavigatorScreenParams<DirectoryStackParamList> | undefined;
+  ProjectsTab: NavigatorScreenParams<ProjectsStackParamList> | undefined;
+  MoreTab: NavigatorScreenParams<MoreStackParamList> | undefined;
 };
 
 export type RootStackParamList = {

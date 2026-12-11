@@ -8,37 +8,41 @@
  * a project opens ProjectFormSheet (template-aware).
  */
 
-import type {NativeStackScreenProps} from '@react-navigation/native-stack';
+import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import React, {useCallback, useMemo, useState} from 'react';
 import {FlatList, Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped} from '../../../api/scoped';
 import {MetricCard, MetricGrid, ProgressBar} from '../../../components/charts';
+import {RecordCard, RecordCardTitle} from '../../../components/RecordCard';
 import {SyncNotice} from '../../../components/SyncNotice';
-import {ActionMenuSheet} from '../../../design/components/ActionMenuSheet';
+import {ActionMenuSheet, type ActionMenuItem} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
 import {FloatingActionButton} from '../../../design/components/FloatingActionButton';
+import {Icon} from '../../../design/components/Icon';
 import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {SearchField} from '../../../design/components/SearchField';
 import {Segmented} from '../../../design/components/Segmented';
 import {Sheet} from '../../../design/components/Sheet';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {spacing, sizes, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {bookmarkProject, fetchProjectSummary, fetchProjects, type ProjectSort, type QuickFilter} from '../api';
-import {boardColumns, label, timeline, type Presentation} from '../logic';
+import {boardColumns, canProject, isProjectOverdue, knownProgress, label, timeline, type Presentation} from '../logic';
 import {ProjectListSchema, ProjectSummarySchema, type ProjectRow} from '../schemas';
 
 import {ProjectFormSheet} from './ProjectFormSheet';
 
-type Props = NativeStackScreenProps<WorkspaceStackParamList, 'Projects'>;
+/** Mounted as `Projects` in the Home/More stacks and as `ProjectsHome` in the Projects tab (DEC-336); it only opens ProjectDetail. */
+type Props = {navigation: NativeStackNavigationProp<Pick<WorkspaceStackParamList, 'ProjectDetail'>>};
 type PrimarySegment = 'active' | 'favorites' | 'all';
 
 const PRIMARY_SEGMENTS: ReadonlyArray<{value: PrimarySegment; label: string}> = [
@@ -74,6 +78,7 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
   const online = useIsOnline();
   const canRead = useCapability('projects.read', scope) === 'allowed';
   const canCreate = useCapability('projects.create', scope) === 'allowed';
+  const updateCap = useCapability('projects.update', scope);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<QuickFilter>('active');
   const [sort, setSort] = useState<ProjectSort>('updatedAt');
@@ -81,6 +86,8 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
   const [showKpiSummary, setShowKpiSummary] = useState(false);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [cardMenuRow, setCardMenuRow] = useState<ProjectRow | null>(null);
+  const [editingRow, setEditingRow] = useState<ProjectRow | null>(null);
   const [draftFilter, setDraftFilter] = useState<QuickFilter>('active');
   const [draftSort, setDraftSort] = useState<ProjectSort>('updatedAt');
   const [draftView, setDraftView] = useState<Presentation>('list');
@@ -116,20 +123,64 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
     summary.refresh();
   }, [scope, list, summary]);
 
-  const star = async (row: ProjectRow): Promise<void> => {
-    if (starring != null) {
-      return;
-    }
-    setStarring(row.id);
-    try {
-      await bookmarkProject(scope, row.id, row.isBookmarked !== true);
-      reload();
-    } finally {
-      setStarring(null);
-    }
-  };
+  const star = useCallback(
+    async (row: ProjectRow): Promise<void> => {
+      if (starring != null) {
+        return;
+      }
+      setStarring(row.id);
+      try {
+        await bookmarkProject(scope, row.id, row.isBookmarked !== true);
+        reload();
+      } finally {
+        setStarring(null);
+      }
+    },
+    [reload, scope, starring],
+  );
 
-  const open = (id: string): void => navigation.navigate('ProjectDetail', {projectId: id, workspaceId: scope.workspaceId});
+  const open = useCallback(
+    (id: string, tab?: 'overview' | 'tasks' | 'milestones'): void =>
+      navigation.navigate('ProjectDetail', {projectId: id, workspaceId: scope.workspaceId, ...(tab != null ? {tab} : {})}),
+    [navigation, scope.workspaceId],
+  );
+
+  const cardMenuItems = useMemo<ActionMenuItem[]>(() => {
+    if (cardMenuRow == null) {
+      return [];
+    }
+    const items: ActionMenuItem[] = [
+      {
+        key: 'open-tasks',
+        icon: 'list-checks',
+        label: 'Open tasks',
+        onPress: () => open(cardMenuRow.id, 'tasks'),
+      },
+      {
+        key: 'open-milestones',
+        icon: 'calendar',
+        label: 'View milestones',
+        onPress: () => open(cardMenuRow.id, 'milestones'),
+      },
+    ];
+    if (online) {
+      items.push({
+        key: 'star',
+        icon: 'star',
+        label: cardMenuRow.isBookmarked === true ? 'Remove star' : 'Star project',
+        onPress: () => void star(cardMenuRow),
+      });
+      if (canProject(updateCap, cardMenuRow.currentUserPermissions, 'edit_project') && cardMenuRow.status !== 'ARCHIVED') {
+        items.push({
+          key: 'edit',
+          icon: 'edit',
+          label: 'Edit project',
+          onPress: () => setEditingRow(cardMenuRow),
+        });
+      }
+    }
+    return items;
+  }, [cardMenuRow, online, open, star, updateCap]);
 
   const hasExtraFilters = (filter !== 'active' && filter !== 'favorites' && filter !== 'all') || sort !== 'updatedAt' || view !== 'list';
 
@@ -226,7 +277,9 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
 
   const body = (): React.JSX.Element => {
     if (list.data == null) {
-      return list.status === 'loading' ? <ScreenState kind="loading" /> : <ScreenState kind={list.status === 'denied' ? 'denied' : list.status === 'offline' ? 'offline' : 'error'} message={list.error} onRetry={reload} />;
+      return list.status === 'loading'
+        ? <SkeletonList rows={5} label="Loading projects" />
+        : <ScreenState kind={list.status === 'denied' ? 'denied' : list.status === 'offline' ? 'offline' : 'error'} message={list.error} onRetry={reload} />;
     }
     if (rows.length === 0) {
       return <ScreenState kind={q !== '' ? 'empty-search' : 'empty'} message={filter === 'favorites' ? 'Star projects to find them here.' : 'No projects here yet.'} />;
@@ -236,11 +289,11 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
         <View style={styles.pad}>
           {boardColumns(rows).map(c => (
             <View key={c.key} style={styles.column}>
-              <Text variant="labelSm">
+              <Text variant="labelSm" color="secondary">
                 {c.label} ({c.rows.length})
               </Text>
               {c.rows.map(r => (
-                <ProjectCard key={r.id} row={r} onOpen={open} onStar={star} busy={starring === r.id} />
+                <ProjectCard key={r.id} row={r} onOpen={id => open(id)} onOverflow={setCardMenuRow} busy={starring === r.id} />
               ))}
             </View>
           ))}
@@ -252,14 +305,14 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
       return (
         <View style={styles.pad}>
           <Text variant="bodySm" color="muted">
-            {new Date(t.from).toLocaleDateString()} → {new Date(t.to).toLocaleDateString()}
+            {new Date(t.from).toLocaleDateString()} to {new Date(t.to).toLocaleDateString()}
           </Text>
           {t.bars.map(b => (
             <Pressable key={b.row.id} onPress={() => open(b.row.id)} accessibilityRole="button" accessibilityLabel={`${b.row.name}${b.row.dueDate != null ? `, due ${b.row.dueDate.slice(0, 10)}` : ', no dates'}${b.overdue ? ', overdue' : ''}`} style={styles.tlRow}>
               <Text variant="bodyMd" numberOfLines={1}>
                 {b.row.name}
               </Text>
-              <View style={[styles.track, {backgroundColor: tokens.surfaceElevated}]}>
+              <View style={[styles.track, {backgroundColor: tokens.chartTrack}]}>
                 {b.start != null && b.end != null ? (
                   <View
                     style={[
@@ -281,7 +334,7 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
     return (
       <View style={styles.pad}>
         {rows.map(r => (
-          <ProjectCard key={r.id} row={r} onOpen={open} onStar={star} busy={starring === r.id} />
+          <ProjectCard key={r.id} row={r} onOpen={id => open(id)} onOverflow={setCardMenuRow} busy={starring === r.id} />
         ))}
       </View>
     );
@@ -374,6 +427,13 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
         onClose={() => setMoreMenuOpen(false)}
       />
 
+      <ActionMenuSheet
+        visible={cardMenuRow != null}
+        title={cardMenuRow?.name ?? 'Project actions'}
+        items={cardMenuItems}
+        onClose={() => setCardMenuRow(null)}
+      />
+
       {creating && (
         <ProjectFormSheet
           scope={scope}
@@ -388,54 +448,154 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
           }}
         />
       )}
+
+      {editingRow != null && (
+        <ProjectFormSheet
+          scope={scope}
+          project={editingRow}
+          onClose={() => setEditingRow(null)}
+          onSaved={() => {
+            setEditingRow(null);
+            reload();
+          }}
+        />
+      )}
     </View>
   );
 }
 
-export function ProjectCard({row, onOpen, onStar, busy}: {row: ProjectRow; onOpen: (id: string) => void; onStar: (r: ProjectRow) => void; busy: boolean}): React.JSX.Element {
+export function ProjectCard({
+  row,
+  onOpen,
+  onOverflow,
+  onStar,
+  busy,
+}: {
+  row: ProjectRow;
+  onOpen: (id: string) => void;
+  onOverflow?: ((r: ProjectRow) => void) | undefined;
+  onStar?: ((r: ProjectRow) => void) | undefined;
+  busy: boolean;
+}): React.JSX.Element {
   const tokens = useTheme();
-  const overdue = row.dueDate != null && Date.parse(row.dueDate) < Date.now() && row.status !== 'COMPLETED';
+  const overdue = isProjectOverdue(row);
   const starred = row.isBookmarked === true;
+  const pct = knownProgress(row.progress);
+  const progressLabel =
+    row.completedTaskCount != null && row.taskCount != null && row.taskCount > 0
+      ? `${row.completedTaskCount}/${row.taskCount} tasks`
+      : row.progressStatus != null
+        ? label(row.progressStatus)
+        : 'Progress';
+  const contextParts: string[] = [];
+  if (row.owner?.displayName != null && row.owner.displayName.trim() !== '') {
+    contextParts.push(row.owner.displayName);
+  }
+  if (row.dueDate != null) {
+    contextParts.push(overdue ? `Overdue · ${row.dueDate.slice(0, 10)}` : `Due ${row.dueDate.slice(0, 10)}`);
+  }
+  if (row.identifierPrefix != null && row.identifierPrefix !== '') {
+    contextParts.push(row.identifierPrefix);
+  }
+  if (contextParts.length === 0 && row.nextMilestone != null) {
+    contextParts.push(`Next: ${row.nextMilestone.title}`);
+  }
+
   return (
-    <View style={[styles.card, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
-      <Pressable onPress={() => onOpen(row.id)} accessibilityRole="button" accessibilityLabel={`${row.name}, ${label(row.status)}, ${row.progress}% complete`} style={styles.cardBody}>
-        <View style={styles.row}>
-          <Text variant="labelMd" style={styles.flex} numberOfLines={1}>
-            {row.name}
-          </Text>
-          <StatusTag label={label(row.status)} semantic={row.status === 'COMPLETED' ? 'success' : row.status === 'ON_HOLD' ? 'warning' : 'neutral'} />
+    <RecordCard
+      onPress={() => onOpen(row.id)}
+      onOverflow={onOverflow != null ? () => onOverflow(row) : undefined}
+      overflowLabel={`Actions for ${row.name}`}
+      overflowDisabled={busy}
+      trailing={
+        onOverflow == null && onStar != null ? (
+          <IconButton
+            icon="star"
+            label={starred ? `Unstar ${row.name}` : `Star ${row.name}`}
+            color={starred ? tokens.semanticWarning : tokens.textMuted}
+            disabled={busy}
+            onPress={() => onStar(row)}
+          />
+        ) : undefined
+      }
+      accessibilityLabel={[
+        row.name,
+        label(row.status),
+        pct != null ? `${pct}% complete` : 'progress unknown',
+        ...contextParts,
+      ]
+        .filter(Boolean)
+        .join(', ')}
+    >
+      <View style={styles.titleRow}>
+        <RecordCardTitle>{row.name}</RecordCardTitle>
+        <View style={styles.titleMeta}>
+          {starred && <Icon name="star" size={14} color={tokens.semanticWarning} />}
+          <StatusTag
+            label={label(row.status)}
+            semantic={row.status === 'COMPLETED' ? 'success' : row.status === 'ON_HOLD' ? 'warning' : overdue ? 'danger' : 'neutral'}
+          />
         </View>
-        <ProgressBar value={row.progress} max={100} valueLabel={`${row.progress}%`} tone={overdue ? 'danger' : 'brand'} />
-        <Text variant="bodySm" color={overdue ? 'danger' : 'muted'}>
-          {[row.identifierPrefix, row.dueDate != null ? `due ${row.dueDate.slice(0, 10)}` : null, row.taskCount != null ? `${row.taskCount} tasks` : null, row.nextMilestone != null ? `next: ${row.nextMilestone.title}` : null]
-            .filter(Boolean)
-            .join(' · ')}
-        </Text>
-      </Pressable>
-      <View style={styles.starWrap}>
-        <IconButton
-          icon="star"
-          label={starred ? `Unstar ${row.name}` : `Star ${row.name}`}
-          color={starred ? tokens.semanticWarning : tokens.textMuted}
-          disabled={busy}
-          onPress={() => onStar(row)}
-        />
       </View>
-    </View>
+
+      {contextParts.length > 0 && (
+        <View style={styles.contextRow}>
+          {row.owner?.displayName != null && row.owner.displayName.trim() !== '' && (
+            <Icon name="user" size={12} color={tokens.textMuted} />
+          )}
+          <Text variant="bodySm" color={overdue ? 'danger' : 'secondary'} numberOfLines={1} style={styles.flex}>
+            {contextParts.join(' · ')}
+          </Text>
+        </View>
+      )}
+
+      {pct != null ? (
+        <View style={styles.progressWrap}>
+          <ProgressBar
+            compact
+            label={progressLabel}
+            value={pct}
+            max={100}
+            valueLabel={`${pct}%`}
+            tone={overdue ? 'danger' : row.status === 'COMPLETED' ? 'success' : 'brand'}
+          />
+        </View>
+      ) : (
+        <View style={styles.progressEmpty} accessible accessibilityLabel="Progress not tracked yet">
+          <View style={styles.emptyProgressHead}>
+            <Text variant="caption" color="muted">
+              Progress
+            </Text>
+            <Text variant="monoSm" color="muted">
+              Not set
+            </Text>
+          </View>
+          <View style={[styles.emptyTrack, {backgroundColor: tokens.chartTrack}]} />
+        </View>
+      )}
+    </RecordCard>
   );
 }
 
 const styles = StyleSheet.create({
   header: {gap: spacing.xs, paddingTop: spacing.sm},
-  pad: {paddingHorizontal: spacing.base, gap: spacing.xs, paddingBottom: spacing.sm},
+  pad: {paddingHorizontal: spacing.base, gap: spacing.sm, paddingBottom: spacing.sm},
   searchRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   activeSummary: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  listContent: {paddingBottom: spacing.xl * 3},
-  row: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
-  flex: {flex: 1},
-  card: {flexDirection: 'row', borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, overflow: 'hidden'},
-  cardBody: {flex: 1, padding: spacing.sm, gap: 4},
-  starWrap: {justifyContent: 'center', paddingRight: spacing.xs},
+  listContent: {
+    paddingBottom: 88,
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
+  titleRow: {flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm},
+  titleMeta: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingTop: 1},
+  contextRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  progressWrap: {paddingTop: 2},
+  progressEmpty: {gap: 4, paddingTop: 2},
+  emptyProgressHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
+  emptyTrack: {height: 6, borderRadius: 3},
+  flex: {flex: 1, minWidth: 0},
   column: {gap: spacing.xs, marginBottom: spacing.sm},
   tlRow: {minHeight: 44, gap: 2, paddingVertical: 4},
   track: {height: 14, borderRadius: 7, overflow: 'hidden', justifyContent: 'center'},

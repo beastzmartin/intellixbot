@@ -12,7 +12,7 @@ import {SearchField} from '../../../design/components/SearchField';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, sizes, spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useRealtimeEventSubscription} from '../../../infrastructure/realtime';
@@ -75,6 +75,7 @@ export function WorkloadScreen({navigation}: Props): React.JSX.Element {
   return (
     <FlatList
       style={{backgroundColor: tokens.canvas}}
+      contentContainerStyle={styles.listContent}
       data={workload.data != null ? members : []}
       keyExtractor={m => m.userId}
       refreshControl={<RefreshControl refreshing={workload.refreshing} onRefresh={workload.refresh} tintColor={tokens.textMuted} />}
@@ -146,7 +147,7 @@ function MemberRow({member, max, onPress}: {member: WorkloadMember; max: number;
       style={({pressed}) => [styles.row, {borderBottomColor: tokens.hairline, backgroundColor: tokens.surface, opacity: pressed ? 0.7 : 1}]}
     >
       <View style={styles.rowHead}>
-        <View style={[styles.avatar, {backgroundColor: tokens.surfaceElevated}]}>
+        <View style={[styles.avatar, {backgroundColor: tokens.surfaceSecondary}]}>
           <Text variant="labelSm" color="secondary">
             {initials(member.displayName)}
           </Text>
@@ -181,6 +182,12 @@ export function initials(name: string): string {
 }
 
 const styles = StyleSheet.create({
+  listContent: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   searchWrap: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   chips: {gap: spacing.sm, paddingHorizontal: spacing.base, paddingVertical: spacing.sm},
   note: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm},

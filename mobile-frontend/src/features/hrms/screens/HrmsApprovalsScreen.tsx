@@ -1,15 +1,16 @@
-import React, {useCallback, useEffect, useState} from 'react';
-import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {RefreshControl, SectionList, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {Panel} from '../../../components/Panel';
 import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {SectionHeader} from '../../../design/components/ListRow';
+import {ScreenContainer} from '../../../design/components/Screen';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
 import {
   decideHrmsLeave,
@@ -19,6 +20,10 @@ import {
   type HrmsLeaveRequestItem,
   type HrmsWorkforceRequest,
 } from '../api';
+
+type ApprovalRow =
+  | {kind: 'leave'; item: HrmsLeaveRequestItem}
+  | {kind: 'workforce'; item: HrmsWorkforceRequest};
 
 export function HrmsApprovalsScreen(): React.JSX.Element {
   const scope = useScope();
@@ -93,44 +98,75 @@ export function HrmsApprovalsScreen(): React.JSX.Element {
     }
   };
 
+  const sections = useMemo<Array<{key: string; title: string; emptyText: string; data: ApprovalRow[]}>>(() => {
+    const out: Array<{key: string; title: string; emptyText: string; data: ApprovalRow[]}> = [];
+    if (canLeaveApprove) {
+      out.push({
+        key: 'leave',
+        title: `Pending leave approvals (${leaves.length})`,
+        emptyText: 'No pending leave requests.',
+        data: leaves.map(item => ({kind: 'leave', item})),
+      });
+    }
+    if (canWfApprove) {
+      out.push({
+        key: 'workforce',
+        title: `Pending workforce requests (${wfRequests.length})`,
+        emptyText: 'No pending shift, overtime, or WFH approvals.',
+        data: wfRequests.map(item => ({kind: 'workforce', item})),
+      });
+    }
+    return out;
+  }, [canLeaveApprove, canWfApprove, leaves, wfRequests]);
+
   if (!canLeaveApprove && !canWfApprove) {
-    return <ScreenState kind="denied" message="HRMS approval inbox isn’t available for your role." />;
+    return (
+      <ScreenContainer>
+        <ScreenState kind="denied" message="HRMS approval inbox isn’t available for your role." />
+      </ScreenContainer>
+    );
   }
 
   return (
-    <View style={styles.flex}>
-      <ScrollView
-        style={{backgroundColor: tokens.canvas}}
+    <ScreenContainer>
+      <SectionList
+        sections={sections}
+        keyExtractor={row => `${row.kind}:${row.item.id}`}
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={tokens.textMuted} />}
-      >
-        {error != null && (
-          <Panel title="Approval error">
-            <Text variant="bodySm" color="secondary" accessibilityLiveRegion="polite">
-              {error}
-            </Text>
-          </Panel>
-        )}
-
-        {loading && leaves.length === 0 && wfRequests.length === 0 && (
-          <View style={styles.pad}>
-            <SkeletonList rows={4} />
-          </View>
-        )}
-
-        <SectionHeader title={`Pending leave approvals (${leaves.length})`} />
-        {leaves.length === 0 && !loading ? (
-          <View style={styles.pad}>
-            <Text variant="bodySm" color="muted">
-              No pending leave requests.
-            </Text>
-          </View>
-        ) : (
-          leaves.map(l => {
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={tokens.brandPrimary} />}
+        ListHeaderComponent={
+          <>
+            {error != null && (
+              <Panel title="Approval error">
+                <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+                  {error}
+                </Text>
+              </Panel>
+            )}
+            {loading && leaves.length === 0 && wfRequests.length === 0 && (
+              <View style={styles.pad}>
+                <SkeletonList rows={4} />
+              </View>
+            )}
+          </>
+        }
+        renderSectionHeader={({section}) => <SectionHeader title={section.title} />}
+        renderSectionFooter={({section}) =>
+          !loading && section.data.length === 0 ? (
+            <View style={styles.pad}>
+              <Text variant="bodySm" color="muted">
+                {section.emptyText}
+              </Text>
+            </View>
+          ) : null
+        }
+        renderItem={({item: row}) => {
+          if (row.kind === 'leave') {
+            const l = row.item;
             const who = l.employee?.fullName ?? 'Employee';
             const typeName = l.leaveTypeConfig?.name ?? l.leaveType;
             return (
-              <Panel key={l.id} title={`${who} · ${typeName}`}>
+              <Panel title={`${who} · ${typeName}`}>
                 <Text variant="bodySm" color="secondary">
                   {l.startDate.slice(0, 10)} → {l.endDate.slice(0, 10)} · {l.totalDays}d ({l.durationMode})
                 </Text>
@@ -159,52 +195,41 @@ export function HrmsApprovalsScreen(): React.JSX.Element {
                 </View>
               </Panel>
             );
-          })
-        )}
-
-        <SectionHeader title={`Pending workforce requests (${wfRequests.length})`} />
-        {wfRequests.length === 0 && !loading ? (
-          <View style={styles.pad}>
-            <Text variant="bodySm" color="muted">
-              No pending shift, overtime, or WFH approvals.
-            </Text>
-          </View>
-        ) : (
-          wfRequests.map(w => {
-            const who = w.employee?.fullName ?? 'Employee';
-            return (
-              <Panel key={w.id} title={w.title}>
-                <Text variant="bodySm" color="secondary">
-                  {who} · {w.requestType.replace(/_/g, ' ')}
-                </Text>
-                <View style={styles.actions}>
-                  <Button
-                    label="Approve"
-                    loading={busyId === w.id}
-                    disabled={busyId != null}
-                    accessibilityLabel={`Approve ${w.title} for ${who}`}
-                    onPress={() => void handleApproveWf(w)}
-                  />
-                  <Button
-                    label="Reject"
-                    variant="destructive"
-                    disabled={busyId != null}
-                    accessibilityLabel={`Reject ${w.title} for ${who}`}
-                    onPress={() =>
-                      setRejectTarget({
-                        kind: 'workforce',
-                        id: w.id,
-                        title: `Reject ${w.title}?`,
-                        summary: `${who} · ${w.requestType.replace(/_/g, ' ')}`,
-                      })
-                    }
-                  />
-                </View>
-              </Panel>
-            );
-          })
-        )}
-      </ScrollView>
+          }
+          const w = row.item;
+          const who = w.employee?.fullName ?? 'Employee';
+          return (
+            <Panel title={w.title}>
+              <Text variant="bodySm" color="secondary">
+                {who} · {w.requestType.replace(/_/g, ' ')}
+              </Text>
+              <View style={styles.actions}>
+                <Button
+                  label="Approve"
+                  loading={busyId === w.id}
+                  disabled={busyId != null}
+                  accessibilityLabel={`Approve ${w.title} for ${who}`}
+                  onPress={() => void handleApproveWf(w)}
+                />
+                <Button
+                  label="Reject"
+                  variant="destructive"
+                  disabled={busyId != null}
+                  accessibilityLabel={`Reject ${w.title} for ${who}`}
+                  onPress={() =>
+                    setRejectTarget({
+                      kind: 'workforce',
+                      id: w.id,
+                      title: `Reject ${w.title}?`,
+                      summary: `${who} · ${w.requestType.replace(/_/g, ' ')}`,
+                    })
+                  }
+                />
+              </View>
+            </Panel>
+          );
+        }}
+      />
 
       <ConfirmActionSheet
         visible={rejectTarget != null}
@@ -241,13 +266,17 @@ export function HrmsApprovalsScreen(): React.JSX.Element {
           }
         }}
       />
-    </View>
+    </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: {flex: 1},
-  content: {paddingBottom: spacing['2xl']},
-  pad: {padding: spacing.md},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
+  pad: {padding: spacing.base},
   actions: {flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm},
 });

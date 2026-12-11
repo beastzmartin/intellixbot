@@ -8,6 +8,7 @@ export type TextVariant = keyof typeof typographyScale;
 export type TextColor =
   | 'primary'
   | 'secondary'
+  | 'tertiary'
   | 'muted'
   | 'disabled'
   | 'brand'
@@ -38,6 +39,8 @@ export function Text({
         return theme.textPrimary;
       case 'secondary':
         return theme.textSecondary;
+      case 'tertiary':
+        return theme.textTertiary;
       case 'muted':
         return theme.textMuted;
       case 'disabled':

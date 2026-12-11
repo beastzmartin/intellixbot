@@ -20,7 +20,7 @@ import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, sizes, spacing, useTheme} from '../../../design/theme';
 import {useDisplayPrefs} from '../../../i18n';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
@@ -1029,12 +1029,18 @@ export function HrmsShiftsScreen(): React.JSX.Element {
 const styles = StyleSheet.create({
   bottomGap: {marginBottom: spacing.sm},
   chips: {gap: spacing.xs},
-  content: {paddingBottom: spacing['2xl'], gap: spacing.sm},
+  content: {
+    paddingBottom: spacing['2xl'],
+    gap: spacing.sm,
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   flex: {flex: 1},
   form: {gap: spacing.sm},
   rowWrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, alignItems: 'center'},
   section: {gap: spacing.sm},
-  segList: {gap: 2, paddingLeft: spacing.xs, borderLeftWidth: hairlineWidth, borderRadius: radius.sm},
+  segList: {gap: 2, paddingLeft: spacing.sm, borderLeftWidth: hairlineWidth},
   segWrap: {paddingHorizontal: spacing.base, paddingTop: spacing.xs},
   sheetBody: {padding: spacing.base, gap: spacing.sm},
   switchRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: spacing.xs, gap: spacing.md},

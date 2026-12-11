@@ -105,6 +105,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiDrafting, setAiDrafting] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiDraftBanner, setAiDraftBanner] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   // Repo unit 11: template chosen and resolved on the server; its fields prefill the form and stay editable.
   const canTemplates = useCapability('templates.read', scope) === 'allowed';
@@ -159,6 +160,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
     setLabelIds([]);
     setTemplate(null);
     setTemplateError(null);
+    setAiDraftBanner(null);
     setAdv(EMPTY_ADVANCED);
   }, [defaultProjectId, defaultTaskListId]);
 
@@ -258,7 +260,11 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
       return;
     }
     draftTimer.current = setTimeout(() => {
-      void saveTaskDraft(scope, {title: d.title, description: d.description, priority: d.priority, statusId: d.statusId, dueDate: d.dueDate, isAllDay: d.isAllDay, dueTimezone: d.dueTimezone});
+      void saveTaskDraft(scope, {
+        contextKey: 'global',
+        ...(d.title.trim() ? {title: d.title.trim().slice(0, 255)} : {}),
+        draftData: d as unknown as Record<string, unknown>,
+      });
     }, 1500);
     return () => {
       if (draftTimer.current != null) {
@@ -269,12 +275,25 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
 
   const handleDismiss = useCallback(() => {
     Keyboard.dismiss();
+    if (keepsDraft && hasInput && !submittingRef.current) {
+      if (draftTimer.current != null) {
+        clearTimeout(draftTimer.current);
+        draftTimer.current = null;
+      }
+      const d = draftRef.current;
+      void saveDraft(scope, d);
+      void saveTaskDraft(scope, {
+        contextKey: 'global',
+        ...(d.title.trim() ? {title: d.title.trim().slice(0, 255)} : {}),
+        draftData: d as unknown as Record<string, unknown>,
+      });
+    }
     if (keepsDraft || !hasInput) {
       onClose();
       return;
     }
     setConfirmDiscard(true);
-  }, [keepsDraft, hasInput, onClose]);
+  }, [keepsDraft, hasInput, onClose, scope]);
 
   const discardDraft = useCallback(() => {
     clearForm();
@@ -449,6 +468,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
           setDueDate(d.dueDate);
           setIsAllDay(d.dueTime == null);
         }
+        setAiDraftBanner('Draft filled in below. Review or edit before creating.');
         setEntryMode('manual');
       } else if (!write.result.ok) {
         setAiError(write.result.problem.detail ?? 'Could not generate task draft.');
@@ -490,11 +510,23 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
           />
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          style={styles.body}
+          contentContainerStyle={styles.bodyContent}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
+        >
           {submitError != null && (
             <View style={[styles.banner, {borderColor: tokens.semanticDanger, backgroundColor: tokens.semanticDangerSurface}]} accessibilityRole="alert">
               <Text variant="bodySm" color="danger">
                 {submitError}
+              </Text>
+            </View>
+          )}
+          {aiDraftBanner != null && (
+            <View style={[styles.banner, {backgroundColor: tokens.semanticInfoSurface}]}>
+              <Text variant="bodySm" color="primary">
+                {aiDraftBanner}
               </Text>
             </View>
           )}
@@ -529,7 +561,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
                 />
               )}
               <TextField
-                label="Describe the task"
+                label={entryMode === 'voice' ? 'Voice transcript or prompt' : 'Describe the task'}
                 placeholder="Describe the task naturally (assignee, deadline, checklist)..."
                 value={aiPrompt}
                 onChangeText={setAiPrompt}
@@ -538,7 +570,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
                 error={aiError}
               />
               <Button
-                label={aiDrafting ? 'Generating draft…' : 'Generate task draft'}
+                label={aiDrafting ? 'Generating draft...' : 'Generate task draft'}
                 icon="sparkles"
                 variant="secondary"
                 loading={aiDrafting}
@@ -551,6 +583,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
           {/* Title & Description */}
           <View style={styles.fieldGroup}>
             <TextField
+              prominent
               label="Title"
               placeholder="What needs to get done?"
               value={title}
@@ -624,6 +657,8 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
 
           <View style={styles.fieldGroup}>
             <MoreOptionsToggle
+              label="More options"
+              badgeCount={moreCount}
               expanded={more}
               onToggle={() => setMore(v => !v)}
               summary={moreCount > 0 ? `${moreCount} set` : 'List, labels, template, reminders, rules'}
@@ -812,7 +847,7 @@ const styles = StyleSheet.create({
   headerBtn: {minWidth: 60, minHeight: 44, justifyContent: 'center'},
   body: {flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center'},
   bodyContent: {paddingHorizontal: spacing.base, paddingBottom: spacing.xl},
-  banner: {marginTop: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1},
+  banner: {marginTop: spacing.sm, padding: spacing.md, borderRadius: radius.md},
   fieldGroup: {marginTop: spacing.base},
   aiBox: {marginTop: spacing.sm, padding: spacing.base, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, gap: spacing.sm},
   hint: {marginTop: spacing.xs},
@@ -829,6 +864,6 @@ const styles = StyleSheet.create({
   chipRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
   presetRow: {marginTop: spacing.xs},
   clearDraftWrap: {marginTop: spacing.sm, alignSelf: 'flex-start'},
-  footer: {paddingHorizontal: spacing.base, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth},
-  summary: {marginTop: spacing.base, padding: spacing.sm, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, gap: 2},
+  footer: {paddingHorizontal: spacing.base, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, width: '100%', maxWidth: 760, alignSelf: 'center'},
+  summary: {marginTop: spacing.base, padding: spacing.md, borderRadius: radius.lg, gap: 2},
 });

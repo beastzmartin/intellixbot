@@ -23,7 +23,7 @@ import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {useDisplayPrefs} from '../../../i18n';
 import {getFilePicker} from '../../../infrastructure/files/filePicker';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
@@ -487,7 +487,10 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
                 onPress={() => setTimePickerTarget('in')}
                 accessibilityRole="button"
                 accessibilityLabel="Pick check-in time"
-                style={[styles.timePickerTile, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+                style={({pressed}) => [
+                  styles.timePickerTile,
+                  {backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary},
+                ]}
               >
                 <View>
                   <Text variant="caption" color="secondary">Check-in time</Text>
@@ -499,7 +502,10 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
                 onPress={() => setTimePickerTarget('out')}
                 accessibilityRole="button"
                 accessibilityLabel="Pick check-out time"
-                style={[styles.timePickerTile, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+                style={({pressed}) => [
+                  styles.timePickerTile,
+                  {backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary},
+                ]}
               >
                 <View>
                   <Text variant="caption" color="secondary">Check-out time</Text>
@@ -783,7 +789,7 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
                     hour12: prefs.timeFormat !== '24H',
                   });
                   return (
-                    <View style={[styles.diffBox, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+                    <View style={[styles.diffBox, {backgroundColor: tokens.surfaceSecondary}]}>
                       <Text variant="labelSm" color="secondary">
                         Before vs Requested
                       </Text>
@@ -831,7 +837,7 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
                       Comments & Review History
                     </Text>
                     {(detailData?.comments ?? []).map((c, idx) => (
-                      <View key={String(c.id ?? idx)} style={[styles.commentBox, {borderColor: tokens.hairline}]}>
+                      <View key={String(c.id ?? idx)} style={[styles.commentBox, {backgroundColor: tokens.surfaceSecondary}]}>
                         <Text variant="caption" color="primary">
                           {String(c.comment ?? c.body ?? '')}
                         </Text>
@@ -994,7 +1000,12 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   topPad: {padding: spacing.base, paddingBottom: 0},
   filterPad: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   sectionTop: {marginTop: spacing.sm},
@@ -1002,8 +1013,7 @@ const styles = StyleSheet.create({
   timeRow: {flexDirection: 'row', gap: spacing.sm},
   timePickerTile: {
     flex: 1,
-    minHeight: 48,
-    borderWidth: hairlineWidth,
+    minHeight: sizes.control.md,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
@@ -1015,8 +1025,8 @@ const styles = StyleSheet.create({
   fieldGap: {gap: spacing.xs},
   sheetBody: {padding: spacing.base, gap: spacing.sm},
   spaceBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm},
-  diffBox: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs},
+  diffBox: {borderRadius: radius.md, padding: spacing.md, gap: spacing.xs},
   diffRow: {gap: 2},
   diffPayload: {gap: 4, paddingTop: spacing.xs},
-  commentBox: {borderWidth: hairlineWidth, borderRadius: radius.sm, padding: spacing.xs + 2},
+  commentBox: {borderRadius: radius.md, padding: spacing.sm},
 });

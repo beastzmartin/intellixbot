@@ -52,7 +52,7 @@ export function TeamMatrixPanel({
 
   const cellBg = (status: string, isFuture: boolean): string => {
     if (isFuture) {
-      return tokens.surfaceElevated;
+      return tokens.surfaceSecondary;
     }
     const sem = attendanceStatusSemantic(status);
     switch (sem) {
@@ -65,7 +65,7 @@ export function TeamMatrixPanel({
       case 'info':
         return tokens.semanticInfoSurface;
       default:
-        return tokens.surfaceElevated;
+        return tokens.surfaceTertiary;
     }
   };
 
@@ -178,7 +178,7 @@ const styles = StyleSheet.create({
   row: {flexDirection: 'row', alignItems: 'center', borderBottomWidth: hairlineWidth, paddingVertical: spacing.xs},
   empCol: {width: 150, paddingRight: spacing.sm},
   dayCol: {width: 34, alignItems: 'center', justifyContent: 'center', marginHorizontal: 1},
-  matrixCell: {minHeight: sizes.control.sm, borderRadius: radius.sm, borderWidth: hairlineWidth},
+  matrixCell: {minHeight: sizes.control.sm, borderRadius: radius.sm},
   sumCol: {width: 48, alignItems: 'flex-end', paddingLeft: spacing.xs},
   pageRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: spacing.sm},
 });

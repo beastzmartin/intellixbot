@@ -22,7 +22,34 @@ export function reviewMeta(status: string): {label: string; tone: Tone} | null {
 }
 
 export const stageName = (idea: Pick<IdeaItem, 'stageId'>, meta: IdeaMeta | null | undefined): string | null =>
-  meta?.stages.find(s => s.id === idea.stageId)?.name ?? null;
+  (meta?.stages ?? []).find(s => s.id === idea.stageId)?.name ?? null;
+
+export function ideaSpaceLabel(idea: Pick<IdeaItem, 'visibility' | 'sharedDepartments'>): string {
+  if (idea.visibility === 'PRIVATE') {
+    return 'Sketchpad';
+  }
+  if (idea.visibility === 'DEPARTMENTS') {
+    return (idea.sharedDepartments ?? [])[0]?.name ?? 'Team room';
+  }
+  return 'Open floor';
+}
+
+export function ideaDestinationLabel(
+  linkedTask: IdeaItem['linkedTask'] | null | undefined,
+  linkedTaskId: string | null | undefined,
+): string | null {
+  if (linkedTask?.removed) {
+    return 'Converted task removed';
+  }
+  const target = [linkedTask?.taskKey, linkedTask?.title].filter(Boolean).join(' · ');
+  if (target !== '') {
+    return `Open ${target}`;
+  }
+  if (linkedTaskId != null && linkedTaskId !== '') {
+    return 'Open converted task';
+  }
+  return null;
+}
 
 /** Stages a card may be moved to by hand; the converted column is only reached by converting. */
 export function moveTargets(idea: Pick<IdeaItem, 'stageId'>, meta: IdeaMeta | null | undefined) {

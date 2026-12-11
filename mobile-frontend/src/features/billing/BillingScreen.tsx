@@ -10,6 +10,7 @@
 import React from 'react';
 import {StyleSheet, View} from 'react-native';
 
+import {useCapability} from '../../access/usePermission';
 import {useScopedQuery} from '../../api/scoped';
 import {Text} from '../../design/components/Text';
 import {spacing} from '../../design/theme';
@@ -22,7 +23,8 @@ import {dateOnly, formatMinor, limitLine, renewalLine, seatsLine, statusOf} from
 
 export function BillingScreen(): React.JSX.Element {
   const scope = useScope();
-  const canView = scope.isPersonal || scope.grants.has('billing.view') || scope.grants.has('billing.manage');
+  // 'billing.read' (access/capabilities.ts): billing.view | billing.manage; personal workspaces always see their free plan.
+  const canView = useCapability('billing.read', scope) === 'allowed';
 
   const plan = useScopedQuery({scope, key: ['billing', 'plan'], enabled: canView, load: signal => loadPlanBilling(scope, signal)});
   const modular = useScopedQuery({

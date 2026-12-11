@@ -21,7 +21,7 @@ import {Sheet} from '../../../design/components/Sheet';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {
@@ -114,7 +114,7 @@ export function AiAssistantScreen({navigation}: Props): React.JSX.Element {
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
     >
-      <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
+      <View style={[styles.card, {backgroundColor: tokens.surfaceSecondary}]}>
         <View style={styles.rowBetween}>
           <Text variant="headingSm">Workspace AI status</Text>
           <View style={styles.statusActions}>
@@ -148,7 +148,7 @@ export function AiAssistantScreen({navigation}: Props): React.JSX.Element {
       )}
 
       {canUse && (
-        <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
+        <View style={[styles.card, {backgroundColor: tokens.surfaceSecondary}]}>
           <Text variant="headingSm">Quick AI writing assistant</Text>
           <View style={styles.modeRow}>
             {(['generate', 'summarize', 'rewrite', 'translate'] as const).map(m => (
@@ -192,7 +192,7 @@ export function AiAssistantScreen({navigation}: Props): React.JSX.Element {
           )}
 
           {output != null && (
-            <View style={[styles.outputBox, {borderColor: tokens.borderDefault, backgroundColor: tokens.canvas}]}>
+            <View style={[styles.outputBox, {backgroundColor: tokens.canvas}]}>
               <Text variant="labelSm" color="secondary">
                 Result
               </Text>
@@ -244,9 +244,15 @@ export function AiAssistantScreen({navigation}: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   container: {flex: 1},
-  content: {padding: spacing.base, gap: spacing.md, paddingBottom: spacing['2xl']},
+  content: {
+    padding: spacing.base,
+    gap: spacing.md,
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   card: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
     padding: spacing.base,
     gap: spacing.sm,
@@ -255,7 +261,6 @@ const styles = StyleSheet.create({
   statusActions: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   modeRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
   outputBox: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
     padding: spacing.md,
     gap: spacing.xs,

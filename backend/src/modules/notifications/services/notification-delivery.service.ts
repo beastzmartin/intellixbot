@@ -506,7 +506,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
   }
 
   private maskAddress(channel: string, address?: string | null): string {
-    if (!address) return channel === 'IN_APP' ? 'in-app-inbox' : 'device-tokens';
+    if (!address) return channel === 'IN_APP' ? 'in-app-inbox' : channel === 'PUSH' ? 'device-tokens' : 'no-address';
     if (address.includes('@')) {
       const [local, dom] = address.split('@');
       return `${local.slice(0, 2)}***@${dom}`;

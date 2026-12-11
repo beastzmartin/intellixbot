@@ -299,3 +299,15 @@ export const PROJECT_STATUSES = ['PLANNING', 'NOT_STARTED', 'IN_PROGRESS', 'ACTI
 export function label(v: string | null | undefined): string {
   return v == null ? '' : v.charAt(0) + v.slice(1).toLowerCase().replace(/_/g, ' ');
 }
+
+/** Numeric 0–100 progress when known and finite; null when untracked or omitted. */
+export function knownProgress(value: number | null | undefined): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return null;
+  }
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+export function isProjectOverdue(row: Pick<ProjectRow, 'dueDate' | 'status'>, now: number = Date.now()): boolean {
+  return row.dueDate != null && Date.parse(row.dueDate) < now && row.status !== 'COMPLETED' && row.status !== 'CANCELLED';
+}

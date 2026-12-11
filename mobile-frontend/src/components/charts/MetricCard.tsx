@@ -2,8 +2,7 @@ import React, {useContext} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 
 import {Text} from '../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../design/theme';
-import {fontFamilies} from '../../design/typography';
+import {radius, spacing, useTheme} from '../../design/theme';
 import {InPanelContext} from '../Panel';
 
 export type MetricTone = 'default' | 'danger' | 'success' | 'warning';
@@ -35,7 +34,7 @@ export function MetricCard({label, value, hint, tone = 'default', onPress}: Metr
           ? tokens.semanticWarning
           : tokens.textPrimary;
   const body = (
-    <View style={[styles.card, inPanel ? {backgroundColor: tokens.surfaceElevated, borderColor: 'transparent'} : {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+    <View style={[styles.card, {backgroundColor: inPanel ? tokens.surface : tokens.surfaceSecondary}]}>
       <Text variant="labelSm" color="secondary" numberOfLines={1}>
         {label}
       </Text>
@@ -78,12 +77,11 @@ const styles = StyleSheet.create({
   grid: {flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: spacing.md, gap: 0},
   cell: {width: '50%', padding: spacing.xs},
   card: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
     gap: 2,
     minHeight: 76,
   },
-  value: {fontFamily: fontFamilies.monoMedium, fontVariant: ['tabular-nums']},
+  value: {fontVariant: ['tabular-nums']},
 });

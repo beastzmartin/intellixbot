@@ -18,97 +18,149 @@
 
 export const graphiteTokens = {
   light: {
-    canvas: '#fafafa',
-    surface: '#ffffff',
-    surfaceElevated: '#f5f5f5',
+    canvas: '#FFFFFF',
+    surface: '#FFFFFF',
+    /** Graphite 2.0 elevated surface (#FAFAFC) above secondary #F5F5F7. */
+    surfaceElevated: '#FAFAFC',
+    surfaceSecondary: '#F5F5F7',
     /** Pressed / highlighted row or ghost control. */
-    surfacePressed: '#efeff3',
+    surfacePressed: '#ECEEF2',
+    surfaceTertiary: '#EFF0F2',
+    surfaceInverse: '#202124',
+    /** Chips, badges and pressed controls inside a graphite (surfaceInverse) widget. */
+    surfaceInverseRaised: '#34363B',
 
-    textPrimary: '#111112',
-    textSecondary: '#5e5e6c',
-    textMuted: '#71717f',
-    textDisabled: '#b4b4c0',
-    textInverse: '#ffffff',
-    textOnBrand: '#ffffff',
+    textPrimary: '#202124',
+    /**
+     * Graphite 2.0 reconciles #6B7280 to #666B75 so secondary copy passes
+     * WCAG AA >= 4.5:1 on both #FFFFFF (5.34:1) and #F5F5F7 (4.91:1).
+     */
+    textSecondary: '#666B75',
+    textMuted: '#666B75',
+    textTertiary: '#666B75',
+    textDisabled: '#8B9099',
+    textPlaceholder: '#666B75',
+    textInverse: '#FFFFFF',
+    /** Supporting text inside a graphite widget (10.0:1 on #202124, rule T2). */
+    textInverseSecondary: '#C9CCD2',
+    textOnBrand: '#FFFFFF',
 
-    borderDefault: '#e4e4ea',
-    borderStrong: '#cdcdd7',
-    borderFocus: '#3b3bff',
-    borderSubtle: '#efeff4',
+    borderDefault: '#E8E9ED',
+    borderStrong: '#8B9099',
+    borderFocus: '#234AFF',
+    borderSubtle: '#EFEFF3',
 
     /** Accent for links, selected states, focus and small marks. */
-    brandPrimary: '#3b3bff',
-    brandPrimaryHover: '#2d2de0',
-    brandPrimaryPressed: '#2424b8',
+    brandPrimary: '#234AFF',
+    brandPrimaryHover: '#193AD9',
+    brandPrimaryPressed: '#193AD9',
     /** Fill behind white labels (primary buttons, FAB, selected filled chips). */
-    brandFill: '#3b3bff',
-    brandFillPressed: '#2a2ad6',
+    brandFill: '#234AFF',
+    brandFillPressed: '#193AD9',
     /** Quiet tint for a selected tab, chip or row; pairs with brandPrimary text. */
-    brandSubtle: '#ececff',
+    brandSubtle: '#E9EEFF',
+    brandSubtlest: '#F4F6FF',
+    /** Accent inside a graphite widget: #234AFF fails there (2.68:1), #7B93FF is 5.72:1. */
+    brandOnInverse: '#7B93FF',
+    /** Warning text inside a surfaceInverse widget (e.g. the on-break timer): 8.5:1 on #202124. */
+    warningOnInverse: '#F0B23C',
 
-    semanticSuccess: '#15803d',
-    semanticWarning: '#b45309',
-    semanticDanger: '#b91c1c',
-    semanticInfo: '#2563eb',
+    statusSuccess: '#15803D',
+    statusWarning: '#B45309',
+    statusDanger: '#DC2626',
 
-    semanticSuccessSurface: '#f0fdf4',
-    semanticWarningSurface: '#fffbeb',
-    semanticDangerSurface: '#fef2f2',
-    semanticInfoSurface: '#eff6ff',
+    semanticSuccess: '#15803D',
+    semanticWarning: '#B45309',
+    /** Kept at #C42F3A so danger copy on #FDEBED stays >= 4.5:1 AA (4.79:1 vs 4.20:1). */
+    semanticDanger: '#C42F3A',
+    semanticInfo: '#234AFF',
+
+    semanticSuccessSurface: '#E8F7EE',
+    semanticWarningSurface: '#FFF2D0',
+    semanticDangerSurface: '#FDEBED',
+    semanticInfoSurface: '#E9EEFF',
 
     /** Fill behind white labels on destructive buttons. */
-    dangerFill: '#b91c1c',
-    dangerFillPressed: '#991b1b',
+    dangerFill: '#DC2626',
+    dangerFillPressed: '#B91C1C',
 
-    overlay: 'rgba(0, 0, 0, 0.4)',
-    skeleton: '#ececf0',
+    focusRing: '#234AFF',
+    selectionSurface: '#E9EEFF',
+    chartTrack: '#EAECEF',
+    chartGrid: '#E8E9ED',
+    chartNeutral: '#666B75',
+
+    overlay: 'rgba(17, 17, 20, 0.40)',
+    skeleton: '#EFF0F2',
     shadow: '#000000',
 
-    hairline: '#e4e4ea',
+    hairline: '#E8E9ED',
   },
   dark: {
-    canvas: '#141415',
-    surface: '#19191b',
-    surfaceElevated: '#222226',
-    surfacePressed: '#27272c',
+    canvas: '#111214',
+    surface: '#1A1B1F',
+    surfaceElevated: '#24262B',
+    surfaceSecondary: '#1A1B1F',
+    surfacePressed: '#2C2E35',
+    surfaceTertiary: '#24262B',
+    surfaceInverse: '#F2F3F5',
+    surfaceInverseRaised: '#E2E4E8',
 
-    textPrimary: '#f4f4f8',
-    textSecondary: '#a6a6b3',
-    textMuted: '#8a8a98',
-    textDisabled: '#4a4a55',
-    textInverse: '#111112',
-    textOnBrand: '#ffffff',
+    textPrimary: '#F2F3F5',
+    textSecondary: '#A1A1AA',
+    textMuted: '#A1A1AA',
+    textTertiary: '#8E939E',
+    textDisabled: '#5A5F69',
+    textPlaceholder: '#A1A1AA',
+    textInverse: '#111214',
+    /** Supporting text on the light inverse card used in dark mode. */
+    textInverseSecondary: '#4A4F59',
+    textOnBrand: '#FFFFFF',
 
-    borderDefault: '#2c2c33',
-    borderStrong: '#3d3d47',
-    borderFocus: '#8080ff',
-    borderSubtle: '#222228',
+    borderDefault: '#292B30',
+    borderStrong: '#8E939E',
+    borderFocus: '#7B93FF',
+    borderSubtle: '#24262B',
 
-    brandPrimary: '#8080ff',
-    brandPrimaryHover: '#9191ff',
-    brandPrimaryPressed: '#6b6bff',
-    brandFill: '#5555f0',
-    brandFillPressed: '#4646d6',
-    brandSubtle: '#202042',
+    brandPrimary: '#7B93FF',
+    brandPrimaryHover: '#95A8FF',
+    brandPrimaryPressed: '#617CFA',
+    brandFill: '#3355FF',
+    brandFillPressed: '#2A47E0',
+    brandSubtle: '#1C2550',
+    brandSubtlest: '#161B33',
+    brandOnInverse: '#234AFF',
+    /** Warning text on the light surfaceInverse of dark mode: semanticWarning (#F0B23C) is 1.9:1 there, this is 4.5:1 (UIX-028). */
+    warningOnInverse: '#B45309',
 
-    semanticSuccess: '#4ade80',
-    semanticWarning: '#fbbf24',
-    semanticDanger: '#f87171',
-    semanticInfo: '#60a5fa',
+    statusSuccess: '#3FC98C',
+    statusWarning: '#F0B23C',
+    statusDanger: '#FF6B73',
 
-    semanticSuccessSurface: '#052e16',
-    semanticWarningSurface: '#1c1500',
-    semanticDangerSurface: '#1f0505',
-    semanticInfoSurface: '#0a1628',
+    semanticSuccess: '#3FC98C',
+    semanticWarning: '#F0B23C',
+    semanticDanger: '#FF6B73',
+    semanticInfo: '#7B93FF',
 
-    dangerFill: '#dc2626',
-    dangerFillPressed: '#b91c1c',
+    semanticSuccessSurface: '#0E2A1E',
+    semanticWarningSurface: '#2B2108',
+    semanticDangerSurface: '#2D1316',
+    semanticInfoSurface: '#1C2550',
 
-    overlay: 'rgba(0, 0, 0, 0.6)',
-    skeleton: '#26262b',
+    dangerFill: '#D83B45',
+    dangerFillPressed: '#C42F3A',
+
+    focusRing: '#7B93FF',
+    selectionSurface: '#1C2550',
+    chartTrack: '#24262B',
+    chartGrid: '#292B30',
+    chartNeutral: '#A1A1AA',
+
+    overlay: 'rgba(0, 0, 0, 0.60)',
+    skeleton: '#24262B',
     shadow: '#000000',
 
-    hairline: '#2c2c33',
+    hairline: '#292B30',
   },
 } as const;
 

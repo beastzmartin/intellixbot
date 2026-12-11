@@ -16,9 +16,10 @@ import {ScrollView, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import type {ApiResult} from '../../../api/client';
-import {Chips, Field} from '../../../components/forms';
+import {ChipGroup as Chips} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
 import {Text} from '../../../design/components/Text';
+import {TextField as Field} from '../../../design/components/TextField';
 import {spacing, useTheme} from '../../../design/theme';
 import {sessionEntryPoints} from '../../../session';
 import {goBackTo, loadWizard, saveDraft, skipStep, submitStep, type StepInput} from '../api';
@@ -288,7 +289,13 @@ export function OnboardingWizardScreen({initial, loadError, onFinished}: Props):
 }
 
 const styles = StyleSheet.create({
-  container: {flexGrow: 1, paddingHorizontal: 24},
+  container: {
+    flexGrow: 1,
+    paddingHorizontal: spacing.lg,
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
+  },
   center: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24},
   title: {marginTop: spacing.xs, marginBottom: spacing.md},
   stack: {gap: spacing.md},

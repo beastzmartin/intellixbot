@@ -4,6 +4,16 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ---
 
+## [Unreleased] — 2026-12-11 — Mobile Graphite 2.0, More hub and Alerts & wallet
+
+### Added
+- Mobile 5-tab bar (Home, Tasks, Approvals, Projects, More) with a capability-driven More hub and a read-only Workspace administration group (DEC-336).
+- Mobile "Alerts & wallet" screen under More → Workspace administration: overview, sender modes, wallet alert and recent deliveries, each shown only with the matching permission (DEC-353 mobile parity).
+- Graphite 2.0 mobile design system, single-screen login, Home and task workflow redesign (DEC-333, DEC-335, DEC-338..DEC-341, DEC-345).
+
+### Changed
+- Backend navigation item `workload` now requires `workload.read`, the key the workload service asserts (DEC-336).
+
 ## [Unreleased]
 
 ### Added — Notification Command Center (`2026-12-11`, `DEC-353`)

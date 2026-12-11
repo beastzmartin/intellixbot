@@ -20,6 +20,7 @@ import {
   responseTypeMatches,
   validateUpload,
 } from '../../../src/features/tasks/collab/uploadRules';
+import {getAudioPlayer, resetAudioPlayerAdapter} from '../../../src/infrastructure/audio/audioPlayer';
 import {
   FILE_PICKER_UNAVAILABLE,
   getFilePicker,
@@ -186,5 +187,40 @@ describe('file picker adapter', () => {
     });
     expect(normalisePickedFile({uri: 'file:///x', name: 'a.txt'})).toBeNull();
     expect(normalisePickedFile(null)).toBeNull();
+  });
+});
+
+describe('voice comments schema and fail-closed audio playback', () => {
+  afterEach(() => resetAudioPlayerAdapter());
+
+  it('parses voice comment attachment metadata and transcript status while stripping author phone', () => {
+    const parsed = TaskCommentsSchema.parse([
+      {
+        id: 'vc1',
+        authorId: 'u1',
+        author: {id: 'u1', displayName: 'Ana', phoneNumber: '+910000000000'},
+        content: '',
+        voiceAttachmentId: 'att_voice_1',
+        voiceDurationSeconds: 42,
+        transcript: 'We verified site framing today.',
+        transcriptStatus: 'DONE',
+        createdAt: '2026-12-10T10:00:00.000Z',
+        replies: [],
+      },
+    ]);
+    expect(parsed[0]?.voiceAttachmentId).toBe('att_voice_1');
+    expect(parsed[0]?.voiceDurationSeconds).toBe(42);
+    expect(parsed[0]?.transcript).toBe('We verified site framing today.');
+    expect(parsed[0]?.transcriptStatus).toBe('DONE');
+    expect(JSON.stringify(parsed)).not.toContain('phoneNumber');
+  });
+
+  it('reports unavailable on native audio player without simulating playback when unlinked', async () => {
+    const updates: Array<{status: string; positionSeconds: number}> = [];
+    expect(getAudioPlayer().isSupported()).toBe(false);
+    const session = getAudioPlayer().createSession('att_voice_1', 15, s => updates.push(s));
+    await session.play();
+    expect(updates[0]).toMatchObject({status: 'unavailable', positionSeconds: 0});
+    session.dispose();
   });
 });

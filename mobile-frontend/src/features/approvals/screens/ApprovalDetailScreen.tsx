@@ -10,16 +10,19 @@ import {Image, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshContro
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useScopedQuery} from '../../../api/scoped';
-import {Field, MAX_COLUMN, Notice, Section, TextAction} from '../../../components/workflow';
+import {FlatSection as Section, Notice, TextAction} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
 import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {Icon} from '../../../design/components/Icon';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Sheet, SheetRow} from '../../../design/components/Sheet';
 import {SkeletonList} from '../../../design/components/Skeleton';
+import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {TextField} from '../../../design/components/TextField';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {attachmentImageSource} from '../../../infrastructure/downloads/secureAttachment';
+import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline';
 import type {ApprovalsStackParamList} from '../../../navigation/types';
 import {Avatar} from '../../account/Avatar';
 import {loadPeoplePage} from '../../directory/api';
@@ -28,10 +31,10 @@ import {useScope} from '../../workspaces';
 import {addApprovalComment} from '../api/approvalsApi';
 import {approvalsChanged} from '../bus';
 import {ApprovalActionSheet} from '../components/ApprovalActionSheet';
-import {TONE_TEXT} from '../components/ApprovalRow';
 import {ApprovalStageTimeline} from '../components/ApprovalStageTimeline';
 import {useApprovalDetail} from '../hooks/useApprovals';
 import {availableActions, classifyFailure, deadlineText, humanize, proposedChange, requestTitle, stamp, statusMeta, typeLabel, type ActionDef} from '../logic';
+import {dismissQueuedDecision, UNSENT_DECISION} from '../services/approvalOfflineService';
 import type {ApprovalDetails} from '../types';
 
 type Props = NativeStackScreenProps<ApprovalsStackParamList, 'ApprovalDetail'>;
@@ -102,7 +105,7 @@ function Attachments({files}: {files: NonNullable<ApprovalDetails['task']>['atta
             </View>
             {source != null &&
               (source.ok ? (
-                <Image source={source.source} style={[styles.preview, {backgroundColor: tokens.surfaceElevated}]} resizeMode="contain" accessibilityLabel={name} />
+                <Image source={source.source} style={[styles.preview, {backgroundColor: tokens.surfaceSecondary}]} resizeMode="contain" accessibilityLabel={name} />
               ) : (
                 <Text variant="bodySm" color="danger">
                   {source.message}
@@ -142,7 +145,23 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
   const [banner, setBanner] = useState<{text: string; tone: 'success' | 'warning' | 'danger'} | null>(null);
   const [comment, setComment] = useState('');
   const [posting, setPosting] = useState(false);
+  const [pendingOffline, setPendingOffline] = useState<OutboxMutation | null>(null);
   const postingRef = useRef(false);
+
+  useEffect(() => {
+    void outboxQueue.ensureLoaded();
+    return outboxQueue.subscribe(all => {
+      const match =
+        all.find(
+          m =>
+            m.kind === 'approval.decision' &&
+            m.accountId === scope.accountId &&
+            m.workspaceId === scope.workspaceId &&
+            (m.payload as {approvalId?: unknown})?.approvalId === approvalId,
+        ) ?? null;
+      setPendingOffline(match);
+    });
+  }, [approvalId, scope.accountId, scope.workspaceId]);
 
   useEffect(() => {
     if (workspaceId !== scope.workspaceId) {
@@ -207,23 +226,69 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
   const actions = stale ? {primary: [], more: []} : availableActions(detail);
   const checklistItems = task?.checklists.flatMap(c => c.items) ?? [];
   const requester = detail.requester.displayName ?? 'Member';
+  const isOverdue = deadline?.late === true || detail.displayStatus === 'OVERDUE';
+  const isEscalated = detail.escalatedAt != null || detail.displayStatus === 'ESCALATED' || detail.levels.some(l => l.escalatedAt != null);
+  const isDelegated =
+    detail.displayStatus === 'DELEGATED' ||
+    detail.levels.some(l => l.approvers.some(a => a.status === 'DELEGATED' || a.source === 'DELEGATION'));
+  const pendingDecisionName =
+    pendingOffline != null && typeof (pendingOffline.payload as {decision?: unknown})?.decision === 'string'
+      ? humanize((pendingOffline.payload as {decision: string}).decision)
+      : 'Decision';
 
   return (
     <KeyboardAvoidingView style={[styles.flex, {backgroundColor: tokens.canvas}]} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={insets.top + 44}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={query.refreshing} onRefresh={query.refresh} tintColor={tokens.brandPrimary} />}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          {paddingBottom: actions.primary.length > 0 || actions.more.length > 0 ? spacing['2xl'] + spacing.base : spacing.xl},
+        ]}
       >
         <View style={[styles.column, {backgroundColor: tokens.surface}]}>
           {stale && <Notice tone="warning" text="Could not reach the server. This may be out of date, and decisions need a connection." />}
+          {pendingOffline != null && (
+            <Notice
+              tone="warning"
+              text={`Unsent offline decision (${pendingDecisionName}) was NOT confirmed by the server. ${UNSENT_DECISION}`}
+            >
+              <Button label="Dismiss" size="sm" variant="secondary" onPress={() => void dismissQueuedDecision(pendingOffline.localMutationId)} />
+            </Notice>
+          )}
           {banner != null && <Notice tone={banner.tone} text={banner.text} />}
 
           <View style={styles.header}>
-            <Text variant="labelSm" color={TONE_TEXT[status.tone]} accessibilityLiveRegion="polite">
-              {status.label}
-              {detail.totalStages > 1 && (detail.status === 'PENDING' || detail.status === 'IN_REVIEW') ? ` · Level ${detail.currentStage} of ${detail.totalStages}` : ''}
-            </Text>
+            <View style={styles.headerBadges}>
+              <StatusTag label={status.label} semantic={status.tone} />
+              {detail.totalStages > 1 && (detail.status === 'PENDING' || detail.status === 'IN_REVIEW') && (
+                <StatusTag label={`Level ${detail.currentStage} of ${detail.totalStages}`} semantic="info" />
+              )}
+              {isOverdue && (
+                <View style={[styles.stateChip, {backgroundColor: tokens.semanticDangerSurface}]}>
+                  <Icon name="alert" size={12} color={tokens.semanticDanger} />
+                  <Text variant="caption" color="danger">
+                    {deadline?.text ?? 'Overdue'}
+                  </Text>
+                </View>
+              )}
+              {isEscalated && detail.displayStatus !== 'ESCALATED' && (
+                <View style={[styles.stateChip, {backgroundColor: tokens.semanticWarningSurface}]}>
+                  <Icon name="chevron-up" size={12} color={tokens.semanticWarning} />
+                  <Text variant="caption" color="warning">
+                    Escalated
+                  </Text>
+                </View>
+              )}
+              {isDelegated && detail.displayStatus !== 'DELEGATED' && (
+                <View style={[styles.stateChip, {backgroundColor: tokens.semanticInfoSurface}]}>
+                  <Icon name="users" size={12} color={tokens.brandPrimary} />
+                  <Text variant="caption" color="brand">
+                    Delegated
+                  </Text>
+                </View>
+              )}
+            </View>
             <Text variant="headingMd" accessibilityRole="header">
               {requestTitle(detail)}
             </Text>
@@ -363,7 +428,7 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
           )}
 
           {detail.decisions.length > 0 && (
-            <Section title="Decisions">
+            <Section title="Server-confirmed decisions">
               {detail.decisions.map(d => (
                 <View key={d.id} style={styles.entry}>
                   <Avatar name={d.approver.displayName} url={d.approver.avatarUrl} size={28} />
@@ -401,7 +466,7 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
             ))}
             {detail.actions.comment && !stale && (
               <View style={styles.stack}>
-                <Field label="Add a comment" value={comment} onChangeText={setComment} multiline maxLength={4000} />
+                <TextField label="Add a comment" tone="canvas" value={comment} onChangeText={setComment} multiline maxLength={4000} />
                 <View style={styles.end}>
                   <Button label="Post comment" size="md" variant="secondary" loading={posting} disabled={comment.trim() === ''} onPress={() => void postComment()} />
                 </View>
@@ -484,8 +549,10 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
 const styles = StyleSheet.create({
   flex: {flex: 1},
   content: {paddingBottom: spacing.xl},
-  column: {width: '100%', maxWidth: MAX_COLUMN, alignSelf: 'center'},
+  column: {width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   header: {padding: spacing.base, gap: spacing.xs},
+  headerBadges: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs},
+  stateChip: {flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: spacing.xs, paddingVertical: 2, borderRadius: radius.sm},
   line: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
   stack: {gap: spacing.xs},
   meta: {flexDirection: 'row', gap: spacing.md},
@@ -493,10 +560,10 @@ const styles = StyleSheet.create({
   checkItem: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   disclosureWrap: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm},
   entry: {flexDirection: 'row', gap: spacing.sm},
-  link: {minHeight: 44, justifyContent: 'center'},
+  link: {minHeight: sizes.control.md, justifyContent: 'center'},
   end: {alignItems: 'flex-end'},
   preview: {width: '100%', height: 240, borderRadius: radius.md},
   bar: {borderTopWidth: hairlineWidth, paddingHorizontal: spacing.base, paddingVertical: spacing.sm},
-  barRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, width: '100%', maxWidth: MAX_COLUMN, alignSelf: 'center'},
+  barRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   barButton: {flexGrow: 1},
 });
