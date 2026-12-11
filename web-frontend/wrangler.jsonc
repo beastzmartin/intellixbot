@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Must match the Worker's name in the Cloudflare dashboard (Workers Builds rejects a mismatch).
+  "name": "intellixbot-web",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "services": [
+    {
+      // Self-reference binding used by OpenNext; the service name must equal "name" above.
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "intellixbot-web"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

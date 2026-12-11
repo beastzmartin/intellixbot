@@ -6,6 +6,14 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Changed — Web frontend deployable to Cloudflare Workers (2026-12-11)
+
+- Upgraded `web-frontend` to Next.js 16.5.1 and React 19.3 (from 14.2.35 / 18.3) so `@opennextjs/cloudflare` accepts it (DEC-347).
+- Added `wrangler.jsonc`, `open-next.config.ts` (static-assets cache), `public/_headers`, and `cf:build` / `cf:preview` / `cf:deploy` / `cf:upload` / `cf:typegen` scripts; `typecheck` now runs `next typegen` first.
+- Removed the `lint` script: `next lint` no longer exists in Next 16 and the project had no ESLint config.
+- Fixed React 19 `useRef` typing in `src/app/ideas/page.tsx`.
+- Added `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
+
 ### Added & Fixed — Notifications overhaul and member lifecycle alerts (2026-12-10)
 
 - Added notifications for comment reactions, proof approved / sent back, temporary work locations, finished field visits, comp-off credit and expiry, leave/attendance conflicts, retro pay decisions, offboarding, workforce sync, module-access and permission changes, guest conversion, archiving, new direct reports and workload overload.

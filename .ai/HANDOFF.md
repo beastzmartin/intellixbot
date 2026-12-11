@@ -1,5 +1,13 @@
 # AI Agent Handoff Brief — 2026-12-10 (Notifications overhaul & member lifecycle alerts)
 
+# AI Agent Handoff Brief — 2026-12-11 (Web on Cloudflare Workers, Next.js 16.5.1)
+
+- **Branch** `chore/next16-cloudflare` in worktree `/Users/muzammil/Documents/tms-next-cloudflare` (from `main@ec37419`), own `web-frontend/node_modules`. Not merged, not deployed.
+- Next 14.2.35 -> 16.5.1, React 18 -> 19.3, OpenNext Cloudflare 1.20.20 + Wrangler 4.173.1 (DEC-347). Guide: `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
+- Before cut-over: backend CORS origin (CF-002) and Workers Builds build variables (CF-003). Run `npm ci` in any checkout that takes this branch.
+
+---
+
 - **Uncommitted** on `feat/mobile-app`. Report: `docs/audits/NOTIFICATIONS_MEMBER_LIFECYCLE_REPORT.md`. Decisions DEC-329..332; issues section 91 of `.ai/KNOWN_ISSUES.md`.
 - **No new migrations.** New env (optional): `NOTIFICATION_WORKLOAD_THRESHOLD` (default 25), `EVIDENCE_RETENTION_MODE=apply` (default report-only).
 - **Blocked**: dev DB has 6 pending migrations starting with a destructive one (DEVDB-001); not applied.

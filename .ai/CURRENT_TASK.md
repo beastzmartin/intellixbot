@@ -1,5 +1,11 @@
 # Active Task Specification
 
+## Completed (2026-12-11): Cloudflare Workers deployment fix: Next.js 14.2.35 -> 16.5.1 with OpenNext (DEC-347)
+
+- **Status**: `COMPLETE` & `VERIFIED` locally; branch `chore/next16-cloudflare`, not merged or deployed.
+- **Deliverables**: `web-frontend/package.json` + lockfile (next 16.5.1, react/react-dom 19.3.1, @types/react 19, @opennextjs/cloudflare 1.20.20, wrangler 4.173.1), `wrangler.jsonc`, `open-next.config.ts`, `public/_headers`, `.gitignore`, `tsconfig.json`/`next-env.d.ts` (Next 16 regenerated), `src/app/ideas/page.tsx` (React 19 `useRef` typing), `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
+- **Verification**: `.ai/PROGRESS.md` top entry.
+
 ## Completed (2026-12-10): Notifications overhaul, member lifecycle alerts & stabilization (DEC-329..332)
 
 - **Status**: `COMPLETE` & `VERIFIED`, not committed or deployed.

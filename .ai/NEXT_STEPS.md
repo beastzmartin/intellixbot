@@ -1,5 +1,11 @@
 # Prioritized Next Steps Queue
 
+## Web on Cloudflare Workers follow-ups (2026-12-11)
+
+1. Review and merge `chore/next16-cloudflare` into `main` (only `web-frontend/`, docs and `.ai/` changed).
+2. **Owner**: in Cloudflare Workers Builds set root `web-frontend`, build `npm run cf:build`, deploy `npx wrangler deploy`, and the build variables (CF-003).
+3. **Owner**: add the Worker origin to backend `CORS_ALLOWED_ORIGINS` on the VPS (CF-002), then sign in end to end on the Worker URL before moving DNS off Vercel.
+
 ## Notifications overhaul follow-ups (2026-12-10)
 
 1. **Owner**: DEVDB-001 — back up and apply pending dev migrations (first one drops automation tables), or leave as is.

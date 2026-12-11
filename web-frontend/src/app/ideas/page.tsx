@@ -79,7 +79,7 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
   const captureRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const sequence = useRef(0);
-  const saveTimer = useRef<ReturnType<typeof setTimeout>>();
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
   const fail = useCallback((err: unknown) => setNotice({ text: errorText(err), bad: true }), []);
@@ -157,7 +157,7 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
   }, [workspaceId, viewReady, query, effectiveView, page, month, version]);
 
   // Realtime events only say that something changed; data is refetched through the API
-  const realtimeTimer = useRef<ReturnType<typeof setTimeout>>();
+  const realtimeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useRealtimeChannel(`workspace:${workspaceId}`, {
     'idea.changed': () => {
       clearTimeout(realtimeTimer.current);

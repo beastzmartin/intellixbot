@@ -1,5 +1,10 @@
 # Project Milestone Progress & Verification Record
 
+## Web on Cloudflare Workers: Next.js 16.5.1 + OpenNext (2026-12-11)
+
+- **Status**: `COMPLETE` & `VERIFIED` locally on branch `chore/next16-cloudflare` (worktree `/Users/muzammil/Documents/tms-next-cloudflare`), not merged or deployed. DEC-347, issues section 98, guide `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
+- **Verification**: `npm run typecheck` 0 errors; `npm test` 245/245; `next build` 111/111 pages; `npm run cf:build` OK; `wrangler deploy --dry-run` 2.53 MiB gzip; `wrangler dev` smoke test: static pages cache HIT, dynamic routes 200, 404 page, `/api/v1/health` proxied to the VPS, login page hydrates with no client errors.
+
 ## Notifications overhaul, member lifecycle alerts & stabilization (2026-12-10)
 
 - **Status**: `COMPLETE` & `VERIFIED`, not committed. Report: `docs/audits/NOTIFICATIONS_MEMBER_LIFECYCLE_REPORT.md` (DEC-329..332).
