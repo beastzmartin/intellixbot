@@ -25,9 +25,12 @@ runs the same step itself.
 
 ## Cloudflare Workers Builds (Git integration) settings
 
-- **Root directory**: `web-frontend`
-- **Build command**: `npm run cf:build`
-- **Deploy command**: `npx wrangler deploy` (or `npx opennextjs-cloudflare deploy`)
+- **Root directory**: `web-frontend` in the monorepo; empty (repo root) in the standalone `beastzmartin/web-frontend` repo
+- **Build command**: `npm run build` (or `npm run cf:build`). `scripts/build.mjs` runs `opennextjs-cloudflare build` when
+  `WORKERS_CI=1` (set by Workers Builds) and a plain `next build` everywhere else; OpenNext calls `npx next build`
+  through `buildCommand` in `open-next.config.ts`, so it does not loop. A plain `next build` on Cloudflare fails the
+  deploy step with `Could not find compiled Open Next config`.
+- **Deploy command**: `npx wrangler deploy` (Wrangler detects OpenNext and runs `opennextjs-cloudflare deploy`, which also populates the cache)
 - **Non-production branch deploy command**: `npx wrangler versions upload`
 - **Node**: 20.9 or newer (set `NODE_VERSION=22` as a build variable if the image default is older).
 - **Worker name** in the dashboard must equal `name` in `wrangler.jsonc` (`intellixbot-web`). Change both places together,
