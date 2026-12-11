@@ -40,7 +40,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
       {site?.maintenance.mode === 'FULL' && <p className="bg-warning/15 px-4 py-2 text-center text-sm">{site.maintenance.message || 'The platform is under maintenance.'}</p>}
       <header className="border-b border-border">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5">
-          <Link href="/" className="flex items-center gap-2.5 text-lg font-bold tracking-tight">
+          <Link href="/home" className="flex items-center gap-2.5 text-lg font-bold tracking-tight">
             {site?.logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={site.logoUrl} alt="" className="h-8 w-auto" />

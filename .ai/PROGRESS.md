@@ -2,6 +2,8 @@
 
 ## Web on Cloudflare Workers: Next.js 16.5.1 + OpenNext (2026-12-11)
 
+- **Root redirect (owner request)**: `/` -> `/login` (signed out) or `/dashboard` (signed in), client-side because the refresh cookie is scoped to `/api/v1/auth/refresh`; landing moved to `/home`. Verified signed-out path on local Worker; signed-in path uses the same `useAuth` check the old landing page used.
+
 - **Status**: `COMPLETE` & `VERIFIED` locally on branch `chore/next16-cloudflare` (worktree `/Users/muzammil/Documents/tms-next-cloudflare`), not merged or deployed. DEC-353, issues section 99, guide `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
 - **Verification**: `npm run typecheck` 0 errors; `npm test` 245/245; `next build` 111/111 pages; `npm run cf:build` OK; `wrangler deploy --dry-run` 2.53 MiB gzip; `wrangler dev` smoke test: static pages cache HIT, dynamic routes 200, 404 page, `/api/v1/health` proxied to the VPS, login page hydrates with no client errors.
 

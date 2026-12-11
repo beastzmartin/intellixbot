@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { FeatureList, useSite } from '@/components/public/PublicShell';
 import { useAuth } from '@/lib/auth/AuthContext';
 
-/** Signed-in people go straight to their work; visitors see the product. */
+/** Product overview at /home. The site root (/) sends visitors to /login and signed-in people to /dashboard. */
 export default function HomePage() {
   const { isAuthenticated, isLoading } = useAuth();
   const router = useRouter();

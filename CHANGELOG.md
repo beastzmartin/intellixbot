@@ -6,6 +6,10 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Changed — Site root opens sign-in (2026-12-11)
+
+- `/` now sends visitors to `/login` and signed-in users to `/dashboard`; the product overview moved from `/` to `/home`, and the public header logo links to `/home`.
+
 ### Changed — Web frontend deployable to Cloudflare Workers (2026-12-11)
 
 - Upgraded `web-frontend` to Next.js 16.5.1 and React 19.3 (from 14.2.35 / 18.3) so `@opennextjs/cloudflare` accepts it (DEC-353).
