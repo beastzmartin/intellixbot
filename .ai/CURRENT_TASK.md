@@ -6,6 +6,14 @@
 - **Deliverables**: `web-frontend/package.json` + lockfile (next 16.5.1, react/react-dom 19.3.1, @types/react 19, @opennextjs/cloudflare 1.20.20, wrangler 4.173.1), `wrangler.jsonc`, `open-next.config.ts`, `public/_headers`, `.gitignore`, `tsconfig.json`/`next-env.d.ts` (Next 16 regenerated), `src/app/ideas/page.tsx` (React 19 `useRef` typing), `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
 - **Verification**: `.ai/PROGRESS.md` top entry.
 
+## Completed (2026-12-11): Completion & Approval Engine 2.0 remediation (DEC-347..350)
+
+- **Status**: `COMPLETE` & `VERIFIED` on branch `fix/completion-engine-2` (worktree `/Users/muzammil/Documents/tms-completion-engine`); not merged, pushed or deployed.
+- **Deliverables**: FIX-01..FIX-10, see `docs/audits/COMPLETION_ENGINE_2_REMEDIATION_REPORT.md` §5; migration `20270118000000_task_completion_cycle`.
+- **Verification**: `.ai/PROGRESS.md` top entry.
+- **Follow-up (same day)**: FIX-07 made fully atomic (DEC-352); mobile evidence capture (GPS, form answers, photo slots); owner kept owner self-review (DEC-351).
+- **Owner**: merge, push, deploy.
+
 ## Completed (2026-12-10): Notifications overhaul, member lifecycle alerts & stabilization (DEC-329..332)
 
 - **Status**: `COMPLETE` & `VERIFIED`, not committed or deployed.

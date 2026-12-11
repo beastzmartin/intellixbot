@@ -52,6 +52,7 @@ import { TimeTrackingService } from '../../time-tracking/services/time-tracking.
 import { WorkloadService } from '../../workload/services/workload.service';
 import { ApprovalsService } from '../../approvals/services/approvals.service';
 import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
+import { nextCompletionCycleData } from '../domain/completion-lifecycle';
 import {
   CreateTaskDto,
   UpdateTaskDto,
@@ -3294,6 +3295,30 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    // An edit that also completes the task is saved in one transaction with the completion. A move and label changes
+    // are written by their own services outside it, so they cannot be undone if the completion is refused: those
+    // are saved first, in their own request.
+    if (dto.statusId && dto.statusId !== task.statusId && this.completionEngine) {
+      const target = await this.prisma.taskStatus.findUnique({ where: { id: dto.statusId }, select: { category: true } });
+      if (target?.category === 'DONE') {
+        const targetProj = dto.projectId !== undefined ? dto.projectId || null : task.projectId;
+        const moving = targetProj !== task.projectId || Boolean(dto.taskListId && dto.taskListId !== task.taskListId);
+        const currentLabels = new Set<string>((task.labels || []).map((l: any) => l.labelId || l.label?.id).filter(Boolean));
+        const relabeling =
+          Boolean(dto.inlineTags?.length) ||
+          (dto.labelIds !== undefined &&
+            (dto.labelIds.length !== currentLabels.size || dto.labelIds.some((id) => !currentLabels.has(id))));
+        if (moving || relabeling) {
+          throw new BadRequestException({
+            code: 'COMPLETE_SEPARATELY',
+            message: moving
+              ? 'Save the move first, then complete the task.'
+              : 'Save the label changes first, then complete the task.',
+          });
+        }
+      }
+    }
+
     // Handle explicit Project / TaskList move safely first if target changed
     if (dto.projectId !== undefined || dto.taskListId !== undefined) {
       const targetProjId = dto.projectId !== undefined ? dto.projectId || null : task.projectId;
@@ -3345,6 +3370,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
                 source: 'MANUAL',
               });
             }
+            // Other fields ride along: refuse the whole edit before anything is saved when completing would fail
+            await this.completionEngine.assertCompletionAllowed(userId, taskId, dto.statusId);
             pendingDoneStatusId = dto.statusId;
           } else {
             if (this.checklistsService) {
@@ -3510,11 +3537,16 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     }
 
     const changedFields: string[] = [];
+    // Moving a completed task back to an open status is a reopen: it starts the next completion cycle
+    const leavingDone = Boolean(newStatusCategory && task.status?.category === 'DONE' && newStatusCategory !== 'DONE');
 
+    // Set when this edit also completed the task inside the transaction below
+    let completedInEdit: { completedTask: any; previousCategory: string } | null = null;
     const updated = await this.prisma.$transaction(async (tx) => {
       const res = await tx.task.update({
         where: { id: taskId },
         data: {
+          ...(leavingDone ? nextCompletionCycleData(task) : {}),
           title: dto.title !== undefined ? dto.title.trim() : undefined,
           description: dto.description,
           descriptionFormat: dto.descriptionFormat,
@@ -3694,8 +3726,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       await logScalarDiff('requiresApproval', 'task.updated', task.requiresApproval, dto.requiresApproval);
       await logScalarDiff('requiresCompletionProof', 'task.updated', task.requiresCompletionProof, dto.requiresCompletionProof);
 
+      // Completing as part of this edit: checked against the edited task and written in the same commit. A refused
+      // completion throws here, which rolls the whole edit back.
+      if (pendingDoneStatusId && this.completionEngine) {
+        const done = await this.completionEngine.completeInTransaction(tx, userId, taskId, pendingDoneStatusId);
+        if (!done.deferred) completedInEdit = { completedTask: done.completedTask, previousCategory: done.previousCategory };
+      }
+
       return res;
-    });
+    }, pendingDoneStatusId ? { timeout: 30_000, maxWait: 15_000 } : undefined);
 
     // Post-transaction non-destructive sync via modular services
     if ((dto.labelIds !== undefined || dto.inlineTags !== undefined) && this.labelsService) {
@@ -3897,7 +3936,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
+    if (completedInEdit && this.completionEngine) {
+      const { completedTask, previousCategory } = completedInEdit;
+      return this.completionEngine.finishTransactionalCompletion(userId, completedTask, previousCategory);
+    }
     if (pendingDoneStatusId && this.completionEngine) {
+      // Only an automatically granted approval was missing: the engine records it and completes after the commit
       return this.completionEngine.completeTaskAuthoritatively(userId, taskId, {
         targetDoneStatusId: pendingDoneStatusId,
         source: 'MANUAL',
@@ -4179,6 +4223,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       if (devTask.projectId && this.projectAccess) {
         await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'create_edit_tasks');
       }
+      const devCategory =
+        devTask.status?.category ??
+        this.devStore.ensureStatuses(devTask.workspaceId).find((st: any) => st.id === devTask.statusId)?.category;
+      if (devCategory !== 'DONE') {
+        throw new ConflictException({ code: 'TASK_NOT_COMPLETED', message: 'This task is not completed, so there is nothing to reopen.' });
+      }
+      devTask.completionCycle = (devTask.completionCycle ?? 1) + 1;
+      devTask.completionProofStatus = 'NONE';
+      devTask.completionProofSubmittedAt = null;
       const statuses = this.devStore.ensureStatuses(devTask.workspaceId);
       const activeStatus =
         statuses.find((s) => s.category === 'ACTIVE' || s.category === 'NOT_STARTED') ||
@@ -4226,6 +4279,11 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         ownerId: true,
         departmentId: true,
         deletedAt: true,
+        isArchived: true,
+        completionCycle: true,
+        requiresClientApproval: true,
+        clientApprovalStatus: true,
+        status: { select: { category: true } },
       },
     });
 
@@ -4241,6 +4299,10 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     );
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
+    }
+    // Only a completed task can be reopened; reopening an open one would reset its status and progress
+    if (task.status?.category !== 'DONE') {
+      throw new ConflictException({ code: 'TASK_NOT_COMPLETED', message: 'This task is not completed, so there is nothing to reopen.' });
     }
     await this.approvalGate?.reopen(userId, taskId);
 
@@ -4261,17 +4323,22 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException({ code: 'NO_ACTIVE_STATUS', message: 'No active status found.' });
     }
 
-    const updated = await this.prisma.task.update({
-      where: { id: taskId },
+    // One conditional write: of two reopens at once only one starts the next completion cycle
+    const won = await this.prisma.task.updateMany({
+      where: { id: taskId, completionCycle: task.completionCycle ?? 1, status: { category: 'DONE' } },
       data: {
+        ...nextCompletionCycleData(task),
         statusId: targetStatus.id,
         completedAt: null,
         checklistAutoCompleted: false,
         progress: 0,
         version: { increment: 1 },
       },
-      include: { status: true },
     });
+    if (!won.count) {
+      throw new ConflictException({ code: 'TASK_NOT_COMPLETED', message: 'This task was reopened or changed a moment ago. Refresh to see it.' });
+    }
+    const updated = await this.prisma.task.findUniqueOrThrow({ where: { id: taskId }, include: { status: true } });
     await this.approvalGate?.reopened(taskId);
     await this.taskRemindersService?.rescheduleForTask(taskId).catch(() => null);
 
@@ -4943,6 +5010,11 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         externalUrl: dto.externalUrl,
         proofData: dto.proofData,
         attachments: dto.attachments,
+        // Evidence v2 (location, signature, form values) is validated by the engine against the task's rules
+        evidence: dto.evidence,
+        expectedProofVersion: dto.expectedProofVersion,
+        completionCycle: dto.completionCycle,
+        idempotencyKey: dto.idempotencyKey,
       });
     }
     const devTask = this.devStore?.tasks.get(taskId);

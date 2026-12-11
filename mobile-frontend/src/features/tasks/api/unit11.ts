@@ -114,7 +114,7 @@ export function fetchReminderLogs(scope: ConfirmedScope, taskId: string, signal:
 
 // ---------------------------------------------------------------- readiness & proof
 
-/** GET /tasks/{id}/completion-readiness (no permission check beyond task access; a PERMISSIONS blocker says if completion is denied). */
+/** GET /tasks/{id}/completion-readiness (the task must be readable; read-only; a PERMISSIONS blocker says if completion is denied). */
 export function fetchCompletionReadiness(scope: ConfirmedScope, taskId: string, signal: Signal): Promise<ApiResult<CompletionReadiness> | null> {
   return scopedRead(scope, apiPaths.taskCompletionReadiness(taskId), CompletionReadinessSchema, {signal});
 }
@@ -125,13 +125,29 @@ export interface ProofAttachmentInput {
   mimeType: string;
   sizeBytes: number;
   mediaType?: 'PHOTO' | 'VIDEO' | 'DOCUMENT' | 'VOICE_NOTE' | 'FILE';
+  /** Evidence v2 photo slot key (before, after, …). */
+  slot?: string;
+  /** Where the file came from; files already on the task are FILE. */
+  captureSource?: 'CAMERA' | 'GALLERY' | 'FILE';
 }
 
 /** POST /tasks/{id}/completion-proof (task.update + project edit). Online only. */
 export function submitCompletionProof(
   scope: ConfirmedScope,
   taskId: string,
-  body: {proofType?: string; notes?: string; externalUrl?: string; attachments?: ProofAttachmentInput[]},
+  body: {
+    proofType?: string;
+    notes?: string;
+    externalUrl?: string;
+    attachments?: ProofAttachmentInput[];
+    /** Evidence v2: {location, signature, formValues}; device GPS is reported evidence, checked by the server. */
+    evidence?: Record<string, unknown>;
+    /** Latest proof version seen in this cycle (0 = none); newer on the server → 409 PROOF_VERSION_CONFLICT. */
+    expectedProofVersion?: number;
+    completionCycle?: number;
+    /** Reuse the same key when retrying after a dropped connection: the proof is stored once. */
+    idempotencyKey?: string;
+  },
 ) {
   return scopedWrite(scope, apiPaths.taskCompletionProof(taskId), ProofWriteSchema, {method: 'POST', body});
 }
@@ -145,7 +161,7 @@ export function fetchCompletionProofs(scope: ConfirmedScope, taskId: string, sig
 export function reviewCompletionProof(
   scope: ConfirmedScope,
   taskId: string,
-  body: {decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT'; comment?: string; rejectionReason?: string},
+  body: {decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT'; comment?: string; rejectionReason?: string; proofId?: string},
 ) {
   return scopedWrite(scope, apiPaths.taskCompletionProofReview(taskId), ProofWriteSchema, {method: 'POST', body});
 }

@@ -6,6 +6,12 @@
 2. **Owner**: in Cloudflare Workers Builds set root `web-frontend`, build `npm run cf:build`, deploy `npx wrangler deploy`, and the build variables (CF-003).
 3. **Owner**: add the Worker origin to backend `CORS_ALLOWED_ORIGINS` on the VPS (CF-002), then sign in end to end on the Worker URL before moving DNS off Vercel.
 
+## Completion Engine 2.0 follow-ups (2026-12-11)
+
+1. **Owner**: approve a camera module and a signature-capture approach for mobile (CMP-015).
+2. Merge `fix/completion-engine-2` into `feat/mobile-app` (hunk care: `task.dto.ts`, `openapi.json`, generated mobile types, `.ai/`), push, deploy backend (`deploy-backend.sh` runs the additive migration) and web.
+3. Run `src/scripts/report-completion-integrity.ts` on production after deploy (read-only).
+
 ## Notifications overhaul follow-ups (2026-12-10)
 
 1. **Owner**: DEVDB-001 — back up and apply pending dev migrations (first one drops automation tables), or leave as is.

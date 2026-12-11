@@ -5,6 +5,13 @@
 - **Status**: `COMPLETE` & `VERIFIED` locally on branch `chore/next16-cloudflare` (worktree `/Users/muzammil/Documents/tms-next-cloudflare`), not merged or deployed. DEC-347, issues section 98, guide `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
 - **Verification**: `npm run typecheck` 0 errors; `npm test` 245/245; `next build` 111/111 pages; `npm run cf:build` OK; `wrangler deploy --dry-run` 2.53 MiB gzip; `wrangler dev` smoke test: static pages cache HIT, dynamic routes 200, 404 page, `/api/v1/health` proxied to the VPS, login page hydrates with no client errors.
 
+## Completion & Approval Engine 2.0 remediation (DEC-347..350, 2026-12-11)
+
+- **Status**: `COMPLETE` & `VERIFIED`, committed on `fix/completion-engine-2` only. Report: `docs/audits/COMPLETION_ENGINE_2_REMEDIATION_REPORT.md`.
+- **Verified**: backend tsc 0; unit+integration 97 suites 1036/1036 after one stale reopen assertion was updated (`tasks.service.spec.ts`); new `completion-engine-2.spec.ts` 34/34; PG16 E2E `completion-engine-2-postgres` 8/8, task-location 10/10, hierarchy-baseline 4/4, prompt6 2/2, prompt2 3/3, prompt4 2/2, approvals 53/54 and part08b-http 0/1 (both failures pre-existing on `ec37419`, TEST-003); web tsc 0; mobile tsc 0, part11 75/75, `check:api-drift` OK; migration applied to a fresh `task_management_completion_test`.
+- **Follow-up**: FIX-07 in one transaction (E2E 11/11 incl. rollback of a rule switched on in the same edit); mobile evidence capture with `evidence-draft.test.ts`; mobile full suite 1126 passed (12 env-gated skipped), tsc 0, drift OK.
+- **Not done**: deploy; mobile live-camera slots and signature (CMP-015).
+
 ## Notifications overhaul, member lifecycle alerts & stabilization (2026-12-10)
 
 - **Status**: `COMPLETE` & `VERIFIED`, not committed. Report: `docs/audits/NOTIFICATIONS_MEMBER_LIFECYCLE_REPORT.md` (DEC-329..332).

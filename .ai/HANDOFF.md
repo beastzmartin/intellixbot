@@ -1,3 +1,13 @@
+# AI Agent Handoff Brief — 2026-12-11 (Completion & Approval Engine 2.0 remediation)
+
+- **Committed** on branch `fix/completion-engine-2` in worktree `/Users/muzammil/Documents/tms-completion-engine` (based on `ec37419`); not merged, pushed or deployed. Report: `docs/audits/COMPLETION_ENGINE_2_REMEDIATION_REPORT.md`. Decisions DEC-347..350; issues section 98.
+- **Migration**: `20270118000000_task_completion_cycle` (additive; rollback in `backend/prisma/rollbacks/`).
+- **Follow-up commit**: atomic edit + complete (DEC-352), mobile evidence capture, owner self-review kept (DEC-351).
+- **Careful when merging**: the main checkout holds other sessions' uncommitted edits to `task.dto.ts`, `contracts/api/openapi.json`, `mobile-frontend/src/api/generated/openapi.ts` and `.ai/`; merge hunk by hunk.
+- **Worktree note**: its `backend/node_modules` links to the main folder's except `@prisma/client` and `.prisma`, which are local copies generated from this branch's schema.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-10 (Notifications overhaul & member lifecycle alerts)
 
 # AI Agent Handoff Brief — 2026-12-11 (Web on Cloudflare Workers, Next.js 16.5.1)

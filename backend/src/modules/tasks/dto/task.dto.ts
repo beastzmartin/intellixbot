@@ -17,6 +17,7 @@ import {
   Max,
   ValidateNested,
   IsISO8601,
+  IsObject,
   ValidateIf,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -2109,8 +2110,26 @@ export class SubmitTaskCompletionProofDto {
     type: Object,
   })
   @IsOptional()
-  @Allow()
+  @IsObject()
   evidence?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ description: 'Latest proof version the client saw in the current completion cycle (0 = none). A newer one on the server answers 409 PROOF_VERSION_CONFLICT.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  expectedProofVersion?: number;
+
+  @ApiPropertyOptional({ description: 'Completion cycle the client saw. A different one (the task was reopened) answers 409 COMPLETION_CYCLE_CHANGED.' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  completionCycle?: number;
+
+  @ApiPropertyOptional({ description: 'Client idempotency key: a retry with the same key and payload returns the stored proof; a different payload answers 409 IDEMPOTENCY_KEY_REUSED.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  idempotencyKey?: string;
 }
 
 export class ReviewTaskCompletionProofDto {
@@ -2129,6 +2148,12 @@ export class ReviewTaskCompletionProofDto {
   @IsString()
   @MaxLength(1500)
   rejectionReason?: string;
+
+  @ApiPropertyOptional({ description: 'Proof the reviewer looked at. When a newer proof exists the review answers 409 PROOF_VERSION_CONFLICT.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  proofId?: string;
 }
 
 export class VerifyTaskLocationDto {

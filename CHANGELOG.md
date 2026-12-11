@@ -14,6 +14,19 @@ All notable changes, architectural decisions, and project milestones are recorde
 - Fixed React 19 `useRef` typing in `src/app/ideas/page.tsx`.
 - Added `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
 
+### Fixed & Security — Completion & Approval Engine 2.0 (2026-12-11)
+
+- Fixed: Evidence V2 (GPS, signature, form values) sent with completion proof was dropped before validation; it is now validated and stored.
+- Security: completion readiness requires read access to the task, never changes approvals and no longer returns raw proof (notes, files, GPS, signature) or names of prerequisites the caller cannot see.
+- Fixed: proof decisions are recorded once and cannot be overwritten; proof can only be submitted by people who may edit the task, while it is open.
+- Added: completion cycles — a reopen starts a new cycle that needs fresh proof and a fresh client approval; history is kept. Reopening an open task is refused.
+- Fixed: concurrent completions, reviews, proof submissions and reopens resolve to exactly one outcome with truthful answers (409 `COMPLETION_IN_PROGRESS`, `PROOF_ALREADY_REVIEWED`, `PROOF_VERSION_CONFLICT`, `TASK_NOT_COMPLETED`, `COMPLETION_CYCLE_CHANGED`).
+- Fixed: a completion status must be a DONE status of the task's own workspace at the moment of completion; approved completions that do not complete the task are no longer recorded as done.
+- Added: optional `idempotencyKey`, `expectedProofVersion`, `completionCycle` on proof submission and `proofId` on review; readiness contract fields (`readiness`, `requirements`, `proof.verificationMode`, `nextAction`); read-only `report-completion-integrity.ts`.
+- Migration: `20270118000000_task_completion_cycle` (additive).
+- Fixed: an edit that also completes the task is saved and completed in one transaction; when completion is refused nothing of the edit is kept. Moves and label changes are saved separately (`COMPLETE_SEPARATELY`).
+- Added (mobile): evidence capture in the proof panel — GPS reading, form answers, photo slots from the task's photos; live-camera slots and signatures point to the web app.
+
 ### Added & Fixed — Notifications overhaul and member lifecycle alerts (2026-12-10)
 
 - Added notifications for comment reactions, proof approved / sent back, temporary work locations, finished field visits, comp-off credit and expiry, leave/attendance conflicts, retro pay decisions, offboarding, workforce sync, module-access and permission changes, guest conversion, archiving, new direct reports and workload overload.

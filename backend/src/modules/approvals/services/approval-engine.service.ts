@@ -1461,22 +1461,23 @@ export class ApprovalEngineService implements OnModuleInit {
   }
 
   /** The state of the completion checkpoint of a task. */
-  async completionState(ctx: TaskContext): Promise<{ required: boolean; satisfied: boolean; request: ApprovalRequest | null; selection: Selection | null; changed: string[] }> {
-    const list = await this.prisma.approvalRequest.findMany({ where: { taskId: ctx.taskId!, checkpoint: 'COMPLETION', status: { in: [...ACTIVE_REQUEST, 'APPROVED', 'REJECTED'] } }, orderBy: { requestedAt: 'desc' }, take: 5 });
+  /** `db`: a caller's transaction, so uncommitted edits of the task are what drift is measured against. */
+  async completionState(ctx: TaskContext, db: Tx | PrismaService = this.prisma): Promise<{ required: boolean; satisfied: boolean; request: ApprovalRequest | null; selection: Selection | null; changed: string[] }> {
+    const list = await db.approvalRequest.findMany({ where: { taskId: ctx.taskId!, checkpoint: 'COMPLETION', status: { in: [...ACTIVE_REQUEST, 'APPROVED', 'REJECTED'] } }, orderBy: { requestedAt: 'desc' }, take: 5 });
     const active = list.find((r) => ACTIVE_REQUEST.includes(r.status));
     if (active) return { required: true, satisfied: false, request: active, selection: null, changed: [] };
     const approved = list.find((r) => r.status === 'APPROVED' && !r.invalidatedAt);
     if (approved) {
-      const changed = await this.drift(approved);
+      const changed = await this.drift(approved, db);
       if (!changed.length) return { required: true, satisfied: true, request: approved, selection: null, changed: [] };
       return { required: true, satisfied: false, request: approved, selection: null, changed };
     }
-    const settings = await this.context.settings(ctx.workspaceId);
+    const settings = await this.context.settings(ctx.workspaceId, db);
     const rejected = list.find((r) => r.status === 'REJECTED') || null;
     if (!settings.enabled) return { required: false, satisfied: true, request: null, selection: null, changed: [] };
     // Approved before requests were kept
     if (ctx.task?.approvalStatus === 'APPROVED' && !list.length) return { required: true, satisfied: true, request: null, selection: null, changed: [] };
-    const selection = await this.rules.select(ctx, 'COMPLETION', { explicit: Boolean(ctx.task?.requiresApproval) });
+    const selection = await this.rules.select(ctx, 'COMPLETION', { explicit: Boolean(ctx.task?.requiresApproval), db });
     return { required: Boolean(selection.definition), satisfied: !selection.definition, request: rejected, selection, changed: [] };
   }
 }

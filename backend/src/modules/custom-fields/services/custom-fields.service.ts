@@ -250,15 +250,15 @@ export class CustomFieldsService {
     departmentId: string | null;
     taskType: string;
     parentTaskId?: string | null;
-  }): Promise<Required<TaskFieldContext>> {
+  }, db: Prisma.TransactionClient | PrismaService = this.prisma): Promise<Required<TaskFieldContext>> {
     const own = async (id: string, main: string | null) => {
-      const rows = await this.prisma.taskDepartment.findMany({ where: { taskId: id }, select: { departmentId: true } });
+      const rows = await db.taskDepartment.findMany({ where: { taskId: id }, select: { departmentId: true } });
       return [...new Set([...(main ? [main] : []), ...rows.map((r) => r.departmentId)])];
     };
     let departmentIds = await own(task.id, task.departmentId);
     let parent = task.parentTaskId || null;
     for (let depth = 0; departmentIds.length === 0 && parent && depth < 5; depth++) {
-      const up = await this.prisma.task.findUnique({ where: { id: parent }, select: { id: true, departmentId: true, parentTaskId: true } });
+      const up = await db.task.findUnique({ where: { id: parent }, select: { id: true, departmentId: true, parentTaskId: true } });
       if (!up) break;
       departmentIds = await own(up.id, up.departmentId);
       parent = up.parentTaskId;
@@ -1237,15 +1237,15 @@ export class CustomFieldsService {
     taskType: string;
     parentTaskId?: string | null;
     createdAt: Date;
-  }): Promise<Array<{ id: string; name: string; fieldType: string }>> {
+  }, db: Prisma.TransactionClient | PrismaService = this.prisma): Promise<Array<{ id: string; name: string; fieldType: string }>> {
     if (task.parentTaskId) return [];
     const fields = (await this.fieldsOf(task.workspaceId)).filter(
       (f) => f.isRequired && (!f.requiredSince || task.createdAt >= f.requiredSince),
     );
     if (fields.length === 0) return [];
     const [ctx, stored] = await Promise.all([
-      this.contextOfTask(task),
-      this.prisma.taskCustomFieldValue.findMany({ where: { taskId: task.id, workspaceId: task.workspaceId } }),
+      this.contextOfTask(task, db),
+      db.taskCustomFieldValue.findMany({ where: { taskId: task.id, workspaceId: task.workspaceId } }),
     ]);
     const current = new Map(stored.map((v) => [v.customFieldId, v.value]));
     return fields

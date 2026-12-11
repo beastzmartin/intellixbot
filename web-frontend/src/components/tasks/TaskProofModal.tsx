@@ -353,9 +353,19 @@ export function TaskProofModal({
     return okAny ? [] : requiredTypes;
   }, [requiredTypes, proofMode, uploadedReadyAttachments, externalUrl, notes]);
 
+  // One key per submission attempt: a retried or double-clicked submit stores the proof once
+  const submitKeyRef = useRef<string | null>(null);
+  const reloadHistory = (taskId: string) =>
+    tasksApi
+      .listCompletionProofs(taskId)
+      .then((rows) => setProofHistory(Array.isArray(rows) ? rows : []))
+      .catch(() => undefined);
+  // Someone else changed the proof or the task meanwhile: show the current state instead of a stale one
+  const STALE = ['PROOF_VERSION_CONFLICT', 'PROOF_ALREADY_REVIEWED', 'TASK_ALREADY_COMPLETED', 'COMPLETION_CYCLE_CHANGED'];
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!task?.id) return;
+    if (!task?.id || submitting) return;
     if (anyUploading) {
       setErrorMessage('Wait for all media uploads to finish before submitting proof.');
       return;
@@ -375,8 +385,13 @@ export function TaskProofModal({
 
     setSubmitting(true);
     setErrorMessage(null);
+    if (!submitKeyRef.current) {
+      submitKeyRef.current =
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    }
     try {
       const res = await tasksApi.submitCompletionProof(task.id, {
+        idempotencyKey: submitKeyRef.current,
         proofType: requiredTypes.length === 1 ? requiredTypes[0] : 'MULTI',
         notes: notes.trim() || undefined,
         externalUrl: externalUrl.trim() || undefined,
@@ -391,18 +406,24 @@ export function TaskProofModal({
         })),
         evidence: toEvidencePayload(evidence),
       });
-      setProofHistory((prev) => [res, ...prev]);
+      submitKeyRef.current = null;
+      setProofHistory((prev) => [res, ...prev.filter((p) => p.id !== res?.id)]);
       onSubmittedOrReviewed?.(res);
       onClose();
     } catch (err: any) {
       setErrorMessage(err?.message || 'Unable to submit completion proof.');
+      if (STALE.includes(err?.code)) {
+        submitKeyRef.current = null;
+        void reloadHistory(task.id);
+        onSubmittedOrReviewed?.(null);
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleReviewDecision = async (decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT') => {
-    if (!task?.id) return;
+    if (!task?.id || reviewing) return;
     if (decision !== 'APPROVE' && !reviewNote.trim()) {
       setErrorMessage('Provide a clear reason when requesting changes or rejecting proof.');
       return;
@@ -412,6 +433,8 @@ export function TaskProofModal({
     try {
       const res = await tasksApi.reviewCompletionProof(task.id, {
         decision,
+        // The proof on screen: a newer one on the server answers PROOF_VERSION_CONFLICT
+        proofId: proofHistory[0]?.id,
         comment: reviewNote.trim() || undefined,
         rejectionReason: decision !== 'APPROVE' ? reviewNote.trim() : undefined,
       });
@@ -423,6 +446,10 @@ export function TaskProofModal({
       }
     } catch (err: any) {
       setErrorMessage(err?.message || 'Unable to record proof review decision.');
+      if (STALE.includes(err?.code)) {
+        void reloadHistory(task.id);
+        onSubmittedOrReviewed?.(null);
+      }
     } finally {
       setReviewing(false);
     }
