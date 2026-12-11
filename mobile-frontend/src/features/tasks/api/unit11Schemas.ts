@@ -114,6 +114,16 @@ export const CompletionReadinessSchema = z.object({
     approvalStatus: str,
     clientApprovalStatus: str,
   }),
+  // Completion Engine 2.0 contract (additive: older servers omit it)
+  completionCycle: z.number().optional(),
+  isCompleted: z.boolean().optional(),
+  readiness: z.object({state: str, totalRequirements: z.number(), satisfiedRequirements: z.number()}).optional(),
+  requirements: z.array(z.object({key: str, status: str})).optional(),
+  proof: z
+    .object({required: z.boolean(), verificationMode: str, status: str, version: z.number().nullable()})
+    .optional(),
+  approval: z.object({required: z.boolean(), status: str}).optional(),
+  nextAction: z.object({type: str, allowed: z.boolean()}).optional(),
 });
 export type CompletionReadiness = z.infer<typeof CompletionReadinessSchema>;
 

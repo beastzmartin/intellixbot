@@ -1380,6 +1380,7 @@ model Task {
   completionProofReviewedById   String?   @map("completion_proof_reviewed_by_id")
   completionProofReviewedAt     DateTime? @map("completion_proof_reviewed_at")
   completionProofReviewComment  String?   @map("completion_proof_review_comment")
+  completionCycle               Int       @default(1) @map("completion_cycle") // starts at 1; +1 on every executed reopen of a completed task
   /// Evidence rules v2 (JSON, see tasks/domain/evidence-rules.ts): GPS/geofence, photo slots, signature, form fields.
   completionEvidenceRules       String?   @map("completion_evidence_rules")
   requiresLocationVerification  Boolean   @default(false) @map("requires_location_verification")
@@ -4857,6 +4858,8 @@ model TaskCompletionProof {
   externalUrl     String?   @map("external_url")
   attachmentsJson String?   @map("attachments_json") // JSON array of { attachmentId?, originalFileName, mimeType, sizeBytes, storageKey, mediaType? }
   evidenceJson    String?   @map("evidence_json") // structured evidence v2: { location, signature, formValues }
+  completionCycle Int       @default(1) @map("completion_cycle") // the task completion cycle this proof was submitted for
+  idempotencyKey  String?   @map("idempotency_key") // optional client key; a retried submission returns the stored proof
   submittedById   String    @map("submitted_by_id")
   submittedAt     DateTime  @default(now()) @map("submitted_at")
   status          String    @default("SUBMITTED") // SUBMITTED, APPROVED, CHANGES_REQUESTED, REJECTED, SUPERSEDED
@@ -4874,6 +4877,8 @@ model TaskCompletionProof {
 
   @@unique([taskId, version])
   @@index([taskId, status])
+  @@unique([taskId, idempotencyKey])
+  @@index([taskId, completionCycle, version])
   @@index([workspaceId, createdAt])
   @@map("task_completion_proofs")
 }

@@ -1,3 +1,11 @@
+## 98. Completion & Approval Engine 2.0 (2026-12-11, `DEC-347..350`)
+
+- **CMP-001..011 (`RESOLVED`)**: findings F1–F13 of `docs/audits/COMPLETION_ENGINE_2_REMEDIATION_REPORT.md` (Evidence V2 dropped, readiness leak and side effect, proof review overwrite, proof submit scope, reopen of open tasks and proof reuse, false success under concurrency, unvalidated DONE status, general permission bypass flag, approved completion marked done when it was not).
+- **CMP-012 (`OPEN`, partial)**: an edit that also completes is refused before saving only for blockers that exist before the edit; a change in the same request that newly blocks completion can still be saved (report §16).
+- **CMP-013 (`PRODUCT DECISION`)**: workspace owners may review their own proof (pre-existing exception).
+- **CMP-014 (`INFO`)**: readiness counts required custom fields only while some are missing.
+- **TEST-003 (`OPEN`, pre-existing)**: `approvals.e2e-spec.ts` "holds starting… assignments" gets 403 instead of 409 on assignment, and `part08b-http.e2e-spec.ts` fails; both fail the same on unchanged `ec37419`.
+
 ## 91. Notifications overhaul & member lifecycle alerts (2026-12-10)
 
 - **NOTIF-V2-TEAMS (`RESOLVED`)**: org-shared teams now resolve for `SELECTED_TEAMS`/`TEAM_LEADERS` (DEC-332).

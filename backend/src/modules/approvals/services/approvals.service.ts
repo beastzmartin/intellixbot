@@ -22,7 +22,7 @@ import { ApprovalContextService, MATERIAL_PARTS } from './approval-context.servi
 import { ApprovalEngineService } from './approval-engine.service';
 import { ApprovalQueryService, ListQuery } from './approval-query.service';
 import { ApprovalRulesService, legacyDefinition } from './approval-rules.service';
-import { audit, bad, denied, json, notFound } from './approval-support';
+import { applying, audit, bad, denied, json, notFound } from './approval-support';
 
 /**
  * Entry point of the approvals module. PostgreSQL work is done by the engine; the branches named "dev" serve the
@@ -572,12 +572,15 @@ export class ApprovalsService {
               })
               .catch(() => null);
             if (readiness?.canComplete) {
-              await this.completionEngine.completeTaskAuthoritatively(userId, devTask.id, {
-                skipPermissionCheck: true,
-                bypassWholeTaskApprovalCheck: true,
-                targetDoneStatusId: devReq.workflow?.approvedStatusId || undefined,
-                source: 'APPROVAL_FINAL',
-              });
+              // The approved request is the authority to complete on the requester's behalf
+              await applying.run({ taskId: devTask.id, checkpoint: 'COMPLETION', requestId: devReq.id }, () =>
+                this.completionEngine!.completeTaskAuthoritatively(userId, devTask.id, {
+                  skipPermissionCheck: true,
+                  bypassWholeTaskApprovalCheck: true,
+                  targetDoneStatusId: devReq.workflow?.approvedStatusId || undefined,
+                  source: 'APPROVAL_FINAL',
+                }),
+              );
             }
           }
         }

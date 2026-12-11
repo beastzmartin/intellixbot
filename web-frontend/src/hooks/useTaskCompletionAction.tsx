@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { TaskItem, tasksApi } from '@/lib/api/tasks.api';
 import {
   CompletionGateState,
@@ -38,6 +38,8 @@ export function useTaskCompletionAction(options: UseTaskCompletionActionOptions 
 
   const [gateState, setGateState] = useState<CompletionGateState | null>(null);
   const [busy, setBusy] = useState(false);
+  // Guards against a double click before React re-renders the disabled button
+  const inFlight = useRef(false);
   const [proofTask, setProofTask] = useState<TaskItem | null>(null);
   const [submitTask, setSubmitTask] = useState<TaskItem | null>(null);
   const [locationTask, setLocationTask] = useState<TaskItem | null>(null);
@@ -98,6 +100,8 @@ export function useTaskCompletionAction(options: UseTaskCompletionActionOptions 
 
   const attemptComplete = useCallback(
     async (task: TaskItem): Promise<TaskItem | null> => {
+      if (inFlight.current) return null;
+      inFlight.current = true;
       setBusy(true);
       try {
         const updated = await tasksApi.completeTask(task.id);
@@ -106,12 +110,19 @@ export function useTaskCompletionAction(options: UseTaskCompletionActionOptions 
         onTaskUpdated?.(task.id);
         return updated;
       } catch (err: any) {
+        // The server's state moved (another completion is running, the task changed or was reopened): show it
+        if (['COMPLETION_IN_PROGRESS', 'COMPLETION_CYCLE_CHANGED', 'TASK_VERSION_CONFLICT'].includes(err?.code)) {
+          onTaskUpdated?.(task.id);
+          onError?.(err?.message || 'This task changed. It has been refreshed.');
+          return null;
+        }
         const handled = await handleStructuredBlockerError(task, err);
         if (!handled) {
           onError?.(err?.message || 'Unable to complete task.');
         }
         return null;
       } finally {
+        inFlight.current = false;
         setBusy(false);
       }
     },
@@ -120,6 +131,8 @@ export function useTaskCompletionAction(options: UseTaskCompletionActionOptions 
 
   const attemptReopen = useCallback(
     async (task: TaskItem): Promise<TaskItem | null> => {
+      if (inFlight.current) return null;
+      inFlight.current = true;
       setBusy(true);
       try {
         const updated = await tasksApi.reopenTask(task.id);
@@ -127,9 +140,12 @@ export function useTaskCompletionAction(options: UseTaskCompletionActionOptions 
         onTaskUpdated?.(task.id);
         return updated;
       } catch (err: any) {
+        // Already open (someone reopened it first): refresh rather than leave a stale Done badge
+        if (err?.code === 'TASK_NOT_COMPLETED') onTaskUpdated?.(task.id);
         onError?.(err?.message || 'Unable to reopen task.');
         return null;
       } finally {
+        inFlight.current = false;
         setBusy(false);
       }
     },

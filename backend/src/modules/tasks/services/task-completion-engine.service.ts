@@ -28,6 +28,20 @@ import { TaskLocationService } from '../location/task-location.service';
 import { computeProgress, decideReading, haversineMeters, readPolicy, requiresCompletion, isEnforced } from '../location/location-policy';
 import { assertTaskReadable } from './task-read-policy.helper';
 import { evaluateEvidence, readEvidenceRules, sanitizeEvidence } from '../domain/evidence-rules';
+import {
+  DECIDED_PROOF,
+  REVIEWABLE_PROOF,
+  assertEvidenceShape,
+  buildReadinessContract,
+  lifecycleConflict,
+  proofSummary,
+  resolveProofVerificationMode,
+} from '../domain/completion-lifecycle';
+import { AsyncLocalStorage } from 'async_hooks';
+import { applying } from '../../approvals/services/approval-support';
+
+/** Completions running in this call chain: a nested call for the same task (a side effect) is not a second request. */
+const completing = new AsyncLocalStorage<Set<string>>();
 
 export interface CompletionBlocker {
   code: string;
@@ -50,6 +64,16 @@ export interface CompletionBlocker {
 
 export interface CompletionReadinessResult {
   taskId: string;
+  /** Current completion cycle: 1 for a new task, +1 for every executed reopen. */
+  completionCycle?: number;
+  isCompleted?: boolean;
+  /** Server-driven contract shared by web and mobile (see domain/completion-lifecycle.ts). */
+  readiness?: ReturnType<typeof buildReadinessContract>['readiness'];
+  requirements?: ReturnType<typeof buildReadinessContract>['requirements'];
+  proof?: ReturnType<typeof buildReadinessContract>['proof'];
+  approval?: ReturnType<typeof buildReadinessContract>['approval'];
+  clientApproval?: ReturnType<typeof buildReadinessContract>['clientApproval'];
+  nextAction?: ReturnType<typeof buildReadinessContract>['nextAction'];
   canComplete: boolean;
   canSubmitForApproval: boolean;
   requiresApprovalFlow: boolean;
@@ -132,7 +156,10 @@ export class TaskCompletionEngineService {
       const approvalRequests = Array.from(this.devStore.approvals.values()).filter(
         (a) => a.taskId === taskId,
       );
-      const proofSubmissions = this.devStore.taskCompletionProofs.get(taskId) || [];
+      const cycle = devTask.completionCycle ?? 1;
+      const proofSubmissions = (this.devStore.taskCompletionProofs.get(taskId) || []).filter(
+        (p: any) => (p.completionCycle ?? 1) === cycle,
+      );
       const locationVerifications = this.devStore.taskLocationVerifications.get(taskId) || [];
       return {
         isDev: true,
@@ -194,6 +221,14 @@ export class TaskCompletionEngineService {
                 deletedAt: true,
                 projectId: true,
                 status: { select: { id: true, name: true, category: true } },
+                // What the read policy needs to decide whether the viewer may see this prerequisite
+                workspaceId: true,
+                createdBy: true,
+                ownerId: true,
+                departmentId: true,
+                assignments: { select: { userId: true } },
+                watchers: { select: { userId: true } },
+                departments: { select: { departmentId: true } },
               },
             },
           },
@@ -207,8 +242,9 @@ export class TaskCompletionEngineService {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
+    // Only proof of the current completion cycle counts; earlier cycles are history
     const proofSubmissions = await ((this.prisma as any).taskCompletionProof?.findMany?.({
-      where: { taskId },
+      where: { taskId, completionCycle: task.completionCycle ?? 1 },
       orderBy: { version: 'desc' },
       take: 5,
     }).catch(() => []) ?? []);
@@ -240,14 +276,36 @@ export class TaskCompletionEngineService {
       skipPermissionCheck?: boolean;
       bypassWholeTaskApprovalCheck?: boolean;
       isAutoCompleteFromChecklist?: boolean;
+      /** Only the completion itself may invalidate an approval whose work drifted. Readiness never does. */
+      persistApprovalChanges?: boolean;
+      /** Set for answers shown to a person: prerequisites they cannot read are named without their details. */
+      viewerId?: string;
+      /** Already loaded by the caller. */
+      graph?: { task: any; isDev: boolean };
     },
   ): Promise<CompletionReadinessResult> {
-    const { task, isDev } = await this.loadTaskGraph(taskId);
+    const { task, isDev } = options?.graph || (await this.loadTaskGraph(taskId));
     const blockers: CompletionBlocker[] = [];
+    const evidenceRulesForMode = readEvidenceRules(task.completionEvidenceRules);
+    const proofMode = resolveProofVerificationMode(task, evidenceRulesForMode);
 
     if (task.status?.category === 'DONE') {
       return {
         taskId,
+        completionCycle: task.completionCycle ?? 1,
+        isCompleted: true,
+        readiness: { state: 'COMPLETED', totalRequirements: 0, satisfiedRequirements: 0 },
+        requirements: [],
+        proof: {
+          required: proofMode !== 'NONE',
+          verificationMode: proofMode,
+          status: (task.proofSubmissions || [])[0]?.status || 'NONE',
+          version: (task.proofSubmissions || [])[0]?.version ?? null,
+          latest: proofSummary((task.proofSubmissions || [])[0]),
+        },
+        approval: { required: Boolean(task.requiresApproval), status: task.approvalStatus || 'NONE' },
+        clientApproval: { status: task.clientApprovalStatus || 'NOT_REQUESTED' },
+        nextAction: { type: 'REOPEN', allowed: false },
         canComplete: true,
         canSubmitForApproval: false,
         requiresApprovalFlow: false,
@@ -386,22 +444,30 @@ export class TaskCompletionEngineService {
 
       if (!satisfied) {
         blockingDependencies++;
+        // A person sees only prerequisites they may read; the others are counted without their names
+        const visible = !options?.viewerId || isDev || (await this.canRead(options.viewerId, pred));
         blockers.push({
           code: 'DEPENDENCY_INCOMPLETE',
           category: 'DEPENDENCIES',
           title: 'Prerequisite Task Incomplete',
-          message: detailMsg,
+          message: visible ? detailMsg : 'Blocked by a prerequisite task you do not have access to.',
           nextAction: 'COMPLETE_PREREQUISITE',
-          metadata: {
-            dependencyId: dep.id,
-            predecessorTaskId: pred.id,
-            taskKey: pred.taskKey,
-            title: pred.title,
-            dependencyType: type,
-          },
+          metadata: visible
+            ? {
+                dependencyId: dep.id,
+                predecessorTaskId: pred.id,
+                taskKey: pred.taskKey,
+                title: pred.title,
+                dependencyType: type,
+              }
+            : { dependencyId: dep.id, dependencyType: type, restricted: true },
         });
       }
     }
+    const dependencyApplicable = (task.predecessors || []).some((d: any) => {
+      const t = (d.dependencyType || 'FINISH_TO_START').toUpperCase();
+      return d.predecessor && !d.predecessor.deletedAt && t !== 'RELATED_TO' && t !== 'RELATES_TO';
+    });
 
     // 5. On-Site Location Verification (check-out, checkpoints; check-in is enforced when the task starts)
     let locationVerified = true;
@@ -467,7 +533,8 @@ export class TaskCompletionEngineService {
             task.completionProofReviewComment ||
             'Submitted completion proof was rejected. Please upload corrected proof.',
           nextAction: 'RESUBMIT_PROOF',
-          metadata: { mode, requiredTypes, minAttachments, latestProof },
+          // A summary only: notes, files, GPS and signatures are read through the proof history endpoint
+          metadata: { mode, requiredTypes, minAttachments, latestProof: proofSummary(latestProof) },
         });
       } else if (!task.completionProofSubmittedAt && !latestProof) {
         proofSatisfied = false;
@@ -592,7 +659,9 @@ export class TaskCompletionEngineService {
 
     // 8. Whole-Task Approval & Client Approval
     let matchedRule: any = null;
-    const gate = !isDev && this.approvalGate ? await this.approvalGate.completion(taskId) : null;
+    const gate = !isDev && this.approvalGate
+      ? await this.approvalGate.completion(taskId, { persist: Boolean(options?.persistApprovalChanges) })
+      : null;
     if (!gate && !task.requiresApproval && this.taskSettingsService) {
       matchedRule = await this.taskSettingsService
         .findMatchingApprovalRuleForTask(task.workspaceId, {
@@ -684,8 +753,34 @@ export class TaskCompletionEngineService {
         ? 'SUBMIT_FOR_APPROVAL'
         : 'BLOCKED';
 
+    const liveItems = activeChecklists.flatMap((cl: any) => (cl.items || []).filter((i: any) => !i.isArchived));
+    const contract = buildReadinessContract({
+      applicable: {
+        PERMISSION: !options?.skipPermissionCheck,
+        CHECKLIST: enforceChecklistGate && liveItems.length > 0,
+        CHECKLIST_APPROVAL: enforceChecklistGate && liveItems.some((i: any) => i.approvalRequired),
+        DEPENDENCIES: dependencyApplicable,
+        LOCATION: isEnforced(locPolicy),
+        // Only the fields still empty are known here, so filled ones are not counted
+        CUSTOM_FIELDS: requiredFields.length > 0,
+        PROOF: proofMode !== 'NONE',
+        PROOF_REVIEW: proofMode === 'MANUAL_REVIEW',
+        INTERNAL_APPROVAL: requiresApprovalFlow,
+        CLIENT_APPROVAL: Boolean(task.requiresClientApproval),
+      },
+      blockers,
+      canComplete,
+      canSubmitForApproval,
+      proof: { required: proofMode !== 'NONE', mode: proofMode, latest: (task.proofSubmissions || [])[0] || null },
+      approval: { required: requiresApprovalFlow, status: approvalStatus },
+      clientApprovalStatus,
+    });
+
     return {
       taskId,
+      completionCycle: task.completionCycle ?? 1,
+      isCompleted: false,
+      ...contract,
       canComplete,
       canSubmitForApproval,
       requiresApprovalFlow,
@@ -702,6 +797,29 @@ export class TaskCompletionEngineService {
         clientApprovalStatus,
       },
     };
+  }
+
+  private readPolicyDeps() {
+    return { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore };
+  }
+
+  private async canRead(userId: string, task: any): Promise<boolean> {
+    try {
+      await assertTaskReadable(this.readPolicyDeps(), userId, task);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Readiness for a person: the task must be readable by them (workspace, project, department, private task rules)
+   * before anything about it is evaluated or returned, and the answer is read-only.
+   */
+  async getCompletionReadinessForUser(userId: string, taskId: string): Promise<CompletionReadinessResult> {
+    const graph = await this.loadTaskGraph(taskId);
+    await assertTaskReadable(this.readPolicyDeps(), userId, graph.task);
+    return this.evaluateCompletionReadiness(userId, taskId, { graph, viewerId: userId });
   }
 
   private async getApplicableRequiredCustomFields(task: any, isDev: boolean): Promise<any[]> {
@@ -811,86 +929,153 @@ export class TaskCompletionEngineService {
       isChecklistAutoCompleted?: boolean;
     },
   ) {
-    if (this.activeCompletions.has(taskId)) {
-      return this.tasksService
-        ? this.tasksService.getTask(userId, taskId).catch(() => null)
-        : null;
+    // A completion's own side effects may come back here for the same task: that is the same operation
+    const chain = completing.getStore();
+    if (chain?.has(taskId)) {
+      return this.tasksService ? this.tasksService.getTask(userId, taskId).catch(() => null) : null;
     }
+    // A second request while this server completes the task: say so instead of returning the open task as success.
+    // Across servers the conditional DONE write below decides; this is only the fast local answer.
+    if (this.activeCompletions.has(taskId)) {
+      throw lifecycleConflict('COMPLETION_IN_PROGRESS', 'This task is being completed right now. Refresh in a moment.', { retryable: true });
+    }
+    const next = new Set(chain || []);
+    next.add(taskId);
+    return completing.run(next, () => this.completeOnce(userId, taskId, options));
+  }
 
+  /** Whether a completion of this task is running in the current call chain (it will write DONE when it returns). */
+  isCompletingInThisChain(taskId: string): boolean {
+    return Boolean(completing.getStore()?.has(taskId));
+  }
+
+  /**
+   * Skipping the permission check is an internal privilege of two callers only: the checklist auto-completion of the
+   * person who ticked the last item, and the execution of an approved request for this very task. Anyone else passing
+   * the flag is checked like a person.
+   */
+  private maySkipPermission(taskId: string, options?: { skipPermissionCheck?: boolean; source?: string }): boolean {
+    if (!options?.skipPermissionCheck) return false;
+    if (options.source === 'CHECKLIST_AUTO') return true;
+    if (options.source === 'APPROVAL_FINAL') {
+      const a = applying.getStore();
+      return Boolean(a?.requestId && a.taskId === taskId);
+    }
+    return false;
+  }
+
+  /**
+   * The DONE status a completion moves the task to. A requested status (a board column, a rule's configured
+   * status, an approved action) must exist in the task's workspace and still be a DONE status at this moment;
+   * otherwise nothing is changed and the caller learns why. No other DONE status is picked in its place.
+   */
+  private async resolveDoneStatus(task: any, isDev: boolean, targetDoneStatusId?: string) {
+    const invalid = () =>
+      lifecycleConflict('INVALID_COMPLETION_STATUS', 'The chosen completion status no longer exists in this workspace or is not a Done status. Choose a Done status again.', {
+        statusId: targetDoneStatusId,
+      });
+    if (isDev) {
+      const statuses = this.devStore!.statuses.get(task.workspaceId) || [];
+      if (targetDoneStatusId) {
+        const s = statuses.find((x) => x.id === targetDoneStatusId);
+        if (!s || s.category !== 'DONE') throw invalid();
+        return s;
+      }
+      const s = statuses.find((x) => x.category === 'DONE');
+      if (!s) throw new BadRequestException({ code: 'NO_DONE_STATUS', message: 'No completion (DONE) workflow status configured for this workspace.' });
+      return s;
+    }
+    if (targetDoneStatusId) {
+      const s = await this.prisma.taskStatus.findUnique({ where: { id: targetDoneStatusId } });
+      if (!s || s.workspaceId !== task.workspaceId || s.category !== 'DONE') throw invalid();
+      return s;
+    }
+    const s = await this.prisma.taskStatus.findFirst({ where: { workspaceId: task.workspaceId, category: 'DONE' }, orderBy: { sortOrder: 'asc' } });
+    if (!s) throw new BadRequestException({ code: 'NO_DONE_STATUS', message: 'No completion (DONE) workflow status configured for this workspace.' });
+    return s;
+  }
+
+  /** The error a blocked completion answers with: 403 for a missing permission, otherwise 400 with every blocker. */
+  private throwBlocked(readiness: CompletionReadinessResult): never {
+    const permBlocker = readiness.blockers.find((b) => b.category === 'PERMISSIONS');
+    if (permBlocker) {
+      throw new ForbiddenException({ code: permBlocker.code, message: permBlocker.message, blockers: readiness.blockers });
+    }
+    // When only the approval is missing, the client offers Submit for Approval
+    const primary = readiness.blockers[0];
+    throw new BadRequestException({
+      code: primary?.code || 'TASK_COMPLETION_BLOCKED',
+      message: primary?.message || 'Task completion requirements are not yet satisfied.',
+      actionRequired: readiness.actionRequired,
+      canSubmitForApproval: readiness.canSubmitForApproval,
+      requiresApprovalFlow: readiness.requiresApprovalFlow,
+      readiness: readiness.readiness,
+      nextAction: readiness.nextAction,
+      blockers: readiness.blockers,
+    });
+  }
+
+  /**
+   * Checked before an edit that also completes the task saves anything: when the completion would be refused, the
+   * whole edit is refused and nothing is written. Read-only. An approval that a rule grants automatically does not
+   * count as missing; the completion records it.
+   */
+  async assertCompletionAllowed(userId: string, taskId: string, targetDoneStatusId?: string): Promise<void> {
+    const graph = await this.loadTaskGraph(taskId);
+    if (graph.task.status?.category === 'DONE') return;
+    if (graph.task.isArchived) throw lifecycleConflict('TASK_ARCHIVED', 'Archived tasks cannot be completed. Restore the task first.');
+    await this.resolveDoneStatus(graph.task, graph.isDev, targetDoneStatusId);
+    const readiness = await this.evaluateCompletionReadiness(userId, taskId, { graph });
+    const missing = readiness.blockers.filter((b) => !(b.category === 'APPROVAL' && b.metadata?.automatic));
+    if (missing.length) this.throwBlocked(readiness);
+  }
+
+  private async completeOnce(
+    userId: string,
+    taskId: string,
+    options?: {
+      skipPermissionCheck?: boolean;
+      bypassWholeTaskApprovalCheck?: boolean;
+      targetDoneStatusId?: string;
+      source?: 'MANUAL' | 'CHECKLIST_AUTO' | 'APPROVAL_FINAL' | 'AUTOMATION' | 'BULK';
+      isChecklistAutoCompleted?: boolean;
+    },
+  ) {
+    const skipPermissionCheck = this.maySkipPermission(taskId, options);
     this.activeCompletions.add(taskId);
     try {
       const { task, isDev } = await this.loadTaskGraph(taskId);
       if (task.status?.category === 'DONE') {
-        return this.resolveCompletedTaskView(userId, taskId, task, options?.skipPermissionCheck);
+        return this.resolveCompletedTaskView(userId, taskId, task, skipPermissionCheck);
+      }
+      if (task.isArchived) {
+        throw lifecycleConflict('TASK_ARCHIVED', 'Archived tasks cannot be completed. Restore the task first.');
       }
 
+      // The DONE destination is checked before anything else happens, and again by the write itself
+      const doneStatus = await this.resolveDoneStatus(task, isDev, options?.targetDoneStatusId);
+
       let readiness = await this.evaluateCompletionReadiness(userId, taskId, {
-        skipPermissionCheck: options?.skipPermissionCheck,
+        skipPermissionCheck,
         // Only the mocked or offline store knows no approval requests; PostgreSQL always checks them
         bypassWholeTaskApprovalCheck: this.approvalGate && !isDev ? false : options?.bypassWholeTaskApprovalCheck,
         isAutoCompleteFromChecklist: options?.source === 'CHECKLIST_AUTO',
+        persistApprovalChanges: true,
       });
 
       // A rule that approves on its conditions alone: record the approval, then complete
       const automatic = readiness.canSubmitForApproval && readiness.blockers.every((b) => b.category === 'APPROVAL' && b.metadata?.automatic);
       if (automatic && !isDev && this.approvalsService) {
         await this.approvalsService.createApprovalRequest(userId, task.workspaceId, { taskId });
-        readiness = await this.evaluateCompletionReadiness(userId, taskId, { skipPermissionCheck: options?.skipPermissionCheck });
+        readiness = await this.evaluateCompletionReadiness(userId, taskId, { skipPermissionCheck, persistApprovalChanges: true });
         if (readiness.actionRequired === 'ALREADY_DONE') {
-          return this.resolveCompletedTaskView(userId, taskId, task, options?.skipPermissionCheck);
+          return this.resolveCompletedTaskView(userId, taskId, task, skipPermissionCheck);
         }
       }
 
-      if (!readiness.canComplete) {
-        // Check Permission blocker first -> ForbiddenException
-        const permBlocker = readiness.blockers.find((b) => b.category === 'PERMISSIONS');
-        if (permBlocker) {
-          throw new ForbiddenException({
-            code: permBlocker.code,
-            message: permBlocker.message,
-            blockers: readiness.blockers,
-          });
-        }
-
-        // If ONLY approval blocker holds task back and caller triggers completion, provide clear actionable error
-        // (and when configured via rule/policy triggerMode, allow UI/controller to offer Submit for Approval)
-        const primary = readiness.blockers[0];
-        throw new BadRequestException({
-          code: primary?.code || 'TASK_COMPLETION_BLOCKED',
-          message: primary?.message || 'Task completion requirements are not yet satisfied.',
-          actionRequired: readiness.actionRequired,
-          canSubmitForApproval: readiness.canSubmitForApproval,
-          blockers: readiness.blockers,
-        });
-      }
+      if (!readiness.canComplete) this.throwBlocked(readiness);
 
       const prevCategory = task.status?.category || 'NOT_STARTED';
-
-      // Resolve DONE status in same workspace
-      let doneStatus: any = null;
-      if (isDev) {
-        const statuses = this.devStore!.statuses.get(task.workspaceId) || [];
-        doneStatus =
-          (options?.targetDoneStatusId
-            ? statuses.find((s) => s.id === options.targetDoneStatusId && s.category === 'DONE')
-            : null) || statuses.find((s) => s.category === 'DONE');
-      } else {
-        doneStatus =
-          (options?.targetDoneStatusId
-            ? await this.prisma.taskStatus.findUnique({ where: { id: options.targetDoneStatusId } })
-            : null) ||
-          (await this.prisma.taskStatus.findFirst({
-            where: { workspaceId: task.workspaceId, category: 'DONE' },
-            orderBy: { sortOrder: 'asc' },
-          }));
-      }
-
-      if (!doneStatus) {
-        throw new BadRequestException({
-          code: 'NO_DONE_STATUS',
-          message: 'No completion (DONE) workflow status configured for this workspace.',
-        });
-      }
 
       const now = new Date();
       let updatedVersion = (task.version || 1) + 1;
@@ -926,11 +1111,26 @@ export class TaskCompletionEngineService {
           ...(options?.isChecklistAutoCompleted ? { checklistAutoCompleted: true } : {}),
           version: { increment: 1 },
         };
-        if (typeof this.prisma.task.updateMany === 'function' && this.approvalGate) {
-          // Whoever gets here second, on this server or another one, finds the task completed already
-          const won = await this.prisma.task.updateMany({ where: { id: taskId, status: { category: { not: 'DONE' } } }, data });
+        if (typeof this.prisma.task.updateMany === 'function') {
+          // One conditional write decides between concurrent completions on any server: it only succeeds while the
+          // task is still open, in the cycle that was checked, and not reopened or archived in between
+          const won = await this.prisma.task.updateMany({
+            where: {
+              id: taskId,
+              deletedAt: null,
+              isArchived: false,
+              completionCycle: task.completionCycle ?? 1,
+              status: { category: { not: 'DONE' } },
+            },
+            data,
+          });
           if (!won.count) {
-            return this.resolveCompletedTaskView(userId, taskId, task, options?.skipPermissionCheck);
+            const now2 = await this.prisma.task.findUnique({ where: { id: taskId }, select: { completionCycle: true, status: { select: { category: true } } } });
+            if (now2?.status?.category === 'DONE' && (now2.completionCycle ?? 1) === (task.completionCycle ?? 1)) {
+              // Another request completed it first: that completion is the truth, and its side effects ran there
+              return this.resolveCompletedTaskView(userId, taskId, task, skipPermissionCheck);
+            }
+            throw lifecycleConflict('COMPLETION_CYCLE_CHANGED', 'The task changed while it was being completed. Refresh and try again.', { retryable: true });
           }
           updatedVersion = (task.version || 1) + 1;
         } else {
@@ -968,7 +1168,7 @@ export class TaskCompletionEngineService {
         options?.source || 'MANUAL',
       );
 
-      return this.resolveCompletedTaskView(userId, taskId, completedTask, options?.skipPermissionCheck);
+      return this.resolveCompletedTaskView(userId, taskId, completedTask, skipPermissionCheck);
     } finally {
       this.activeCompletions.delete(taskId);
     }
@@ -1301,14 +1501,30 @@ export class TaskCompletionEngineService {
         capturedAt?: string;
       }>;
       evidence?: Record<string, unknown>;
+      /** Latest proof version the client saw in this cycle (0 = none); a different one means it acted on stale state. */
+      expectedProofVersion?: number;
+      /** Completion cycle the client saw. */
+      completionCycle?: number;
+      /** A retried submission with the same key returns the proof stored the first time. */
+      idempotencyKey?: string;
     },
   ) {
     const { task, isDev } = await this.loadTaskGraph(taskId);
-    await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-      workspaceId: task.workspaceId,
-    });
+    // The task itself must be editable by this person (its project, department, private-task and scope rules),
+    // not just some task in the workspace
+    await assertTaskReadable(this.readPolicyDeps(), userId, task, { permission: PermissionKey.TASK_UPDATE });
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
+    }
+    if (task.status?.category === 'DONE') {
+      throw lifecycleConflict('TASK_ALREADY_COMPLETED', 'This task is completed. Reopen it before submitting new proof.');
+    }
+    if (task.isArchived) {
+      throw lifecycleConflict('TASK_ARCHIVED', 'Archived tasks do not take completion proof.');
+    }
+    const cycle = task.completionCycle ?? 1;
+    if (dto.completionCycle !== undefined && dto.completionCycle !== cycle) {
+      throw lifecycleConflict('COMPLETION_CYCLE_CHANGED', 'The task was reopened since you loaded it. Refresh and submit again.', { completionCycle: cycle });
     }
 
     const configuredTypes = this.parseJsonSafe<string[]>(task.completionProofTypes, []);
@@ -1324,6 +1540,7 @@ export class TaskCompletionEngineService {
     const hasUrl = Boolean(dto.externalUrl?.trim());
 
     const evidence = sanitizeEvidence(dto.evidence);
+    assertEvidenceShape(dto.evidence, evidence);
     const evidenceRules = readEvidenceRules(task.completionEvidenceRules);
 
     if (!hasNotes && !hasUrl && atts.length === 0 && !dto.proofData && !evidence) {
@@ -1411,6 +1628,7 @@ export class TaskCompletionEngineService {
         workspaceId: task.workspaceId,
         taskId,
         version: nextVersion,
+        completionCycle: cycle,
         proofType: resolvedType,
         notes: dto.notes?.trim() || null,
         externalUrl: dto.externalUrl?.trim() || null,
@@ -1467,52 +1685,98 @@ export class TaskCompletionEngineService {
       return proofObj;
     }
 
-    await (this.prisma as any).taskCompletionProof.updateMany({
-      where: { taskId, status: { in: ['SUBMITTED', 'PENDING_REVIEW'] } },
-      data: { status: 'SUPERSEDED' },
-    });
+    const same = (p: any) =>
+      p.notes === (dto.notes?.trim() || null) &&
+      p.externalUrl === (dto.externalUrl?.trim() || null) &&
+      (p.attachmentsJson || '[]') === attachmentsJson &&
+      (p.evidenceJson || null) === evidenceJson;
+    if (dto.idempotencyKey) {
+      const earlier = await (this.prisma as any).taskCompletionProof.findFirst({ where: { taskId, idempotencyKey: dto.idempotencyKey } });
+      if (earlier) {
+        if (!same(earlier)) {
+          throw lifecycleConflict('IDEMPOTENCY_KEY_REUSED', 'This request key was already used for a different proof submission.');
+        }
+        return { ...earlier, attachments: this.parseJsonSafe<any[]>(earlier.attachmentsJson, []), evidence: this.parseJsonSafe<any>(earlier.evidenceJson, null), replayed: true };
+      }
+    }
 
-    const prevCount = await (this.prisma as any).taskCompletionProof.count({ where: { taskId } });
-    const created = await (this.prisma as any).taskCompletionProof.create({
-      data: {
-        workspaceId: task.workspaceId,
-        taskId,
-        version: prevCount + 1,
-        proofType: resolvedType,
-        notes: dto.notes?.trim() || null,
-        externalUrl: dto.externalUrl?.trim() || null,
-        attachmentsJson,
-        evidenceJson,
-        submittedById: userId,
-        submittedAt: now,
-        status: 'SUBMITTED',
-      },
-    });
+    // One transaction per submission, serialised per task by a row lock: the cycle and stale-version checks, the
+    // version number, superseding the open proof and the task's proof fields all agree, even across servers.
+    const write = async () =>
+      this.prisma.$transaction(async (tx: any) => {
+        await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId} FOR UPDATE`;
+        const live = await tx.task.findUnique({ where: { id: taskId }, select: { completionCycle: true, deletedAt: true, isArchived: true, status: { select: { category: true } } } });
+        if (!live || live.deletedAt) throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+        if (live.status?.category === 'DONE') throw lifecycleConflict('TASK_ALREADY_COMPLETED', 'This task is completed. Reopen it before submitting new proof.');
+        if ((live.completionCycle ?? 1) !== cycle) throw lifecycleConflict('COMPLETION_CYCLE_CHANGED', 'The task was reopened since you loaded it. Refresh and submit again.');
+        const current = await tx.taskCompletionProof.findFirst({ where: { taskId, completionCycle: cycle }, orderBy: { version: 'desc' }, select: { version: true } });
+        if (dto.expectedProofVersion !== undefined && (current?.version ?? 0) !== dto.expectedProofVersion) {
+          throw lifecycleConflict('PROOF_VERSION_CONFLICT', 'Someone submitted newer proof for this task. Refresh to see it.', { latestVersion: current?.version ?? 0 });
+        }
+        await tx.taskCompletionProof.updateMany({
+          where: { taskId, status: { in: REVIEWABLE_PROOF } },
+          data: { status: 'SUPERSEDED' },
+        });
+        // Versions grow across cycles; (task, version) is unique in the database
+        const top = await tx.taskCompletionProof.aggregate({ where: { taskId }, _max: { version: true } });
+        const version = (top._max.version ?? 0) + 1;
+        const created = await tx.taskCompletionProof.create({
+          data: {
+            workspaceId: task.workspaceId,
+            taskId,
+            version,
+            completionCycle: cycle,
+            idempotencyKey: dto.idempotencyKey || null,
+            proofType: resolvedType,
+            notes: dto.notes?.trim() || null,
+            externalUrl: dto.externalUrl?.trim() || null,
+            attachmentsJson,
+            evidenceJson,
+            submittedById: userId,
+            submittedAt: now,
+            status: 'SUBMITTED',
+          },
+        });
+        const updatedTask = await tx.task.update({
+          where: { id: taskId },
+          data: {
+            completionProofNotes: dto.notes?.trim() || null,
+            completionProofData: proofPayloadJson,
+            completionProofSubmittedAt: now,
+            completionProofStatus: 'SUBMITTED',
+            completionProofReviewedById: null,
+            completionProofReviewedAt: null,
+            completionProofReviewComment: null,
+            version: { increment: 1 },
+          },
+        });
+        await tx.taskActivity.create({
+          data: {
+            workspaceId: task.workspaceId,
+            taskId,
+            actorId: userId,
+            activityType: 'task.proof.submitted',
+            changedField: 'completionProof',
+            newValue: `v${version} (${resolvedType})`,
+          },
+        });
+        return { created, updatedTask };
+      });
 
-    const updatedTask = await this.prisma.task.update({
-      where: { id: taskId },
-      data: {
-        completionProofNotes: dto.notes?.trim() || null,
-        completionProofData: proofPayloadJson,
-        completionProofSubmittedAt: now,
-        completionProofStatus: 'SUBMITTED',
-        completionProofReviewedById: null,
-        completionProofReviewedAt: null,
-        completionProofReviewComment: null,
-        version: { increment: 1 },
-      },
-    });
-
-    await this.prisma.taskActivity.create({
-      data: {
-        workspaceId: task.workspaceId,
-        taskId,
-        actorId: userId,
-        activityType: 'task.proof.submitted',
-        changedField: 'completionProof',
-        newValue: `v${prevCount + 1} (${resolvedType})`,
-      },
-    });
+    let result: { created: any; updatedTask: any };
+    try {
+      result = await write();
+    } catch (e: any) {
+      // The same key sent twice at once: the other request stored it
+      if (e?.code === 'P2002' && dto.idempotencyKey) {
+        const earlier = await (this.prisma as any).taskCompletionProof.findFirst({ where: { taskId, idempotencyKey: dto.idempotencyKey } });
+        if (earlier && same(earlier)) return { ...earlier, attachments: atts, evidence, replayed: true };
+        throw lifecycleConflict('IDEMPOTENCY_KEY_REUSED', 'This request key was already used for a different proof submission.');
+      }
+      if (e?.code === 'P2002') throw lifecycleConflict('PROOF_VERSION_CONFLICT', 'Another proof was submitted at the same moment. Refresh and try again.', { retryable: true });
+      throw e;
+    }
+    const { created, updatedTask } = result;
 
     await this.outboxService?.recordEvent({
       eventType: 'task.updated',
@@ -1648,10 +1912,29 @@ export class TaskCompletionEngineService {
       ?.catch?.(() => null);
   }
 
+  /**
+   * Whether a review decision may be recorded on this proof.
+   * SUBMITTED → APPROVED / REJECTED / CHANGES_REQUESTED, once. The same reviewer sending the same decision again gets
+   * the earlier outcome back; any other decision on a decided or superseded proof is a conflict.
+   */
+  private reviewVerdict(proof: any, proofId: string | undefined, nextStatus: string, userId: string): 'REVIEW' | 'REPLAY' {
+    if (proofId && proofId !== proof.id) {
+      throw lifecycleConflict('PROOF_VERSION_CONFLICT', 'A newer proof was submitted since you opened this one. Review the latest proof.', { latestProofId: proof.id, latestVersion: proof.version });
+    }
+    if (REVIEWABLE_PROOF.includes(proof.status)) return 'REVIEW';
+    if (DECIDED_PROOF.includes(proof.status) && proof.status === nextStatus && proof.reviewedById === userId) return 'REPLAY';
+    if (proof.status === 'SUPERSEDED') {
+      throw lifecycleConflict('PROOF_VERSION_CONFLICT', 'This proof was replaced by a newer submission.', { latestProofId: proof.id });
+    }
+    throw lifecycleConflict('PROOF_ALREADY_REVIEWED', `This proof was already reviewed (${proof.status}). New proof must be submitted before another decision.`, {
+      proofStatus: proof.status,
+    });
+  }
+
   async reviewCompletionProof(
     userId: string,
     taskId: string,
-    dto: { decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT'; comment?: string; rejectionReason?: string },
+    dto: { decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT'; comment?: string; rejectionReason?: string; proofId?: string },
   ) {
     const { task, isDev } = await this.loadTaskGraph(taskId);
     await assertTaskReadable(
@@ -1660,6 +1943,10 @@ export class TaskCompletionEngineService {
       task,
       { permission: PermissionKey.TASK_APPROVE },
     );
+    // A completed task's proof is history; changing the verdict needs a reopen first
+    if (task.status?.category === 'DONE') {
+      throw lifecycleConflict('TASK_ALREADY_COMPLETED', 'This task is completed, so its proof can no longer be reviewed. Reopen the task to review new proof.');
+    }
 
     if (dto.decision !== 'APPROVE' && !dto.rejectionReason?.trim() && !dto.comment?.trim()) {
       throw new BadRequestException({
@@ -1698,11 +1985,13 @@ export class TaskCompletionEngineService {
     const note = dto.rejectionReason?.trim() || dto.comment?.trim() || null;
 
     if (isDev) {
-      const proofs = this.devStore!.taskCompletionProofs.get(taskId) || [];
+      const proofs = (task.proofSubmissions || []) as any[];
       const target = proofs[0];
       if (!target) {
         throw new NotFoundException({ code: 'PROOF_NOT_FOUND', message: 'No submitted proof found on task.' });
       }
+      const verdict = this.reviewVerdict(target, dto.proofId, nextStatus, userId);
+      if (verdict === 'REPLAY') return target;
       await assertIndependentProofReviewer(target.submittedById);
       target.status = nextStatus;
       target.reviewedById = userId;
@@ -1731,17 +2020,23 @@ export class TaskCompletionEngineService {
       return target;
     }
 
+    // Only the newest proof of the current completion cycle can be reviewed
     const latest = await (this.prisma as any).taskCompletionProof.findFirst({
-      where: { taskId },
+      where: { taskId, completionCycle: task.completionCycle ?? 1 },
       orderBy: { version: 'desc' },
     });
     if (!latest) {
       throw new NotFoundException({ code: 'PROOF_NOT_FOUND', message: 'No submitted proof found on task.' });
     }
+    if (this.reviewVerdict(latest, dto.proofId, nextStatus, userId) === 'REPLAY') {
+      return { ...latest, attachments: this.parseJsonSafe<any[]>(latest.attachmentsJson, []), replayed: true };
+    }
     await assertIndependentProofReviewer(latest.submittedById);
 
-    const updated = await (this.prisma as any).taskCompletionProof.update({
-      where: { id: latest.id },
+    // The decision is recorded only while the proof still waits for one: two reviewers deciding at once cannot
+    // both win, and a decided proof is never overwritten
+    const claimed = await (this.prisma as any).taskCompletionProof.updateMany({
+      where: { id: latest.id, status: { in: REVIEWABLE_PROOF } },
       data: {
         status: nextStatus,
         reviewedById: userId,
@@ -1750,6 +2045,14 @@ export class TaskCompletionEngineService {
         rejectionReason: dto.decision === 'APPROVE' ? null : note,
       },
     });
+    if (!claimed.count) {
+      const fresh = await (this.prisma as any).taskCompletionProof.findUnique({ where: { id: latest.id } });
+      if (fresh && this.reviewVerdict(fresh, dto.proofId, nextStatus, userId) === 'REPLAY') {
+        return { ...fresh, attachments: this.parseJsonSafe<any[]>(fresh.attachmentsJson, []), replayed: true };
+      }
+      throw lifecycleConflict('PROOF_ALREADY_REVIEWED', 'This proof was reviewed by someone else a moment ago. Refresh to see the decision.');
+    }
+    const updated = await (this.prisma as any).taskCompletionProof.findUnique({ where: { id: latest.id } });
 
     const updatedTask = await this.prisma.task.update({
       where: { id: taskId },

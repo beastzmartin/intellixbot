@@ -693,6 +693,14 @@ export const tasksApi = {
 
   getCompletionReadiness: async (taskId: string): Promise<{
     taskId: string;
+    /** Completion Engine 2.0 contract (additive; older servers omit these). */
+    completionCycle?: number;
+    isCompleted?: boolean;
+    readiness?: { state: string; totalRequirements: number; satisfiedRequirements: number };
+    requirements?: Array<{ key: string; status: 'SATISFIED' | 'PENDING' | 'BLOCKED' | 'NOT_APPLICABLE' }>;
+    proof?: { required: boolean; verificationMode: 'NONE' | 'AUTO_VALIDATE' | 'MANUAL_REVIEW'; status: string; version: number | null };
+    approval?: { required: boolean; status: string };
+    nextAction?: { type: string; allowed: boolean };
     canComplete: boolean;
     canSubmitForApproval: boolean;
     requiresApprovalFlow: boolean;
@@ -738,6 +746,11 @@ export const tasksApi = {
         capturedAt?: string;
       }>;
       evidence?: Record<string, unknown>;
+      /** Latest proof version seen in the current cycle (0 = none); newer on the server → 409 PROOF_VERSION_CONFLICT. */
+      expectedProofVersion?: number;
+      completionCycle?: number;
+      /** Same key + same payload returns the stored proof instead of submitting twice. */
+      idempotencyKey?: string;
     },
   ): Promise<any> => {
     return apiClient(`/tasks/${taskId}/completion-proof`, {
@@ -752,7 +765,7 @@ export const tasksApi = {
 
   reviewCompletionProof: async (
     taskId: string,
-    payload: { decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT'; comment?: string; rejectionReason?: string },
+    payload: { decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT'; comment?: string; rejectionReason?: string; proofId?: string },
   ): Promise<any> => {
     return apiClient(`/tasks/${taskId}/completion-proofs/review`, {
       method: 'POST',

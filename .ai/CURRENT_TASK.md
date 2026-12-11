@@ -1,5 +1,12 @@
 # Active Task Specification
 
+## Completed (2026-12-11): Completion & Approval Engine 2.0 remediation (DEC-347..350)
+
+- **Status**: `COMPLETE` & `VERIFIED` on branch `fix/completion-engine-2` (worktree `/Users/muzammil/Documents/tms-completion-engine`); not merged, pushed or deployed.
+- **Deliverables**: FIX-01..FIX-10, see `docs/audits/COMPLETION_ENGINE_2_REMEDIATION_REPORT.md` §5; migration `20270118000000_task_completion_cycle`.
+- **Verification**: `.ai/PROGRESS.md` top entry.
+- **Owner**: decide owner self-review policy (§15); merge, push, deploy.
+
 ## Completed (2026-12-10): Notifications overhaul, member lifecycle alerts & stabilization (DEC-329..332)
 
 - **Status**: `COMPLETE` & `VERIFIED`, not committed or deployed.

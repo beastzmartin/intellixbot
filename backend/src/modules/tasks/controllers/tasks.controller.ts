@@ -146,7 +146,8 @@ export class TasksController {
     if (!this.completionEngine) {
       throw new BadRequestException({ code: 'ENGINE_UNAVAILABLE', message: 'Completion engine not available.' });
     }
-    return this.completionEngine.evaluateCompletionReadiness(userId, taskId);
+    // The task must be readable by the caller; the answer changes nothing
+    return this.completionEngine.getCompletionReadinessForUser(userId, taskId);
   }
 
   @Post('tasks/:taskId/completion-proof')

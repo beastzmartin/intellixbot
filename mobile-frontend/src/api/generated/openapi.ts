@@ -27723,12 +27723,20 @@ export interface components {
             attachments?: components["schemas"]["ProofAttachmentItemDto"][];
             /** @description Structured evidence v2: { location: { latitude, longitude, accuracyMeters, capturedAt }, signature: { attachmentId | storageKey, signedName, capturedAt }, formValues: { key: value } } */
             evidence?: Record<string, never>;
+            /** @description Latest proof version the client saw in the current completion cycle (0 = none). A newer one on the server answers 409 PROOF_VERSION_CONFLICT. */
+            expectedProofVersion?: number;
+            /** @description Completion cycle the client saw. A different one (the task was reopened) answers 409 COMPLETION_CYCLE_CHANGED. */
+            completionCycle?: number;
+            /** @description Client idempotency key: a retry with the same key and payload returns the stored proof; a different payload answers 409 IDEMPOTENCY_KEY_REUSED. */
+            idempotencyKey?: string;
         };
         ReviewTaskCompletionProofDto: {
             /** @enum {string} */
             decision: "APPROVE" | "REQUEST_CHANGES" | "REJECT";
             comment?: string;
             rejectionReason?: string;
+            /** @description Proof the reviewer looked at. When a newer proof exists the review answers 409 PROOF_VERSION_CONFLICT. */
+            proofId?: string;
         };
         ReviewLocationExceptionDto: {
             /** @enum {string} */

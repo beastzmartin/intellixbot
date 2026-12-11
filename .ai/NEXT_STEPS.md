@@ -1,5 +1,13 @@
 # Prioritized Next Steps Queue
 
+## Completion Engine 2.0 follow-ups (2026-12-11)
+
+1. **Owner**: decide owner self-review of proof (CMP-013).
+2. Merge `fix/completion-engine-2` into `feat/mobile-app` (hunk care: `task.dto.ts`, `openapi.json`, generated mobile types, `.ai/`), push, deploy backend (`deploy-backend.sh` runs the additive migration) and web.
+3. Run `src/scripts/report-completion-integrity.ts` on production after deploy (read-only).
+4. CMP-012: run `updateTask` on one transaction client so a combined edit + complete is fully atomic.
+5. Mobile evidence capture UI (sends `evidence` + `idempotencyKey`).
+
 ## Notifications overhaul follow-ups (2026-12-10)
 
 1. **Owner**: DEVDB-001 — back up and apply pending dev migrations (first one drops automation tables), or leave as is.
