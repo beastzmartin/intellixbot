@@ -1,0 +1,212 @@
+/**
+ * More hub model (DEC-336, follows DEC-326 nav rules and DEC-333 module switching).
+ *
+ * Pure: every row is decided by a capability from access/capabilities.ts (the same
+ * 4-layer answer that gates requests), never by a role name. The active module
+ * decides which group comes first. Destinations are existing screens only.
+ */
+
+import type {CapabilityId, CapabilityState} from '../../access/capabilities';
+import type {IconName} from '../../design/components/Icon';
+import type {AccountStackParamList, MoreStackParamList} from '../../navigation/types';
+
+import type {AppModule} from './types';
+
+type MoreScreenTarget = {
+  [K in keyof MoreStackParamList]: {readonly kind: 'more'; readonly screen: K; readonly params?: MoreStackParamList[K]};
+}[keyof MoreStackParamList];
+
+/** Where a row goes. Tasks utilities open inside the Tasks tab, where their stack lives. */
+export type MoreDestination =
+  | MoreScreenTarget
+  | {
+      readonly kind: 'tasks';
+      readonly screen: 'TaskInbox' | 'SavedViews' | 'TaskTemplates' | 'ChecklistReview' | 'TaskArchive' | 'TaskTrash' | 'AiTaskCreator';
+    }
+  | {readonly kind: 'switcher'}
+  | {readonly kind: 'account'; readonly screen: keyof AccountStackParamList};
+
+export interface MoreItem {
+  readonly key: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly icon: IconName;
+  readonly keywords?: ReadonlyArray<string>;
+  readonly meta?: string;
+  readonly destination: MoreDestination;
+}
+
+export type MoreGroupId = 'tasks' | 'productivity' | 'attendance' | 'people' | 'insights' | 'admin' | 'account';
+
+export interface MoreGroup {
+  readonly id: MoreGroupId;
+  readonly title: string;
+  readonly items: ReadonlyArray<MoreItem>;
+}
+
+export interface MoreHubContext {
+  readonly can: (id: CapabilityId) => CapabilityState;
+  readonly activeModule: AppModule;
+  readonly isPersonal: boolean;
+  readonly hasOrganization: boolean;
+  readonly receivedInvitations: number;
+}
+
+const MODULE_GROUP: Record<AppModule, MoreGroupId> = {tasks: 'tasks', attendance: 'attendance', hrms: 'people'};
+const MODULE_LABEL: Record<AppModule, string> = {tasks: 'Tasks', attendance: 'Attendance', hrms: 'HRMS'};
+
+/** Capabilities that open the Workspace administration group. Members hold none of them. */
+export const ADMIN_CAPABILITIES: ReadonlyArray<CapabilityId> = [
+  'invitations.create',
+  'invitations.sent',
+  'roles.read',
+  'settings.workspace',
+  'attendance.manage',
+  'billing.read',
+  'people.add',
+  'notifications.commandCenter',
+];
+
+export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
+  const ok = (id: CapabilityId): boolean => ctx.can(id) === 'allowed';
+  const anyOk = (...ids: CapabilityId[]): boolean => ids.some(ok);
+  const groups = new Map<MoreGroupId, MoreItem[]>();
+  const add = (group: MoreGroupId, when: boolean, item: MoreItem): void => {
+    if (!when) {
+      return;
+    }
+    const list = groups.get(group) ?? [];
+    list.push(item);
+    groups.set(group, list);
+  };
+
+  // ---------------------------------------------------------------- Tasks tools (the TasksHome ••• menu, same capabilities)
+  add('tasks', ok('tasks.inbox'), {key: 'task-inbox', title: 'Task inbox', subtitle: 'Quick captures waiting to be sorted', icon: 'inbox', destination: {kind: 'tasks', screen: 'TaskInbox'}});
+  add('tasks', ok('views.read'), {key: 'saved-views', title: 'Saved views', subtitle: 'Your filters and task presets', icon: 'layers', keywords: ['custom views', 'filters'], destination: {kind: 'tasks', screen: 'SavedViews'}});
+  add('tasks', ok('templates.read'), {key: 'templates', title: 'Task templates', subtitle: 'Reusable tasks and checklists', icon: 'list', destination: {kind: 'tasks', screen: 'TaskTemplates'}});
+  add('tasks', ok('checklist.reviewQueue'), {key: 'checklist-review', title: 'Checklist reviews', subtitle: 'Proof waiting for your review', icon: 'check-circle', destination: {kind: 'tasks', screen: 'ChecklistReview'}});
+  add('tasks', ok('ai.tasks'), {key: 'ai-tasks', title: 'Create tasks with AI', subtitle: 'Voice or text to task drafts', icon: 'sparkles', destination: {kind: 'tasks', screen: 'AiTaskCreator'}});
+  add('tasks', ok('tasks.archiveView'), {key: 'archive', title: 'Archive', subtitle: 'Archived tasks you can restore', icon: 'folder', destination: {kind: 'tasks', screen: 'TaskArchive'}});
+  add('tasks', ok('tasks.trashView'), {key: 'trash', title: 'Trash', subtitle: 'Deleted tasks', icon: 'trash', destination: {kind: 'tasks', screen: 'TaskTrash'}});
+
+  // ---------------------------------------------------------------- Productivity
+  add('productivity', true, {key: 'my-work', title: 'My Work', subtitle: 'Your tasks across every workspace', icon: 'check', destination: {kind: 'more', screen: 'MyWork'}});
+  add('productivity', ok('search.read'), {key: 'search', title: 'Search', subtitle: 'Tasks, projects and people', icon: 'search', destination: {kind: 'more', screen: 'Search'}});
+  add('productivity', ok('ideas.read'), {key: 'ideas', title: 'Ideas', subtitle: 'Capture, vote and turn ideas into tasks', icon: 'sparkles', keywords: ['innovation', 'suggestions'], destination: {kind: 'more', screen: 'IdeasHome'}});
+  add('productivity', anyOk('ai.use', 'ai.read'), {key: 'ai', title: 'AI assistant', subtitle: 'Drafting help and usage', icon: 'sparkles', destination: {kind: 'more', screen: 'AiAssistant'}});
+  add('productivity', ok('activity.feed'), {key: 'activity', title: 'Activity feed', subtitle: 'What changed, with filters and export', icon: 'activity', destination: {kind: 'more', screen: 'ActivityFeed'}});
+
+  // ---------------------------------------------------------------- Attendance, leave & field
+  add('attendance', ok('attendance.view'), {key: 'attendance', title: 'My attendance', subtitle: 'Check in, breaks and today’s shift', icon: 'clock', keywords: ['punch', 'check in'], destination: {kind: 'more', screen: 'Attendance'}});
+  add('attendance', ok('attendance.view'), {key: 'attendance-calendar', title: 'Attendance calendar', subtitle: 'Days, punches and corrections', icon: 'calendar', destination: {kind: 'more', screen: 'AttendanceHistory'}});
+  add('attendance', ok('attendance.view'), {key: 'attendance-requests', title: 'Attendance requests', subtitle: 'Corrections, overtime and remote work', icon: 'file-text', destination: {kind: 'more', screen: 'AttendanceRequests'}});
+  add('attendance', ok('attendance.team'), {key: 'team-attendance', title: 'Team attendance', subtitle: 'Command center, crew and field roll call', icon: 'users', destination: {kind: 'more', screen: 'TeamAttendance'}});
+  add('attendance', ok('leave.view'), {key: 'leave', title: 'My leave', subtitle: 'Balances and requests', icon: 'calendar', destination: {kind: 'more', screen: 'Leave'}});
+  add('attendance', anyOk('leave.approve', 'leave.reject'), {key: 'leave-approvals', title: 'Leave approvals', subtitle: 'Review pending leave requests', icon: 'check', destination: {kind: 'more', screen: 'LeaveApprovals'}});
+  add('attendance', ok('hrms.shifts'), {key: 'shifts', title: 'Shifts & schedules', subtitle: 'Roster, open shifts and holidays', icon: 'calendar', keywords: ['roster'], destination: {kind: 'more', screen: 'HrmsShifts'}});
+  add('attendance', ok('locationIntel.self'), {key: 'my-tracking', title: 'My location tracking', subtitle: 'Status, policy and recorded visits', icon: 'pin', destination: {kind: 'more', screen: 'MyTracking'}});
+  add('attendance', ok('locationIntel.live'), {key: 'team-location', title: 'Team locations', subtitle: 'Live status across field members', icon: 'compass', destination: {kind: 'more', screen: 'TeamLocation'}});
+
+  // ---------------------------------------------------------------- People & HR: self-service, directory, manager/HR ops
+  // Directory: people/departments need employees.view or departments.view; Teams are organization-scoped
+  // (team.read), settled by the read itself, so an unresolved answer still offers the entry. A member with
+  // only hrms.directory.view gets the HRMS directory instead of a locked page.
+  const directoryAvailable =
+    anyOk('directory.people', 'directory.departments') || (ctx.hasOrganization && ctx.can('directory.teams') !== 'denied');
+  if (directoryAvailable) {
+    add('people', true, {key: 'directory', title: 'Directory', subtitle: 'People, departments and teams', icon: 'users', keywords: ['team', 'people', 'colleagues'], destination: {kind: 'more', screen: 'DirectoryHome'}});
+  } else {
+    add('people', ok('hrms.directory'), {key: 'directory', title: 'Directory', subtitle: 'Find colleagues and their roles', icon: 'users', keywords: ['team', 'people', 'colleagues'], destination: {kind: 'more', screen: 'HrmsDirectory'}});
+  }
+  add('people', ok('hrms.selfService'), {key: 'hr-portal', title: 'My HR portal', subtitle: 'Profile, leave, payslips and requests', icon: 'user', keywords: ['self service'], destination: {kind: 'more', screen: 'HrmsSelfService'}});
+  add('people', ok('hrms.managerHub'), {key: 'manager-hub', title: 'Manager hub', subtitle: 'Approvals and your team at a glance', icon: 'briefcase', destination: {kind: 'more', screen: 'HrmsManagerHub'}});
+  add('people', ok('hrms.view'), {key: 'hrms-home', title: 'HRMS overview', subtitle: 'Workforce figures and HR modules', icon: 'briefcase', keywords: ['hrms hub'], destination: {kind: 'more', screen: 'HrmsHome'}});
+  add('people', ok('hrms.leave'), {key: 'hrms-leave', title: 'Leave & balances', subtitle: 'Apply, track and plan leave', icon: 'calendar', destination: {kind: 'more', screen: 'HrmsLeave'}});
+  add('people', ok('hrms.payslipsSelf'), {key: 'payslips', title: 'Payslips', subtitle: 'Monthly pay statements', icon: 'file-text', keywords: ['salary', 'pay'], destination: {kind: 'more', screen: 'HrmsPayslips'}});
+  add('people', ok('hrms.documents'), {key: 'hr-documents', title: 'Employee documents', subtitle: 'Contracts, acknowledgments and expiry', icon: 'folder', destination: {kind: 'more', screen: 'HrmsDocuments'}});
+  add('people', ok('hrms.policies'), {key: 'policies', title: 'Workforce policies', subtitle: 'Rules that apply to you', icon: 'shield', destination: {kind: 'more', screen: 'HrmsPolicies'}});
+  add('people', anyOk('hrms.expensesApply', 'hrms.expensesApprove'), {key: 'expenses', title: 'Expenses & loans', subtitle: 'Claims and advances', icon: 'file-text', destination: {kind: 'more', screen: 'HrmsExpenses'}});
+  add('people', ok('hrms.helpdesk'), {key: 'helpdesk', title: 'HR helpdesk', subtitle: 'Tickets and grievances', icon: 'info', destination: {kind: 'more', screen: 'HrmsHelpdesk'}});
+  add('people', ok('hrms.performance'), {key: 'performance', title: 'Performance', subtitle: 'Reviews and goals', icon: 'star', destination: {kind: 'more', screen: 'HrmsPerformance'}});
+  add('people', anyOk('hrms.learning', 'hrms.assets'), {key: 'learning', title: 'Learning & assets', subtitle: 'Programs and assigned equipment', icon: 'layers', destination: {kind: 'more', screen: 'HrmsLearningAssets'}});
+  add('people', ok('hrms.onboarding'), {key: 'onboarding', title: 'Onboarding', subtitle: 'Plans for new joiners', icon: 'user', destination: {kind: 'more', screen: 'HrmsOnboarding'}});
+  add('people', anyOk('hrms.leaveApprove', 'hrms.workforceApprove', 'hrms.expensesApprove'), {key: 'hr-approvals', title: 'HR approvals', subtitle: 'Leave, workforce and expense decisions', icon: 'check', destination: {kind: 'more', screen: 'HrmsApprovals'}});
+  if (ok('hrms.org')) {
+    add('people', true, {key: 'org-chart', title: 'Organization chart', subtitle: 'Reporting lines and departments', icon: 'building', destination: {kind: 'more', screen: 'HrmsOrgChart'}});
+  } else {
+    add('people', ok('hierarchy.read'), {key: 'org-chart', title: 'Organization chart', subtitle: 'Reporting lines and departments', icon: 'building', destination: {kind: 'more', screen: 'OrgChart'}});
+  }
+
+  // ---------------------------------------------------------------- Dashboards & reports
+  add('insights', ok('dashboard.read'), {key: 'dashboard', title: 'Dashboard', subtitle: 'Full workspace overview and widgets', icon: 'board', destination: {kind: 'more', screen: 'Dashboard'}});
+  // Personal analytics needs only a session (analytics.service.ts); workspace analytics asserts analytics.read.
+  add('insights', ok('analytics.read') || ctx.isPersonal, {key: 'analytics', title: 'Analytics', subtitle: 'Personal, project and team figures', icon: 'chart', destination: {kind: 'more', screen: 'Analytics'}});
+  add('insights', ok('workload.read'), {key: 'workload', title: 'Team workload', subtitle: 'Open tasks and capacity per person', icon: 'users', destination: {kind: 'more', screen: 'Workload'}});
+  add('insights', ok('reports.access'), {key: 'reports', title: 'Reports', subtitle: 'Generate, view and share reports', icon: 'file-text', destination: {kind: 'more', screen: 'Reports'}});
+  add('insights', ok('hrms.analytics'), {key: 'hr-analytics', title: 'HR analytics', subtitle: 'Headcount, attrition and attendance trends', icon: 'chart', destination: {kind: 'more', screen: 'HrmsAnalytics'}});
+
+  // ---------------------------------------------------------------- Workspace administration (admin capabilities only)
+  add('admin', ok('invitations.create'), {key: 'invite', title: 'Invite someone', subtitle: 'Send a member or collaborator invite', icon: 'plus', destination: {kind: 'more', screen: 'InviteCreate'}});
+  add('admin', ok('people.add'), {key: 'add-people', title: 'Add people', subtitle: 'Create accounts or import a list', icon: 'users', destination: {kind: 'more', screen: 'AddPeople'}});
+  add('admin', ok('invitations.sent'), {key: 'sent-invitations', title: 'Sent invitations', subtitle: 'Track and resend pending invites', icon: 'mail', destination: {kind: 'more', screen: 'Invitations', params: {initialTab: 'sent'}}});
+  add('admin', ok('roles.read'), {key: 'roles', title: 'Roles', subtitle: 'Roles members can hold in this workspace', icon: 'shield', keywords: ['permissions'], destination: {kind: 'more', screen: 'WorkspaceRoles'}});
+  add('admin', ok('settings.workspace'), {key: 'workspace-settings', title: 'Workspace settings & modules', subtitle: 'Enabled modules and what is managed on the web', icon: 'sliders', keywords: ['modules', 'settings'], destination: {kind: 'more', screen: 'WorkspaceModules'}});
+  add('admin', ok('attendance.manage'), {key: 'attendance-settings', title: 'Attendance settings', subtitle: 'Check-in methods and verification rules', icon: 'clock', destination: {kind: 'more', screen: 'AttendanceSettingsSummary'}});
+  add('admin', ok('notifications.commandCenter') && !ctx.isPersonal, {
+    key: 'alerts-wallet',
+    title: 'Alerts & wallet',
+    subtitle: 'Wallet spend, senders, alerts and failed deliveries',
+    icon: 'bell',
+    keywords: ['notification command center', 'whatsapp', 'email', 'low balance', 'spend', 'sender'],
+    destination: {kind: 'more', screen: 'NotificationCommandCenter'},
+  });
+  add('admin', ok('billing.read') && !ctx.isPersonal, {key: 'billing', title: 'Billing & plan', subtitle: 'Plan, seats, invoices and AI credits', icon: 'key', destination: {kind: 'more', screen: 'Billing'}});
+
+  // ---------------------------------------------------------------- Account & notifications (everyone)
+  add('account', true, {key: 'notifications', title: 'Notifications', subtitle: 'Everything that mentions or needs you', icon: 'bell', destination: {kind: 'more', screen: 'Inbox'}});
+  add('account', true, {key: 'notification-settings', title: 'Notification settings', subtitle: 'Channels and quiet hours', icon: 'sliders', destination: {kind: 'more', screen: 'NotificationSettings'}});
+  add('account', true, {
+    key: 'received-invitations',
+    title: 'Invitations',
+    subtitle: 'Workspace invitations sent to you',
+    icon: 'inbox',
+    ...(ctx.receivedInvitations > 0 ? {meta: String(ctx.receivedInvitations)} : {}),
+    destination: {kind: 'more', screen: 'Invitations', params: {initialTab: 'received'}},
+  });
+  add('account', true, {key: 'switch-workspace', title: 'Switch workspace', subtitle: 'Change the active workspace', icon: 'layers', destination: {kind: 'switcher'}});
+  add('account', ok('billing.read') && ctx.isPersonal, {key: 'billing', title: 'Billing & plan', subtitle: 'Free personal plan', icon: 'key', destination: {kind: 'account', screen: 'Billing'}});
+  add('account', true, {key: 'account', title: 'Account & security', subtitle: 'Profile, sign-in methods and devices', icon: 'user', destination: {kind: 'account', screen: 'AccountSecurity'}});
+
+  const titles: Record<MoreGroupId, string> = {
+    tasks: 'Task tools',
+    productivity: 'Productivity',
+    attendance: 'Attendance, leave & field',
+    people: 'People & HR',
+    insights: 'Dashboards & reports',
+    admin: 'Workspace administration',
+    account: 'Account & notifications',
+  };
+  const first = MODULE_GROUP[ctx.activeModule];
+  const order: MoreGroupId[] = [first, ...(['productivity', 'tasks', 'attendance', 'people', 'insights', 'admin', 'account'] as const).filter(g => g !== first)];
+  return order
+    .map(id => ({
+      id,
+      title: id === first ? `${MODULE_LABEL[ctx.activeModule]} shortcuts` : titles[id],
+      items: groups.get(id) ?? [],
+    }))
+    .filter(g => g.items.length > 0);
+}
+
+/** Case-insensitive match on title, subtitle and keywords; groups with no match drop out. */
+export function filterMoreHub(groups: ReadonlyArray<MoreGroup>, query: string): MoreGroup[] {
+  const q = query.trim().toLowerCase();
+  if (q.length === 0) {
+    return [...groups];
+  }
+  return groups
+    .map(g => ({
+      ...g,
+      items: g.items.filter(i => [i.title, i.subtitle, ...(i.keywords ?? [])].some(t => t.toLowerCase().includes(q))),
+    }))
+    .filter(g => g.items.length > 0);
+}

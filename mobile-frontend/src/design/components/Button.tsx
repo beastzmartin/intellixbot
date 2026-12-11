@@ -59,7 +59,11 @@ export function Button({
       case 'destructive':
         return pressed ? theme.dangerFillPressed : theme.dangerFill;
       case 'secondary':
-        return pressed ? theme.surfacePressed : theme.surface;
+        return pressed
+          ? theme.surfacePressed
+          : theme.surface === theme.surfaceSecondary
+            ? theme.surfaceElevated
+            : theme.surface;
       case 'tertiary':
         return pressed ? theme.surfacePressed : theme.brandSubtle;
       case 'ghost':

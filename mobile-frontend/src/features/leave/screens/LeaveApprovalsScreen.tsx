@@ -8,7 +8,7 @@ import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useRealtimeEventSubscription} from '../../../infrastructure/realtime';
 import {useScope} from '../../workspaces';
@@ -62,6 +62,7 @@ export function LeaveApprovalsScreen(): React.JSX.Element {
   return (
     <FlatList
       style={{backgroundColor: tokens.canvas}}
+      contentContainerStyle={styles.listContent}
       data={rows}
       keyExtractor={r => r.id}
       refreshControl={<RefreshControl refreshing={q.refreshing} onRefresh={q.refresh} tintColor={tokens.textMuted} />}
@@ -150,7 +151,7 @@ function DecisionCard({
 
   const who = request.user?.displayName ?? request.employee?.fullName ?? 'Team member';
   return (
-    <View style={[styles.card, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+    <View style={[styles.card, {backgroundColor: tokens.surfaceSecondary}]}>
       <Text variant="labelMd">{who}</Text>
       <Text variant="bodySm" color="secondary">
         {leaveTypeLabel(request.leaveType)} · {leaveRange(request)} · {request.totalDays} day{request.totalDays === 1 ? '' : 's'}
@@ -220,7 +221,13 @@ function DecisionCard({
 }
 
 const styles = StyleSheet.create({
+  listContent: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   offline: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
-  card: {marginHorizontal: spacing.base, marginTop: spacing.md, padding: spacing.base, borderWidth: hairlineWidth, borderRadius: radius.lg, gap: spacing.sm},
+  card: {marginHorizontal: spacing.base, marginTop: spacing.md, padding: spacing.base, borderRadius: radius.lg, gap: spacing.sm},
   actions: {flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm},
 });

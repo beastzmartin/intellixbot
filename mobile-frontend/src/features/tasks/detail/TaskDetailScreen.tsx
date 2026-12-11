@@ -19,6 +19,7 @@ import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
 import {SyncNotice} from '../../../components/SyncNotice';
 import {ActionMenuSheet, ConfirmActionSheet, type ActionMenuItem} from '../../../design/components/ActionMenuSheet';
+import {Avatar} from '../../../design/components/Avatar';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
 import {MoreOptionsToggle} from '../../../design/components/Disclosure';
@@ -26,10 +27,10 @@ import {Icon} from '../../../design/components/Icon';
 import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
-import {SkeletonList} from '../../../design/components/Skeleton';
+import {SkeletonBlock, SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {Toast} from '../../../design/components/Toast';
-import {spacing, useTheme} from '../../../design/theme';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import {triggerHaptic} from '../../../infrastructure/haptics/hapticsAdapter';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {realtimeClient, useRealtimeEventSubscription, type RealtimeDomainEvent} from '../../../infrastructure/realtime';
@@ -59,8 +60,7 @@ import {DependenciesSection} from '../structure/DependenciesSection';
 import {RelationsSection} from '../structure/RelationsSection';
 import {SubtasksSection} from '../structure/SubtasksSection';
 import {TimeTrackingSection} from '../time/TimeTrackingSection';
-import {PRIORITY_NAMES, dueLabel, isClosed} from '../workspace/logic';
-import {Avatar} from '../workspace/ui';
+import {PRIORITY_NAMES, dueLabel, explicitDueText, isClosed} from '../workspace/logic';
 
 import {ActivityTab, WatchersPanel} from './ActivityAndWatchers';
 import {CommentsTab} from './CommentsTab';
@@ -257,8 +257,17 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
 
   if (scope == null || taskQuery.status === 'loading') {
     return (
-      <View style={[styles.scroll, {backgroundColor: tokens.canvas}]}>
-        <SkeletonList rows={6} leading="circle" label="Loading task" />
+      <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+        <View style={styles.skeletonHeader}>
+          <SkeletonBlock width="42%" height={12} />
+          <SkeletonBlock width="84%" height={24} />
+          <View style={styles.skeletonMetaRow}>
+            <SkeletonBlock width={92} height={32} round />
+            <SkeletonBlock width={118} height={32} round />
+          </View>
+          <SkeletonBlock width="100%" height={36} />
+        </View>
+        <SkeletonList rows={5} leading="circle" label="Loading task" />
       </View>
     );
   }
@@ -382,151 +391,264 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   }
   menuItems.push({key: 'refresh', icon: 'refresh', label: 'Refresh', onPress: refreshDetail});
 
+  const cardSurface = tokens.surface === tokens.surfaceSecondary ? tokens.surfaceElevated : tokens.surfaceSecondary;
+  const dueText = explicitDueText(due) ?? 'No deadline';
+  const bottomClearance = primary != null && tab !== 'comments' ? spacing['2xl'] + spacing.base : spacing['2xl'];
+  const priorityName = PRIORITY_NAMES[task.priority ?? 'NONE'] ?? task.priority ?? 'None';
+  const priorityColor =
+    task.priority === 'URGENT'
+      ? tokens.semanticDanger
+      : task.priority === 'HIGH'
+        ? tokens.semanticWarning
+        : tokens.textSecondary;
+
   return (
-    <>
-    <ScrollView style={[styles.scroll, {backgroundColor: tokens.canvas}]} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
       {!online && <SyncNotice stale offline syncedAt={null} />}
-      <View style={[styles.titleBlock, {backgroundColor: tokens.surface}]}>
-        <Text variant="headingMd" color={done ? 'muted' : 'primary'} accessibilityRole="header">
-          {task.title}
-        </Text>
-        {task.taskKey != null && (
-          <Text variant="codeRegular" color="muted">
-            {task.taskKey}
-            {isTrashed ? ' · In trash' : isArchived ? ' · Archived' : ''}
-          </Text>
-        )}
-        {viewerNames.length > 0 && (
-          <Text variant="caption" color="muted" accessibilityLiveRegion="polite">
-            {viewerNames.length === 1 ? `${viewerNames[0]} is also viewing` : `${viewerNames.length} others are viewing`}
-          </Text>
-        )}
-      </View>
-
-      <Segmented options={TABS} value={tab} onChange={setTab} />
-
-      {tab === 'comments' && <CommentsTab scope={scope} taskId={taskId} projectId={projectId} typingNames={typingNames} />}
-      {tab === 'files' && <FilesTab scope={scope} taskId={taskId} />}
-      {tab === 'activity' && (
-        <>
-          <WatchersPanel scope={scope} taskId={taskId} projectId={projectId} />
-          <ActivityTab scope={scope} taskId={taskId} />
-        </>
-      )}
-
-      {tab === 'details' && (
-      <>
-      <View style={[styles.block, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
-        <Property label="Status" value={task.status?.name ?? 'None'} onPress={editable && !done ? () => setPicking('status') : undefined} />
-        <Property
-          label="Priority"
-          value={PRIORITY_NAMES[task.priority ?? 'NONE'] ?? task.priority ?? ''}
-          valueColor={task.priority === 'URGENT' ? tokens.semanticDanger : task.priority === 'HIGH' ? tokens.semanticWarning : undefined}
-          onPress={editable ? () => setPicking('priority') : undefined}
-        />
-        <Property
-          label="Assignee"
-          value={assignees.length === 0 ? 'Unassigned' : assignees.map(a => a.user?.displayName ?? 'Member').join(', ')}
-          avatar={assignees[0]?.user ?? undefined}
-          onPress={canAssign === 'allowed' && !isTrashed && !isArchived ? () => setPicking('assignees') : undefined}
-        />
-        <Property label="Due date" value={due?.text ?? 'None'} valueColor={due?.overdue === true ? tokens.semanticDanger : undefined} onPress={editable ? () => setPicking('due') : undefined} />
-        <Property label="Project" value={task.project?.name ?? 'None'} />
-        {hasSecondaryMeta && (
-          <View style={styles.metaDisclosure}>
-            <MoreOptionsToggle label="More details" expanded={moreMeta} onToggle={() => setMoreMeta(v => !v)}>
-              {task.startDate != null && <Property label="Start date" value={task.startDate.slice(0, 10)} />}
-              {task.taskList != null && <Property label="List" value={task.taskList.name} />}
-              {task.creator?.displayName != null && <Property label="Creator" value={task.creator.displayName} />}
-              {task.owner?.displayName != null && task.owner.id !== task.creator?.id && <Property label="Owner" value={task.owner.displayName} />}
-              {task.estimatedMinutes != null && <Property label="Estimate" value={`${task.estimatedMinutes} min`} />}
-            </MoreOptionsToggle>
-          </View>
-        )}
-      </View>
-
-      <View style={[styles.block, styles.padded, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
-        <Text variant="caption" color="muted">
-          Description
-        </Text>
-        {task.description != null && task.description.length > 0 ? (
-          <Text variant="bodyLg" selectable>
-            {task.description}
-          </Text>
-        ) : editable ? (
-          <Pressable onPress={() => setEditing(true)} accessibilityRole="button" style={styles.addRow}>
-            <Text variant="bodyMd" color="brand">
-              Add a description
+      <View style={[styles.topHeader, {backgroundColor: tokens.canvas, borderBottomColor: tokens.hairline}]}>
+        <View style={styles.headerInner}>
+          <View style={styles.titleBlock}>
+            {(task.project?.name != null || task.taskKey != null) && (
+              <View style={styles.breadcrumbRow}>
+                {task.project?.name != null && (
+                  <>
+                    <Icon name="folder" size={12} color={tokens.textMuted} />
+                    <Text variant="caption" color="secondary" numberOfLines={1} style={styles.breadcrumbProject}>
+                      {task.project.name}
+                    </Text>
+                  </>
+                )}
+                {task.project?.name != null && task.taskKey != null && (
+                  <Text variant="caption" color="muted">
+                    /
+                  </Text>
+                )}
+                {task.taskKey != null && (
+                  <Text variant="monoSm" color="muted">
+                    {task.taskKey}
+                    {isTrashed ? ' · Trash' : isArchived ? ' · Archived' : ''}
+                  </Text>
+                )}
+              </View>
+            )}
+            <Text variant="headingLg" color={done ? 'muted' : 'primary'} accessibilityRole="header">
+              {task.title}
             </Text>
-          </Pressable>
-        ) : (
-          <Text variant="bodyLg" color="muted">
-            None
-          </Text>
-        )}
-      </View>
+            <View style={styles.leadMetaRow}>
+              <Pressable
+                onPress={editable && !done ? () => setPicking('status') : undefined}
+                disabled={!(editable && !done)}
+                hitSlop={4}
+                accessibilityRole={editable && !done ? 'button' : 'text'}
+                accessibilityLabel={`Status: ${task.status?.name ?? 'None'}`}
+                accessibilityHint={editable && !done ? 'Change status' : undefined}
+                style={({pressed}) => [
+                  styles.leadPill,
+                  {
+                    backgroundColor: pressed ? tokens.surfacePressed : cardSurface,
+                    borderColor: tokens.hairline,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.statusDot,
+                    {backgroundColor: done ? tokens.semanticSuccess : tokens.brandPrimary},
+                  ]}
+                />
+                <Text variant="labelSm" color="primary" numberOfLines={1}>
+                  {task.status?.name ?? 'No status'}
+                </Text>
+              </Pressable>
 
-      {/* Labels (repo unit 10: detach one label; manage definitions with labels.manage) */}
-      {((task.labels ?? []).length > 0 || canManageLabels === 'allowed') && (
-        <View style={[styles.block, styles.padded, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
-          <View style={styles.labelHead}>
-            <Text variant="caption" color="muted">
-              Labels
-            </Text>
-            {canManageLabels === 'allowed' && (
-              <Button label="Manage" variant="ghost" size="sm" onPress={() => setManagingLabels(true)} accessibilityLabel="Manage workspace labels" />
+              <Pressable
+                onPress={editable ? () => setPicking('due') : undefined}
+                disabled={!editable}
+                hitSlop={4}
+                accessibilityRole={editable ? 'button' : 'text'}
+                accessibilityLabel={`Due date: ${dueText}`}
+                accessibilityHint={editable ? 'Change due date' : undefined}
+                style={({pressed}) => [
+                  styles.leadPill,
+                  {
+                    backgroundColor:
+                      due?.overdue === true
+                        ? tokens.semanticDangerSurface
+                        : pressed
+                          ? tokens.surfacePressed
+                          : cardSurface,
+                    borderColor: due?.overdue === true ? tokens.semanticDanger : tokens.hairline,
+                  },
+                ]}
+              >
+                <Icon
+                  name="calendar"
+                  size={13}
+                  color={due?.overdue === true ? tokens.semanticDanger : tokens.textSecondary}
+                />
+                <Text
+                  variant="labelSm"
+                  numberOfLines={1}
+                  style={{color: due?.overdue === true ? tokens.semanticDanger : due != null ? tokens.textPrimary : tokens.textMuted}}
+                >
+                  {dueText}
+                </Text>
+              </Pressable>
+
+              {(task.priority !== 'NONE' && task.priority != null) || editable ? (
+                <Pressable
+                  onPress={editable ? () => setPicking('priority') : undefined}
+                  disabled={!editable}
+                  hitSlop={4}
+                  accessibilityRole={editable ? 'button' : 'text'}
+                  accessibilityLabel={`Priority: ${priorityName}`}
+                  accessibilityHint={editable ? 'Change priority' : undefined}
+                  style={({pressed}) => [
+                    styles.leadPill,
+                    {
+                      backgroundColor: pressed ? tokens.surfacePressed : cardSurface,
+                      borderColor: tokens.hairline,
+                    },
+                  ]}
+                >
+                  <Icon
+                    name={task.priority === 'URGENT' ? 'alert' : 'chevron-up'}
+                    size={13}
+                    color={priorityColor}
+                  />
+                  <Text variant="labelSm" numberOfLines={1} style={{color: priorityColor}}>
+                    {priorityName}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+            {viewerNames.length > 0 && (
+              <Text variant="caption" color="muted" accessibilityLiveRegion="polite">
+                {viewerNames.length === 1 ? `${viewerNames[0]} is also viewing` : `${viewerNames.length} others are viewing`}
+              </Text>
             )}
           </View>
-          <View style={styles.chips}>
-            {(task.labels ?? []).map(l => {
-              const id = l.labelId ?? l.label?.id;
-              const name = l.label?.name ?? 'Label';
-              return id == null ? null : (
-                <Chip
-                  key={id}
-                  label={name}
-                  {...(canLabel === 'allowed' && !isTrashed
-                    ? {onRemove: () => void performAction(`label-${id}`, () => detachTaskLabel(scope, taskId, id))}
-                    : {})}
-                />
-              );
-            })}
-          </View>
+          <Segmented options={TABS} value={tab} onChange={setTab} />
         </View>
-      )}
-
-      {/* Approval link when governed by an approval rule */}
-      <TaskApprovalSection
-        scope={scope}
-        taskId={taskId}
-        onOpenApproval={approvalId => openApproval(approvalId)}
-      />
-
-      {/* Primary Execution & Secondary Panels */}
-      <View style={styles.sections}>
-        {!isTrashed && task.locationVerificationConfig != null && task.locationVerificationConfig !== '' && (
-          <LocationPanel scope={scope} taskId={taskId} onChanged={afterEdit} />
-        )}
-        <SubtasksSection scope={scope} taskId={taskId} />
-        <ChecklistsSection scope={scope} taskId={taskId} />
-        <MoreOptionsToggle
-          label="More task panels"
-          summary="Relations, dependencies, time, schedule, fields"
-          expanded={morePanels}
-          onToggle={() => setMorePanels(v => !v)}
-        >
-          <View style={styles.panelStack}>
-            <RelationsSection scope={scope} taskId={taskId} />
-            <DependenciesSection scope={scope} taskId={taskId} />
-            <CustomFieldsSection scope={scope} taskId={taskId} taskVersion={task.version} canEdit={canUpdate === 'allowed'} />
-            <TimeTrackingSection scope={scope} taskId={taskId} />
-            <ScheduleSection scope={scope} task={task} onChanged={afterEdit} />
-          </View>
-        </MoreOptionsToggle>
       </View>
-      </>
-      )}
-    </ScrollView>
+
+      <View style={styles.tabBody}>
+        {tab === 'comments' && <CommentsTab scope={scope} taskId={taskId} projectId={projectId} typingNames={typingNames} />}
+        {tab === 'files' && <FilesTab scope={scope} taskId={taskId} />}
+        {tab === 'activity' && (
+          <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, {paddingBottom: bottomClearance}]} keyboardShouldPersistTaps="handled">
+            <WatchersPanel scope={scope} taskId={taskId} projectId={projectId} />
+            <ActivityTab scope={scope} taskId={taskId} />
+          </ScrollView>
+        )}
+
+        {tab === 'details' && (
+          <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, {paddingBottom: bottomClearance}]} keyboardShouldPersistTaps="handled">
+            <View style={[styles.block, {backgroundColor: cardSurface}]}>
+              <Property
+                label="Assignee"
+                value={assignees.length === 0 ? 'Unassigned' : assignees.map(a => a.user?.displayName ?? 'Member').join(', ')}
+                avatar={assignees[0]?.user ?? undefined}
+                onPress={canAssign === 'allowed' && !isTrashed && !isArchived ? () => setPicking('assignees') : undefined}
+              />
+              {hasSecondaryMeta && (
+                <>
+                  <View style={[styles.propDivider, {backgroundColor: tokens.hairline}]} />
+                  <View style={styles.metaDisclosure}>
+                    <MoreOptionsToggle label="More details" expanded={moreMeta} onToggle={() => setMoreMeta(v => !v)}>
+                      {task.startDate != null && <Property label="Start date" value={task.startDate.slice(0, 10)} />}
+                      {task.taskList != null && <Property label="List" value={task.taskList.name} />}
+                      {task.creator?.displayName != null && <Property label="Creator" value={task.creator.displayName} />}
+                      {task.owner?.displayName != null && task.owner.id !== task.creator?.id && <Property label="Owner" value={task.owner.displayName} />}
+                      {task.estimatedMinutes != null && <Property label="Estimate" value={`${task.estimatedMinutes} min`} />}
+                    </MoreOptionsToggle>
+                  </View>
+                </>
+              )}
+            </View>
+
+            <View style={[styles.block, styles.padded, {backgroundColor: cardSurface}]}>
+              <Text variant="labelSm" color="secondary">
+                Description
+              </Text>
+              {task.description != null && task.description.length > 0 ? (
+                <Text variant="bodyLg" selectable>
+                  {task.description}
+                </Text>
+              ) : editable ? (
+                <Pressable onPress={() => setEditing(true)} accessibilityRole="button" style={styles.addRow}>
+                  <Text variant="bodyMd" color="brand">
+                    Add a description
+                  </Text>
+                </Pressable>
+              ) : (
+                <Text variant="bodyLg" color="muted">
+                  None
+                </Text>
+              )}
+            </View>
+
+            {/* Labels (repo unit 10: detach one label; manage definitions with labels.manage) */}
+            {((task.labels ?? []).length > 0 || canManageLabels === 'allowed') && (
+              <View style={[styles.block, styles.padded, {backgroundColor: cardSurface}]}>
+                <View style={styles.labelHead}>
+                  <Text variant="labelSm" color="secondary">
+                    Labels
+                  </Text>
+                  {canManageLabels === 'allowed' && (
+                    <Button label="Manage" variant="ghost" size="sm" onPress={() => setManagingLabels(true)} accessibilityLabel="Manage workspace labels" />
+                  )}
+                </View>
+                <View style={styles.chips}>
+                  {(task.labels ?? []).map(l => {
+                    const id = l.labelId ?? l.label?.id;
+                    const name = l.label?.name ?? 'Label';
+                    return id == null ? null : (
+                      <Chip
+                        key={id}
+                        label={name}
+                        {...(canLabel === 'allowed' && !isTrashed
+                          ? {onRemove: () => void performAction(`label-${id}`, () => detachTaskLabel(scope, taskId, id))}
+                          : {})}
+                      />
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+
+            {/* Approval link when governed by an approval rule */}
+            <TaskApprovalSection
+              scope={scope}
+              taskId={taskId}
+              onOpenApproval={approvalId => openApproval(approvalId)}
+            />
+
+            {/* Primary Execution & Secondary Panels */}
+            <View style={styles.sections}>
+              {!isTrashed && task.locationVerificationConfig != null && task.locationVerificationConfig !== '' && (
+                <LocationPanel scope={scope} taskId={taskId} onChanged={afterEdit} />
+              )}
+              <SubtasksSection scope={scope} taskId={taskId} />
+              <ChecklistsSection scope={scope} taskId={taskId} />
+              <MoreOptionsToggle
+                label="More task panels"
+                summary="Relations, dependencies, time, schedule, fields"
+                expanded={morePanels}
+                onToggle={() => setMorePanels(v => !v)}
+              >
+                <View style={styles.panelStack}>
+                  <RelationsSection scope={scope} taskId={taskId} />
+                  <DependenciesSection scope={scope} taskId={taskId} />
+                  <CustomFieldsSection scope={scope} taskId={taskId} taskVersion={task.version} canEdit={canUpdate === 'allowed'} />
+                  <TimeTrackingSection scope={scope} taskId={taskId} />
+                  <ScheduleSection scope={scope} task={task} onChanged={afterEdit} />
+                </View>
+              </MoreOptionsToggle>
+            </View>
+          </ScrollView>
+        )}
+      </View>
 
     {primary != null && tab !== 'comments' && (
       <View style={[styles.bottomBar, {backgroundColor: tokens.surface, borderTopColor: tokens.hairline, paddingBottom: Math.max(insets.bottom, spacing.sm)}]}>
@@ -644,7 +766,7 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
       />
     )}
     {managingLabels && <LabelManagerSheet scope={scope} onClose={() => { setManagingLabels(false); refreshDetail(); }} />}
-    </>
+    </View>
   );
 }
 
@@ -775,7 +897,7 @@ function Property({
       accessibilityRole={onPress != null ? 'button' : 'text'}
       accessibilityLabel={`${label}: ${value}`}
       accessibilityHint={onPress != null ? 'Change' : undefined}
-      style={({pressed}) => [propertyStyles.row, {backgroundColor: pressed ? tokens.surfaceElevated : 'transparent'}]}
+      style={({pressed}) => [propertyStyles.row, {backgroundColor: pressed ? tokens.surfacePressed : 'transparent'}]}
     >
       <Text variant="labelSm" color="muted" style={propertyStyles.label}>
         {label}
@@ -800,15 +922,35 @@ const propertyStyles = StyleSheet.create({
 });
 
 const styles = StyleSheet.create({
+  flex: {flex: 1},
+  topHeader: {borderBottomWidth: StyleSheet.hairlineWidth},
+  headerInner: {width: '100%', maxWidth: 760, alignSelf: 'center'},
+  tabBody: {flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center'},
   scroll: {flex: 1},
-  content: {paddingBottom: spacing.xl, width: '100%', maxWidth: 760, alignSelf: 'center'},
+  content: {paddingTop: spacing.base, paddingBottom: spacing['2xl'], paddingHorizontal: spacing.base, gap: spacing.md},
   headerActions: {flexDirection: 'row', alignItems: 'center'},
-  titleBlock: {paddingHorizontal: spacing.base, paddingTop: spacing.base, paddingBottom: spacing.md, gap: spacing.xs},
-  block: {borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, marginBottom: spacing.sm},
-  metaDisclosure: {paddingHorizontal: spacing.base, paddingBottom: spacing.xs},
-  padded: {paddingHorizontal: spacing.base, paddingVertical: spacing.md, gap: spacing.xs},
+  skeletonHeader: {padding: spacing.base, gap: spacing.sm},
+  skeletonMetaRow: {flexDirection: 'row', gap: spacing.sm},
+  leadMetaRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, paddingTop: spacing.xs},
+  leadPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    minHeight: 36,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  statusDot: {width: 8, height: 8, borderRadius: 4},
+  titleBlock: {paddingHorizontal: spacing.base, paddingTop: spacing.md, paddingBottom: spacing.xs, gap: spacing.xs},
+  breadcrumbRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  breadcrumbProject: {flexShrink: 1},
+  block: {borderRadius: radius.lg, overflow: 'hidden'},
+  propDivider: {height: StyleSheet.hairlineWidth, marginHorizontal: spacing.base},
+  metaDisclosure: {paddingHorizontal: spacing.base, paddingVertical: spacing.xs},
+  padded: {padding: spacing.base, gap: spacing.xs},
   addRow: {minHeight: 44, justifyContent: 'center'},
-  sections: {paddingHorizontal: spacing.base, gap: spacing.sm},
+  sections: {gap: spacing.sm},
   panelStack: {gap: spacing.sm},
   labelHead: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
   chips: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},

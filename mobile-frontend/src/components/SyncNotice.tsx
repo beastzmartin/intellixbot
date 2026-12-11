@@ -3,7 +3,7 @@ import {StyleSheet, View} from 'react-native';
 
 import {Icon} from '../design/components/Icon';
 import {Text} from '../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../design/theme';
+import {radius, spacing, useTheme} from '../design/theme';
 
 /** "14:05" today, "3 Dec, 14:05" otherwise (device locale and time zone). */
 export function formatSyncedAt(at: number, now: number = Date.now()): string {
@@ -57,7 +57,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
-    borderWidth: hairlineWidth,
   },
   flex: {flex: 1},
 });

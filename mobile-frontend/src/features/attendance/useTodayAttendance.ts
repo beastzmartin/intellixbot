@@ -30,6 +30,7 @@ import {
   endAttendanceBreak,
   fetchAttendance,
   isAlreadyRecorded,
+  pickPunchRequestBody,
   startAttendanceBreak,
   type AttendanceRecord,
   type PunchRequestOptions,
@@ -239,7 +240,7 @@ export function useTodayAttendance(
         }
 
         const payload: PunchRequestOptions = {
-          ...opts,
+          ...pickPunchRequestBody(opts),
           deviceId,
           platform: opts?.platform ?? clientPlatform,
           clientEventId,
@@ -289,7 +290,7 @@ export function useTodayAttendance(
               accessibilityFallback: opts?.accessibilityFallback,
               accessibilityReason: opts?.accessibilityReason,
               deviceId,
-              platform: Platform.OS,
+              platform: clientPlatform,
             },
             {idempotencyKey},
           );

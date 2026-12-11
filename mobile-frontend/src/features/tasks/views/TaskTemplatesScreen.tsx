@@ -106,43 +106,45 @@ export function TaskTemplatesScreen(): React.JSX.Element {
 
   return (
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
-      {error != null && (
-        <Text variant="bodySm" color="danger" style={styles.pad} accessibilityLiveRegion="polite">
-          {error}
-        </Text>
-      )}
-      {form != null ? (
-        <View style={styles.form}>
-          <TextField value={form.name} onChangeText={v => setForm({...form, name: v})} placeholder="Template name" maxLength={120} accessibilityLabel="Template name" />
-          <TextField value={form.title} onChangeText={v => setForm({...form, title: v})} placeholder="Task title" maxLength={255} accessibilityLabel="Task title" />
-          <TextField value={form.description} onChangeText={v => setForm({...form, description: v})} placeholder="Description" multiline numberOfLines={3} accessibilityLabel="Description" />
-          <Segmented options={PRIORITY_OPTIONS.filter(p => p.id !== 'NONE').map(p => ({value: p.id, label: p.label}))} value={form.priority} onChange={v => setForm({...form, priority: v})} />
-          <TextField
-            value={form.checklist}
-            onChangeText={v => setForm({...form, checklist: v})}
-            placeholder="Checklist items, one per line (optional)"
-            multiline
-            numberOfLines={3}
-            accessibilityLabel="Checklist items, one per line"
-          />
-          <View style={styles.switchRow}>
-            <Text variant="bodyMd" style={styles.flex}>
-              Only for me
-            </Text>
-            <Switch value={form.personal} onValueChange={v => setForm({...form, personal: v})} accessibilityLabel="Personal template" />
+      <View style={styles.container}>
+        {error != null && (
+          <Text variant="bodySm" color="danger" style={styles.pad} accessibilityLiveRegion="polite">
+            {error}
+          </Text>
+        )}
+        {form != null ? (
+          <View style={styles.form}>
+            <TextField value={form.name} onChangeText={v => setForm({...form, name: v})} placeholder="Template name" maxLength={120} accessibilityLabel="Template name" />
+            <TextField value={form.title} onChangeText={v => setForm({...form, title: v})} placeholder="Task title" maxLength={255} accessibilityLabel="Task title" />
+            <TextField value={form.description} onChangeText={v => setForm({...form, description: v})} placeholder="Description" multiline numberOfLines={3} accessibilityLabel="Description" />
+            <Segmented options={PRIORITY_OPTIONS.filter(p => p.id !== 'NONE').map(p => ({value: p.id, label: p.label}))} value={form.priority} onChange={v => setForm({...form, priority: v})} />
+            <TextField
+              value={form.checklist}
+              onChangeText={v => setForm({...form, checklist: v})}
+              placeholder="Checklist items, one per line (optional)"
+              multiline
+              numberOfLines={3}
+              accessibilityLabel="Checklist items, one per line"
+            />
+            <View style={styles.switchRow}>
+              <Text variant="bodyMd" style={styles.flex}>
+                Only for me
+              </Text>
+              <Switch value={form.personal} onValueChange={v => setForm({...form, personal: v})} accessibilityLabel="Personal template" />
+            </View>
+            <View style={styles.actions}>
+              <Button label="Cancel" variant="ghost" size="sm" onPress={() => setForm(null)} />
+              <Button label="Create template" size="sm" loading={busy === 'create'} disabled={!online || busy != null} onPress={create} />
+            </View>
           </View>
-          <View style={styles.actions}>
-            <Button label="Cancel" variant="ghost" size="sm" onPress={() => setForm(null)} />
-            <Button label="Create template" size="sm" loading={busy === 'create'} disabled={!online || busy != null} onPress={create} />
-          </View>
-        </View>
-      ) : (
-        canCreate && (
-          <View style={styles.pad}>
-            <Button label="New template" size="sm" disabled={!online} onPress={() => setForm({name: '', title: '', description: '', priority: 'MEDIUM', checklist: '', personal: false})} />
-          </View>
-        )
-      )}
+        ) : (
+          canCreate && (
+            <View style={styles.pad}>
+              <Button label="New template" size="sm" disabled={!online} onPress={() => setForm({name: '', title: '', description: '', priority: 'MEDIUM', checklist: '', personal: false})} />
+            </View>
+          )
+        )}
+      </View>
       {q.data == null ? (
         q.status === 'loading' ? (
           <ScreenState kind="loading" />
@@ -153,6 +155,7 @@ export function TaskTemplatesScreen(): React.JSX.Element {
         <FlatList
           data={q.data}
           keyExtractor={t => t.id}
+          contentContainerStyle={styles.listContent}
           ListEmptyComponent={<ScreenState kind="empty" message="No templates yet." />}
           renderItem={({item}) => (
             <View style={[styles.row, {borderBottomColor: tokens.hairline, backgroundColor: tokens.surface}]}>
@@ -227,6 +230,8 @@ export function TaskTemplatesScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
+  container: {width: '100%', maxWidth: 760, alignSelf: 'center'},
+  listContent: {width: '100%', maxWidth: 760, alignSelf: 'center', paddingBottom: spacing['2xl']},
   pad: {padding: spacing.sm},
   form: {padding: spacing.base, gap: spacing.xs},
   switchRow: {flexDirection: 'row', alignItems: 'center', minHeight: 44},

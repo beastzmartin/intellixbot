@@ -80,7 +80,7 @@ export function Toast({
         styles.toast,
         floatingShadow(tokens),
         {
-          backgroundColor: tokens.textPrimary,
+          backgroundColor: tokens.surfaceInverse,
           bottom: insets.bottom + spacing.base + bottomOffset,
         },
       ]}

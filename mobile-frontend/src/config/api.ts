@@ -286,6 +286,16 @@ export const apiPaths = {
     `/workspaces/${enc(workspaceId)}/ai/billing`,
   workspaceBilling: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/billing`,
   workspaceModularBilling: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/billing/modular`,
+  // Notification Command Center (DEC-351)
+  workspaceNotificationOverview: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/notifications/alerts-wallet-overview`,
+  workspaceNotificationSenderModes: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/notifications/sender-modes`,
+  workspaceNotificationDeliveries: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/notifications/deliveries`,
+  workspaceWalletAlert: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/billing/wallet/alert`,
+  workspaceNotificationSpend: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/billing/notification-spend`,
   workspaceTasksAiContext: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/tasks/ai/context`,
   workspaceTasksAiTranscribe: (workspaceId: string): string =>

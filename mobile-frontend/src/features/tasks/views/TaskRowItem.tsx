@@ -1,18 +1,21 @@
 /**
- * The one task row used by every list. Line one is the title; line two shows at
- * most three facts (due date, status when asked, project). Priority is shown by
- * the completion ring and, for high and urgent, a short word.
+ * The one task row used by every list: left completion or distinct selection
+ * control, primary title + right-aligned due label when space allows, and one
+ * restrained secondary line for project, assignee, priority icon, and counts.
  */
 
 import React, {useRef} from 'react';
-import {Pressable, StyleSheet, View} from 'react-native';
+import {Pressable, StyleSheet, View, useWindowDimensions} from 'react-native';
 import {Swipeable} from 'react-native-gesture-handler';
 
+import {Avatar, AvatarStack} from '../../../design/components/Avatar';
+import {CompletionCircle} from '../../../design/components/CompletionCircle';
+import {Icon} from '../../../design/components/Icon';
+import {IconButton} from '../../../design/components/IconButton';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import type {TaskRow} from '../api/schemas';
-import {dueLabel, isClosed} from '../workspace/logic';
-import {Avatar, CompletionCircle, Icon, IconButton} from '../workspace/ui';
+import {checklistProgress, dueLabel, explicitDueText, isClosed} from '../workspace/logic';
 
 export interface TaskRowActions {
   /** Present only when the person may complete or reopen this row. */
@@ -34,26 +37,66 @@ interface Props extends TaskRowActions {
 
 export function TaskRowItem({task, onPress, showProject = true, showStatus = true, done, selection, onToggleDone, onMore}: Props): React.JSX.Element {
   const tokens = useTheme();
+  const {fontScale} = useWindowDimensions();
   const swipe = useRef<Swipeable>(null);
   const completed = done ?? isClosed(task);
   const due = completed ? null : dueLabel(task);
+  const dueText = due != null ? explicitDueText(due) : null;
+  const dueOnTopLine = due != null && fontScale < 1.3;
   const selecting = selection?.active === true;
-  const urgent = task.priority === 'URGENT' ? tokens.semanticDanger : task.priority === 'HIGH' ? tokens.semanticWarning : null;
-  const assignee = task.assignments?.[0];
-  const extra = (task.assignments?.length ?? 0) - 1;
+  const selected = selecting && selection.selected;
+  const urgentColor = task.priority === 'URGENT' ? tokens.semanticDanger : task.priority === 'HIGH' ? tokens.semanticWarning : null;
+  const priorityLabel = task.priority === 'URGENT' ? 'Urgent priority' : task.priority === 'HIGH' ? 'High priority' : null;
+  const assignments = task.assignments ?? [];
+  const assignee = assignments[0];
+  const assigneeName = assignee?.user?.displayName?.trim().split(/\s+/)[0] ?? null;
   const status = showStatus ? task.status?.name : undefined;
   const project = showProject ? task.project?.name : undefined;
+  const checklists = checklistProgress(task);
+  const subtaskCount = task._count?.subtasks ?? 0;
+  const commentCount = task._count?.comments ?? 0;
+  const attachmentCount = task._count?.attachments ?? 0;
+  const hasSecondaryMeta =
+    (urgentColor != null && !completed) ||
+    (!dueOnTopLine && due != null) ||
+    project != null ||
+    assigneeName != null ||
+    status != null ||
+    checklists != null ||
+    subtaskCount > 0 ||
+    commentCount > 0 ||
+    attachmentCount > 0;
+
+  const rowBg = selected ? tokens.selectionSurface : selecting ? tokens.surfaceSecondary : tokens.canvas;
 
   const row = (
-    <View style={[styles.row, {backgroundColor: selection?.selected === true ? tokens.brandSubtle : tokens.surface, borderBottomColor: tokens.hairline}]}>
+    <View
+      style={[
+        styles.row,
+        selecting && styles.rowSelecting,
+        {
+          backgroundColor: rowBg,
+          borderBottomColor: tokens.hairline,
+          borderLeftColor: selected ? tokens.brandFill : selecting ? tokens.borderDefault : 'transparent',
+        },
+      ]}
+    >
       {selecting ? (
         <View style={styles.selectHit} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-          <View style={[styles.select, {borderColor: selection.selected ? tokens.brandFill : tokens.textMuted, backgroundColor: selection.selected ? tokens.brandFill : 'transparent'}]}>
-            {selection.selected && <Icon name="check" color={tokens.textOnBrand} size={14} />}
+          <View
+            style={[
+              styles.selectBox,
+              {
+                borderColor: selected ? tokens.brandFill : tokens.borderStrong,
+                backgroundColor: selected ? tokens.brandFill : tokens.canvas,
+              },
+            ]}
+          >
+            {selected && <Icon name="check" color={tokens.textOnBrand} size={13} />}
           </View>
         </View>
       ) : (
-        <CompletionCircle done={completed} title={task.title} tint={urgent ?? undefined} disabled={onToggleDone == null} onPress={() => onToggleDone?.(task)} />
+        <CompletionCircle done={completed} title={task.title} tint={urgentColor ?? undefined} disabled={onToggleDone == null} onPress={() => onToggleDone?.(task)} />
       )}
 
       <Pressable
@@ -61,37 +104,95 @@ export function TaskRowItem({task, onPress, showProject = true, showStatus = tru
         onLongPress={selection != null && !selecting ? () => selection.onStart(task.id) : undefined}
         style={({pressed}) => [styles.body, pressed && {backgroundColor: tokens.surfacePressed}]}
         accessibilityRole={selecting ? 'checkbox' : 'button'}
-        accessibilityState={selecting ? {checked: selection.selected} : {}}
-        accessibilityLabel={[task.title, task.priority === 'URGENT' ? 'urgent' : task.priority === 'HIGH' ? 'high priority' : null, due != null ? `${due.overdue ? 'overdue, ' : 'due '}${due.text}` : null, status].filter(Boolean).join(', ')}
+        accessibilityState={selecting ? {checked: selected} : {}}
+        accessibilityLabel={[
+          task.title,
+          priorityLabel,
+          due != null ? dueText : null,
+          project,
+          assigneeName != null ? `assigned to ${assigneeName}` : null,
+          status,
+        ]
+          .filter(Boolean)
+          .join(', ')}
         accessibilityHint={selection != null && !selecting ? 'Long press to select several tasks' : undefined}
       >
-        <Text variant="bodyMd" color={completed ? 'muted' : 'primary'} numberOfLines={2} style={completed ? styles.struck : undefined}>
-          {task.title}
-        </Text>
-        {(due != null || urgent != null || status != null || project != null) && (
+        <View style={styles.topLine}>
+          <Text variant="bodyMd" color={completed ? 'muted' : 'primary'} numberOfLines={2} style={[styles.title, completed ? styles.struck : undefined]}>
+            {task.title}
+          </Text>
+          {dueOnTopLine && dueText != null && (
+            <View style={styles.dueTop}>
+              <Icon name={due.overdue ? 'alert' : 'calendar'} color={due.overdue ? tokens.semanticDanger : tokens.textMuted} size={12} />
+              <Text variant="monoSm" color={due.overdue ? 'danger' : 'secondary'} numberOfLines={1}>
+                {dueText}
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {hasSecondaryMeta && (
           <View style={styles.meta}>
-            {due != null && (
-              <View style={styles.due}>
-                <Icon name="calendar" color={due.overdue ? tokens.semanticDanger : tokens.textMuted} size={12} />
-                <Text variant="caption" color={due.overdue ? 'danger' : 'secondary'}>
-                  {due.text}
+            {urgentColor != null && !completed && priorityLabel != null && (
+              <View style={styles.priorityWrap} accessible accessibilityLabel={priorityLabel}>
+                <Icon name={task.priority === 'URGENT' ? 'alert' : 'chevron-up'} color={urgentColor} size={13} />
+              </View>
+            )}
+            {!dueOnTopLine && due != null && dueText != null && (
+              <View style={styles.dueInline}>
+                <Icon name={due.overdue ? 'alert' : 'calendar'} color={due.overdue ? tokens.semanticDanger : tokens.textMuted} size={12} />
+                <Text variant="monoSm" color={due.overdue ? 'danger' : 'secondary'} numberOfLines={1}>
+                  {dueText}
                 </Text>
               </View>
             )}
-            {urgent != null && !completed && (
-              <Text variant="caption" style={{color: urgent}}>
-                {task.priority === 'URGENT' ? 'Urgent' : 'High'}
+            {project != null && (
+              <Text variant="caption" color="secondary" numberOfLines={1} style={styles.project}>
+                {project}
+              </Text>
+            )}
+            {assigneeName != null && (
+              <Text variant="caption" color="muted" numberOfLines={1} style={styles.assignee}>
+                {assignments.length > 1 ? `${assigneeName} +${assignments.length - 1}` : assigneeName}
               </Text>
             )}
             {status != null && (
-              <Text variant="caption" color="muted" numberOfLines={1}>
+              <Text variant="caption" color="muted" numberOfLines={1} style={styles.status}>
                 {status}
               </Text>
             )}
-            {project != null && (
-              <Text variant="caption" color="muted" numberOfLines={1} style={styles.project}>
-                {project}
-              </Text>
+            {checklists != null ? (
+              <View style={styles.counter} accessible accessibilityLabel={`${checklists.done} of ${checklists.total} checklist items`}>
+                <Icon name="list-checks" color={tokens.textMuted} size={12} />
+                <Text variant="monoSm" color="muted">
+                  {checklists.done}/{checklists.total}
+                </Text>
+              </View>
+            ) : (
+              subtaskCount > 0 && (
+                <View style={styles.counter} accessible accessibilityLabel={`${subtaskCount} subtasks`}>
+                  <Icon name="list-checks" color={tokens.textMuted} size={12} />
+                  <Text variant="monoSm" color="muted">
+                    {subtaskCount}
+                  </Text>
+                </View>
+              )
+            )}
+            {commentCount > 0 && (
+              <View style={styles.counter}>
+                <Icon name="message" color={tokens.textMuted} size={12} />
+                <Text variant="monoSm" color="muted">
+                  {commentCount}
+                </Text>
+              </View>
+            )}
+            {attachmentCount > 0 && (
+              <View style={styles.counter}>
+                <Icon name="paperclip" color={tokens.textMuted} size={12} />
+                <Text variant="monoSm" color="muted">
+                  {attachmentCount}
+                </Text>
+              </View>
             )}
           </View>
         )}
@@ -99,11 +200,15 @@ export function TaskRowItem({task, onPress, showProject = true, showStatus = tru
 
       {assignee != null && (
         <View style={styles.people}>
-          <Avatar name={assignee.user?.displayName} url={assignee.user?.avatarUrl} />
-          {extra > 0 && (
-            <Text variant="caption" color="muted">
-              +{extra}
-            </Text>
+          {assignments.length > 1 ? (
+            <AvatarStack
+              items={assignments.map(a => ({id: a.userId, name: a.user?.displayName, url: a.user?.avatarUrl}))}
+              max={3}
+              size="xs"
+              ringColor={rowBg}
+            />
+          ) : (
+            <Avatar name={assignee.user?.displayName} url={assignee.user?.avatarUrl} size="sm" />
           )}
         </View>
       )}
@@ -147,14 +252,31 @@ export function TaskRowItem({task, onPress, showProject = true, showStatus = tru
 }
 
 const styles = StyleSheet.create({
-  row: {flexDirection: 'row', alignItems: 'center', minHeight: 56, borderBottomWidth: StyleSheet.hairlineWidth, paddingLeft: spacing.xs},
-  selectHit: {width: 44, alignItems: 'center'},
-  select: {width: 20, height: 20, borderRadius: 4, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center'},
-  body: {flex: 1, paddingVertical: spacing.sm, paddingHorizontal: spacing.xs, marginLeft: -spacing.xs, borderRadius: radius.sm, justifyContent: 'center', minHeight: 56, gap: 2},
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 56,
+    borderBottomWidth: hairlineWidth,
+    borderLeftWidth: 3,
+    paddingLeft: spacing.xs,
+  },
+  rowSelecting: {
+    paddingLeft: spacing.xs,
+  },
+  selectHit: {width: 40, minHeight: sizes.touch, alignItems: 'center', justifyContent: 'center'},
+  selectBox: {width: 20, height: 20, borderRadius: radius.sm, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center'},
+  body: {flex: 1, minWidth: 0, paddingVertical: spacing.sm, paddingHorizontal: spacing.xs, marginLeft: -spacing.xs, borderRadius: radius.sm, justifyContent: 'center', minHeight: 56, gap: 3},
+  topLine: {flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm},
+  title: {flex: 1, minWidth: 0},
   struck: {textDecorationLine: 'line-through'},
-  meta: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
-  due: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  dueTop: {flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0, paddingTop: 2},
+  dueInline: {flexDirection: 'row', alignItems: 'center', gap: 4},
+  meta: {flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm},
+  priorityWrap: {alignItems: 'center', justifyContent: 'center'},
+  counter: {flexDirection: 'row', alignItems: 'center', gap: 3},
   project: {flexShrink: 1},
+  assignee: {flexShrink: 1},
+  status: {flexShrink: 1},
   people: {flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: spacing.sm},
   end: {width: spacing.base},
   swipeRow: {flexDirection: 'row'},

@@ -4,27 +4,105 @@ import Svg, {Circle, G} from 'react-native-svg';
 
 import {Text} from '../../design/components/Text';
 import {radius, spacing, useTheme} from '../../design/theme';
-import {fontFamilies} from '../../design/typography';
 
-import {describeSeries, donutArcs, formatNumber, safeValue, type ChartDatum} from './chartMath';
+import {describeSeries, donutArcs, formatNumber, ratio, safeValue, type ChartDatum} from './chartMath';
 
 /**
- * Vector SVG DonutChart backed by `react-native-svg` (DEC-226). Tapping a legend
- * row highlights its arc and shows its value in the center readout.
+ * Vector SVG DonutChart backed by `react-native-svg` (DEC-226).
+ * Supports both multi-slice series (`data`) with interactive legend rows and
+ * single-value ring mode (`value`/`max`, `tone`, `valueLabel`) for compact KPIs.
  */
 export function DonutChart({
   title,
   data,
+  value,
+  max = 100,
+  valueLabel,
+  tone = 'brand',
   centerLabel,
   size = 132,
 }: {
   title: string;
-  data: ReadonlyArray<ChartDatum>;
+  data?: ReadonlyArray<ChartDatum> | undefined;
+  value?: number | null | undefined;
+  max?: number | undefined;
+  valueLabel?: string | undefined;
+  tone?: 'brand' | 'success' | 'warning' | 'danger' | undefined;
   centerLabel?: string | undefined;
   size?: number;
 }): React.JSX.Element {
   const tokens = useTheme();
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const strokeWidth = Math.max(10, Math.round(size * 0.12));
+  const half = size / 2;
+  const r = Math.max(8, half - strokeWidth / 2 - 2);
+  const circumference = 2 * Math.PI * r;
+
+  if (data == null) {
+    const rRatio = ratio(value, max);
+    const arcLen = Math.max(0, Math.min(1, rRatio)) * circumference;
+    const singleColor =
+      tone === 'success'
+        ? tokens.statusSuccess
+        : tone === 'warning'
+          ? tokens.statusWarning
+          : tone === 'danger'
+            ? tokens.statusDanger
+            : tokens.brandPrimary;
+    const displayValue =
+      valueLabel ?? (value == null ? '—' : max === 100 ? `${Math.round(rRatio * 100)}%` : formatNumber(value));
+
+    return (
+      <View
+        style={[styles.wrap, styles.singleWrap]}
+        accessible
+        accessibilityRole="progressbar"
+        accessibilityLabel={`${title}: ${displayValue}${centerLabel ? `, ${centerLabel}` : ''}`}
+        accessibilityValue={{min: 0, max: 100, now: Math.round(rRatio * 100)}}
+      >
+        <View style={{width: size, height: size}}>
+          <Svg width={size} height={size} viewBox={`0 0 ${String(size)} ${String(size)}`}>
+            <G rotation={-90} origin={`${String(half)}, ${String(half)}`}>
+              <Circle
+                cx={half}
+                cy={half}
+                r={r}
+                stroke={tokens.chartTrack}
+                strokeWidth={strokeWidth}
+                fill="none"
+              />
+              {arcLen > 0 && (
+                <Circle
+                  cx={half}
+                  cy={half}
+                  r={r}
+                  stroke={singleColor}
+                  strokeWidth={strokeWidth}
+                  strokeDasharray={`${String(arcLen)} ${String(circumference)}`}
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              )}
+            </G>
+          </Svg>
+          <View style={[StyleSheet.absoluteFill, styles.center]}>
+            <Text variant={size < 96 ? 'labelMd' : 'headingLg'} style={[styles.centerValue, {color: tokens.textPrimary}]} numberOfLines={1}>
+              {displayValue}
+            </Text>
+            {centerLabel != null && (
+              <Text variant="caption" color="muted" numberOfLines={1} style={styles.centerCaption}>
+                {centerLabel}
+              </Text>
+            )}
+          </View>
+        </View>
+        <Text variant="labelSm" color="secondary" numberOfLines={1}>
+          {title}
+        </Text>
+      </View>
+    );
+  }
+
   const palette = [
     tokens.brandPrimary,
     tokens.semanticSuccess,
@@ -34,10 +112,6 @@ export function DonutChart({
     tokens.textMuted,
   ];
   const total = data.reduce((a, d) => a + safeValue(d.value), 0);
-  const strokeWidth = Math.max(10, Math.round(size * 0.12));
-  const half = size / 2;
-  const r = Math.max(8, half - strokeWidth / 2 - 2);
-  const circumference = 2 * Math.PI * r;
   const arcs = donutArcs(
     data.map(d => d.value),
     circumference,
@@ -59,7 +133,7 @@ export function DonutChart({
                 cx={half}
                 cy={half}
                 r={r}
-                stroke={tokens.surfaceElevated}
+                stroke={tokens.chartTrack}
                 strokeWidth={strokeWidth}
                 fill="none"
               />
@@ -129,13 +203,14 @@ export function DonutChart({
 
 const styles = StyleSheet.create({
   wrap: {gap: spacing.sm},
+  singleWrap: {alignItems: 'center'},
   body: {flexDirection: 'row', alignItems: 'center', gap: spacing.base},
   center: {alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md},
-  centerValue: {fontFamily: fontFamilies.monoMedium, fontVariant: ['tabular-nums']},
+  centerValue: {fontVariant: ['tabular-nums']},
   centerCaption: {maxWidth: 88, textAlign: 'center'},
   legend: {flex: 1, gap: 2},
   legendRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.xs, paddingVertical: 4, borderRadius: radius.sm},
   swatch: {width: 8, height: 8, borderRadius: 2},
   legendLabel: {flex: 1},
-  mono: {fontFamily: fontFamilies.monoRegular, fontVariant: ['tabular-nums']},
+  mono: {fontVariant: ['tabular-nums']},
 });

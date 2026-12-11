@@ -31,9 +31,16 @@ interface WorkspaceCapability {
   readonly any?: ReadonlyArray<PermissionKey>;
   readonly notInPersonal?: boolean;
   readonly excludeForGuest?: boolean;
+  /** External client members (memberType CLIENT) never get this, like guests. */
+  readonly excludeForClient?: boolean;
   readonly module?: string;
   readonly anyModule?: ReadonlyArray<string>;
   readonly navGroup?: 'attendance' | 'hrms';
+  /**
+   * Personal workspaces have no paid subscription to protect: the owner always
+   * sees its (free) plan. Applied after the guest/client exclusions.
+   */
+  readonly allowInPersonal?: boolean;
   readonly source: string;
 }
 
@@ -272,11 +279,89 @@ export const CAPABILITIES = {
   'dashboard.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views getDashboardSummary(); dashboards.service listDashboards()'},
   /** Project / department / organization analytics assert analytics.read (analytics.service.ts). Personal analytics needs only a session. */
   'analytics.read': {scope: 'workspace', all: ['analytics.read'], excludeForGuest: true, source: 'analytics.service.ts getProjectAnalytics(), getOperationalInsights()'},
+  /**
+   * Personal task figures on Home (GET /me/analytics, analytics.service.ts personal analytics: session only).
+   * Guests and external clients have no personal task workload in the workspace, so Home does not ask (DEC-336).
+   */
+  'analytics.personal': {scope: 'workspace', all: [], excludeForGuest: true, excludeForClient: true, source: 'analytics.service.ts getPersonalAnalytics() (GET /me/analytics)'},
   /** Department analytics also asserts department.view (permission key departments.view). */
   'analytics.departments': {scope: 'workspace', all: ['analytics.read', 'departments.view'], module: 'departments', notInPersonal: true, excludeForGuest: true, source: 'analytics.service.ts getDepartmentAnalytics()'},
 
   // ---------------------------------------------------------------- Part 9: Workload
+  /**
+   * workload.service.ts asserts workload.read (workloadLimit(), getWorkspaceWorkload()). The server nav
+   * item `workload` (navigation-registry.constant.ts) uses the same key since DEC-336; `workload.view`
+   * is granted alongside it (team-access.constant.ts) but no endpoint asserts it.
+   */
   'workload.read': {scope: 'workspace', all: ['workload.read'], notInPersonal: true, excludeForGuest: true, source: 'workload.service.ts getWorkspaceWorkload()'},
+
+  // ---------------------------------------------------------------- More hub: workspace administration (DEC-336)
+  /** billing-rights.ts billingRights(): view = billing.view, manage = billing.manage; workspaces.service.ts getBilling() asserts billing.view. */
+  'billing.read': {
+    scope: 'workspace',
+    all: [],
+    any: ['billing.view', 'billing.manage'],
+    excludeForGuest: true,
+    allowInPersonal: true,
+    source: 'saas/core/billing-rights.ts billingRights(); workspaces.service.ts (BILLING_VIEW)',
+  },
+  /**
+   * Notification Command Center (DEC-351): server nav item `alerts-wallet` (navigation-registry.constant.ts).
+   * notification-command-center.service.ts overview() returns only the sections each of these grants.
+   */
+  'notifications.commandCenter': {
+    scope: 'workspace',
+    all: [],
+    any: ['notifications.manage', 'notifications.logs.view', 'billing.view', 'integrations.read'],
+    notInPersonal: true,
+    excludeForGuest: true,
+    source: "navigation-registry.constant.ts 'alerts-wallet'; notification-command-center.service.ts overview()",
+  },
+  /** Server nav item `settings` (navigation-registry.constant.ts): requiredAnyPermissions settings.update | workspace.update. */
+  'settings.workspace': {
+    scope: 'workspace',
+    all: [],
+    any: ['settings.update', 'workspace.update'],
+    excludeForGuest: true,
+    source: "navigation-registry.constant.ts 'settings' (settings.update | workspace.update)",
+  },
+  /** Server nav item `task-settings`: module tasks + settings.update | workspace.update. Editing is web-only. */
+  'settings.tasks': {
+    scope: 'workspace',
+    all: [],
+    any: ['settings.update', 'workspace.update'],
+    module: 'tasks',
+    excludeForGuest: true,
+    source: "navigation-registry.constant.ts 'task-settings' (settings.update | workspace.update)",
+  },
+  /** clients.service.ts listClients(), getClient() assert clients.read (PermissionKey.CLIENT_READ). No mobile screen (web-only). */
+  'clients.read': {
+    scope: 'workspace',
+    all: ['clients.read'],
+    module: 'clients',
+    notInPersonal: true,
+    excludeForGuest: true,
+    source: 'clients.service.ts listClients() (CLIENT_READ)',
+  },
+  /** audit.service.ts asserts audit.read (PermissionKey.AUDIT_READ) for workspace audit logs. No mobile screen (web-only). */
+  'audit.read': {
+    scope: 'workspace',
+    all: ['audit.read'],
+    notInPersonal: true,
+    excludeForGuest: true,
+    source: 'audit.service.ts (AUDIT_READ); task-settings.service.ts audit logs',
+  },
+  /**
+   * Server nav item `calendar`: module calendar, guests excluded, no permission of its own. The web
+   * calendar reads tasks (tasks.service.ts queryTasks(), task.read); `calendar.view` is not asserted anywhere.
+   */
+  'calendar.read': {
+    scope: 'workspace',
+    all: ['task.read'],
+    module: 'calendar',
+    excludeForGuest: true,
+    source: "navigation-registry.constant.ts 'calendar'; tasks.service.ts queryTasks() (task.read)",
+  },
 
   // ---------------------------------------------------------------- Part 9: Attendance & leave
   'attendance.view': {scope: 'workspace', all: ['attendance.view'], module: 'attendance', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'attendance.service.ts listAttendance()'},
@@ -391,12 +476,12 @@ export const CAPABILITIES = {
   'hrms.documents': {scope: 'workspace', all: ['hrms.documents.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-documents.service.ts listDocuments(), acknowledgeDocument()'},
   'hrms.confidential': {scope: 'workspace', all: ['hrms.confidential.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-employees.service.ts getProfile(revealConfidential)'},
   'hrms.settings': {scope: 'workspace', all: ['hrms.settings.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-settings.service.ts updateSettings()'},
-  'hrms.leave': {scope: 'workspace', all: [], any: ['hrms.leave.view', 'leave.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-leave.service.ts getLeaveDashboard()'},
-  'hrms.leaveApply': {scope: 'workspace', all: [], any: ['hrms.leave.apply', 'leave.create'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-leave.service.ts applyLeave()'},
+  'hrms.leave': {scope: 'workspace', all: [], any: ['hrms.leave.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-leave.service.ts getLeaveDashboard()'},
+  'hrms.leaveApply': {scope: 'workspace', all: [], any: ['hrms.leave.apply'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-leave.service.ts applyLeave()'},
   'hrms.leaveApprove': {scope: 'workspace', all: [], any: ['hrms.leave.approve', 'leave.approve'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-leave.service.ts decideLeave()'},
-  'hrms.shifts': {scope: 'workspace', all: [], any: ['hrms.shifts.view', 'attendance.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-shifts-holidays.service.ts getWeeklyRoster()'},
+  'hrms.shifts': {scope: 'workspace', all: [], any: ['hrms.shifts.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-shifts-holidays.service.ts getWeeklyRoster()'},
   'hrms.shiftsManage': {scope: 'workspace', all: [], any: ['hrms.shifts.manage', 'attendance.manage'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-scheduling.service.ts publishRoster(), createOpenShift(), assignOpenShift()'},
-  'hrms.workforceRequest': {scope: 'workspace', all: [], any: ['hrms.workforce.request', 'attendance.create'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-shifts-holidays.service.ts createWorkforceRequest()'},
+  'hrms.workforceRequest': {scope: 'workspace', all: [], any: ['hrms.workforce.request'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-shifts-holidays.service.ts createWorkforceRequest()'},
   'hrms.workforceApprove': {scope: 'workspace', all: [], any: ['hrms.workforce.approve', 'attendance.approve'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-shifts-holidays.service.ts decideWorkforceRequest()'},
   'hrms.policies': {scope: 'workspace', all: [], any: ['hrms.policies.view', 'hrms.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-policies.service.ts listPolicies()'},
   'hrms.payroll': {scope: 'workspace', all: ['hrms.payroll.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-payroll-runs.service.ts getDashboard()'},
@@ -435,11 +520,28 @@ export function evaluateCapability(
     return 'unresolved';
   }
   const cap: Capability = CAPABILITIES[id];
-  const isGuest = (scope.memberType ?? '').toUpperCase() === 'GUEST';
+  const mType = (scope.memberType ?? '').toUpperCase();
+  const isGuest = mType === 'GUEST';
+  const isClient = mType === 'CLIENT';
   if (cap.excludeForGuest === true && isGuest) {
     return 'denied';
   }
+  if (isClient && cap.scope === 'workspace' && cap.excludeForClient === true) {
+    return 'denied';
+  }
+  if (
+    isClient &&
+    ((cap.scope === 'workspace' && (cap.navGroup === 'attendance' || cap.navGroup === 'hrms')) ||
+      id.startsWith('directory.') ||
+      id.startsWith('people.') ||
+      id.startsWith('hierarchy.'))
+  ) {
+    return 'denied';
+  }
   if (cap.scope === 'workspace') {
+    if (cap.allowInPersonal === true && scope.isPersonal) {
+      return 'allowed';
+    }
     if (cap.notInPersonal === true && scope.isPersonal) {
       return 'denied';
     }
@@ -447,6 +549,10 @@ export function evaluateCapability(
       return 'denied';
     }
     if (cap.navGroup === 'hrms' && scope.navigationHrmsAvailable === false) {
+      return 'denied';
+    }
+    // DEC-337 (mirrors the server): nothing in HRMS opens without hrms.view, so plain members never see it.
+    if (cap.navGroup === 'hrms' && !scope.isOwner && !scope.grants.has('hrms.view')) {
       return 'denied';
     }
     if (cap.module != null || cap.anyModule != null) {

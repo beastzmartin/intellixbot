@@ -12,7 +12,7 @@ import {Chip} from '../../../design/components/Chip';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
@@ -178,7 +178,14 @@ export function LeaveApplyScreen({navigation}: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  content: {padding: spacing.base, gap: spacing.md, paddingBottom: spacing['2xl']},
+  content: {
+    padding: spacing.base,
+    gap: spacing.md,
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   types: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
   row: {flexDirection: 'row', gap: spacing.md},
 });

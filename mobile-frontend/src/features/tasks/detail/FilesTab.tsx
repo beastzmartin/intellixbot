@@ -18,7 +18,7 @@
  */
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {ActivityIndicator, Image, ScrollView, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
@@ -26,6 +26,8 @@ import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
 import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {MoreOptionsToggle} from '../../../design/components/Disclosure';
+import {Icon} from '../../../design/components/Icon';
+import {IconButton} from '../../../design/components/IconButton';
 import {Modal} from '../../../design/components/Modal';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Sheet} from '../../../design/components/Sheet';
@@ -170,10 +172,13 @@ export function FilesTab({scope, taskId}: Props): React.JSX.Element {
 
   const items = q.data ?? [];
 
+  const cardSurface = tokens.surface === tokens.surfaceSecondary ? tokens.surfaceElevated : tokens.surfaceSecondary;
+
   return (
-    <View style={styles.wrap}>
+    <View style={styles.flex}>
+    <ScrollView style={styles.flex} contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
       {canAttach && (
-        <View style={[styles.box, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+        <View style={[styles.box, {backgroundColor: cardSurface}]}>
           {upload.phase === 'uploading' ? (
             <View style={styles.uploadRow} accessibilityLiveRegion="polite">
               <ActivityIndicator color={tokens.brandPrimary} />
@@ -252,46 +257,44 @@ export function FilesTab({scope, taskId}: Props): React.JSX.Element {
       {items.map(a => {
         const kind = previewKind(a.mimeType, a.sizeBytes);
         return (
-          <View key={a.id} style={[styles.file, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+          <View key={a.id} style={[styles.file, {backgroundColor: cardSurface}]}>
+            <View style={[styles.fileIcon, {backgroundColor: tokens.surfaceTertiary}]}>
+              <Icon name="file-text" color={tokens.textSecondary} size={18} />
+            </View>
             <View style={styles.flex}>
-              <Text numberOfLines={1}>{a.originalFileName}</Text>
-              <Text variant="bodySm" color="muted">
+              <Text variant="labelMd" numberOfLines={1}>
+                {a.originalFileName}
+              </Text>
+              <Text variant="caption" color="muted">
                 {formatBytes(a.sizeBytes)} · {a.uploader?.displayName ?? 'Member'}
                 {a.status != null && a.status !== 'ATTACHED' ? ` · ${a.status.toLowerCase()}` : ''}
               </Text>
             </View>
             {a.downloadEnabled !== false && (
-              <Pressable
+              <IconButton
+                icon="eye"
+                label={`Preview ${a.originalFileName}`}
+                color={kind === 'none' ? tokens.textMuted : tokens.brandPrimary}
                 onPress={() =>
                   kind === 'none'
                     ? setNotice('Preview is unavailable for this file type in this build. Open it on the web app.')
                     : setPreview(a)
                 }
-                accessibilityRole="button"
-                accessibilityLabel={`Preview ${a.originalFileName}`}
-                style={styles.iconBtn}
-              >
-                <Text variant="bodySm" color={kind === 'none' ? 'muted' : 'brand'}>
-                  Open
-                </Text>
-              </Pressable>
+              />
             )}
             {canAttach && (
-              <Pressable
-                onPress={() => setConfirmRemove(a)}
+              <IconButton
+                icon="trash"
+                label={`Remove ${a.originalFileName}`}
+                color={tokens.semanticDanger}
                 disabled={removing === a.id}
-                accessibilityRole="button"
-                accessibilityLabel={`Remove ${a.originalFileName}`}
-                style={styles.iconBtn}
-              >
-                <Text variant="bodySm" color="danger">
-                  {removing === a.id ? '…' : 'Remove'}
-                </Text>
-              </Pressable>
+                onPress={() => setConfirmRemove(a)}
+              />
             )}
           </View>
         );
       })}
+    </ScrollView>
 
       {notice != null && <Toast message={notice} />}
 
@@ -416,7 +419,7 @@ function LinkAssetSheet({scope, taskId, onClose, onLinked}: {scope: ConfirmedSco
           accessibilityLabel="File id"
         />
         {asset != null && (
-          <View style={[styles.box, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+          <View style={[styles.box, {backgroundColor: tokens.surfaceSecondary}]}>
             <Text variant="labelMd">{asset.originalFileName}</Text>
             <Text variant="bodySm" color="muted">
               {asset.mimeType} · {formatBytes(asset.sizeBytes)}
@@ -493,14 +496,14 @@ function PreviewSheet({attachment, onClose}: {attachment: TaskAttachment; onClos
 }
 
 const styles = StyleSheet.create({
-  wrap: {gap: spacing.sm},
+  wrap: {padding: spacing.base, gap: spacing.sm, paddingBottom: spacing['2xl']},
   flex: {flex: 1},
-  box: {padding: spacing.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, gap: spacing.xs},
+  box: {padding: spacing.md, borderRadius: radius.lg, gap: spacing.xs},
   actions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center'},
   uploadRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
   failed: {gap: spacing.xs},
-  file: {flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, gap: spacing.xs},
-  iconBtn: {minWidth: 56, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
+  file: {flexDirection: 'row', alignItems: 'center', padding: spacing.md, borderRadius: radius.lg, gap: spacing.sm},
+  fileIcon: {width: 36, height: 36, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center'},
   sheet: {flex: 1, paddingHorizontal: spacing.base, gap: spacing.sm},
   sheetBody: {paddingHorizontal: spacing.base, paddingVertical: spacing.sm, gap: spacing.sm},
   sheetFooter: {flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm, paddingHorizontal: spacing.base, paddingTop: spacing.sm},

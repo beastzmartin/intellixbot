@@ -83,6 +83,7 @@ export function ChecklistReviewScreen(): React.JSX.Element {
           keyExtractor={i => i.id}
           refreshing={q.refreshing}
           onRefresh={reload}
+          contentContainerStyle={styles.listContent}
           ListEmptyComponent={<ScreenState kind={search.trim() !== '' ? 'empty-search' : 'empty'} message="Nothing to review." />}
           renderItem={({item}) => {
             const st = proofStatusLabel(item.approvalStatus ?? 'NOT_REQUIRED');
@@ -125,7 +126,8 @@ export function ChecklistReviewScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  filters: {padding: spacing.sm, gap: spacing.xs},
+  filters: {padding: spacing.sm, gap: spacing.xs, width: '100%', maxWidth: 760, alignSelf: 'center'},
+  listContent: {width: '100%', maxWidth: 760, alignSelf: 'center', paddingBottom: spacing['2xl']},
   row: {borderBottomWidth: StyleSheet.hairlineWidth},
   rowHead: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.base, minHeight: 56},
   open: {minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.base},

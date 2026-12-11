@@ -13,7 +13,7 @@ import {ScreenState} from '../../../design/components/ScreenState';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, sizes, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {canShareFormat, fetchReportCsv, shareCsv, validateReportDownloadPath} from '../../../infrastructure/downloads';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -451,7 +451,12 @@ function AiSummary({reportId, online}: {reportId: string; online: boolean}): Rea
 }
 
 const styles = StyleSheet.create({
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   head: {paddingHorizontal: spacing.base, paddingTop: spacing.base, gap: spacing.sm},
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
   bleed: {marginHorizontal: -spacing.base},

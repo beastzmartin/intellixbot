@@ -39,6 +39,7 @@ export function DateField({
   const invalid = value !== '' && !isValidDayKey(value);
   const message = error ?? (invalid ? 'Select a valid date (YYYY-MM-DD).' : null);
   const display = value !== '' ? (isValidDayKey(value) ? formatDayKey(value, {withYear: true}) : value) : placeholder;
+  const fieldBg = tokens.surface === tokens.surfaceSecondary ? tokens.surfaceElevated : tokens.surfaceSecondary;
 
   return (
     <View style={styles.wrap}>
@@ -54,8 +55,8 @@ export function DateField({
           style={({pressed}) => [
             styles.input,
             {
-              backgroundColor: pressed ? tokens.surfacePressed : tokens.surface,
-              borderColor: message != null ? tokens.semanticDanger : tokens.borderDefault,
+              backgroundColor: pressed ? tokens.surfacePressed : message != null ? tokens.semanticDangerSurface : fieldBg,
+              borderColor: message != null ? tokens.semanticDanger : 'transparent',
             },
           ]}
         >
@@ -115,6 +116,7 @@ export function TimeField({
 }): React.JSX.Element {
   const tokens = useTheme();
   const [open, setOpen] = useState(false);
+  const fieldBg = tokens.surface === tokens.surfaceSecondary ? tokens.surfaceElevated : tokens.surfaceSecondary;
 
   return (
     <View style={styles.wrap}>
@@ -129,8 +131,8 @@ export function TimeField({
         style={({pressed}) => [
           styles.input,
           {
-            backgroundColor: pressed ? tokens.surfacePressed : tokens.surface,
-            borderColor: error != null ? tokens.semanticDanger : tokens.borderDefault,
+            backgroundColor: pressed ? tokens.surfacePressed : error != null ? tokens.semanticDangerSurface : fieldBg,
+            borderColor: error != null ? tokens.semanticDanger : 'transparent',
           },
         ]}
       >

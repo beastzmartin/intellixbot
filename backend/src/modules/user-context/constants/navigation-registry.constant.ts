@@ -275,7 +275,9 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     moduleGroup: 'tasks',
     excludeInPersonal: true,
     excludeForGuest: true,
-    requiredPermissions: ['workload.view'],
+    // workload.service.ts asserts workload.read (workloadLimit(), getWorkspaceWorkload()); showing the
+    // item on workload.view alone led to a page whose reads are refused. Mobile uses the same key (DEC-336).
+    requiredPermissions: ['workload.read'],
     order: 145,
   },
 

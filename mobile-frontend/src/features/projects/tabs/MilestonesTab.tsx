@@ -25,7 +25,7 @@ import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline/outboxQueue';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -188,7 +188,7 @@ export function MilestonesTab({scope, project, perms}: {scope: ConfirmedScope; p
       {milestones.map((m, i) => {
         const late = m.status !== 'COMPLETED' && Date.parse(m.targetDate) < Date.now();
         return (
-          <View key={m.id} style={[styles.card, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+          <View key={m.id} style={[styles.card, {backgroundColor: tokens.surfaceSecondary}]}>
             <View style={styles.row}>
               <Text variant="labelMd" style={styles.flex}>
                 {m.title}
@@ -314,9 +314,16 @@ export function MilestonesTab({scope, project, perms}: {scope: ConfirmedScope; p
 }
 
 const styles = StyleSheet.create({
-  body: {padding: spacing.base, gap: spacing.sm, paddingBottom: spacing.xl * 2},
+  body: {
+    padding: spacing.base,
+    gap: spacing.sm,
+    paddingBottom: spacing.xl * 2,
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   form: {gap: spacing.xs},
-  card: {borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: 4},
+  card: {borderRadius: radius.md, padding: spacing.md, gap: 6},
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   flex: {flex: 1},
   actions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, alignItems: 'center'},

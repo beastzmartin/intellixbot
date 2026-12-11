@@ -8,8 +8,17 @@
 
 import {getCountries, getCountryCallingCode, isValidPhoneNumber, parsePhoneNumber} from 'libphonenumber-js';
 import type {CountryCode} from 'libphonenumber-js';
-import React, {useCallback, useMemo, useRef, useState} from 'react';
-import {Pressable, StyleSheet, TextInput, View, type StyleProp, type ViewStyle} from 'react-native';
+import React, {forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState} from 'react';
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+  type ReturnKeyTypeOptions,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 
 import {SearchableSelectSheet, type SelectOption} from '../../../design/components/DateTimePickerSheet';
 import {Icon} from '../../../design/components/Icon';
@@ -23,7 +32,9 @@ interface Country {
   name: string;
 }
 
-const DEFAULT_COUNTRY: Country = {code: 'IN', dial: '+91', name: 'India'};
+export const DEFAULT_PHONE_COUNTRY: CountryCode = 'IN';
+
+const DEFAULT_COUNTRY: Country = {code: DEFAULT_PHONE_COUNTRY, dial: '+91', name: 'India'};
 
 const PINNED_CODES: ReadonlyArray<CountryCode> = ['IN', 'US', 'GB', 'AE', 'SA', 'SG', 'PK', 'BD', 'ID', 'MY', 'AU', 'CA', 'DE', 'FR'];
 
@@ -79,13 +90,29 @@ export interface PhoneInputValue {
   countryCode: CountryCode;
 }
 
+export function createEmptyPhoneValue(countryCode: CountryCode = DEFAULT_PHONE_COUNTRY): PhoneInputValue {
+  return {
+    nationalNumber: '',
+    e164: null,
+    isValid: false,
+    countryCode,
+  };
+}
+
 interface PhoneInputProps {
   value: PhoneInputValue;
   onChangeValue: (value: PhoneInputValue) => void;
-  disabled?: boolean;
-  style?: StyleProp<ViewStyle>;
-  testID?: string;
-  autoFocus?: boolean;
+  label?: string | undefined;
+  error?: string | null | undefined;
+  hint?: string | null | undefined;
+  tone?: 'surface' | 'canvas' | undefined;
+  disabled?: boolean | undefined;
+  style?: StyleProp<ViewStyle> | undefined;
+  testID?: string | undefined;
+  autoFocus?: boolean | undefined;
+  returnKeyType?: ReturnKeyTypeOptions | undefined;
+  onSubmitEditing?: (() => void) | undefined;
+  onBlur?: (() => void) | undefined;
 }
 
 function parseAndValidate(national: string, country: CountryCode): PhoneInputValue {
@@ -108,19 +135,32 @@ function parseAndValidate(national: string, country: CountryCode): PhoneInputVal
   return {nationalNumber: national, e164: null, isValid: false, countryCode: country};
 }
 
-export function PhoneInput({
-  value,
-  onChangeValue,
-  disabled = false,
-  style,
-  testID,
-  autoFocus = false,
-}: PhoneInputProps): React.JSX.Element {
+export const PhoneInput = forwardRef<TextInput, PhoneInputProps>(function PhoneInput(
+  {
+    value,
+    onChangeValue,
+    label,
+    error,
+    hint,
+    tone = 'surface',
+    disabled = false,
+    style,
+    testID,
+    autoFocus = false,
+    returnKeyType = 'done',
+    onSubmitEditing,
+    onBlur,
+  },
+  ref,
+): React.JSX.Element {
   const tokens = useTheme();
   const [pickerVisible, setPickerVisible] = useState(false);
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<TextInput>(null);
 
+  useImperativeHandle(ref, () => inputRef.current as TextInput, []);
+
+  const hasError = error != null && error !== '';
   const selectedCountry = ALL_COUNTRIES.find(c => c.code === value.countryCode) ?? DEFAULT_COUNTRY;
   const countryOptions = useMemo<SelectOption[]>(
     () => ALL_COUNTRIES.map(c => ({value: c.code, label: c.name, detail: c.dial})),
@@ -151,69 +191,107 @@ export function PhoneInput({
     [value.nationalNumber, onChangeValue],
   );
 
+  const fieldBg = disabled ? tokens.surfaceTertiary : tone === 'canvas' ? tokens.canvas : tokens.surfaceSecondary;
+  const borderColor = hasError
+    ? tokens.semanticDanger
+    : focused
+      ? tokens.borderFocus
+      : value.isValid
+        ? tokens.brandPrimary
+        : tokens.borderDefault;
+  const borderWidth = hasError || focused || value.isValid ? 1.5 : 1;
+
   return (
-    <View style={[styles.container, style]}>
-      <Pressable
-        onPress={() => setPickerVisible(true)}
-        disabled={disabled}
-        style={({pressed}) => [
-          styles.countryChip,
-          {
-            backgroundColor: pressed ? tokens.surfacePressed : tokens.surface,
-            borderColor: tokens.borderDefault,
-            opacity: disabled ? 0.45 : 1,
-          },
-        ]}
-        accessibilityLabel={`Country: ${selectedCountry.name} (${selectedCountry.dial}). Tap to change.`}
-        accessibilityRole="button"
-      >
-        <Text variant="labelMd" color="primary" style={styles.mono}>
-          {selectedCountry.dial}
+    <View style={[styles.wrap, style]}>
+      {label != null && (
+        <Text variant="labelSm" color="secondary">
+          {label}
         </Text>
-        <Icon name="chevron-down" color={tokens.textMuted} size={14} />
-      </Pressable>
+      )}
+      <View style={styles.container}>
+        <Pressable
+          onPress={() => setPickerVisible(true)}
+          disabled={disabled}
+          style={({pressed}) => [
+            styles.countryChip,
+            {
+              backgroundColor: pressed ? tokens.surfacePressed : fieldBg,
+              borderColor: tokens.borderDefault,
+              opacity: disabled ? 0.45 : 1,
+            },
+          ]}
+          accessibilityLabel={`Country: ${selectedCountry.name} (${selectedCountry.dial}). Tap to change.`}
+          accessibilityRole="button"
+        >
+          <Text variant="labelMd" color="primary" style={styles.mono}>
+            {selectedCountry.dial}
+          </Text>
+          <Icon name="chevron-down" color={tokens.textSecondary} size={14} />
+        </Pressable>
 
-      <TextInput
-        ref={inputRef}
-        value={value.nationalNumber}
-        onChangeText={handleNationalChange}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        keyboardType="phone-pad"
-        textContentType="telephoneNumber"
-        autoComplete="tel-national"
-        placeholder="Phone number"
-        placeholderTextColor={tokens.textMuted}
-        editable={!disabled}
-        autoFocus={autoFocus}
-        returnKeyType="done"
-        style={[
-          styles.input,
-          {
-            backgroundColor: disabled ? tokens.surfaceElevated : tokens.surface,
-            borderColor: value.isValid ? tokens.brandPrimary : focused ? tokens.borderFocus : tokens.borderDefault,
-            borderWidth: focused || value.isValid ? 1.5 : 1,
-            color: tokens.textPrimary,
-          },
-        ]}
-        testID={testID ?? 'phone-input'}
-        accessibilityLabel="Phone number"
-      />
+        <TextInput
+          ref={inputRef}
+          value={value.nationalNumber}
+          onChangeText={handleNationalChange}
+          onFocus={() => setFocused(true)}
+          onBlur={() => {
+            setFocused(false);
+            onBlur?.();
+          }}
+          keyboardType="phone-pad"
+          textContentType="telephoneNumber"
+          autoComplete="tel-national"
+          placeholder="98765 43210"
+          placeholderTextColor={tokens.textPlaceholder}
+          editable={!disabled}
+          autoFocus={autoFocus}
+          returnKeyType={returnKeyType}
+          onSubmitEditing={onSubmitEditing}
+          style={[
+            styles.input,
+            Platform.OS === 'web' ? ({outlineStyle: 'none'} as never) : null,
+            {
+              backgroundColor: fieldBg,
+              borderColor,
+              borderWidth,
+              color: disabled ? tokens.textMuted : tokens.textPrimary,
+            },
+          ]}
+          testID={testID ?? 'phone-input'}
+          accessibilityLabel={label ?? 'Phone number'}
+          accessibilityHint={hasError ? error : hint ?? undefined}
+        />
 
-      <SearchableSelectSheet
-        visible={pickerVisible}
-        title="Select country"
-        searchPlaceholder="Search country or dial code"
-        options={countryOptions}
-        selectedValue={selectedCountry.code}
-        onSelect={handleCountrySelect}
-        onClose={() => setPickerVisible(false)}
-      />
+        <SearchableSelectSheet
+          visible={pickerVisible}
+          title="Select country"
+          searchPlaceholder="Search country or dial code"
+          options={countryOptions}
+          selectedValue={selectedCountry.code}
+          onSelect={handleCountrySelect}
+          onClose={() => setPickerVisible(false)}
+        />
+      </View>
+      {hasError ? (
+        <View style={styles.errorRow} accessibilityRole="alert" accessibilityLiveRegion="polite">
+          <Icon name="alert" color={tokens.semanticDanger} size={14} />
+          <Text variant="bodySm" color="danger" style={styles.errorText}>
+            {error}
+          </Text>
+        </View>
+      ) : hint != null && hint !== '' ? (
+        <Text variant="bodySm" color="secondary">
+          {hint}
+        </Text>
+      ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
+  wrap: {
+    gap: spacing.xs,
+  },
   container: {
     flexDirection: 'row',
     gap: spacing.sm,
@@ -221,7 +299,7 @@ const styles = StyleSheet.create({
   countryChip: {
     flexDirection: 'row',
     gap: spacing.xs,
-    minHeight: sizes.control.lg,
+    minHeight: sizes.control.md,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md,
     borderWidth: 1,
@@ -231,10 +309,20 @@ const styles = StyleSheet.create({
   mono: {fontVariant: ['tabular-nums']},
   input: {
     flex: 1,
-    minHeight: sizes.control.lg,
-    paddingHorizontal: spacing.base,
+    minWidth: 0,
+    minHeight: sizes.control.md,
+    paddingHorizontal: spacing.md,
     borderRadius: radius.md,
     fontFamily: typographyScale.bodyLg.fontFamily,
     fontSize: typographyScale.bodyLg.fontSize,
+  },
+  errorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  errorText: {
+    flex: 1,
+    minWidth: 0,
   },
 });

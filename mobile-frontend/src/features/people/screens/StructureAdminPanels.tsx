@@ -15,7 +15,7 @@ import {organizationAnswers} from '../../../access/organizationAnswers';
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery, type ScopedWriteResult} from '../../../api/scoped';
 import {MetricCard, MetricGrid} from '../../../components/charts';
-import {Chips, SheetModal} from '../../../components/forms';
+import {ActionSheetModal as SheetModal, ChipGroup as Chips} from '../../../components/Notice';
 import {ActionMenuSheet, ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';

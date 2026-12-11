@@ -177,7 +177,7 @@ export function ConfirmActionSheet({
           </Text>
         )}
         {details != null && details.length > 0 && (
-          <View style={[styles.detailsCard, {backgroundColor: tokens.surfaceElevated, borderColor: tokens.hairline}]}>
+          <View style={[styles.detailsCard, {backgroundColor: tokens.surfaceTertiary}]}>
             {details.map((item, idx) => (
               <View
                 key={`${item.label}-${idx}`}
@@ -219,7 +219,7 @@ const styles = StyleSheet.create({
   list: {paddingBottom: spacing.xs},
   footer: {paddingHorizontal: spacing.base, paddingTop: spacing.xs},
   confirmBody: {paddingHorizontal: spacing.base, paddingBottom: spacing.md, gap: spacing.md},
-  detailsCard: {borderRadius: radius.md, borderWidth: hairlineWidth, overflow: 'hidden'},
+  detailsCard: {borderRadius: radius.md, overflow: 'hidden'},
   detailRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',

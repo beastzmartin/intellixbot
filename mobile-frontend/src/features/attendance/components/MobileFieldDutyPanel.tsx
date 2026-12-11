@@ -13,7 +13,7 @@ import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag, type StatusSemantic} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import {outboxQueue} from '../../../infrastructure/offline/outboxQueue';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {
@@ -474,7 +474,7 @@ export function MobileFieldDutyPanel({
       </View>
 
       {gpsGuidance != null && (
-        <View style={[styles.card, {borderColor: tokens.semanticWarning, backgroundColor: tokens.semanticWarningSurface}]}>
+        <View style={[styles.card, {backgroundColor: tokens.semanticWarningSurface}]}>
           <Text variant="labelSm">{gpsGuidance.title}</Text>
           <Text variant="caption" color="secondary">
             {gpsGuidance.message}
@@ -491,7 +491,7 @@ export function MobileFieldDutyPanel({
       )}
 
       {tempOpen && (
-        <View style={[styles.card, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}>
+        <View style={[styles.card, {backgroundColor: tokens.surfaceSecondary}]}>
           <View style={styles.rowBetween}>
             <Text variant="labelMd">Temporary location request</Text>
             <Button
@@ -533,7 +533,7 @@ export function MobileFieldDutyPanel({
       )}
 
       {wmReqOpen && (
-        <View style={[styles.card, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}>
+        <View style={[styles.card, {backgroundColor: tokens.surfaceSecondary}]}>
           <Text variant="labelMd">Request Work-Mode Change</Text>
           <View style={styles.chipWrap}>
             {(['ON_SITE', 'REMOTE', 'HYBRID', 'FIELD'] as const).map(m => (
@@ -551,7 +551,18 @@ export function MobileFieldDutyPanel({
             Today’s Client &amp; Site Visits ({visits.length})
           </Text>
           {visits.map(v => (
-            <View key={v.id} style={[styles.card, {borderColor: tokens.borderDefault}]}>
+            <View
+              key={v.id}
+              style={[
+                styles.card,
+                {
+                  backgroundColor:
+                    tokens.surface === tokens.surfaceSecondary
+                      ? tokens.surfaceElevated
+                      : tokens.surface,
+                },
+              ]}
+            >
               <View style={styles.rowBetween}>
                 <Text variant="labelMd" style={styles.flexOne}>
                   {v.title}
@@ -691,6 +702,6 @@ const styles = StyleSheet.create({
   row: {flexDirection: 'row', gap: spacing.xs},
   flexOne: {flex: 1},
   listGap: {gap: spacing.xs},
-  card: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs},
+  card: {borderRadius: radius.md, padding: spacing.md, gap: spacing.xs},
   sheetBody: {padding: spacing.base, gap: spacing.sm},
 });

@@ -1,131 +1,171 @@
 /**
- * Password entry screen for email+password sign-in (POST /auth/login/password via
- * actions.submitEmailPassword). Reached from EmailInputScreen through
- * actions.submitEmail when the user picked "Continue with Email".
- *
- * Security: password is passed directly to actions.submitEmailPassword() and
- * goes out of scope immediately. It is never stored in state.
+ * Standalone Password sign-in screen (retained cleanly with full Graphite 2.0
+ * fixes; primary sign-in routes through unified LoginScreen).
  */
 
-import React, {useRef} from 'react';
-import {
-  ScrollView,
-  KeyboardAvoidingView,
-  Platform,
-  StyleSheet,
-} from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import React, {useEffect, useRef, useState} from 'react';
+import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {SafeAreaView} from 'react-native-safe-area-context';
 
+import {Notice} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
+import {IconButton} from '../../../design/components/IconButton';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
+import {accountFlowCoordinator} from '../accountFlows/coordinator';
 import {useAuthFlow} from '../hooks/useAuthFlow';
 
 export function PasswordScreen(): React.JSX.Element {
   const tokens = useTheme();
-  const insets = useSafeAreaInsets();
   const {state, actions} = useAuthFlow();
 
-  // Password is kept in a ref (not React state) to minimise renders and
-  // avoid keeping the value in the component state tree.
-  const passwordRef = useRef('');
+  const [identifier, setIdentifier] = useState(state.currentEmail ?? '');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const passwordInputRef = useRef<TextInput>(null);
+
+  useEffect(() => {
+    return () => setPassword('');
+  }, []);
+
+  useEffect(() => {
+    if (state.error != null && !state.submitting) {
+      setPassword('');
+    }
+  }, [state.error, state.submitting]);
 
   const isSending = state.submitting;
-  const email = state.currentEmail ?? '';
 
   const handleSubmit = () => {
-    const pwd = passwordRef.current;
-    if (email !== '' && pwd !== '') {
-      void actions.submitEmailPassword(email, pwd);
-      // Do NOT clear the ref — the input will reset if the error clears.
+    const trimmed = identifier.trim();
+    if (trimmed !== '' && password !== '' && !isSending) {
+      const pwd = password;
+      setPassword('');
+      void actions.submitEmailPassword(trimmed, pwd);
     }
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    <SafeAreaView
+      edges={['top', 'bottom', 'left', 'right']}
+      style={[styles.flex, {backgroundColor: tokens.canvas}]}
     >
-      <ScrollView
-        contentContainerStyle={[
-          styles.container,
-          {
-            backgroundColor: tokens.canvas,
-            paddingTop: insets.top + 16,
-            paddingBottom: insets.bottom + 24,
-          },
-        ]}
-        keyboardShouldPersistTaps="handled"
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <Button
-          variant="ghost"
-          size="sm"
-          label="Back"
-          icon="arrow-left"
-          onPress={actions.goBackToEmailInput}
-          style={styles.backButton}
-        />
+        <ScrollView
+          contentContainerStyle={styles.container}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Button
+            variant="ghost"
+            size="sm"
+            label="Back"
+            icon="arrow-left"
+            onPress={actions.goBackToEmailInput}
+            style={styles.backButton}
+          />
 
-        <Text variant="headingLg" color="primary" style={styles.title}>
-          Enter your password
-        </Text>
-
-        {email !== '' && (
-          <Text variant="bodyMd" color="secondary" style={styles.email}>
-            {email}
+          <Text variant="titleScreen" color="primary" accessibilityRole="header">
+            Enter your password
           </Text>
-        )}
 
-        <TextField
-          onChangeText={text => {
-            passwordRef.current = text;
-          }}
-          placeholder="Password"
-          secureTextEntry
-          textContentType="password"
-          autoComplete="current-password"
-          editable={!isSending}
-          autoFocus
-          returnKeyType="done"
-          onSubmitEditing={handleSubmit}
-          accessibilityLabel="Password"
-          style={styles.fieldGap}
-        />
+          <TextField
+            label="Email or mobile number"
+            value={identifier}
+            onChangeText={setIdentifier}
+            placeholder="name@company.com or +91 98765 43210"
+            keyboardType="email-address"
+            textContentType="username"
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!isSending}
+            returnKeyType="next"
+            onSubmitEditing={() => passwordInputRef.current?.focus()}
+          />
 
-        {state.error != null && (
-          <Text
-            variant="caption"
-            color="danger"
-            style={styles.error}
-            accessibilityLiveRegion="polite"
-            accessibilityRole="alert"
-          >
-            {state.error}
-          </Text>
-        )}
+          <View style={styles.passwordGroup}>
+            <TextField
+              ref={passwordInputRef}
+              label="Password"
+              value={password}
+              onChangeText={setPassword}
+              placeholder="Enter your password"
+              secureTextEntry={!showPassword}
+              textContentType="password"
+              autoComplete="current-password"
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!isSending}
+              autoFocus={identifier !== ''}
+              returnKeyType="done"
+              onSubmitEditing={handleSubmit}
+              trailing={
+                <IconButton
+                  icon={showPassword ? 'eye-off' : 'eye'}
+                  label={showPassword ? 'Hide password' : 'Show password'}
+                  color={tokens.textSecondary}
+                  onPress={() => setShowPassword(v => !v)}
+                  disabled={isSending}
+                />
+              }
+            />
+            <Pressable
+              onPress={() => void accountFlowCoordinator.beginRecovery()}
+              disabled={isSending}
+              hitSlop={{top: 4, bottom: 4, left: 8, right: 8}}
+              accessibilityRole="button"
+              accessibilityLabel="Forgot password?"
+              style={({pressed}) => [
+                styles.forgotButton,
+                {backgroundColor: pressed ? tokens.surfacePressed : 'transparent'},
+              ]}
+            >
+              <Text variant="labelSm" color="brand">
+                Forgot password?
+              </Text>
+            </Pressable>
+          </View>
 
-        <Button
-          variant="primary"
-          size="lg"
-          label="Sign in"
-          onPress={handleSubmit}
-          loading={isSending}
-          disabled={isSending}
-          style={styles.button}
-        />
-      </ScrollView>
-    </KeyboardAvoidingView>
+          {state.error != null && <Notice tone="danger" text={state.error} />}
+
+          <Button
+            variant="primary"
+            size="lg"
+            fullWidth
+            label="Sign in"
+            onPress={handleSubmit}
+            loading={isSending}
+            disabled={isSending || identifier.trim() === '' || password === ''}
+          />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  container: {flexGrow: 1, paddingHorizontal: 24},
-  backButton: {alignSelf: 'flex-start', marginBottom: 8},
-  title: {marginBottom: 8},
-  email: {marginBottom: 16, fontStyle: 'italic'},
-  fieldGap: {marginBottom: 8},
-  error: {textAlign: 'center', marginBottom: 8},
-  button: {marginTop: 8},
+  container: {
+    flexGrow: 1,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.base,
+    gap: spacing.base,
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
+  },
+  backButton: {alignSelf: 'flex-start'},
+  passwordGroup: {gap: spacing.sm},
+  forgotButton: {
+    alignSelf: 'flex-end',
+    minHeight: 40,
+    minWidth: sizes.touch,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.md,
+  },
 });

@@ -25,7 +25,7 @@ import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {fetchSecureText, safeProjectFilePath, secureImageSource} from '../../../infrastructure/downloads/secureAttachment';
 import {getFilePicker, readPickedFileBase64} from '../../../infrastructure/files/filePicker';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -137,7 +137,7 @@ export function FilesTab({scope, project, perms}: {scope: ConfirmedScope; projec
   };
 
   const row = (f: ProjectFile, isLatest: boolean, olderCount: number): React.JSX.Element => (
-    <View key={f.id} style={[styles.card, {borderColor: tokens.hairline, backgroundColor: tokens.surface, marginLeft: isLatest ? 0 : spacing.base}]}>
+    <View key={f.id} style={[styles.card, {backgroundColor: tokens.surfaceSecondary, marginLeft: isLatest ? 0 : spacing.base}]}>
       <Text variant="labelMd" numberOfLines={1}>
         {f.originalFileName}
       </Text>
@@ -260,7 +260,7 @@ function Preview({projectId, file, onClose}: {projectId: string; file: ProjectFi
         {image != null && (image.ok ? <Image source={image.source} resizeMode="contain" style={styles.image} accessibilityLabel={file.originalFileName} onError={() => setError('The image could not be loaded.')} /> : <Text color="danger">{image.message}</Text>)}
         {kind === 'text' && text == null && error == null && <ScreenState kind="loading" />}
         {text != null && (
-          <ScrollView style={[styles.textBox, {borderColor: tokens.hairline}]}>
+          <ScrollView style={[styles.textBox, {backgroundColor: tokens.surfaceSecondary}]}>
             <Text variant="codeRegular" selectable>
               {text}
             </Text>
@@ -273,11 +273,18 @@ function Preview({projectId, file, onClose}: {projectId: string; file: ProjectFi
 }
 
 const styles = StyleSheet.create({
-  body: {padding: spacing.base, gap: spacing.xs, paddingBottom: spacing.xl * 2},
-  card: {borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: 2, marginBottom: 4},
+  body: {
+    padding: spacing.base,
+    gap: spacing.xs,
+    paddingBottom: spacing.xl * 2,
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
+  card: {borderRadius: radius.md, padding: spacing.md, gap: 2, marginBottom: 4},
   actions: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 2},
   flex: {flex: 1},
   sheet: {flex: 1, paddingHorizontal: spacing.base, gap: spacing.sm},
   image: {flex: 1, width: '100%'},
-  textBox: {flex: 1, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.sm},
+  textBox: {flex: 1, borderRadius: radius.md, padding: spacing.sm},
 });

@@ -28,6 +28,7 @@ export interface ConfirmedScope {
   readonly memberModuleAccess?: Readonly<Record<string, boolean>> | null;
   readonly navigationAttendanceAvailable?: boolean | null;
   readonly navigationHrmsAvailable?: boolean | null;
+  readonly navigationItemIds?: ReadonlySet<string> | null;
   readonly activeModule?: AppModule;
   readonly confirmedAt: number;
 }
@@ -42,6 +43,7 @@ export interface ContextSnapshot {
   readonly lastActiveModule?: AppModule | null;
   readonly navigationAttendanceAvailable?: boolean | null;
   readonly navigationHrmsAvailable?: boolean | null;
+  readonly navigationItemIds?: ReadonlyArray<string> | null;
   readonly workspaces: ReadonlyArray<ContextWorkspace>;
   readonly organizations: ReadonlyArray<ContextOrganization>;
   readonly pendingInvitations: ReadonlyArray<PendingInvitation>;

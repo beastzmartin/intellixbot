@@ -45,6 +45,32 @@ const TaskLabelLinkSchema = z.object({labelId: nstr, label: LabelSchema.nullable
 const ProjectRefSchema = z.object({id: str, name: str});
 const ListRefSchema = z.object({id: str, name: str});
 
+/** Checklist item (checklists.service.ts normalizeItemShape; submissions/proof payloads stripped). */
+export const ChecklistItemSchema = z.object({
+  id: str,
+  checklistId: nstr,
+  title: str,
+  instructions: nstr,
+  isCompleted: z.boolean(),
+  isRequired: nbool,
+  sortOrder: nnum,
+  approvalRequired: nbool,
+  approvalStatus: nstr,
+  proofRequired: nbool,
+  assignedUserId: nstr,
+});
+export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
+
+export const ChecklistSchema = z.object({
+  id: str,
+  taskId: nstr,
+  title: str,
+  sortOrder: nnum,
+  items: z.array(ChecklistItemSchema),
+});
+export type Checklist = z.infer<typeof ChecklistSchema>;
+export const ChecklistsSchema = z.array(ChecklistSchema);
+
 // ---------------------------------------------------------------- list rows
 
 /**
@@ -76,6 +102,8 @@ export const TaskRowSchema = z.object({
   taskList: ListRefSchema.nullable().optional(),
   assignments: z.array(AssignmentSchema).optional(),
   labels: z.array(TaskLabelLinkSchema).optional(),
+  _count: z.object({subtasks: nnum, comments: nnum, attachments: nnum}).nullable().optional(),
+  checklists: z.array(ChecklistSchema).optional(),
   version: nnum,
   createdAt: nstr,
   updatedAt: nstr,
@@ -120,32 +148,6 @@ const SubtaskSchema = z.object({
   assignments: z.array(AssignmentSchema).optional(),
 });
 export type Subtask = z.infer<typeof SubtaskSchema>;
-
-/** Checklist item (checklists.service.ts normalizeItemShape; submissions/proof payloads stripped). */
-export const ChecklistItemSchema = z.object({
-  id: str,
-  checklistId: nstr,
-  title: str,
-  instructions: nstr,
-  isCompleted: z.boolean(),
-  isRequired: nbool,
-  sortOrder: nnum,
-  approvalRequired: nbool,
-  approvalStatus: nstr,
-  proofRequired: nbool,
-  assignedUserId: nstr,
-});
-export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
-
-export const ChecklistSchema = z.object({
-  id: str,
-  taskId: nstr,
-  title: str,
-  sortOrder: nnum,
-  items: z.array(ChecklistItemSchema),
-});
-export type Checklist = z.infer<typeof ChecklistSchema>;
-export const ChecklistsSchema = z.array(ChecklistSchema);
 
 /** GET /tasks/{id} (tasks.service.ts getTask). Relations, time entries and field values are read from their own operations. */
 export const TaskDetailSchema = TaskRowSchema.extend({
@@ -327,6 +329,17 @@ export const ActiveTimerSchema = TimeEntrySchema.extend({
   task: z.object({id: str, taskKey: nstr, title: str, workspaceId: nstr}).nullable().optional(),
 }).nullable();
 export type ActiveTimer = z.infer<typeof ActiveTimerSchema>;
+
+/** GET /workspaces/{id}/task-drafts?contextKey=... (task-unified.service.ts getTaskDraft). */
+export const TaskDraftSchema = z.object({
+  id: str,
+  contextKey: str,
+  title: nstr,
+  draftData: z.union([str, z.record(z.unknown())]).optional(),
+  parsedDraft: z.record(z.unknown()).optional(),
+  updatedAt: nstr,
+});
+export type TaskDraft = z.infer<typeof TaskDraftSchema>;
 
 /** Acknowledgement-only mutations (delete entry, remove edge, reorder): the body is not used; the app re-reads. */
 export const AckSchema = z.unknown().transform((): true => true);

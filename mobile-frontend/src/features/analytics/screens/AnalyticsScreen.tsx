@@ -15,7 +15,7 @@ import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useScope} from '../../workspaces';
@@ -394,7 +394,12 @@ function Picker({
 }
 
 const styles = StyleSheet.create({
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   custom: {flexDirection: 'row', gap: spacing.md, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   flex: {flex: 1},
   note: {paddingHorizontal: spacing.base, paddingTop: spacing.xs},

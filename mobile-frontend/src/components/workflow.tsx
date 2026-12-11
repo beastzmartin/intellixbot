@@ -15,7 +15,7 @@ import {Modal} from '../design/components/Modal';
 import {SheetGrabber} from '../design/components/Sheet';
 import {Text} from '../design/components/Text';
 import {TextField} from '../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../design/theme';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../design/theme';
 
 export const MAX_COLUMN = 720;
 
@@ -129,7 +129,7 @@ export function Notice({tone, text, children}: {tone: 'info' | 'warning' | 'dang
 const styles = StyleSheet.create({
   flex: {flex: 1},
   backdrop: {flex: 1, justifyContent: 'flex-end'},
-  sheet: {maxHeight: '90%', borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, width: '100%', maxWidth: 640, alignSelf: 'center'},
+  sheet: {maxHeight: '90%', borderTopLeftRadius: radius['2xl'], borderTopRightRadius: radius['2xl'], width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   head: {flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.base, paddingRight: spacing.xs, paddingTop: spacing.xs},
   body: {paddingHorizontal: spacing.base, paddingBottom: spacing.md, gap: spacing.md},
   footer: {borderTopWidth: hairlineWidth, paddingHorizontal: spacing.base, paddingTop: spacing.sm, gap: spacing.sm},
@@ -137,6 +137,6 @@ const styles = StyleSheet.create({
   chips: {flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm},
   section: {borderTopWidth: hairlineWidth, paddingHorizontal: spacing.base, paddingVertical: spacing.md, gap: spacing.sm},
   sectionHead: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
-  textAction: {minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.sm, borderRadius: radius.md},
+  textAction: {minHeight: sizes.touch, minWidth: sizes.touch, justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.sm, borderRadius: radius.md},
   notice: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.base, paddingVertical: spacing.sm},
 });

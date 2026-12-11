@@ -1,10 +1,104 @@
+import {useEffect, useState} from 'react';
 import {useColorScheme} from 'react-native';
 
 import {graphiteTokens, type GraphiteTokens} from './tokens';
 
+export type ThemePreference = 'light' | 'dark' | 'system';
+
+export const THEME_PREFERENCE_STORAGE_KEY = '@atmp_theme_preference_v1';
+
+type ThemeStorage = {
+  getItem: (key: string) => Promise<string | null>;
+  setItem: (key: string, value: string) => Promise<void>;
+};
+
+let _preference: ThemePreference = 'system';
+let _storage: ThemeStorage | null = null;
+const _listeners = new Set<() => void>();
+
+function isValidThemePreference(v: unknown): v is ThemePreference {
+  return v === 'light' || v === 'dark' || v === 'system';
+}
+
+function syncDocumentTheme(scheme: 'light' | 'dark'): void {
+  const doc = (globalThis as {document?: {documentElement?: {dataset?: Record<string, string>; style?: {colorScheme?: string}}}}).document;
+  if (doc?.documentElement == null) {
+    return;
+  }
+  if (doc.documentElement.dataset != null) {
+    doc.documentElement.dataset.theme = scheme;
+  }
+  if (doc.documentElement.style != null) {
+    doc.documentElement.style.colorScheme = scheme;
+  }
+}
+
+export function getThemePreference(): ThemePreference {
+  return _preference;
+}
+
+export function setThemePreference(next: ThemePreference): void {
+  _preference = next;
+  if (next !== 'system') {
+    syncDocumentTheme(next);
+  }
+  if (_storage != null) {
+    void _storage.setItem(THEME_PREFERENCE_STORAGE_KEY, next).catch(() => undefined);
+  }
+  _listeners.forEach(listener => listener());
+}
+
+export async function configureThemeStorage(
+  storage: ThemeStorage,
+  defaultIfUnset?: ThemePreference,
+): Promise<void> {
+  _storage = storage;
+  if (defaultIfUnset != null) {
+    _preference = defaultIfUnset;
+    if (defaultIfUnset !== 'system') {
+      syncDocumentTheme(defaultIfUnset);
+    }
+    _listeners.forEach(listener => listener());
+  }
+  try {
+    const saved = await storage.getItem(THEME_PREFERENCE_STORAGE_KEY);
+    if (isValidThemePreference(saved) && saved !== _preference) {
+      _preference = saved;
+      if (saved !== 'system') {
+        syncDocumentTheme(saved);
+      }
+      _listeners.forEach(listener => listener());
+    }
+  } catch {
+    // Storage unavailable; keep active preference in memory.
+  }
+}
+
+export function useThemePreference(): ThemePreference {
+  const [pref, setPref] = useState<ThemePreference>(_preference);
+  useEffect(() => {
+    setPref(_preference);
+    const onChange = (): void => setPref(_preference);
+    _listeners.add(onChange);
+    return () => {
+      _listeners.delete(onChange);
+    };
+  }, []);
+  return pref;
+}
+
+export function useResolvedColorScheme(): 'light' | 'dark' {
+  const pref = useThemePreference();
+  const system = useColorScheme();
+  const resolved: 'light' | 'dark' = pref === 'system' ? (system === 'dark' ? 'dark' : 'light') : pref;
+  useEffect(() => {
+    syncDocumentTheme(resolved);
+  }, [resolved]);
+  return resolved;
+}
+
 export function useTheme(): GraphiteTokens {
-  const scheme = useColorScheme();
-  return scheme === 'dark' ? graphiteTokens.dark : graphiteTokens.light;
+  return useResolvedColorScheme() === 'dark' ? graphiteTokens.dark : graphiteTokens.light;
 }
 
 export function getThemeForScheme(isDark: boolean): GraphiteTokens {
@@ -20,18 +114,21 @@ export const spacing = {
   lg: 20,
   xl: 24,
   '2xl': 32,
+  '2.5xl': 40,
   '3xl': 48,
 } as const;
 
 /**
  * Corner radii by role: sm for tags and inline marks, md for controls
- * (buttons, inputs, chips), lg for grouped lists and panels, xl for sheets.
+ * (buttons, inputs, chips), lg for grouped lists and panels, xl for hero cards,
+ * 2xl for bottom sheets.
  */
 export const radius = {
   sm: 4,
   md: 8,
   lg: 12,
   xl: 16,
+  '2xl': 20,
   full: 9999,
 } as const;
 
@@ -39,8 +136,8 @@ export const hairlineWidth = 0.5;
 
 /** Control and target sizes (pt). Every tappable area is at least `touch`. */
 export const sizes = {
-  touch: 44,
-  control: {sm: 36, md: 44, lg: 52},
+  touch: 48,
+  control: {sm: 36, md: 48, lg: 52},
   icon: {sm: 16, md: 20, lg: 24},
   avatar: {xs: 20, sm: 24, md: 32, lg: 40, xl: 56},
   fab: 56,
@@ -57,6 +154,7 @@ export const motion = {
   fast: 120,
   base: 200,
   slow: 280,
+  chart: 400,
   /** Skeleton pulse, one direction. */
   pulse: 900,
 } as const;

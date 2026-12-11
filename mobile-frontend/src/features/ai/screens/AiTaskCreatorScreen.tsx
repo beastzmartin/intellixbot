@@ -9,22 +9,25 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {ScrollView, StyleSheet, View} from 'react-native';
+import {KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {Icon} from '../../../design/components/Icon';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import type {TasksStackParamList} from '../../../navigation/types';
 import {linkIdeaAiTasks} from '../../ideas/api/ideasApi';
 import {useScope} from '../../workspaces';
 import {createAiTasks, fetchAiTaskContext, generateAiTaskDrafts} from '../api/aiApi';
-import {AiDraftCard} from '../components/AiDraftCard';
-import {VoiceCaptureBar} from '../components/VoiceCaptureBar';
+import {AiDraftCard, type DraftSaveState} from '../components/AiDraftCard';
+import {VoiceCaptureBar, type VoiceCaptureUiState} from '../components/VoiceCaptureBar';
 import {
   createBatchIdempotencyKey,
   createBlankDraft,
@@ -96,6 +99,23 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
   const [errorText, setErrorText] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [createResult, setCreateResult] = useState<CreateTasksResult | null>(null);
+  const [leaveAction, setLeaveAction] = useState<unknown | null>(null);
+  const allowingLeaveRef = useRef(false);
+
+  const hasUnsavedDraft =
+    (instruction.trim() !== '' || drafts.length > 0) &&
+    !(createResult != null && createResult.failed.length === 0 && createResult.createdCount > 0);
+
+  useEffect(() => {
+    const unsubscribe = navigation.addListener?.('beforeRemove', e => {
+      if (allowingLeaveRef.current || !hasUnsavedDraft) {
+        return;
+      }
+      e.preventDefault();
+      setLeaveAction((e as {data?: {action?: unknown}})?.data?.action ?? null);
+    });
+    return unsubscribe;
+  }, [navigation, hasUnsavedDraft]);
 
   useEffect(() => {
     if (toastMessage == null) {
@@ -251,6 +271,47 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
     }
   }, [drafts, creating, scope, lastAiRequestId, params?.ideaId, params?.confirmShare]);
 
+  const handleVoiceStateChange = useCallback((vState: VoiceCaptureUiState) => {
+    setProcessingState(prev => {
+      if (vState === 'recording') {
+        return 'RECORDING';
+      }
+      if (vState === 'paused') {
+        return 'RECORDING_PAUSED';
+      }
+      if (vState === 'recorded') {
+        return 'RECORDING_READY';
+      }
+      if (vState === 'transcribing') {
+        return 'TRANSCRIBING';
+      }
+      if (vState === 'error') {
+        return 'FAILED';
+      }
+      if (prev === 'RECORDING' || prev === 'RECORDING_PAUSED' || prev === 'RECORDING_READY' || prev === 'TRANSCRIBING') {
+        return 'IDLE';
+      }
+      return prev;
+    });
+  }, []);
+
+  const handleSaveAndLeave = useCallback(async () => {
+    const fallbackTitle = drafts[0]?.title?.trim();
+    const content = instruction.trim() !== '' ? instruction.trim() : fallbackTitle ?? '';
+    if (content !== '') {
+      await saveAiDraft(scope, {instruction: content});
+      refreshOfflineDrafts();
+    }
+    const action = leaveAction;
+    setLeaveAction(null);
+    allowingLeaveRef.current = true;
+    if (action != null) {
+      navigation.dispatch(action as never);
+    } else {
+      navigation.goBack();
+    }
+  }, [drafts, instruction, scope, refreshOfflineDrafts, leaveAction, navigation]);
+
   if (!canUse) {
     return (
       <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
@@ -280,12 +341,25 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
     );
   }
 
+  const statusSemantic =
+    processingState === 'FAILED'
+      ? 'danger'
+      : processingState === 'COMPLETED' || processingState === 'TRANSCRIPT_READY'
+        ? 'success'
+        : processingState === 'RECORDING' || processingState === 'RECORDING_PAUSED'
+          ? 'warning'
+          : 'info';
+
   return (
-    <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={[styles.container, {backgroundColor: tokens.canvas}]}
+    >
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
       >
       {!ctx.available && (
         <View style={[styles.notice, {backgroundColor: tokens.semanticWarningSurface}]}>
@@ -299,15 +373,25 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
         scope={scope}
         limits={ctx.limits}
         disabled={!ctx.available}
+        onStateChange={handleVoiceStateChange}
         onTranscribed={text => {
           setProcessingState('TRANSCRIPT_READY');
+          setErrorText(null);
           setInstruction(prev => (prev.trim() === '' ? text : `${prev}\n${text}`));
         }}
       />
 
-      <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
+      <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
+        <View style={styles.promptHead}>
+          <Text variant="labelSm" color="secondary" style={styles.flexOne}>
+            {processingState === 'TRANSCRIPT_READY'
+              ? 'Voice transcript — edit before generating'
+              : `Describe what needs doing · ${ctx.timezone}`}
+          </Text>
+          <StatusTag label={aiStatusLabel(processingState)} semantic={statusSemantic} />
+        </View>
         <TextField
-          label={`Describe what needs doing (English, Hindi, Hinglish) · ${ctx.timezone} · ${aiStatusLabel(processingState)}`}
+          label="Task brief (English, Hindi, Hinglish)"
           value={instruction}
           onChangeText={setInstruction}
           placeholder="e.g. Create onboarding checklist for Raj by Friday 5pm..."
@@ -317,6 +401,7 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
         <View style={styles.rowActions}>
           <Button
             label={drafts.length > 0 ? 'Redraft with AI' : 'Generate task drafts'}
+            icon="sparkles"
             loading={generating}
             disabled={!ctx.available || instruction.trim() === ''}
             style={styles.flexOne}
@@ -372,8 +457,9 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
       )}
 
       {errorText != null && (
-        <View style={[styles.notice, {backgroundColor: tokens.semanticDangerSurface}]}>
-          <Text variant="bodySm" color="danger">
+        <View style={[styles.notice, styles.errorRow, {backgroundColor: tokens.semanticDangerSurface}]} accessibilityLiveRegion="polite">
+          <Icon name="alert" size={14} color={tokens.semanticDanger} />
+          <Text variant="bodySm" color="danger" style={styles.flexOne}>
             {errorText}
           </Text>
         </View>
@@ -389,17 +475,40 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
         </View>
       )}
 
-      {drafts.map(draft => (
-        <AiDraftCard
-          key={draft.ref}
-          scope={scope}
-          draft={draft}
-          instruction={instruction}
-          context={ctx}
-          onChange={updated => setDrafts(prev => updateDraftInList(prev, draft.ref, () => updated))}
-          onRemove={() => setDrafts(prev => removeDraftFromList(prev, draft.ref))}
-        />
-      ))}
+      {drafts.map(draft => {
+        const createdItem = createResult?.created.find(c => c.ref === draft.ref);
+        const failedItem = createResult?.failed.find(f => f.ref === draft.ref);
+        const saveState: DraftSaveState | undefined =
+          createdItem != null
+            ? {status: 'saved', taskId: createdItem.taskId}
+            : failedItem != null
+              ? {status: 'failed', message: failedItem.message}
+              : creating
+                ? {status: 'saving'}
+                : processingState === 'FAILED' && errorText != null
+                  ? {status: 'failed', message: errorText}
+                  : undefined;
+
+        return (
+          <AiDraftCard
+            key={draft.ref}
+            scope={scope}
+            draft={draft}
+            instruction={instruction}
+            context={ctx}
+            saveState={saveState}
+            onRetrySave={() => void handleCreate()}
+            onOpenCreated={taskId =>
+              navigation.navigate('TaskDetail', {
+                taskId,
+                workspaceId: scope.workspaceId,
+              })
+            }
+            onChange={updated => setDrafts(prev => updateDraftInList(prev, draft.ref, () => updated))}
+            onRemove={() => setDrafts(prev => removeDraftFromList(prev, draft.ref))}
+          />
+        );
+      })}
 
       {drafts.length > 0 && (
         <View style={styles.footerButtons}>
@@ -456,24 +565,44 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
         </View>
       )}
       </ScrollView>
+      {leaveAction != null && (
+        <ConfirmActionSheet
+          visible
+          title="Save draft before leaving?"
+          summary="Your voice brief and draft changes can be saved on this device so you can pick up later."
+          confirmLabel="Save draft & leave"
+          cancelLabel="Keep editing"
+          onConfirm={() => void handleSaveAndLeave()}
+          onClose={() => setLeaveAction(null)}
+        />
+      )}
       {toastMessage != null && (
         <Toast message={toastMessage} actionLabel="Dismiss" onAction={() => setToastMessage(null)} />
       )}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {flex: 1},
-  content: {padding: spacing.base, gap: spacing.md, paddingBottom: spacing['2xl']},
+  content: {
+    padding: spacing.base,
+    gap: spacing.md,
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   notice: {padding: spacing.md, borderRadius: radius.md, gap: 4},
+  errorRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  promptHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs},
   card: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
     padding: spacing.base,
     gap: spacing.sm,
   },
-  rowActions: {flexDirection: 'row', gap: spacing.sm},
+  rowActions: {flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap'},
   flexOne: {flex: 1},
   footerButtons: {gap: spacing.sm},
 });

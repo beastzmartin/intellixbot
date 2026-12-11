@@ -160,6 +160,10 @@ const NavMetaSchema = z
   .object({
     attendanceAvailable: z.boolean().optional(),
     hrmsAvailable: z.boolean().optional(),
+    items: z.array(z.object({id: str})).optional(),
+    groups: z
+      .array(z.object({key: str, items: z.array(z.object({id: str}))}))
+      .optional(),
   })
   .nullable()
   .optional();

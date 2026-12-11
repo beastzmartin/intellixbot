@@ -47,5 +47,6 @@ export function useOptionalScope(): ConfirmedScope | null {
   return useContext(ScopeContext);
 }
 
+export {isModuleAvailableForScope, WorkspaceContextStore, type ContextStoreDeps} from './contextStore';
 export type {AppModule, ConfirmedScope, ContextSnapshot, ShellState} from './types';
 export {eligibleWorkspaces, groupWorkspaces} from './types';

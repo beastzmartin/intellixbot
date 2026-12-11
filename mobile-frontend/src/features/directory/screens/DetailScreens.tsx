@@ -15,7 +15,7 @@ import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Sheet} from '../../../design/components/Sheet';
 import {SkeletonList} from '../../../design/components/Skeleton';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import type {DirectoryStackParamList} from '../../../navigation/types';
 import {useAdminGrants} from '../../people/hooks';
 import {PersonAdminPanel} from '../../people/screens/PersonAdminPanel';
@@ -194,4 +194,4 @@ export function TeamDetailScreen({route}: NativeStackScreenProps<DirectoryStackP
   );
 }
 
-const styles = StyleSheet.create({content: {paddingBottom: spacing['2xl']}});
+const styles = StyleSheet.create({content: {paddingBottom: spacing['2xl'], width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'}});

@@ -28,6 +28,7 @@ import {
   RelationshipsSchema,
   RemovedTasksResponseSchema,
   TaskDetailSchema,
+  TaskDraftSchema,
   TaskFieldFormSchema,
   TaskIdentitySchema,
   TaskQueryResponseSchema,
@@ -140,18 +141,29 @@ export async function fetchCreateContext(scope: ConfirmedScope, signal: AbortSig
 // ---------------------------------------------------------------- task draft
 
 /** GET /api/v1/workspaces/{id}/task-drafts */
-export async function fetchTaskDraft(scope: ConfirmedScope, signal: AbortSignal) {
-  return scopedRead(scope, `${BASE}/workspaces/${scope.workspaceId}/task-drafts`, TaskDetailSchema.partial().optional(), {signal});
+export async function fetchTaskDraft(scope: ConfirmedScope, signal: AbortSignal, contextKey = 'global') {
+  return scopedRead(scope, `${BASE}/workspaces/${scope.workspaceId}/task-drafts`, TaskDraftSchema.nullable(), {
+    signal,
+    query: {contextKey},
+  });
 }
 
 /** PUT /api/v1/workspaces/{id}/task-drafts */
-export async function saveTaskDraft(scope: ConfirmedScope, body: Record<string, unknown>) {
+export async function saveTaskDraft(
+  scope: ConfirmedScope,
+  body: {contextKey: string; title?: string; draftData: Record<string, unknown> | string},
+) {
   return scopedWrite(scope, `${BASE}/workspaces/${scope.workspaceId}/task-drafts`, AckSchema, {method: 'PUT', body});
 }
 
 /** DELETE /api/v1/workspaces/{id}/task-drafts */
-export async function deleteTaskDraft(scope: ConfirmedScope) {
-  return scopedWrite(scope, `${BASE}/workspaces/${scope.workspaceId}/task-drafts`, AckSchema, {method: 'DELETE'});
+export async function deleteTaskDraft(scope: ConfirmedScope, contextKey = 'global') {
+  return scopedWrite(
+    scope,
+    `${BASE}/workspaces/${scope.workspaceId}/task-drafts?contextKey=${encodeURIComponent(contextKey)}`,
+    AckSchema,
+    {method: 'DELETE'},
+  );
 }
 
 // ---------------------------------------------------------------- create

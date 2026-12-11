@@ -13,7 +13,7 @@ import {Segmented} from '../../../design/components/Segmented';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
 import {
   fetchHrmsEmployeePortal,
@@ -390,7 +390,12 @@ export function HrmsSelfServiceScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   sectionGap: {marginTop: spacing.md},
   rowGap: {gap: spacing.sm},
   segZero: {marginHorizontal: 0, marginVertical: 0},

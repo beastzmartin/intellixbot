@@ -217,6 +217,38 @@ export interface DueLabel {
   overdue: boolean;
 }
 
+/** Explicit human-readable due text so overdue rows never rely on color alone. */
+export function explicitDueText(due: DueLabel | null | undefined): string | null {
+  if (due == null) {
+    return null;
+  }
+  return due.overdue ? `Overdue · ${due.text}` : due.text;
+}
+
+/** Checklist completion progress when checklists are included on the task object. */
+export function checklistProgress(
+  task: Pick<TaskRow, 'checklists'>,
+): {done: number; total: number; ratio: number} | null {
+  const lists = task.checklists;
+  if (lists == null || lists.length === 0) {
+    return null;
+  }
+  let total = 0;
+  let done = 0;
+  for (const list of lists) {
+    for (const item of list.items) {
+      total += 1;
+      if (item.isCompleted) {
+        done += 1;
+      }
+    }
+  }
+  if (total === 0) {
+    return null;
+  }
+  return {done, total, ratio: done / total};
+}
+
 export function dueLabel(task: TaskRow, now: Date = new Date()): DueLabel | null {
   const day = dueDay(task);
   if (day == null) {

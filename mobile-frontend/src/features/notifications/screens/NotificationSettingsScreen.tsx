@@ -12,7 +12,6 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {Linking, ScrollView, StyleSheet, Switch, View} from 'react-native';
 
-import {ToggleRow} from '../../../components/forms';
 import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {SearchableSelectSheet, TimePickerSheet} from '../../../design/components/DateTimePickerSheet';
@@ -22,7 +21,7 @@ import {ScreenState} from '../../../design/components/ScreenState';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {Toast} from '../../../design/components/Toast';
-import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, sizes, spacing, useTheme} from '../../../design/theme';
 import {TIME_ZONES} from '../../account/timezones';
 import {deviceTimezone} from '../../onboarding/wizard';
 import {useScope} from '../../workspaces';
@@ -186,7 +185,17 @@ export function NotificationSettingsScreen(): React.JSX.Element {
         </View>
 
         <SectionHeader title="What you’re notified about" />
-        <ToggleRow label={`Only for ${scope.workspaceName}`} detail="Off: your choices apply to every workspace." value={thisWorkspace} onChange={setThisWorkspace} />
+        <ListRow
+          title={`Only for ${scope.workspaceName}`}
+          subtitle="Off: your choices apply to every workspace."
+          trailing={
+            <Switch
+              value={thisWorkspace}
+              onValueChange={setThisWorkspace}
+              accessibilityLabel={`Only for ${scope.workspaceName}`}
+            />
+          }
+        />
         <View style={[styles.matrixHead, {borderBottomColor: tokens.hairline}]}>
           <Text variant="labelSm" style={styles.catCol}>
             Type
@@ -231,7 +240,16 @@ export function NotificationSettingsScreen(): React.JSX.Element {
             <View style={styles.moreBody}>
               <SectionHeader title="Quiet hours" />
               <View style={styles.padStack}>
-                <ToggleRow label="Pause notifications at night" value={quiet.enabled} onChange={v => setQuiet(q => ({...q, enabled: v}))} />
+                <ListRow
+                  title="Pause notifications at night"
+                  trailing={
+                    <Switch
+                      value={quiet.enabled}
+                      onValueChange={v => setQuiet(q => ({...q, enabled: v}))}
+                      accessibilityLabel="Pause notifications at night"
+                    />
+                  }
+                />
                 {quiet.enabled && (
                   <>
                     <ListRow
@@ -409,7 +427,12 @@ export function NotificationSettingsScreen(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  body: {paddingBottom: spacing['3xl']},
+  body: {
+    paddingBottom: spacing['3xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   catCol: {flex: 1.4},
   chCol: {flex: 1, alignItems: 'center', textAlign: 'center'},
   flex: {flex: 1},

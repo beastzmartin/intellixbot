@@ -29,7 +29,7 @@ import {Sheet} from '../../../design/components/Sheet';
 import {SkeletonBlock, SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {Toast} from '../../../design/components/Toast';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {openTarget} from '../../../navigation/openTarget';
@@ -185,7 +185,7 @@ export function DashboardScreen(): React.JSX.Element {
         )
       ) : (
         slots.map((slot, i) => (
-          <View key={slot.instanceId} style={[styles.card, {borderColor: tokens.borderDefault, backgroundColor: tokens.surface}]}>
+          <View key={slot.instanceId} style={[styles.card, {backgroundColor: tokens.surfaceSecondary}]}>
             <View style={styles.cardHead}>
               <Text variant="labelMd" style={styles.flex}>
                 {slot.title ?? slot.widgetId}
@@ -333,9 +333,16 @@ export function WidgetBody({widgetId, overview}: {widgetId: string; overview: Ov
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  body: {padding: spacing.base, gap: spacing.md, paddingBottom: spacing['3xl']},
+  body: {
+    padding: spacing.base,
+    gap: spacing.md,
+    paddingBottom: spacing['3xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   row: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, alignItems: 'center'},
-  card: {borderWidth: 1, borderRadius: radius.md, padding: spacing.sm, gap: spacing.sm},
+  card: {borderRadius: radius.lg, padding: spacing.base, gap: spacing.sm},
   cardHead: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   stack: {gap: spacing.xs},
 });

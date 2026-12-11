@@ -20,7 +20,7 @@ import {Segmented} from '../../../design/components/Segmented';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {Toast} from '../../../design/components/Toast';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {InvitationManageSheet} from '../../people/screens/InvitationManageSheet';
 import {useOptionalScope, workspaceContext} from '../../workspaces';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -137,6 +137,7 @@ function ReceivedList(): React.JSX.Element {
     <FlatList
       data={items ?? []}
       keyExtractor={i => i.id}
+      contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load('refresh')} />}
       ListHeaderComponent={
         error != null ? (
@@ -249,6 +250,7 @@ function SentList({scope}: {scope: ConfirmedScope}): React.JSX.Element {
     <FlatList
       data={q.data}
       keyExtractor={i => i.id}
+      contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={q.refreshing} onRefresh={q.refresh} />}
       ListEmptyComponent={<ScreenState kind="empty" message="No invitations sent from this workspace." />}
       renderItem={({item}) => {
@@ -312,6 +314,7 @@ function SentList({scope}: {scope: ConfirmedScope}): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
+  content: {paddingBottom: spacing['2xl'], width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   actions: {flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.base, paddingBottom: spacing.md},
   note: {padding: spacing.base, textAlign: 'center'},
 });

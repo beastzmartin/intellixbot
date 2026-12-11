@@ -1,34 +1,54 @@
 /**
- * Task comments (repo unit 10).
+ * Task comments & voice messages (repo unit 10 + Graphite 2.0 Part 1 Stage 6).
  *
- * GET /tasks/{id}/comments returns every comment, oldest first, unpaged; the
- * app shows the newest 20 top-level comments and pages back locally.
- * Mentions use the workspace member picker (create-context members for the
- * task's project) and are sent as `@<userId>` tokens. Reactions toggle.
- * Deletion is offered with task.update; the server decides (403 is shown).
- * Typing: `typing:start/stop` to the task room; others' typing comes from
- * `comment.typing.changed`.
- * Offline: a comment can be queued; it is shown as "Waiting to send" and
- * replayed by the outbox (taskOfflineService.ts checks for duplicates first).
+ * - Virtualized `<FlatList>` with independent scroll inside TaskDetailScreen.
+ * - Pinned bottom composer above the keyboard with `@mention` suggestions,
+ *   reply targeting, and voice-note attachment / fail-closed native recording.
+ * - Voice message bubble with authenticated playback (`audioPlayer.ts`),
+ *   neutral progress bar, JetBrains Mono duration/position, transcript toggle,
+ *   and honest unavailable states (never simulated).
  */
 
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Pressable, StyleSheet, View} from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Switch,
+  View,
+} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
 import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
+import {Avatar} from '../../../design/components/Avatar';
 import {Button} from '../../../design/components/Button';
+import {Icon} from '../../../design/components/Icon';
+import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
+import {getAudioPlayer, type AudioPlayerSession, type PlaybackSnapshot} from '../../../infrastructure/audio/audioPlayer';
+import {getAudioFilePicker, getAudioRecorder, SUPPORTED_AUDIO_EXTENSIONS} from '../../../infrastructure/audio/audioRecorder';
+import {getFilePicker} from '../../../infrastructure/files/filePicker';
 import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline/outboxQueue';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {realtimeClient} from '../../../infrastructure/realtime';
 import type {ConfirmedScope} from '../../workspaces/types';
-import {deleteComment, fetchComments, postComment, toggleReaction} from '../api/collaboration';
+import {
+  deleteComment,
+  fetchComments,
+  postComment,
+  toggleReaction,
+  uploadTaskAttachment,
+} from '../api/collaboration';
 import type {TaskComment} from '../api/collabSchemas';
 import {
   activeMentionQuery,
@@ -39,16 +59,23 @@ import {
   type ChosenMention,
   type MentionCandidate,
 } from '../collab/mentions';
+import {fileExtension} from '../collab/uploadRules';
 import {usePickerContext} from '../pickers/TaskPickerFields';
 
 const PAGE = 20;
-/** Reactions offered on mobile; the server accepts any emoji string up to its DTO limit. */
 const REACTIONS: ReadonlyArray<{emoji: string; name: string}> = [
   {emoji: '👍', name: 'thumbs up'},
   {emoji: '🎉', name: 'celebrate'},
   {emoji: '👀', name: 'looking'},
   {emoji: '✅', name: 'done'},
 ];
+
+function formatDuration(sec: number): string {
+  const safe = Math.max(0, Math.round(sec));
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
 
 interface Props {
   scope: ConfirmedScope;
@@ -60,19 +87,30 @@ interface Props {
 
 export function CommentsTab({scope, taskId, projectId, typingNames}: Props): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const online = useIsOnline();
   const canRead = useCapability('tasks.discuss.read', scope) === 'allowed';
   const canComment = useCapability('tasks.comment', scope) === 'allowed';
-  const [pages, setPages] = useState(1);
+  const canAttach = useCapability('tasks.attach', scope) === 'allowed';
   const [text, setText] = useState('');
   const [cursor, setCursor] = useState(0);
   const [chosen, setChosen] = useState<ChosenMention[]>([]);
+  const [replyingTo, setReplyingTo] = useState<{id: string; author: string} | null>(null);
+  const [voiceTrayOpen, setVoiceTrayOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribeVoice, setTranscribeVoice] = useState(true);
+  const [voiceUploading, setVoiceUploading] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyComment, setBusyComment] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [pages, setPages] = useState(1);
   const typingRef = useRef(false);
+  const uploadCancelRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => uploadCancelRef.current?.abort(), []);
 
   useEffect(() => {
     if (notice == null) {
@@ -90,7 +128,6 @@ export function CommentsTab({scope, taskId, projectId, typingNames}: Props): Rea
   });
   const members = usePickerContext(scope, projectId, canComment);
 
-  // Stable snapshot: getForScope builds a new array, so it is copied into state on change.
   const [queued, setQueued] = useState<ReadonlyArray<OutboxMutation>>([]);
   useEffect(() => {
     void outboxQueue.ensureLoaded().then(() => setQueued(outboxQueue.getForScope(scope)));
@@ -160,25 +197,38 @@ export function CommentsTab({scope, taskId, projectId, typingNames}: Props): Rea
     stopTyping();
     try {
       if (!online) {
-        await outboxQueue.enqueueTaskComment(scope, {taskId, content});
+        await outboxQueue.enqueueTaskComment(scope, {
+          taskId,
+          content,
+          ...(replyingTo != null ? {parentCommentId: replyingTo.id} : {}),
+        });
         setText('');
         setChosen([]);
+        setReplyingTo(null);
         return;
       }
-      const {result, stillCurrent} = await postComment(scope, taskId, {content});
+      const {result, stillCurrent} = await postComment(scope, taskId, {
+        content,
+        ...(replyingTo != null ? {parentCommentId: replyingTo.id} : {}),
+      });
       if (!stillCurrent) {
         return;
       }
       if (result.ok) {
         setText('');
         setChosen([]);
+        setReplyingTo(null);
         invalidateScoped(['task-comments', taskId], scope);
         q.refresh();
       } else if (result.isNetworkError) {
-        // The request may or may not have arrived: queue it; replay checks for a duplicate first.
-        await outboxQueue.enqueueTaskComment(scope, {taskId, content});
+        await outboxQueue.enqueueTaskComment(scope, {
+          taskId,
+          content,
+          ...(replyingTo != null ? {parentCommentId: replyingTo.id} : {}),
+        });
         setText('');
         setChosen([]);
+        setReplyingTo(null);
         setSendError('Connection lost. Your comment will be sent when you are back online.');
       } else {
         const issue = result.problem.fieldIssues?.find(i => i.field === 'content');
@@ -187,7 +237,138 @@ export function CommentsTab({scope, taskId, projectId, typingNames}: Props): Rea
     } finally {
       setSending(false);
     }
-  }, [text, sending, chosen, stopTyping, online, scope, taskId, q]);
+  }, [text, sending, chosen, stopTyping, online, scope, taskId, replyingTo, q]);
+
+  const uploadAndPostVoice = useCallback(
+    async (file: {uri: string; name: string; mimeType: string; durationSeconds?: number | undefined}) => {
+      if (!online) {
+        setVoiceError('Posting a voice note requires an active connection.');
+        return;
+      }
+      setVoiceUploading(true);
+      setVoiceError(null);
+      const ctl = new AbortController();
+      uploadCancelRef.current = ctl;
+      try {
+        const up = await uploadTaskAttachment(scope, taskId, {uri: file.uri, name: file.name, mimeType: file.mimeType}, ctl.signal);
+        if (!up.stillCurrent) {
+          return;
+        }
+        if (!up.result.ok) {
+          setVoiceError(up.result.problem.detail ?? 'Could not upload audio clip.');
+          return;
+        }
+        const caption = text.trim() !== '' ? encodeMentions(text.trim(), chosen).content : '';
+        const duration =
+          file.durationSeconds != null && Number.isFinite(file.durationSeconds) && file.durationSeconds >= 1
+            ? Math.min(1800, Math.round(file.durationSeconds))
+            : undefined;
+        const posted = await postComment(scope, taskId, {
+          content: caption,
+          voiceAttachmentId: up.result.data.id,
+          ...(duration != null ? {voiceDurationSeconds: duration} : {}),
+          transcribe: transcribeVoice,
+          ...(replyingTo != null ? {parentCommentId: replyingTo.id} : {}),
+        });
+        if (!posted.stillCurrent) {
+          return;
+        }
+        if (!posted.result.ok) {
+          setVoiceError(posted.result.problem.detail ?? 'Could not post voice comment.');
+          return;
+        }
+        setText('');
+        setChosen([]);
+        setReplyingTo(null);
+        setVoiceTrayOpen(false);
+        invalidateScoped(['task-comments', taskId], scope);
+        invalidateScoped(['task-attachments', taskId], scope);
+        q.refresh();
+      } finally {
+        uploadCancelRef.current = null;
+        setVoiceUploading(false);
+      }
+    },
+    [online, scope, taskId, text, chosen, transcribeVoice, replyingTo, q],
+  );
+
+  const handleToggleNativeRecord = useCallback(async () => {
+    const recorder = getAudioRecorder();
+    if (!recorder.isAvailable()) {
+      setVoiceError('Microphone recording requires the native audio recorder module in this build.');
+      return;
+    }
+    setVoiceError(null);
+    if (!recording) {
+      try {
+        await recorder.startRecording();
+        setRecording(true);
+      } catch (err) {
+        setVoiceError(err instanceof Error ? err.message : 'Could not start recording.');
+      }
+      return;
+    }
+    try {
+      const payload = await recorder.stopRecording();
+      setRecording(false);
+      if (payload.uri == null) {
+        setVoiceError('Recorded audio has no file URI to upload.');
+        return;
+      }
+      await uploadAndPostVoice({
+        uri: payload.uri,
+        name: payload.fileName,
+        mimeType: payload.mimeType,
+        durationSeconds: payload.durationSeconds,
+      });
+    } catch (err) {
+      setRecording(false);
+      setVoiceError(err instanceof Error ? err.message : 'Could not finish recording.');
+    }
+  }, [recording, uploadAndPostVoice]);
+
+  const handleAttachAudioFile = useCallback(async () => {
+    setVoiceError(null);
+    const audioPicker = getAudioFilePicker();
+    if (audioPicker.isAvailable()) {
+      try {
+        const picked = await audioPicker.pickAudioFile();
+        if (picked == null || picked.uri == null) {
+          return;
+        }
+        await uploadAndPostVoice({
+          uri: picked.uri,
+          name: picked.fileName,
+          mimeType: picked.mimeType,
+          durationSeconds: picked.durationSeconds,
+        });
+      } catch (err) {
+        setVoiceError(err instanceof Error ? err.message : 'Could not pick audio file.');
+      }
+      return;
+    }
+    const picker = getFilePicker();
+    if (!picker.isAvailable()) {
+      setVoiceError('Picking audio files requires native document picker linking in this build.');
+      return;
+    }
+    const picked = await picker.pickFile();
+    if (picked == null) {
+      return;
+    }
+    const ext = fileExtension(picked.name).replace(/^\./, '');
+    const isAudioMime = picked.mimeType.toLowerCase().startsWith('audio/');
+    const isAudioExt = (SUPPORTED_AUDIO_EXTENSIONS as ReadonlyArray<string>).includes(ext);
+    if (!isAudioMime && !isAudioExt) {
+      setVoiceError('Choose an audio file (.m4a, .mp3, .wav, .ogg, .aac).');
+      return;
+    }
+    await uploadAndPostVoice({
+      uri: picked.uri,
+      name: picked.name,
+      mimeType: isAudioMime ? picked.mimeType : `audio/${ext || 'mp4'}`,
+    });
+  }, [uploadAndPostVoice]);
 
   const react = useCallback(
     async (commentId: string, emoji: string) => {
@@ -233,51 +414,95 @@ export function CommentsTab({scope, taskId, projectId, typingNames}: Props): Rea
     return <ScreenState kind="denied" message="You cannot read comments on this task." />;
   }
 
+  const cardSurface = tokens.surface === tokens.surfaceSecondary ? tokens.surfaceElevated : tokens.surfaceSecondary;
+  const nativeRecorderSupported = getAudioRecorder().isAvailable();
+  const audioFileSupported = getAudioFilePicker().isAvailable() || getFilePicker().isAvailable();
+
   return (
-    <View style={styles.wrap}>
-      {q.status === 'loading' && <ScreenState kind="loading" />}
-      {(q.status === 'error' || q.status === 'offline' || q.status === 'denied') && q.data == null && (
+    <KeyboardAvoidingView
+      style={styles.flex}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={92}
+    >
+      {q.status === 'loading' && q.data == null ? (
+        <ScreenState kind="loading" />
+      ) : (q.status === 'error' || q.status === 'offline' || q.status === 'denied') && q.data == null ? (
         <ScreenState kind={q.status === 'denied' ? 'denied' : q.status === 'offline' ? 'offline' : 'error'} message={q.error} onRetry={q.refresh} />
-      )}
-      {q.data != null && topLevel.length === 0 && myQueued.length === 0 && <ScreenState kind="empty" message="No comments yet." />}
-
-      {hiddenCount > 0 && <Button label={`Show ${Math.min(PAGE, hiddenCount)} earlier`} variant="ghost" size="sm" onPress={() => setPages(p => p + 1)} />}
-
-      {shown.map(c => (
-        <CommentItem
-          key={c.id}
-          comment={c}
-          names={names}
-          me={scope.accountId}
-          canDelete={canComment}
-          busy={busyComment === c.id}
-          onReact={emoji => void react(c.id, emoji)}
-          onDelete={() => setConfirmDeleteId(c.id)}
-        />
-      ))}
-
-      {myQueued.map(m => (
-        <View key={m.localMutationId} style={[styles.comment, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
-          <Text variant="bodySm" color={m.status === 'conflict' || m.status === 'failed' ? 'danger' : 'muted'}>
-            {m.status === 'queued' || m.status === 'syncing' ? 'Waiting to send' : m.lastError ?? 'Not sent'}
-          </Text>
-          <Text>{renderMentions(m.payload.content, names).map(s => s.text).join('')}</Text>
-          {(m.status === 'failed' || m.status === 'conflict') && (
-            <Button label="Discard" variant="ghost" size="sm" onPress={() => void outboxQueue.remove(m.localMutationId)} />
+      ) : (
+        <FlatList
+          data={shown}
+          keyExtractor={c => c.id}
+          refreshing={q.refreshing}
+          onRefresh={q.refresh}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.listContent}
+          ListHeaderComponent={
+            hiddenCount > 0 ? (
+              <Button label={`Show ${Math.min(PAGE, hiddenCount)} earlier`} variant="ghost" size="sm" onPress={() => setPages(p => p + 1)} />
+            ) : null
+          }
+          ListEmptyComponent={
+            myQueued.length === 0 ? <ScreenState kind="empty" message="No comments yet. Start the conversation below." /> : null
+          }
+          renderItem={({item}) => (
+            <CommentItem
+              comment={item}
+              names={names}
+              me={scope.accountId}
+              canComment={canComment}
+              canDelete={canComment}
+              busy={busyComment === item.id}
+              surfaceColor={cardSurface}
+              onReply={() => setReplyingTo({id: item.id, author: item.author?.displayName ?? 'Member'})}
+              onReact={emoji => void react(item.id, emoji)}
+              onDelete={() => setConfirmDeleteId(item.id)}
+            />
           )}
-        </View>
-      ))}
-
-      {typingNames.length > 0 && (
-        <Text variant="bodySm" color="muted" accessibilityLiveRegion="polite">
-          {typingNames.length === 1 ? `${typingNames[0]} is typing…` : `${typingNames.length} people are typing…`}
-        </Text>
+          ListFooterComponent={
+            <View style={styles.footerItems}>
+              {myQueued.map(m => (
+                <View key={m.localMutationId} style={[styles.comment, {backgroundColor: cardSurface}]}>
+                  <Text variant="bodySm" color={m.status === 'conflict' || m.status === 'failed' ? 'danger' : 'muted'}>
+                    {m.status === 'queued' || m.status === 'syncing' ? 'Waiting to send' : m.lastError ?? 'Not sent'}
+                  </Text>
+                  <Text>{renderMentions(m.payload.content, names).map(s => s.text).join('')}</Text>
+                  {(m.status === 'failed' || m.status === 'conflict') && (
+                    <Button label="Discard" variant="ghost" size="sm" onPress={() => void outboxQueue.remove(m.localMutationId)} />
+                  )}
+                </View>
+              ))}
+              {typingNames.length > 0 && (
+                <Text variant="caption" color="muted" accessibilityLiveRegion="polite">
+                  {typingNames.length === 1 ? `${typingNames[0]} is typing…` : `${typingNames.length} people are typing…`}
+                </Text>
+              )}
+            </View>
+          }
+        />
       )}
 
       {canComment ? (
-        <View style={styles.composer}>
+        <View
+          style={[
+            styles.composerDock,
+            {
+              backgroundColor: tokens.surface,
+              borderTopColor: tokens.hairline,
+              paddingBottom: Math.max(insets.bottom, spacing.sm),
+            },
+          ]}
+        >
+          {replyingTo != null && (
+            <View style={[styles.replyBanner, {backgroundColor: tokens.surfaceSecondary}]}>
+              <Text variant="caption" color="secondary" style={styles.flex}>
+                Replying to {replyingTo.author}
+              </Text>
+              <IconButton icon="close" label="Cancel reply" onPress={() => setReplyingTo(null)} />
+            </View>
+          )}
+
           {suggestions.length > 0 && (
-            <View style={[styles.suggest, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]} accessibilityRole="menu">
+            <View style={[styles.suggest, {backgroundColor: cardSurface}]} accessibilityRole="menu">
               {suggestions.map(s => (
                 <Pressable
                   key={s.userId}
@@ -289,32 +514,105 @@ export function CommentsTab({scope, taskId, projectId, typingNames}: Props): Rea
                   }}
                   accessibilityRole="menuitem"
                   accessibilityLabel={`Mention ${s.displayName}`}
-                  style={styles.suggestRow}
+                  style={({pressed}) => [styles.suggestRow, pressed && {backgroundColor: tokens.surfacePressed}]}
                 >
-                  <Text>{s.displayName}</Text>
+                  <Text variant="bodyMd">{s.displayName}</Text>
                 </Pressable>
               ))}
             </View>
           )}
-          <TextField
-            value={text}
-            onChangeText={onChangeText}
-            onSelectionChange={e => setCursor(e.nativeEvent.selection.end)}
-            onBlur={stopTyping}
-            placeholder={online ? 'Write a comment. Type @ to mention someone.' : 'Offline: your comment will be sent later.'}
-            multiline
-            numberOfLines={3}
-            maxLength={10000}
-            error={sendError}
-            accessibilityLabel="Comment"
-          />
-          <Button label={online ? 'Post comment' : 'Queue comment'} loading={sending} disabled={text.trim() === ''} onPress={() => void send()} />
+
+          {voiceTrayOpen && canAttach && (
+            <View style={[styles.voiceTray, {backgroundColor: cardSurface}]}>
+              <View style={styles.voiceTrayHead}>
+                <Text variant="labelSm">Voice note</Text>
+                <View style={styles.transcribeToggle}>
+                  <Text variant="caption" color="secondary">
+                    AI transcript
+                  </Text>
+                  <Switch
+                    value={transcribeVoice}
+                    onValueChange={setTranscribeVoice}
+                    accessibilityLabel="Transcribe voice note with AI"
+                    trackColor={{true: tokens.brandFill, false: tokens.borderStrong}}
+                  />
+                </View>
+              </View>
+              <View style={styles.voiceTrayActions}>
+                {nativeRecorderSupported && (
+                  <Button
+                    label={recording ? 'Stop & send' : 'Record audio'}
+                    icon={recording ? 'stop' : 'mic'}
+                    variant={recording ? 'destructive' : 'secondary'}
+                    size="sm"
+                    disabled={voiceUploading || !online}
+                    onPress={() => void handleToggleNativeRecord()}
+                  />
+                )}
+                <Button
+                  label="Attach audio file"
+                  icon="upload"
+                  variant="secondary"
+                  size="sm"
+                  loading={voiceUploading}
+                  disabled={!audioFileSupported || !online || recording}
+                  onPress={() => void handleAttachAudioFile()}
+                />
+              </View>
+              {!nativeRecorderSupported && (
+                <Text variant="caption" color="muted">
+                  Microphone recording is unavailable in this build. Attach an existing audio clip or type a comment below.
+                </Text>
+              )}
+              {voiceError != null && (
+                <Text variant="caption" color="danger" accessibilityLiveRegion="polite">
+                  {voiceError}
+                </Text>
+              )}
+            </View>
+          )}
+
+          <View style={styles.composerRow}>
+            {canAttach && (
+              <IconButton
+                icon="mic"
+                label={voiceTrayOpen ? 'Hide voice note controls' : 'Add a voice comment'}
+                active={voiceTrayOpen || recording}
+                color={recording ? tokens.semanticDanger : voiceTrayOpen ? tokens.brandPrimary : tokens.textSecondary}
+                onPress={() => setVoiceTrayOpen(v => !v)}
+              />
+            )}
+            <View style={styles.flex}>
+              <TextField
+                value={text}
+                onChangeText={onChangeText}
+                onSelectionChange={e => setCursor(e.nativeEvent.selection.end)}
+                onBlur={stopTyping}
+                placeholder={online ? 'Write a comment (@ to mention)…' : 'Offline: queued for later…'}
+                multiline
+                maxLength={10000}
+                error={sendError}
+                accessibilityLabel="Comment"
+              />
+            </View>
+            <Button
+              label={online ? 'Post' : 'Queue'}
+              size="md"
+              loading={sending}
+              disabled={text.trim() === '' || voiceUploading}
+              onPress={() => void send()}
+              accessibilityLabel={online ? 'Post comment' : 'Queue comment'}
+            />
+          </View>
         </View>
       ) : (
-        <Text variant="bodySm" color="muted">
-          You don’t have permission to comment on this task.
-        </Text>
+        <View style={[styles.composerDock, {backgroundColor: tokens.surface, borderTopColor: tokens.hairline, paddingBottom: Math.max(insets.bottom, spacing.sm)}]}>
+          <Text variant="bodySm" color="muted">
+            You don’t have permission to comment on this task.
+          </Text>
+        </View>
       )}
+
       {notice != null && <Toast message={notice} />}
       <ConfirmActionSheet
         visible={confirmDeleteId != null}
@@ -333,7 +631,7 @@ export function CommentsTab({scope, taskId, projectId, typingNames}: Props): Rea
           void executeRemove(targetId);
         }}
       />
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -341,18 +639,26 @@ function CommentItem({
   comment,
   names,
   me,
+  canComment,
   canDelete,
   busy,
+  surfaceColor,
+  onReply,
   onReact,
   onDelete,
+  nested = false,
 }: {
   comment: TaskComment;
   names: ReadonlyMap<string, string>;
   me: string;
+  canComment: boolean;
   canDelete: boolean;
   busy: boolean;
+  surfaceColor: string;
+  onReply?: (() => void) | undefined;
   onReact: (emoji: string) => void;
   onDelete: () => void;
+  nested?: boolean;
 }): React.JSX.Element {
   const tokens = useTheme();
   const segments = renderMentions(comment.content, names);
@@ -364,26 +670,49 @@ function CommentItem({
   const author = comment.author?.displayName ?? 'Member';
   const when = new Date(comment.createdAt);
   const replies = comment.replies ?? [];
+  const hasVoice = comment.voiceAttachmentId != null && comment.voiceAttachmentId !== '';
+  const hasBody = comment.content.trim() !== '';
+
   return (
-    <View style={[styles.comment, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]} accessible={false}>
+    <View
+      style={[
+        styles.comment,
+        {backgroundColor: nested ? tokens.surfaceElevated : surfaceColor},
+        nested && [styles.nestedComment, {borderLeftColor: tokens.borderStrong}],
+      ]}
+      accessible={false}
+    >
       <View style={styles.commentHead}>
-        <Text variant="labelSm">{author}</Text>
-        <Text variant="bodySm" color="muted">
-          {Number.isNaN(when.getTime()) ? '' : when.toLocaleString()}
-        </Text>
-      </View>
-      <Text>
-        {segments.map((s, i) => (
-          <Text key={i} color={s.kind === 'mention' ? 'brand' : 'primary'}>
-            {s.text}
+        <Avatar name={author} url={comment.author?.avatarUrl} size="sm" />
+        <View style={styles.flex}>
+          <Text variant="labelSm" numberOfLines={1}>
+            {author}
           </Text>
-        ))}
-      </Text>
-      {replies.length > 0 && (
-        <Text variant="bodySm" color="muted">
-          {replies.length === 1 ? '1 reply' : `${replies.length} replies`} (open on the web to read threads)
+          <Text variant="caption" color="muted">
+            {Number.isNaN(when.getTime()) ? '' : when.toLocaleString()}
+          </Text>
+        </View>
+      </View>
+
+      {hasVoice && (
+        <VoiceNoteBubble
+          attachmentId={comment.voiceAttachmentId as string}
+          durationSeconds={comment.voiceDurationSeconds ?? null}
+          transcript={comment.transcript ?? null}
+          transcriptStatus={comment.transcriptStatus ?? null}
+        />
+      )}
+
+      {hasBody && (
+        <Text variant="bodyMd">
+          {segments.map((s, i) => (
+            <Text key={i} variant="bodyMd" color={s.kind === 'mention' ? 'brand' : 'primary'}>
+              {s.text}
+            </Text>
+          ))}
         </Text>
       )}
+
       <View style={styles.reactions}>
         {REACTIONS.map(r => {
           const c = counts.get(r.emoji);
@@ -398,34 +727,228 @@ function CommentItem({
               style={[
                 styles.reaction,
                 {
-                  borderColor: c?.mine === true ? tokens.brandFill : tokens.borderDefault,
-                  backgroundColor: c?.mine === true ? tokens.brandSubtle : 'transparent',
+                  backgroundColor: c?.mine === true ? tokens.brandSubtle : tokens.surfaceTertiary,
+                  borderColor: c?.mine === true ? tokens.brandPrimary : 'transparent',
                 },
               ]}
             >
-              <Text variant="bodySm">{c != null ? `${r.emoji} ${c.n}` : r.emoji}</Text>
+              <Text variant="caption">{c != null ? `${r.emoji} ${c.n}` : r.emoji}</Text>
             </Pressable>
           );
         })}
+        {canComment && onReply != null && !nested && (
+          <Pressable onPress={onReply} disabled={busy} accessibilityRole="button" accessibilityLabel={`Reply to ${author}`} style={styles.reaction}>
+            <Text variant="caption" color="secondary">
+              Reply
+            </Text>
+          </Pressable>
+        )}
         {canDelete && (
           <Pressable onPress={onDelete} disabled={busy} accessibilityRole="button" accessibilityLabel={`Delete comment by ${author}`} style={styles.reaction}>
-            <Text variant="bodySm" color="danger">
+            <Text variant="caption" color="danger">
               Delete
             </Text>
           </Pressable>
         )}
       </View>
+
+      {!nested && replies.length > 0 && (
+        <View style={styles.repliesWrap}>
+          {replies.map(rep => (
+            <CommentItem
+              key={rep.id}
+              comment={rep}
+              names={names}
+              me={me}
+              canComment={false}
+              canDelete={canDelete}
+              busy={busy}
+              surfaceColor={surfaceColor}
+              onReact={onReact}
+              onDelete={onDelete}
+              nested
+            />
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+function VoiceNoteBubble({
+  attachmentId,
+  durationSeconds,
+  transcript,
+  transcriptStatus,
+}: {
+  attachmentId: string;
+  durationSeconds: number | null;
+  transcript: string | null;
+  transcriptStatus: string | null;
+}): React.JSX.Element {
+  const tokens = useTheme();
+  const [snap, setSnap] = useState<PlaybackSnapshot>({
+    status: getAudioPlayer().isSupported() ? 'idle' : 'unavailable',
+    positionSeconds: 0,
+    durationSeconds: durationSeconds ?? 0,
+  });
+  const [showTranscript, setShowTranscript] = useState(transcriptStatus === 'DONE' && transcript != null && transcript.trim() !== '');
+  const sessionRef = useRef<AudioPlayerSession | null>(null);
+
+  useEffect(() => {
+    return () => {
+      sessionRef.current?.dispose();
+      sessionRef.current = null;
+    };
+  }, [attachmentId]);
+
+  const togglePlay = (): void => {
+    if (snap.status === 'playing') {
+      void sessionRef.current?.pause();
+      return;
+    }
+    if (sessionRef.current == null) {
+      sessionRef.current = getAudioPlayer().createSession(attachmentId, durationSeconds, setSnap);
+    }
+    void sessionRef.current.play();
+  };
+
+  const totalSec = snap.durationSeconds > 0 ? snap.durationSeconds : durationSeconds ?? 0;
+  const ratio = totalSec > 0 ? Math.min(1, Math.max(0, snap.positionSeconds / totalSec)) : 0;
+  const statusTag =
+    transcriptStatus === 'DONE'
+      ? ({label: 'Transcribed', semantic: 'success' as const})
+      : transcriptStatus === 'FAILED'
+        ? ({label: 'Transcript failed', semantic: 'danger' as const})
+        : transcriptStatus === 'UNAVAILABLE'
+          ? ({label: 'Transcript off', semantic: 'neutral' as const})
+          : null;
+
+  return (
+    <View style={[styles.voiceCard, {backgroundColor: tokens.surface}]}>
+      <View style={styles.voiceTopRow}>
+        {snap.status === 'loading' ? (
+          <View style={styles.playBtn}>
+            <ActivityIndicator color={tokens.brandPrimary} />
+          </View>
+        ) : (
+          <IconButton
+            icon={snap.status === 'playing' ? 'pause' : 'play'}
+            label={snap.status === 'playing' ? 'Pause voice note' : 'Play voice note'}
+            color={snap.status === 'unavailable' ? tokens.textMuted : tokens.brandPrimary}
+            onPress={togglePlay}
+          />
+        )}
+        <View style={styles.flex}>
+          <View style={styles.voiceMetaRow}>
+            <Icon name="volume" size={14} color={tokens.textSecondary} />
+            <Text variant="labelSm">Voice note</Text>
+            <Text variant="monoSm" color="muted">
+              {snap.status === 'playing' || snap.status === 'paused'
+                ? `${formatDuration(snap.positionSeconds)} / ${formatDuration(totalSec)}`
+                : totalSec > 0
+                  ? formatDuration(totalSec)
+                  : '--:--'}
+            </Text>
+          </View>
+          <View style={[styles.voiceTrack, {backgroundColor: tokens.chartTrack}]}>
+            <View style={[styles.voiceFill, {backgroundColor: tokens.brandPrimary, width: `${Math.round(ratio * 100)}%`}]} />
+          </View>
+        </View>
+      </View>
+
+      {snap.errorMessage != null && (
+        <View style={styles.voiceErrorRow}>
+          <Text variant="caption" color={snap.status === 'unavailable' ? 'muted' : 'danger'} style={styles.flex}>
+            {snap.errorMessage}
+          </Text>
+          {snap.status === 'error' && (
+            <Button
+              label="Retry"
+              size="sm"
+              variant="ghost"
+              onPress={() => {
+                sessionRef.current?.dispose();
+                sessionRef.current = null;
+                togglePlay();
+              }}
+            />
+          )}
+        </View>
+      )}
+
+      {(statusTag != null || (transcript != null && transcript.trim() !== '')) && (
+        <View style={styles.transcriptMetaRow}>
+          {statusTag != null && <StatusTag label={statusTag.label} semantic={statusTag.semantic} />}
+          {transcript != null && transcript.trim() !== '' && (
+            <Pressable
+              onPress={() => setShowTranscript(v => !v)}
+              accessibilityRole="button"
+              accessibilityState={{expanded: showTranscript}}
+              style={styles.transcriptToggle}
+            >
+              <Text variant="caption" color="brand">
+                {showTranscript ? 'Hide transcript' : 'Show transcript'}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      {showTranscript && transcript != null && transcript.trim() !== '' && (
+        <Text variant="bodySm" color="secondary" selectable>
+          {transcript}
+        </Text>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: {gap: spacing.sm},
-  comment: {padding: spacing.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, gap: 4},
-  commentHead: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
-  reactions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: 4},
-  reaction: {minHeight: 44, minWidth: 44, paddingHorizontal: spacing.sm, borderRadius: radius.full, borderWidth: 1, alignItems: 'center', justifyContent: 'center'},
-  composer: {gap: spacing.xs},
-  suggest: {borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md},
-  suggestRow: {minHeight: 44, paddingHorizontal: spacing.sm, justifyContent: 'center'},
+  flex: {flex: 1},
+  listContent: {padding: spacing.base, gap: spacing.sm, paddingBottom: spacing.lg},
+  footerItems: {gap: spacing.sm, marginTop: spacing.xs},
+  comment: {padding: spacing.md, borderRadius: radius.lg, gap: spacing.xs},
+  nestedComment: {borderLeftWidth: 2, borderRadius: radius.md},
+  repliesWrap: {marginTop: spacing.xs, gap: spacing.xs, paddingLeft: spacing.sm},
+  commentHead: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
+  reactions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: spacing.xs},
+  reaction: {
+    minHeight: sizes.touch,
+    minWidth: sizes.touch,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: hairlineWidth,
+    borderColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  composerDock: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.base,
+    paddingTop: spacing.sm,
+    gap: spacing.xs,
+  },
+  composerRow: {flexDirection: 'row', alignItems: 'flex-end', gap: spacing.xs},
+  replyBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: spacing.md,
+    borderRadius: radius.md,
+  },
+  suggest: {borderRadius: radius.md, overflow: 'hidden'},
+  suggestRow: {minHeight: 44, paddingHorizontal: spacing.md, justifyContent: 'center'},
+  voiceTray: {padding: spacing.md, borderRadius: radius.lg, gap: spacing.xs},
+  voiceTrayHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
+  transcribeToggle: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  voiceTrayActions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
+  voiceCard: {padding: spacing.sm, borderRadius: radius.md, gap: spacing.xs},
+  voiceTopRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  playBtn: {width: 48, height: 48, alignItems: 'center', justifyContent: 'center'},
+  voiceMetaRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs},
+  voiceTrack: {height: 4, borderRadius: 2, overflow: 'hidden', marginTop: spacing.xs},
+  voiceFill: {height: 4},
+  voiceErrorRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
+  transcriptMetaRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs},
+  transcriptToggle: {minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.xs},
 });

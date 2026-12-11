@@ -17,12 +17,13 @@ import {Share, StyleSheet, View} from 'react-native';
 
 import {useScopedQuery, type ScopedWriteResult} from '../../../api/scoped';
 import {DateField} from '../../../components/DateField';
-import {Chips, Field, SheetModal, ToggleRow} from '../../../components/forms';
+import {ActionSheetModal as SheetModal, ChipGroup as Chips, ToggleRow} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {TextField as Field} from '../../../design/components/TextField';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import {loadDepartmentsPage, loadPeoplePage} from '../../directory/api';
 import {loadAssignableRoles} from '../../invitations/api';
 import {fetchProjects} from '../../projects/api';
@@ -131,14 +132,14 @@ export function PersonAdminPanel({scope, memberId, onChanged}: {scope: Confirmed
     <View>
       <SectionHeader title="Administration" />
       {feedback != null && (
-        <View style={[styles.banner, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+        <View style={[styles.banner, {backgroundColor: tokens.surfaceSecondary}]}>
           <Text variant="bodySm" color={feedback.tone} accessibilityLiveRegion="polite">
             {feedback.text}
           </Text>
         </View>
       )}
       {inlineConfirm != null && (
-        <View style={[styles.banner, {borderColor: tokens.borderStrong, backgroundColor: tokens.surfaceElevated}]}>
+        <View style={[styles.banner, {backgroundColor: tokens.surfaceSecondary}]}>
           <Text variant="labelMd" color="primary">
             {inlineConfirm === 'reactivate'
               ? `Reactivate ${p.name}?`
@@ -553,7 +554,6 @@ const styles = StyleSheet.create({
   banner: {
     marginHorizontal: spacing.base,
     marginBottom: spacing.xs,
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
     padding: spacing.md,
     gap: spacing.xs,

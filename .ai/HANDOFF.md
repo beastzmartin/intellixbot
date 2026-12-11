@@ -1,5 +1,9 @@
 # AI Agent Handoff Brief — 2026-12-11 (Notification Command Center, `DEC-353`)
 
+## Latest — 2026-12-11 — Mobile Graphite 2.0 + More hub + Alerts & wallet committed
+- The previously uncommitted mobile change set (DEC-333..DEC-345 mobile work, DEC-336 More hub) and the mobile Alerts & wallet screen (DEC-353 parity) are committed on top of 6afddcf. DEC-350 (local commit a69f86a in the main checkout) is NOT part of this commit and is still unpushed.
+- Checks: mobile tsc 0, eslint 0, jest 81 passed / 12 skipped suites (1295 passed, 72 skipped tests), api-drift OK, permissions-drift 306 OK, vite web-preview build OK.
+
 - **State**: backend + web committed on `feat/notification-command-center` (worktree `/Users/muzammil/Documents/tms-notification-center`, base origin `fea96ce`), pushed and fast-forwarded to `feat/mobile-app` and `main`; backend deployed with `deploy-backend.sh` (see commit and deploy log for the backup file). Migration `20270119000000_notification_command_center` (additive).
 - **Mobile**: screen and tests live uncommitted in the main checkout (`mobile-frontend/src/features/notification-center/`, More hub wiring) and must ship with the uncommitted More hub.
 - **Main checkout**: still carries other sessions' uncommitted work plus the same DEC changes under the old labels DEC-351 / `20270118000000_notification_command_center`; drop those duplicates when committing it (the committed versions are DEC-353 / `20270119…`).

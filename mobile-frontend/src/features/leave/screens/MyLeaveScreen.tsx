@@ -14,7 +14,7 @@ import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, sizes, spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useRealtimeEventSubscription} from '../../../infrastructure/realtime';
@@ -118,6 +118,7 @@ export function MyLeaveScreen({navigation}: Props): React.JSX.Element {
     <View style={styles.flex}>
       <FlatList
         style={{backgroundColor: tokens.canvas}}
+        contentContainerStyle={styles.listContent}
         data={q.data ?? []}
         keyExtractor={r => r.id}
         refreshControl={<RefreshControl refreshing={q.refreshing} onRefresh={q.refresh} tintColor={tokens.textMuted} />}
@@ -205,7 +206,13 @@ export function MyLeaveScreen({navigation}: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
+  listContent: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   apply: {paddingHorizontal: spacing.base, paddingTop: spacing.md},
   notice: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
-  rowAction: {alignItems: 'flex-end', paddingHorizontal: spacing.sm, borderBottomWidth: 0.5},
+  rowAction: {alignItems: 'flex-end', paddingHorizontal: spacing.sm, borderBottomWidth: hairlineWidth},
 });
