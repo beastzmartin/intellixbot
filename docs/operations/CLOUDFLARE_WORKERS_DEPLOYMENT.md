@@ -13,7 +13,7 @@ Do not use `--dangerouslyUseUnsupportedNextVersion`.
 
 | File | Purpose |
 | --- | --- |
-| `web-frontend/wrangler.jsonc` | Worker name `intellixbot-web`, `nodejs_compat`, static assets binding `ASSETS`, self-reference service binding. |
+| `web-frontend/wrangler.jsonc` | Worker name `web-frontend` (must equal the dashboard Worker), `nodejs_compat`, static assets binding `ASSETS`. No `WORKER_SELF_REFERENCE` binding: it is only needed for ISR revalidation queues, and a self-binding to a not-yet-existing Worker fails the first deploy (code 10143). |
 | `web-frontend/open-next.config.ts` | Read-only static-assets incremental cache (the app has no ISR/revalidation, so no R2/KV is needed). |
 | `web-frontend/public/_headers` | `Cache-Control: immutable` for `/_next/static/*`. |
 | `web-frontend/package.json` | `cf:build`, `cf:preview`, `cf:deploy`, `cf:upload`, `cf:typegen` scripts; `engines.node >=20.9.0`. |
@@ -33,8 +33,7 @@ runs the same step itself.
 - **Deploy command**: `npx wrangler deploy` (Wrangler detects OpenNext and runs `opennextjs-cloudflare deploy`, which also populates the cache)
 - **Non-production branch deploy command**: `npx wrangler versions upload`
 - **Node**: 20.9 or newer (set `NODE_VERSION=22` as a build variable if the image default is older).
-- **Worker name** in the dashboard must equal `name` in `wrangler.jsonc` (`intellixbot-web`). Change both places together,
-  including `services[0].service`.
+- **Worker name** in the dashboard must equal `name` in `wrangler.jsonc` (`web-frontend`); Workers Builds overrides a mismatched name.
 
 ### Build variables (baked in at `next build`, set them under *Build → Variables and secrets*)
 

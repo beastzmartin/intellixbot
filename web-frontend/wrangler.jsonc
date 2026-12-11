@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // Must match the Worker's name in the Cloudflare dashboard (Workers Builds rejects a mismatch).
-  "name": "intellixbot-web",
+  // Must match the Worker's name in the Cloudflare dashboard (Workers Builds overrides a mismatch).
+  "name": "web-frontend",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
@@ -9,13 +9,8 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
-  "services": [
-    {
-      // Self-reference binding used by OpenNext; the service name must equal "name" above.
-      "binding": "WORKER_SELF_REFERENCE",
-      "service": "intellixbot-web"
-    }
-  ],
+  // No WORKER_SELF_REFERENCE service binding: OpenNext only needs it for ISR revalidation queues,
+  // and this app uses the read-only static-assets cache with no revalidation.
   "observability": {
     "enabled": true
   }

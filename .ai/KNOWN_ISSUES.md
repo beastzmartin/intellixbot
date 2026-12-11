@@ -2,8 +2,9 @@
 
 - **CF-001 (`RESOLVED`)**: Cloudflare build failed because OpenNext rejected Next.js 14.2.35; web is now on Next 16.5.1 (DEC-347).
 - **CF-002 (`RESOLVED`)**: the Worker will serve `https://dash.intellix.bot`, which is already in backend `CORS_ALLOWED_ORIGINS` (verified live). Other origins still get HTTP 500 from the backend's CORS callback (should be 403; backend follow-up).
+- **CF-007 (`RESOLVED`)**: deploy failed with code 10143: dashboard Worker is `web-frontend`, config said `intellixbot-web`, so the `WORKER_SELF_REFERENCE` binding pointed at a missing Worker. Renamed to `web-frontend` and removed the unused binding.
 - **CF-006 (`RESOLVED`)**: Workers Builds deploy failed with `Could not find compiled Open Next config` because the build command ran plain `next build`; `npm run build` now runs OpenNext when `WORKERS_CI=1`.
-- **CF-003 (`OPEN`, owner)**: `API_PROXY_TARGET`, `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` are build-time; they must be set as Workers Builds *build* variables, and the dashboard Worker name must equal `intellixbot-web`.
+- **CF-003 (`OPEN`, owner)**: `API_PROXY_TARGET`, `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` are build-time; they must be set as Workers Builds *build* variables, and the dashboard Worker name must equal `web-frontend`.
 - **CF-004 (`INFO`)**: Worker upload is 2.53 MiB gzip, close to the 3 MiB Workers Free limit; a Paid plan (10 MiB) gives headroom.
 - **CF-005 (`INFO`)**: `npm audit --omit=dev` no longer flags `next`; remaining: `socket.io-client`/`ws` (pre-existing) and build-time `terser` via `@opennextjs/aws`.
 
