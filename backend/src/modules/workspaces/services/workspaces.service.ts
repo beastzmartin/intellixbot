@@ -5,7 +5,17 @@ import { AllowancesService } from '../../saas/core/allowances.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, ServiceUnavailableException, forwardRef } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+  ServiceUnavailableException,
+  forwardRef,
+} from '@nestjs/common';
 import {
   cleanupWorkspaceOperationalStateTx,
   finalizeLifecyclePostCommit,
@@ -1044,15 +1054,34 @@ export class WorkspacesService {
         message: 'Ownership can only be transferred to an active member of this workspace.',
       });
     }
+    // Guests, project collaborators and client accounts are scoped outsiders, never owners
+    const ineligibleOwnerTypes = ['GUEST', 'PROJECT_COLLABORATOR', 'EXTERNAL_CLIENT'];
+    if (ineligibleOwnerTypes.includes(String(recipientMembership.memberType || ''))) {
+      throw new BadRequestException({
+        code: 'RECIPIENT_NOT_ELIGIBLE_OWNER',
+        message: 'Ownership can only go to a full member of this workspace, not a guest or collaborator.',
+      });
+    }
 
     const ownerRoleId = await this.authz.getSystemRoleId(SystemRoleKey.OWNER, 'WORKSPACE');
     const adminRoleId = await this.authz.getSystemRoleId(SystemRoleKey.ADMIN, 'WORKSPACE');
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.workspace.update({
-        where: { id: workspaceId },
+      // Conditional on the current owner and an active recipient, so two concurrent transfers
+      // (or a recipient removed meanwhile) cannot both succeed or leave the workspace ownerless.
+      const moved = await tx.workspace.updateMany({
+        where: { id: workspaceId, ownerId: userId },
         data: { ownerId: newOwnerId },
       });
+      const stillActive = await tx.workspaceMembership.count({
+        where: { id: recipientMembership.id, status: 'ACTIVE' },
+      });
+      if (moved.count !== 1 || stillActive !== 1) {
+        throw new ConflictException({
+          code: 'OWNERSHIP_TRANSFER_CONFLICT',
+          message: 'Workspace ownership or the recipient changed meanwhile. Refresh and try again.',
+        });
+      }
 
       await tx.workspaceMembership.update({
         where: { id: recipientMembership.id },
@@ -1128,10 +1157,16 @@ export class WorkspacesService {
       where: { workspaceId_userId: { workspaceId, userId } },
     });
 
-    if (!membership) {
-      throw new NotFoundException('You are not a member of this workspace.');
+    if (!membership || ['REMOVED', 'DECLINED'].includes(membership.status)) {
+      throw new NotFoundException({
+        code: 'NOT_A_MEMBER',
+        message: 'You are not a member of this workspace.',
+      });
     }
 
+    // The membership stays as a REMOVED anchor (same as an administrator removal) so history,
+    // employee records and audit keep pointing at it; a later invitation reactivates it cleanly.
+    // A member leaving never reassigns work: open tasks stay as history of a former member.
     const cleanupMeta = await this.prisma.$transaction(async (tx) =>
       cleanupWorkspaceOperationalStateTx(tx, {
         workspaceId,
@@ -1139,7 +1174,6 @@ export class WorkspacesService {
         actorId: userId,
         membershipId: membership.id,
         reason: 'MEMBER_LEFT',
-        deleteMembershipRow: true,
         outbox: this.outboxService,
       }),
     );
@@ -1162,10 +1196,17 @@ export class WorkspacesService {
       action: 'membership.removed',
       resourceType: 'workspace_membership',
       resourceId: membership.id,
-      metadata: { reason: 'MEMBER_LEFT' },
+      metadata: {
+        reason: 'MEMBER_LEFT',
+        releasedModuleSeats: cleanupMeta.releasedModuleSeats,
+      },
     });
 
-    return { message: 'Successfully left the workspace.' };
+    return {
+      message: 'Successfully left the workspace.',
+      // Where the client should go next: another active workspace, or none
+      nextWorkspaceId: cleanupMeta.nextActiveWorkspaceId,
+    };
   }
 
   // --- Workspace Overview & Dashboard Summary ---
@@ -2666,7 +2707,19 @@ export class WorkspacesService {
       return { message: 'Pending account cancelled. Its activation link no longer works.' };
     }
 
-    await this.reassignMemberWorkIfRequested(workspaceId, membership.userId, dto, false);
+    if (dto?.reassignTasksToUserId && dto.unassignOpenTasks) {
+      throw new BadRequestException({
+        code: 'TASK_HANDOFF_CONFLICT',
+        message: 'Choose either a person to receive open tasks or to unassign them, not both.',
+      });
+    }
+    if (dto?.reassignTasksToUserId === membership.userId) {
+      throw new BadRequestException({
+        code: 'TASK_HANDOFF_INVALID',
+        message: 'Open tasks cannot be handed to the person being removed.',
+      });
+    }
+    await this.reassignMemberWorkIfRequested(workspaceId, membership.userId, dto, false, userId);
 
     // Transactional operational cleanup preserving historical tasks, attendance, comments, decisions, and membership anchor
     const cleanupMeta = await this.prisma.$transaction(async (tx) =>
@@ -2677,6 +2730,7 @@ export class WorkspacesService {
         membershipId: memberId,
         reason: dto?.reason || 'WORKSPACE_REMOVED',
         outbox: this.outboxService,
+        openTasks: dto?.unassignOpenTasks ? 'UNASSIGN' : 'KEEP',
       }),
     );
 
@@ -2702,6 +2756,8 @@ export class WorkspacesService {
         targetUserId: membership.userId,
         reassignedTasksTo: dto?.reassignTasksToUserId,
         reassignedProjectsTo: dto?.reassignProjectsToUserId,
+        unassignedOpenTasks: cleanupMeta.unassignedOpenTasks,
+        releasedModuleSeats: cleanupMeta.releasedModuleSeats,
         reason: dto?.reason,
       },
     });
@@ -2722,6 +2778,7 @@ export class WorkspacesService {
     departingUserId: string,
     dto?: RemoveOrDeactivateMemberDto,
     unlinkMemberships = true,
+    actorId?: string,
   ) {
     if (dto?.reassignTasksToUserId) {
       const target = await this.prisma.workspaceMembership.findUnique({
@@ -2729,6 +2786,12 @@ export class WorkspacesService {
       });
       if (!target || target.status !== 'ACTIVE') {
         throw new BadRequestException('Task reassignment recipient must be an active workspace member.');
+      }
+      if (target.taskAssignmentEligible === false) {
+        throw new BadRequestException({
+          code: 'TASK_HANDOFF_INELIGIBLE',
+          message: 'That person cannot be assigned tasks in this workspace. Choose someone else.',
+        });
       }
 
       const openAssignments = await this.prisma.taskAssignment.findMany({
@@ -2753,7 +2816,7 @@ export class WorkspacesService {
               workspaceId,
               taskId: a.taskId,
               userId: dto.reassignTasksToUserId,
-              assignedBy: departingUserId,
+              assignedBy: actorId || departingUserId,
             },
           });
         }

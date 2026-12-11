@@ -15,6 +15,7 @@ import {
 } from '@/components/auth/fields';
 import { CodeStep } from '@/components/auth/CodeStep';
 import { MfaStep } from '@/components/auth/MfaStep';
+import { PendingPhoneGate, PhoneGateStep, pendingPhoneGate } from '@/components/auth/PhoneGateStep';
 import {
   authApi,
   AuthProviders,
@@ -52,14 +53,6 @@ interface PendingGoogleLink {
   hasMfa: boolean;
 }
 
-interface PendingPhoneGate {
-  phoneVerificationToken: string;
-  hasPhone: boolean;
-  maskedPhone?: string;
-  email?: string;
-  displayName?: string;
-}
-
 export default function LoginPage() {
   const router = useRouter();
   const siteName = useSite()?.appName || 'IntellixBot';
@@ -82,8 +75,6 @@ export default function LoginPage() {
   const [linkChallenge, setLinkChallenge] = useState<Challenge | null>(null);
 
   const [phoneGate, setPhoneGate] = useState<PendingPhoneGate | null>(null);
-  const [gatePhone, setGatePhone] = useState('');
-  const [gateChallenge, setGateChallenge] = useState<Challenge | null>(null);
 
   const [redirect, setRedirect] = useState<string | null>(null);
   const [busy, setBusy] = useState<'submit' | 'google' | 'link' | 'gate' | null>(null);
@@ -212,13 +203,7 @@ export default function LoginPage() {
       setChallenge(null);
       setGoogleLink(null);
       setMfaToken(null);
-      setPhoneGate({
-        phoneVerificationToken: res.phoneVerificationToken,
-        hasPhone: res.hasPhoneOnFile,
-        maskedPhone: res.maskedPhoneNumber,
-        email: res.userPreview?.email || undefined,
-        displayName: res.userPreview?.displayName || undefined,
-      });
+      setPhoneGate(pendingPhoneGate(res));
     } else if (isSuccess(res)) {
       await complete(res, redirect);
     } else {
@@ -295,96 +280,16 @@ export default function LoginPage() {
   }
 
   if (phoneGate) {
-    if (gateChallenge) {
-      return (
-        <AuthShell
-          title="Verify your mobile number"
-          subtitle="Complete WhatsApp OTP verification to access your workspaces."
-        >
-          <CodeStep
-            challenge={gateChallenge}
-            submitLabel="Verify and open workspace"
-            backLabel="Change mobile number"
-            onBack={() => setGateChallenge(null)}
-            onVerify={async (challengeId, otp) =>
-              finish(
-                await authApi.verifyPhoneGateOtp({
-                  phoneVerificationToken: phoneGate.phoneVerificationToken,
-                  challengeId,
-                  otp,
-                  rememberMe: remember,
-                }),
-              )
-            }
-          />
-        </AuthShell>
-      );
-    }
-
     return (
-      <AuthShell
-        title="Mobile verification required"
-        subtitle={`Welcome${phoneGate.displayName ? `, ${phoneGate.displayName}` : ''}. Verify a WhatsApp mobile number before continuing.`}
-      >
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setError(null);
-            if (!phoneGate.hasPhone && detectIdentifier(gatePhone) !== 'PHONE') {
-              setFieldError('Enter a valid mobile number with country code.');
-              return;
-            }
-            setBusy('gate');
-            try {
-              const ch = await authApi.sendPhoneGateOtp({
-                phoneVerificationToken: phoneGate.phoneVerificationToken,
-                ...(gatePhone.trim() ? { phoneNumber: format(gatePhone), defaultCountryCode: country.code } : {}),
-              });
-              setGateChallenge(ch);
-            } catch (err) {
-              setError(err instanceof Error ? err.message : 'Could not send WhatsApp verification code.');
-            } finally {
-              setBusy(null);
-            }
-          }}
-          className="space-y-4"
-          noValidate
-        >
-          {error && <Notice>{error}</Notice>}
-          <Notice tone="info">
-            {phoneGate.hasPhone && phoneGate.maskedPhone
-              ? `We will send a 6-digit code to ${phoneGate.maskedPhone}.`
-              : 'All workspace accounts require a verified mobile number for WhatsApp OTP security.'}
-          </Notice>
-          <IdentifierField
-            mode="phone"
-            label={phoneGate.hasPhone ? 'Confirm or enter mobile number' : 'WhatsApp mobile number'}
-            value={gatePhone}
-            onChange={(v) => {
-              setGatePhone(v);
-              setFieldError(null);
-            }}
-            country={country.iso}
-            onCountry={setIso}
-            showCountryPicker
-            error={fieldError}
-            autoFocus
-          />
-          <Button type="submit" loading={busy === 'gate'} className="h-11 w-full rounded-xl text-sm">
-            Send WhatsApp code
-          </Button>
-          <button
-            type="button"
-            onClick={() => {
-              setPhoneGate(null);
-              setError(null);
-            }}
-            className="w-full text-center text-sm text-muted-foreground hover:text-foreground"
-          >
-            Back to sign in
-          </button>
-        </form>
-      </AuthShell>
+      <PhoneGateStep
+        gate={phoneGate}
+        rememberMe={remember}
+        onOutcome={finish}
+        onBack={() => {
+          setPhoneGate(null);
+          setError(null);
+        }}
+      />
     );
   }
 

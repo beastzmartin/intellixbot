@@ -125,6 +125,26 @@ export const ActivationVerifySchema = z.object({
 });
 export type ActivationVerify = z.infer<typeof ActivationVerifySchema>;
 
+/**
+ * The contact was proven, but the account still has a sign-in step to finish (the platform's
+ * mobile-verification gate, or two-factor). No token is issued; the person completes it in the
+ * normal sign-in, then joins from Received invitations (P0-1).
+ */
+export const ActivationPendingSignInSchema = z
+  .object({
+    invitationId: str,
+    phoneVerificationRequired: z.boolean().optional(),
+    mfaRequired: z.boolean().optional(),
+  })
+  .passthrough()
+  .refine(v => v.phoneVerificationRequired === true || v.mfaRequired === true);
+export const ActivationVerifyResultSchema = z.union([ActivationVerifySchema, ActivationPendingSignInSchema]);
+export type ActivationVerifyResult = z.infer<typeof ActivationVerifyResultSchema>;
+
+export function activationNeedsSignIn(r: ActivationVerifyResult): r is z.infer<typeof ActivationPendingSignInSchema> {
+  return !('tokens' in r);
+}
+
 /** GET /invitations/token/{token} — public preview (invitations.service.ts verifyInvitationToken). */
 export const InvitationPreviewSchema = z.object({
   id: str,

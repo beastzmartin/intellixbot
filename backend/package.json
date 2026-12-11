@@ -29,6 +29,8 @@
     "storage:migrate-local-to-r2": "ts-node --transpile-only src/scripts/migrate-local-storage-to-r2.ts",
     "backup:to-r2": "ts-node --transpile-only src/scripts/backup-to-r2.ts",
     "backup:restore": "ts-node --transpile-only src/scripts/backup-restore.ts",
+    "members:integrity-audit": "ts-node --transpile-only src/scripts/member-integrity-audit.ts",
+    "members:integrity-audit:prod": "node dist/scripts/member-integrity-audit.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy"

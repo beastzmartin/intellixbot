@@ -7,6 +7,12 @@ import { PrismaService } from '../../../core/database/prisma.service';
 export interface LifecycleCleanupResult {
   subordinateUserIds: string[];
   pendingSeatIds: string[];
+  /** Paid module seats released by this departure (P0-3). */
+  releasedModuleSeats: number;
+  /** Open task assignments removed because the caller chose `openTasks: 'UNASSIGN'`. */
+  unassignedOpenTasks: number;
+  /** The user's remembered workspace after departure (another active one, or null). */
+  nextActiveWorkspaceId: string | null;
 }
 
 /**
@@ -51,9 +57,16 @@ export async function cleanupWorkspaceOperationalStateTx(
     reason: string;
     deleteMembershipRow?: boolean;
     outbox?: OutboxService;
+    /**
+     * Open (not DONE/CANCELLED, not deleted) task assignments of the departing person.
+     * KEEP (default) leaves them visible as assigned to a former member; UNASSIGN removes them.
+     * Completed work is always kept as history.
+     */
+    openTasks?: 'KEEP' | 'UNASSIGN';
   },
 ): Promise<LifecycleCleanupResult> {
   const { workspaceId, targetUserId, actorId, membershipId, reason, deleteMembershipRow, outbox } = params;
+  const openTasks = params.openTasks || 'KEEP';
   const p = tx as any;
   const now = new Date();
 
@@ -163,6 +176,68 @@ export async function cleanupWorkspaceOperationalStateTx(
     })
     ?.catch?.(() => null);
 
+  // Paid modular seats follow membership: a person who left no longer occupies one (P0-3).
+  // Suspension is not handled here; the scheduled `releaseInactive` sweep keeps its existing rule.
+  const seatRelease = await p.moduleSeatAssignment
+    ?.deleteMany?.({ where: { workspaceId, userId: targetUserId } })
+    ?.catch?.(() => null);
+  const releasedModuleSeats = Number(seatRelease?.count || 0);
+
+  // Operational relationships scoped to this workspace (P2-3). Organization-wide teams stay.
+  await p.teamMember
+    ?.deleteMany?.({ where: { userId: targetUserId, team: { workspaceId } } })
+    ?.catch?.(() => null);
+  await p.taskWatcher
+    ?.deleteMany?.({ where: { workspaceId, userId: targetUserId } })
+    ?.catch?.(() => null);
+
+  let unassignedOpenTasks = 0;
+  if (openTasks === 'UNASSIGN') {
+    const r = await p.taskAssignment
+      ?.deleteMany?.({
+        where: {
+          workspaceId,
+          userId: targetUserId,
+          task: { deletedAt: null, status: { category: { notIn: ['DONE', 'CANCELLED'] } } },
+        },
+      })
+      ?.catch?.(() => null);
+    unassignedOpenTasks = Number(r?.count || 0);
+  }
+
+  // Never leave the person pointed at a workspace they can no longer open
+  let nextActiveWorkspaceId: string | null = null;
+  if (typeof p.userWorkspacePreference?.findUnique === 'function') {
+    const pref = await Promise.resolve(
+      p.userWorkspacePreference.findUnique({
+        where: { userId: targetUserId },
+        select: { lastActiveWorkspaceId: true },
+      }),
+    ).catch(() => null);
+    nextActiveWorkspaceId = pref?.lastActiveWorkspaceId ?? null;
+    if (pref && pref.lastActiveWorkspaceId === workspaceId) {
+      const next = await Promise.resolve(
+        p.workspaceMembership?.findFirst?.({
+          where: {
+            userId: targetUserId,
+            status: 'ACTIVE',
+            workspaceId: { not: workspaceId },
+            workspace: { status: 'ACTIVE' },
+          },
+          orderBy: { updatedAt: 'desc' },
+          select: { workspaceId: true },
+        }),
+      ).catch(() => null);
+      nextActiveWorkspaceId = next?.workspaceId ?? null;
+      await p.userWorkspacePreference
+        ?.update?.({
+          where: { userId: targetUserId },
+          data: { lastActiveWorkspaceId: nextActiveWorkspaceId },
+        })
+        ?.catch?.(() => null);
+    }
+  }
+
   // Durable event stored inside the same transaction so workers / sockets react reliably after commit
   if (typeof outbox?.recordEvent === 'function' && typeof p.outboxEvent?.create === 'function') {
     await outbox.recordEvent(
@@ -188,6 +263,9 @@ export async function cleanupWorkspaceOperationalStateTx(
   return {
     subordinateUserIds: Array.from(subordinateSet).filter((id) => id !== targetUserId),
     pendingSeatIds,
+    releasedModuleSeats,
+    unassignedOpenTasks,
+    nextActiveWorkspaceId,
   };
 }
 

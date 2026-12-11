@@ -8,16 +8,17 @@ import { AuthShell, Notice } from '@/components/auth/AuthShell';
 import { CodeStep } from '@/components/auth/CodeStep';
 import { Checkbox, PasswordField, TermsText, TextField } from '@/components/auth/fields';
 import { MfaStep } from '@/components/auth/MfaStep';
+import { PendingPhoneGate, PhoneGateStep, pendingPhoneGate } from '@/components/auth/PhoneGateStep';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { accountApi } from '@/lib/api/account.api';
-import { authApi, Challenge, isMfa, isSuccess, LoginOutcome, LoginSuccess } from '@/lib/api/auth.api';
+import { authApi, Challenge, isMfa, isPhoneGate, isSuccess, LoginOutcome, LoginSuccess } from '@/lib/api/auth.api';
 import { invitationsApi } from '@/lib/api/invitations.api';
 import { ActivationPreview, peopleApi } from '@/lib/api/people.api';
 import { useCompleteLogin } from '@/lib/auth/useCompleteLogin';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
-type Step = 'intro' | 'code' | 'mfa' | 'password' | 'accept';
+type Step = 'intro' | 'code' | 'mfa' | 'phone' | 'password' | 'accept';
 
 function Activate() {
   const params = useSearchParams();
@@ -32,6 +33,7 @@ function Activate() {
   const [termsError, setTermsError] = useState<string | null>(null);
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [mfaToken, setMfaToken] = useState('');
+  const [phoneGate, setPhoneGate] = useState<PendingPhoneGate | null>(null);
   const [session, setSession] = useState<LoginSuccess | null>(null);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -80,17 +82,24 @@ function Activate() {
     setSession(s);
   };
 
+  // Activation follows the same security steps as any sign-in: MFA, then the platform's
+  // mobile-verification gate, before the invitation is accepted (P0-1).
   const signedIn = async (r: LoginOutcome) => {
     if (isMfa(r)) {
       setMfaToken(r.mfaToken);
       return setStep('mfa');
     }
+    if (isPhoneGate(r)) {
+      setPhoneGate(pendingPhoneGate(r));
+      return setStep('phone');
+    }
     if (!isSuccess(r)) throw new Error('Could not complete the sign-in.');
     setSession(r);
-    // An account that already has a password keeps it
+    // An account that already has a password keeps it (the flag survives MFA and the phone gate)
     if (preview?.setupPassword && !r.accountAlreadyExisted) setStep('password');
     else await accept(r);
   };
+
 
   if (fatal)
     return (
@@ -128,6 +137,16 @@ function Activate() {
       <AuthShell title="Two-factor verification" subtitle="Your account is protected by an authenticator app.">
         <MfaStep onSubmit={async (p) => signedIn(await authApi.verifyMfa({ mfaToken, ...p }))} />
       </AuthShell>
+    );
+  if (step === 'phone' && phoneGate)
+    return (
+      <PhoneGateStep
+        gate={phoneGate}
+        rememberMe
+        title={`One more step to join ${ws}`}
+        submitLabel="Verify and continue"
+        onOutcome={signedIn}
+      />
     );
   if (step === 'password' && session)
     return (

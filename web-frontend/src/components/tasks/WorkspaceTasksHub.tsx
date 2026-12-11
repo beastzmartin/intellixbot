@@ -74,7 +74,8 @@ export interface WorkspaceTasksHubProps {
 }
 
 type ViewModeType = 'TABLE' | 'LIST' | 'BOARD' | 'CALENDAR';
-type MineModeType = 'ALL' | 'ASSIGNED_TO_ME' | 'ASSIGNED_BY_ME' | 'CREATED_BY_ME' | 'FOLLOWING';
+type MineModeType = 'ALL' | 'MY_WORK' | 'ASSIGNED_TO_ME' | 'ASSIGNED_BY_ME' | 'CREATED_BY_ME' | 'FOLLOWING';
+const MINE_MODE_KEYS: MineModeType[] = ['ALL', 'MY_WORK', 'ASSIGNED_TO_ME', 'ASSIGNED_BY_ME', 'CREATED_BY_ME', 'FOLLOWING'];
 
 const STATUS_CHIPS: Array<{ key: string; label: string }> = [
   { key: 'ALL', label: 'All' },
@@ -114,6 +115,8 @@ const GROUP_OPTIONS: Array<{ value: string; label: string; hideInPersonal?: bool
 
 const MINE_MODES: Array<{ key: MineModeType; label: string }> = [
   { key: 'ASSIGNED_TO_ME', label: 'Assigned to me' },
+  // Assigned to me or owned by me: exactly what the My work dashboard counts (UIX-024)
+  { key: 'MY_WORK', label: 'My work' },
   { key: 'ASSIGNED_BY_ME', label: 'Assigned by me' },
   { key: 'CREATED_BY_ME', label: 'Created by me' },
   { key: 'FOLLOWING', label: 'Following' },
@@ -146,6 +149,11 @@ export function WorkspaceTasksHub({
   const [scope, setScope] = useState<'ALL' | 'MINE' | 'DEPT'>(initialScope);
   // "My tasks" opens on the work assigned to this person; the wider sets are one click away
   const [mineMode, setMineMode] = useState<MineModeType>('ASSIGNED_TO_ME');
+  // Dashboard cards open the list they counted: /my-tasks?mine=MY_WORK
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get('mine') as MineModeType | null;
+    if (wanted && MINE_MODE_KEYS.includes(wanted)) setMineMode(wanted);
+  }, []);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');

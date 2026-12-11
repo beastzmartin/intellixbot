@@ -105,9 +105,12 @@ describe('WorkspacesService Integration Tests', () => {
 
       await service.leaveWorkspace('user_member', 'ws_1');
 
-      expect(prisma.workspaceMembership.delete).toHaveBeenCalledWith(
+      // The membership is kept as a REMOVED anchor, the same as an administrator removal
+      expect(prisma.workspaceMembership.delete).not.toHaveBeenCalled();
+      expect(prisma.workspaceMembership.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'mem_reg' },
+          data: expect.objectContaining({ status: 'REMOVED' }),
         }),
       );
       expect(audit.logEvent).toHaveBeenCalledWith(

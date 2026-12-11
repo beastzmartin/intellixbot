@@ -106,13 +106,24 @@ export default function WorkspacesPage() {
     }
   };
 
-  const handleLeave = async (ws: Workspace) => {
+  const [leaveTargetWs, setLeaveTargetWs] = useState<Workspace | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const handleLeave = async () => {
+    const ws = leaveTargetWs;
+    if (!ws || leaving) return;
+    setLeaving(true);
     try {
-      await workspacesApi.leaveWorkspace(ws.id);
+      const res = await workspacesApi.leaveWorkspace(ws.id);
+      setLeaveTargetWs(null);
+      if (ws.id === activeWorkspaceId && res.nextWorkspaceId) {
+        await switchWorkspace(res.nextWorkspaceId).catch(() => undefined);
+      }
       await refreshContext();
       notify('success', `You left "${ws.name}".`);
     } catch (err: any) {
       notify('error', err?.message || 'Cannot leave workspace');
+    } finally {
+      setLeaving(false);
     }
   };
 
@@ -438,18 +449,23 @@ export default function WorkspacesPage() {
                         </Button>
                       )}
 
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={async () => {
-                          if (!isActive) await switchWorkspace(ws.id);
-                          router.push('/settings?tab=workspace');
-                        }}
-                        className="text-xs gap-1"
-                      >
-                        <Settings className="w-3.5 h-3.5" />
-                        <span>Settings</span>
-                      </Button>
+                      {/* Settings only for people who can open them (P2-1) */}
+                      {(roleKey === 'OWNER' ||
+                        roleKey === 'ADMIN' ||
+                        (isActive && hasPermission('settings.read'))) && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={async () => {
+                            if (!isActive) await switchWorkspace(ws.id);
+                            router.push('/settings?tab=workspace');
+                          }}
+                          className="text-xs gap-1"
+                        >
+                          <Settings className="w-3.5 h-3.5" />
+                          <span>Settings</span>
+                        </Button>
+                      )}
 
                       {(ws.type || '').toUpperCase() !== 'PERSONAL' &&
                         (roleKey === 'OWNER' ||
@@ -519,11 +535,11 @@ export default function WorkspacesPage() {
                         </Button>
                       )}
 
-                      {!ws.isOwner && (
+                      {!ws.isOwner && (ws.type || '').toUpperCase() !== 'PERSONAL' && (
                         <Button
                           size="sm"
                           variant="secondary"
-                          onClick={() => handleLeave(ws)}
+                          onClick={() => setLeaveTargetWs(ws)}
                           className="text-xs gap-1 text-destructive"
                         >
                           <LogOut className="w-3.5 h-3.5" />
@@ -677,6 +693,23 @@ export default function WorkspacesPage() {
             </Button>
           </div>
         </form>
+      </Dialog>
+
+      {/* Leave confirmation */}
+      <Dialog
+        isOpen={!!leaveTargetWs}
+        onClose={() => !leaving && setLeaveTargetWs(null)}
+        title={`Leave ${leaveTargetWs?.name || 'workspace'}?`}
+        description="You lose access right away on every device. Your past tasks, comments and approvals stay in the workspace. An administrator has to invite you again to come back."
+      >
+        <div className="p-6 flex justify-end gap-2 border-t border-border">
+          <Button type="button" variant="secondary" size="sm" disabled={leaving} onClick={() => setLeaveTargetWs(null)}>
+            Cancel
+          </Button>
+          <Button type="button" variant="destructive" size="sm" loading={leaving} onClick={() => void handleLeave()}>
+            Leave workspace
+          </Button>
+        </div>
       </Dialog>
 
       {/* Permanent Delete Modal */}

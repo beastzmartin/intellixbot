@@ -295,6 +295,20 @@ describe('activation', () => {
     expect(flow.getState()).toMatchObject({step: 'activate-preview', activation: null, error: expect.stringMatching(/expired/)});
   });
 
+  it('P0-1: email-only activation behind the phone gate finishes into a sign-in handoff, accepting nothing', async () => {
+    m.previewActivation.mockResolvedValue(ok({...PREVIEW, channels: [{channel: 'EMAIL' as const, masked: 'pr***@example.test', available: true}]}));
+    await flow.beginActivation('secret-link-token');
+    m.startActivation.mockResolvedValue(ok(CHALLENGE));
+    await flow.startActivationCode('EMAIL');
+    m.verifyActivation.mockResolvedValue(ok({invitationId: 'inv', phoneVerificationRequired: true, phoneVerificationToken: 'secret-gate'}) as never);
+    await flow.submitActivationCode('123456', 'Probe');
+    expect(m.acceptActivatedInvitation).not.toHaveBeenCalled();
+    expect(flow.getState()).toMatchObject({step: 'activate-done', error: null});
+    expect(flow.getState().notice).toMatch(/verify a WhatsApp number/);
+    expect(flow.getState().notice).toMatch(/Received invitations/);
+    expect(stateText()).not.toContain('secret-gate');
+  });
+
   it('activated but accept failed: tells the person how to join', async () => {
     m.previewActivation.mockResolvedValue(ok(PREVIEW));
     await flow.beginActivation('secret-link-token');

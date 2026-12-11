@@ -539,7 +539,7 @@ export function AccountCenterModal({
                           {new Date(inv.expiresAt).toLocaleDateString()}
                         </p>
                       </div>
-                      <Link href="/invitations/accept" onClick={onClose}>
+                      <Link href="/account?tab=invitations" onClick={onClose}>
                         <Button size="sm">Review & accept</Button>
                       </Link>
                     </div>

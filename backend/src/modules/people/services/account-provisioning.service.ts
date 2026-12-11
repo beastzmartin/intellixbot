@@ -21,6 +21,7 @@ import {
 } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { WorkspacesService } from '../../workspaces/services/workspaces.service';
+import { assertSeatAvailableTx, resolveWorkspaceSeatLimit } from '../../workspaces/services/seat-capacity.helper';
 import {
   AccessOptionsDto,
   BulkAccountsDto,
@@ -223,9 +224,8 @@ export class AccountProvisioningService {
         where: { workspaceId_userId: { workspaceId, userId: existing.id } },
       });
       if (member && member.status !== 'REMOVED') throw this.alreadyMember(member.id);
-      if (dto.activationMethod === 'DIRECT') {
-        return this.addExisting(actorId, workspaceId, dto, contact, preset, prepared, existing);
-      }
+      // An existing account is never added without its owner's consent (P0-2). "Add now" for a
+      // person who already has an account becomes a pending invitation they accept or decline.
       return this.inviteExisting(actorId, workspaceId, dto, contact, preset, prepared);
     }
     const pending = await this.findPendingHere(workspaceId, contact);
@@ -287,6 +287,30 @@ export class AccountProvisioningService {
         message: 'Personal workspaces are private. Use a team or business workspace.',
       });
     }
+  }
+
+  /**
+   * DRAFT -> INVITED takes a member seat. The seat check and the status change share one
+   * transaction with a per-workspace lock, so concurrent promotions cannot over-allocate.
+   */
+  private async promoteDraft(workspaceId: string, memberId: string): Promise<void> {
+    const limit = await resolveWorkspaceSeatLimit(
+      { entitlements: this.entitlements, prisma: this.prisma as never },
+      workspaceId,
+    );
+    await this.prisma.$transaction(async (tx) => {
+      await assertSeatAvailableTx(tx, { workspaceId, limit });
+      const r = await tx.workspaceMembership.updateMany({
+        where: { id: memberId, workspaceId, status: 'DRAFT' },
+        data: { status: 'INVITED' },
+      });
+      if (r.count === 0) {
+        throw new ConflictException({
+          code: 'ACCOUNT_NOT_PENDING',
+          message: 'This account changed while you were editing it. Refresh and try again.',
+        });
+      }
+    });
   }
 
   private async assertSeat(workspaceId: string): Promise<void> {
@@ -823,52 +847,6 @@ export class AccountProvisioningService {
     return res?.membershipId || inv.membershipId || '';
   }
 
-  /** Adds a person who already has an account, without asking them to accept first. */
-  private async addExisting(
-    actorId: string,
-    workspaceId: string,
-    dto: CreateAccountDto,
-    contact: Contact,
-    preset: AccountPreset,
-    prepared: Awaited<ReturnType<AccountProvisioningService['prepare']>>,
-    user: User,
-  ): Promise<CreateAccountResult> {
-    if (user.status !== 'ACTIVE') {
-      throw new ConflictException({
-        code: 'ACCOUNT_NOT_ACTIVE',
-        message: 'This number belongs to an account that is not active.',
-      });
-    }
-    await this.assertSeat(workspaceId);
-    const invited = await this.inviteExisting(actorId, workspaceId, dto, contact, preset, prepared);
-    const token = decodeURIComponent((invited.activationUrl || '').split('token=')[1] || '');
-    const inv = await this.prisma.invitation.findFirstOrThrow({
-      where: { tokenHash: crypto.createHash('sha256').update(token).digest('hex') },
-    });
-    if (!user.displayName) {
-      await this.prisma.user.update({ where: { id: user.id }, data: { displayName: dto.fullName.trim().slice(0, 50) } });
-    }
-    await this.invitations.acceptInvitation(user.id, contact.phone, inv.id, token, contact.email || undefined);
-    const member = await this.prisma.workspaceMembership.findUniqueOrThrow({
-      where: { workspaceId_userId: { workspaceId, userId: user.id } },
-    });
-    await this.audit.logEvent({
-      userId: actorId,
-      workspaceId,
-      action: 'account.added_directly',
-      resourceType: 'user',
-      resourceId: user.id,
-    });
-    return {
-      ...invited,
-      outcome: 'ADDED',
-      memberId: member.id,
-      activationUrl: null,
-      delivery: null,
-      warnings: ['This number already has an account. It was added with that account; nothing else about it changed.'],
-    };
-  }
-
   /** Turns a waiting invitation or draft into access now. */
   async activateNow(actorId: string, workspaceId: string, memberId: string): Promise<CreateAccountResult> {
     await this.authz.assertPermission(actorId, PermissionKey.INVITATION_CREATE, { workspaceId });
@@ -880,6 +858,10 @@ export class AccountProvisioningService {
         message: 'Add a mobile number first. The person signs in with it.',
       });
     }
+    if (membership.status === 'DRAFT') {
+      await this.promoteDraft(workspaceId, memberId);
+      membership.status = 'INVITED';
+    }
     await this.prisma.invitation.update({
       where: { id: invitation.id },
       data: {
@@ -889,9 +871,6 @@ export class AccountProvisioningService {
         activationMethod: 'DIRECT',
       },
     });
-    if (membership.status === 'DRAFT') {
-      await this.prisma.workspaceMembership.update({ where: { id: memberId }, data: { status: 'INVITED' } });
-    }
     await this.activateDirectly(actorId, workspaceId, invitation.id, rawToken);
     return {
       outcome: 'ADDED',
@@ -1207,6 +1186,11 @@ export class AccountProvisioningService {
     await this.authz.assertPermission(actorId, PermissionKey.INVITATION_RESEND, { workspaceId });
     const { membership, invitation } = await this.pendingInvitation(workspaceId, memberId);
     this.invitations.enforceInvitationRateLimit(actorId, workspaceId);
+    // A draft holds no seat; it takes one before its link is sent (P0-4)
+    if (membership.status === 'DRAFT') {
+      await this.promoteDraft(workspaceId, memberId);
+      membership.status = 'INVITED';
+    }
     const rawToken = crypto.randomBytes(32).toString('hex');
     const contact = { email: invitation.recipientEmail, phone: invitation.recipientPhoneNumber };
     const updated = await this.prisma.invitation.update({
@@ -1220,12 +1204,6 @@ export class AccountProvisioningService {
           invitation.activationMethod === 'NONE' ? 'LINK' : invitation.activationMethod,
       },
     });
-    if (membership.status === 'DRAFT') {
-      await this.prisma.workspaceMembership.update({
-        where: { id: memberId },
-        data: { status: 'INVITED' },
-      });
-    }
     const d = await this.dispatch(
       actorId,
       updated,

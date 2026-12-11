@@ -1,3 +1,15 @@
+## 101. Member lifecycle upgrade (`2026-12-11`, `DEC-350`)
+
+- **MEM-FLOW-P0-1..P0-4, P1-1, P1-2, P1-4, P1-6, P1-7, P2-1..P2-3**: `RESOLVED` (uncommitted, not deployed). Evidence per item in [`docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md`](../docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md) §9.
+- **MEM-FLOW-P1-3**: `ALREADY RESOLVED` before this work (`parseAccountLink` in `features/auth/accountFlows/logic.ts`).
+- **MEM-FLOW-P1-5**: `NEEDS OWNER DECISION` — member payslips/expenses/policies/helpdesk self-service; DEC-337 says not offered for now. Mobile invitation notifications fixed.
+- **MEM-UL-001** (`BLOCKED`): mobile account links accept only `https://app.atmp.io/...`; the production web domain and iOS/Android association files are not configured (native projects pending REL-BLK-001).
+- **MEM-RT-001** (`OPEN`): no new real-time work; revocation relies on the existing `permissions.changed` outbox event and `invalidateAndNotify`. Socket room disconnect on revocation not re-verified.
+- **MEM-ORCH-001** (`OPEN`, tech debt): lifecycle transitions still live in `InvitationsService`, `AccountProvisioningService`, `WorkspacesService`, `OrganizationsService`; shared helpers enforce seats and cleanup.
+- **MEM-INV-001** (`OPEN`, policy): pending invitations sent by an administrator who later leaves stay valid.
+- **MEM-WEB-LINT** (`OPEN`, pre-existing): `web-frontend` has no ESLint configuration; `next lint` prompts to create one.
+- **TEST-ENV** (pre-existing): `test/e2e/tasks-postgres.e2e-spec.ts` — `creates new accounts from a mobile number only` fails (registration policy expectation, unrelated) and several cases time out at 5 s on this 8 GB machine.
+
 ## 91. Notifications overhaul & member lifecycle alerts (2026-12-10)
 
 - **NOTIF-V2-TEAMS (`RESOLVED`)**: org-shared teams now resolve for `SELECTED_TEAMS`/`TEAM_LEADERS` (DEC-332).

@@ -517,7 +517,7 @@ export interface TaskQueryFilter {
   presetKey?: string;
   customFieldFilters?: Array<{ customFieldId: string; operator?: string; value?: string }>;
   scope?: 'ALL' | 'MINE' | 'DEPT';
-  mineMode?: 'ALL' | 'ASSIGNED_TO_ME' | 'ASSIGNED_BY_ME' | 'CREATED_BY_ME' | 'FOLLOWING';
+  mineMode?: 'ALL' | 'MY_WORK' | 'ASSIGNED_TO_ME' | 'ASSIGNED_BY_ME' | 'CREATED_BY_ME' | 'FOLLOWING';
   statusFilter?: string;
   includeSubtasks?: boolean;
   groupBy?: string;

@@ -6,6 +6,18 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Fixed — Member lifecycle: consent, seats, departure, activation (`2026-12-11`, `DEC-350`)
+
+- **Security**: "Add now" for someone who already has an account no longer joins them without consent; it sends an invitation they accept or decline (`EXISTING_USER_INVITED`).
+- **Billing**: member-seat limits are enforced inside the transaction that accepts an invitation or promotes a draft, safe under concurrent acceptance; leaving or being removed releases paid module seats at once.
+- **Departure**: workspace teams, task watchers and the remembered workspace are cleaned up; voluntary leave keeps the membership as REMOVED (history kept); administrators can unassign open tasks (`unassignOpenTasks`).
+- **Reactivation**: a returning member gets exactly the access of the new invitation; old scopes, module settings and permission overrides no longer come back.
+- **Ownership transfer**: refuses guests and collaborators and cannot race with a second transfer.
+- **Web**: activation completes the mobile-verification step inline (shared `PhoneGateStep` with sign-in); Leave workspace in Account › My workspaces; account center invitation links open the inbox; module visibility fails closed while the workspace loads; `/workspaces` Settings guarded and Leave confirmed; "My work" list filter matches the dashboard.
+- **Mobile**: activation behind the phone gate hands off to sign-in instead of failing; Leave workspace in Switch workspace › Manage; invitation notifications open Received invitations; module access lists every module the workspace uses (incl. HRMS, automation, integrations, billing).
+- **Tools**: `npm run members:integrity-audit` (dry run; `-- --apply` releases departed members' seats and repoints stale remembered workspaces).
+- **Contract**: `unassignOpenTasks`, `mineMode=MY_WORK` added; mobile types regenerated. Report: [docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md](docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md).
+
 ### Added & Fixed — Notifications overhaul and member lifecycle alerts (2026-12-10)
 
 - Added notifications for comment reactions, proof approved / sent back, temporary work locations, finished field visits, comp-off credit and expiry, leave/attendance conflicts, retro pay decisions, offboarding, workforce sync, module-access and permission changes, guest conversion, archiving, new direct reports and workload overload.

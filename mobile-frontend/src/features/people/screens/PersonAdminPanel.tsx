@@ -50,7 +50,28 @@ import {afterMemberChange, useAdminGrants} from '../hooks';
 import {actionVerb, impactLines, impactMatches, memberActions, needsHandover, peopleError, stateLabel, type MemberAction} from '../logic';
 import type {AdminPerson, MemberImpact} from '../schemas';
 
-export const WORKSPACE_MODULES = ['tasks', 'projects', 'ideas', 'employees', 'departments', 'clients', 'templates', 'checklists', 'attendance', 'leave', 'approvals', 'reports', 'activity', 'time_tracking', 'calendar'] as const;
+/** Display order of the backend's ALL_WORKSPACE_MODULES registry (rbac/constants/permissions.constant.ts). */
+export const WORKSPACE_MODULES = ['tasks', 'projects', 'ideas', 'employees', 'departments', 'clients', 'templates', 'checklists', 'attendance', 'leave', 'hrms', 'approvals', 'automation', 'reports', 'activity', 'time_tracking', 'calendar', 'integrations', 'billing'] as const;
+
+const MODULE_LABEL: Readonly<Record<string, string>> = {hrms: 'HRMS', time_tracking: 'Time tracking'};
+
+export function moduleLabel(key: string): string {
+  return MODULE_LABEL[key] ?? key.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase());
+}
+
+/**
+ * Modules an administrator can switch per member (P1-6): the ones this workspace actually uses,
+ * as the server reports them in /me/context, plus any the member already has a setting for, so
+ * saving never drops a value. Unknown future modules are listed after the known ones. Without a
+ * server list, the full known registry is shown; the server validates every change.
+ */
+export function assignableModules(enabledModules: ReadonlyArray<string> | null | undefined, current: Readonly<Record<string, boolean>> | null | undefined): string[] {
+  const base = enabledModules != null && enabledModules.length > 0 ? enabledModules : WORKSPACE_MODULES;
+  const wanted = new Set<string>([...base, ...Object.keys(current ?? {})]);
+  const known = WORKSPACE_MODULES.filter(m => wanted.has(m));
+  const extra = [...wanted].filter(m => !(WORKSPACE_MODULES as ReadonlyArray<string>).includes(m)).sort();
+  return [...known, ...extra];
+}
 const LOGIN_METHOD_LABEL: Record<string, string> = {PASSWORD: 'Password', WHATSAPP_OTP: 'WhatsApp code', EMAIL_OTP: 'Email code', GOOGLE: 'Google'};
 
 type Sheet = MemberAction | null;
@@ -230,7 +251,7 @@ export function PersonAdminPanel({scope, memberId, onChanged}: {scope: Confirmed
       {sheet === 'departments' && <DepartmentsSheet scope={scope} person={p} busy={busy} onClose={() => setSheet(null)} onSave={(primary, links) => void write(() => setMemberDepartments(scope, p.id, primary, links), null)} />}
       {sheet === 'projects' && <ProjectsSheet scope={scope} person={p} busy={busy} onClose={() => setSheet(null)} onSave={links => void write(() => setMemberProjects(scope, p.id, links), null)} />}
       {sheet === 'access' && <AccessSheet person={p} busy={busy} onClose={() => setSheet(null)} onSave={patch => void write(() => updateMemberAccess(scope, p.id, patch), null)} />}
-      {sheet === 'moduleAccess' && <ModuleSheet person={p} busy={busy} onClose={() => setSheet(null)} onSave={m => void write(() => setModuleAccess(scope, p.id, m), null)} />}
+      {sheet === 'moduleAccess' && <ModuleSheet person={p} modules={assignableModules(scope.enabledModules, p.moduleAccess)} busy={busy} onClose={() => setSheet(null)} onSave={m => void write(() => setModuleAccess(scope, p.id, m), null)} />}
       {sheet === 'reporting' && p.userId != null && <ReportingSheet scope={scope} userId={p.userId} busy={busy} onClose={() => setSheet(null)} onSave={patch => void write(() => saveReporting(scope, p.userId as string, patch), null)} />}
       {sheet === 'resendActivation' && (
         <ResendSheet
@@ -469,15 +490,15 @@ function AccessSheet({person, busy, onClose, onSave}: {person: AdminPerson; busy
   );
 }
 
-function ModuleSheet({person, busy, onClose, onSave}: {person: AdminPerson; busy: boolean; onClose: () => void; onSave: (m: Record<string, boolean>) => void}): React.JSX.Element {
+function ModuleSheet({person, modules, busy, onClose, onSave}: {person: AdminPerson; modules: ReadonlyArray<string>; busy: boolean; onClose: () => void; onSave: (m: Record<string, boolean>) => void}): React.JSX.Element {
   const [access, setAccess] = useState<Record<string, boolean>>(person.moduleAccess ?? {});
   return (
     <SheetModal visible title="Module access" onClose={onClose} actionLabel="Save" busy={busy} onAction={() => onSave(access)}>
       <Text variant="bodySm" color="secondary">
         Turn a module off to hide it from {person.name} even if their role allows it. Modules the workspace doesn’t use stay hidden anyway.
       </Text>
-      {WORKSPACE_MODULES.map(m => (
-        <ToggleRow key={m} label={m.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase())} value={access[m] !== false} onChange={on => setAccess(prev => ({...prev, [m]: on}))} />
+      {modules.map(m => (
+        <ToggleRow key={m} label={moduleLabel(m)} value={access[m] !== false} onChange={on => setAccess(prev => ({...prev, [m]: on}))} />
       ))}
     </SheetModal>
   );

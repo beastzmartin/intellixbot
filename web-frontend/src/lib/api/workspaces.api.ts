@@ -488,7 +488,7 @@ export const workspacesApi = {
     });
   },
 
-  leaveWorkspace: async (id: string): Promise<{ message: string }> => {
+  leaveWorkspace: async (id: string): Promise<{ message: string; nextWorkspaceId?: string | null }> => {
     return apiClient(`/workspaces/${id}/leave`, { method: 'POST' });
   },
 

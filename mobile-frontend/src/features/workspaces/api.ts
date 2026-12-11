@@ -4,6 +4,7 @@
  *   GET  /me/context                         UserContextController_getContext       JWT
  *   POST /me/context/switch-workspace        UserContextController_switchWorkspace  JWT  body { workspaceId, lastModule? }
  *   GET  /workspaces/{workspaceId}/permissions WorkspacesController_getWorkspacePermissions JWT  -> string[]
+ *   POST /workspaces/{workspaceId}/leave       WorkspacesController_leaveWorkspace    JWT  -> { message, nextWorkspaceId }
  *
  * Selection is server-stored: the switch persists the person's last active
  * workspace and returns that workspace's effective permissions.
@@ -70,4 +71,27 @@ export async function postWorkspacePreference(
       body: {lastModule},
     },
   );
+}
+
+const LeaveWorkspaceSchema = z
+  .object({message: z.string().nullish(), nextWorkspaceId: z.string().nullish()})
+  .passthrough();
+
+/**
+ * A member who is not the owner leaves a workspace (P1-2). No administration permission is
+ * needed; the server refuses owners and keeps the person's history in the workspace.
+ */
+export async function postLeaveWorkspace(
+  workspaceId: string,
+): Promise<ApiResult<z.infer<typeof LeaveWorkspaceSchema>>> {
+  const result = await sessionManager.performProtectedRequest<unknown>(apiPaths.workspaceLeave(workspaceId), {
+    method: 'POST',
+    timeout: 15_000,
+  });
+  return parseResult(result, LeaveWorkspaceSchema);
+}
+
+/** Workspaces a person may leave themselves: not personal, not owned. */
+export function canLeaveWorkspace(w: {type: string; isOwner: boolean}): boolean {
+  return w.type.toUpperCase() !== 'PERSONAL' && !w.isOwner;
 }

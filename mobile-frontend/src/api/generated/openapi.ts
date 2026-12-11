@@ -25891,6 +25891,8 @@ export interface components {
             reassignTasksToUserId?: string;
             /** @description Active member userId to receive owned projects */
             reassignProjectsToUserId?: string;
+            /** @description Remove the person from their open (unfinished) tasks instead of keeping them as a former assignee. Cannot be combined with reassignTasksToUserId. */
+            unassignOpenTasks?: boolean;
             reason?: string;
         };
         UpdateMemberModuleAccessDto: {
@@ -28492,10 +28494,10 @@ export interface components {
              */
             scope?: "ALL" | "MINE" | "DEPT";
             /**
-             * @description Mine sub-scope filter
+             * @description Mine sub-scope filter. MY_WORK = assigned to me or owned by me, the same set the MY_WORK dashboard counts.
              * @enum {string}
              */
-            mineMode?: "ALL" | "ASSIGNED_TO_ME" | "ASSIGNED_BY_ME" | "CREATED_BY_ME" | "FOLLOWING";
+            mineMode?: "ALL" | "MY_WORK" | "ASSIGNED_TO_ME" | "ASSIGNED_BY_ME" | "CREATED_BY_ME" | "FOLLOWING";
             /**
              * @description Horizontal status/state chip filter
              * @enum {string}

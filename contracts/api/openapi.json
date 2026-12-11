@@ -73112,6 +73112,10 @@
             "type": "string",
             "description": "Active member userId to receive owned projects"
           },
+          "unassignOpenTasks": {
+            "type": "boolean",
+            "description": "Remove the person from their open (unfinished) tasks instead of keeping them as a former assignee. Cannot be combined with reassignTasksToUserId."
+          },
           "reason": {
             "type": "string"
           }
@@ -79972,9 +79976,10 @@
           },
           "mineMode": {
             "type": "string",
-            "description": "Mine sub-scope filter",
+            "description": "Mine sub-scope filter. MY_WORK = assigned to me or owned by me, the same set the MY_WORK dashboard counts.",
             "enum": [
               "ALL",
+              "MY_WORK",
               "ASSIGNED_TO_ME",
               "ASSIGNED_BY_ME",
               "CREATED_BY_ME",

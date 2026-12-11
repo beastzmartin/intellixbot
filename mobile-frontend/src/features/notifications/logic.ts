@@ -168,6 +168,15 @@ export class SeenEvents {
 // ------------------------------------------------------------ tap targets
 
 /**
+ * Invitations belong to the account, not to a workspace the person is in yet, so they open
+ * Received invitations (which re-checks every invitation with the server) instead of a tenant screen.
+ */
+export function isInvitationNotification(n: Pick<AppNotification, 'resourceType'>): boolean {
+  const t = (n.resourceType ?? '').toLowerCase();
+  return t === 'invitation' || t === 'workspace_invitation' || t === 'organization_invitation';
+}
+
+/**
  * The entity a notification points at, as an existing in-app destination.
  * Unknown resources open nothing (the inbox row is the whole message).
  */

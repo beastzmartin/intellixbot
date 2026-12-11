@@ -13,6 +13,7 @@
  *   router, switching workspace only after the person agrees.
  */
 
+import {useNavigation} from '@react-navigation/native';
 import React, {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View} from 'react-native';
 import {Swipeable} from 'react-native-gesture-handler';
@@ -28,14 +29,14 @@ import {Sheet} from '../../../design/components/Sheet';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {Toast} from '../../../design/components/Toast';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {parseDeepLink} from '../../../infrastructure/deep-linking';
 import {readScopedCache, writeScopedCache} from '../../../infrastructure/offline/cacheStore';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useScope, useShellState} from '../../workspaces';
 import {openAcrossWorkspaces} from '../../workspaces/openAcrossWorkspaces';
 import {acknowledgeNotification, actOnNotification, loadInbox, markAllRead, muteItem, openNotification, snoozeNotification, type MutableResourceType} from '../api';
-import {applyLocal, belongsInTab, canMute, categoryLabel, INBOX_PAGE_SIZE, mergeNotifications, needsAck, NOTIFICATION_CATEGORIES, notificationTarget, snoozeOptions, tabQuery, type InboxTab} from '../logic';
+import {applyLocal, belongsInTab, canMute, categoryLabel, INBOX_PAGE_SIZE, isInvitationNotification, mergeNotifications, needsAck, NOTIFICATION_CATEGORIES, notificationTarget, snoozeOptions, tabQuery, type InboxTab} from '../logic';
 import {notificationCenter} from '../notificationCenter';
 import {queueNotificationAction} from '../notificationOfflineService';
 import {NotificationPageSchema, type AppNotification} from '../schemas';
@@ -59,6 +60,7 @@ const ALL_VIEWS: ReadonlyArray<{value: InboxTab; label: string}> = [
 ];
 
 export function InboxScreen(): React.JSX.Element {
+  const rootNavigation = useNavigation();
   const tokens = useTheme();
   const scope = useScope();
   const shell = useShellState();
@@ -254,6 +256,10 @@ export function InboxScreen(): React.JSX.Element {
     if (n.readAt == null) {
       void act(n, 'read');
     }
+    if (isInvitationNotification(n)) {
+      (rootNavigation.navigate as (name: 'TenantAccount', params: object) => void)('TenantAccount', {screen: 'ReceivedInvitations'});
+      return;
+    }
     let resolved = notificationTarget(n);
     if (online) {
       const r = await openNotification(n.id);
@@ -355,6 +361,7 @@ export function InboxScreen(): React.JSX.Element {
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
       <FlatList
         style={{backgroundColor: tokens.canvas}}
+        contentContainerStyle={styles.listContent}
         data={items}
         keyExtractor={n => n.id}
         ListHeaderComponent={header}
@@ -636,7 +643,13 @@ const styles = StyleSheet.create({
   chipWrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
   dot: {width: 8, height: 8, borderRadius: radius.full},
   flex: {flex: 1},
-  header: {padding: spacing.base, gap: spacing.sm},
+  listContent: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
+  header: {padding: spacing.base, gap: spacing.sm, width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   main: {gap: 2, minHeight: 44},
   pad: {margin: spacing.base},
   row: {paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: hairlineWidth},

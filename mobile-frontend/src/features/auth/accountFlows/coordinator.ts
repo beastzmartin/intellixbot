@@ -38,7 +38,7 @@ import {
   type ResetProof,
 } from './api';
 import {accountFlowError, CHALLENGE_POLL_MS, challengeClock, shouldPollChallenge} from './logic';
-import type {ActivationPreview, ChallengeStatus, InvitationPreview, IssuedChallenge, ProviderPolicy} from './schemas';
+import {activationNeedsSignIn, type ActivationPreview, type ChallengeStatus, type InvitationPreview, type IssuedChallenge, type ProviderPolicy} from './schemas';
 
 export type AccountFlowStep =
   | 'register-form'
@@ -400,6 +400,23 @@ class AccountFlowCoordinator {
       }
       if (!r.ok) {
         return this.fail(r);
+      }
+      if (activationNeedsSignIn(r.data)) {
+        // Contact proven, but a security step remains (mobile verification or two-factor).
+        // Nothing is accepted without a full sign-in; the normal sign-in runs that step.
+        this.clearSecrets();
+        this.stopPolling();
+        this.emit({
+          ...this.state,
+          step: 'activate-done',
+          submitting: false,
+          error: null,
+          notice:
+            r.data.phoneVerificationRequired === true
+              ? 'Your contact is verified. Sign in with it next: you’ll be asked to verify a WhatsApp number, then open Received invitations to join.'
+              : 'Your contact is verified. Sign in with it and finish two-factor verification, then open Received invitations to join.',
+        });
+        return;
       }
       const accepted = await acceptActivatedInvitation(r.data.tokens.accessToken, r.data.invitationId);
       if (gen !== this.gen) {

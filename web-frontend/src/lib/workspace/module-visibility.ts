@@ -112,6 +112,32 @@ export function isWorkspaceModuleVisible(params: {
   return true;
 }
 
+/**
+ * Module visibility for the signed-in person's current context (P1-7). Fails closed: while the
+ * active workspace is unknown (hydrating, switching, revoked, or none at all) no workspace module
+ * is visible, so navigation and data requests never run ahead of a confirmed membership.
+ * Account-level pages (/account, /invitations, /onboarding) do not depend on modules.
+ */
+export function isModuleVisibleInContext(params: {
+  moduleKey: WorkspaceModuleKey;
+  isExternalClientOnly: boolean;
+  workspace: {
+    type?: string | null;
+    enabledModules?: string[] | null;
+    memberModuleAccess?: Record<string, boolean> | null;
+    isOwner?: boolean;
+  } | null;
+}): boolean {
+  if (params.isExternalClientOnly || !params.workspace) return false;
+  return isWorkspaceModuleVisible({
+    moduleKey: params.moduleKey,
+    workspaceType: params.workspace.type,
+    enabledModules: params.workspace.enabledModules,
+    memberModuleAccess: params.workspace.memberModuleAccess,
+    isOwner: params.workspace.isOwner,
+  });
+}
+
 export function getRequiredModuleForRoute(pathname?: string | null): WorkspaceModuleKey | null {
   if (!pathname) return null;
   for (const r of ROUTE_TO_MODULE) {

@@ -28,7 +28,7 @@ import {parseAuthOutcome, type AuthOutcome} from '../outcome';
 
 import {
   ActivationPreviewSchema,
-  ActivationVerifySchema,
+  ActivationVerifyResultSchema,
   ChallengeStatusSchema,
   EmailRegistrationStartSchema,
   InvitationPreviewSchema,
@@ -38,7 +38,7 @@ import {
   RegistrationTicketSchema,
   ResetTicketSchema,
   type ActivationPreview,
-  type ActivationVerify,
+  type ActivationVerifyResult,
   type ChallengeStatus,
   type InvitationPreview,
   type IssuedChallenge,
@@ -170,7 +170,7 @@ export async function startActivation(token: string, channel: 'WHATSAPP' | 'EMAI
   return parseResult(await post(API_PATHS.ACTIVATION_START, body), IssuedChallengeSchema);
 }
 
-export async function verifyActivation(token: string, challengeId: string, otp: string, displayName?: string): Promise<ApiResult<ActivationVerify>> {
+export async function verifyActivation(token: string, challengeId: string, otp: string, displayName?: string): Promise<ApiResult<ActivationVerifyResult>> {
   const body: Schemas['VerifyActivationDto'] = {
     token,
     challengeId,
@@ -179,7 +179,7 @@ export async function verifyActivation(token: string, challengeId: string, otp: 
     rememberMe: false,
     ...(displayName != null && displayName.trim() !== '' ? {displayName: displayName.trim()} : {}),
   };
-  return parseResult(await post(API_PATHS.ACTIVATION_VERIFY, body), ActivationVerifySchema);
+  return parseResult(await post(API_PATHS.ACTIVATION_VERIFY, body), ActivationVerifyResultSchema);
 }
 
 /**

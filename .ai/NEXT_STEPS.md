@@ -1,5 +1,14 @@
 # Prioritized Next Steps Queue
 
+## Member lifecycle upgrade (`2026-12-11`, `DEC-350` `IMPLEMENTED`, uncommitted)
+
+1. Owner review of the uncommitted DEC-350 files (list in `.ai/CURRENT_TASK.md`), then commit and push; deploy backend per `docs/operations/VPS_DEPLOYMENT.md`.
+2. After deploy: `npm run members:integrity-audit:prod` in the backend container (dry run), review, then decide on `-- --apply`.
+3. Browser check of web `/activate` with an email-only invitation while phone verification is required, and of Account › My workspaces › Leave.
+4. Owner decision on member HR self-service (MEM-FLOW-P1-5 / DEC-337).
+5. Production universal-link domain and association files (MEM-UL-001).
+6. Follow-ups: single lifecycle state-machine service (MEM-ORCH-001); mobile My Work on `mineMode=MY_WORK`; verify socket room disconnect on revocation (MEM-RT-001).
+
 ## Notifications overhaul follow-ups (2026-12-10)
 
 1. **Owner**: DEVDB-001 — back up and apply pending dev migrations (first one drops automation tables), or leave as is.

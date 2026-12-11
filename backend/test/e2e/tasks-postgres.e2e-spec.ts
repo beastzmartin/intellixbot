@@ -261,14 +261,23 @@ describe('Tasks (PostgreSQL)', () => {
     expect((await call('post', `/workspaces/${ws}/people/accounts`, { accountType: 'EMPLOYEE', fullName: 'Again', phoneNumber: '+14155580002', activationMethod: 'DIRECT' })).body.error.code).toBe('ALREADY_MEMBER');
   });
 
-  it('adds existing accounts and waiting people directly', async () => {
+  it('invites existing accounts for consent (P0-2) and adds waiting people directly', async () => {
     const http = () => request(app.getHttpServer());
     limiter.memoryStore.clear();
     const c = (await http().post('/api/v1/auth/send-otp').send({ phoneNumber: '+14155580003' })).body.data;
     const s = (await http().post('/api/v1/auth/verify-otp').send({ challengeId: c.challengeId, otp: '246810' })).body.data;
+    // "Add now" for someone who already has an account never joins them without their consent
     const r = await ok('post', `/workspaces/${ws}/people/accounts`, { accountType: 'MANAGER', fullName: 'Exi Sting', phoneNumber: '+14155580003', activationMethod: 'DIRECT' });
-    expect(r.outcome).toBe('ADDED');
-    const m = await prisma.workspaceMembership.findUniqueOrThrow({ where: { id: r.memberId } });
+    expect(r.outcome).toBe('EXISTING_USER_INVITED');
+    expect(r.memberId).toBeNull();
+    expect(await prisma.workspaceMembership.count({ where: { workspaceId: ws, userId: s.user.id } })).toBe(0);
+    const inv = await prisma.invitation.findFirstOrThrow({
+      where: { workspaceId: ws, recipientPhoneNumber: '+14155580003', status: { in: ['PENDING', 'SENT', 'DELIVERED'] } },
+    });
+    // The person accepts themselves
+    const { InvitationsService } = await import('../../src/modules/invitations/services/invitations.service');
+    const accepted = await app.get(InvitationsService).acceptInvitation(s.user.id, '+14155580003', inv.id);
+    const m = await prisma.workspaceMembership.findUniqueOrThrow({ where: { id: accepted.membershipId } });
     expect([m.userId, m.status]).toEqual([s.user.id, 'ACTIVE']);
     expect(await prisma.user.count({ where: { phoneNumber: '+14155580003' } })).toBe(1);
     const w = await ok('post', `/workspaces/${ws}/people/accounts`, { accountType: 'EMPLOYEE', fullName: 'Wait Ing', phoneNumber: '+14155580004', activationMethod: 'LINK' });

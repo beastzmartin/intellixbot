@@ -1,6 +1,7 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Inject, Injectable, NotFoundException, Optional, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Prisma } from '@prisma/client';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { ACCOUNT_PRESETS, AccessConfig } from '../../people/people.constants';
@@ -23,6 +24,11 @@ import {
 } from '../../hr/hierarchy-graph.helper';
 import { ProjectClientsService } from '../../clients/services/project-clients.service';
 import { OutboxService } from '../../events/services/outbox.service';
+import {
+  assertSeatAvailableTx,
+  resolveWorkspaceSeatLimit,
+  withSerializableRetry,
+} from '../../workspaces/services/seat-capacity.helper';
 import {
   CreateInvitationDto,
   BulkCreateInvitationsDto,
@@ -515,18 +521,25 @@ export class InvitationsService {
         scopeLogo = org.logoUrl;
       }
 
-      if (canonicalPhone) {
+      if (canonicalPhone || normalizedEmail) {
+        // Email-only invitations are checked too, not just phone ones (P0-4)
         const existingMember = await this.prisma.organizationMembership.findFirst({
           where: {
             organizationId: dto.organizationId,
-            user: { phoneNumber: canonicalPhone },
             status: 'ACTIVE',
+            user: {
+              OR: [
+                ...(canonicalPhone ? [{ phoneNumber: canonicalPhone }] : []),
+                ...(normalizedEmail ? [{ email: normalizedEmail }] : []),
+              ],
+            },
           },
         });
         if (existingMember) {
-          throw new BadRequestException(
-            'User with this mobile number is already an active member of this organization.',
-          );
+          throw new BadRequestException({
+            code: 'ALREADY_ORGANIZATION_MEMBER',
+            message: 'A person with this contact is already an active member of this organization.',
+          });
         }
       }
     } else if (dto.workspaceId) {
@@ -1725,10 +1738,17 @@ export class InvitationsService {
     const guestAccessDays = invitation.workspaceId
       ? (await this.signInPolicy?.get(invitation.workspaceId))?.guestAccessDays
       : null;
+    // Read outside the writing transaction; enforced inside it (P0-4)
+    const seatLimit = invitation.workspaceId
+      ? await resolveWorkspaceSeatLimit(
+          { entitlements: this.entitlements, prisma: this.prisma as any },
+          invitation.workspaceId,
+        )
+      : null;
 
     let result: { membershipId: string; employeeId?: string; invitation: any };
     try {
-      result = await this.prisma.$transaction(
+      result = await this.serializableTransaction(
         async (tx) => {
           // Re-verify status inside serializable transaction to prevent concurrent double-acceptance
           const freshInv: any = await tx.invitation.findUnique({
@@ -1806,7 +1826,7 @@ export class InvitationsService {
             }
             const current = await (tx as any).workspaceMembership?.findUnique?.({
               where: { workspaceId_userId: { workspaceId: wsId, userId } },
-              select: { status: true },
+              select: { id: true, status: true },
             });
             if (current && ['SUSPENDED', 'DEACTIVATED'].includes(current.status)) {
               throw new ForbiddenException({
@@ -1815,6 +1835,18 @@ export class InvitationsService {
                   'Your access to this workspace is suspended. Contact a workspace administrator.',
               });
             }
+
+            // Seat capacity is decided here, in the same transaction that writes the membership.
+            // A pending account's INVITED membership already reserves its seat, so adopting it
+            // (or re-accepting while INVITED/ACTIVE) never counts twice.
+            await assertSeatAvailableTx(tx, {
+              workspaceId: wsId,
+              limit: seatLimit,
+              userId,
+              reservedMembershipId: invitation!.kind === 'ACTIVATION' ? invitation!.membershipId : null,
+            });
+            // A former member returns with exactly the access this invitation grants (P1-4)
+            const returning = Boolean(current && ['REMOVED', 'DECLINED'].includes(current.status));
 
             const config: AccessConfig | null = (invitation as any).accessConfig
               ? JSON.parse((invitation as any).accessConfig)
@@ -1887,11 +1919,21 @@ export class InvitationsService {
                     designation: invitation!.designation,
                     reportingManagerId: invitation!.reportingManagerId,
                     employmentType: invitation!.employmentType || 'FULL_TIME',
-                    ...((invitation as any).moduleAccess
-                      ? { moduleAccess: (invitation as any).moduleAccess }
-                      : {}),
-                    ...((isGuest || isCollaborator) && allProjectIds.length > 0
-                      ? { scopedProjectIds: JSON.stringify(allProjectIds) }
+                    // Access is rebuilt from this invitation, never inherited from a past membership
+                    moduleAccess: invitation!.moduleAccess || null,
+                    scopedProjectIds:
+                      (isGuest || isCollaborator) && allProjectIds.length > 0
+                        ? JSON.stringify(allProjectIds)
+                        : null,
+                    scopedTaskIds: invitation!.scopedTaskIds || null,
+                    guestPermissions: invitation!.guestPermissions || null,
+                    taskAssignmentEligible:
+                      invitation!.taskAssignmentEligible !== undefined &&
+                      invitation!.taskAssignmentEligible !== null
+                        ? Boolean(invitation!.taskAssignmentEligible)
+                        : !isGuest,
+                    ...(returning
+                      ? { joinedAt: new Date(), permissionRevision: { increment: 1 } }
                       : {}),
                     expiresAt: isGuest
                       ? guestExpiresAt
@@ -1907,6 +1949,11 @@ export class InvitationsService {
                   } as any),
             });
             createdMembershipId = mem.id;
+
+            // Per-member overrides from a former membership must not come back with the person
+            if (returning && !adopted) {
+              await tx.memberPermissionOverride.deleteMany({ where: { membershipId: mem.id } });
+            }
 
             // If external client user also joins an internal workspace elsewhere, maintain clean separation with HYBRID flag
             if ((tx as any).user?.findUnique && (tx as any).user?.update) {
@@ -2201,6 +2248,18 @@ export class InvitationsService {
       organizationId: invitation.organizationId,
       invitationId: result.invitation.id,
     };
+  }
+
+  /**
+   * A SERIALIZABLE transaction retried from a fresh snapshot on serialization failure (P2034), so
+   * a crowd accepting one reusable link gets real answers (joined, seat limit reached, or already
+   * processed) instead of a spurious conflict.
+   */
+  private serializableTransaction<T>(
+    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+    options: { isolationLevel: 'Serializable' },
+  ): Promise<T> {
+    return withSerializableRetry(() => this.prisma.$transaction(fn, options));
   }
 
   /**

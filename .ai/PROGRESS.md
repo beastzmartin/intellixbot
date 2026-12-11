@@ -1,5 +1,19 @@
 # Project Milestone Progress & Verification Record
 
+## Member lifecycle upgrade (`DEC-350`, 2026-12-11)
+
+- **Status**: `IMPLEMENTED`, uncommitted, not deployed. 14 audit findings re-checked: 10 confirmed and fixed, P0-3 partially resolved before (fixed), P1-3 already resolved, P1-5 needs an owner decision, P2-2 fixed in narrower form. Report: [docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md](../docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md).
+- **Verified (commands run after the last source edit unless noted)**:
+  - Backend `NODE_OPTIONS=--max-old-space-size=4096 npx tsc --noEmit`: 0 errors (after `npx prisma generate`; the client was stale for data-retention models).
+  - Backend `npx jest test/unit test/integration -w 2`: 99/99 suites, 1,026/1,026 tests.
+  - Backend `npx jest --config ./test/jest-e2e.json test/e2e/member-lifecycle-postgres.e2e-spec.ts` on `task_management_memberflow_test`: 8/8 (20-way concurrent acceptance with 2 free seats → exactly 2 joins; adoption reuses reserved seat; 6-way draft promotion race → 1; reactivation clears stale access and overrides; leave releases seats/teams/watchers and repoints workspace; removal unassigns open tasks only; guest owner refused; concurrent transfers → 1).
+  - Backend `test/e2e/tasks-postgres.e2e-spec.ts` on `task_management_test`: updated P0-2 case passes; 2 unrelated failures (registration-policy assertion; 5 s timeouts that vary per run on this machine).
+  - Backend lint on changed files: no new errors versus `HEAD` (pre-existing counts unchanged; new files clean).
+  - `members:integrity-audit` on the test DB: dry run finds a seeded orphan seat and stale pointer, `--apply` fixes both, second dry run finds 0.
+  - Mobile `npx tsc --noEmit` 0; eslint on changed folders 0 errors; `check:api-drift` OK; `check:permissions-drift` OK (306); `npx jest --runInBand`: 80 suites passed, 12 env-gated skipped; 1,294 passed, 72 skipped.
+  - Web `npx tsc --noEmit` 0; `npm test` 265/265 (incl. new `tests/unit/member-lifecycle.test.ts`, 13 tests); `next build` exit 0. Web has no ESLint config (`next lint` prompts), so no web lint ran.
+- **Not verified**: web screens in a live browser against a backend; production data (integrity audit not run there).
+
 ## Notifications overhaul, member lifecycle alerts & stabilization (2026-12-10)
 
 - **Status**: `COMPLETE` & `VERIFIED`, not committed. Report: `docs/audits/NOTIFICATIONS_MEMBER_LIFECYCLE_REPORT.md` (DEC-329..332).

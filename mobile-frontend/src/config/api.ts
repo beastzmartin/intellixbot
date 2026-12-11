@@ -162,6 +162,7 @@ export const apiPaths = {
   workspaceRoles: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/roles`,
   workspacePermissions: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/permissions`,
+  workspaceLeave: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/leave`,
   invitationAccept: (invitationId: string): string =>
     `/invitations/${enc(invitationId)}/accept`,
   invitationDecline: (invitationId: string): string =>

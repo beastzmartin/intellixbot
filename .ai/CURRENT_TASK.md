@@ -1,5 +1,14 @@
 # Active Task Specification
 
+## Completed (2026-12-11): Member lifecycle upgrade (`DEC-350`)
+
+- **Status**: `COMPLETE`, uncommitted, not deployed. Report: [docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md](../docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md).
+- **Backend**: new `src/modules/workspaces/services/seat-capacity.helper.ts`, `src/modules/tasks/domain/my-work-scope.ts`, `src/scripts/member-integrity-audit.ts`, `test/e2e/member-lifecycle-postgres.e2e-spec.ts`; changed `invitations/services/invitations.service.ts`, `people/services/account-provisioning.service.ts`, `workspaces/services/{workspaces.service,membership-lifecycle.helper}.ts`, `workspaces/dto/workspace-management.dto.ts`, `dashboards/services/dashboard-statistics.service.ts`, `tasks/{services/tasks.service,dto/task.dto}.ts`, `package.json` (2 scripts), `test/e2e/tasks-postgres.e2e-spec.ts`, `test/integration/workspaces.service.spec.ts`.
+- **Contract**: `contracts/api/openapi.json` re-exported; `mobile-frontend/src/api/generated/openapi.ts` regenerated.
+- **Web**: new `src/components/auth/PhoneGateStep.tsx`, `tests/unit/member-lifecycle.test.ts`; changed `src/app/activate/page.tsx`, `src/app/(auth)/login/page.tsx`, `src/components/account/AccessTabs.tsx`, `src/components/layout/AccountCenterModal.tsx`, `src/lib/workspace/{WorkspaceContext.tsx,module-visibility.ts}`, `src/app/workspaces/page.tsx`, `src/components/tasks/WorkspaceTasksHub.tsx`, `src/components/dashboards/DashboardRoleViews.tsx`, `src/lib/api/{workspaces,tasks}.api.ts`.
+- **Mobile**: new `tests/unit/member-lifecycle/member-lifecycle.test.ts`; changed `src/features/auth/accountFlows/{schemas,api,coordinator}.ts`, `src/features/workspaces/{api.ts,screens/WorkspaceSwitcherSheet.tsx}`, `src/features/notifications/{logic.ts,screens/InboxScreen.tsx}`, `src/features/people/screens/PersonAdminPanel.tsx`, `src/config/api.ts`, `tests/unit/part15/accountFlows.test.ts`.
+- **Test DB**: `task_management_memberflow_test` created locally (test rows only); `task_management_test` got the pending `20270117000000_data_retention` migration.
+
 ## Completed (2026-12-10): Notifications overhaul, member lifecycle alerts & stabilization (DEC-329..332)
 
 - **Status**: `COMPLETE` & `VERIFIED`, not committed or deployed.

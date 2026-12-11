@@ -1,4 +1,5 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
+import { isMyWorkTask } from '../domain/my-work-scope';
 import { TaskLocationService } from '../location/task-location.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { storageProviderUnavailable } from '../../integrations/storage-errors';
@@ -6787,6 +6788,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       const isFollowing = (t.watchers || []).some((w: any) => w.userId === userId);
       const isOwner = t.ownerId === userId;
       switch (mineMode) {
+        case 'MY_WORK':
+          // The MY_WORK dashboard's definition, so its cards open matching lists (P2-2)
+          return isMyWorkTask(t, userId);
         case 'ASSIGNED_TO_ME':
           return isAssigned;
         case 'ASSIGNED_BY_ME':
@@ -7017,6 +7021,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           ).length,
           MINE: scopeCandidate.filter((t) =>
             this.matchesScopeCondition(t, 'MINE', undefined, userId, myDeptSet, false),
+          ).length,
+          MY_WORK: scopeCandidate.filter((t) =>
+            this.matchesScopeCondition(t, 'MINE', 'MY_WORK', userId, myDeptSet, false),
           ).length,
           ASSIGNED_TO_ME: scopeCandidate.filter((t) =>
             this.matchesScopeCondition(t, 'MINE', 'ASSIGNED_TO_ME', userId, myDeptSet, false),

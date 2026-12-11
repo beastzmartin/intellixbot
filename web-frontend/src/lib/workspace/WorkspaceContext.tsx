@@ -27,8 +27,8 @@ import {
 } from '@/lib/api/client';
 import {
   getRequiredModuleForRoute,
+  isModuleVisibleInContext,
   isWorkspaceModuleVisible,
-  ORGANIZATIONAL_ONLY_MODULES,
   WorkspaceModuleKey,
 } from './module-visibility';
 import { canOpenRoute, evaluateRouteAccess } from './route-access';
@@ -477,16 +477,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const isModuleEnabled = useCallback(
     (moduleKey: WorkspaceModuleKey) => {
-      if (isExternalClientOnly) return false;
-      if (!activeWorkspace) return !ORGANIZATIONAL_ONLY_MODULES.has(moduleKey);
-      return isWorkspaceModuleVisible({
+      // Fails closed until a workspace is confirmed (P1-7)
+      return isModuleVisibleInContext({
         moduleKey,
-        workspaceType: activeWorkspace.type,
-        enabledModules:
-          activeWorkspace.enabledModules || activePermissionMatrix?.enabledModules || null,
-        memberModuleAccess:
-          activeWorkspace.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
-        isOwner: Boolean(activeWorkspace.isOwner || activePermissionMatrix?.isOwner),
+        isExternalClientOnly,
+        workspace: activeWorkspace
+          ? {
+              type: activeWorkspace.type,
+              enabledModules:
+                activeWorkspace.enabledModules || activePermissionMatrix?.enabledModules || null,
+              memberModuleAccess:
+                activeWorkspace.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
+              isOwner: Boolean(activeWorkspace.isOwner || activePermissionMatrix?.isOwner),
+            }
+          : null,
       });
     },
     [isExternalClientOnly, activeWorkspace, activePermissionMatrix]

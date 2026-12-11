@@ -1,3 +1,4 @@
+import { myWorkTaskWhere } from '../../tasks/domain/my-work-scope';
 import {
   Injectable,
   ForbiddenException,
@@ -2346,11 +2347,8 @@ export class DashboardStatisticsService implements OnModuleInit {
               workspaceId: wsId,
               deletedAt: null,
               isArchived: false,
-              OR: [
-                { assignments: { some: { userId } } },
-                { primaryAssigneeId: userId },
-                { ownerId: userId },
-              ],
+              // Same definition as the task list's "My work" view (P2-2)
+              ...myWorkTaskWhere(userId),
               ...(query.projectId ? { projectId: query.projectId } : {}),
             },
             include: {
@@ -2368,7 +2366,7 @@ export class DashboardStatisticsService implements OnModuleInit {
                   task: {
                     workspaceId: wsId,
                     deletedAt: null,
-                    OR: [{ assignments: { some: { userId } } }, { ownerId: userId }],
+                    ...myWorkTaskWhere(userId),
                   },
                 },
               },

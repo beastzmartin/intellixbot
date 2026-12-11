@@ -3,17 +3,19 @@ import React, {useState, useSyncExternalStore} from 'react';
 import {ScrollView, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
-import {Notice} from '../../../components/workflow';
+import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {Icon} from '../../../design/components/Icon';
 import {IconButton} from '../../../design/components/IconButton';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {SearchField} from '../../../design/components/SearchField';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import {reorderWorkspaces, setWorkspacePreference} from '../../daily/api';
 import {moveItem} from '../../daily/logic';
 import {notificationCenter} from '../../notifications/notificationCenter';
+import {canLeaveWorkspace, postLeaveWorkspace} from '../api';
 import {requestHeaderFocus} from '../focus';
 import {useScope, useShellState, workspaceContext} from '../index';
 
@@ -35,6 +37,10 @@ export function WorkspaceSwitcherSheet(): React.JSX.Element | null {
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [leaving, setLeaving] = useState<{id: string; name: string} | null>(null);
+  const [leaveBusy, setLeaveBusy] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
+  const [leftNotice, setLeftNotice] = useState<string | null>(null);
   if (state.phase !== 'ready') {
     return null;
   }
@@ -51,6 +57,47 @@ export function WorkspaceSwitcherSheet(): React.JSX.Element | null {
     await workspaceContext.revalidate();
   };
 
+  const leave = async (): Promise<void> => {
+    if (leaving == null || leaveBusy) {
+      return;
+    }
+    setLeaveBusy(true);
+    setLeaveError(null);
+    const r = await postLeaveWorkspace(leaving.id);
+    setLeaveBusy(false);
+    if (!r.ok) {
+      setLeaveError(r.isNetworkError ? 'You are offline. Connect and try again.' : r.problem.detail ?? 'Could not leave this workspace.');
+      return;
+    }
+    setLeftNotice(`You left ${leaving.name}. Your account and other workspaces are unchanged.`);
+    setLeaving(null);
+    // The server already moved the remembered workspace; a fresh read applies it here too.
+    await workspaceContext.revalidate();
+  };
+
+  const leaveSheet = (
+    <ConfirmActionSheet
+      visible={leaving != null}
+      title={`Leave ${leaving?.name ?? 'workspace'}?`}
+      summary="You lose access right away on every device. To come back, an administrator has to invite you again."
+      details={[
+        {label: 'Your past work', value: 'Tasks, comments and approvals stay in the workspace under your name'},
+        {label: 'Open tasks', value: 'Stay assigned to you as a former member until someone reassigns them'},
+      ]}
+      confirmLabel="Leave workspace"
+      destructive
+      busy={leaveBusy}
+      error={leaveError}
+      onConfirm={() => void leave()}
+      onClose={() => {
+        if (!leaveBusy) {
+          setLeaving(null);
+          setLeaveError(null);
+        }
+      }}
+    />
+  );
+
   if (organizing) {
     return (
       <ScrollView
@@ -59,11 +106,28 @@ export function WorkspaceSwitcherSheet(): React.JSX.Element | null {
       >
         <View style={styles.head}>
           <Text variant="headingMd" accessibilityRole="header" style={styles.flex}>
-            Organize workspaces
+            Manage workspaces
           </Text>
           <Button label="Done" variant="ghost" size="sm" onPress={() => setOrganizing(false)} />
         </View>
-        {saveError != null && <Notice tone="warning" text={saveError} />}
+        {saveError != null && (
+          <View
+            accessibilityRole="alert"
+            style={[styles.noticeBanner, {backgroundColor: tokens.semanticWarningSurface}]}
+          >
+            <Icon name="alert" color={tokens.semanticWarning} size={16} />
+            <Text variant="bodySm" color="warning" style={styles.flex}>
+              {saveError}
+            </Text>
+          </View>
+        )}
+        {leftNotice != null && (
+          <View accessibilityRole="alert" style={[styles.noticeBanner, {backgroundColor: tokens.semanticInfoSurface}]}>
+            <Text variant="bodySm" style={styles.flex}>
+              {leftNotice}
+            </Text>
+          </View>
+        )}
         {list.map((w, i) => (
           <ListRow
             key={w.id}
@@ -71,6 +135,18 @@ export function WorkspaceSwitcherSheet(): React.JSX.Element | null {
             subtitle={w.isPinned === true ? 'Pinned' : null}
             trailing={
               <View style={styles.row}>
+                {canLeaveWorkspace(w) && (
+                  <IconButton
+                    icon="log-out"
+                    label={`Leave ${w.name}`}
+                    disabled={busy || leaveBusy}
+                    onPress={() => {
+                      setLeftNotice(null);
+                      setLeaveError(null);
+                      setLeaving({id: w.id, name: w.name});
+                    }}
+                  />
+                )}
                 <IconButton
                   icon="pin"
                   active={w.isPinned === true}
@@ -95,6 +171,7 @@ export function WorkspaceSwitcherSheet(): React.JSX.Element | null {
           />
         ))}
         <Button label="Done" variant="secondary" onPress={() => setOrganizing(false)} style={styles.pad} />
+        {leaveSheet}
       </ScrollView>
     );
   }
@@ -108,7 +185,9 @@ export function WorkspaceSwitcherSheet(): React.JSX.Element | null {
         <Text variant="headingMd" accessibilityRole="header" style={styles.flex}>
           Switch workspace
         </Text>
-        {list.length > 1 && <Button label="Organize" size="sm" variant="ghost" onPress={() => setOrganizing(true)} />}
+        {(list.length > 1 || list.some(canLeaveWorkspace)) && (
+          <Button label="Manage" size="sm" variant="ghost" accessibilityLabel="Organize or leave workspaces" onPress={() => setOrganizing(true)} />
+        )}
       </View>
       <View style={styles.searchWrap}>
         <SearchField
@@ -145,4 +224,14 @@ const styles = StyleSheet.create({
   row: {flexDirection: 'row', alignItems: 'center'},
   pad: {margin: spacing.base},
   searchWrap: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm},
+  noticeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.base,
+    marginBottom: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+  },
 });

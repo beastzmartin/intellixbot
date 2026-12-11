@@ -933,7 +933,7 @@ export function EmployeeMyWorkView({
           sublabel={`${s.inProgressTasks ?? 0} in progress · ${s.estimatedActiveHours ?? 0}h est`}
           icon={CheckSquare}
           tone="sky"
-          href="/my-tasks"
+          href="/my-tasks?mine=MY_WORK"
         />
         <DashboardMetricCard
           label="My completion rate"

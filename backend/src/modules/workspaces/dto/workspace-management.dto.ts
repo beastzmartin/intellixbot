@@ -301,6 +301,14 @@ export class RemoveOrDeactivateMemberDto {
   @IsOptional()
   reassignProjectsToUserId?: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Remove the person from their open (unfinished) tasks instead of keeping them as a former assignee. Cannot be combined with reassignTasksToUserId.',
+  })
+  @IsBoolean()
+  @IsOptional()
+  unassignOpenTasks?: boolean;
+
   @ApiPropertyOptional()
   @IsString()
   @IsOptional()

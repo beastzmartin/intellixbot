@@ -1608,10 +1608,14 @@ export class TaskQueryDto {
   @IsIn(['ALL', 'MINE', 'DEPT'])
   scope?: 'ALL' | 'MINE' | 'DEPT';
 
-  @ApiPropertyOptional({ description: 'Mine sub-scope filter', enum: ['ALL', 'ASSIGNED_TO_ME', 'ASSIGNED_BY_ME', 'CREATED_BY_ME', 'FOLLOWING'] })
+  @ApiPropertyOptional({
+    description:
+      'Mine sub-scope filter. MY_WORK = assigned to me or owned by me, the same set the MY_WORK dashboard counts.',
+    enum: ['ALL', 'MY_WORK', 'ASSIGNED_TO_ME', 'ASSIGNED_BY_ME', 'CREATED_BY_ME', 'FOLLOWING'],
+  })
   @IsOptional()
-  @IsIn(['ALL', 'ASSIGNED_TO_ME', 'ASSIGNED_BY_ME', 'CREATED_BY_ME', 'FOLLOWING'])
-  mineMode?: 'ALL' | 'ASSIGNED_TO_ME' | 'ASSIGNED_BY_ME' | 'CREATED_BY_ME' | 'FOLLOWING';
+  @IsIn(['ALL', 'MY_WORK', 'ASSIGNED_TO_ME', 'ASSIGNED_BY_ME', 'CREATED_BY_ME', 'FOLLOWING'])
+  mineMode?: 'ALL' | 'MY_WORK' | 'ASSIGNED_TO_ME' | 'ASSIGNED_BY_ME' | 'CREATED_BY_ME' | 'FOLLOWING';
 
   @ApiPropertyOptional({
     description: 'Horizontal status/state chip filter',

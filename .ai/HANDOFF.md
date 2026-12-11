@@ -1,3 +1,12 @@
+# AI Agent Handoff Brief — 2026-12-11 (Member lifecycle upgrade, `DEC-350`)
+
+- **State**: implemented, uncommitted on `feat/mobile-app`, mixed with other sessions' uncommitted work: stage only the files listed in `.ai/CURRENT_TASK.md` (DEC-350). Not deployed. Note DEC-349 belongs to a parallel notifications audit.
+- **Behaviour changes to know**: `POST /people/accounts` with `DIRECT` for an existing account returns `EXISTING_USER_INVITED` (no membership until they accept); leaving a workspace keeps a `REMOVED` membership row (it used to be deleted); seat limits now also stop invitation acceptance and draft promotion.
+- **Owner steps**: review/commit; after deploy run `npm run members:integrity-audit:prod` (dry run) and decide on `--apply`; decide MEM-FLOW-P1-5 (member HR self-service).
+- **Not verified**: web flows in a live browser; socket disconnect on revocation.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-10 (Notifications overhaul & member lifecycle alerts)
 
 - **Uncommitted** on `feat/mobile-app`. Report: `docs/audits/NOTIFICATIONS_MEMBER_LIFECYCLE_REPORT.md`. Decisions DEC-329..332; issues section 91 of `.ai/KNOWN_ISSUES.md`.
