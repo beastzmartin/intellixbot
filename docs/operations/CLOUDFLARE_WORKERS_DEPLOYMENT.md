@@ -1,7 +1,7 @@
 # Web frontend on Cloudflare Workers (OpenNext)
 
 `web-frontend/` (Next.js 16.5, React 19) deploys to Cloudflare Workers through the
-[`@opennextjs/cloudflare`](https://opennext.js.org/cloudflare) adapter (DEC-347). The backend stays on the VPS
+[`@opennextjs/cloudflare`](https://opennext.js.org/cloudflare) adapter (DEC-353). The backend stays on the VPS
 (`docs/operations/VPS_DEPLOYMENT.md`); the Worker forwards `/api/v1/*` to it.
 
 ## Why the upgrade

@@ -1,6 +1,6 @@
-## 98. Web on Cloudflare Workers (2026-12-11)
+## 99. Web on Cloudflare Workers (2026-12-11)
 
-- **CF-001 (`RESOLVED`)**: Cloudflare build failed because OpenNext rejected Next.js 14.2.35; web is now on Next 16.5.1 (DEC-347).
+- **CF-001 (`RESOLVED`)**: Cloudflare build failed because OpenNext rejected Next.js 14.2.35; web is now on Next 16.5.1 (DEC-353).
 - **CF-002 (`RESOLVED`)**: the Worker will serve `https://dash.intellix.bot`, which is already in backend `CORS_ALLOWED_ORIGINS` (verified live). Other origins still get HTTP 500 from the backend's CORS callback (should be 403; backend follow-up).
 - **CF-007 (`RESOLVED`)**: deploy failed with code 10143: dashboard Worker is `web-frontend`, config said `intellixbot-web`, so the `WORKER_SELF_REFERENCE` binding pointed at a missing Worker. Renamed to `web-frontend` and removed the unused binding.
 - **CF-006 (`RESOLVED`)**: Workers Builds deploy failed with `Could not find compiled Open Next config` because the build command ran plain `next build`; `npm run build` now runs OpenNext when `WORKERS_CI=1`.
