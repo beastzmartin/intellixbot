@@ -417,6 +417,19 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     requiredAnyPermissions: ['settings.update', 'workspace.update'],
     order: 200,
   },
+  // Notification Command Center (DEC-353): alerts, messaging channels, wallet spend and delivery reliability
+  {
+    id: 'alerts-wallet',
+    label: 'Notification Command Center',
+    href: '/alerts-wallet',
+    icon: 'BellRing',
+    group: 'admin',
+    moduleGroup: 'tasks',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    requiredAnyPermissions: ['notifications.manage', 'notifications.logs.view', 'billing.view', 'integrations.read'],
+    order: 204,
+  },
   // Billing & Plan: modules, member and workspace slots, invoices. Hidden in personal space (no subscription there).
   {
     id: 'billing',

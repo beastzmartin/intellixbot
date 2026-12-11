@@ -1,6 +1,8 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
+import { NotificationRegistryService } from '../../notifications/services/notification-registry.service';
+import { NotificationTemplateService } from '../../notifications/services/notification-template.service';
+import { hmacSha256Matches, secretsMatch } from '../../../common/utils/constant-time.util';
 import type { IntegrationConnection } from '@prisma/client';
-import * as crypto from 'crypto';
 import { WHATSAPP_MAPPABLE_EVENTS } from '../catalog';
 import { RoutedResult, RoutedWhatsApp } from '../core/channel-router.registry';
 import { ConnectionsService } from '../core/connections.service';
@@ -40,6 +42,8 @@ export class WhatsAppCloudService implements OnModuleInit {
     private readonly core: HubCoreService,
     private readonly connections: ConnectionsService,
     private readonly jobs: HubJobsService,
+    @Optional() private readonly registry?: NotificationRegistryService,
+    @Optional() private readonly templates?: NotificationTemplateService,
   ) {}
 
   onModuleInit() {
@@ -291,20 +295,76 @@ export class WhatsAppCloudService implements OnModuleInit {
     return rows.map((r) => ({ ...r, components: parseJson(r.componentsJson, []), componentsJson: undefined }));
   }
 
+  /**
+   * Notifications a workspace may send through its own WhatsApp templates: every registered event that supports
+   * WhatsApp (P1-3), plus the older keys kept for existing mappings. Authentication/OTP events are excluded:
+   * those templates are reserved for one-time codes.
+   */
+  mappableEvents(): Array<{ key: string; label: string; category: string | null; module: string | null; variables: string[] }> {
+    const seen = new Map<string, { key: string; label: string; category: string | null; module: string | null; variables: string[] }>();
+    for (const d of this.registry?.listDescriptors(false) || []) {
+      if (!d.availableChannels?.includes('WHATSAPP')) continue;
+      if (d.category === 'SECURITY' || /otp|verification_code|login_code/i.test(d.eventKey)) continue;
+      seen.set(d.eventKey, { key: d.eventKey, label: d.displayName, category: d.category || null, module: d.module || null, variables: d.availableVariables || [] });
+    }
+    for (const e of WHATSAPP_MAPPABLE_EVENTS) {
+      if (!seen.has(e.key)) seen.set(e.key, { key: e.key, label: e.label, category: null, module: null, variables: [] });
+    }
+    return [...seen.values()].sort((a, b) => (a.category || 'ZZ').localeCompare(b.category || 'ZZ') || a.label.localeCompare(b.label));
+  }
+
+  /** How many body values a notification of this event provides to a WhatsApp template (what will be sent). */
+  async providedParamCount(workspaceId: string, eventKey: string): Promise<number | null> {
+    if (!this.templates) return null;
+    const desc = this.registry?.getDescriptor(eventKey);
+    const vars = Object.fromEntries((desc?.availableVariables || []).map((v) => [v, 'x']));
+    const rendered: Record<string, any> = await this.templates
+      .renderForDelivery({ workspaceId, eventKey, channel: 'WHATSAPP', variables: vars })
+      .catch(() => ({}));
+    const params = rendered.bodyParams || rendered.bodyParameters;
+    return Array.isArray(params) ? params.length : null;
+  }
+
   async mappingView(actorId: string, workspaceId: string, connectionId: string) {
     const c = await this.connections.loadInWorkspace(actorId, workspaceId, connectionId, 'read');
     const cfg = parseJson<Record<string, any>>(c.configJson, {});
     const map = (cfg.templateMap || {}) as Record<string, TemplateMapping>;
-    return WHATSAPP_MAPPABLE_EVENTS.map((e) => ({ ...e, mapping: map[e.key] || null }));
+    const templates = await this.prisma.integrationWhatsAppTemplate.findMany({
+      where: { connectionId: c.id },
+      select: { name: true, language: true, status: true, bodyParamCount: true },
+    });
+    const byKey = new Map(templates.map((t) => [`${t.name}:${t.language}`, t]));
+    const out = [];
+    for (const e of this.mappableEvents()) {
+      const mapping = map[e.key] || null;
+      const provided = mapping ? await this.providedParamCount(workspaceId, e.key) : null;
+      const tpl = mapping ? byKey.get(`${mapping.name}:${mapping.language}`) : undefined;
+      const validation = !mapping
+        ? 'UNMAPPED'
+        : !tpl
+        ? 'TEMPLATE_MISSING'
+        : tpl.status !== 'APPROVED'
+        ? 'TEMPLATE_NOT_APPROVED'
+        : provided !== null && tpl.bodyParamCount > provided
+        ? 'PARAMETER_MISMATCH'
+        : 'OK';
+      out.push({ ...e, mapping, providedParamCount: provided, templateParamCount: tpl?.bodyParamCount ?? null, templateStatus: tpl?.status ?? null, validation });
+    }
+    return out;
   }
 
   async saveMapping(actor: HubActor & { userId: string }, workspaceId: string, connectionId: string, mappings: Array<{ eventKey: string; templateName?: string | null; language?: string | null }>) {
     const c = await this.connections.loadInWorkspace(actor.userId, workspaceId, connectionId, 'manage');
-    const allowed = new Set(WHATSAPP_MAPPABLE_EVENTS.map((e) => e.key));
+    const allowed = new Set(this.mappableEvents().map((e) => e.key));
     const cfg = parseJson<Record<string, any>>(c.configJson, {});
     const map: Record<string, TemplateMapping> = { ...(cfg.templateMap || {}) };
+    const issues: Array<{ field: string; code: string; message: string }> = [];
     for (const m of mappings) {
-      if (!allowed.has(m.eventKey)) throw new BadRequestException({ code: 'UNKNOWN_EVENT', message: `Unknown notification: ${m.eventKey}` });
+      const field = `mappings.${m.eventKey}`;
+      if (!allowed.has(m.eventKey)) {
+        issues.push({ field, code: 'UNKNOWN_EVENT', message: `${m.eventKey} cannot be sent on WhatsApp.` });
+        continue;
+      }
       if (!m.templateName) {
         delete map[m.eventKey];
         continue;
@@ -312,18 +372,99 @@ export class WhatsAppCloudService implements OnModuleInit {
       const tpl = await this.prisma.integrationWhatsAppTemplate.findFirst({
         where: { connectionId: c.id, name: m.templateName, ...(m.language ? { language: m.language } : {}) },
       });
-      if (!tpl) throw new BadRequestException({ code: 'TEMPLATE_NOT_FOUND', message: `Template ${m.templateName} is not synced. Sync templates first.` });
+      if (!tpl) {
+        issues.push({ field, code: 'TEMPLATE_NOT_FOUND', message: `Template ${m.templateName}${m.language ? ` (${m.language})` : ''} is not synced. Sync templates first.` });
+        continue;
+      }
       if (tpl.status !== 'APPROVED') {
-        throw new BadRequestException({ code: 'TEMPLATE_NOT_APPROVED', message: `Template ${tpl.name} is ${tpl.status.toLowerCase()} in Meta; only approved templates can be used.` });
+        issues.push({ field, code: 'TEMPLATE_NOT_APPROVED', message: `Template ${tpl.name} is ${tpl.status.toLowerCase()} in Meta; only approved templates can be used.` });
+        continue;
       }
       if ((tpl.category || '').toUpperCase() === 'AUTHENTICATION') {
-        throw new BadRequestException({ code: 'TEMPLATE_CATEGORY_NOT_ALLOWED', message: 'Authentication templates are reserved for one-time codes.' });
+        issues.push({ field, code: 'TEMPLATE_CATEGORY_NOT_ALLOWED', message: 'Authentication templates are reserved for one-time codes.' });
+        continue;
+      }
+      // Checked now instead of failing every send later (TEMPLATE_PARAMETER_MISMATCH at dispatch)
+      const provided = await this.providedParamCount(workspaceId, m.eventKey);
+      if (provided !== null && tpl.bodyParamCount > provided) {
+        issues.push({
+          field,
+          code: 'TEMPLATE_PARAMETER_MISMATCH',
+          message: `Template ${tpl.name} needs ${tpl.bodyParamCount} values but this notification provides ${provided}. Choose a template with ${provided} or fewer variables.`,
+        });
+        continue;
       }
       map[m.eventKey] = { name: tpl.name, language: tpl.language };
+    }
+    if (issues.length) {
+      // Nothing is saved when any mapping is invalid, so a half-applied mapping never goes live
+      throw new BadRequestException({
+        code: issues.length === 1 ? issues[0].code : 'TEMPLATE_MAPPING_INVALID',
+        message: issues.length === 1 ? issues[0].message : `${issues.length} mappings need attention.`,
+        fieldIssues: issues,
+      });
     }
     await this.prisma.integrationConnection.update({ where: { id: c.id }, data: { configJson: JSON.stringify({ ...cfg, templateMap: map }), updatedBy: actor.userId } });
     await this.core.log({ connection: c, actor, action: 'TEMPLATE_MAPPING_UPDATED', summary: `Template mapping saved (${Object.keys(map).length} notifications mapped)`, detail: map });
     return this.mappingView(actor.userId, workspaceId, connectionId);
+  }
+
+  /**
+   * Sends one approved template from the workspace's own number to a number the administrator enters (P2-3).
+   * Goes only through the workspace's Meta account: it never uses or charges the Intellix.Bot official sender.
+   * Meta may charge the workspace for the conversation.
+   */
+  async sendTestMessage(actor: HubActor & { userId: string }, workspaceId: string, connectionId: string, dto: { to: string; eventKey?: string; templateName?: string; language?: string }) {
+    const c = await this.connections.loadInWorkspace(actor.userId, workspaceId, connectionId, 'manage');
+    const digits = String(dto.to || '').replace(/\D/g, '');
+    if (digits.length < 8 || digits.length > 15) {
+      throw new BadRequestException({ code: 'INVALID_PHONE', message: 'Enter the number with country code, for example 919876543210.', fieldIssues: [{ field: 'to', message: 'Enter a valid number with country code.' }] });
+    }
+    const cfg = parseJson<Record<string, any>>(c.configJson, {});
+    const map = (cfg.templateMap || {}) as Record<string, TemplateMapping>;
+    const chosen = dto.templateName ? { name: dto.templateName, language: dto.language || undefined } : dto.eventKey ? map[dto.eventKey] : undefined;
+    if (!chosen?.name) {
+      throw new BadRequestException({ code: 'TEMPLATE_REQUIRED', message: 'Choose an approved template, or a notification that has one mapped.' });
+    }
+    const tpl = await this.prisma.integrationWhatsAppTemplate.findFirst({
+      where: { connectionId: c.id, name: chosen.name, status: 'APPROVED', ...(chosen.language ? { language: chosen.language } : {}) },
+    });
+    if (!tpl) throw new BadRequestException({ code: 'TEMPLATE_NOT_APPROVED', message: `Template ${chosen.name} is not an approved, synced template.` });
+    // Per-connection cap: at most 5 test messages in 10 minutes (each may cost the workspace a Meta conversation)
+    const recent = await this.prisma.integrationMessageLog.count({
+      where: { connectionId: c.id, source: 'TEST', createdAt: { gte: new Date(Date.now() - 10 * 60_000) } },
+    });
+    if (recent >= 5) {
+      throw new BadRequestException({ code: 'TEST_LIMIT_REACHED', message: 'Five test messages were sent in the last 10 minutes. Try again shortly.' });
+    }
+    const started = Date.now();
+    const res = await this.send(
+      c,
+      {
+        toPhone: digits,
+        eventKey: null,
+        platformTemplateName: tpl.name,
+        languageCode: tpl.language,
+        bodyParameters: Array.from({ length: tpl.bodyParamCount }, (_v, i) => ({ type: 'text' as const, text: `Test ${i + 1}` })),
+      },
+      { workspaceId, source: 'TEST' },
+    );
+    await this.core.log({
+      connection: c,
+      actor,
+      action: 'TEST_MESSAGE',
+      status: res.success ? 'SUCCESS' : 'FAILED',
+      summary: res.success ? `Test message accepted by Meta for ${maskPhone(digits)}` : `Test message failed: ${res.errorMessage}`,
+      durationMs: Date.now() - started,
+    });
+    return {
+      ok: res.success,
+      // Accepted by Meta is not the same as delivered; the delivery receipt arrives on the webhook
+      status: res.success ? 'ACCEPTED' : 'FAILED',
+      template: { name: tpl.name, language: tpl.language },
+      errorCode: res.errorCode || null,
+      message: res.success ? 'Meta accepted the test message. Delivery is confirmed when the webhook reports it.' : res.errorMessage || 'Meta refused the message.',
+    };
   }
 
   /** Chooses the workspace template for a message: explicit mapping, then an approved template of the same name. */
@@ -431,23 +572,22 @@ export class WhatsAppCloudService implements OnModuleInit {
     if (!c || c.providerKey !== 'WHATSAPP_CLOUD' || c.status === 'DISCONNECTED') throw new NotFoundException();
     const creds = this.core.open(c);
     const expected = creds.webhookVerifyToken || '';
-    const ok = mode === 'subscribe' && token && expected && token.length === expected.length && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected));
+    const ok = mode === 'subscribe' && typeof challenge === 'string' && secretsMatch(token, expected);
     await this.core.log({ connection: c, action: 'WEBHOOK_VERIFY', status: ok ? 'SUCCESS' : 'FAILED', summary: ok ? 'Meta verified the webhook' : 'Webhook verification refused (token mismatch)' });
     if (!ok) throw new ForbiddenException({ code: 'WEBHOOK_VERIFY_FAILED', message: 'Verification token does not match.' });
-    return String(challenge || '');
+    return challenge as string;
   }
 
   async receiveWebhook(connectionId: string, rawBody: Buffer | undefined, signature: string | undefined, payload: any) {
     const c = await this.prisma.integrationConnection.findUnique({ where: { id: connectionId } });
     if (!c || c.providerKey !== 'WHATSAPP_CLOUD' || c.status === 'DISCONNECTED') throw new NotFoundException();
     const creds = this.core.open(c);
-    if (!creds.appSecret || !rawBody || !signature?.startsWith('sha256=')) {
+    if (!creds.appSecret || !rawBody || typeof signature !== 'string' || !signature.startsWith('sha256=')) {
       await this.core.log({ connection: c, action: 'WEBHOOK', status: 'FAILED', summary: 'Webhook refused: missing signature' });
       throw new ForbiddenException({ code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Missing or invalid signature.' });
     }
-    const expected = crypto.createHmac('sha256', creds.appSecret).update(rawBody).digest('hex');
-    const given = signature.slice(7);
-    if (given.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(given, 'hex'), Buffer.from(expected, 'hex'))) {
+    // A 64-character non-hex signature used to decode to a shorter buffer and crash timingSafeEqual (HTTP 500)
+    if (!hmacSha256Matches(creds.appSecret, rawBody, signature)) {
       await this.core.log({ connection: c, action: 'WEBHOOK', status: 'FAILED', summary: 'Webhook refused: signature mismatch' });
       throw new ForbiddenException({ code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Missing or invalid signature.' });
     }

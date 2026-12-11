@@ -25985,6 +25985,222 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/notifications/alerts-wallet-overview": {
+      "get": {
+        "operationId": "WorkspaceNotificationsController_commandCenterOverview",
+        "summary": "Command center overview: only the sections the caller may see (wallet, delivery, channels, actions)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Workspace Notifications"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/notifications/sender-modes": {
+      "get": {
+        "operationId": "WorkspaceNotificationsController_senderModes",
+        "summary": "WhatsApp and email sender modes, the routing in force, and which modes may be chosen",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Workspace Notifications"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "WorkspaceNotificationsController_setSenderMode",
+        "summary": "Choose the WhatsApp or email sender: official, own account, or own with official fallback",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SenderModeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Workspace Notifications"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/notifications/analytics": {
+      "get": {
+        "operationId": "WorkspaceNotificationsController_analytics",
+        "summary": "Delivery trends, sender split, cost by channel (billing rights), errors, latency and reconciliation",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Workspace Notifications"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/notifications/deliveries/{deliveryId}": {
+      "get": {
+        "operationId": "WorkspaceNotificationsController_deliveryDetail",
+        "summary": "One delivery: route, attempts, settlement (billing rights) and the safe actions",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deliveryId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Workspace Notifications"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/notifications/deliveries/{deliveryId}/resolve": {
+      "post": {
+        "operationId": "WorkspaceNotificationsController_resolveUnknown",
+        "summary": "Decide an unknown provider outcome: SENT charges the held amount, NOT_SENT releases it",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deliveryId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveUnknownOutcomeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Workspace Notifications"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/notifications/settings": {
       "get": {
         "operationId": "WorkspaceNotificationsController_getSettings",
@@ -27032,6 +27248,50 @@
             "in": "query",
             "schema": {
               "type": "number"
+            }
+          },
+          {
+            "name": "actualSender",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "INTELLIX_OFFICIAL",
+                "WORKSPACE_OWN"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "billingMode",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "errorCode",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "eventPrefix",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "correlationId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -62601,6 +62861,50 @@
             "schema": {
               "type": "number"
             }
+          },
+          {
+            "name": "actualSender",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "INTELLIX_OFFICIAL",
+                "WORKSPACE_OWN"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "billingMode",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "errorCode",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "eventPrefix",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "correlationId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -62892,6 +63196,72 @@
         },
         "tags": [
           "Platform Notification Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/wallet/alert": {
+      "get": {
+        "operationId": "BillingController_walletAlert",
+        "summary": "Low-balance alert for the workspace wallet (compared with the total balance)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "BillingController_setWalletAlert",
+        "summary": "Set, change or turn off the low-balance alert (billing.manage)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalletAlertDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
         ],
         "security": [
           {
@@ -66441,6 +66811,53 @@
         },
         "responses": {
           "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Integrations Hub"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/integrations/whatsapp/{id}/test-message": {
+      "post": {
+        "operationId": "WorkspaceIntegrationsController_testWhatsApp",
+        "summary": "Send one approved template from the workspace's own number (never the official sender)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhatsAppTestMessageDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
             "description": ""
           }
         },
@@ -81852,6 +82269,48 @@
           "p256dh"
         ]
       },
+      "SenderModeDto": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "EMAIL",
+              "WHATSAPP"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "INTELLIX_OFFICIAL",
+              "WORKSPACE_OWN",
+              "WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK"
+            ]
+          },
+          "acknowledgeCharges": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "channel",
+          "mode"
+        ]
+      },
+      "ResolveUnknownOutcomeDto": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "SENT",
+              "NOT_SENT"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
       "WorkspaceChannelToggleItemDto": {
         "type": "object",
         "properties": {
@@ -90866,15 +91325,7 @@
       },
       "WalletAlertDto": {
         "type": "object",
-        "properties": {
-          "reason": {
-            "type": "string",
-            "description": "Recorded in the audit log"
-          }
-        },
-        "required": [
-          "reason"
-        ]
+        "properties": {}
       },
       "UsageRateDto": {
         "type": "object",
@@ -91842,6 +92293,10 @@
             "description": "Write-only."
           }
         }
+      },
+      "WhatsAppTestMessageDto": {
+        "type": "object",
+        "properties": {}
       },
       "TemplateMappingDto": {
         "type": "object",

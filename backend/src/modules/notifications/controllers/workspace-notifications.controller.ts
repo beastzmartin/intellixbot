@@ -1,4 +1,5 @@
 import {
+  NotFoundException,
   Controller,
   Get,
   Post,
@@ -38,7 +39,10 @@ import {
   DeliveryFilterQueryDto,
   ActionReasonDto,
   AudiencePreviewDto,
+  SenderModeDto,
+  ResolveUnknownOutcomeDto,
 } from '../dto/notification-engine.dto';
+import { NotificationCommandCenterService } from '../services/notification-command-center.service';
 import { NotificationAudienceService } from '../services/notification-audience.service';
 
 @ApiTags('Workspace Notifications')
@@ -56,7 +60,54 @@ export class WorkspaceNotificationsController {
     private readonly usage: NotificationUsageService,
     private readonly audit: NotificationAuditService,
     private readonly audience: NotificationAudienceService,
+    private readonly commandCenter: NotificationCommandCenterService,
   ) {}
+
+  // ---- Notification Command Center (DEC-353) ------------------------------------------------------------------
+
+  @Get('alerts-wallet-overview')
+  @ApiOperation({ summary: 'Command center overview: only the sections the caller may see (wallet, delivery, channels, actions)' })
+  async commandCenterOverview(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    return this.commandCenter.overview(userId, workspaceId);
+  }
+
+  @Get('sender-modes')
+  @ApiOperation({ summary: 'WhatsApp and email sender modes, the routing in force, and which modes may be chosen' })
+  async senderModes(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    return this.commandCenter.senderModes(userId, workspaceId);
+  }
+
+  @Put('sender-modes')
+  @ApiOperation({ summary: 'Choose the WhatsApp or email sender: official, own account, or own with official fallback' })
+  async setSenderMode(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string, @Body() dto: SenderModeDto) {
+    return this.commandCenter.updateSenderMode(userId, workspaceId, dto);
+  }
+
+  @Get('analytics')
+  @ApiOperation({ summary: 'Delivery trends, sender split, cost by channel (billing rights), errors, latency and reconciliation' })
+  async analytics(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string, @Query('days') days?: string) {
+    return this.commandCenter.analytics(userId, workspaceId, Number(days) || 30);
+  }
+
+  @Get('deliveries/:deliveryId')
+  @ApiOperation({ summary: 'One delivery: route, attempts, settlement (billing rights) and the safe actions' })
+  async deliveryDetail(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string, @Param('deliveryId') deliveryId: string) {
+    return this.commandCenter.deliveryDetail(userId, workspaceId, deliveryId);
+  }
+
+  @Post('deliveries/:deliveryId/resolve')
+  @ApiOperation({ summary: 'Decide an unknown provider outcome: SENT charges the held amount, NOT_SENT releases it' })
+  async resolveUnknown(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('deliveryId') deliveryId: string,
+    @Body() dto: ResolveUnknownOutcomeDto,
+  ) {
+    await this.authz.assertPermission(userId, PermissionKey.NOTIFICATIONS_RETRY, { workspaceId });
+    const res = await this.delivery.resolveUnknownOutcome(deliveryId, workspaceId, dto.outcome);
+    if (!res) throw new NotFoundException({ code: 'DELIVERY_NOT_FOUND', message: 'Delivery not found.' });
+    return res;
+  }
 
   private actor(user: any, req: any) {
     return {

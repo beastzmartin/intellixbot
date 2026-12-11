@@ -319,9 +319,11 @@ describe('Attendance 2.0 Platform Ecosystem Integration (Unit)', () => {
       } as any;
       const { svc, centralWallet } = buildDeliveryService();
 
+      // DEC-353: the route is decided before billing; an own-channel plan with no fallback needs no wallet at all
       const res = await (svc as any).prepareChannelBilling(
         { id: 'd1', workspaceId: 'ws-1', channel: 'EMAIL', retryCount: 0 },
         { eventKey: 'attendance.checked_in' },
+        { channel: 'EMAIL', mode: 'WORKSPACE_OWN', modeSource: 'EXPLICIT', hasWorkspaceConnection: true, connectionId: 'c1', connectionStatus: 'CONNECTED', officialPermitted: true, primary: 'WORKSPACE', fallbackPermitted: false },
       );
 
       expect(res).toMatchObject({

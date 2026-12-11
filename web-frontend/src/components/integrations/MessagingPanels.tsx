@@ -5,7 +5,7 @@ import { Copy, RefreshCw, Send } from 'lucide-react';
 import { Tabs } from '@/components/admin/kit';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { fieldErrors, integrationsApi, type Connection, type MessageLog, type WaTemplate } from '@/lib/api/integrations.api';
+import { fieldErrors, integrationsApi, type Connection, type MessageLog, type WaMappingRow, type WaTemplate } from '@/lib/api/integrations.api';
 import { HubField, HubSelect, InlineNotice, Section, SecretHint, Toggle, errorText, when } from './kit';
 
 type Notice = { tone: 'success' | 'error'; text: string } | null;
@@ -286,13 +286,28 @@ function CopyRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function WhatsAppPanel({ ws, conn, onChanged, onRemoved }: { ws: string; conn: Connection | null; onChanged: (c?: Connection) => void; onRemoved: () => void }) {
+export function WhatsAppPanel({
+  ws,
+  conn,
+  onChanged,
+  onRemoved,
+  initialTab = 'setup',
+}: {
+  ws: string;
+  conn: Connection | null;
+  onChanged: (c?: Connection) => void;
+  onRemoved: () => void;
+  initialTab?: 'setup' | 'templates' | 'messages';
+}) {
   const cfg = conn?.config || {};
-  const [tab, setTab] = useState<'setup' | 'templates' | 'messages'>('setup');
+  const [tab, setTab] = useState<'setup' | 'templates' | 'messages'>(conn ? initialTab : 'setup');
   const [f, setF] = useState({ wabaId: cfg.wabaId || '', phoneNumberId: cfg.phoneNumberId || '', apiVersion: cfg.apiVersion || 'v21.0', defaultLanguage: cfg.defaultLanguage || 'en', accessToken: '', appSecret: '', fallbackToPlatform: cfg.fallbackToPlatform !== false });
   const [webhook, setWebhook] = useState<{ callbackUrl: string; verifyToken: string | null } | null>(null);
   const [templates, setTemplates] = useState<WaTemplate[] | null>(null);
-  const [mapping, setMapping] = useState<Array<{ key: string; label: string; mapping: { name: string; language: string } | null }>>([]);
+  const [mapping, setMapping] = useState<WaMappingRow[]>([]);
+  const [mapFilter, setMapFilter] = useState('');
+  const [testTo, setTestTo] = useState('');
+  const [testTpl, setTestTpl] = useState('');
   const act = useAction(() => onChanged());
   const set = (k: string) => (v: any) => setF((x) => ({ ...x, [k]: v }));
 
@@ -354,27 +369,67 @@ export function WhatsAppPanel({ ws, conn, onChanged, onRemoved }: { ws: string; 
               </ul>
             )}
           </Section>
-          <Section title="Notifications sent from your number" hint="Pick the template for each notification. Unmapped notifications use a template with the same name as the platform one, or the platform sender.">
-            <div className="space-y-2">
-              {mapping.map((m) => (
-                <div key={m.key} className="grid items-center gap-2 sm:grid-cols-[1fr_240px]">
-                  <span className="text-[13px] text-foreground">{m.label}</span>
-                  <select
-                    aria-label={`Template for ${m.label}`}
-                    value={m.mapping ? `${m.mapping.name}|${m.mapping.language}` : ''}
-                    onChange={(e) => {
-                      const [name, language] = e.target.value ? e.target.value.split('|') : [null, null];
-                      setMapping((all) => all.map((x) => (x.key === m.key ? { ...x, mapping: name ? { name, language: language as string } : null } : x)));
-                    }}
-                    className="h-9 rounded-lg border border-input-border bg-input px-2 text-[13px] text-foreground"
-                  >
-                    <option value="">Not mapped</option>
-                    {approved.map((t) => (
-                      <option key={t.id} value={`${t.name}|${t.language}`}>
-                        {t.name} ({t.language})
-                      </option>
-                    ))}
-                  </select>
+          <Section
+            title="Notifications sent from your number"
+            hint="Every notification that can go out on WhatsApp is listed. A mapping is checked when you save: the template must be approved in Meta, in the chosen language, and need no more values than the notification provides."
+          >
+            <input
+              type="search"
+              value={mapFilter}
+              onChange={(e) => setMapFilter(e.target.value)}
+              placeholder="Filter notifications"
+              aria-label="Filter notifications"
+              className="h-9 w-full rounded-lg border border-input-border bg-input px-3 text-[13px] text-foreground sm:w-72"
+            />
+            <div className="divide-y divide-border rounded-xl border border-border">
+              {Object.entries(
+                mapping
+                  .filter((m) => !mapFilter.trim() || `${m.label} ${m.key}`.toLowerCase().includes(mapFilter.trim().toLowerCase()))
+                  .reduce<Record<string, WaMappingRow[]>>((acc, m) => {
+                    const k = m.category || 'Other';
+                    (acc[k] ||= []).push(m);
+                    return acc;
+                  }, {}),
+              ).map(([category, rows]) => (
+                <div key={category} className="px-3 py-2">
+                  <p className="pb-1 text-[11px] font-medium text-muted-foreground">{category.charAt(0) + category.slice(1).toLowerCase().replace(/_/g, ' ')}</p>
+                  {rows.map((m) => {
+                    const err = act.fields[`mappings.${m.key}`];
+                    const flag =
+                      m.validation === 'PARAMETER_MISMATCH'
+                        ? `Template needs ${m.templateParamCount} values; this notification sends ${m.providedParamCount}`
+                        : m.validation === 'TEMPLATE_NOT_APPROVED'
+                        ? `Template is ${String(m.templateStatus || '').toLowerCase()} in Meta`
+                        : m.validation === 'TEMPLATE_MISSING'
+                        ? 'Template no longer synced'
+                        : null;
+                    return (
+                      <div key={m.key} className="grid items-center gap-2 py-1.5 sm:grid-cols-[1fr_260px]">
+                        <div className="min-w-0">
+                          <span className="text-[13px] text-foreground">{m.label}</span>
+                          <span className="ml-2 font-mono text-[11px] text-muted-foreground">{m.key}</span>
+                          {(err || flag) && <p className="text-[11px] text-destructive">{err || flag}</p>}
+                        </div>
+                        <select
+                          aria-label={`Template for ${m.label}`}
+                          aria-invalid={Boolean(err || flag) || undefined}
+                          value={m.mapping ? `${m.mapping.name}|${m.mapping.language}` : ''}
+                          onChange={(e) => {
+                            const [name, language] = e.target.value ? e.target.value.split('|') : [null, null];
+                            setMapping((all) => all.map((x) => (x.key === m.key ? { ...x, mapping: name ? { name, language: language as string } : null, validation: name ? x.validation : 'UNMAPPED' } : x)));
+                          }}
+                          className="h-9 rounded-lg border border-input-border bg-input px-2 text-[13px] text-foreground"
+                        >
+                          <option value="">Not mapped</option>
+                          {approved.map((t) => (
+                            <option key={t.id} value={`${t.name}|${t.language}`}>
+                              {t.name} ({t.language}, {t.bodyParamCount} value{t.bodyParamCount === 1 ? '' : 's'})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
             </div>
@@ -387,6 +442,39 @@ export function WhatsAppPanel({ ws, conn, onChanged, onRemoved }: { ws: string; 
                 Save mapping
               </Button>
             </div>
+          </Section>
+          <Section title="Send a test message" hint="Sends one approved template from your number to the number you enter. Meta may charge your account for the conversation; Intellix.Bot does not.">
+            <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+              <input
+                value={testTo}
+                onChange={(e) => setTestTo(e.target.value)}
+                placeholder="Number with country code"
+                aria-label="Test recipient number"
+                inputMode="tel"
+                className="h-9 rounded-lg border border-input-border bg-input px-3 text-[13px] text-foreground"
+              />
+              <select aria-label="Template to test" value={testTpl} onChange={(e) => setTestTpl(e.target.value)} className="h-9 rounded-lg border border-input-border bg-input px-2 text-[13px] text-foreground">
+                <option value="">Choose a template</option>
+                {approved.map((t) => (
+                  <option key={t.id} value={`${t.name}|${t.language}`}>{t.name} ({t.language})</option>
+                ))}
+              </select>
+              <Button
+                variant="outline"
+                disabled={!testTo.trim() || !testTpl}
+                loading={act.busy === 'testwa'}
+                onClick={() => act.run('testwa', async () => {
+                  const [templateName, language] = testTpl.split('|');
+                  const r = await integrationsApi.testWhatsApp(ws, conn.id, { to: testTo.trim(), templateName, language });
+                  if (!r.ok) throw new Error(r.message);
+                  return r.message;
+                })}
+              >
+                <Send className="h-4 w-4" strokeWidth={1.5} />
+                Send test
+              </Button>
+            </div>
+            {act.fields.to && <p className="text-[11px] text-destructive">{act.fields.to}</p>}
           </Section>
         </>
       )}
@@ -423,7 +511,7 @@ export function WhatsAppPanel({ ws, conn, onChanged, onRemoved }: { ws: string; 
               autoComplete="new-password"
               hint={conn?.credentialHints.appSecret ? <SecretHint hint={conn.credentialHints.appSecret} /> : 'Used to check that webhooks really come from Meta'}
             />
-            <Toggle label="Use the platform WhatsApp sender if this number fails" checked={f.fallbackToPlatform} onChange={set('fallbackToPlatform')} hint="Opt-outs and timeouts are never resent" />
+            <Toggle label="Use the platform WhatsApp sender if this number fails" checked={f.fallbackToPlatform} onChange={set('fallbackToPlatform')} hint="Only until a sender mode is chosen in the Notification Command Center, which then decides. The platform sender is always paid from the wallet first; opt-outs and timeouts are never resent." />
           </Section>
           {conn && webhook && (
             <Section title="Webhook" hint="In your Meta app, under WhatsApp > Configuration, paste these and subscribe to the messages field">

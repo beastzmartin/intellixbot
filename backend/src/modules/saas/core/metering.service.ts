@@ -59,7 +59,7 @@ export class MeteringService {
         if (r === 'INSUFFICIENT') {
           this.logger.warn(`Usage ${reference} in ${workspaceId} was not covered by the wallet`);
         }
-        await this.lowBalance(workspaceId);
+        // Low-balance alerts are raised by WalletsService inside the debit itself (DEC-353)
       }
     } catch (err) {
       if ((err as Prisma.PrismaClientKnownRequestError).code === 'P2002') return; // Already counted
@@ -89,25 +89,6 @@ export class MeteringService {
         `${used} of ${limit} used this month. Review your plan in Billing & Subscription.`,
         `usage:${workspaceId}:${metric}:${currentPeriod()}:${level}`,
       );
-    }
-  }
-
-  private async lowBalance(workspaceId: string): Promise<void> {
-    for (const w of await this.wallets.list(workspaceId)) {
-      if (w.alertMinor === null || w.balanceMinor > w.alertMinor || w.alertedAt) continue;
-      const r = await this.prisma.wallet.updateMany({
-        where: { id: w.id, alertedAt: null },
-        data: { alertedAt: new Date() },
-      });
-      if (r.count) {
-        await this.notifyOwner(
-          workspaceId,
-          'LOW_BALANCE',
-          'Credits are running low',
-          `Your ${w.kind.toLowerCase()} balance is below its alert level.`,
-          `low:${w.id}:${Date.now()}`,
-        );
-      }
     }
   }
 

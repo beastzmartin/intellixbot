@@ -143,7 +143,7 @@ export class NotificationRecipientService {
    * Resolves active workspace administrators from owner + ADMIN/OWNER roles + custom roles
    * carrying workspace administration permissions (`settings.update` / `workspace.members.manage_roles`).
    */
-  private async resolveWorkspaceAdminUserIds(workspaceId: string, ownerId?: string | null): Promise<string[]> {
+  async resolveWorkspaceAdminUserIds(workspaceId: string, ownerId?: string | null): Promise<string[]> {
     const ids = new Set<string>();
     if (ownerId) ids.add(ownerId);
     const now = new Date();

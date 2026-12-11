@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { hmacSha256Matches, secretsMatch } from '../../../common/utils/constant-time.util';
 import { NotificationProviderService } from './notification-provider.service';
 import { NotificationUsageService } from './notification-usage.service';
 
@@ -16,6 +17,9 @@ const WHATSAPP_STATUS_RANK: Record<string, number> = {
   READ: 5,
   FAILED: 4,
 };
+
+/** Kept for callers and tests that import it from here. */
+export const verifyTokenMatches = secretsMatch;
 
 @Injectable()
 export class NotificationWebhookService {
@@ -35,14 +39,10 @@ export class NotificationWebhookService {
     const rt = await this.providers.getActiveWhatsAppRuntimeConfig();
     if (
       params.mode === 'subscribe' &&
-      rt.webhookVerifyToken &&
-      params.token &&
-      crypto.timingSafeEqual(
-        Buffer.from(String(params.token)),
-        Buffer.from(String(rt.webhookVerifyToken)),
-      )
+      typeof params.challenge === 'string' &&
+      verifyTokenMatches(params.token, rt.webhookVerifyToken)
     ) {
-      return String(params.challenge || '');
+      return params.challenge;
     }
     throw new UnauthorizedException({
       code: 'WEBHOOK_VERIFICATION_FAILED',
@@ -52,12 +52,8 @@ export class NotificationWebhookService {
 
   private verifyHmacSha256(secret: string, rawBody: Buffer | string | undefined, signatureHeader?: string): boolean {
     if (!secret) return true; // Only enforced when a signing secret is configured
-    if (!rawBody || !signatureHeader) return false;
-    const hex = signatureHeader.replace(/^sha256=/i, '').trim();
-    if (!hex) return false;
-    const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-    if (hex.length !== expected.length) return false;
-    return crypto.timingSafeEqual(Buffer.from(hex, 'utf8'), Buffer.from(expected, 'utf8'));
+    if (!rawBody) return false;
+    return hmacSha256Matches(secret, rawBody, signatureHeader);
   }
 
   async handleWhatsAppWebhook(params: {

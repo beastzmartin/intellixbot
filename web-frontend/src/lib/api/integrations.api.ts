@@ -184,9 +184,12 @@ export const integrationsApi = {
   webhookSetup: (w: string, id: string) => apiClient<{ callbackUrl: string; verifyToken: string | null; fields: string[] }>(`${ws(w)}/whatsapp/${id}/webhook`),
   syncTemplates: (w: string, id: string) => send<{ total: number; approved: number; removed: number }>('POST', `${ws(w)}/whatsapp/${id}/templates/sync`),
   templates: (w: string, id: string) => apiClient<WaTemplate[]>(`${ws(w)}/whatsapp/${id}/templates`),
-  mapping: (w: string, id: string) => apiClient<Array<{ key: string; label: string; mapping: { name: string; language: string } | null }>>(`${ws(w)}/whatsapp/${id}/mapping`),
+  mapping: (w: string, id: string) => apiClient<WaMappingRow[]>(`${ws(w)}/whatsapp/${id}/mapping`),
   saveMapping: (w: string, id: string, mappings: Array<{ eventKey: string; templateName: string | null; language?: string | null }>) =>
-    send<Array<{ key: string; label: string; mapping: { name: string; language: string } | null }>>('PUT', `${ws(w)}/whatsapp/${id}/mapping`, { mappings }),
+    send<WaMappingRow[]>('PUT', `${ws(w)}/whatsapp/${id}/mapping`, { mappings }),
+  /** One approved template from the workspace's own number. Never uses the official sender. */
+  testWhatsApp: (w: string, id: string, body: { to: string; eventKey?: string; templateName?: string; language?: string }) =>
+    send<{ ok: boolean; status: 'ACCEPTED' | 'FAILED'; message: string; errorCode: string | null; template: { name: string; language: string } }>('POST', `${ws(w)}/whatsapp/${id}/test-message`, body),
 
   messages: (w: string, o: { channel?: string; status?: string; page?: number } = {}) => apiClient<Paged<MessageLog> & { last30Days: Record<string, number> }>(`${ws(w)}/messages${q(o)}`),
   retryMessage: (w: string, id: string) => send<unknown>('POST', `${ws(w)}/messages/${id}/retry`),
@@ -216,6 +219,19 @@ export const integrationsApi = {
 };
 
 /** Field messages from a 400 response, keyed by field name. */
+/** One notification and the workspace template it is sent with (registry-driven, validated on save). */
+export interface WaMappingRow {
+  key: string;
+  label: string;
+  category?: string | null;
+  module?: string | null;
+  mapping: { name: string; language: string } | null;
+  providedParamCount?: number | null;
+  templateParamCount?: number | null;
+  templateStatus?: string | null;
+  validation?: 'UNMAPPED' | 'OK' | 'TEMPLATE_MISSING' | 'TEMPLATE_NOT_APPROVED' | 'PARAMETER_MISMATCH';
+}
+
 export function fieldErrors(err: unknown): Record<string, string> {
   const issues = (err as { errors?: any })?.errors?.fieldIssues;
   if (!Array.isArray(issues)) return {};

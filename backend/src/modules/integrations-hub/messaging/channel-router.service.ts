@@ -5,6 +5,9 @@ import { IntegrationProviderKey } from '../catalog';
 import {
   RouteDecision,
   RouteMeta,
+  RoutePlan,
+  SENDER_MODES,
+  SenderMode,
   RoutedEmail,
   RoutedWhatsApp,
   WorkspaceChannelRouter,
@@ -50,24 +53,80 @@ export class ChannelRouterService implements WorkspaceChannelRouter, OnModuleIni
     });
   }
 
-  /** May the platform carry this workspace's message after its own channel failed? */
-  private async fallbackAllowed(key: IntegrationProviderKey, connection: IntegrationConnection | null): Promise<boolean> {
-    const policy = await this.core.policy(key);
-    if (policy.requireOwnCredentials) return false;
-    if (policy.fallbackPolicy === 'NEVER_FALLBACK') return false;
-    if (policy.fallbackPolicy === 'ALWAYS_FALLBACK') return true;
+  /** Legacy rule for rows without an explicit sender mode: the connection's own fallback switch. */
+  private legacyFallback(connection: IntegrationConnection | null): boolean {
     const cfg = connection ? parseJson<Record<string, any>>(connection.configJson, {}) : {};
     return cfg.fallbackToPlatform !== false;
   }
 
-  private async decide(key: IntegrationProviderKey, workspaceId: string) {
+  private async storedMode(workspaceId: string, channel: 'EMAIL' | 'WHATSAPP'): Promise<SenderMode | null> {
+    const row = await this.prisma.notificationWorkspaceSetting
+      .findUnique({ where: { workspaceId }, select: { whatsappSenderMode: true, emailSenderMode: true } })
+      .catch(() => null);
+    const v = channel === 'EMAIL' ? row?.emailSenderMode : row?.whatsappSenderMode;
+    return v && (SENDER_MODES as readonly string[]).includes(v) ? (v as SenderMode) : null;
+  }
+
+  /**
+   * One deterministic routing decision, made before anything is sent (DEC-353):
+   * - INTELLIX_OFFICIAL: the official sender carries it; the workspace connection is not used.
+   * - WORKSPACE_OWN: only the workspace's own account; never the official sender.
+   * - WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK: own account first; the official sender only after a failure, and only
+   *   when the platform allows fallback (the wallet authorization is the delivery service's job).
+   * Rows without a stored mode keep their old behaviour: own account first when connected, official fallback
+   * unless the connection turned it off.
+   */
+  async resolveRoute(workspaceId: string, channel: 'EMAIL' | 'WHATSAPP'): Promise<RoutePlan> {
+    const key: IntegrationProviderKey = channel === 'EMAIL' ? 'SMTP' : 'WHATSAPP_CLOUD';
     const policy = await this.core.policy(key);
-    const available = await this.core.availability(key, workspaceId);
+    const available = await this.core.availability(key, workspaceId).catch(() => ({ available: false }) as { available: boolean });
     const connection = available.available ? await this.activeConnection(workspaceId, key) : null;
-    const platformBlocked = policy.requireOwnCredentials && policy.isEnabled
-      ? `This platform requires each workspace to connect its own ${key === 'SMTP' ? 'SMTP server' : 'WhatsApp Business number'}.`
-      : undefined;
-    return { connection, platformBlocked };
+    const hasConn = Boolean(connection);
+    const officialPermitted = !(policy.requireOwnCredentials && policy.isEnabled);
+    const stored = await this.storedMode(workspaceId, channel);
+    const modeSource: RoutePlan['modeSource'] = stored ? 'EXPLICIT' : 'DERIVED';
+    const mode: SenderMode =
+      stored ??
+      (hasConn
+        ? this.legacyFallback(connection) || policy.fallbackPolicy === 'ALWAYS_FALLBACK'
+          ? 'WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK'
+          : 'WORKSPACE_OWN'
+        : 'INTELLIX_OFFICIAL');
+    const label = channel === 'EMAIL' ? 'SMTP server' : 'WhatsApp Business number';
+    const fallbackPermitted =
+      mode === 'WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK' && officialPermitted && policy.fallbackPolicy !== 'NEVER_FALLBACK';
+
+    let primary: RoutePlan['primary'];
+    let blockedReason: string | undefined;
+    if (mode === 'INTELLIX_OFFICIAL') {
+      if (officialPermitted) primary = 'OFFICIAL';
+      else if (hasConn) primary = 'WORKSPACE';
+      else {
+        primary = 'NONE';
+        blockedReason = `This platform requires each workspace to connect its own ${label}.`;
+      }
+    } else if (hasConn) {
+      primary = 'WORKSPACE';
+    } else if (fallbackPermitted) {
+      primary = 'OFFICIAL';
+    } else {
+      primary = 'NONE';
+      blockedReason = officialPermitted
+        ? `The workspace sends ${channel === 'EMAIL' ? 'email' : 'WhatsApp'} only through its own ${label}, which is not connected.`
+        : `This platform requires each workspace to connect its own ${label}.`;
+    }
+    return {
+      channel,
+      mode,
+      modeSource,
+      hasWorkspaceConnection: hasConn,
+      connectionId: connection?.id ?? null,
+      connectionStatus: connection?.status ?? null,
+      officialPermitted,
+      primary,
+      fallbackPermitted: primary === 'WORKSPACE' && fallbackPermitted,
+      ...(blockedReason ? { blockedReason } : {}),
+    };
   }
 
   async hasActiveWorkspaceConnection(workspaceId: string, channel: 'EMAIL' | 'WHATSAPP'): Promise<boolean> {
@@ -82,10 +141,17 @@ export class ChannelRouterService implements WorkspaceChannelRouter, OnModuleIni
     }
   }
 
+  private async connectionFor(plan: RoutePlan): Promise<IntegrationConnection | null> {
+    if (plan.primary !== 'WORKSPACE' || !plan.connectionId) return null;
+    return this.prisma.integrationConnection.findUnique({ where: { id: plan.connectionId } });
+  }
+
   async sendEmail(meta: RouteMeta, mail: RoutedEmail): Promise<RouteDecision> {
     try {
-      const { connection, platformBlocked } = await this.decide('SMTP', meta.workspaceId);
-      if (!connection) return { handled: false, allowFallback: !platformBlocked, platformBlocked };
+      const plan = await this.resolveRoute(meta.workspaceId, 'EMAIL');
+      if (plan.primary === 'NONE') return { handled: false, allowFallback: false, platformBlocked: plan.blockedReason };
+      const connection = await this.connectionFor(plan);
+      if (!connection) return { handled: false, allowFallback: true };
       const res = await this.smtp.send(connection, mail, meta);
       const result = {
         success: res.success,
@@ -98,25 +164,28 @@ export class ChannelRouterService implements WorkspaceChannelRouter, OnModuleIni
         errorMessage: res.errorMessage,
       };
       // A timeout leaves delivery unknown; sending again elsewhere could duplicate the email
-      const allowFallback = !res.success && res.status !== 'TIMEOUT' && (await this.fallbackAllowed('SMTP', connection));
-      return { handled: true, result, allowFallback, platformBlocked };
+      const allowFallback = !res.success && res.status !== 'TIMEOUT' && plan.fallbackPermitted;
+      return { handled: true, result, allowFallback };
     } catch (err: any) {
-      this.logger.warn(`Workspace email routing failed, using the platform: ${err.message}`);
-      return { handled: false, allowFallback: true };
+      // Routing itself failed: send nothing rather than guess a sender (a paid official send needs a decision)
+      this.logger.warn(`Workspace email routing failed: ${err.message}`);
+      return { handled: false, allowFallback: false, platformBlocked: 'Email routing is unavailable right now; the message will be retried.', retryable: true };
     }
   }
 
   async sendWhatsApp(meta: RouteMeta, msg: RoutedWhatsApp): Promise<RouteDecision> {
     try {
-      const { connection, platformBlocked } = await this.decide('WHATSAPP_CLOUD', meta.workspaceId);
-      if (!connection) return { handled: false, allowFallback: !platformBlocked, platformBlocked };
+      const plan = await this.resolveRoute(meta.workspaceId, 'WHATSAPP');
+      if (plan.primary === 'NONE') return { handled: false, allowFallback: false, platformBlocked: plan.blockedReason };
+      const connection = await this.connectionFor(plan);
+      if (!connection) return { handled: false, allowFallback: true };
       const result = await this.whatsapp.send(connection, msg, meta);
       const optedOut = result.errorCode === 'RECIPIENT_OPTED_OUT';
-      const allowFallback = !result.success && !optedOut && result.status !== 'TIMEOUT' && (await this.fallbackAllowed('WHATSAPP_CLOUD', connection));
-      return { handled: true, result, allowFallback, platformBlocked };
+      const allowFallback = !result.success && !optedOut && result.status !== 'TIMEOUT' && plan.fallbackPermitted;
+      return { handled: true, result, allowFallback };
     } catch (err: any) {
-      this.logger.warn(`Workspace WhatsApp routing failed, using the platform: ${err.message}`);
-      return { handled: false, allowFallback: true };
+      this.logger.warn(`Workspace WhatsApp routing failed: ${err.message}`);
+      return { handled: false, allowFallback: false, platformBlocked: 'WhatsApp routing is unavailable right now; the message will be retried.', retryable: true };
     }
   }
 

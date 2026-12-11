@@ -8389,6 +8389,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/notifications/alerts-wallet-overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Command center overview: only the sections the caller may see (wallet, delivery, channels, actions) */
+        get: operations["WorkspaceNotificationsController_commandCenterOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/notifications/sender-modes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** WhatsApp and email sender modes, the routing in force, and which modes may be chosen */
+        get: operations["WorkspaceNotificationsController_senderModes"];
+        /** Choose the WhatsApp or email sender: official, own account, or own with official fallback */
+        put: operations["WorkspaceNotificationsController_setSenderMode"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/notifications/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Delivery trends, sender split, cost by channel (billing rights), errors, latency and reconciliation */
+        get: operations["WorkspaceNotificationsController_analytics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/notifications/deliveries/{deliveryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One delivery: route, attempts, settlement (billing rights) and the safe actions */
+        get: operations["WorkspaceNotificationsController_deliveryDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/notifications/deliveries/{deliveryId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide an unknown provider outcome: SENT charges the held amount, NOT_SENT releases it */
+        post: operations["WorkspaceNotificationsController_resolveUnknown"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/notifications/settings": {
         parameters: {
             query?: never;
@@ -21111,6 +21197,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/billing/wallet/alert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Low-balance alert for the workspace wallet (compared with the total balance) */
+        get: operations["BillingController_walletAlert"];
+        /** Set, change or turn off the low-balance alert (billing.manage) */
+        put: operations["BillingController_setWalletAlert"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/billing": {
         parameters: {
             query?: never;
@@ -22656,6 +22760,23 @@ export interface paths {
         get: operations["WorkspaceIntegrationsController_mapping"];
         put: operations["WorkspaceIntegrationsController_saveMapping"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/integrations/whatsapp/{id}/test-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send one approved template from the workspace's own number (never the official sender) */
+        post: operations["WorkspaceIntegrationsController_testWhatsApp"];
         delete?: never;
         options?: never;
         head?: never;
@@ -29259,6 +29380,17 @@ export interface components {
              */
             platform?: "WEB" | "ANDROID" | "IOS";
         };
+        SenderModeDto: {
+            /** @enum {string} */
+            channel: "EMAIL" | "WHATSAPP";
+            /** @enum {string} */
+            mode: "INTELLIX_OFFICIAL" | "WORKSPACE_OWN" | "WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK";
+            acknowledgeCharges?: boolean;
+        };
+        ResolveUnknownOutcomeDto: {
+            /** @enum {string} */
+            outcome: "SENT" | "NOT_SENT";
+        };
         WorkspaceChannelToggleItemDto: {
             /** @enum {string} */
             channel: "IN_APP" | "EMAIL" | "WHATSAPP" | "WEB_PUSH" | "MOBILE_PUSH";
@@ -32125,10 +32257,7 @@ export interface components {
             /** @description Recorded in the audit log */
             reason: string;
         };
-        WalletAlertDto: {
-            /** @description Recorded in the audit log */
-            reason: string;
-        };
+        WalletAlertDto: Record<string, never>;
         UsageRateDto: {
             /** @description Recorded in the audit log */
             reason: string;
@@ -32428,6 +32557,7 @@ export interface components {
             /** @description Write-only. */
             appSecret?: Record<string, never>;
         };
+        WhatsAppTestMessageDto: Record<string, never>;
         TemplateMappingDto: Record<string, never>;
         McpServerDto: {
             /** @description Write-only token or header value. */
@@ -45747,6 +45877,132 @@ export interface operations {
             };
         };
     };
+    WorkspaceNotificationsController_commandCenterOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceNotificationsController_senderModes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceNotificationsController_setSenderMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SenderModeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceNotificationsController_analytics: {
+        parameters: {
+            query: {
+                days: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceNotificationsController_deliveryDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                deliveryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceNotificationsController_resolveUnknown: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                deliveryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveUnknownOutcomeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     WorkspaceNotificationsController_getSettings: {
         parameters: {
             query?: never;
@@ -46314,6 +46570,11 @@ export interface operations {
                 to?: string;
                 page?: number;
                 pageSize?: number;
+                actualSender?: "INTELLIX_OFFICIAL" | "WORKSPACE_OWN";
+                billingMode?: string;
+                errorCode?: string;
+                eventPrefix?: string;
+                correlationId?: string;
             };
             header?: never;
             path: {
@@ -65621,6 +65882,11 @@ export interface operations {
                 to?: string;
                 page?: number;
                 pageSize?: number;
+                actualSender?: "INTELLIX_OFFICIAL" | "WORKSPACE_OWN";
+                billingMode?: string;
+                errorCode?: string;
+                eventPrefix?: string;
+                correlationId?: string;
             };
             header?: never;
             path?: never;
@@ -65793,6 +66059,48 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BillingController_walletAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BillingController_setWalletAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WalletAlertDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -68055,6 +68363,30 @@ export interface operations {
         };
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceIntegrationsController_testWhatsApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppTestMessageDto"];
+            };
+        };
+        responses: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,7 +1,12 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma, Wallet } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { deterministicUuid } from '../../events/deterministic-id';
+import { OutboxService } from '../../events/services/outbox.service';
 import { PlatformSettingsService } from './platform-settings.service';
+
+/** Producer tag of low-balance `billing.alert` events raised by wallet changes (consumed by WalletAlertService). */
+export const WALLET_ALERT_PRODUCER = 'saas.wallet';
 
 export type WalletKind = 'CASH' | 'PREPAID' | 'PROMO';
 export const WALLET_KINDS: WalletKind[] = ['CASH', 'PREPAID', 'PROMO'];
@@ -20,9 +25,12 @@ export interface WalletEntry {
 /** The only code that changes a wallet. Every change is one ledger row and one balance update. */
 @Injectable()
 export class WalletsService {
+  private readonly logger = new Logger(WalletsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: PlatformSettingsService,
+    @Optional() private readonly outbox?: OutboxService,
   ) {}
 
   async list(workspaceId: string): Promise<Wallet[]> {
@@ -110,9 +118,68 @@ export class WalletsService {
           data: { walletBalanceCents: balance, walletCurrency: wallet.currency },
         });
       }
+      await this.checkLowBalance(tx, workspaceId, wallet, balance, direction);
       return true;
     };
     return outer ? run(outer) : this.prisma.$transaction(run);
+  }
+
+  /**
+   * Low-balance detection, in the same transaction as the balance change, so every debit path (central-wallet
+   * commits, metering charges, admin adjustments) is covered (P0-3, DEC-353). Exactly one alert per crossing:
+   * the conditional update on `alerted_at` lets one transaction win; the `billing.alert` event is written to the
+   * outbox in that same transaction and its id comes from the crossing, so a replay is the same event.
+   *
+   * Recovery: the alert re-arms when the total balance rises above the threshold again (a recharge or credit).
+   * The workspace threshold (customer-managed, total of all wallet kinds) replaces the older per-wallet-kind
+   * threshold (Super Admin) for that workspace; without a workspace threshold the per-kind one still works.
+   */
+  private async checkLowBalance(tx: Tx, workspaceId: string, wallet: Wallet, balanceAfter: number, direction: 'CREDIT' | 'DEBIT') {
+    const now = new Date();
+    const cfg = await tx.walletAlertConfig.findUnique({ where: { workspaceId } });
+    if (cfg && cfg.thresholdMinor !== null) {
+      const agg = await tx.wallet.aggregate({ where: { workspaceId }, _sum: { balanceMinor: true } });
+      const total = agg._sum.balanceMinor || 0;
+      if (direction === 'DEBIT' && total <= cfg.thresholdMinor) {
+        const won = await tx.walletAlertConfig.updateMany({
+          where: { id: cfg.id, alertedAt: null },
+          data: { alertedAt: now, lastAlertAt: now, lastAlertBalanceMinor: total, alertCount: { increment: 1 } },
+        });
+        if (won.count === 1) await this.emitLowBalance(tx, workspaceId, `ws:${cfg.id}:${now.getTime()}`, 'TOTAL_BALANCE');
+      } else if (total > cfg.thresholdMinor && cfg.alertedAt) {
+        await tx.walletAlertConfig.updateMany({ where: { id: cfg.id, alertedAt: { not: null } }, data: { alertedAt: null } });
+      }
+      return;
+    }
+    if (direction !== 'DEBIT' || wallet.alertMinor === null || balanceAfter > wallet.alertMinor || wallet.alertedAt) return;
+    const won = await tx.wallet.updateMany({ where: { id: wallet.id, alertedAt: null }, data: { alertedAt: now } });
+    if (won.count === 1) await this.emitLowBalance(tx, workspaceId, `kind:${wallet.id}:${now.getTime()}`, 'WALLET_KIND', wallet.kind);
+  }
+
+  private async emitLowBalance(tx: Tx, workspaceId: string, crossingKey: string, basis: 'TOTAL_BALANCE' | 'WALLET_KIND', kind?: string) {
+    if (!this.outbox) {
+      this.logger.warn(`Low-balance alert for ${workspaceId} not queued: no outbox.`);
+      return;
+    }
+    // A signal only (no amounts, no spending authority); the consumer reads balances itself
+    await this.outbox.recordEvent(
+      {
+        eventId: deterministicUuid(`billing.alert:low:${crossingKey}`),
+        eventType: 'billing.alert',
+        workspaceId,
+        actorId: null,
+        resourceType: 'workspace',
+        resourceId: workspaceId,
+        data: {
+          _producer: WALLET_ALERT_PRODUCER,
+          alertType: 'LOW_BALANCE',
+          title: 'Wallet balance is low',
+          basis,
+          ...(kind ? { walletKind: kind } : {}),
+        },
+      },
+      tx,
+    );
   }
 
   /** Spends promotional credits first, then prepaid, then money. All or nothing. */

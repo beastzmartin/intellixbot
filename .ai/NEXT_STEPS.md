@@ -1,5 +1,12 @@
 # Prioritized Next Steps Queue
 
+## Notification Command Center (`DEC-353`)
+
+1. Signed-in browser check of `/alerts-wallet` (all views; a billing-less admin; a logs-less admin).
+2. In a test workspace: one official and one own-account send per channel, and a fallback with an empty wallet (must not send officially).
+3. Commit the mobile Alerts & wallet screen together with the More hub (DEC-336) from the main checkout.
+4. Optional: Meta Embedded Signup (NCC-L1), stored policy decision per delivery (NCC-L3).
+
 ## Completion Engine 2.0 follow-ups (2026-12-11)
 
 1. **Owner**: approve a camera module and a signature-capture approach for mobile (CMP-015).

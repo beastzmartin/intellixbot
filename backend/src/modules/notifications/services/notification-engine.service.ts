@@ -1274,6 +1274,8 @@ export class NotificationEngineService implements OnModuleInit {
               module: desc?.module || 'SYSTEM',
               isMandatory: evalPolicy.isMandatory,
               bypassQuota: canonicalEventKey.startsWith('account.') && evalPolicy.isMandatory,
+              // Quota alerts never raise further quota alerts (loop guard)
+              ...(meta.quotaAlert === true ? { quotaAlert: true } : {}),
               safeVariables,
               // Automation deliveries never pay for anything implicitly: only their explicit fallback, and no
               // platform charge at all (owner decision DEC-215)

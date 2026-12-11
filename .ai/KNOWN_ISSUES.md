@@ -1,5 +1,12 @@
 ## 98. Completion & Approval Engine 2.0 (2026-12-11, `DEC-347..350`)
 
+## Notification Command Center (`2026-12-11`, `DEC-353`)
+
+- **NOTIF-P0-1..P0-4, P1-1..P1-5, P2-1, P2-2**: `RESOLVED`. **P1-6 (mobile)**: built, waiting for the uncommitted More hub (DEC-336). **P2-3**: partial (`NCC-L1` no Meta Embedded Signup).
+- **NCC-X1..X8**: `RESOLVED` (webhook crash paths, unsafe manual retry, bodies in delivery lists, unreturned included allowance, routing-error fallback, `settledMinor`).
+- **NCC-L2..L5**: quota counters not split official vs own; per-delivery policy decision not stored; selected wallet-alert recipients API-only; reused settings editor styling.
+- **NCC-V1**: no signed-in browser walkthrough or live chargeable send yet.
+
 - **CMP-001..011 (`RESOLVED`)**: findings F1–F13 of `docs/audits/COMPLETION_ENGINE_2_REMEDIATION_REPORT.md` (Evidence V2 dropped, readiness leak and side effect, proof review overwrite, proof submit scope, reopen of open tasks and proof reuse, false success under concurrency, unvalidated DONE status, general permission bypass flag, approved completion marked done when it was not).
 - **CMP-012 (`RESOLVED`)**: an edit that also completes is now one transaction (DEC-352); move/label changes must be saved separately (`COMPLETE_SEPARATELY`).
 - **CMP-013 (`DECIDED`)**: workspace owners keep the ability to review their own proof (DEC-351).
