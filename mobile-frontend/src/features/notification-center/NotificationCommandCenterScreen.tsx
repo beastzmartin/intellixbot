@@ -20,7 +20,7 @@ import {ActionSheet, Group, Message, Page, Row, RowAction, Skeleton, type SheetI
 import {useScope} from '../workspaces';
 
 import {loadOverview, loadRecentFailures, loadSenderModes, loadWalletAlert, setLowBalanceThreshold, setSenderMode, setSpendPaused} from './api';
-import {formatMoney, modeMayCharge, parseAmount, routeLabel, SENDER_LABEL, topActions, visibleSections} from './logic';
+import {deliveryDetail, deliveryErrorLabel, eventLabel, formatMoney, officialStatus, modeMayCharge, parseAmount, routeLabel, SENDER_LABEL, topActions, visibleSections} from './logic';
 import type {ChannelModes, SenderMode} from './schemas';
 
 type Pending =
@@ -210,9 +210,9 @@ export function NotificationCommandCenterScreen(): React.JSX.Element {
       {ch != null && (
         <Group title="Channel health">
           <Row label="Your WhatsApp number" status={ch.whatsapp.workspace == null ? {tone: 'neutral', label: 'Not connected'} : {tone: ch.whatsapp.workspace.status === 'CONNECTED' ? 'success' : 'danger', label: ch.whatsapp.workspace.status === 'CONNECTED' ? 'Connected' : 'Needs attention'}} detail={ch.whatsapp.workspace?.lastError ?? (ch.whatsapp.workspace ? `${ch.whatsapp.workspace.templates.approved} approved templates, ${ch.whatsapp.workspace.mappedEvents} notifications mapped` : null)} />
-          <Row label="Official WhatsApp" status={{tone: ch.whatsapp.official.emergencyStopped ? 'danger' : ch.whatsapp.official.enabled ? 'success' : 'neutral', label: ch.whatsapp.official.emergencyStopped ? 'Stopped by platform' : ch.whatsapp.official.enabled ? 'Available' : 'Unavailable'}} />
+          <Row label="Official WhatsApp" status={officialStatus(ch.whatsapp.official)} />
           <Row label="Your SMTP server" status={ch.email.workspace == null ? {tone: 'neutral', label: 'Not connected'} : {tone: ch.email.workspace.status === 'CONNECTED' ? 'success' : 'danger', label: ch.email.workspace.status === 'CONNECTED' ? 'Connected' : 'Needs attention'}} />
-          <Row label="Official email" status={{tone: ch.email.official.enabled ? 'success' : 'neutral', label: ch.email.official.enabled ? 'Available' : 'Unavailable'}} />
+          <Row label="Official email" status={officialStatus(ch.email.official)} />
           <Row label="Push" status={{tone: ch.mobilePush.enabled && ch.mobilePush.configured ? 'success' : 'neutral', label: ch.mobilePush.enabled && ch.mobilePush.configured ? 'Available' : 'Not set up'}} />
         </Group>
       )}
@@ -231,7 +231,7 @@ export function NotificationCommandCenterScreen(): React.JSX.Element {
           ) : failures.data.items.length === 0 ? (
             <Row icon="shield" label="No failed deliveries" />
           ) : (
-            failures.data.items.map(d => <Row key={d.id} label={d.eventKey} detail={`${d.channel.toLowerCase()} · ${d.recipientMasked} · ${new Date(d.createdAt).toLocaleString()}`} status={{tone: 'danger', label: d.errorCode ?? 'Failed'}} />)
+            failures.data.items.map(d => <Row key={d.id} label={eventLabel(d.eventKey)} detail={deliveryDetail(d.channel, d.recipientMasked, d.createdAt)} status={{tone: 'danger', label: deliveryErrorLabel(d.errorCode)}} />)
           )}
         </Group>
       )}
