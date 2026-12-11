@@ -16,6 +16,8 @@ All notable changes, architectural decisions, and project milestones are recorde
 - Fixed: a completion status must be a DONE status of the task's own workspace at the moment of completion; approved completions that do not complete the task are no longer recorded as done.
 - Added: optional `idempotencyKey`, `expectedProofVersion`, `completionCycle` on proof submission and `proofId` on review; readiness contract fields (`readiness`, `requirements`, `proof.verificationMode`, `nextAction`); read-only `report-completion-integrity.ts`.
 - Migration: `20270118000000_task_completion_cycle` (additive).
+- Fixed: an edit that also completes the task is saved and completed in one transaction; when completion is refused nothing of the edit is kept. Moves and label changes are saved separately (`COMPLETE_SEPARATELY`).
+- Added (mobile): evidence capture in the proof panel — GPS reading, form answers, photo slots from the task's photos; live-camera slots and signatures point to the web app.
 
 ### Added & Fixed — Notifications overhaul and member lifecycle alerts (2026-12-10)
 

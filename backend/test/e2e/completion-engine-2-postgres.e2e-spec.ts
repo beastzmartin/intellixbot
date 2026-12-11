@@ -231,6 +231,48 @@ describe('Completion Engine 2.0 PostgreSQL E2E', () => {
     expect(row.statusId).not.toBe(done.id);
   });
 
+  it('an edit that turns on a rule blocking completion rolls back entirely', async () => {
+    const t = await createTask();
+    const done = await fx.prisma.taskStatus.findFirstOrThrow({ where: { workspaceId: fx.wsA1Id, category: 'DONE' } });
+    const res = await fx.call(fx.actors.orgAOwner.token, 'patch', `/tasks/${t.id}`, {
+      title: 'Renamed with proof rule',
+      requiresCompletionProof: true,
+      completionProofTypes: ['COMMENT'],
+      statusId: done.id,
+    });
+    expect(res.status).toBe(400);
+    expect(body(res).code).toBe('COMPLETION_PROOF_REQUIRED');
+    const row = await fx.prisma.task.findUniqueOrThrow({ where: { id: t.id } });
+    expect(row.title).toBe(t.title);
+    expect(row.requiresCompletionProof).toBe(false);
+    expect(row.completedAt).toBeNull();
+    expect(await fx.prisma.taskActivity.count({ where: { taskId: t.id, activityType: 'task.title.updated' } })).toBe(0);
+  });
+
+  it('an edit that also completes is saved and completed in one commit', async () => {
+    const t = await createTask();
+    const done = await fx.prisma.taskStatus.findFirstOrThrow({ where: { workspaceId: fx.wsA1Id, category: 'DONE' } });
+    const out = await fx.ok(fx.actors.orgAOwner.token, 'patch', `/tasks/${t.id}`, { title: 'Final title', statusId: done.id });
+    expect(unwrap(out).status?.category).toBe('DONE');
+    const row = await fx.prisma.task.findUniqueOrThrow({ where: { id: t.id } });
+    expect(row.title).toBe('Final title');
+    expect(row.statusId).toBe(done.id);
+    expect(row.completedAt).not.toBeNull();
+    expect(await fx.prisma.taskActivity.count({ where: { taskId: t.id, activityType: 'task.completed' } })).toBe(1);
+    expect(await fx.prisma.outboxEvent.count({ where: { aggregateId: t.id, eventType: 'task.completed' } })).toBe(1);
+  });
+
+  it('a move combined with completion is refused before anything is saved', async () => {
+    const t = await createTask();
+    const done = await fx.prisma.taskStatus.findFirstOrThrow({ where: { workspaceId: fx.wsA1Id, category: 'DONE' } });
+    const res = await fx.call(fx.actors.orgAOwner.token, 'patch', `/tasks/${t.id}`, { projectId: null, statusId: done.id });
+    expect(res.status).toBe(400);
+    expect(body(res).code).toBe('COMPLETE_SEPARATELY');
+    const row = await fx.prisma.task.findUniqueOrThrow({ where: { id: t.id } });
+    expect(row.projectId).toBe(fx.projPublicId);
+    expect(row.completedAt).toBeNull();
+  });
+
   it('a DONE status of another workspace cannot be used to complete', async () => {
     const t = await createTask();
     const foreign = await fx.prisma.taskStatus.findFirst({

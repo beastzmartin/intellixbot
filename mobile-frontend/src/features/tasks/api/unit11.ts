@@ -125,6 +125,10 @@ export interface ProofAttachmentInput {
   mimeType: string;
   sizeBytes: number;
   mediaType?: 'PHOTO' | 'VIDEO' | 'DOCUMENT' | 'VOICE_NOTE' | 'FILE';
+  /** Evidence v2 photo slot key (before, after, …). */
+  slot?: string;
+  /** Where the file came from; files already on the task are FILE. */
+  captureSource?: 'CAMERA' | 'GALLERY' | 'FILE';
 }
 
 /** POST /tasks/{id}/completion-proof (task.update + project edit). Online only. */

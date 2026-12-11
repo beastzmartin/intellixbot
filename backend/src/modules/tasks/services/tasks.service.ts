@@ -3295,6 +3295,30 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    // An edit that also completes the task is saved in one transaction with the completion. A move and label changes
+    // are written by their own services outside it, so they cannot be undone if the completion is refused: those
+    // are saved first, in their own request.
+    if (dto.statusId && dto.statusId !== task.statusId && this.completionEngine) {
+      const target = await this.prisma.taskStatus.findUnique({ where: { id: dto.statusId }, select: { category: true } });
+      if (target?.category === 'DONE') {
+        const targetProj = dto.projectId !== undefined ? dto.projectId || null : task.projectId;
+        const moving = targetProj !== task.projectId || Boolean(dto.taskListId && dto.taskListId !== task.taskListId);
+        const currentLabels = new Set<string>((task.labels || []).map((l: any) => l.labelId || l.label?.id).filter(Boolean));
+        const relabeling =
+          Boolean(dto.inlineTags?.length) ||
+          (dto.labelIds !== undefined &&
+            (dto.labelIds.length !== currentLabels.size || dto.labelIds.some((id) => !currentLabels.has(id))));
+        if (moving || relabeling) {
+          throw new BadRequestException({
+            code: 'COMPLETE_SEPARATELY',
+            message: moving
+              ? 'Save the move first, then complete the task.'
+              : 'Save the label changes first, then complete the task.',
+          });
+        }
+      }
+    }
+
     // Handle explicit Project / TaskList move safely first if target changed
     if (dto.projectId !== undefined || dto.taskListId !== undefined) {
       const targetProjId = dto.projectId !== undefined ? dto.projectId || null : task.projectId;
@@ -3516,6 +3540,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     // Moving a completed task back to an open status is a reopen: it starts the next completion cycle
     const leavingDone = Boolean(newStatusCategory && task.status?.category === 'DONE' && newStatusCategory !== 'DONE');
 
+    // Set when this edit also completed the task inside the transaction below
+    let completedInEdit: { completedTask: any; previousCategory: string } | null = null;
     const updated = await this.prisma.$transaction(async (tx) => {
       const res = await tx.task.update({
         where: { id: taskId },
@@ -3700,8 +3726,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       await logScalarDiff('requiresApproval', 'task.updated', task.requiresApproval, dto.requiresApproval);
       await logScalarDiff('requiresCompletionProof', 'task.updated', task.requiresCompletionProof, dto.requiresCompletionProof);
 
+      // Completing as part of this edit: checked against the edited task and written in the same commit. A refused
+      // completion throws here, which rolls the whole edit back.
+      if (pendingDoneStatusId && this.completionEngine) {
+        const done = await this.completionEngine.completeInTransaction(tx, userId, taskId, pendingDoneStatusId);
+        if (!done.deferred) completedInEdit = { completedTask: done.completedTask, previousCategory: done.previousCategory };
+      }
+
       return res;
-    });
+    }, pendingDoneStatusId ? { timeout: 30_000, maxWait: 15_000 } : undefined);
 
     // Post-transaction non-destructive sync via modular services
     if ((dto.labelIds !== undefined || dto.inlineTags !== undefined) && this.labelsService) {
@@ -3903,7 +3936,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
+    if (completedInEdit && this.completionEngine) {
+      const { completedTask, previousCategory } = completedInEdit;
+      return this.completionEngine.finishTransactionalCompletion(userId, completedTask, previousCategory);
+    }
     if (pendingDoneStatusId && this.completionEngine) {
+      // Only an automatically granted approval was missing: the engine records it and completes after the commit
       return this.completionEngine.completeTaskAuthoritatively(userId, taskId, {
         targetDoneStatusId: pendingDoneStatusId,
         source: 'MANUAL',

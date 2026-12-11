@@ -21,7 +21,7 @@ The remediation is **not production-ready yet** only for the reasons in §15 (de
 | F5 | Proof submission checked only workspace-level `TASK_UPDATE`; allowed on DONE tasks | engine `submitCompletionProof` | VERIFIED AND FIXED (FIX-04) |
 | F6 | Without evidence rules a SUBMITTED proof satisfies the gate | engine readiness §6 | VERIFIED — kept as the documented `AUTO_VALIDATE` mode; manual review is the existing `requireApproval` rule (FIX-05) |
 | F7 | Reopen did not check the task was DONE and kept old proof/client approval | `tasks.service.ts` `reopenTask`, `updateTask` DONE→open | VERIFIED AND FIXED (FIX-06) |
-| F8 | "Edit + DONE" saved the edit, then completion failed | `tasks.service.ts` `updateTask` | VERIFIED BUT PARTIALLY FIXED (FIX-07, see §16) |
+| F8 | "Edit + DONE" saved the edit, then completion failed | `tasks.service.ts` `updateTask` | VERIFIED AND FIXED (FIX-07, follow-up 2026-12-11) |
 | F9 | Process-local `activeCompletions` returned the open task as success to a concurrent request | engine `completeTaskAuthoritatively` | VERIFIED AND FIXED (FIX-08) |
 | F10 | Proof version `count + 1` outside a transaction | engine `submitCompletionProof` | VERIFIED AND FIXED (FIX-09) |
 | F11 | `targetDoneStatusId` trusted without workspace/category check, silent fallback to another DONE status | engine, `approval-actions.service.ts` `COMPLETE_TASK` | VERIFIED AND FIXED (FIX-10) |
@@ -51,7 +51,7 @@ The remediation is **not production-ready yet** only for the reasons in §15 (de
 - **FIX-04** — submission requires `assertTaskReadable(..., TASK_UPDATE)` on the task (scope-aware), the project edit action, an open non-archived task and the current cycle.
 - **FIX-05** — `resolveProofVerificationMode`: `NONE` / `AUTO_VALIDATE` (`requiresCompletionProof` or evidence rules) / `MANUAL_REVIEW` (`evidenceRules.requireApproval`). No new flag: existing behaviour is preserved and the existing admin setting turns manual review on. Exposed as `proof.verificationMode` in readiness.
 - **FIX-06** — `tasks.completion_cycle` (starts at 1). An executed reopen (`reopenTask` or `updateTask` DONE→open) increments it in the same write, resets the task's proof fields and a client approval that was `APPROVED`. Proofs carry their cycle; readiness and review read only the current cycle; history stays in `GET /completion-proofs`. `reopenTask` refuses a non-DONE task (409 `TASK_NOT_COMPLETED`) and writes conditionally on `status DONE + cycle`, so of concurrent reopens exactly one wins. The REOPEN approval gate still runs first; a pending reopen approval does not change the cycle.
-- **FIX-07** — `assertCompletionAllowed` runs before `updateTask` writes anything when the same request also moves the task to DONE; a blocked completion refuses the whole edit. An automatically-granted approval does not count as missing.
+- **FIX-07** — an edit that also moves the task to DONE is completed inside `updateTask`'s own transaction (`completeInTransaction`): readiness is evaluated with the transaction client, so it sees the edit (custom fields, proof and approval settings, approval drift), and the DONE write commits with the edit. A refused completion throws inside the transaction and nothing of the edit is kept. Side effects run after the commit (`finishTransactionalCompletion`). Approvals are not invalidated from inside the transaction. When the only thing missing is an approval a published rule grants automatically, completion runs after the commit as before (the approval engine needs its own transaction). A project/list move or label changes combined with completion are refused up front with 400 `COMPLETE_SEPARATELY`, because their services write outside the transaction. The read-only `assertCompletionAllowed` stays as an early answer.
 - **FIX-08** — completion writes with one conditional `updateMany` (`status not DONE`, same `completionCycle`, not archived/deleted) on every server; the loser re-reads and returns the real completed task (no events) or 409 `COMPLETION_CYCLE_CHANGED`. A concurrent call in the same process gets 409 `COMPLETION_IN_PROGRESS` (`retryable: true`); nested calls from the completion's own side effects are recognised with `AsyncLocalStorage` and are not treated as a second request.
 - **FIX-09** — proof submission runs in one interactive transaction with `SELECT … FOR UPDATE` on the task row: cycle and stale-version checks, supersede open proof, `MAX(version)+1`, create, task proof fields, activity. A unique-key race becomes 409 `PROOF_VERSION_CONFLICT` (`retryable`). Optional `idempotencyKey` (unique per task): same key + same payload replays, different payload → 409 `IDEMPOTENCY_KEY_REUSED`.
 - **FIX-10** — `resolveDoneStatus`: a requested DONE status must exist, belong to the task's workspace and have category `DONE` at execution time, else 409 `INVALID_COMPLETION_STATUS` and nothing is written; no silent fallback. Without a requested status the workspace's first DONE status is used, as before.
@@ -65,10 +65,10 @@ Final approval execution (§19): `skipPermissionCheck` is honoured only for `CHE
 
 ## 7. Files modified
 
-Backend: `prisma/schema.prisma`, `prisma/migrations/20270118000000_task_completion_cycle/`, `prisma/rollbacks/20270118000000_task_completion_cycle.down.sql`, `src/modules/tasks/domain/completion-lifecycle.ts` (new), `src/modules/tasks/services/task-completion-engine.service.ts`, `src/modules/tasks/services/tasks.service.ts`, `src/modules/tasks/controllers/tasks.controller.ts`, `src/modules/tasks/dto/task.dto.ts`, `src/modules/approvals/services/approval-gate.service.ts`, `approval-actions.service.ts`, `approvals.service.ts`, `src/scripts/report-completion-integrity.ts` (new). Tests: `test/unit/completion-engine-2.spec.ts` (new), `test/e2e/completion-engine-2-postgres.e2e-spec.ts` (new), `test/unit/prompt4-assignment-overrides-automation.spec.ts`, `test/unit/tasks.service.spec.ts`.
+Backend: `prisma/schema.prisma`, `prisma/migrations/20270118000000_task_completion_cycle/`, `prisma/rollbacks/20270118000000_task_completion_cycle.down.sql`, `src/modules/tasks/domain/completion-lifecycle.ts` (new), `src/modules/tasks/services/task-completion-engine.service.ts`, `src/modules/tasks/services/tasks.service.ts`, `src/modules/tasks/controllers/tasks.controller.ts`, `src/modules/tasks/dto/task.dto.ts`, `src/modules/approvals/services/approval-gate.service.ts`, `approval-actions.service.ts`, `approvals.service.ts`, `approval-engine.service.ts` (transaction client for `completionState`), `src/modules/custom-fields/services/custom-fields.service.ts` (transaction client for `missingRequired`/`contextOfTask`), `src/scripts/report-completion-integrity.ts` (new). Tests: `test/unit/completion-engine-2.spec.ts` (new), `test/e2e/completion-engine-2-postgres.e2e-spec.ts` (new), `test/unit/prompt4-assignment-overrides-automation.spec.ts`, `test/unit/tasks.service.spec.ts`.
 Contracts: `contracts/api/openapi.json` (+16 lines, only new optional fields), `mobile-frontend/src/api/generated/openapi.ts`.
 Web: `src/hooks/useTaskCompletionAction.tsx`, `src/components/tasks/TaskProofModal.tsx`, `src/lib/api/tasks.api.ts`.
-Mobile: `src/features/tasks/api/unit11.ts`, `unit11Schemas.ts`.
+Mobile: `src/features/tasks/api/unit11.ts`, `unit11Schemas.ts`, `collab/evidenceDraft.ts` (new), `detail/ProofPanel.tsx`, `detail/CompletionSheet.tsx`, `tests/unit/part11/evidence-draft.test.ts` (new).
 
 **Left untouched because of other sessions' uncommitted work in the main folder**: everything in the main checkout. The main folder (`feat/mobile-app`) holds ~250 uncommitted files from other sessions, including `backend/src/modules/tasks/dto/task.dto.ts` (one `@IsISO8601` on bulk due dates — different hunk), `contracts/api/openapi.json`, `mobile-frontend/src/api/generated/openapi.ts`, `mobile-frontend/src/features/tasks/api/tasks.ts` and the `.ai/` files. Merging this branch needs hunk-level care on those files.
 
@@ -89,8 +89,8 @@ No backfill. Every existing row gets cycle 1. History before the migration canno
 
 - `POST /tasks/{id}/completion-proof`: optional `evidence` (now validated as object and forwarded), `expectedProofVersion`, `completionCycle`, `idempotencyKey`.
 - `POST /tasks/{id}/completion-proofs/review`: optional `proofId`.
-- `GET /tasks/{id}/completion-readiness`: now 403 for callers who cannot read the task; adds `completionCycle`, `isCompleted`, `readiness {state,totalRequirements,satisfiedRequirements}`, `requirements[{key,status}]`, `proof {required,verificationMode,status,version,latest}`, `approval`, `clientApproval`, `nextAction {type,allowed}`. Existing fields unchanged; `blockers[].metadata.latestProof` is now a summary.
-- New 409 codes: `COMPLETION_IN_PROGRESS`, `COMPLETION_CYCLE_CHANGED`, `INVALID_COMPLETION_STATUS`, `TASK_ALREADY_COMPLETED`, `TASK_NOT_COMPLETED`, `TASK_ARCHIVED`, `PROOF_ALREADY_REVIEWED`, `PROOF_VERSION_CONFLICT`, `IDEMPOTENCY_KEY_REUSED`, `APPROVAL_EXECUTION_BLOCKED` (execution log only). New 400 codes: `EVIDENCE_INVALID`, `EVIDENCE_LOCATION_INVALID`, `EVIDENCE_SIGNATURE_INVALID`. Existing `APPROVAL_SUBMITTED` / `APPROVAL_PENDING` (409), `COMPLETION_EVIDENCE_INCOMPLETE`, `SUBMIT_FOR_APPROVAL` unchanged.
+- `GET /tasks/{id}/completion-readiness`: now 403 for callers who cannot read the task; adds `completionCycle`, `isCompleted`, `readiness {state,totalRequirements,satisfiedRequirements}`, `requirements[{key,status}]`, `proof {required,verificationMode,status,version,latest,evidenceRules}`, `approval`, `clientApproval`, `nextAction {type,allowed}`. Existing fields unchanged; `blockers[].metadata.latestProof` is now a summary.
+- New 400 code `COMPLETE_SEPARATELY` (edit + complete with a move or label change). New 409 codes: `COMPLETION_IN_PROGRESS`, `COMPLETION_CYCLE_CHANGED`, `INVALID_COMPLETION_STATUS`, `TASK_ALREADY_COMPLETED`, `TASK_NOT_COMPLETED`, `TASK_ARCHIVED`, `PROOF_ALREADY_REVIEWED`, `PROOF_VERSION_CONFLICT`, `IDEMPOTENCY_KEY_REUSED`, `APPROVAL_EXECUTION_BLOCKED` (execution log only). New 400 codes: `EVIDENCE_INVALID`, `EVIDENCE_LOCATION_INVALID`, `EVIDENCE_SIGNATURE_INVALID`. Existing `APPROVAL_SUBMITTED` / `APPROVAL_PENDING` (409), `COMPLETION_EVIDENCE_INCOMPLETE`, `SUBMIT_FOR_APPROVAL` unchanged.
 
 ## 11. Permission and lifecycle changes
 
@@ -103,7 +103,7 @@ No backfill. Every existing row gets cycle 1. History before the migration canno
 ## 12. Web and mobile
 
 Web: double-click guard on complete/reopen; `COMPLETION_IN_PROGRESS` / `COMPLETION_CYCLE_CHANGED` / `TASK_NOT_COMPLETED` refresh the task instead of showing a stale state; proof submit sends an idempotency key per attempt; review sends `proofId`; stale-proof 409s reload the proof history; readiness type extended. No layout changes.
-Mobile: request types gain the new optional fields; readiness schema accepts the new contract (optional fields). The mobile completion sheet already re-reads readiness on every open and on failure and guards double taps. Mobile evidence capture UI does not exist yet (pre-existing roadmap item), so nothing sends Evidence V2 from mobile.
+Mobile: request types gain the new optional fields; readiness schema accepts the new contract. The completion sheet passes the task's evidence rules (`proof.evidenceRules`, site coordinates dropped on parse) to `ProofPanel`, which now captures one GPS reading through the existing location adapter, form answers (text, number, yes/no, choice, date) and photo slots from the task's photos (`collab/evidenceDraft.ts` mirrors the server checks), sends an idempotency key per submission and `proofId` on review, and re-reads on stale 409s.
 
 ## 13. Automated test results
 
@@ -115,7 +115,7 @@ Runs on 2026-12-11 (local PostgreSQL 16, own database `task_management_completio
 | Backend unit + integration (97 suites) | 1035/1036, the one failure a stale reopen assertion (`tasks.service.spec.ts` reopened an open task); updated → passes |
 | New `test/unit/completion-engine-2.spec.ts` | 34/34 |
 | Affected unit suites after final edits (5 suites) | 83/83 |
-| E2E `completion-engine-2-postgres` | 8/8 |
+| E2E `completion-engine-2-postgres` | 8/8, then 11/11 after the FIX-07 follow-up |
 | E2E `task-location-postgres` | 10/10 |
 | E2E `hierarchy-baseline-postgres` | 4/4 |
 | E2E `prompt6-teams-roles-approvals-postgres` | 2/2 |
@@ -123,6 +123,9 @@ Runs on 2026-12-11 (local PostgreSQL 16, own database `task_management_completio
 | E2E `prompt4-assignment-overrides-automation-postgres` | 2/2 |
 | E2E `approvals` | 53/54 — the failing case (`holds starting… assignments`, assignment answers 403 instead of 409) fails identically on unchanged `ec37419`: pre-existing |
 | E2E `part08b-http` | 0/1 — fails identically on unchanged `ec37419`: pre-existing |
+| Follow-up full backend unit + integration | 97 suites, 1036/1036 |
+| Follow-up `approvals` E2E | 52/54: the pre-existing assignment case, and "handles many decisions at the same moment" which timed out at 60 s under load but passes alone in ~30 s twice; on unchanged `ec37419` the same case times out at 60 s alone |
+| Mobile full suite (follow-up) | 67 suites passed, 12 env-gated skipped; 1126 passed |
 | Web `tsc` | 0 errors (no component tests exist for these files) |
 | Mobile `tsc`, `tests/unit/part11`, `check:api-drift` | 0 errors, 75/75, OK |
 | Migration on a fresh database | applied cleanly |
@@ -135,14 +138,15 @@ PostgreSQL E2E over HTTP (`completion-engine-2-postgres.e2e-spec.ts`): 6 paralle
 
 ## 15. Remaining blockers / product decisions
 
-- **REQUIRES PRODUCT DECISION**: workspace owners may review their own proof (pre-existing). Under strict separation of duties this should be an explicit per-workspace policy; removing it would deadlock single-person workspaces using manual review.
+- **Decided by the owner (2026-12-11)**: workspace owners keep the ability to review their own proof (DEC-351).
 - **REQUIRES MIGRATION**: production needs `prisma migrate deploy` (additive) via `deploy-backend.sh`.
 - **Owner action**: merge/push and deploy; only a local commit on the fix branch was made.
 - **Pre-existing, not caused here**: `approvals.e2e-spec.ts` assignment-hold case (403 vs 409) and `part08b-http.e2e-spec.ts` fail on unchanged `ec37419` as well.
 
 ## 16. Known limitations
 
-- FIX-07 residual: the preflight checks completion against the task as it is before the edit. If the same request changes something that newly blocks completion (e.g. an approval-material field invalidating an existing approval), the edit can still be saved and the completion refused. Fully atomic edits need the 8,600-line `updateTask` to run on one transaction client end to end; out of scope here.
+- An edit that also completes cannot include a project/list move or label changes (400 `COMPLETE_SEPARATELY`); those are saved first in their own request.
+- Mobile evidence capture covers GPS, form answers and photo slots filled from the task's own photos. Slots that demand a live camera capture and signatures cannot be captured in this build (no camera module, DEC-132; no approved library to save a drawing as a file); the app says so and points to the web app instead of sending incomplete evidence.
 - Readiness counts required custom fields only while some are missing (the custom-fields service returns only the missing ones).
 - Idempotency keys exist for proof submission; completion and reopen are idempotent by state (a retried completion returns the DONE task; a retried reopen answers 409 `TASK_NOT_COMPLETED`), review replays an identical decision, approval decisions keep their existing keys.
 - Realtime/notifications: unchanged; events are still written to the existing transactional outbox after the completion write (not inside one transaction with it).
@@ -172,7 +176,7 @@ Redeploy the previous backend image. The migration is additive, so the old code 
 - [x] Task-level proof submission authorization (unit)
 - [x] Manual review not bypassed by SUBMITTED (unit)
 - [x] Reopen starts a new cycle; old proof does not count (unit + E2E)
-- [~] Blocked edit + complete does not persist (fixed for blockers present before the edit; residual §16)
+- [x] Blocked edit + complete does not persist (in one transaction; E2E incl. a rule switched on in the same edit)
 - [x] No false success under concurrency (unit + E2E)
 - [x] Unique proof versions under concurrency (E2E)
 - [x] DONE status integrity (unit + E2E)

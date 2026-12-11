@@ -4,7 +4,8 @@
 
 - **Status**: `COMPLETE` & `VERIFIED`, committed on `fix/completion-engine-2` only. Report: `docs/audits/COMPLETION_ENGINE_2_REMEDIATION_REPORT.md`.
 - **Verified**: backend tsc 0; unit+integration 97 suites 1036/1036 after one stale reopen assertion was updated (`tasks.service.spec.ts`); new `completion-engine-2.spec.ts` 34/34; PG16 E2E `completion-engine-2-postgres` 8/8, task-location 10/10, hierarchy-baseline 4/4, prompt6 2/2, prompt2 3/3, prompt4 2/2, approvals 53/54 and part08b-http 0/1 (both failures pre-existing on `ec37419`, TEST-003); web tsc 0; mobile tsc 0, part11 75/75, `check:api-drift` OK; migration applied to a fresh `task_management_completion_test`.
-- **Not done**: deploy; mobile evidence capture UI (pre-existing roadmap item).
+- **Follow-up**: FIX-07 in one transaction (E2E 11/11 incl. rollback of a rule switched on in the same edit); mobile evidence capture with `evidence-draft.test.ts`; mobile full suite 1126 passed (12 env-gated skipped), tsc 0, drift OK.
+- **Not done**: deploy; mobile live-camera slots and signature (CMP-015).
 
 ## Notifications overhaul, member lifecycle alerts & stabilization (2026-12-10)
 

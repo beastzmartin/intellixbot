@@ -10,6 +10,10 @@ import {
 } from '@nestjs/common';
 import { CustomFieldsService } from '../../custom-fields/services/custom-fields.service';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { Prisma } from '@prisma/client';
+
+/** PostgreSQL access: the shared client or a caller's transaction. */
+type Db = PrismaService | Prisma.TransactionClient;
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -143,7 +147,7 @@ export class TaskCompletionEngineService {
   /**
    * Loads authoritative task snapshot + relations from DevFallbackStore or PostgreSQL.
    */
-  private async loadTaskGraph(taskId: string): Promise<{ task: any; isDev: boolean }> {
+  private async loadTaskGraph(taskId: string, db: Db = this.prisma): Promise<{ task: any; isDev: boolean }> {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && !devTask.deletedAt && this.devStore?.isDevModeActive()) {
       const wsDeps = this.devStore.taskDependencies.get(devTask.workspaceId) || [];
@@ -180,7 +184,7 @@ export class TaskCompletionEngineService {
       };
     }
 
-    const task: any = await this.prisma.task.findUnique({
+    const task: any = await (db as PrismaService).task.findUnique({
       where: { id: taskId },
       include: {
         status: true,
@@ -243,13 +247,13 @@ export class TaskCompletionEngineService {
     }
 
     // Only proof of the current completion cycle counts; earlier cycles are history
-    const proofSubmissions = await ((this.prisma as any).taskCompletionProof?.findMany?.({
+    const proofSubmissions = await ((db as any).taskCompletionProof?.findMany?.({
       where: { taskId, completionCycle: task.completionCycle ?? 1 },
       orderBy: { version: 'desc' },
       take: 5,
     }).catch(() => []) ?? []);
 
-    const locationVerifications = await ((this.prisma as any).taskLocationVerification?.findMany?.({
+    const locationVerifications = await ((db as any).taskLocationVerification?.findMany?.({
       where: { taskId },
       select: { id: true, status: true, phase: true, checkpointId: true, userId: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
@@ -282,9 +286,12 @@ export class TaskCompletionEngineService {
       viewerId?: string;
       /** Already loaded by the caller. */
       graph?: { task: any; isDev: boolean };
+      /** The caller's transaction: readiness is measured against its uncommitted edits. */
+      db?: Db;
     },
   ): Promise<CompletionReadinessResult> {
-    const { task, isDev } = options?.graph || (await this.loadTaskGraph(taskId));
+    const db = options?.db || this.prisma;
+    const { task, isDev } = options?.graph || (await this.loadTaskGraph(taskId, db));
     const blockers: CompletionBlocker[] = [];
     const evidenceRulesForMode = readEvidenceRules(task.completionEvidenceRules);
     const proofMode = resolveProofVerificationMode(task, evidenceRulesForMode);
@@ -302,6 +309,7 @@ export class TaskCompletionEngineService {
           status: (task.proofSubmissions || [])[0]?.status || 'NONE',
           version: (task.proofSubmissions || [])[0]?.version ?? null,
           latest: proofSummary((task.proofSubmissions || [])[0]),
+          evidenceRules: evidenceRulesForMode,
         },
         approval: { required: Boolean(task.requiresApproval), status: task.approvalStatus || 'NONE' },
         clientApproval: { status: task.clientApprovalStatus || 'NOT_REQUESTED' },
@@ -639,7 +647,7 @@ export class TaskCompletionEngineService {
 
     // 7. Required Custom Fields
     let missingCustomFields = 0;
-    const requiredFields = await this.getApplicableRequiredCustomFields(task, isDev);
+    const requiredFields = await this.getApplicableRequiredCustomFields(task, isDev, db);
     const cfValues = task.customValues || [];
     for (const cf of requiredFields) {
       const val = cfValues.find((v: any) => v.customFieldId === cf.id);
@@ -660,7 +668,7 @@ export class TaskCompletionEngineService {
     // 8. Whole-Task Approval & Client Approval
     let matchedRule: any = null;
     const gate = !isDev && this.approvalGate
-      ? await this.approvalGate.completion(taskId, { persist: Boolean(options?.persistApprovalChanges) })
+      ? await this.approvalGate.completion(taskId, { persist: Boolean(options?.persistApprovalChanges), db: options?.db })
       : null;
     if (!gate && !task.requiresApproval && this.taskSettingsService) {
       matchedRule = await this.taskSettingsService
@@ -771,7 +779,7 @@ export class TaskCompletionEngineService {
       blockers,
       canComplete,
       canSubmitForApproval,
-      proof: { required: proofMode !== 'NONE', mode: proofMode, latest: (task.proofSubmissions || [])[0] || null },
+      proof: { required: proofMode !== 'NONE', mode: proofMode, latest: (task.proofSubmissions || [])[0] || null, evidenceRules: evidenceRulesForMode },
       approval: { required: requiresApprovalFlow, status: approvalStatus },
       clientApprovalStatus,
     });
@@ -822,7 +830,7 @@ export class TaskCompletionEngineService {
     return this.evaluateCompletionReadiness(userId, taskId, { graph, viewerId: userId });
   }
 
-  private async getApplicableRequiredCustomFields(task: any, isDev: boolean): Promise<any[]> {
+  private async getApplicableRequiredCustomFields(task: any, isDev: boolean, db: Db = this.prisma): Promise<any[]> {
     const deptIds = new Set<string>([
       ...(task.departmentId ? [task.departmentId] : []),
       ...((task.departments || []).map((d: any) => d.departmentId).filter(Boolean)),
@@ -851,7 +859,7 @@ export class TaskCompletionEngineService {
     }
 
     // Already reduced to the fields that apply and are still empty
-    return (await this.customFields?.missingRequired(task)) ?? [];
+    return (await this.customFields?.missingRequired(task, db)) ?? [];
   }
 
   /** A comment or link can be the whole proof: only file-based proof needs attachments. */
@@ -993,6 +1001,70 @@ export class TaskCompletionEngineService {
     const s = await this.prisma.taskStatus.findFirst({ where: { workspaceId: task.workspaceId, category: 'DONE' }, orderBy: { sortOrder: 'asc' } });
     if (!s) throw new BadRequestException({ code: 'NO_DONE_STATUS', message: 'No completion (DONE) workflow status configured for this workspace.' });
     return s;
+  }
+
+  /**
+   * The completion of an edit that also moves the task to DONE, inside the edit's own transaction: readiness is
+   * evaluated against the edited (uncommitted) task and the DONE write joins the same commit. When completion is
+   * blocked the blocked error is thrown, so the transaction rolls back and nothing of the edit is kept.
+   * An approval that a published rule grants automatically needs the approval engine's own transaction; in that case
+   * `deferred` is returned and the caller completes after its commit, as before.
+   * Approvals are not invalidated from here: an edit that is rolled back must not change them.
+   */
+  async completeInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    taskId: string,
+    targetDoneStatusId: string,
+  ): Promise<{ deferred: true } | { deferred: false; completedTask: any; previousCategory: string }> {
+    const graph = await this.loadTaskGraph(taskId, tx);
+    const { task } = graph;
+    if (graph.isDev || task.status?.category === 'DONE') return { deferred: true };
+    if (task.isArchived) throw lifecycleConflict('TASK_ARCHIVED', 'Archived tasks cannot be completed. Restore the task first.');
+    const doneStatus = await this.resolveDoneStatus(task, false, targetDoneStatusId);
+    const readiness = await this.evaluateCompletionReadiness(userId, taskId, { graph, db: tx });
+    if (!readiness.canComplete) {
+      const automaticOnly =
+        readiness.canSubmitForApproval && readiness.blockers.every((b) => b.category === 'APPROVAL' && b.metadata?.automatic);
+      if (automaticOnly) return { deferred: true };
+      this.throwBlocked(readiness);
+    }
+    const now = new Date();
+    const won = await tx.task.updateMany({
+      where: { id: taskId, deletedAt: null, isArchived: false, completionCycle: task.completionCycle ?? 1, status: { category: { not: 'DONE' } } },
+      data: {
+        statusId: doneStatus.id,
+        completedAt: now,
+        progress: 100,
+        version: { increment: 1 },
+        ...(this.approvalGate && !task.workCompletedAt ? { workCompletedAt: now } : {}),
+      },
+    });
+    if (!won.count) {
+      throw lifecycleConflict('COMPLETION_CYCLE_CHANGED', 'The task changed while it was being completed. Refresh and try again.', { retryable: true });
+    }
+    await tx.taskActivity.create({
+      data: {
+        workspaceId: task.workspaceId,
+        taskId,
+        actorId: userId,
+        activityType: 'task.completed',
+        changedField: 'statusId',
+        previousValue: task.status?.name || task.statusId,
+        newValue: doneStatus.name,
+      },
+    });
+    return {
+      deferred: false,
+      previousCategory: task.status?.category || 'NOT_STARTED',
+      completedTask: { ...task, statusId: doneStatus.id, status: doneStatus, completedAt: now, progress: 100, version: (task.version || 1) + 1 },
+    };
+  }
+
+  /** After the edit's transaction committed: the completion's side effects and the completed task as the caller sees it. */
+  async finishTransactionalCompletion(userId: string, completedTask: any, previousCategory: string) {
+    await this.runPostCompletionSideEffects(userId, completedTask, previousCategory, 'MANUAL');
+    return this.resolveCompletedTaskView(userId, completedTask.id, completedTask);
   }
 
   /** The error a blocked completion answers with: 403 for a missing permission, otherwise 400 with every blocker. */

@@ -164,7 +164,7 @@ export function buildReadinessContract(input: {
   blockers: Array<{ code: string; category: string; nextAction: string }>;
   canComplete: boolean;
   canSubmitForApproval: boolean;
-  proof: { required: boolean; mode: ProofVerificationMode; latest: ProofRowLike | null };
+  proof: { required: boolean; mode: ProofVerificationMode; latest: ProofRowLike | null; evidenceRules?: EvidenceRules | null };
   approval: { required: boolean; status: string };
   clientApprovalStatus: string;
 }) {
@@ -252,6 +252,8 @@ export function buildReadinessContract(input: {
       status: input.proof.latest?.status || 'NONE',
       version: input.proof.latest?.version ?? null,
       latest: proofSummary(input.proof.latest),
+      // The task's evidence configuration (what to capture), never captured evidence
+      evidenceRules: input.proof.evidenceRules ?? null,
     },
     approval: { required: input.approval.required, status: input.approval.status },
     clientApproval: { status: input.clientApprovalStatus },
