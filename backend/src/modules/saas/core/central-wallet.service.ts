@@ -187,6 +187,39 @@ export class CentralWalletService {
     });
   }
 
+  /**
+   * Gives back included allowance that `consumeIncluded` took for an operation that did not happen (for example an
+   * official-fallback authorization that was not needed because the workspace's own channel delivered). Idempotent
+   * by reference: the release is its own usage record (`incl-rel:`), so a repeated call returns false and changes
+   * nothing. The counter of the period the allowance was taken from is lowered, never below zero.
+   */
+  async restoreIncluded(
+    workspaceId: string,
+    meterKey: string,
+    quantity: number,
+    reference: string,
+  ): Promise<boolean> {
+    assertNotSimulated('wallet.restoreIncluded');
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const taken = await tx.usageRecord.findUnique({ where: { reference: `incl:${reference}` } });
+        if (!taken || taken.workspaceId !== workspaceId) return false;
+        if (await tx.usageRecord.findUnique({ where: { reference: `incl-rel:${reference}` } })) return false;
+        await tx.usageRecord.create({
+          data: { workspaceId, metric: meterKey, quantity: -quantity, reference: `incl-rel:${reference}` },
+        });
+        const p = period(taken.createdAt);
+        await tx.$executeRaw`
+          UPDATE "usage_counters" SET "value" = GREATEST(0, "value" - ${quantity}), "updated_at" = now()
+          WHERE "workspace_id" = ${workspaceId} AND "metric" = ${meterKey} AND "period" = ${p}`;
+        return true;
+      });
+    } catch (err) {
+      if ((err as Prisma.PrismaClientKnownRequestError).code === 'P2002') return false; // A concurrent release won
+      throw err;
+    }
+  }
+
   /** Records usage that was free or settled through a hold. Never charges. Idempotent by reference. */
   async recordUsage(
     workspaceId: string,

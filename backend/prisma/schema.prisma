@@ -493,6 +493,7 @@ model Workspace {
   authPolicy                    WorkspaceAuthPolicy?
   subscription                  WorkspaceSubscription?
   wallets                       Wallet[]
+  walletAlertConfig             WalletAlertConfig?
   payments                      Payment[]
   usageCounters                 UsageCounter[]
   supportTickets                SupportTicket[]
@@ -2043,23 +2044,23 @@ model TaskTemplate {
 
 /// Task Comments Foundation
 model TaskComment {
-  id               String    @id @default(uuid())
-  workspaceId      String    @map("workspace_id")
-  taskId           String    @map("task_id")
-  authorId         String    @map("author_id")
-  parentCommentId  String?   @map("parent_comment_id")
-  content          String
-  contentFormat    String    @default("MARKDOWN") @map("content_format")
-  visibility       String    @default("INTERNAL_ONLY") // INTERNAL_ONLY, CLIENT_VISIBLE, SELECTED_CLIENTS
-  visibleClientIds String?   @map("visible_client_ids") // JSON array
+  id                   String    @id @default(uuid())
+  workspaceId          String    @map("workspace_id")
+  taskId               String    @map("task_id")
+  authorId             String    @map("author_id")
+  parentCommentId      String?   @map("parent_comment_id")
+  content              String
+  contentFormat        String    @default("MARKDOWN") @map("content_format")
+  visibility           String    @default("INTERNAL_ONLY") // INTERNAL_ONLY, CLIENT_VISIBLE, SELECTED_CLIENTS
+  visibleClientIds     String?   @map("visible_client_ids") // JSON array
   /// Voice comment: an audio task attachment, its length and an optional AI transcript.
   voiceAttachmentId    String?   @map("voice_attachment_id")
   voiceDurationSeconds Int?      @map("voice_duration_seconds")
   transcript           String?
   transcriptStatus     String    @default("NONE") @map("transcript_status") // NONE, DONE, FAILED, UNAVAILABLE
-  createdAt        DateTime  @default(now()) @map("created_at")
-  updatedAt        DateTime  @updatedAt @map("updated_at")
-  deletedAt        DateTime? @map("deleted_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+  deletedAt            DateTime? @map("deleted_at")
 
   task          Task              @relation(fields: [taskId], references: [id], onDelete: Cascade)
   author        User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
@@ -5659,6 +5660,27 @@ model Wallet {
   @@map("wallets")
 }
 
+/// Workspace low-balance alert (customer-managed). Compared with the TOTAL balance of all wallet kinds, before holds.
+model WalletAlertConfig {
+  id                    String    @id @default(uuid())
+  workspaceId           String    @unique @map("workspace_id")
+  thresholdMinor        Int?      @map("threshold_minor") // null = alert off
+  recipientMode         String    @default("OWNER_AND_ADMINS") @map("recipient_mode") // OWNER_ONLY, OWNER_AND_ADMINS, SELECTED
+  recipientUserIds      Json      @default("[]") @map("recipient_user_ids")
+  channels              Json      @default("[\"IN_APP\",\"EMAIL\"]")
+  alertedAt             DateTime? @map("alerted_at") // Set when the balance crossed below; cleared when it rises above again
+  lastAlertAt           DateTime? @map("last_alert_at")
+  lastAlertBalanceMinor Int?      @map("last_alert_balance_minor")
+  alertCount            Int       @default(0) @map("alert_count")
+  updatedBy             String?   @map("updated_by")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@map("wallet_alert_configs")
+}
+
 /// Append-only ledger (enforced by a database trigger).
 model WalletTransaction {
   id                String   @id @default(uuid())
@@ -6225,6 +6247,9 @@ model NotificationWorkspaceSetting {
   brandingAccentColor         String?  @map("branding_accent_color")
   brandingFooterText          String?  @map("branding_footer_text")
   retentionDays               Int      @default(90) @map("retention_days")
+  /// INTELLIX_OFFICIAL, WORKSPACE_OWN, WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK. Null = derived from the workspace's connection (legacy rows).
+  whatsappSenderMode          String?  @map("whatsapp_sender_mode")
+  emailSenderMode             String?  @map("email_sender_mode")
   updatedBy                   String?  @map("updated_by")
   createdAt                   DateTime @default(now()) @map("created_at")
   updatedAt                   DateTime @updatedAt @map("updated_at")
@@ -6402,6 +6427,9 @@ model NotificationDelivery {
   billingAmountMinor        Int?      @map("billing_amount_minor")
   billingCurrency           String?   @map("billing_currency")
   walletTransactionRef      String?   @map("wallet_transaction_ref")
+  senderMode                String?   @map("sender_mode") // Requested: INTELLIX_OFFICIAL, WORKSPACE_OWN, WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK
+  actualSender              String?   @map("actual_sender") // Who carried it: INTELLIX_OFFICIAL, WORKSPACE_OWN
+  fallbackReason            String?   @map("fallback_reason") // Why the official sender took over, when it did
   createdAt                 DateTime  @default(now()) @map("created_at")
   updatedAt                 DateTime  @updatedAt @map("updated_at")
 
@@ -6415,6 +6443,7 @@ model NotificationDelivery {
   @@index([eventKey, createdAt])
   @@index([correlationId])
   @@index([holdReference])
+  @@index([workspaceId, actualSender, createdAt])
   @@map("notification_deliveries")
 }
 

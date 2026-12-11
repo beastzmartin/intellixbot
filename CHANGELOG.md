@@ -6,6 +6,18 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added — Notification Command Center (`2026-12-11`, `DEC-353`)
+
+- Web `/alerts-wallet`: Overview, Wallet & Spend, Messaging Channels, Notification Policies, Rules & Automation, Template Studio, Delivery Explorer, Usage & Analytics. Legacy routes unchanged.
+- API: overview, sender modes, analytics, delivery detail/resolve, wallet alert, WhatsApp test message; new delivery filters; event `billing.wallet_low_balance`. Additive migration `20270119000000_notification_command_center`.
+
+### Fixed — Notification billing and safety (`DEC-353`)
+
+- Official (paid) WhatsApp/email messages are authorized against the wallet before sending; a failed own channel can no longer fall back to a free official message.
+- Webhook verification and signature checks no longer crash on malformed input.
+- Low-balance alerts fire for every wallet debit, once per crossing, and re-arm after a recharge.
+- Turning off the official sender no longer stops workspaces' own WhatsApp/SMTP; the emergency stop still stops everything.
+- Quota warnings and NOTIFY_ADMIN alerts are sent; failover renders the target channel's template; manual retry refuses deliveries that may already have gone out; delivery lists no longer return message bodies.
 ### Changed — Site root opens sign-in (2026-12-11)
 
 - `/` now sends visitors to `/login` and signed-in users to `/dashboard`; the product overview moved from `/` to `/home`, and the public header logo links to `/home`.

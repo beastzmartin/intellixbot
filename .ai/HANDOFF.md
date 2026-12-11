@@ -1,3 +1,11 @@
+# AI Agent Handoff Brief — 2026-12-11 (Notification Command Center, `DEC-353`)
+
+- **State**: backend + web committed on `feat/notification-command-center` (worktree `/Users/muzammil/Documents/tms-notification-center`, base origin `fea96ce`), pushed and fast-forwarded to `feat/mobile-app` and `main`; backend deployed with `deploy-backend.sh` (see commit and deploy log for the backup file). Migration `20270119000000_notification_command_center` (additive).
+- **Mobile**: screen and tests live uncommitted in the main checkout (`mobile-frontend/src/features/notification-center/`, More hub wiring) and must ship with the uncommitted More hub.
+- **Main checkout**: still carries other sessions' uncommitted work plus the same DEC changes under the old labels DEC-351 / `20270118000000_notification_command_center`; drop those duplicates when committing it (the committed versions are DEC-353 / `20270119…`).
+
+---
+
 # AI Agent Handoff Brief — 2026-12-11 (Completion & Approval Engine 2.0 remediation)
 
 - **Committed** on branch `fix/completion-engine-2` in worktree `/Users/muzammil/Documents/tms-completion-engine` (based on `ec37419`); not merged, pushed or deployed. Report: `docs/audits/COMPLETION_ENGINE_2_REMEDIATION_REPORT.md`. Decisions DEC-347..350; issues section 98.

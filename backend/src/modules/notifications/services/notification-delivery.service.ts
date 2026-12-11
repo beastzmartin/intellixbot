@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Inject,
   Injectable,
   Logger,
@@ -13,11 +14,12 @@ import { PlatformSettingsService } from '../../saas/core/platform-settings.servi
 import { SecretBoxService } from '../../auth/services/secret-box.service';
 import { maskSecret } from '../../integrations/integration-crypto.util';
 import { OutboxService } from '../../events/services/outbox.service';
-import { channelRouterRegistry } from '../../integrations-hub/core/channel-router.registry';
+import { RoutePlan, SenderMode, channelRouterRegistry } from '../../integrations-hub/core/channel-router.registry';
 import { CentralWalletService } from '../../saas/core/central-wallet.service';
 import { NotificationProviderService } from './notification-provider.service';
 import { MobilePushMessage, PushTransportService } from './push-transport.service';
-import { NotificationUsageService } from './notification-usage.service';
+import { NotificationUsageService, QuotaCheckResult } from './notification-usage.service';
+import { NotificationTemplateService } from './notification-template.service';
 import { NotificationPolicyService } from './notification-policy.service';
 import { NotificationAuditService } from './notification-audit.service';
 import { NotificationEscalationService } from './notification-escalation.service';
@@ -51,6 +53,45 @@ export interface EnqueueDeliveryInput {
   isFailover?: boolean;
 }
 
+/** How one official send was authorized before dispatch (DEC-353). */
+interface OfficialAuthorization {
+  kind: 'FREE' | 'INCLUDED' | 'HOLD';
+  /** Hold reference (HOLD), included-allowance reference (INCLUDED) or usage reference (FREE). */
+  ref: string | null;
+  amountMinor: number;
+  currency: string | null;
+}
+
+interface DeliveryBilling {
+  proceed: boolean;
+  heldRef: string | null;
+  meterKey: string | null;
+  billingMode: 'FREE' | 'INCLUDED' | 'WORKSPACE_OWNED' | 'PLATFORM_PROVIDED';
+  /** The workspace's own account is the primary sender for this attempt. */
+  isWorkspaceOwnedChannel: boolean;
+  amountMinor: number;
+  currency: string | null;
+  /** The official sender may be used on this attempt (only true with an authorization in `officialAuth`). */
+  allowPlatform: boolean;
+  officialAuth: OfficialAuthorization | null;
+  senderMode: SenderMode | null;
+  /** Why an allowed official fallback was not authorized (wallet refused). */
+  fallbackRefusal?: string;
+  /** When quota was reserved for this attempt; released if nothing goes out. */
+  quotaReservedAt?: Date | null;
+}
+
+interface SettledBilling {
+  billingMode: string;
+  isWorkspaceOwnedChannel: boolean;
+  holdReference: string | null;
+  billingAmountMinor: number;
+  billingCurrency: string | null;
+  walletTransactionRef: string | null;
+  actualSender: 'INTELLIX_OFFICIAL' | 'WORKSPACE_OWN' | null;
+  fallbackReason: string | null;
+}
+
 @Injectable()
 export class NotificationDeliveryService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(NotificationDeliveryService.name);
@@ -73,6 +114,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     @Optional() private readonly recipients?: NotificationRecipientService,
     @Optional() private readonly centralWallet?: CentralWalletService,
     @Optional() private readonly dispatchGuard?: NotificationDispatchGuardService,
+    @Optional() private readonly templates?: NotificationTemplateService,
   ) {}
 
   private meterKeyForChannel(channel: string): string | null {
@@ -89,87 +131,27 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     }
   }
 
-  private async prepareChannelBilling(
+  /**
+   * Authorizes one official (Intellix.Bot) send before it is dispatched: free, included allowance, or a wallet hold.
+   * Nothing is sent on the official sender without one of these (DEC-353). Idempotent by `holdRef`.
+   */
+  private async authorizeOfficial(
     row: any,
-    payload: Record<string, any>,
-  ): Promise<{
-    proceed: boolean;
-    heldRef: string | null;
-    meterKey: string | null;
-    billingMode: 'FREE' | 'INCLUDED' | 'WORKSPACE_OWNED' | 'PLATFORM_PROVIDED';
-    isWorkspaceOwnedChannel: boolean;
-    amountMinor: number;
-    currency: string | null;
-  }> {
-    const meterKey = this.meterKeyForChannel(row.channel);
-    if (!meterKey || !row.workspaceId || payload.bypassQuota) {
-      return {
-        proceed: true,
-        heldRef: null,
-        meterKey: null,
-        billingMode: 'FREE',
-        isWorkspaceOwnedChannel: false,
-        amountMinor: 0,
-        currency: null,
-      };
-    }
-
-    if (row.channel === 'EMAIL' || row.channel === 'WHATSAPP') {
-      const workspaceHasOwnChannel = await channelRouterRegistry.router
-        ?.hasActiveWorkspaceConnection?.(row.workspaceId, row.channel)
-        .catch(() => false);
-      if (workspaceHasOwnChannel) {
-        return {
-          proceed: true,
-          heldRef: null,
-          meterKey,
-          billingMode: 'WORKSPACE_OWNED',
-          isWorkspaceOwnedChannel: true,
-          amountMinor: 0,
-          currency: null,
-        };
-      }
-    }
-
-    if (payload.platformChargeAllowed === false) {
-      // Automation deliveries (DEC-215): only free platform use; never a hold, an allowance or a charge
-      const q = this.centralWallet ? await this.centralWallet.quote(row.workspaceId, meterKey, 1).catch(() => null) : null;
-      if (row.channel === 'EMAIL' || row.channel === 'WHATSAPP' || (q && q.kind !== 'FREE')) {
-        await this.markDeliveryTerminal(row, 'SUPPRESSED', 'BILLING', 'PLATFORM_CHARGE_NOT_AUTHORIZED',
-          'This automation may not use a paid platform channel; connect the workspace\'s own account.');
-        return { proceed: false, heldRef: null, meterKey, billingMode: 'FREE', isWorkspaceOwnedChannel: false, amountMinor: 0, currency: null };
-      }
-      return { proceed: true, heldRef: null, meterKey, billingMode: 'FREE', isWorkspaceOwnedChannel: false, amountMinor: 0, currency: q?.currency ?? null };
-    }
-
+    meterKey: string,
+    holdRef: string,
+    metadata: Record<string, unknown>,
+  ): Promise<
+    | { ok: true; auth: OfficialAuthorization }
+    | { ok: false; status: string; detail: string; currency: string | null }
+  > {
     if (!this.centralWallet) {
-      return {
-        proceed: true,
-        heldRef: null,
-        meterKey,
-        billingMode: 'FREE',
-        isWorkspaceOwnedChannel: false,
-        amountMinor: 0,
-        currency: null,
-      };
+      return { ok: true, auth: { kind: 'FREE', ref: null, amountMinor: 0, currency: null } };
     }
-
-    const holdRef = row.holdReference || `notif:${row.id}:a${Number(row.retryCount || 0) + 1}`;
     const now = new Date();
     let quote = await this.centralWallet.quote(row.workspaceId, meterKey, 1, now);
     if (quote.kind === 'INCLUDED') {
       const consumed = await this.centralWallet.consumeIncluded(row.workspaceId, meterKey, 1, holdRef, now);
-      if (consumed) {
-        return {
-          proceed: true,
-          heldRef: holdRef,
-          meterKey,
-          billingMode: 'INCLUDED',
-          isWorkspaceOwnedChannel: false,
-          amountMinor: 0,
-          currency: quote.currency,
-        };
-      }
+      if (consumed) return { ok: true, auth: { kind: 'INCLUDED', ref: holdRef, amountMinor: 0, currency: quote.currency } };
       const rate = await this.prisma.usageRate.findUnique({ where: { metric: meterKey } });
       if (rate?.isActive && rate.amountMinor > 0) {
         quote = {
@@ -185,19 +167,9 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         quote = { ...quote, kind: 'FREE', unitPriceMinor: 0, unitSize: 1, amountMinor: 0 };
       }
     }
-
     if (quote.kind === 'FREE' || quote.amountMinor <= 0) {
-      return {
-        proceed: true,
-        heldRef: holdRef,
-        meterKey,
-        billingMode: 'FREE',
-        isWorkspaceOwnedChannel: false,
-        amountMinor: 0,
-        currency: quote.currency,
-      };
+      return { ok: true, auth: { kind: 'FREE', ref: holdRef, amountMinor: 0, currency: quote.currency } };
     }
-
     const res = await this.centralWallet.reserve(
       row.workspaceId,
       {
@@ -205,37 +177,155 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         quote,
         scope: 'NOTIFICATION',
         expiresAt: new Date(now.getTime() + 10 * 60_000),
-        metadata: {
-          deliveryId: row.id,
-          eventKey: row.eventKey,
-          channel: row.channel,
-          meterKey,
-        },
+        metadata: { deliveryId: row.id, eventKey: row.eventKey, channel: row.channel, meterKey, ...metadata },
       },
       now,
     );
-
     if (res.status === 'HELD' || (res.status === 'DUPLICATE' && res.hold.status === 'HELD')) {
-      await this.prisma.notificationDelivery
-        .update({
-          where: { id: row.id },
-          data: {
-            billingMode: 'PLATFORM_PROVIDED',
-            isWorkspaceOwnedChannel: false,
-            holdReference: holdRef,
-            billingAmountMinor: quote.amountMinor,
-            billingCurrency: quote.currency,
-          },
-        })
-        .catch(() => null);
+      return { ok: true, auth: { kind: 'HOLD', ref: holdRef, amountMinor: quote.amountMinor, currency: quote.currency } };
+    }
+    return {
+      ok: false,
+      status: res.status === 'DUPLICATE' ? 'HOLD_ALREADY_SETTLED' : res.status,
+      detail: (res as { detail?: string }).detail || `The wallet did not authorize this send (${res.status}).`,
+      currency: quote.currency,
+    };
+  }
+
+  /** Gives back an official authorization that was not used. Safe to call twice. */
+  private async releaseOfficial(row: any, meterKey: string | null, auth: OfficialAuthorization | null): Promise<void> {
+    if (!auth?.ref || !this.centralWallet) return;
+    if (auth.kind === 'HOLD') await this.centralWallet.release(auth.ref).catch(() => null);
+    else if (auth.kind === 'INCLUDED' && meterKey && row.workspaceId) {
+      await this.centralWallet.restoreIncluded(row.workspaceId, meterKey, 1, auth.ref).catch(() => null);
+    }
+  }
+
+  /** Settles an official authorization for a message the official sender accepted. Exactly once per reference. */
+  private async settleOfficial(row: any, meterKey: string | null, auth: OfficialAuthorization) {
+    if (auth.kind === 'HOLD' && auth.ref && this.centralWallet) {
+      const c = await this.centralWallet.commit(auth.ref, 1).catch(() => null);
+      const txn = row.workspaceId
+        ? await this.prisma.walletTransaction
+            .findFirst({ where: { workspaceId: row.workspaceId, reference: { startsWith: `hold:${auth.ref}` } }, select: { id: true } })
+            .catch(() => null)
+        : null;
+      return {
+        billingMode: 'PLATFORM_PROVIDED',
+        holdReference: auth.ref,
+        billingAmountMinor: (c as any)?.hold?.committedMinor ?? auth.amountMinor,
+        billingCurrency: (c as any)?.hold?.currency ?? auth.currency,
+        walletTransactionRef: txn?.id ?? auth.ref,
+      };
+    }
+    if (auth.kind === 'FREE' && auth.ref && meterKey && this.centralWallet && row.workspaceId) {
+      await this.centralWallet.recordUsage(row.workspaceId, meterKey, 1, auth.ref).catch(() => null);
+    }
+    return {
+      billingMode: auth.kind === 'INCLUDED' ? 'INCLUDED' : 'FREE',
+      holdReference: auth.ref,
+      billingAmountMinor: 0,
+      billingCurrency: auth.currency,
+      walletTransactionRef: null,
+    };
+  }
+
+  /**
+   * Decides, before anything is sent, who may carry this attempt and authorizes the official sender when it may be
+   * used (DEC-353, fixes the free-fallback bypass):
+   * - Own channel first: no charge. The official sender is allowed only as an explicit fallback AND only when its
+   *   authorization succeeded here. A refused authorization never stops the own-channel send.
+   * - Official sender: authorized here or the attempt is suppressed (with the in-app copy, as before).
+   * - Nobody may carry it (own-only mode without a connection, or the platform requires own credentials): fails.
+   */
+  private async prepareChannelBilling(row: any, payload: Record<string, any>, plan: RoutePlan | null): Promise<DeliveryBilling> {
+    const meterKey = this.meterKeyForChannel(row.channel);
+    const free = (extra: Partial<DeliveryBilling> = {}): DeliveryBilling => ({
+      proceed: true,
+      heldRef: null,
+      meterKey: null,
+      billingMode: 'FREE',
+      isWorkspaceOwnedChannel: false,
+      amountMinor: 0,
+      currency: null,
+      allowPlatform: true,
+      officialAuth: null,
+      senderMode: plan?.mode ?? null,
+      ...extra,
+    });
+    if (!meterKey || !row.workspaceId || payload.bypassQuota) {
+      return free();
+    }
+    const attempt = Number(row.retryCount || 0) + 1;
+
+    if (plan?.primary === 'NONE') {
+      await this.markDeliveryTerminal(row, 'FAILED', 'CONFIG', 'WORKSPACE_CHANNEL_REQUIRED', plan.blockedReason || 'No sender may carry this message.');
+      return free({ proceed: false, meterKey });
+    }
+
+    if (plan?.primary === 'WORKSPACE') {
+      const own: DeliveryBilling = {
+        proceed: true,
+        heldRef: null,
+        meterKey,
+        billingMode: 'WORKSPACE_OWNED',
+        isWorkspaceOwnedChannel: true,
+        amountMinor: 0,
+        currency: null,
+        allowPlatform: false,
+        officialAuth: null,
+        senderMode: plan.mode,
+      };
+      if (!plan.fallbackPermitted || payload.platformChargeAllowed === false) return own;
+      // Fallback is allowed: authorize it now, before the own channel is tried, so it can never go out unpaid
+      const fb = await this.authorizeOfficial(row, meterKey, `notif-fb:${row.id}:a${attempt}`, { fallback: true });
+      if (!fb.ok) {
+        this.logger.log(`Official fallback not authorized for delivery ${row.id} (${fb.status}); own channel only.`);
+        return { ...own, fallbackRefusal: fb.status };
+      }
+      return { ...own, allowPlatform: true, officialAuth: fb.auth, heldRef: fb.auth.kind === 'HOLD' ? fb.auth.ref : null };
+    }
+
+    if (payload.platformChargeAllowed === false) {
+      // Automation deliveries (DEC-215): only free platform use; never a hold, an allowance or a charge
+      const q = this.centralWallet ? await this.centralWallet.quote(row.workspaceId, meterKey, 1).catch(() => null) : null;
+      if (row.channel === 'EMAIL' || row.channel === 'WHATSAPP' || (q && q.kind !== 'FREE')) {
+        await this.markDeliveryTerminal(row, 'SUPPRESSED', 'BILLING', 'PLATFORM_CHARGE_NOT_AUTHORIZED',
+          'This automation may not use a paid platform channel; connect the workspace\'s own account.');
+        return free({ proceed: false, meterKey });
+      }
+      return free({ meterKey, currency: q?.currency ?? null });
+    }
+
+    const holdRef = row.holdReference || `notif:${row.id}:a${attempt}`;
+    const res = await this.authorizeOfficial(row, meterKey, holdRef, {});
+    if (res.ok) {
+      const auth = res.auth;
+      if (auth.kind === 'HOLD') {
+        await this.prisma.notificationDelivery
+          .update({
+            where: { id: row.id },
+            data: {
+              billingMode: 'PLATFORM_PROVIDED',
+              isWorkspaceOwnedChannel: false,
+              holdReference: holdRef,
+              billingAmountMinor: auth.amountMinor,
+              billingCurrency: auth.currency,
+            },
+          })
+          .catch(() => null);
+      }
       return {
         proceed: true,
-        heldRef: holdRef,
+        heldRef: auth.ref,
         meterKey,
-        billingMode: 'PLATFORM_PROVIDED',
+        billingMode: auth.kind === 'HOLD' ? 'PLATFORM_PROVIDED' : auth.kind,
         isWorkspaceOwnedChannel: false,
-        amountMinor: quote.amountMinor,
-        currency: quote.currency,
+        amountMinor: auth.amountMinor,
+        currency: auth.currency,
+        allowPlatform: true,
+        officialAuth: auth,
+        senderMode: plan?.mode ?? null,
       };
     }
 
@@ -247,18 +337,14 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
           isWorkspaceOwnedChannel: false,
           holdReference: holdRef,
           billingAmountMinor: 0,
-          billingCurrency: quote.currency,
+          billingCurrency: res.currency,
+          senderMode: plan?.mode ?? null,
         },
       })
       .catch(() => null);
-    await this.markDeliveryTerminal(
-      row,
-      'SUPPRESSED',
-      'BILLING',
-      res.status,
-      (res as { detail?: string }).detail || `Central wallet prevented notification dispatch (${res.status}).`,
-    );
+    await this.markDeliveryTerminal(row, 'SUPPRESSED', 'BILLING', res.status, res.detail);
 
+    // A billing block never leaves the recipient with nothing: the free in-app copy still goes out
     if (row.userId && row.workspaceId && !row.isFailover && payload.fallbackToInAppOnBillingBlock !== false) {
       const existingInApp = row.eventId
         ? await this.prisma.notificationDelivery
@@ -277,42 +363,49 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         await this.triggerFallback(row, 'IN_APP', payload).catch(() => null);
       }
     }
-
-    return {
-      proceed: false,
-      heldRef: null,
-      meterKey,
-      billingMode: 'PLATFORM_PROVIDED',
-      isWorkspaceOwnedChannel: false,
-      amountMinor: 0,
-      currency: quote.currency,
-    };
+    return free({ proceed: false, meterKey, billingMode: 'PLATFORM_PROVIDED', currency: res.currency });
   }
 
+  /**
+   * Settles one attempt exactly once. `usedWorkspaceChannel` is what the provider reported: true when the
+   * workspace's own account carried (or refused) the message; false when the official sender did, or when nothing
+   * was sent at all.
+   */
   private async settleChannelBilling(
     row: any,
-    billing: {
-      heldRef: string | null;
-      meterKey: string | null;
-      billingMode: 'FREE' | 'INCLUDED' | 'WORKSPACE_OWNED' | 'PLATFORM_PROVIDED';
-      isWorkspaceOwnedChannel: boolean;
-      amountMinor: number;
-      currency: string | null;
-    },
+    billing: DeliveryBilling,
     outcome: 'SUCCESS' | 'FAIL' | 'RETRY',
     usedWorkspaceChannel?: boolean,
-  ): Promise<{
-    billingMode: string;
-    isWorkspaceOwnedChannel: boolean;
-    holdReference: string | null;
-    billingAmountMinor: number;
-    billingCurrency: string | null;
-    walletTransactionRef: string | null;
-  }> {
-    if (usedWorkspaceChannel) {
-      if (billing.heldRef && billing.billingMode === 'PLATFORM_PROVIDED') {
-        await this.centralWallet?.release(billing.heldRef).catch(() => null);
+  ): Promise<SettledBilling> {
+    if (outcome !== 'SUCCESS' && billing.quotaReservedAt && row.workspaceId) {
+      // Nothing went out on this attempt: give its quota back (a retry reserves again)
+      await this.usage.releaseQuota(row.workspaceId, row.channel, billing.quotaReservedAt).catch(() => null);
+      billing.quotaReservedAt = null;
+    }
+    const auth = billing.officialAuth;
+
+    if (billing.isWorkspaceOwnedChannel) {
+      const officialCarried = usedWorkspaceChannel === false && billing.allowPlatform && Boolean(auth);
+      if (!officialCarried || outcome !== 'SUCCESS') {
+        await this.releaseOfficial(row, billing.meterKey, auth);
+        return {
+          billingMode: 'WORKSPACE_OWNED',
+          isWorkspaceOwnedChannel: true,
+          holdReference: null,
+          billingAmountMinor: 0,
+          billingCurrency: null,
+          walletTransactionRef: null,
+          actualSender: officialCarried ? 'INTELLIX_OFFICIAL' : 'WORKSPACE_OWN',
+          fallbackReason: officialCarried ? 'WORKSPACE_CHANNEL_FAILED' : null,
+        };
       }
+      const settled = await this.settleOfficial(row, billing.meterKey, auth!);
+      return { ...settled, isWorkspaceOwnedChannel: false, actualSender: 'INTELLIX_OFFICIAL', fallbackReason: 'WORKSPACE_CHANNEL_FAILED' };
+    }
+
+    if (usedWorkspaceChannel) {
+      // Defensive: the router chose the own channel although billing planned the official one
+      await this.releaseOfficial(row, billing.meterKey, auth);
       return {
         billingMode: 'WORKSPACE_OWNED',
         isWorkspaceOwnedChannel: true,
@@ -320,75 +413,16 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         billingAmountMinor: 0,
         billingCurrency: null,
         walletTransactionRef: null,
+        actualSender: 'WORKSPACE_OWN',
+        fallbackReason: null,
       };
     }
 
     if (outcome === 'SUCCESS') {
-      if (billing.isWorkspaceOwnedChannel && billing.meterKey && this.centralWallet && row.workspaceId) {
-        // Workspace channel failed over to platform sender
-        const fbRef = `notif-fb:${row.id}:a${Number(row.retryCount || 0) + 1}`;
-        const q = await this.centralWallet.quote(row.workspaceId, billing.meterKey, 1);
-        if (q.kind === 'CHARGEABLE' && q.amountMinor > 0) {
-          const r = await this.centralWallet.reserve(row.workspaceId, {
-            reference: fbRef,
-            scope: 'NOTIFICATION',
-            quote: q,
-            expiresAt: new Date(Date.now() + 60_000),
-            metadata: { deliveryId: row.id, eventKey: row.eventKey, fallback: true },
-          });
-          if (r.status === 'HELD' || r.status === 'DUPLICATE') {
-            const c = await this.centralWallet.commit(fbRef, 1).catch(() => null);
-            const txn = await this.prisma.walletTransaction
-              .findFirst({
-                where: { workspaceId: row.workspaceId, reference: { startsWith: `hold:${fbRef}` } },
-                select: { id: true },
-              })
-              .catch(() => null);
-            return {
-              billingMode: 'PLATFORM_PROVIDED',
-              isWorkspaceOwnedChannel: false,
-              holdReference: fbRef,
-              billingAmountMinor: (c as any)?.hold?.settledMinor ?? q.amountMinor,
-              billingCurrency: (c as any)?.hold?.currency ?? q.currency,
-              walletTransactionRef: txn?.id ?? fbRef,
-            };
-          }
-        }
-        await this.centralWallet.recordUsage(row.workspaceId, billing.meterKey, 1, fbRef).catch(() => null);
-        return {
-          billingMode: 'PLATFORM_PROVIDED',
-          isWorkspaceOwnedChannel: false,
-          holdReference: fbRef,
-          billingAmountMinor: 0,
-          billingCurrency: q.currency,
-          walletTransactionRef: null,
-        };
+      if (auth) {
+        const settled = await this.settleOfficial(row, billing.meterKey, auth);
+        return { ...settled, isWorkspaceOwnedChannel: false, actualSender: billing.meterKey ? 'INTELLIX_OFFICIAL' : null, fallbackReason: null };
       }
-
-      if (billing.billingMode === 'PLATFORM_PROVIDED' && billing.heldRef && this.centralWallet) {
-        const c = await this.centralWallet.commit(billing.heldRef, 1).catch(() => null);
-        const txn = row.workspaceId
-          ? await this.prisma.walletTransaction
-              .findFirst({
-                where: { workspaceId: row.workspaceId, reference: { startsWith: `hold:${billing.heldRef}` } },
-                select: { id: true },
-              })
-              .catch(() => null)
-          : null;
-        return {
-          billingMode: 'PLATFORM_PROVIDED',
-          isWorkspaceOwnedChannel: false,
-          holdReference: billing.heldRef,
-          billingAmountMinor: (c as any)?.hold?.settledMinor ?? billing.amountMinor,
-          billingCurrency: (c as any)?.hold?.currency ?? billing.currency,
-          walletTransactionRef: txn?.id ?? billing.heldRef,
-        };
-      }
-
-      if (billing.billingMode === 'FREE' && billing.meterKey && billing.heldRef && this.centralWallet && row.workspaceId) {
-        await this.centralWallet.recordUsage(row.workspaceId, billing.meterKey, 1, billing.heldRef).catch(() => null);
-      }
-
       return {
         billingMode: billing.billingMode,
         isWorkspaceOwnedChannel: false,
@@ -396,13 +430,12 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         billingAmountMinor: 0,
         billingCurrency: billing.currency,
         walletTransactionRef: null,
+        actualSender: billing.meterKey ? 'INTELLIX_OFFICIAL' : null,
+        fallbackReason: null,
       };
     }
 
-    if (billing.billingMode === 'PLATFORM_PROVIDED' && billing.heldRef && this.centralWallet) {
-      await this.centralWallet.release(billing.heldRef).catch(() => null);
-    }
-
+    await this.releaseOfficial(row, billing.meterKey, auth);
     return {
       billingMode: billing.billingMode,
       isWorkspaceOwnedChannel: billing.isWorkspaceOwnedChannel,
@@ -410,7 +443,25 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       billingAmountMinor: 0,
       billingCurrency: billing.currency,
       walletTransactionRef: null,
+      actualSender: null,
+      fallbackReason: null,
     };
+  }
+
+  /**
+   * The hold to keep when the provider's answer is unknown (timeout). An own-channel timeout keeps nothing: the
+   * official fallback was not used, so its authorization is given back now.
+   */
+  private async holdForUnknownOutcome(row: any, billing: DeliveryBilling, usedWorkspaceChannel?: boolean): Promise<string | null> {
+    if (billing.isWorkspaceOwnedChannel) {
+      const officialCarried = usedWorkspaceChannel === false && billing.allowPlatform && Boolean(billing.officialAuth);
+      if (!officialCarried) {
+        await this.releaseOfficial(row, billing.meterKey, billing.officialAuth);
+        return null;
+      }
+      return billing.officialAuth?.kind === 'HOLD' ? billing.officialAuth.ref : null;
+    }
+    return billing.heldRef;
   }
 
   registerDeferredDispatcher(fn: (ctx: NotificationDispatchContext, scheduleMeta?: any) => Promise<any>) {
@@ -687,21 +738,63 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
 
     const sysSettings = await this.policy.getSystemSettings();
 
-    // Check emergency kill switch before transmitting
+    // Route first (DEC-353): who may carry this email/WhatsApp is decided before any limit, charge or send
+    let plan: RoutePlan | null = null;
+    if ((row.channel === 'EMAIL' || row.channel === 'WHATSAPP') && row.workspaceId) {
+      const router = channelRouterRegistry.router;
+      if (router?.resolveRoute) {
+        plan = await router.resolveRoute(row.workspaceId, row.channel).catch(() => null);
+        if (!plan) {
+          await this.scheduleRetryOrFail(row, {
+            errorCategory: 'NETWORK',
+            errorCode: 'ROUTING_UNAVAILABLE',
+            errorMessage: 'The sender could not be decided right now; retrying.',
+            baseBackoffSec: sysSettings.retryBaseBackoffSeconds,
+            durationMs: Date.now() - started,
+          });
+          return;
+        }
+      }
+    }
+    const ownRoute = plan?.primary === 'WORKSPACE';
+
+    // Emergency kill switch: authoritative for every sender, the workspace's own included
     const platCh = await this.prisma.notificationChannelConfig.findUnique({
       where: { scopeKey_channel: { scopeKey: 'PLATFORM', channel: row.channel } },
     });
-    if (!platCh || platCh.isForcedDisabled || !platCh.isEnabled) {
-      await this.markDeliveryTerminal(row, 'SUPPRESSED', 'CONFIG', 'CHANNEL_DISABLED_AT_DELIVERY',
-        `${row.channel} is disabled or under emergency kill switch.`);
+    if (platCh?.isForcedDisabled) {
+      await this.markDeliveryTerminal(row, 'SUPPRESSED', 'CONFIG', 'CHANNEL_EMERGENCY_DISABLED',
+        `${row.channel} is stopped by the platform emergency switch.`);
       return;
     }
+    // The platform switching its own (official) sender off does not stop a workspace's own account (P0-4); it only
+    // removes the official fallback for this attempt.
+    const officialOff = !platCh || !platCh.isEnabled;
+    if (officialOff) {
+      if (ownRoute && plan) {
+        plan = { ...plan, fallbackPermitted: false };
+      } else {
+        await this.markDeliveryTerminal(row, 'SUPPRESSED', 'CONFIG', 'CHANNEL_DISABLED_AT_DELIVERY',
+          `${row.channel} is switched off on the platform.`);
+        return;
+      }
+    }
 
-    // Check quota and rate limits for external channels
+    // Rate limits and quotas for external channels. A workspace's own account counts against the workspace's own
+    // limits (and a separate rate bucket), never against the platform's official-sender limits.
+    let quotaReservedAt: Date | null = null;
     if (row.channel !== 'IN_APP' && !payload.bypassQuota) {
+      const wsCh = row.workspaceId
+        ? await this.prisma.notificationChannelConfig.findUnique({
+            where: { scopeKey_channel: { scopeKey: row.workspaceId, channel: row.channel } },
+          })
+        : null;
+      const rateLimit = ownRoute
+        ? wsCh?.rateLimitPerMinute ?? platCh?.rateLimitPerMinute ?? 120
+        : platCh?.rateLimitPerMinute || 120;
       const rateOk = await this.usage.checkAndConsumeRateLimit(
-        `${row.workspaceId || 'PLATFORM'}:${row.channel}`,
-        platCh.rateLimitPerMinute || 120,
+        `${row.workspaceId || 'PLATFORM'}:${row.channel}${ownRoute ? ':own' : ''}`,
+        rateLimit,
       );
       if (!rateOk) {
         await this.scheduleRetryOrFail(row, {
@@ -714,38 +807,45 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         return;
       }
 
-      const wsCh = row.workspaceId
-        ? await this.prisma.notificationChannelConfig.findUnique({
-            where: { scopeKey_channel: { scopeKey: row.workspaceId, channel: row.channel } },
-          })
-        : null;
+      const exhaustedAction = (wsCh?.quotaExhaustedAction || platCh?.quotaExhaustedAction || 'BLOCK') as
+        | 'BLOCK'
+        | 'FALLBACK_IN_APP'
+        | 'NOTIFY_ADMIN';
+      const reservedAt = new Date();
       const quota = await this.usage.checkAndReserveQuota({
         workspaceId: row.workspaceId,
         channel: row.channel,
-        dailyLimit: wsCh?.dailyLimit ?? platCh.dailyLimit,
-        monthlyLimit: wsCh?.monthlyLimit ?? platCh.monthlyLimit,
-        warningThresholdPct: wsCh?.quotaWarningThresholdPct ?? platCh.quotaWarningThresholdPct,
-        exhaustedAction: ((wsCh?.quotaExhaustedAction || platCh.quotaExhaustedAction || 'BLOCK') as
-          | 'BLOCK'
-          | 'FALLBACK_IN_APP'
-          | 'NOTIFY_ADMIN'),
+        dailyLimit: ownRoute ? wsCh?.dailyLimit ?? null : wsCh?.dailyLimit ?? platCh?.dailyLimit ?? null,
+        monthlyLimit: ownRoute ? wsCh?.monthlyLimit ?? null : wsCh?.monthlyLimit ?? platCh?.monthlyLimit ?? null,
+        warningThresholdPct: wsCh?.quotaWarningThresholdPct ?? platCh?.quotaWarningThresholdPct ?? 80,
+        exhaustedAction,
+        now: reservedAt,
       });
+      if (quota.warningTriggeredPct !== undefined && !payload.quotaAlert) {
+        await this.notifyQuotaAdmins(row, 'WARNING', quota).catch(() => null);
+      }
       if (!quota.allowed) {
-        if (quota.exhaustedAction === 'FALLBACK_IN_APP' && row.userId && row.workspaceId) {
-          await this.markDeliveryTerminal(row, 'SUPPRESSED', 'QUOTA', 'QUOTA_EXHAUSTED', quota.reason || 'Quota exhausted');
-          await this.triggerFallback(row, 'IN_APP', payload);
-          return;
-        }
         await this.markDeliveryTerminal(row, 'SUPPRESSED', 'QUOTA', 'QUOTA_EXHAUSTED', quota.reason || 'Quota exhausted');
+        if (quota.exhaustedAction === 'NOTIFY_ADMIN' && quota.exhaustionAlertDue && !payload.quotaAlert) {
+          await this.notifyQuotaAdmins(row, 'EXHAUSTED', quota).catch(() => null);
+        }
+        if (quota.exhaustedAction === 'FALLBACK_IN_APP' && row.userId && row.workspaceId) {
+          await this.triggerFallback(row, 'IN_APP', payload);
+        }
         return;
       }
+      if (quota.reserved) quotaReservedAt = reservedAt;
     }
 
     const address = this.openAddress(row.recipientAddressEncrypted, row.id);
-    const billing = await this.prepareChannelBilling(row, payload);
+    const billing = await this.prepareChannelBilling(row, payload, plan);
     if (!billing.proceed) {
+      if (quotaReservedAt && row.workspaceId) {
+        await this.usage.releaseQuota(row.workspaceId, row.channel, quotaReservedAt).catch(() => null);
+      }
       return;
     }
+    billing.quotaReservedAt = quotaReservedAt;
 
     if (row.channel === 'IN_APP') {
       try {
@@ -857,7 +957,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         source: 'NOTIFICATION',
         deliveryId: row.id,
         eventKey: row.eventKey,
-        allowPlatform: payload.platformChargeAllowed !== false,
+        allowPlatform: billing.allowPlatform && payload.platformChargeAllowed !== false,
       });
 
       const attemptNum = row.retryCount + 1;
@@ -890,6 +990,9 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
             billingAmountMinor: settled.billingAmountMinor,
             billingCurrency: settled.billingCurrency,
             walletTransactionRef: settled.walletTransactionRef,
+            senderMode: billing.senderMode,
+            actualSender: settled.actualSender,
+            fallbackReason: settled.fallbackReason,
             status: 'ACCEPTED',
             sentAt: now,
             lockedBy: null,
@@ -899,9 +1002,10 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       } else if (res.status === 'TIMEOUT') {
         await this.markUnknownOutcome(
           row,
-          billing.heldRef,
+          await this.holdForUnknownOutcome(row, billing, res.usedWorkspaceChannel),
           'PROVIDER_TIMEOUT',
           res.errorMessage || 'The mail server did not answer in time.',
+          billing.isWorkspaceOwnedChannel,
         );
       } else {
         const isPermanent = res.status === 'CONFIGURATION_ERROR' || res.errorCategory === 'AUTH';
@@ -945,7 +1049,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         source: 'NOTIFICATION',
         deliveryId: row.id,
         eventKey: row.eventKey,
-        allowPlatform: payload.platformChargeAllowed !== false,
+        allowPlatform: billing.allowPlatform && payload.platformChargeAllowed !== false,
       });
 
       const attemptNum = row.retryCount + 1;
@@ -977,6 +1081,9 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
             billingAmountMinor: settled.billingAmountMinor,
             billingCurrency: settled.billingCurrency,
             walletTransactionRef: settled.walletTransactionRef,
+            senderMode: billing.senderMode,
+            actualSender: settled.actualSender,
+            fallbackReason: settled.fallbackReason,
             status: 'ACCEPTED',
             sentAt: now,
             lockedBy: null,
@@ -986,9 +1093,10 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       } else if (res.status === 'TIMEOUT') {
         await this.markUnknownOutcome(
           row,
-          billing.heldRef,
+          await this.holdForUnknownOutcome(row, billing, res.usedWorkspaceChannel),
           'PROVIDER_TIMEOUT',
           res.errorMessage || 'WhatsApp did not answer in time.',
+          billing.isWorkspaceOwnedChannel,
         );
       } else {
         const isPermanent =
@@ -1185,6 +1293,9 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
             billingAmountMinor: settled.billingAmountMinor,
             billingCurrency: settled.billingCurrency,
             walletTransactionRef: settled.walletTransactionRef,
+            senderMode: billing.senderMode,
+            actualSender: settled.actualSender,
+            fallbackReason: settled.fallbackReason,
             status: 'ACCEPTED',
             sentAt: now,
             lockedBy: null,
@@ -1220,6 +1331,9 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
   }
 
   private async triggerFallback(row: any, fallbackChannel: NotificationChannelType, payload: Record<string, any>) {
+    // Never chain failovers: a failover delivery does not fail over again, and never to its own channel
+    if (row.isFailover && fallbackChannel !== 'IN_APP') return;
+    if (fallbackChannel === row.channel) return;
     const fallbackAddress =
       fallbackChannel === 'IN_APP'
         ? 'in-app'
@@ -1228,6 +1342,13 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         : fallbackChannel === 'WHATSAPP'
         ? payload.fallbackPhone
         : null;
+
+    const rendered = await this.renderForFallback(row, fallbackChannel, payload);
+    if (!rendered) {
+      // The target channel has nothing valid to send (no template, missing values): do not send the wrong payload
+      this.logger.warn(`Failover ${row.channel} -> ${fallbackChannel} for delivery ${row.id} skipped: no valid ${fallbackChannel} template.`);
+      return;
+    }
 
     await this.enqueueDelivery({
       workspaceId: row.workspaceId,
@@ -1239,14 +1360,115 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       ruleId: row.ruleId,
       escalationId: row.escalationId,
       channel: fallbackChannel,
+      templateId: rendered.templateId ?? null,
+      templateVersion: rendered.templateVersion ?? null,
       resourceType: row.resourceType,
       resourceId: row.resourceId,
       recipientAddress: fallbackAddress,
-      subject: payload.fallbackSubject || row.subject,
-      payload: { ...payload, fallbackFromDeliveryId: row.id },
+      subject: rendered.subject || rendered.title || payload.fallbackSubject || row.subject,
+      payload: rendered.payload,
       priority: row.priority,
       fallbackFromDeliveryId: row.id,
       isFailover: true,
+    });
+  }
+
+  /**
+   * Renders the failover channel's own template (P1-5): an email failover gets an email subject and HTML, a
+   * WhatsApp failover gets its approved template and parameters. The failed channel's payload is never reused as
+   * is. Returns null when the target channel cannot be rendered (for example a WhatsApp template without values).
+   */
+  private async renderForFallback(
+    row: any,
+    channel: NotificationChannelType,
+    payload: Record<string, any>,
+  ): Promise<{ payload: Record<string, any>; templateId?: string | null; templateVersion?: number | null; subject?: string; title?: string } | null> {
+    // Fields that belong to the source channel and must not leak into the target channel
+    const {
+      html: _html,
+      text: _text,
+      subject: _subject,
+      headers: _headers,
+      providerTemplateName: _ptn,
+      templateName: _tn,
+      providerLanguage: _pl,
+      languageCode: _lc,
+      headerParams: _hp,
+      bodyParams: _bp,
+      buttonParams: _btp,
+      headerParameters: _hp2,
+      bodyParameters: _bp2,
+      buttonParameters: _btp2,
+      templateId: _tid,
+      templateVersion: _tv,
+      ...carry
+    } = payload;
+    const base = { ...carry, fallbackFromDeliveryId: row.id, sourceChannel: row.channel };
+    if (!this.templates) {
+      // Without the renderer only in-app is safe: it shows the title/body every payload carries
+      return channel === 'IN_APP' ? { payload: base, title: payload.title } : null;
+    }
+    const vars: Record<string, unknown> = { ...(payload.safeVariables || {}) };
+    if (payload.isPrivateResource && channel !== 'IN_APP') {
+      vars.comment_preview = 'Sign in to view this comment.';
+      vars.idea_summary = 'Sign in to view details.';
+      vars.task_description = '';
+    }
+    const rendered: Record<string, any> = await this.templates.renderForDelivery({
+      workspaceId: row.workspaceId,
+      eventKey: row.eventKey,
+      channel,
+      variables: vars,
+    });
+    if (channel === 'WHATSAPP') {
+      const name = rendered.providerTemplateName || rendered.templateName;
+      if (!name) return null;
+    }
+    if (channel === 'EMAIL' && !rendered.subject && !rendered.title) return null;
+    return {
+      payload: { ...base, ...rendered },
+      templateId: rendered.templateId ?? null,
+      templateVersion: rendered.templateVersion ?? null,
+      subject: rendered.subject,
+      title: rendered.title,
+    };
+  }
+
+  /** Tells the workspace's owner and admins about a channel quota (80 % warning or exhaustion). Once per period. */
+  private async notifyQuotaAdmins(row: any, level: 'WARNING' | 'EXHAUSTED', quota: QuotaCheckResult): Promise<void> {
+    if (!row.workspaceId || !this.deferredDispatcher) return;
+    const ws = await this.prisma.workspace
+      .findUnique({ where: { id: row.workspaceId }, select: { ownerId: true, name: true } })
+      .catch(() => null);
+    if (!ws) return;
+    const adminIds = this.recipients
+      ? await this.recipients.resolveWorkspaceAdminUserIds(row.workspaceId, ws.ownerId).catch(() => [] as string[])
+      : [];
+    const recipients = [...new Set([ws.ownerId, ...adminIds].filter(Boolean))] as string[];
+    if (!recipients.length) return;
+    const monthly = quota.monthlyLimit !== null && quota.monthlyUsed >= (quota.monthlyLimit || 0) * 0.5;
+    const used = monthly ? quota.monthlyUsed : quota.dailyUsed;
+    const limit = (monthly ? quota.monthlyLimit : quota.dailyLimit) ?? 0;
+    const period = new Date().toISOString().slice(0, monthly ? 7 : 10);
+    await this.deferredDispatcher({
+      eventKey: level === 'WARNING' ? 'usage.limit_approaching' : 'usage.quota_exceeded',
+      workspaceId: row.workspaceId,
+      resourceType: 'WORKSPACE',
+      resourceId: row.workspaceId,
+      recipientUserIds: recipients,
+      occurrenceKey: `quota:${row.workspaceId}:${row.channel}:${period}:${level}`,
+      priority: level === 'WARNING' ? 'HIGH' : 'URGENT',
+      suppressSelf: false,
+      variables: {
+        workspace_name: ws.name,
+        channel_name: row.channel,
+        metric_name: `${row.channel} notifications`,
+        used_count: used,
+        limit_count: limit,
+        usage_percent: limit ? Math.floor((used / limit) * 100) : 100,
+        action_url: '/alerts-wallet?view=policies',
+      },
+      metadata: { quotaAlert: true },
     });
   }
 
@@ -1288,6 +1510,8 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     heldRef: string | null,
     code: string,
     message: string,
+    /** The attempt planned the own channel: never fall back to an older official hold reference. */
+    exactHold = false,
   ) {
     if (heldRef && this.centralWallet) {
       await this.centralWallet
@@ -1298,7 +1522,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       where: { id: row.id },
       data: {
         status: 'UNKNOWN_OUTCOME',
-        holdReference: heldRef ?? row.holdReference ?? null,
+        holdReference: exactHold ? heldRef : heldRef ?? row.holdReference ?? null,
         errorCategory: 'UNKNOWN_OUTCOME',
         errorCode: code,
         errorMessage: message.slice(0, 500),
@@ -1810,6 +2034,11 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     to?: string;
     page?: number;
     pageSize?: number;
+    actualSender?: string;
+    billingMode?: string;
+    errorCode?: string;
+    eventPrefix?: string;
+    correlationId?: string;
   }) {
     const page = Math.max(1, Number(filter.page || 1));
     const pageSize = Math.min(100, Math.max(1, Number(filter.pageSize || 25)));
@@ -1819,6 +2048,15 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     if (filter.status) where.status = filter.status;
     if (filter.eventKey) where.eventKey = filter.eventKey;
     if (filter.userId) where.userId = filter.userId;
+    if (filter.billingMode) where.billingMode = filter.billingMode;
+    if (filter.errorCode) where.errorCode = filter.errorCode;
+    if (filter.correlationId) where.correlationId = filter.correlationId;
+    if (filter.eventPrefix && !filter.eventKey) where.eventKey = { startsWith: filter.eventPrefix };
+    if (filter.actualSender === 'WORKSPACE_OWN') {
+      where.AND = [{ OR: [{ actualSender: 'WORKSPACE_OWN' }, { actualSender: null, isWorkspaceOwnedChannel: true }] }];
+    } else if (filter.actualSender === 'INTELLIX_OFFICIAL') {
+      where.AND = [{ channel: { in: ['EMAIL', 'WHATSAPP'] } }, { OR: [{ actualSender: 'INTELLIX_OFFICIAL' }, { actualSender: null, isWorkspaceOwnedChannel: false }] }];
+    }
     if (filter.search?.trim()) {
       where.OR = [
         { recipientMasked: { contains: filter.search.trim(), mode: 'insensitive' } },
@@ -1850,7 +2088,8 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       total,
       page,
       pageSize,
-      items: items.map(({ recipientAddressEncrypted: _enc, ...safe }) => safe),
+      // Message bodies and template values stay out of lists; the detail view shows what is safe to show
+      items: items.map(({ recipientAddressEncrypted: _enc, payloadJson: _payload, ...safe }) => safe),
     };
   }
 
@@ -1903,12 +2142,32 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     });
     if (!existing) throw new NotFoundException({ code: 'DELIVERY_NOT_FOUND', message: 'Delivery record not found.' });
 
-    const updated = await this.prisma.notificationDelivery.update({
-      where: { id: existing.id },
+    // Only messages that certainly did not go out may be sent again. ACCEPTED/SENT/DELIVERED would duplicate;
+    // UNKNOWN_OUTCOME may already have been sent and needs a decision instead; suppressions for access, consent or
+    // preference reasons must stay suppressed.
+    const blockedCategories = ['AUTHZ', 'CONSENT', 'PREFERENCE'];
+    const retryable =
+      ['FAILED', 'EXPIRED'].includes(existing.status) ||
+      (existing.status === 'SUPPRESSED' && !blockedCategories.includes(String(existing.errorCategory || '')));
+    if (!retryable) {
+      throw new BadRequestException({
+        code: existing.status === 'UNKNOWN_OUTCOME' ? 'OUTCOME_UNKNOWN' : 'NOT_RETRYABLE',
+        message:
+          existing.status === 'UNKNOWN_OUTCOME'
+            ? 'The provider may already have sent this message. Mark it as sent or not sent instead of retrying.'
+            : `A ${existing.status.toLowerCase()} delivery cannot be retried.`,
+      });
+    }
+
+    // Conditional claim: two admins (or an admin and the worker) cannot both re-queue it. retryCount is kept so the
+    // next attempt gets fresh hold references (notif:<id>:a<n>) and never collides with a settled hold.
+    const claimed = await this.prisma.notificationDelivery.updateMany({
+      where: { id: existing.id, status: existing.status },
       data: {
         status: 'PENDING',
-        retryCount: 0,
+        maxRetries: Number(existing.retryCount || 0) + Math.max(1, Number(existing.maxRetries || 4)),
         nextRetryAt: null,
+        holdReference: null,
         errorCategory: null,
         errorCode: null,
         errorMessage: null,
@@ -1916,6 +2175,10 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         lockedAt: null,
       },
     });
+    if (claimed.count === 0) {
+      throw new BadRequestException({ code: 'ALREADY_RETRIED', message: 'This delivery was already queued again.' });
+    }
+    const updated = await this.prisma.notificationDelivery.findUniqueOrThrow({ where: { id: existing.id } });
 
     await this.audit.record({
       scope: actor.workspaceId ? 'WORKSPACE' : 'PLATFORM',

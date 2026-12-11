@@ -49,10 +49,40 @@ export interface RouteDecision {
   allowFallback: boolean;
   /** The platform channel must not be used for this workspace (credential requirement). */
   platformBlocked?: string;
+  /** The block is temporary (routing could not be decided); the caller may retry later. */
+  retryable?: boolean;
+}
+
+export const SENDER_MODES = ['INTELLIX_OFFICIAL', 'WORKSPACE_OWN', 'WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK'] as const;
+export type SenderMode = (typeof SENDER_MODES)[number];
+
+/**
+ * The routing decision for one workspace and channel, made before anything is sent (DEC-353). Billing reads it to
+ * decide what to authorize; the router reads the same plan to send. Nothing here grants spending authority by
+ * itself: an official send still needs a wallet authorization from the delivery service.
+ */
+export interface RoutePlan {
+  channel: 'EMAIL' | 'WHATSAPP';
+  /** The mode in force. */
+  mode: SenderMode;
+  /** EXPLICIT: an admin chose it. DERIVED: legacy row, read from the workspace's connection. */
+  modeSource: 'EXPLICIT' | 'DERIVED';
+  /** The workspace has an enabled, usable (CONNECTED or ERROR) own connection the platform lets it use. */
+  hasWorkspaceConnection: boolean;
+  connectionId: string | null;
+  connectionStatus: string | null;
+  /** The platform lets this workspace use the official sender (it does not require own credentials). */
+  officialPermitted: boolean;
+  /** Who should carry the message first. NONE: nobody may; the reason is in `blockedReason`. */
+  primary: 'WORKSPACE' | 'OFFICIAL' | 'NONE';
+  /** After the workspace channel fails, the official sender may carry it (if the wallet authorizes it). */
+  fallbackPermitted: boolean;
+  blockedReason?: string;
 }
 
 export interface WorkspaceChannelRouter {
   hasActiveWorkspaceConnection?(workspaceId: string, channel: 'EMAIL' | 'WHATSAPP'): Promise<boolean>;
+  resolveRoute?(workspaceId: string, channel: 'EMAIL' | 'WHATSAPP'): Promise<RoutePlan>;
   sendEmail(meta: RouteMeta, mail: RoutedEmail): Promise<RouteDecision>;
   sendWhatsApp(meta: RouteMeta, msg: RoutedWhatsApp): Promise<RouteDecision>;
   /** Records that the platform sender carried a message after the workspace channel failed or was absent. */

@@ -1,5 +1,11 @@
 # Project Milestone Progress & Verification Record
 
+## Notification Command Center (`DEC-353`, 2026-12-11)
+
+- **Status**: backend + web committed from worktree `/Users/muzammil/Documents/tms-notification-center` (branch `feat/notification-command-center`, built on origin `fea96ce`). Report: [docs/audits/NOTIFICATION_COMMAND_CENTER_REPORT.md](../docs/audits/NOTIFICATION_COMMAND_CENTER_REPORT.md). 12 of 13 audit findings fixed, P2-3 partial (no Meta Embedded Signup); 8 extra defects fixed (NCC-X1..X8).
+- **Mobile**: the Alerts & wallet screen (More → Workspace administration) is built and tested in the main checkout but NOT in this commit: the More hub it plugs into (`moreHub.ts`, DEC-336) is still uncommitted work of another session. Ship them together.
+- **Verified on the commit contents**: migration chain rehearsed with `prisma migrate deploy` on a fresh `task_management_ncc_rehearsal_test` (all migrations incl. `20270118000000_task_completion_cycle` then `20270119000000_notification_command_center`); backend `tsc --noEmit`, unit suite, `nest build`, PostgreSQL e2e `notification-command-center-postgres` (8/8); web `tsc --noEmit` and `next build`. Exact counts in the commit message / HANDOFF.
+- **Not done**: signed-in browser walkthrough; any live chargeable send.
 ## Web on Cloudflare Workers: Next.js 16.5.1 + OpenNext (2026-12-11)
 
 - **Root redirect (owner request)**: `/` -> `/login` (signed out) or `/dashboard` (signed in), client-side because the refresh cookie is scoped to `/api/v1/auth/refresh`; landing moved to `/home`. Verified signed-out path on local Worker; signed-in path uses the same `useAuth` check the old landing page used.
