@@ -11188,3 +11188,27 @@ model WorkspaceDataRetentionSetting {
 
   @@map("workspace_data_retention_settings")
 }
+
+/// Durable inbox for inbound platform WhatsApp webhook events (customer messages and delivery receipts).
+/// Written before any processing so nothing is lost; providerEventId makes Meta's retries harmless.
+model WhatsAppInboundEvent {
+  id              String    @id @default(uuid())
+  providerEventId String    @unique @map("provider_event_id") // msg:<wamid> or status:<wamid>:<status>
+  kind            String // MESSAGE, STATUS
+  phoneNumberId   String?   @map("phone_number_id")
+  fromPhone       String?   @map("from_phone") // Digits only; matched against users.phone_number later
+  messageType     String?   @map("message_type") // text, audio, image, document, button, interactive ...
+  text            String?
+  mediaId         String?   @map("media_id")
+  status          String? // Delivery receipt: sent, delivered, read, failed
+  providerTime    DateTime? @map("provider_time")
+  processStatus   String    @default("RECEIVED") @map("process_status") // RECEIVED, PROCESSED, IGNORED, FAILED
+  processNote     String?   @map("process_note")
+  userId          String?   @map("user_id") // Set once the sender is matched to a verified account
+  createdAt       DateTime  @default(now()) @map("created_at")
+  processedAt     DateTime? @map("processed_at")
+
+  @@index([processStatus, createdAt])
+  @@index([fromPhone, createdAt])
+  @@map("whatsapp_inbound_events")
+}

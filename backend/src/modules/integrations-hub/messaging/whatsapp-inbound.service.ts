@@ -1,0 +1,144 @@
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { PrismaService } from '../../../core/database/prisma.service';
+import { API_PUBLIC_URL } from '../core/hub-util';
+import { hmacSha256Matches, secretsMatch } from '../../../common/utils/constant-time.util';
+
+export interface ParsedInboundEvent {
+  providerEventId: string;
+  kind: 'MESSAGE' | 'STATUS';
+  phoneNumberId: string | null;
+  fromPhone: string | null;
+  messageType: string | null;
+  text: string | null;
+  mediaId: string | null;
+  status: string | null;
+  providerTime: Date | null;
+}
+
+const MAX_TEXT = 4096;
+const MAX_EVENTS_PER_REQUEST = 500;
+
+const providerTime = (ts: unknown): Date | null => {
+  const n = Number(ts);
+  return Number.isFinite(n) && n > 0 ? new Date(n * 1000) : null;
+};
+
+/**
+ * Pure parser for a WhatsApp Cloud API webhook payload (entry[].changes[].value). Ignores anything it does
+ * not recognise, never throws, and caps the number of events so one request cannot flood the table.
+ */
+export function parseWhatsAppWebhook(payload: any): ParsedInboundEvent[] {
+  const out: ParsedInboundEvent[] = [];
+  for (const entry of Array.isArray(payload?.entry) ? payload.entry : []) {
+    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+      const v = change?.value;
+      if (!v || typeof v !== 'object') continue;
+      const phoneNumberId = v?.metadata?.phone_number_id ? String(v.metadata.phone_number_id) : null;
+      for (const m of Array.isArray(v.messages) ? v.messages : []) {
+        if (!m?.id) continue;
+        const type = typeof m.type === 'string' ? m.type : null;
+        const media = type ? m[type] : null;
+        const text =
+          m?.text?.body ?? m?.button?.text ?? m?.interactive?.button_reply?.title ?? m?.interactive?.list_reply?.title ?? media?.caption ?? null;
+        out.push({
+          providerEventId: `msg:${String(m.id)}`,
+          kind: 'MESSAGE',
+          phoneNumberId,
+          fromPhone: m.from ? String(m.from).replace(/\D/g, '') || null : null,
+          messageType: type,
+          text: typeof text === 'string' ? text.slice(0, MAX_TEXT) : null,
+          mediaId: media && typeof media === 'object' && media.id ? String(media.id) : null,
+          status: null,
+          providerTime: providerTime(m.timestamp),
+        });
+      }
+      for (const s of Array.isArray(v.statuses) ? v.statuses : []) {
+        if (!s?.id || typeof s.status !== 'string') continue;
+        out.push({
+          providerEventId: `status:${String(s.id)}:${s.status}`,
+          kind: 'STATUS',
+          phoneNumberId,
+          fromPhone: s.recipient_id ? String(s.recipient_id).replace(/\D/g, '') || null : null,
+          messageType: null,
+          text: null,
+          mediaId: null,
+          status: s.status,
+          providerTime: providerTime(s.timestamp),
+        });
+      }
+      if (out.length >= MAX_EVENTS_PER_REQUEST) return out.slice(0, MAX_EVENTS_PER_REQUEST);
+    }
+  }
+  return out;
+}
+
+/**
+ * Receiver for the platform WhatsApp number (IntellixAPI / Meta Cloud API). It authenticates the request,
+ * stores each event once, and returns. It does not act on message content yet: turning a message into a
+ * task is a separate, reviewed step (see docs/architecture/WHATSAPP_INTEGRATION_AUDIT.md).
+ */
+@Injectable()
+export class WhatsAppInboundService {
+  private readonly logger = new Logger(WhatsAppInboundService.name);
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** Meta's GET handshake. Returns the challenge only when the shared verify token matches. */
+  verify(mode?: string, token?: string, challenge?: string): string {
+    const expected = process.env.INTELLIX_WEBHOOK_VERIFY_TOKEN || '';
+    if (mode === 'subscribe' && typeof challenge === 'string' && secretsMatch(token, expected)) return challenge;
+    throw new ForbiddenException({ code: 'WEBHOOK_VERIFY_FAILED', message: 'Verification token does not match.' });
+  }
+
+  /** Fails closed: with no signing secret configured, or a bad signature, nothing is accepted. */
+  assertSignature(rawBody: Buffer | undefined, signature: string | undefined): void {
+    const secret = process.env.INTELLIX_WEBHOOK_SIGNING_SECRET || '';
+    if (!secret || !rawBody || !hmacSha256Matches(secret, rawBody, signature)) {
+      throw new ForbiddenException({ code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Missing or invalid signature.' });
+    }
+  }
+
+  async receive(rawBody: Buffer | undefined, signature: string | undefined, payload: unknown): Promise<{ stored: number; duplicates: number }> {
+    this.assertSignature(rawBody, signature);
+    const events = parseWhatsAppWebhook(payload);
+    if (!events.length) return { stored: 0, duplicates: 0 };
+    const res = await this.prisma.whatsAppInboundEvent.createMany({ data: events, skipDuplicates: true });
+    const duplicates = events.length - res.count;
+    this.logger.log(`WhatsApp webhook: ${res.count} stored, ${duplicates} duplicate(s)`);
+    return { stored: res.count, duplicates };
+  }
+
+  /** For the platform admin test page: the URL to register, whether secrets are set, and recent events. */
+  async adminOverview() {
+    const since = new Date(Date.now() - 24 * 3600 * 1000);
+    const [events, total, last24h] = await Promise.all([
+      this.prisma.whatsAppInboundEvent.findMany({ orderBy: { createdAt: 'desc' }, take: 50 }),
+      this.prisma.whatsAppInboundEvent.count(),
+      this.prisma.whatsAppInboundEvent.count({ where: { createdAt: { gte: since } } }),
+    ]);
+    return {
+      webhookUrl: `${API_PUBLIC_URL()}/integrations/webhooks/whatsapp`,
+      verifyTokenConfigured: Boolean(process.env.INTELLIX_WEBHOOK_VERIFY_TOKEN),
+      signingSecretConfigured: Boolean(process.env.INTELLIX_WEBHOOK_SIGNING_SECRET),
+      total,
+      last24h,
+      events: events.map((e) => ({
+        id: e.id,
+        kind: e.kind,
+        from: maskDigits(e.fromPhone),
+        messageType: e.messageType,
+        text: e.text ? e.text.slice(0, 200) : null,
+        status: e.status,
+        processStatus: e.processStatus,
+        providerTime: e.providerTime,
+        createdAt: e.createdAt,
+      })),
+    };
+  }
+}
+
+/** 919876543210 → +91••••••3210: admins can tell senders apart without seeing full numbers. */
+export function maskDigits(d: string | null): string | null {
+  if (!d) return null;
+  return d.length <= 4 ? '••••' : `${d.slice(0, 2)}${'•'.repeat(Math.max(2, d.length - 6))}${d.slice(-4)}`;
+}

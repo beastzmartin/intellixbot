@@ -1,3 +1,11 @@
+# AI Agent Handoff Brief — 2026-12-12 (Premium UI upgrade released)
+
+- **State**: `2d7f79b` on `main`; web live (web Worker `web-frontend` version `95972729-0aa5-4a53-bd37-b32ad00a6a0f` from `chore/next16-cloudflare@f139ba9`). Backend unchanged by this work.
+- **Open**: AI fill with a live provider; device check of the phone changes; follow-ups in the report §6.
+- **Local main checkout** (`feat/mobile-app` at `a69f86a`, DEC-350 unpushed) still holds uncommitted copies of this work: rebase onto origin before committing anything there.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-12 (Premium UI phase 7, `DEC-360`) — upgrade complete
 
 - **State**: phases 1–7 implemented, all uncommitted, not deployed. Read `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md` first.
