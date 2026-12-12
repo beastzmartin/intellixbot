@@ -1,8 +1,70 @@
 # Active Task Specification
 
+## Completed (2026-12-12): Premium UI phase 7 — polish and measure (`DEC-360`)
+
+- **Status**: `IMPLEMENTED`, uncommitted. **Premium UI upgrade (phases 1–7) complete**; report: [docs/audits/PREMIUM_UI_UPGRADE_REPORT.md](../docs/audits/PREMIUM_UI_UPGRADE_REPORT.md).
+- **Web new**: `src/lib/ui/shortcuts.ts`, `src/components/workspace-ui/useShortcuts.ts`, `tests/unit/shortcuts.test.ts`. **Changed**: `src/app/globals.css` (ink tokens, reduced motion), `tailwind.config.js` (`*-ink` colours), `src/lib/ui/status-tokens.ts`, `src/components/workspace-ui/FilterBar.tsx`, `src/components/tasks/{WorkspaceTasksHub,list/TaskListRow,list/QuickAddRow}.tsx`, `src/components/projects/{ProjectCard,hub/ProjectsToolbar}.tsx`, `src/app/projects/page.tsx`, `src/components/ideas/IdeaCard.tsx`, `src/components/departments/DepartmentCard.tsx`, and the task-form imports in `src/app/{calendar,clients,inbox,overdue,templates,today,upcoming}/page.tsx`, `src/components/{dashboards/DashboardQuickActions,ideas/PromoteIdea,ideas/ai/IdeaAiPanel,members/MemberDetailDrawer}.tsx`.
+- **Docs new**: `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md`.
+
+## Completed (2026-12-12): Premium UI phase 6 — Departments (`DEC-359`)
+
+- **Status**: `IMPLEMENTED`, uncommitted.
+- **Web changed**: `src/app/departments/page.tsx`, `src/app/departments/[departmentId]/page.tsx`, `src/components/departments/DepartmentCard.tsx`.
+- **Mobile new**: `src/features/directory/logic.ts`, `tests/unit/departments-premium.test.ts`. **Changed**: `src/api/responses.ts` (`DepartmentTaskStatsSchema`), `src/features/directory/screens/{DirectoryHomeScreen,DetailScreens}.tsx`, `src/features/workspaces/moreHub.ts`, `src/navigation/types.ts`, `src/features/tasks/api/tasks.ts` (`departmentIds`), `src/features/tasks/editor/CreateTaskSheet.tsx` (`defaultDepartmentId`).
+- **Next**: phase 7, polish and measure.
+
+## Completed (2026-12-12): Premium UI phase 5 — Ideas (`DEC-358`)
+
+- **Status**: `IMPLEMENTED`, uncommitted.
+- **Web changed**: `src/app/ideas/page.tsx`, `src/components/ideas/{IdeaCard,IdeaFormModal}.tsx`, `src/components/tasks/composer/ComposerAiBar.tsx` (`transcribeWith`, `hint`, `finishVerb`). **Deleted** (unstaged): `src/components/ideas/ai/AiIdeaComposer.tsx`.
+- **Mobile changed**: `src/features/ideas/logic.ts`.
+- **Next**: phase 6, Departments.
+
+## Completed (2026-12-12): Premium UI phase 4 — Projects (`DEC-357`)
+
+- **Status**: `IMPLEMENTED`, uncommitted.
+- **Web new**: `src/components/projects/hub/{useProjectsHub,ProjectsToolbar,ProjectsGridView,ProjectsArchivedView,ProjectsListView,ProjectsTableView,ProjectsKanbanView,ProjectsTimelineView,ProjectTemplatesPicker,ProjectsPageModals}.tsx`, `hub/constants.ts`. **Changed**: `src/app/projects/page.tsx` (rewritten, 193 lines), `src/app/projects/[projectId]/page.tsx`, `src/components/projects/ProjectCard.tsx`, `src/components/workspace-ui/StatStrip.tsx` (six-across).
+- **Mobile changed**: `src/features/projects/screens/{ProjectDetailScreen,ProjectsHomeScreen}.tsx`.
+- **Next**: phase 5, Ideas.
+
+## Completed (2026-12-11): Premium UI phase 3 — Tasks pages (`DEC-356`)
+
+- **Status**: `IMPLEMENTED`, uncommitted.
+- **Web new**: `src/components/tasks/list/{TaskListRow,QuickAddRow}.tsx`, `src/lib/tasks/due-buckets.ts`, `tests/unit/due-buckets.test.ts`. **Changed**: `src/components/tasks/WorkspaceTasksHub.tsx`, `TaskDetailDrawer.tsx`, `TaskKanbanView.tsx` (`columnTotals`), `TaskCalendarView.tsx` (controlled month), `AdvancedAddTaskModal.tsx` (`defaultTitle`), `src/components/workspace-ui/StatStrip.tsx` (`readOnly`).
+- **Mobile changed**: `src/features/tasks/views/TaskRowItem.tsx` (press-in prefetch).
+- **Next**: phase 4, Projects.
+
+## Completed (2026-12-11): Premium UI phase 2 — one task composer (`DEC-355`)
+
+- **Status**: `IMPLEMENTED`, uncommitted on `feat/mobile-app` (stage only these files and DEC-354's).
+- **Web new**: `src/lib/tasks/draft-to-form.ts`, `src/components/tasks/composer/{ComposerAiBar,AiDraftReviewPanel}.tsx`, `tests/unit/draft-to-form.test.ts`. **Changed**: `src/components/tasks/AdvancedAddTaskModal.tsx` (AI state/fill/undo/review, `aiStart`, `onAiCreated`; nested AI dialog and header button removed), `src/components/tasks/ai/AiTaskCreatorDialog.tsx` (now a deprecated wrapper), `src/components/tasks/WorkspaceTasksHub.tsx`, `src/components/layout/AppShell.tsx`, `src/components/ideas/ai/IdeaAiPanel.tsx`.
+- **Mobile new**: `src/features/tasks/editor/aiFill.ts`, `tests/unit/premium-composer.test.ts`. **Changed**: `src/features/tasks/editor/CreateTaskSheet.tsx`, `src/features/tasks/views/TasksHomeScreen.tsx`, `src/features/ai/screens/AiTaskCreatorScreen.tsx` (prefill), `src/features/ai/types/index.ts` (`DraftProofSchema`), `src/navigation/{types,targetRoutes}.ts`, `src/features/workspaces/{moreHub.ts,screens/MoreHubScreen.tsx}`, `tests/unit/task-workflow-redesign.test.tsx`.
+- **Next**: phase 3, Tasks pages.
+
+## Completed (2026-12-11): Premium UI phase 1 — foundation (`DEC-354`)
+
+- **Status**: `IMPLEMENTED`, uncommitted on `feat/mobile-app` (other sessions' work is also uncommitted: stage only these files).
+- **Web new**: `src/lib/ui/status-tokens.ts`, `src/lib/data/{query-cache.ts,useWorkspaceQuery.ts,reference.ts}`, `src/components/workspace-ui/{index.ts,PageHeader,StatStrip,ViewSwitcher,FilterBar,EntityRow,StatusPill,AvatarStack,DueLabel,ProgressBar,Skeletons}.tsx`, `src/app/{tasks,tasks/[taskId],ideas,projects,projects/[projectId],departments,departments/[departmentId]}/loading.tsx`, `tests/unit/workspace-ui-foundation.test.ts`.
+- **Web changed** (loader swap / import only): `src/components/tasks/WorkspaceTasksHub.tsx`, `src/app/ideas/page.tsx`, `src/app/projects/page.tsx`, `src/app/projects/[projectId]/page.tsx`, `src/app/departments/page.tsx`, `src/app/departments/[departmentId]/page.tsx`; `src/lib/auth/AuthContext.tsx` (clear cache on logout). Several of these files also hold earlier uncommitted work from other sessions.
+- **Mobile new**: `src/design/statusTokens.ts`, `tests/unit/premium-foundation.test.tsx`. **Changed**: `src/api/scoped.ts` (stale-while-revalidate, `prefetchScoped`, test seed seam), `src/features/projects/screens/{ProjectsHomeScreen,ProjectDetailScreen}.tsx` (`projectTagSemantic`).
+- **Verification**: see `.ai/PROGRESS.md` DEC-354.
+- **Next**: phase 2, unified task composer.
+
+## Completed (2026-12-11): Premium UI Upgrade Prompt — Tasks, Ideas, Projects, Departments (web + mobile)
+
+- **Status**: `COMPLETE` (read-only analysis + prompt; `0` application code changes).
+- **Deliverable**: [docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md](../docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md) (Part I: verified current state — split task-creation paths, lossy mobile AI mode, no web query cache, monolith files; Part II: 7-phase execution prompt with unified manual+AI task composer, shared design foundation, per-page specs, performance targets).
+- **Next**: Owner review; execute phase 1 (foundation) when approved.
+
+## Completed (2026-12-11): Premium UI Upgrade Prompt — Tasks, Ideas, Projects, Departments (web + mobile)
+
+- **Status**: `COMPLETE` (read-only analysis + prompt; `0` application code changes).
+- **Deliverable**: [docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md](../docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md) (Part I: verified current state — split task-creation paths, lossy mobile AI mode, no web query cache, monolith files; Part II: 7-phase execution prompt with unified manual+AI task composer, shared design foundation, per-page specs, performance targets).
+- **Next**: Owner review; execute phase 1 (foundation) when approved.
+
 ## Completed (2026-12-11): Cloudflare Workers deployment fix: Next.js 14.2.35 -> 16.5.1 with OpenNext (DEC-353)
 
-- **Status**: `COMPLETE` & `VERIFIED` locally; branch `chore/next16-cloudflare`, not merged or deployed.
+- **Status**: `COMPLETE` & `VERIFIED` locally; branch `chore/next16-cloudflare`, deployed to Worker `web-frontend`.
 - **Deliverables**: `web-frontend/package.json` + lockfile (next 16.5.1, react/react-dom 19.3.1, @types/react 19, @opennextjs/cloudflare 1.20.20, wrangler 4.173.1), `wrangler.jsonc`, `open-next.config.ts`, `public/_headers`, `.gitignore`, `tsconfig.json`/`next-env.d.ts` (Next 16 regenerated), `src/app/ideas/page.tsx` (React 19 `useRef` typing), `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
 - **Verification**: `.ai/PROGRESS.md` top entry.
 

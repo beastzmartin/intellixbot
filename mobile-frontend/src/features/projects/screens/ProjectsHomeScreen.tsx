@@ -30,6 +30,7 @@ import {Sheet} from '../../../design/components/Sheet';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
+import {projectHealthToken, projectTagSemantic} from '../../../design/statusTokens';
 import {spacing, sizes, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -533,8 +534,13 @@ export function ProjectCard({
           {starred && <Icon name="star" size={14} color={tokens.semanticWarning} />}
           <StatusTag
             label={label(row.status)}
-            semantic={row.status === 'COMPLETED' ? 'success' : row.status === 'ON_HOLD' ? 'warning' : overdue ? 'danger' : 'neutral'}
+            semantic={projectTagSemantic(row.status, overdue)}
           />
+          {(() => {
+            const health = row.status === 'COMPLETED' ? null : projectHealthToken(row.progressStatus);
+            // Only "at risk" and "delayed" earn a second tag in a list; good news stays on the detail screen
+            return health != null && (health.semantic === 'warning' || health.semantic === 'danger') ? <StatusTag label={health.label} semantic={health.semantic} /> : null;
+          })()}
         </View>
       </View>
 

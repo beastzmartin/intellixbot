@@ -1,5 +1,46 @@
 # Prioritized Next Steps Queue
 
+## Premium UI upgrade complete (`DEC-354`…`DEC-360`) — next
+
+1. Signed-in walkthrough on a test workspace (web and a device), including AI fill (tasks, ideas) with a live provider.
+2. Commit per phase from the file lists in `.ai/CURRENT_TASK.md` (other sessions' work is also uncommitted).
+3. Follow-ups in `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md` §6 (task drawer split, board load-more, People tab split, idea drawer order/feed, detail headers, department trend).
+
+## Premium UI phase 6 follow-ups (`DEC-359`)
+
+1. Signed-in check: `/departments` figures (unassigned count), card assign-task, detail page; phone More → Departments, rows, Assign task.
+2. Web department detail layout redesign; a 4-week trend needs a server endpoint first.
+3. Phase 7: polish (keyboard shortcuts, motion, empty states, dark mode pass) and a full before/after table.
+
+## Premium UI phase 5 follow-ups (`DEC-358`)
+
+1. Signed-in check of `/ideas`: New idea → Fill with AI / Speak / Undo, look-alike note, quick capture, figures as filters, board/list/grid/calendar, promote.
+2. Idea drawer restructure and a Feed (Top/New/Trending) view.
+3. Phase 6: Departments.
+
+## Premium UI phase 4 follow-ups (`DEC-357`)
+
+1. Signed-in check of `/projects` (tabs, filters, all six views, kanban drag, templates, every modal) and a project's tabs; mobile Add task inside a project.
+2. Split `ProjectPeopleTab.tsx`; add owner/last activity columns to the projects table; restyle the project detail header.
+3. Phase 5: Ideas.
+
+## Premium UI phase 3 follow-ups (`DEC-356`)
+
+1. Signed-in check of `/tasks`: quick add (top, Today, Mine), Tab → composer, complete/reopen with a proof-gated task, board columns with more than 50 tasks, calendar month switching, drawer opening from a hovered row.
+2. Phase 4: Projects (split the 2,049-line page).
+
+## Premium UI phase 2 follow-ups (`DEC-355`)
+
+1. Signed-in check with a live AI provider: web composer (one draft → Assign; several → Create; Undo; voice; idea → tasks linked) and the phone sheet on a device.
+2. Remove the deprecated `AiTaskCreatorDialog` wrapper after one release.
+
+## Premium UI upgrade (`2026-12-11`, `DEC-354` phase 1 `IMPLEMENTED`, uncommitted)
+
+1. Phase 2: one task composer (manual + AI in the same form) on web and mobile; fix the mobile AI mode that keeps only the first draft's title/description/priority/due (prompt §4).
+2. Phase 3: Tasks pages on the shared components and `useWorkspaceQuery`; split `TaskDetailDrawer.tsx`; build `DetailPanel` and `InlineEdit`.
+3. Phases 4–7: Projects, Ideas, Departments (incl. new mobile Departments list), polish and before/after performance numbers.
+4. Owner decision: add an ESLint config for `web-frontend` (`npm run lint` currently cannot run).
+
 ## Notification Command Center (`DEC-353`)
 
 1. Signed-in browser check of `/alerts-wallet` (all views; a billing-less admin; a logs-less admin).

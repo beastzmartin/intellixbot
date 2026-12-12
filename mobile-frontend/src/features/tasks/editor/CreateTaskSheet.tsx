@@ -29,13 +29,13 @@ import {Chip} from '../../../design/components/Chip';
 import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {Icon} from '../../../design/components/Icon';
 import {Modal} from '../../../design/components/Modal';
-import {Segmented} from '../../../design/components/Segmented';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {useTheme, spacing, radius} from '../../../design/theme';
-import {generateAiTaskDrafts} from '../../ai/api/aiApi';
+import {fetchAiTaskContext, generateAiTaskDrafts} from '../../ai/api/aiApi';
 import {AiTextActionMenu} from '../../ai/components/AiTextActionMenu';
 import {VoiceCaptureBar} from '../../ai/components/VoiceCaptureBar';
+import type {AiTaskContext, DraftWarning, TaskDraft} from '../../ai/types';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {createTaskInList, createTaskInProject} from '../api/collaboration';
 import type {CreateContext} from '../api/schemas';
@@ -60,6 +60,15 @@ import {
   type DuePreset,
 } from './advanced/advancedCreate';
 import {AdvancedCreateSections} from './advanced/AdvancedCreateSections';
+import {draftToSheet, instructionFromSheet, listSummary} from './aiFill';
+
+/** Several AI drafts (or one the phone form cannot fully hold), handed to the full review screen. */
+export interface AiReviewPrefill {
+  instruction: string;
+  drafts: TaskDraft[];
+  warnings: DraftWarning[];
+  aiRequestId?: string | undefined;
+}
 
 function newIdempotencyKey(): string {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
@@ -86,9 +95,29 @@ interface Props {
    * POST /task-lists/{id}/tasks or POST /projects/{id}/tasks; the parent is fixed.
    */
   parent?: {kind: 'list'; id: string} | {kind: 'project'; id: string};
+  /**
+   * Show AI drafts the form cannot hold in the full review screen. Without it (sheets opened inside a list or
+   * project) AI drafts one task and fills what fits, listing the rest.
+   */
+  onReviewAiDrafts?: (prefill: AiReviewPrefill) => void;
+  /** Department the new task is for (opened from a department). */
+  defaultDepartmentId?: string;
 }
 
-export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProjectId, defaultTaskListId, parent}: Props): React.JSX.Element {
+interface AiFillSnapshot {
+  title: string;
+  description: string;
+  priority: string | null;
+  projectId: string | null;
+  assigneeIds: string[];
+  labelIds: string[];
+  dueDate: string | null;
+  isAllDay: boolean;
+  dueTimezone: string | null;
+  adv: AdvancedCreateState;
+}
+
+export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProjectId, defaultTaskListId, parent, onReviewAiDrafts, defaultDepartmentId}: Props): React.JSX.Element {
   const tokens = useTheme();
   const insets = useSafeAreaInsets();
   const canAssign = useCapability('tasks.assign', scope) === 'allowed';
@@ -101,11 +130,11 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
   const [labelIds, setLabelIds] = useState<string[]>([]);
   const canAiTasks = useCapability('ai.tasks', scope) === 'allowed';
   const idempotencyKey = useRef(newIdempotencyKey());
-  const [entryMode, setEntryMode] = useState<'manual' | 'ai' | 'voice'>('manual');
-  const [aiPrompt, setAiPrompt] = useState('');
   const [aiDrafting, setAiDrafting] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
-  const [aiDraftBanner, setAiDraftBanner] = useState<string | null>(null);
+  const [aiNote, setAiNote] = useState<{summary: string; notCarried: string; warnings: string[]} | null>(null);
+  const [aiSnapshot, setAiSnapshot] = useState<AiFillSnapshot | null>(null);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [title, setTitle] = useState('');
   // Repo unit 11: template chosen and resolved on the server; its fields prefill the form and stay editable.
   const canTemplates = useCapability('templates.read', scope) === 'allowed';
@@ -132,7 +161,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
   const [fieldErrors, setFieldErrors] = useState<FieldIssue[]>([]);
   const [more, setMore] = useState(false);
   // Only the general "new task" keeps a draft; creating inside a list or project starts clean.
-  const keepsDraft = parent == null && defaultProjectId == null;
+  const keepsDraft = parent == null && defaultProjectId == null && defaultDepartmentId == null;
   const [draftReady, setDraftReady] = useState(false);
   const submittingRef = useRef(false);
 
@@ -160,7 +189,10 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
     setLabelIds([]);
     setTemplate(null);
     setTemplateError(null);
-    setAiDraftBanner(null);
+    setAiNote(null);
+    setAiSnapshot(null);
+    setAiError(null);
+    setVoiceOpen(false);
     setAdv(EMPTY_ADVANCED);
   }, [defaultProjectId, defaultTaskListId]);
 
@@ -329,6 +361,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
         ...(dueTimezone != null ? {dueTimezone} : {}),
         ...(assigneeIds.length > 0 ? {assigneeIds} : {}),
         ...(labelIds.length > 0 ? {labelIds} : {}),
+        ...(defaultDepartmentId != null && parent == null ? {departmentIds: [defaultDepartmentId]} : {}),
         ...advancedPayload(adv, {dueDate, timezone: dueTimezone ?? workspaceTz}),
         idempotencyKey: idempotencyKey.current,
       };
@@ -397,7 +430,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [keepsDraft, scope, title, description, priority, statusId, dueDate, isAllDay, dueTimezone, assigneeIds, labelIds, projectId, taskListId, parent, template, onCreated, onClose, adv, advIssues, workspaceTz]);
+  }, [keepsDraft, scope, title, description, priority, statusId, dueDate, isAllDay, dueTimezone, assigneeIds, labelIds, projectId, taskListId, parent, template, onCreated, onClose, adv, advIssues, workspaceTz, defaultDepartmentId]);
 
   const applyDuePreset = useCallback(
     (preset: DuePreset) => {
@@ -442,43 +475,131 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
     [scope, projectId],
   );
 
-  const handleDraftWithAi = useCallback(async () => {
-    const trimmed = aiPrompt.trim();
-    if (trimmed === '' || aiDrafting) {
-      return;
-    }
-    setAiDrafting(true);
-    setAiError(null);
-    try {
-      const write = await generateAiTaskDrafts(scope, {
-        instruction: trimmed,
-        projectId: defaultProjectId,
-      });
-      if (!write.stillCurrent) {
+  // AI lives inside this sheet. Hidden (not disabled) when this person or workspace has no AI.
+  const aiCtxQuery = useScopedQuery<AiTaskContext>({
+    scope,
+    key: ['ai', 'tasks', 'context'],
+    enabled: visible && canAiTasks,
+    load: useCallback((signal: AbortSignal) => fetchAiTaskContext(scope, signal), [scope]),
+  });
+  const aiCtx = aiCtxQuery.data;
+  const aiAvailable = canAiTasks && aiCtx != null && aiCtx.available;
+
+  const restoreAiSnapshot = useCallback((snap: AiFillSnapshot) => {
+    setTitle(snap.title);
+    setDescription(snap.description);
+    setPriority(snap.priority);
+    setProjectId(snap.projectId);
+    setAssigneeIds(snap.assigneeIds);
+    setLabelIds(snap.labelIds);
+    setDueDate(snap.dueDate);
+    setIsAllDay(snap.isAllDay);
+    setDueTimezone(snap.dueTimezone);
+    setAdv(snap.adv);
+  }, []);
+
+  /**
+   * "Fill with AI": drafts from the title and description (or a voice transcript). One draft the form can
+   * hold fills the form; several, or one with details the phone form has no place for, open the full review.
+   */
+  const handleFillWithAi = useCallback(
+    async (override?: string) => {
+      const instruction = (override ?? instructionFromSheet(title, description)).trim();
+      if (instruction === '' || aiDrafting || aiCtx == null) {
         return;
       }
-      if (write.result.ok && write.result.data.drafts[0] != null) {
-        const d = write.result.data.drafts[0];
-        setTitle(d.title);
-        setDescription(d.description);
-        if (d.priority !== 'NONE') {
-          setPriority(d.priority);
-        }
-        if (d.dueDate != null) {
-          setDueDate(d.dueDate);
-          setIsAllDay(d.dueTime == null);
-        }
-        setAiDraftBanner('Draft filled in below. Review or edit before creating.');
-        setEntryMode('manual');
-      } else if (!write.result.ok) {
-        setAiError(write.result.problem.detail ?? 'Could not generate task draft.');
-      } else {
-        setAiError('No draft returned. Try adding more detail.');
+      if (instruction.length > aiCtx.limits.maxInputChars) {
+        setAiError(`That is longer than AI can read at once (${aiCtx.limits.maxInputChars} characters).`);
+        return;
       }
-    } finally {
-      setAiDrafting(false);
-    }
-  }, [aiPrompt, aiDrafting, scope, defaultProjectId]);
+      const canReview = onReviewAiDrafts != null && parent == null;
+      setAiDrafting(true);
+      setAiError(null);
+      try {
+        const write = await generateAiTaskDrafts(scope, {
+          instruction,
+          projectId: parent?.kind === 'project' ? parent.id : projectId ?? defaultProjectId,
+          ...(canReview ? {} : {maxTasks: 1}),
+        });
+        if (!write.stillCurrent) {
+          return;
+        }
+        if (!write.result.ok) {
+          setAiError(write.result.problem.detail ?? 'AI could not fill the form. Your text is still here; try again.');
+          return;
+        }
+        const {drafts, warnings, meta} = write.result.data;
+        const first = drafts[0];
+        if (first == null) {
+          setAiError('AI could not find a task in that. Say what needs doing, and who or when if you know.');
+          return;
+        }
+        const fill = draftToSheet(first, {
+          defaultDueTime: aiCtx.defaultDueTime,
+          timezone: aiCtx.timezone,
+          canAssign,
+          canLabel,
+        });
+        if (canReview && (drafts.length > 1 || fill.notCarried.length > 0)) {
+          // The text becomes the review's instruction; don't offer it again as an unfinished draft here.
+          if (keepsDraft) {
+            void saveDraft(scope, null);
+          }
+          onReviewAiDrafts({instruction, drafts, warnings, aiRequestId: meta?.requestId || undefined});
+          return;
+        }
+        setAiSnapshot({title, description, priority, projectId, assigneeIds, labelIds, dueDate, isAllDay, dueTimezone, adv});
+        if (fill.title !== '') {
+          setTitle(fill.title);
+        }
+        if (fill.description !== '') {
+          setDescription(fill.description);
+        }
+        if (fill.priority != null) {
+          setPriority(fill.priority);
+        }
+        if (fill.projectId != null && parent == null) {
+          setProjectId(fill.projectId);
+          setTaskListId(null);
+        }
+        if (fill.assigneeIds.length > 0) {
+          setAssigneeIds(fill.assigneeIds);
+        }
+        if (fill.labelIds.length > 0) {
+          setLabelIds(fill.labelIds);
+        }
+        if (fill.dueDate != null) {
+          setDueDate(fill.dueDate);
+          setIsAllDay(fill.isAllDay);
+          setDueTimezone(fill.dueTimezone);
+        }
+        setAdv(current => ({
+          ...current,
+          ...(fill.advanced.startDate != null ? {startDate: fill.advanced.startDate} : {}),
+          ...(fill.advanced.estimateMinutes !== '' ? {estimateMinutes: fill.advanced.estimateMinutes} : {}),
+          ...(fill.advanced.checklistItems.length > 0 ? {checklistItems: fill.advanced.checklistItems} : {}),
+          ...(fill.advanced.subtasks.length > 0 ? {subtasks: fill.advanced.subtasks} : {}),
+          ...(fill.advanced.recurrence.kind !== 'NONE' ? {recurrence: fill.advanced.recurrence} : {}),
+          ...(fill.advanced.proof.required ? {proof: fill.advanced.proof} : {}),
+        }));
+        if (advancedCount(fill.advanced) > 0) {
+          setMore(true);
+        }
+        setFieldErrors([]);
+        setAiNote({
+          summary: listSummary(fill.filled),
+          notCarried: listSummary(fill.notCarried, 6),
+          warnings: [...warnings, ...first.warnings].map(w => w.message).filter(m => m !== ''),
+        });
+      } finally {
+        setAiDrafting(false);
+      }
+    },
+    [
+      title, description, aiDrafting, aiCtx, onReviewAiDrafts, parent, scope, projectId, defaultProjectId, canAssign, canLabel,
+      keepsDraft, priority, assigneeIds, labelIds, dueDate, isAllDay, dueTimezone, adv,
+    ],
+  );
 
   const titleError = fieldErrors.find(e => e.field === 'title');
   const moreCount = advCount + (statusId != null ? 1 : 0) + (taskListId != null ? 1 : 0) + labelIds.length + (template != null ? 1 : 0);
@@ -523,79 +644,95 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
               </Text>
             </View>
           )}
-          {aiDraftBanner != null && (
-            <View style={[styles.banner, {backgroundColor: tokens.semanticInfoSurface}]}>
-              <Text variant="bodySm" color="primary">
-                {aiDraftBanner}
-              </Text>
-            </View>
-          )}
-
-          {canAiTasks && (
-            <View style={styles.fieldGroup}>
-              <Segmented
-                options={[
-                  {value: 'manual', label: 'Manual'},
-                  {value: 'ai', label: 'AI text'},
-                  {value: 'voice', label: 'Voice'},
-                ]}
-                value={entryMode}
-                onChange={setEntryMode}
-                accessibilityLabel="Task creation mode"
-              />
-            </View>
-          )}
-
-          {entryMode !== 'manual' && canAiTasks && (
-            <View style={[styles.aiBox, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
-              {entryMode === 'voice' && (
-                <VoiceCaptureBar
-                  scope={scope}
-                  limits={{
-                    maxAudioBytes: 25 * 1024 * 1024,
-                    maxAudioSeconds: 900,
-                  }}
-                  onTranscribed={text => {
-                    setAiPrompt(prev => (prev.trim() === '' ? text : `${prev}\n${text}`));
-                  }}
-                />
-              )}
-              <TextField
-                label={entryMode === 'voice' ? 'Voice transcript or prompt' : 'Describe the task'}
-                placeholder="Describe the task naturally (assignee, deadline, checklist)..."
-                value={aiPrompt}
-                onChangeText={setAiPrompt}
-                multiline
-                numberOfLines={3}
-                error={aiError}
-              />
-              <Button
-                label={aiDrafting ? 'Generating draft...' : 'Generate task draft'}
-                icon="sparkles"
-                variant="secondary"
-                loading={aiDrafting}
-                disabled={aiDrafting || aiPrompt.trim() === ''}
-                onPress={() => void handleDraftWithAi()}
-              />
-            </View>
-          )}
-
           {/* Title & Description */}
           <View style={styles.fieldGroup}>
             <TextField
               prominent
               label="Title"
-              placeholder="What needs to get done?"
+              placeholder={aiAvailable ? 'What needs to get done? Or describe the work' : 'What needs to get done?'}
               value={title}
               onChangeText={setTitle}
               returnKeyType="done"
               onSubmitEditing={() => void handleCreate()}
               blurOnSubmit={false}
               accessibilityLabel="Task title"
-              autoFocus={entryMode === 'manual'}
+              autoFocus
               maxLength={500}
               error={titleError?.message}
             />
+            {aiAvailable && aiCtx != null && (
+              <View style={styles.aiRow}>
+                <View style={styles.aiButtons}>
+                  <Button
+                    label={aiDrafting ? 'Filling in…' : 'Fill with AI'}
+                    icon="sparkles"
+                    variant="secondary"
+                    size="sm"
+                    loading={aiDrafting}
+                    disabled={aiDrafting || instructionFromSheet(title, description) === ''}
+                    onPress={() => void handleFillWithAi()}
+                    accessibilityLabel="Fill the form with AI from what you wrote"
+                  />
+                  <Button
+                    label="Speak"
+                    icon="mic"
+                    variant="ghost"
+                    size="sm"
+                    disabled={aiDrafting}
+                    onPress={() => setVoiceOpen(v => !v)}
+                    accessibilityLabel={voiceOpen ? 'Hide voice input' : 'Speak the task'}
+                  />
+                </View>
+                <Text variant="bodySm" color="muted">
+                  {aiDrafting ? 'This can take up to a minute.' : 'Write a title or describe the work in your own words; AI fills the rest. Nothing is created until you tap Create.'}
+                </Text>
+                {voiceOpen && (
+                  <VoiceCaptureBar
+                    scope={scope}
+                    limits={{maxAudioBytes: aiCtx.limits.maxAudioBytes, maxAudioSeconds: aiCtx.limits.maxAudioSeconds}}
+                    onTranscribed={text => {
+                      setVoiceOpen(false);
+                      // Keep what was said in the form, so nothing is lost if the AI call fails
+                      const spoken = [description.trim(), text.trim()].filter(t => t !== '').join('\n');
+                      setDescription(spoken);
+                      void handleFillWithAi(instructionFromSheet(title, spoken));
+                    }}
+                  />
+                )}
+                {aiError != null && (
+                  <Text variant="bodySm" color="danger" accessibilityRole="alert">
+                    {aiError}
+                  </Text>
+                )}
+                {aiNote != null && (
+                  <View style={[styles.banner, {backgroundColor: tokens.semanticInfoSurface}]} accessibilityLiveRegion="polite">
+                    <Text variant="bodySm">AI filled {aiNote.summary}. Check them before you create.</Text>
+                    {aiNote.notCarried !== '' && (
+                      <Text variant="bodySm" color="secondary">
+                        Not added here: {aiNote.notCarried}. Set them on the task after it is created.
+                      </Text>
+                    )}
+                    {aiNote.warnings.map(w => (
+                      <Text key={w} variant="bodySm" color="warning">
+                        {w}
+                      </Text>
+                    ))}
+                    {aiSnapshot != null && (
+                      <Button
+                        label="Undo AI fill"
+                        variant="ghost"
+                        size="sm"
+                        onPress={() => {
+                          restoreAiSnapshot(aiSnapshot);
+                          setAiSnapshot(null);
+                          setAiNote(null);
+                        }}
+                      />
+                    )}
+                  </View>
+                )}
+              </View>
+            )}
           </View>
 
           <View style={styles.fieldGroup}>
@@ -847,9 +984,10 @@ const styles = StyleSheet.create({
   headerBtn: {minWidth: 60, minHeight: 44, justifyContent: 'center'},
   body: {flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center'},
   bodyContent: {paddingHorizontal: spacing.base, paddingBottom: spacing.xl},
-  banner: {marginTop: spacing.sm, padding: spacing.md, borderRadius: radius.md},
+  banner: {marginTop: spacing.sm, padding: spacing.md, borderRadius: radius.md, gap: spacing.xs},
   fieldGroup: {marginTop: spacing.base},
-  aiBox: {marginTop: spacing.sm, padding: spacing.base, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, gap: spacing.sm},
+  aiRow: {marginTop: spacing.sm, gap: spacing.sm},
+  aiButtons: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
   hint: {marginTop: spacing.xs},
   pickerRow: {
     flexDirection: 'row',

@@ -141,6 +141,42 @@ export function invalidateScoped(prefix: ReadonlyArray<string | number | null>, 
   }
 }
 
+const prefetching = new Set<string>();
+
+/**
+ * Warm the cache before a screen opens (row `onPressIn`). Skips fresh entries and duplicate calls,
+ * stores only successful answers for a scope that is still current, and ignores errors: the screen's
+ * own query reports them. Returns when done (tests); callers normally don't await it.
+ */
+export async function prefetchScoped<T>(
+  scope: ConfirmedScope,
+  keyParts: ReadonlyArray<string | number | null>,
+  load: (signal: AbortSignal) => Promise<ApiResult<T> | null>,
+): Promise<void> {
+  const key = scopedKey(scope, keyParts);
+  const hit = cache.get(key);
+  if ((hit != null && Date.now() - hit.at < CACHE_TTL_MS) || prefetching.has(key) || !workspaceContext.isCurrent(scope.epoch)) {
+    return;
+  }
+  prefetching.add(key);
+  const controller = new AbortController();
+  try {
+    const result = await load(controller.signal);
+    if (result != null && result.ok && workspaceContext.isCurrent(scope.epoch)) {
+      cache.set(key, {data: result.data, at: Date.now()});
+    }
+  } catch {
+    // Prefetch is best effort.
+  } finally {
+    prefetching.delete(key);
+  }
+}
+
+/** Test seam. */
+export function __seedCacheForTests(key: string, data: unknown, at: number): void {
+  cache.set(key, {data, at});
+}
+
 /** Test seam. */
 export function __cacheSizeForTests(): number {
   return cache.size;
@@ -202,11 +238,18 @@ export function useScopedQuery<T>(args: {
         setState({status: 'ready', data: hit.data as T, error: null, refreshing: false});
         return () => controller.abort();
       }
-      setState(prev =>
-        mode === 'refresh' && prev.data != null
-          ? {...prev, refreshing: true, error: null}
-          : {status: 'loading', data: null, error: null, refreshing: false},
-      );
+      if (mode === 'initial' && hit != null) {
+        // Stale-while-revalidate: show the older copy at once and refresh it behind the scenes.
+        // The cache only ever holds this scope's rows (it is emptied on every scope change), and a
+        // denied/failed refresh below still replaces the copy, so revoked access never keeps showing data.
+        setState({status: 'ready', data: hit.data as T, error: null, refreshing: true});
+      } else {
+        setState(prev =>
+          mode === 'refresh' && prev.data != null
+            ? {...prev, refreshing: true, error: null}
+            : {status: 'loading', data: null, error: null, refreshing: false},
+        );
+      }
       void loadRef.current(controller.signal).then(result => {
         if (token !== tokenRef.current || result == null) {
           return; // superseded, unmounted, or from an earlier scope

@@ -23,6 +23,7 @@ import {
   loadPeoplePage,
   loadTeams,
 } from '../api';
+import {departmentSubtitle} from '../logic';
 
 type Props = NativeStackScreenProps<DirectoryStackParamList, 'DirectoryHome'>;
 type Segment = 'people' | 'departments' | 'teams';
@@ -51,7 +52,7 @@ function stateKind(status: QueryStatus, isEmpty: boolean, searching: boolean) {
   return null;
 }
 
-export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
+export function DirectoryHomeScreen({navigation, route}: Props): React.JSX.Element {
   const tokens = useTheme();
   const scope = useScope();
   const people = useCapability('directory.people');
@@ -70,7 +71,10 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
     return out;
   }, [people, departments, teams, scope.organizationId]);
 
-  const [segment, setSegment] = useState<Segment | null>(segments[0]?.value ?? null);
+  const wanted = route?.params?.segment;
+  const [segment, setSegment] = useState<Segment | null>(
+    (wanted != null && segments.some(s => s.value === wanted) ? wanted : null) ?? segments[0]?.value ?? null,
+  );
   useEffect(() => {
     if (segment == null || !segments.some(s => s.value === segment)) {
       setSegment(segments[0]?.value ?? null);
@@ -207,7 +211,7 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
         ) : (
           <ListRow
             title={(item as DepartmentCard).name}
-            subtitle={(item as DepartmentCard).manager?.displayName ?? (item as DepartmentCard).code ?? null}
+            subtitle={departmentSubtitle(item as DepartmentCard)}
             meta={(item as DepartmentCard).totalMembers != null ? String((item as DepartmentCard).totalMembers) : null}
             showChevron
             onPress={() =>

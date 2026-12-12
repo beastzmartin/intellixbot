@@ -73,7 +73,11 @@ import {
   type CreateUnifiedTaskPayload,
 } from '@/lib/api/tasks.api';
 import { workloadApi } from '@/lib/api/workload.api';
-import { AiTaskCreatorDialog } from './ai/AiTaskCreatorDialog';
+import { aiTasksApi, type AiTaskContext, type CreateResult, type DraftWarning, type TaskDraft } from '@/lib/api/ai-tasks.api';
+import { draftToFormPatch, filledSummary, instructionFromForm } from '@/lib/tasks/draft-to-form';
+import { queryCache } from '@/lib/data/query-cache';
+import { ComposerAiBar, type AiFillNote } from './composer/ComposerAiBar';
+import { AiDraftReviewPanel, type AiBatch } from './composer/AiDraftReviewPanel';
 import {
   AddTaskModalTriggerContext,
   buildTaskUpdatePayload,
@@ -114,7 +118,58 @@ export interface AdvancedAddTaskModalProps extends AddTaskModalTriggerContext {
   submitOverride?: (payload: CreateUnifiedTaskPayload) => Promise<{ primaryTask: TaskItem }>;
   submitLabel?: string;
   headerNote?: string;
+  /**
+   * Open with AI: `instruction` is what to work from (e.g. an idea's plan); with `autoRun` the AI fills the form
+   * (or lists several tasks) straight away. Without AI access the instruction is put in the description.
+   */
+  aiStart?: { instruction: string; autoRun?: boolean };
+  /** Called when several AI-drafted tasks were created from the composer (single tasks report through onTaskCreated). */
+  onAiCreated?: (result: CreateResult) => void;
+  /** Title to start with (e.g. typed in a list's quick-add line before pressing Tab). */
+  defaultTitle?: string;
 }
+
+/** Form values "Fill with AI" may change, kept so the fill can be undone. */
+interface AiFillSnapshot {
+  title: string;
+  description: string;
+  priority: string;
+  taskType: string;
+  projectId: string;
+  departmentIds: string[];
+  assigneeIds: string[];
+  startDate: string;
+  dueDate: string;
+  dueTime: string;
+  isAllDay: boolean;
+  estimatedMinutes: string;
+  labelIds: string[];
+  inlineTags: Array<{ name: string; color?: string }>;
+  checklists: unknown[];
+  subtasks: unknown[];
+  recurrenceEnabled: boolean;
+  recurrenceType: 'DAILY' | 'WEEKDAYS' | 'WEEKLY' | 'MONTHLY' | 'YEARLY' | 'CUSTOM';
+  recurrenceFrequency: number;
+  recurrenceDaysOfWeek: number[];
+  recurrenceDayOfMonth: number;
+  recurrenceEndMode: 'NEVER' | 'UNTIL_DATE' | 'COUNT';
+  recurrenceEndsAt: string;
+  recurrenceMaxOccurrences: number;
+  customFieldValues: Record<string, string>;
+  requiresCompletionProof: boolean;
+  completionProofTypes: string[];
+  completionProofType: string;
+  completionProofMode: 'ANY_ONE' | 'ALL_SELECTED';
+  completionProofMinAttachments: number;
+  completionEvidenceRules: EvidenceRules | null;
+}
+
+const aiErrorText = (err: unknown) => {
+  const e = err as { message?: string; code?: string };
+  if (e?.code === 'REQUEST_TIMEOUT') return 'The AI took too long to answer. Your text is still here; try again.';
+  if (e?.code === 'NETWORK_ERROR') return 'You seem to be offline. Check the connection and try again.';
+  return e?.message || 'AI could not fill the form. Your text is still here; try again.';
+};
 
 const PRIORITY_OPTIONS = [
   { value: 'URGENT', label: 'Urgent', cls: 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400' },
@@ -322,6 +377,9 @@ export function AdvancedAddTaskModal({
   submitOverride,
   submitLabel,
   headerNote,
+  aiStart,
+  onAiCreated,
+  defaultTitle,
 }: AdvancedAddTaskModalProps) {
   const { user } = useAuth();
   const { activeWorkspaceId, workspaces } = useWorkspace();
@@ -412,8 +470,17 @@ export function AdvancedAddTaskModal({
 
   // Core Form Fields
   const [title, setTitle] = useState('');
-  const [aiOpen, setAiOpen] = useState(false);
-  const aiCreated = useRef(false);
+  // AI inside the composer: undefined = still checking, null = not available to this person
+  const [aiCtx, setAiCtx] = useState<AiTaskContext | null | undefined>(undefined);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiNote, setAiNote] = useState<AiFillNote | null>(null);
+  const [aiSnapshot, setAiSnapshot] = useState<AiFillSnapshot | null>(null);
+  const [aiBatch, setAiBatch] = useState<AiBatch | null>(null);
+  const [aiBatchDone, setAiBatchDone] = useState(false);
+  const [aiBatchCloseConfirm, setAiBatchCloseConfirm] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const aiStartDone = useRef(false);
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState('');
   const [links, setLinks] = useState<Array<{ label: string; url: string }>>([]);
@@ -1019,9 +1086,19 @@ export function AdvancedAddTaskModal({
     if (!isOpen) {
       wasInitializedRef.current = false;
       setConfirmDiscardOpen(false);
+      setAiBusy(false);
+      setAiError(null);
+      setAiNote(null);
+      setAiSnapshot(null);
+      setAiBatch(null);
+      setAiBatchDone(false);
+      setAiBatchCloseConfirm(false);
+      setVoiceOpen(false);
+      aiStartDone.current = false;
       return;
     }
     resetFormFields();
+    if (!isEditMode && defaultTitle) setTitle(defaultTitle);
     wasInitializedRef.current = true;
 
     if (isEditMode && targetEditTaskId) {
@@ -1289,7 +1366,170 @@ export function AdvancedAddTaskModal({
     }
   };
 
+  const aiAvailable = Boolean(!isEditMode && aiCtx?.available && aiCtx.features?.draft?.available !== false);
+
+  const takeAiSnapshot = (): AiFillSnapshot => ({
+    title, description, priority, taskType, projectId, departmentIds, assigneeIds, startDate, dueDate, dueTime, isAllDay,
+    estimatedMinutes, labelIds, inlineTags, checklists, subtasks, recurrenceEnabled, recurrenceType, recurrenceFrequency,
+    recurrenceDaysOfWeek, recurrenceDayOfMonth, recurrenceEndMode, recurrenceEndsAt, recurrenceMaxOccurrences,
+    customFieldValues, requiresCompletionProof, completionProofTypes, completionProofType, completionProofMode,
+    completionProofMinAttachments, completionEvidenceRules,
+  });
+
+  const restoreAiSnapshot = (s: AiFillSnapshot) => {
+    setTitle(s.title);
+    setDescription(s.description);
+    setPriority(s.priority);
+    setTaskType(s.taskType);
+    setProjectId(s.projectId);
+    setDepartmentIds(s.departmentIds);
+    setAssigneeIds(s.assigneeIds);
+    setStartDate(s.startDate);
+    setDueDate(s.dueDate);
+    setDueTime(s.dueTime);
+    setIsAllDay(s.isAllDay);
+    setEstimatedMinutes(s.estimatedMinutes);
+    setLabelIds(s.labelIds);
+    setInlineTags(s.inlineTags);
+    setChecklists(s.checklists as typeof checklists);
+    setSubtasks(s.subtasks as typeof subtasks);
+    setRecurrenceEnabled(s.recurrenceEnabled);
+    setRecurrenceType(s.recurrenceType);
+    setRecurrenceFrequency(s.recurrenceFrequency);
+    setRecurrenceDaysOfWeek(s.recurrenceDaysOfWeek);
+    setRecurrenceDayOfMonth(s.recurrenceDayOfMonth);
+    setRecurrenceEndMode(s.recurrenceEndMode);
+    setRecurrenceEndsAt(s.recurrenceEndsAt);
+    setRecurrenceMaxOccurrences(s.recurrenceMaxOccurrences);
+    setCustomFieldValues(s.customFieldValues);
+    setRequiresCompletionProof(s.requiresCompletionProof);
+    setCompletionProofTypes(s.completionProofTypes);
+    setCompletionProofType(s.completionProofType);
+    setCompletionProofMode(s.completionProofMode);
+    setCompletionProofMinAttachments(s.completionProofMinAttachments);
+    setCompletionEvidenceRules(s.completionEvidenceRules);
+  };
+
+  /** Puts one AI draft into this form's own fields. Every draft field is carried over (see draft-to-form.ts). */
+  const applyAiDraft = (d: TaskDraft, extraWarnings: DraftWarning[]) => {
+    setAiSnapshot(takeAiSnapshot());
+    const p = draftToFormPatch(d, aiCtx?.defaultDueTime ?? null);
+    if (p.title) setTitle(p.title);
+    if (p.description) setDescription(p.description);
+    if (p.priority) setPriority(p.priority);
+    if (p.taskType) setTaskType(p.taskType);
+    if (p.projectId) setProjectId(p.projectId);
+    if (p.departmentIds) setDepartmentIds(p.departmentIds);
+    if (p.assigneeIds) setAssigneeIds(p.assigneeIds);
+    if (p.startDate) setStartDate(p.startDate);
+    if (p.dueDate) {
+      setDueDate(p.dueDate);
+      if (p.dueTime) {
+        setDueTime(p.dueTime);
+        setIsAllDay(false);
+      }
+    }
+    if (p.estimatedMinutes) setEstimatedMinutes(p.estimatedMinutes);
+    if (p.labelIds.length) setLabelIds((cur) => Array.from(new Set(cur.concat(p.labelIds))));
+    if (p.newTags.length) {
+      setInlineTags((cur) => cur.concat(p.newTags.filter((n) => !cur.some((t) => t.name.toLowerCase() === n.toLowerCase())).map((name) => ({ name }))));
+    }
+    if (p.checklists.length) {
+      setChecklists(p.checklists);
+      setOpenBlocks((b) => ({ ...b, checklist: true }));
+    }
+    if (p.subtasks.length) setSubtasks(p.subtasks);
+    if (p.recurrence) {
+      setRecurrenceEnabled(true);
+      setRecurrenceType(p.recurrence.type);
+      setRecurrenceFrequency(p.recurrence.frequency);
+      setRecurrenceDaysOfWeek(p.recurrence.daysOfWeek);
+      setRecurrenceDayOfMonth(p.recurrence.dayOfMonth);
+      setRecurrenceEndMode(p.recurrence.endMode);
+      setRecurrenceEndsAt(p.recurrence.endsAt);
+      setRecurrenceMaxOccurrences(p.recurrence.maxOccurrences);
+    }
+    const fieldIds = Object.keys(p.customFieldValues);
+    if (fieldIds.length) {
+      fieldIds.forEach((id) => touchedFields.current.add(id));
+      setCustomFieldValues((cur) => ({ ...cur, ...p.customFieldValues }));
+    }
+    if (p.proof) {
+      setRequiresCompletionProof(true);
+      setCompletionProofTypes(p.proof.completionProofTypes);
+      setCompletionProofType(p.proof.completionProofType);
+      setCompletionProofMode(p.proof.completionProofMode);
+      setCompletionProofMinAttachments(p.proof.completionProofMinAttachments);
+      if (p.proof.completionEvidenceRules) setCompletionEvidenceRules(p.proof.completionEvidenceRules);
+    }
+    setTitleError(null);
+    setAiNote({ summary: filledSummary(p.filled), warnings: extraWarnings.concat(d.warnings) });
+  };
+
+  /** "Fill with AI": drafts from what was typed (or an instruction passed in) and fills this form. */
+  const runAiFill = async (override?: string) => {
+    const instruction = (override ?? instructionFromForm(title, description)).trim();
+    if (!instruction || !resolvedWorkspaceId || aiBusy) return;
+    const max = aiCtx?.limits.maxInputChars;
+    if (max && instruction.length > max) {
+      setAiError(`That is longer than AI can read at once (${max} characters). Shorten it and try again.`);
+      return;
+    }
+    setAiBusy(true);
+    setAiError(null);
+    try {
+      const r = await aiTasksApi.drafts(resolvedWorkspaceId, {
+        instruction,
+        ...(projectId ? { projectId } : {}),
+        ...(departmentIds[0] ? { departmentId: departmentIds[0] } : {}),
+        // Converting an idea creates exactly one task through its own endpoint
+        ...(submitOverride ? { maxTasks: 1 } : {}),
+      });
+      if (!r.drafts.length) {
+        setAiError('AI could not find a task in that. Say what needs doing, and who or when if you know, then try again.');
+      } else if (r.drafts.length === 1 || submitOverride) {
+        applyAiDraft(r.drafts[0], r.warnings);
+      } else {
+        setAiBatchDone(false);
+        setAiBatchCloseConfirm(false);
+        setAiBatch({ instruction, drafts: r.drafts, warnings: r.warnings, requestId: r.meta.requestId });
+      }
+    } catch (err) {
+      setAiError(aiErrorText(err));
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  // Is AI available to this person here? Hidden (not disabled) when it is not. Cached for a minute per workspace.
+  useEffect(() => {
+    if (!isOpen || isEditMode || !resolvedWorkspaceId) return;
+    let live = true;
+    setAiCtx(undefined);
+    queryCache
+      .fetch([resolvedWorkspaceId, 'ai', 'task-context'], () => aiTasksApi.context(resolvedWorkspaceId), { staleMs: 60_000 })
+      .then((c) => live && setAiCtx(c))
+      .catch(() => live && setAiCtx(null));
+    return () => {
+      live = false;
+    };
+  }, [isOpen, isEditMode, resolvedWorkspaceId]);
+
+  // Opened with an instruction (e.g. an idea's plan): fill with AI right away, or keep the text in the description.
+  useEffect(() => {
+    if (!isOpen || isEditMode || aiStartDone.current || !aiStart?.instruction.trim() || aiCtx === undefined) return;
+    aiStartDone.current = true;
+    const text = aiStart.instruction.trim();
+    if (aiAvailable && aiStart.autoRun) void runAiFill(text);
+    else setDescription((cur) => (cur.trim() ? cur : text));
+  }, [isOpen, isEditMode, aiStart, aiCtx, aiAvailable]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handleAttemptClose = () => {
+    // Several AI drafts are on screen and not created yet: ask before throwing them away
+    if (aiBatch && !aiBatchDone && !aiBatchCloseConfirm) {
+      setAiBatchCloseConfirm(true);
+      return;
+    }
     if (isEditMode) {
       const currentSnapshot = JSON.stringify({
         title: title.trim(),
@@ -1792,24 +2032,6 @@ export function AdvancedAddTaskModal({
 
   return (
     <>
-      {!isEditMode && (
-        <AiTaskCreatorDialog
-          isOpen={isOpen && aiOpen}
-          onClose={() => {
-            setAiOpen(false);
-            // Tasks were created with AI: this empty form has nothing left to do
-            if (aiCreated.current) onClose();
-          }}
-          workspaceId={resolvedWorkspaceId}
-          defaultProjectId={projectId || null}
-          defaultDepartmentId={departmentIds[0] || null}
-          initialInstruction={[title.trim(), description.replace(/<[^>]+>/g, ' ').trim()].filter(Boolean).join('\n')}
-          onCreated={() => {
-            aiCreated.current = true;
-            onCreated?.();
-          }}
-        />
-      )}
       <Dialog
         isOpen={isOpen}
         onClose={handleAttemptClose}
@@ -1840,22 +2062,6 @@ export function AdvancedAddTaskModal({
           </div>
 
           <div className="flex items-center gap-1.5 max-sm:w-full">
-            {!isEditMode && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  aiCreated.current = false;
-                  setAiOpen(true);
-                }}
-                className="gap-1.5"
-                title="Describe or say the work and let AI draft complete tasks"
-              >
-                <Wand2 className="h-3.5 w-3.5" strokeWidth={1.5} />
-                Create with AI
-              </Button>
-            )}
             {/* Template Picker (Create mode only) */}
             {!isEditMode && templates.length > 0 && (
               <select
@@ -1898,7 +2104,45 @@ export function AdvancedAddTaskModal({
           </div>
         </div>
 
-        <form noValidate onSubmit={handleSubmit} className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 pb-0 sm:px-7">
+        {aiBatch && aiCtx ? (
+          <>
+            {aiBatchCloseConfirm && (
+              <div role="alertdialog" aria-label="Discard AI drafts" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-warning/10 px-5 py-2.5 sm:px-7">
+                <p className="text-[13px] text-foreground">Close and discard these drafts? Nothing has been created yet.</p>
+                <div className="flex gap-2">
+                  <Button type="button" size="sm" variant="outline" autoFocus onClick={() => setAiBatchCloseConfirm(false)}>Keep editing</Button>
+                  <Button type="button" size="sm" variant="destructive" onClick={onClose}>Discard</Button>
+                </div>
+              </div>
+            )}
+            <AiDraftReviewPanel
+              workspaceId={resolvedWorkspaceId}
+              ctx={aiCtx}
+              batch={aiBatch}
+              onBack={() => {
+                setAiBatch(null);
+                setAiBatchCloseConfirm(false);
+              }}
+              onCreated={(r) => {
+                setAiBatchDone(true);
+                onAiCreated?.(r);
+                onCreated?.();
+              }}
+              onFinish={onClose}
+            />
+          </>
+        ) : (
+        <form
+          noValidate
+          onSubmit={handleSubmit}
+          onKeyDown={(e) => {
+            if (aiAvailable && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+              e.preventDefault();
+              void runAiFill();
+            }
+          }}
+          className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 pb-0 sm:px-7"
+        >
           {/* Unsaved Changes Confirmation */}
           {confirmDiscardOpen && (
             <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -2017,7 +2261,7 @@ export function AdvancedAddTaskModal({
                   aria-label="Task title"
                   aria-invalid={Boolean(titleError)}
                   aria-describedby={titleError ? 'task-title-error' : undefined}
-                  placeholder="Task title"
+                  placeholder={aiAvailable ? 'Task title, or describe the work' : 'Task title'}
                   value={title}
                   maxLength={255}
                   onChange={(e) => {
@@ -2031,6 +2275,38 @@ export function AdvancedAddTaskModal({
                   <p id="task-title-error" role="alert" className="mt-1.5 text-xs text-destructive">
                     {titleError}
                   </p>
+                )}
+                {aiAvailable && aiCtx && (
+                  <div className="mt-3">
+                    <ComposerAiBar
+                      workspaceId={resolvedWorkspaceId}
+                      busy={aiBusy}
+                      error={aiError}
+                      canFill={Boolean(instructionFromForm(title, description))}
+                      voice={
+                        aiCtx.features?.voice?.available === false
+                          ? null
+                          : { maxSeconds: aiCtx.limits.maxAudioSeconds, maxBytes: aiCtx.limits.maxAudioBytes }
+                      }
+                      voiceOpen={voiceOpen}
+                      onToggleVoice={() => setVoiceOpen((v) => !v)}
+                      onFill={() => void runAiFill()}
+                      onTranscript={(text) => {
+                        setVoiceOpen(false);
+                        // Keep what was said in the form, so nothing is lost if the AI call fails
+                        const spoken = [description.trim(), text.trim()].filter(Boolean).join('\n');
+                        setDescription(spoken);
+                        void runAiFill(instructionFromForm(title, spoken));
+                      }}
+                      note={aiNote}
+                      onUndo={() => {
+                        if (aiSnapshot) restoreAiSnapshot(aiSnapshot);
+                        setAiSnapshot(null);
+                        setAiNote(null);
+                      }}
+                      onDismissNote={() => setAiNote(null)}
+                    />
+                  </div>
                 )}
               </div>
 
@@ -4321,6 +4597,7 @@ export function AdvancedAddTaskModal({
             </div>
           </div>
         </form>
+        )}
       </Dialog>
 
       {/* Inline Add Member / Department to Project Modal (preserves task state) */}

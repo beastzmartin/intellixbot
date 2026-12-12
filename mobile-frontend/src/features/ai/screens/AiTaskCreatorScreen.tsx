@@ -86,11 +86,13 @@ export function AiTaskCreatorScreen({route, navigation}: Props): React.JSX.Eleme
   const canUse = useCapability('ai.tasks', scope) === 'allowed';
   const batchKeyRef = useRef(createBatchIdempotencyKey());
 
-  const [instruction, setInstruction] = useState(params?.initialInstruction ?? '');
-  const [drafts, setDrafts] = useState<TaskDraft[]>([]);
-  const [batchWarnings, setBatchWarnings] = useState<DraftWarning[]>([]);
-  const [lastAiRequestId, setLastAiRequestId] = useState<string | undefined>(undefined);
-  const [processingState, setProcessingState] = useState<AiProcessingState>('IDLE');
+  // Drafts handed over from the New task sheet open ready for review; nothing is drafted twice.
+  const prefill = params?.prefill;
+  const [instruction, setInstruction] = useState(prefill?.instruction ?? params?.initialInstruction ?? '');
+  const [drafts, setDrafts] = useState<TaskDraft[]>(prefill?.drafts ?? []);
+  const [batchWarnings, setBatchWarnings] = useState<DraftWarning[]>(prefill?.warnings ?? []);
+  const [lastAiRequestId, setLastAiRequestId] = useState<string | undefined>(prefill?.aiRequestId);
+  const [processingState, setProcessingState] = useState<AiProcessingState>(prefill != null && prefill.drafts.length > 0 ? 'DRAFT_READY' : 'IDLE');
   const [offlineDrafts, setOfflineDrafts] = useState<OfflineAiDraft[]>([]);
   const [offlineBanner, setOfflineBanner] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);

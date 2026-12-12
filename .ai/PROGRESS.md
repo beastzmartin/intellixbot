@@ -1,5 +1,52 @@
 # Project Milestone Progress & Verification Record
 
+## Premium UI phase 7 — polish and measure (`DEC-360`, 2026-12-12)
+
+- **Done**: shortcuts (`/`, J/K, N, P), reduced motion for all transitions, readable status text shades (measured), task form lazy on all remaining pages, final report `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md`.
+- **Measured** (`next build`, before phase 1 → after phase 7): `/tasks` 351 → 228 kB, `/tasks/[taskId]` 326 → 227, `/today` 331 → 232, `/calendar` 261 → 145, `/projects/[projectId]` 380 → 217, `/ideas` 305 → 160, `/departments` 265 → 135, `/departments/[departmentId]` 338 → 143, `/dashboard` 386 → 334, `/templates` 247 → 133 (full table in the report).
+- **Verification**: web `tsc` clean, `npm test` **296/296** (new `tests/unit/shortcuts.test.ts` 4/4); shortcuts and contrast checked in the browser on a temporary light/dark page (deleted). Mobile unchanged this phase (last run 1325 passed).
+- **Overall not done**: signed-in walkthrough of the whole upgrade and live-AI runs; items listed in the report §6.
+
+## Premium UI phase 6 — Departments (`DEC-359`, 2026-12-12)
+
+- **Done**: web departments home (real figures incl. unassigned people from the server summary), new card with assign-task, lazy dialogs on list and detail, parallel member load on detail; mobile Departments entry in More, task figures on rows, richer department screen with members and Assign task.
+- **Measured** (`next build`): `/departments` **265 → 135 kB** (−49 %); `/departments/[departmentId]` **338 → 143 kB** (−58 %).
+- **Verification**: web `tsc` clean, `npm test` 292/292; mobile typecheck clean, `npx jest` **84 suites / 1325 passed / 72 skipped** (new `tests/unit/departments-premium.test.ts` 4/4), ESLint 0 errors. Visual check of three sample department cards (active with overdue, no tasks/no head, archived) on a temporary page (deleted); fixed the head name being cut off by making assign-task an icon button.
+- **Not done / not verified**: signed-in walkthrough (web figures, assign task from a card and from the phone, More → Departments); department detail page layout on web not redesigned (data loading and lazy parts only); 4-week trend mini chart not built (no trend endpoint).
+
+## Premium UI phase 5 — Ideas (`DEC-358`, 2026-12-12)
+
+- **Done**: AI inside the idea form (old composer removed), shared header/figures, new idea card, lazy drawer/form/views; mobile review wording unified.
+- **Measured** (`next build`): `/ideas` first-load JS **305 → 159 kB** (−48 %).
+- **Verification**: web `tsc` clean, `npm test` 292/292; mobile typecheck clean, `npx jest` 83 suites / 1321 passed / 72 skipped; visual check of three sample idea cards on a temporary page (deleted).
+- **Not done / not verified**: signed-in run of Fill with AI / Speak in the idea form against a live AI provider; idea drawer restructure (problem → proposal → impact → discussion → decision) and a "Feed" (Top/New/Trending) view beyond the existing scope selector; mobile idea capture unchanged apart from wording.
+
+## Premium UI phase 4 — Projects (`DEC-357`, 2026-12-12)
+
+- **Done**: Projects page split (hook + 10 part files, page 2,049 → 193 lines), shared header/figures, new card, lazy views/modals; detail page tabs/drawer/modals lazy and mounted on open, health badge on tokens; mobile health tags + Add task on the project screen.
+- **Measured** (`next build`): `/projects/[projectId]` first-load JS **380 → 218 kB** (−43 %); `/projects` **176 → 169 kB**.
+- **Verification**: web `tsc` clean, `npm test` 292/292; mobile typecheck clean, `npx jest` 83 suites / 1321 passed / 72 skipped, ESLint 0 errors on touched files. Visual check of three sample cards (on track / at risk + urgent + overdue / planning with no tasks) on a temporary page (deleted).
+- **Not done / not verified**: signed-in walkthrough (filters, all six views, kanban drag, detail tabs, mobile Add task); `ProjectPeopleTab.tsx` (1,829 lines) not split (now loaded only when its tab opens); table columns unchanged (owner/budget/last activity not added); project detail header layout not redesigned beyond the health badge.
+
+## Premium UI phase 3 — Tasks pages (`DEC-356`, 2026-12-11)
+
+- **Done**: shared header/stats/filter bar, due-grouped list with new rows and quick add, lazy heavy parts, cached lists, month calendar, per-column board, hover prefetch, drawer shows task first; mobile press-in prefetch.
+- **Measured** (`next build`, same machine): `/tasks` and `/my-tasks` first-load JS **351 → 227 kB** (−35 %); `/tasks/[taskId]` **326 → 228 kB** (−30 %).
+- **Verification**: web `tsc` clean; `npm test` **292/292** (new `tests/unit/due-buckets.test.ts` 5/5). Mobile typecheck clean; `npx jest` **83 suites, 1321 passed, 72 skipped**. Visual check of the grouped list with sample data on a temporary page (deleted): groups, overdue accent, counts, avatars, instant complete.
+- **Not done / not verified**: signed-in walkthrough against a backend (quick add, board per column, calendar month paging, drawer); `DetailPanel`/`InlineEdit` as shared components and splitting `TaskDetailDrawer.tsx` into section files (sections now load data/code on demand instead); list virtualization (pages are 50 rows); keyboard shortcuts (phase 7).
+
+## Premium UI phase 2 — one task composer with AI inside (`DEC-355`, 2026-12-11)
+
+- **Done**: web composer AI (fill one draft into the form, review several in place, undo, voice, Ctrl/⌘+J), separate AI entry points removed, idea → tasks through the composer; mobile sheet AI (fill or hand off to review), old AI links open the sheet, proof kept in the mobile draft schema.
+- **Verification**: web `tsc` clean; web `npm test` **287/287** (new `tests/unit/draft-to-form.test.ts` 9/9). Mobile `npm run typecheck` clean; `npx jest` **83 suites passed, 1321 passed, 72 skipped** (new `tests/unit/premium-composer.test.ts` 7/7; 5 new sheet tests in `task-workflow-redesign.test.tsx`); ESLint on touched mobile files 0 errors. Visual check of the AI bar and the multi-task panel with sample data on a temporary local page (deleted, `tsconfig.json` restored): expand-to-edit works, "Create 3 tasks" stays disabled while a task needs changes.
+- **Not verified**: a signed-in run against a backend with a live AI provider (single fill → Assign, several → Create, idea linking, voice) on web and on a device.
+
+## Premium UI phase 1 — foundation (`DEC-354`, 2026-12-11)
+
+- **Done**: shared status tokens (web + mobile), web `workspace-ui` components, web query cache + `useWorkspaceQuery` + reference hooks, cache cleared on sign-out, 7 route `loading.tsx` skeletons, in-page initial loaders of Tasks/Ideas/Projects/Project detail/Departments/Department detail swapped to the shared skeletons, mobile stale-while-revalidate + `prefetchScoped`, mobile project tag colour via `projectTagSemantic`.
+- **Verification**: web `npm run typecheck` clean; web `npm test` **278/278**; new `tests/unit/workspace-ui-foundation.test.ts` 13/13. Mobile `npm run typecheck` clean; `npx jest` **82 suites passed, 1309 passed, 72 skipped**; new `tests/unit/premium-foundation.test.tsx` 6/6; ESLint on touched mobile files 0 errors (warnings are existing return-type warnings). Web lint not runnable: the project has no ESLint config (`next lint` prompts to create one). Visual check of all components and skeletons on a temporary local preview page via `next dev` (page deleted, `tsconfig.json` restored).
+- **Not done in phase 1**: `DetailPanel` and `InlineEdit` (built with the drawer split in phase 3); pages do not use `useWorkspaceQuery` yet (adopted per page in phases 3–6); no signed-in walkthrough.
+
 ## Notification Command Center (`DEC-353`, 2026-12-11)
 
 - **Status**: backend + web committed from worktree `/Users/muzammil/Documents/tms-notification-center` (branch `feat/notification-command-center`, built on origin `fea96ce`). Report: [docs/audits/NOTIFICATION_COMMAND_CENTER_REPORT.md](../docs/audits/NOTIFICATION_COMMAND_CENTER_REPORT.md). 12 of 13 audit findings fixed, P2-3 partial (no Meta Embedded Signup); 8 extra defects fixed (NCC-X1..X8).

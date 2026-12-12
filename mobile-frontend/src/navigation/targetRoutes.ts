@@ -97,7 +97,8 @@ export function routeForTarget(target: DeepLinkTarget, workspaceId: string): Tar
     case 'checklist_reviews':
       return {tab: 'TasksTab', screen: 'ChecklistReview'};
     case 'ai_tasks':
-      return {tab: 'TasksTab', screen: 'AiTaskCreator'};
+      // AI task creation lives in the New task sheet
+      return {tab: 'TasksTab', screen: 'TasksHome', params: {compose: true}};
     // Ideas moved from its own tab into More (DEC-336).
     case 'ideas_home':
       return {tab: 'MoreTab', screen: 'IdeasHome'};

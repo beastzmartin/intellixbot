@@ -1,3 +1,60 @@
+# AI Agent Handoff Brief — 2026-12-12 (Premium UI phase 7, `DEC-360`) — upgrade complete
+
+- **State**: phases 1–7 implemented, all uncommitted, not deployed. Read `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md` first.
+- **Conventions now in place**: shared parts in `components/workspace-ui`; status colours from `lib/ui/status-tokens.ts` (text uses `*-ink`); page shortcuts via `useShortcuts`; heavy modals/drawers via `next/dynamic` and mounted only when open; measure with `NEXT_DIST_DIR=.next-measure npx next build` and restore `tsconfig.json` afterwards.
+- **Next**: signed-in walkthrough, then commits per phase.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-12 (Premium UI phase 6, `DEC-359`)
+
+- **State**: implemented, uncommitted; files in `.ai/CURRENT_TASK.md` (DEC-359).
+- **Mobile**: tasks for a department use `CreateTaskSheet` `defaultDepartmentId`; More → Departments is `DirectoryHome` with `{segment: 'departments'}`.
+- **Next**: phase 7 (polish and measure).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-12 (Premium UI phase 5, `DEC-358`)
+
+- **State**: implemented, uncommitted; files in `.ai/CURRENT_TASK.md` (DEC-358). `AiIdeaComposer.tsx` is deleted in the working tree (not staged).
+- **Reuse**: `ComposerAiBar` now serves tasks and ideas (`transcribeWith`, `hint`, `finishVerb`).
+- **Next**: phase 6 (Departments, including a new mobile Departments list).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-12 (Premium UI phase 4, `DEC-357`)
+
+- **State**: implemented, uncommitted; files in `.ai/CURRENT_TASK.md` (DEC-357).
+- **How the Projects page is built now**: `useProjectsHub()` owns all state; parts take `{h}`. The split script used is kept out of the repo; originals of changed files are not in git history yet (uncommitted base), so review the diff against `HEAD` plus the earlier uncommitted work.
+- **Next**: phase 5 (Ideas).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-11 (Premium UI phase 3, `DEC-356`)
+
+- **State**: implemented, uncommitted; files in `.ai/CURRENT_TASK.md` (DEC-356).
+- **Patterns to reuse in phases 4–6**: `next/dynamic` + mount-on-open for heavy modals/drawers; `queryCache` keyed `[workspaceId, …]` with show-cached-then-refresh; `TaskListRow`-style rows; measure with `NEXT_DIST_DIR=.next-measure npx next build` (restore `tsconfig.json` afterwards; baseline sizes in `.ai/PROGRESS.md`).
+- **Next**: phase 4 (Projects) of `docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-11 (Premium UI phase 2, `DEC-355`)
+
+- **State**: implemented, uncommitted; files in `.ai/CURRENT_TASK.md` (DEC-355).
+- **Composer**: new-task UI everywhere is `AdvancedAddTaskModal` (web) / `CreateTaskSheet` (mobile). To open with AI pass `aiStart={{instruction, autoRun}}` (web) or navigate to Tasks with `{compose: true}` (mobile). Don't add new "Create with AI" dialogs.
+- **Next**: phase 3 of `docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-11 (Premium UI phase 1, `DEC-354`)
+
+- **State**: implemented, uncommitted on `feat/mobile-app` next to other sessions' uncommitted work; stage only the files listed in `.ai/CURRENT_TASK.md` (DEC-354).
+- **What exists now**: web `components/workspace-ui/*`, `lib/ui/status-tokens.ts`, `lib/data/useWorkspaceQuery` (use it for new reads; key without the workspace id, it is added), route skeletons; mobile `design/statusTokens.ts`, stale-while-revalidate in `useScopedQuery`, `prefetchScoped`.
+- **Next**: phase 2 of `docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md` (unified task composer).
+- **Note**: web target is pre-ES2015 for iteration: use `Array.from(map).forEach`, not `for…of` over Map/Set.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-11 (Notification Command Center, `DEC-353`)
 
 ## Latest — 2026-12-11 — Mobile Graphite 2.0 + More hub + Alerts & wallet committed

@@ -1,3 +1,46 @@
+## 109. Premium UI phase 7 (`2026-12-12`, `DEC-360`)
+
+- **PUI-20**: the prompt's timing targets (warm route < 300 ms, skeleton < 100 ms, CLS ≈ 0) were not measured; only bundle sizes were.
+- **PUI-21**: older components outside the upgrade still use `text-warning`/`text-success` for small text, which is below AA in light mode; new code should use `text-*-ink`.
+
+## 108. Premium UI phase 6 (`2026-12-12`, `DEC-359`)
+
+- **PUI-17**: the web department detail page keeps its old layout (only loading and lazy parts changed).
+- **PUI-18**: no 4-week completion trend on department cards: the API has no trend data.
+- **PUI-19**: Departments not walked through signed in after this change.
+
+## 107. Premium UI phase 5 (`2026-12-12`, `DEC-358`)
+
+- **PUI-2**: `RESOLVED` — mobile now says "Awaiting review" (shared token).
+- **PUI-15**: Fill with AI in the idea form has not been run against a live AI provider.
+- **PUI-16**: the idea drawer keeps its current section order (problem → proposal → impact → discussion → decision not done).
+
+## 106. Premium UI phase 4 (`2026-12-12`, `DEC-357`)
+
+- **PUI-12**: the Projects page parts read state through one `ProjectsHub` object (moved verbatim); further tidy-up into smaller hooks is possible but not needed for behaviour.
+- **PUI-13**: `ProjectPeopleTab.tsx` (1,829 lines) is still one file.
+- **PUI-14**: Projects pages not walked through signed in after the split.
+
+## 105. Premium UI phase 3 (`2026-12-11`, `DEC-356`)
+
+- **PUI-8**: board columns show the first 50 tasks each with "Showing 50 of N"; there is no per-column "load more" yet.
+- **PUI-9**: `TaskDetailDrawer.tsx` is still one 3.6k-line file; its data and heavy parts now load on demand, but the section split and shared `DetailPanel`/`InlineEdit` are not done.
+- **PUI-10**: due grouping in the List view groups the current page (50 rows) only.
+- **PUI-11**: the Tasks page has not been walked through signed in after this change.
+
+## 104. Premium UI phase 2 (`2026-12-11`, `DEC-355`)
+
+- **PUI-5**: "Filled by AI" is one note for the whole fill with a single Undo, not a marker and undo per field.
+- **PUI-6**: the phone form cannot hold department, new tags, custom fields, task type, per-subtask people/dates, yearly repeats, repeat end dates or site/signature/before-after/manager sign-off proof; such drafts go to the review screen (or, in list/project sheets, are listed as "not added here").
+- **PUI-7**: the AI composer flow has not been run signed in against a live AI provider (web or device).
+
+## 103. Premium UI phase 1 (`2026-12-11`, `DEC-354`)
+
+- **PUI-1**: `web-frontend` has no ESLint config, so `npm run lint` (`next lint`) only prompts to create one; web code is checked by `tsc` and tests only.
+- **PUI-2**: idea review wording differs: web/shared tokens say "Awaiting review" for `PENDING`, mobile `features/ideas/logic.ts reviewMeta` says "In review". Unify in phase 5.
+- **PUI-3**: task routes now show page-shaped skeletons instead of the Super-Admin-configured `PageLoader` style while their code loads; other routes still use the configured loader.
+- **PUI-4**: `DueLabel` follows the existing `dueState` rule, so a task due earlier today shows as overdue (red), not "today".
+
 ## 99. Web on Cloudflare Workers (2026-12-11)
 
 - **CF-001 (`RESOLVED`)**: Cloudflare build failed because OpenNext rejected Next.js 14.2.35; web is now on Next 16.5.1 (DEC-353).

@@ -12,7 +12,6 @@ import { MultiPick, Option, Select } from '@/components/people/parts';
 import { SCOPED_PERMISSION } from '@/components/people/CreateAccountForm';
 import { PermissionMatrix } from '@/components/people/PermissionMatrix';
 import { ConfirmKind, DrawerTab, personActions, PersonMenu, usePeopleCapabilities } from '@/components/people/PersonActions';
-import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -28,6 +27,10 @@ import { deliveryText, isPending, Override, SCOPE_LABELS, STATE_META } from '@/l
 import { WORKSPACE_MODULE_CATALOG } from '@/lib/workspace/module-visibility';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
+import dynamic from 'next/dynamic';
+
+// The task form is large; it loads the first time it is opened, not with this page
+const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
 
 const TABS: Array<{ id: DrawerTab; label: string }> = [
   { id: 'overview', label: 'Overview' },

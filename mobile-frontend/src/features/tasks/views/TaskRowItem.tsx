@@ -8,13 +8,16 @@ import React, {useRef} from 'react';
 import {Pressable, StyleSheet, View, useWindowDimensions} from 'react-native';
 import {Swipeable} from 'react-native-gesture-handler';
 
+import {prefetchScoped} from '../../../api/scoped';
 import {Avatar, AvatarStack} from '../../../design/components/Avatar';
 import {CompletionCircle} from '../../../design/components/CompletionCircle';
 import {Icon} from '../../../design/components/Icon';
 import {IconButton} from '../../../design/components/IconButton';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
+import {useOptionalScope} from '../../workspaces';
 import type {TaskRow} from '../api/schemas';
+import {fetchTaskDetail} from '../api/tasks';
 import {checklistProgress, dueLabel, explicitDueText, isClosed} from '../workspace/logic';
 
 export interface TaskRowActions {
@@ -37,6 +40,7 @@ interface Props extends TaskRowActions {
 
 export function TaskRowItem({task, onPress, showProject = true, showStatus = true, done, selection, onToggleDone, onMore}: Props): React.JSX.Element {
   const tokens = useTheme();
+  const scope = useOptionalScope();
   const {fontScale} = useWindowDimensions();
   const swipe = useRef<Swipeable>(null);
   const completed = done ?? isClosed(task);
@@ -101,6 +105,12 @@ export function TaskRowItem({task, onPress, showProject = true, showStatus = tru
 
       <Pressable
         onPress={() => (selecting ? selection.onToggle(task.id) : onPress(task.id))}
+        // Start loading the detail as the finger lands, so it is usually ready when the screen opens
+        onPressIn={() => {
+          if (!selecting && scope != null) {
+            void prefetchScoped(scope, ['task-detail', task.id], signal => fetchTaskDetail(scope, task.id, signal));
+          }
+        }}
         onLongPress={selection != null && !selecting ? () => selection.onStart(task.id) : undefined}
         style={({pressed}) => [styles.body, pressed && {backgroundColor: tokens.surfacePressed}]}
         accessibilityRole={selecting ? 'checkbox' : 'button'}
