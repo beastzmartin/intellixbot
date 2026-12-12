@@ -90,6 +90,15 @@ export class WhatsAppInboundService {
     throw new ForbiddenException({ code: 'WEBHOOK_VERIFY_FAILED', message: 'Verification token does not match.' });
   }
 
+  /**
+   * IntellixAPI confirms a new webhook URL by calling GET ?echo=true&challange=<code> and expecting the code back.
+   * It carries no secret, so it only reflects a short alphanumeric code as plain text; anything else is ignored
+   * and the Meta handshake applies.
+   */
+  echoChallenge(echo?: string, code?: string): string | null {
+    return echo === 'true' && typeof code === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(code) ? code : null;
+  }
+
   /** Fails closed: with no signing secret configured, or a bad signature, nothing is accepted. */
   assertSignature(rawBody: Buffer | undefined, signature: string | undefined): void {
     const secret = process.env.INTELLIX_WEBHOOK_SIGNING_SECRET || '';

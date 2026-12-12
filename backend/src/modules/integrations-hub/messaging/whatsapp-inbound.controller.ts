@@ -16,8 +16,17 @@ export class WhatsAppInboundController {
 
   @Get()
   @ApiExcludeEndpoint()
-  verify(@Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string, @Res() res: Response) {
-    res.status(200).type('text/plain').send(this.inbound.verify(mode, token, challenge));
+  verify(
+    @Query('hub.mode') mode: string,
+    @Query('hub.verify_token') token: string,
+    @Query('hub.challenge') challenge: string,
+    @Query('echo') echo: string,
+    @Query('challange') intellixChallenge: string,
+    @Res() res: Response,
+  ) {
+    // IntellixAPI's "create webhook" check: GET ?echo=true&challange=<code> (their spelling) must echo the code
+    const echoed = this.inbound.echoChallenge(echo, intellixChallenge);
+    res.status(200).type('text/plain').send(echoed ?? this.inbound.verify(mode, token, challenge));
   }
 
   @SkipThrottle()

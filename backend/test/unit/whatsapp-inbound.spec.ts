@@ -52,6 +52,12 @@ describe('WhatsAppInboundService', () => {
     expect(svc.verify('subscribe', 'tok', 'abc')).toBe('abc');
     expect(() => svc.verify('subscribe', 'bad', 'abc')).toThrow(ForbiddenException);
   });
+  it('echoes the IntellixAPI URL-check code only when well formed', () => {
+    expect(svc.echoChallenge('true', 'HUSC5B')).toBe('HUSC5B');
+    expect(svc.echoChallenge('false', 'HUSC5B')).toBeNull();
+    expect(svc.echoChallenge('true', '<script>')).toBeNull();
+    expect(svc.echoChallenge('true', undefined)).toBeNull();
+  });
   it('refuses the handshake when no token is configured', () => {
     expect(() => svc.verify('subscribe', '', 'abc')).toThrow(ForbiddenException);
   });
