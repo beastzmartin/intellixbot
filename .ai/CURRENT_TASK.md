@@ -1,5 +1,9 @@
 # Active Task Specification
 
+## Released (2026-12-12): Premium UI upgrade (`DEC-354`…`DEC-360`)
+
+- **Status**: `DEPLOYED (web)` — commit `2d7f79b`; web Worker `web-frontend` version `95972729-0aa5-4a53-bd37-b32ad00a6a0f` from `chore/next16-cloudflare@f139ba9`. Walkthrough results: `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md` §5a. The per-phase entries below say "uncommitted"; that was their state when written.
+
 ## Completed (2026-12-12): Premium UI phase 7 — polish and measure (`DEC-360`)
 
 - **Status**: `IMPLEMENTED`, uncommitted. **Premium UI upgrade (phases 1–7) complete**; report: [docs/audits/PREMIUM_UI_UPGRADE_REPORT.md](../docs/audits/PREMIUM_UI_UPGRADE_REPORT.md).

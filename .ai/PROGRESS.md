@@ -1,5 +1,12 @@
 # Project Milestone Progress & Verification Record
 
+## Premium UI upgrade released (`DEC-354`…`DEC-360`, 2026-12-12)
+
+- Signed-in walkthrough done on the release code against a local backend and test database (results and 4 fixes in `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md` §5a).
+- Committed `2d7f79b`, pushed to `main`, `feat/mobile-app`, `feat/premium-ui`; merged into `chore/next16-cloudflare` and deployed: web Worker `web-frontend` version `95972729-0aa5-4a53-bd37-b32ad00a6a0f` from `chore/next16-cloudflare@f139ba9`. Live check: `/`, `/login`, `/tasks`, `/projects`, `/ideas`, `/departments` 200, `/api/v1/health/live` alive, new UI strings present in the served chunks, no `localhost:4000`.
+- Backend not redeployed: the upgrade has no backend changes.
+- Still not verified: AI fill against a live AI provider; phone changes on a device.
+
 ## Premium UI phase 7 — polish and measure (`DEC-360`, 2026-12-12)
 
 - **Done**: shortcuts (`/`, J/K, N, P), reduced motion for all transitions, readable status text shades (measured), task form lazy on all remaining pages, final report `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md`.
