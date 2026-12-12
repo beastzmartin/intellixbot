@@ -449,9 +449,54 @@ function JobsTab({ canRetry }: { canRetry: boolean }) {
   );
 }
 
+function WhatsAppWebhookTab() {
+  const { data, error, loading, reload } = useAdmin<{
+    webhookUrl: string;
+    verifyTokenConfigured: boolean;
+    signingSecretConfigured: boolean;
+    total: number;
+    last24h: number;
+    events: Row[];
+  }>('/integrations-hub/whatsapp-inbound');
+  return (
+    <Panel title="Platform WhatsApp webhook" hint="Register this URL with IntellixAPI / Meta. Messages and delivery receipts sent to the platform number appear below (newest first). For testing only: nothing is acted on yet.">
+      <LoadState error={error} loading={loading} has={Boolean(data)} onRetry={reload}>
+        {data && (
+          <div className="space-y-4">
+            <div>
+              <div className="mb-1 text-xs font-medium text-muted-foreground">Callback URL</div>
+              <div className="flex items-center gap-2">
+                <code className="block flex-1 overflow-x-auto rounded-lg border border-border bg-surface px-3 py-2 text-xs">{data.webhookUrl}</code>
+                <Button size="sm" variant="ghost" onClick={() => void navigator.clipboard?.writeText(data.webhookUrl)}>Copy</Button>
+                <Button size="sm" variant="ghost" onClick={() => void reload()}>Refresh</Button>
+              </div>
+            </div>
+            <ul className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+              <li>Verify token: <b>{data.verifyTokenConfigured ? 'set' : 'not set'}</b></li>
+              <li>Signing secret: <b>{data.signingSecretConfigured ? 'set' : 'not set (events are refused)'}</b></li>
+              <li>Events: <b>{data.total}</b> total, <b>{data.last24h}</b> in the last 24 hours</li>
+            </ul>
+            <PlainTable
+              empty="No events received yet."
+              rows={data.events}
+              columns={[
+                { key: 'createdAt', name: 'Received', render: (r) => new Date(r.createdAt).toLocaleString() },
+                { key: 'kind', name: 'Kind', render: (r) => (r.kind === 'STATUS' ? `Receipt: ${r.status}` : `Message (${r.messageType || '?'})`) },
+                { key: 'from', name: 'Phone', render: (r) => <span className="font-mono text-xs">{r.from || '—'}</span> },
+                { key: 'text', name: 'Text', render: (r) => <span className="line-clamp-2 text-xs">{r.text || '—'}</span> },
+                { key: 'processStatus', name: 'State', render: (r) => r.processStatus },
+              ]}
+            />
+          </div>
+        )}
+      </LoadState>
+    </Panel>
+  );
+}
+
 export function IntegrationsHubPage() {
   const { can } = useAdminAccess();
-  const [tab, setTab] = useState<'overview' | 'policies' | 'connections' | 'jobs'>('overview');
+  const [tab, setTab] = useState<'overview' | 'policies' | 'connections' | 'jobs' | 'whatsapp'>('overview');
   const [days, setDays] = useState('30');
   const overview = useAdmin<Overview>(`/integrations-hub/overview?days=${days}`);
   const policies = useAdmin<Policies>('/integrations-hub/policies');
@@ -469,7 +514,7 @@ export function IntegrationsHubPage() {
         actions={tab === 'overview' ? <select aria-label="Period" value={days} onChange={(e) => setDays(e.target.value)} className="h-9 rounded-lg border border-border bg-surface px-2 text-sm"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select> : undefined}
       />
       <div className="mb-5">
-        <Tabs tabs={[['overview', 'Overview'], ['policies', 'Policies'], ['connections', 'Connections'], ['jobs', 'Queue']]} value={tab} onChange={setTab} />
+        <Tabs tabs={[['overview', 'Overview'], ['policies', 'Policies'], ['connections', 'Connections'], ['jobs', 'Queue'], ['whatsapp', 'WhatsApp webhook']]} value={tab} onChange={setTab} />
       </div>
 
       {tab === 'overview' && (
@@ -593,6 +638,7 @@ export function IntegrationsHubPage() {
       )}
 
       {tab === 'connections' && <ConnectionsTab canManage={can('integrations.manage')} />}
+      {tab === 'whatsapp' && <WhatsAppWebhookTab />}
       {tab === 'jobs' && <JobsTab canRetry={can('jobs.manage')} />}
     </div>
   );
