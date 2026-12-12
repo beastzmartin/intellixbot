@@ -2,8 +2,9 @@
 
 import { DictateButton } from '@/components/voice/DictateButton';
 import React, { useState, useEffect, useRef } from 'react';
+import dynamic from 'next/dynamic';
+import { queryCache } from '@/lib/data/query-cache';
 import { TaskFieldsCard } from './fields/TaskFieldsCard';
-import { TaskLocationPanel } from './TaskLocationPanel';
 import { timeLabel } from '@/lib/tasks/custom-fields';
 import { useRouter } from 'next/navigation';
 import {
@@ -77,12 +78,8 @@ import {
 import { TaskApprovalSection } from '@/components/approvals/TaskApprovalSection';
 import { taskSettingsApi } from '@/lib/api/task-settings.api';
 import { Dialog } from '@/components/ui/Dialog';
-import { LogTimeModal } from './LogTimeModal';
-import { TaskMoveModal } from './TaskMoveModal';
-import { TaskDuplicateModal } from './TaskDuplicateModal';
-import { AdvancedAddTaskModal } from './AdvancedAddTaskModal';
 import { TaskMoreActionsMenu } from './TaskMoreActionsMenu';
-import { VoiceNoteRecorder, UploadedVoiceAttachment } from './VoiceNoteRecorder';
+import type { UploadedVoiceAttachment } from './VoiceNoteRecorder';
 import { VoiceCommentPlayer } from './VoiceCommentPlayer';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
 import {
@@ -104,6 +101,14 @@ interface TaskDetailDrawerProps {
   isFullPage?: boolean;
 }
 
+// Parts most people never open on a given task load only when used (map, recorder, task form, modals)
+const TaskLocationPanel = dynamic(() => import('./TaskLocationPanel').then((m) => m.TaskLocationPanel), { ssr: false });
+const VoiceNoteRecorder = dynamic(() => import('./VoiceNoteRecorder').then((m) => m.VoiceNoteRecorder), { ssr: false });
+const LogTimeModal = dynamic(() => import('./LogTimeModal').then((m) => m.LogTimeModal), { ssr: false });
+const TaskMoveModal = dynamic(() => import('./TaskMoveModal').then((m) => m.TaskMoveModal), { ssr: false });
+const TaskDuplicateModal = dynamic(() => import('./TaskDuplicateModal').then((m) => m.TaskDuplicateModal), { ssr: false });
+const AdvancedAddTaskModal = dynamic(() => import('./AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
+
 export function TaskDetailDrawer({
   taskId,
   isOpen,
@@ -117,6 +122,8 @@ export function TaskDetailDrawer({
   const { activeWorkspace, hasPermission } = useWorkspace();
   const [task, setTask] = useState<TaskItem | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  // Comments, activity, files, time, dependencies… arrive after the task itself is on screen
+  const [relatedLoading, setRelatedLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const canApproveGovernance = hasPermission('task.approve') || hasPermission('approval.decide');
@@ -272,16 +279,26 @@ export function TaskDetailDrawer({
 
   // Fetch task and dependencies
   const loadTask = async (id: string) => {
-    try {
-      setIsLoading(true);
-      setError(null);
-      const data = await tasksApi.getTask(id);
+    const cacheKey = [workspaceId || activeWorkspace?.id || '', 'task', id];
+    const showTask = (data: TaskItem) => {
       setTask(data);
       setTitle(data.title);
       setDescription(data.description || '');
       setEditingDuration(data.estimatedMinutes != null ? String(data.estimatedMinutes) : '');
+    };
+    try {
+      setError(null);
+      // A row hovered in the list may already have loaded this task: show it at once, then refresh
+      const cached = queryCache.get<TaskItem>(cacheKey);
+      if (cached) showTask(cached.data);
+      // Only a different (or first) task replaces the drawer with the skeleton; a reload keeps it on screen
+      if (!cached && task?.id !== id) setIsLoading(true);
+      const data = await queryCache.fetch(cacheKey, () => tasksApi.getTask(id), { force: true });
+      showTask(data);
+      setIsLoading(false);
 
-      // Load related items in parallel
+      // Related items load in parallel behind the visible task
+      setRelatedLoading(true);
       const [deps, time, comms, atts, acts, groups, milestones, remBundle] = await Promise.all([
         tasksApi.getDependencies(id).catch(() => ({ predecessors: [], successors: [] })),
         tasksApi.getTaskTimeEntries(id).catch(() => []),
@@ -306,6 +323,7 @@ export function TaskDetailDrawer({
       setError(err?.message || 'Failed to load task details');
     } finally {
       setIsLoading(false);
+      setRelatedLoading(false);
     }
   };
 
@@ -1034,6 +1052,18 @@ export function TaskDetailDrawer({
     }
   };
 
+  // Esc closes the side drawer, unless a dialog opened from inside it (edit, move, proof…) is on top
+  useEffect(() => {
+    if (!isOpen || isFullPage) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelectorAll('[role="dialog"], [role="alertdialog"]').length > 1) return;
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, isFullPage, onClose]);
+
   if (!isOpen) return null;
 
   const containerClasses = isFullPage
@@ -1049,7 +1079,10 @@ export function TaskDetailDrawer({
         />
       )}
 
-      <div className={containerClasses}>
+      <div
+        className={containerClasses}
+        {...(!isFullPage ? { role: 'dialog', 'aria-modal': true, 'aria-label': task?.title || 'Task details' } : {})}
+      >
         {/* Solid Header Bar (Zero Glass Effect) */}
         <div className="flex items-center justify-between border-b border-border px-6 py-3.5 bg-card sticky top-0 z-20">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -2407,7 +2440,9 @@ export function TaskDetailDrawer({
                         <div className="space-y-4">
                           {/* Comments List */}
                           <div className="space-y-3.5">
-                            {comments.length === 0 ? (
+                            {comments.length === 0 && relatedLoading ? (
+                              <p className="py-3 text-center text-xs text-muted-foreground" aria-live="polite">Loading comments…</p>
+                            ) : comments.length === 0 ? (
                               <p className="text-xs text-muted-foreground italic py-3 text-center">
                                 No comments yet. Start the conversation below.
                               </p>
@@ -2555,7 +2590,9 @@ export function TaskDetailDrawer({
                       ) : (
                         /* Activity Timeline */
                         <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-                          {activity.length === 0 ? (
+                          {activity.length === 0 && relatedLoading ? (
+                            <p className="py-3 text-center text-xs text-muted-foreground" aria-live="polite">Loading activity…</p>
+                          ) : activity.length === 0 ? (
                             <p className="text-xs text-muted-foreground italic py-3 text-center">No activity recorded yet.</p>
                           ) : (
                             activity.map((act) => (
@@ -3397,16 +3434,19 @@ export function TaskDetailDrawer({
       {/* Submodals */}
       {task && (
         <>
+          {showLogTimeModal && (
           <LogTimeModal
-            isOpen={showLogTimeModal}
+            isOpen
             onClose={() => setShowLogTimeModal(false)}
             taskId={task.id}
             taskTitle={task.title}
             onTimeLogged={() => loadTask(task.id)}
           />
+          )}
 
+          {showMoveModal && (
           <TaskMoveModal
-            isOpen={showMoveModal}
+            isOpen
             onClose={() => setShowMoveModal(false)}
             taskId={task.id}
             taskTitle={task.title}
@@ -3416,9 +3456,11 @@ export function TaskDetailDrawer({
               if (onTaskUpdated && task) onTaskUpdated(task);
             }}
           />
+          )}
 
+          {showDuplicateModal && (
           <TaskDuplicateModal
-            isOpen={showDuplicateModal}
+            isOpen
             onClose={() => setShowDuplicateModal(false)}
             taskId={task.id}
             originalTitle={task.title}
@@ -3426,6 +3468,7 @@ export function TaskDetailDrawer({
               if (onTaskUpdated) onTaskUpdated(newTask);
             }}
           />
+          )}
 
           <Dialog
             isOpen={Boolean(proofModalItem)}

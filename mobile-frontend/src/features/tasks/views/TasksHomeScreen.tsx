@@ -4,7 +4,7 @@
  * saved views and AI creation live in the "More" menu.
  */
 
-import {useNavigation} from '@react-navigation/native';
+import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {ScrollView, StyleSheet, View} from 'react-native';
@@ -85,10 +85,10 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
   const [sheet, setSheet] = useState<'filters' | 'menu' | null>(null);
   const [quick, setQuick] = useState<TaskRow | null>(null);
   const [creating, setCreating] = useState(false);
+  const route = useRoute<RouteProp<TasksStackParamList, 'TasksHome'>>();
 
   const canRead = useCapability('tasks.read') === 'allowed';
   const canCreate = useCapability('tasks.create') === 'allowed';
-  const canAiTasks = useCapability('ai.tasks') === 'allowed';
   const canBulk = useCapability('tasks.bulk') === 'allowed';
   const canReviewQueue = useCapability('checklist.reviewQueue') === 'allowed';
   const canTemplates = useCapability('templates.read') === 'allowed';
@@ -136,6 +136,16 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
     update({tab: value});
   };
 
+  // Old "Create with AI" links arrive with `compose`: open New task, where AI lives, then drop the param.
+  useEffect(() => {
+    if (route.params?.compose === true) {
+      if (canCreate) {
+        setCreating(true);
+      }
+      navigation.setParams({compose: undefined});
+    }
+  }, [route.params?.compose, canCreate, navigation]);
+
   const menuItems = useMemo<ActionMenuItem[]>(() => {
     const items: ActionMenuItem[] = [
       {
@@ -151,9 +161,6 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
     ];
     if (canBulk && layout === 'list') {
       items.push({key: 'bulk', icon: 'check', label: 'Select several tasks', onPress: () => selection.start()});
-    }
-    if (canAiTasks) {
-      items.push({key: 'ai', icon: 'sparkles', label: 'Create with AI or voice', onPress: () => navigation.navigate('AiTaskCreator')});
     }
     if (canInbox) {
       items.push({key: 'inbox', icon: 'inbox', label: 'Inbox', onPress: () => navigation.navigate('TaskInbox')});
@@ -175,7 +182,7 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
     }
     items.push({key: 'refresh', icon: 'refresh', label: 'Refresh tasks', onPress: list.refresh});
     return items;
-  }, [canAiTasks, canArchive, canBulk, canInbox, canReviewQueue, canTemplates, canTrash, canViews, layout, list.refresh, navigation, selection, update]);
+  }, [canArchive, canBulk, canInbox, canReviewQueue, canTemplates, canTrash, canViews, layout, list.refresh, navigation, selection, update]);
 
   return (
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
@@ -335,6 +342,10 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
             setCreating(false);
             list.refresh();
             openTask(taskId);
+          }}
+          onReviewAiDrafts={prefill => {
+            setCreating(false);
+            navigation.navigate('AiTaskCreator', {prefill});
           }}
         />
       )}

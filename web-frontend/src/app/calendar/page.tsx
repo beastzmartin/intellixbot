@@ -15,12 +15,15 @@ import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { EmptyIllustration } from '@/components/ui/EmptyIllustration';
-import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
 import { tasksApi, TaskItem } from '@/lib/api/tasks.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 import { formatDue, priorityLabel } from '@/lib/tasks/task-format';
 import { cn } from '@/lib/utils';
+import dynamic from 'next/dynamic';
+
+// The task form is large; it loads the first time it is opened, not with this page
+const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 

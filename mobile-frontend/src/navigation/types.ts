@@ -10,11 +10,17 @@
 
 import type {NavigatorScreenParams} from '@react-navigation/native';
 
+import type {DraftWarning, TaskDraft} from '../features/ai/types';
+
+/** AI drafts handed from the New task sheet to the review screen, so they are not drafted twice. */
+export type AiReviewPrefillParams = {instruction: string; drafts: TaskDraft[]; warnings: DraftWarning[]; aiRequestId?: string | undefined};
+
 /** Task detail route params. `tab` opens Comments / Files / Activity directly (repo unit 10 links). */
 export type TaskDetailParams = {taskId: string; workspaceId: string; tab?: 'details' | 'comments' | 'files' | 'activity'};
 
 export type TasksStackParamList = {
-  TasksHome: undefined;
+  /** `compose`: open the New task sheet (where AI lives) on arrival; used by the old "Create with AI" links. */
+  TasksHome: {compose?: boolean | undefined} | undefined;
   TaskInbox: undefined;
   TaskArchive: undefined;
   TaskTrash: undefined;
@@ -31,6 +37,7 @@ export type TasksStackParamList = {
         initialInstruction?: string;
         projectId?: string;
         confirmShare?: boolean;
+        prefill?: AiReviewPrefillParams;
       }
     | undefined;
 };
@@ -51,6 +58,7 @@ export type IdeasStackParamList = {
         initialInstruction?: string;
         projectId?: string;
         confirmShare?: boolean;
+        prefill?: AiReviewPrefillParams;
       }
     | undefined;
   TaskDetail: TaskDetailParams;
@@ -70,6 +78,7 @@ export type ModuleStackParamList = {
         initialInstruction?: string;
         projectId?: string;
         confirmShare?: boolean;
+        prefill?: AiReviewPrefillParams;
       }
     | undefined;
   // Part 9 — dashboard destinations (reached from the Workspace home "More" list)
@@ -141,7 +150,8 @@ export type MoreStackParamList = ModuleStackParamList & {
   IdeasHome: undefined;
   IdeaDetail: IdeasStackParamList['IdeaDetail'];
   IdeaConvert: IdeasStackParamList['IdeaConvert'];
-  DirectoryHome: undefined;
+  /** `segment` opens a tab directly (More → Departments opens 'departments'). */
+  DirectoryHome: {segment?: 'people' | 'departments' | 'teams' | undefined} | undefined;
   PersonDetail: DirectoryStackParamList['PersonDetail'];
   DepartmentDetail: DirectoryStackParamList['DepartmentDetail'];
   TeamDetail: DirectoryStackParamList['TeamDetail'];
@@ -156,7 +166,8 @@ export type MoreStackParamList = ModuleStackParamList & {
 };
 
 export type DirectoryStackParamList = {
-  DirectoryHome: undefined;
+  /** `segment` opens a tab directly (More → Departments opens 'departments'). */
+  DirectoryHome: {segment?: 'people' | 'departments' | 'teams' | undefined} | undefined;
   PersonDetail: {workspaceId: string; memberId: string; name: string};
   DepartmentDetail: {workspaceId: string; departmentId: string; name: string};
   TeamDetail: {organizationId: string; teamId: string; name: string};

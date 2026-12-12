@@ -21,7 +21,8 @@ export type MoreDestination =
   | MoreScreenTarget
   | {
       readonly kind: 'tasks';
-      readonly screen: 'TaskInbox' | 'SavedViews' | 'TaskTemplates' | 'ChecklistReview' | 'TaskArchive' | 'TaskTrash' | 'AiTaskCreator';
+      readonly screen: 'TaskInbox' | 'SavedViews' | 'TaskTemplates' | 'ChecklistReview' | 'TaskArchive' | 'TaskTrash' | 'TasksHome';
+      readonly params?: {compose?: boolean | undefined};
     }
   | {readonly kind: 'switcher'}
   | {readonly kind: 'account'; readonly screen: keyof AccountStackParamList};
@@ -85,7 +86,7 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
   add('tasks', ok('views.read'), {key: 'saved-views', title: 'Saved views', subtitle: 'Your filters and task presets', icon: 'layers', keywords: ['custom views', 'filters'], destination: {kind: 'tasks', screen: 'SavedViews'}});
   add('tasks', ok('templates.read'), {key: 'templates', title: 'Task templates', subtitle: 'Reusable tasks and checklists', icon: 'list', destination: {kind: 'tasks', screen: 'TaskTemplates'}});
   add('tasks', ok('checklist.reviewQueue'), {key: 'checklist-review', title: 'Checklist reviews', subtitle: 'Proof waiting for your review', icon: 'check-circle', destination: {kind: 'tasks', screen: 'ChecklistReview'}});
-  add('tasks', ok('ai.tasks'), {key: 'ai-tasks', title: 'Create tasks with AI', subtitle: 'Voice or text to task drafts', icon: 'sparkles', destination: {kind: 'tasks', screen: 'AiTaskCreator'}});
+  add('tasks', ok('ai.tasks'), {key: 'ai-tasks', title: 'Create tasks with AI', subtitle: 'Opens New task: type or speak, AI fills it in', icon: 'sparkles', destination: {kind: 'tasks', screen: 'TasksHome', params: {compose: true}}});
   add('tasks', ok('tasks.archiveView'), {key: 'archive', title: 'Archive', subtitle: 'Archived tasks you can restore', icon: 'folder', destination: {kind: 'tasks', screen: 'TaskArchive'}});
   add('tasks', ok('tasks.trashView'), {key: 'trash', title: 'Trash', subtitle: 'Deleted tasks', icon: 'trash', destination: {kind: 'tasks', screen: 'TaskTrash'}});
 
@@ -115,6 +116,8 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
     anyOk('directory.people', 'directory.departments') || (ctx.hasOrganization && ctx.can('directory.teams') !== 'denied');
   if (directoryAvailable) {
     add('people', true, {key: 'directory', title: 'Directory', subtitle: 'People, departments and teams', icon: 'users', keywords: ['team', 'people', 'colleagues'], destination: {kind: 'more', screen: 'DirectoryHome'}});
+    // Departments get their own way in: teams, heads, open and overdue work, and assigning a task to a team
+    add('people', ok('directory.departments'), {key: 'departments', title: 'Departments', subtitle: 'Teams, heads and their open work', icon: 'building', keywords: ['department', 'team', 'workload'], destination: {kind: 'more', screen: 'DirectoryHome', params: {segment: 'departments'}}});
   } else {
     add('people', ok('hrms.directory'), {key: 'directory', title: 'Directory', subtitle: 'Find colleagues and their roles', icon: 'users', keywords: ['team', 'people', 'colleagues'], destination: {kind: 'more', screen: 'HrmsDirectory'}});
   }

@@ -19,6 +19,8 @@ interface TaskKanbanViewProps {
   statuses: TaskStatus[];
   workspaceId: string;
   groupByPriority?: boolean;
+  /** Tasks per status column on the server, when each column was loaded on its own (first 50 shown). */
+  columnTotals?: Record<string, number>;
   onSelectTask: (task: TaskItem) => void;
   onQuickCreateInColumn?: (patch: { statusId?: string; priority?: string }) => void;
   onOpenEditModal: (task: TaskItem) => void;
@@ -45,6 +47,7 @@ export function TaskKanbanView({
   statuses,
   workspaceId,
   groupByPriority = false,
+  columnTotals,
   onSelectTask,
   onQuickCreateInColumn,
   onOpenEditModal,
@@ -125,8 +128,8 @@ export function TaskKanbanView({
               <div className="flex items-center gap-2 min-w-0">
                 <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: col.color }} />
                 <span className="text-xs font-bold text-foreground truncate">{col.title}</span>
-                <Badge variant="outline" className="text-[10px]">
-                  {col.items.length}
+                <Badge variant="outline" className="text-[10px] tabular-nums">
+                  {columnTotals?.[col.key] ?? col.items.length}
                 </Badge>
               </div>
               {onQuickCreateInColumn && (
@@ -265,6 +268,11 @@ export function TaskKanbanView({
                 })
               )}
             </div>
+            {columnTotals && (columnTotals[col.key] ?? 0) > col.items.length && (
+              <p className="mt-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+                Showing {col.items.length} of {columnTotals[col.key]}. Use the list or a filter to see the rest.
+              </p>
+            )}
           </div>
         );
       })}

@@ -308,6 +308,18 @@ export const PersonDetailSchema = PersonRowSchema.extend({
 export type PersonDetail = z.infer<typeof PersonDetailSchema>;
 
 // backend/src/modules/departments/services/departments.service.ts
+/** Task counts the departments API returns with each department (list and detail). */
+export const DepartmentTaskStatsSchema = z
+  .object({
+    totalTasks: z.number().optional(),
+    pendingTasks: z.number().optional(),
+    completedTasks: z.number().optional(),
+    overdueTasks: z.number().optional(),
+    progressPercentage: z.number().optional(),
+  })
+  .passthrough();
+export type DepartmentTaskStats = z.infer<typeof DepartmentTaskStatsSchema>;
+
 export const DepartmentCardSchema = z.object({
   id: str,
   name: str,
@@ -318,6 +330,7 @@ export const DepartmentCardSchema = z.object({
   manager: UserRefSchema.nullable().optional(),
   parentDepartment: z.object({id: str, name: str}).nullable().optional(),
   totalMembers: z.number().optional(),
+  taskStats: DepartmentTaskStatsSchema.optional(),
 });
 export type DepartmentCard = z.infer<typeof DepartmentCardSchema>;
 
@@ -337,6 +350,7 @@ export const DepartmentDetailSchema = z.object({
   parentDepartment: z.object({id: str, name: str}).nullable().optional(),
   childDepartments: z.array(z.object({id: str, name: str})).optional(),
   _count: z.object({members: z.number()}).optional(),
+  taskStats: DepartmentTaskStatsSchema.optional(),
 });
 export type DepartmentDetail = z.infer<typeof DepartmentDetailSchema>;
 

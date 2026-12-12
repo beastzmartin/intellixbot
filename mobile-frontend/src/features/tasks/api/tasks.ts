@@ -187,6 +187,8 @@ export async function createUnifiedTask(
     hasExplicitTime?: boolean;
     assigneeIds?: string[];
     labelIds?: string[];
+    /** Department the task belongs to (CreateUnifiedTaskDto.departmentIds). */
+    departmentIds?: string[];
     estimatedMinutes?: number;
     idempotencyKey: string;
     draftId?: string;

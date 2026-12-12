@@ -5,6 +5,7 @@ import { UserProfile, usersApi } from '@/lib/api/users.api';
 import { authApi } from '@/lib/api/auth.api';
 import { refreshAccessToken, setAccessToken } from '@/lib/api/client';
 import { useRouter } from 'next/navigation';
+import { queryCache } from '@/lib/data/query-cache';
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -49,6 +50,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Ignore network errors on logout
     } finally {
       setAccessToken(null);
+      // Cached workspace data must not outlive the session.
+      queryCache.clear();
       if (typeof window !== 'undefined') {
         localStorage.removeItem('active_workspace_id');
         sessionStorage.removeItem('atmp_tab_active_workspace_id');

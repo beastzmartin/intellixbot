@@ -2,6 +2,7 @@
 
 import { DepartmentStructure } from '@/components/hierarchy/Hierarchy';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { DetailPageSkeleton } from '@/components/workspace-ui/Skeletons';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
@@ -30,15 +31,17 @@ import {
 import { workspacesApi, WorkspaceMember } from '@/lib/api/workspaces.api';
 import { tasksApi, TaskItem } from '@/lib/api/tasks.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
-import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
-import { TaskDetailDrawer } from '@/components/tasks/TaskDetailDrawer';
-import { AddPersonModal } from '@/components/people/AddPersonModal';
-import {
-  EditDepartmentModal,
-  DeleteDepartmentModal,
-  ChangeManagerModal,
-  AddMemberModal,
-} from '@/components/departments/DepartmentModals';
+import dynamic from 'next/dynamic';
+
+// The task form, task drawer and dialogs load when first opened (premium UI phase 6)
+const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
+const TaskDetailDrawer = dynamic(() => import('@/components/tasks/TaskDetailDrawer').then((m) => m.TaskDetailDrawer), { ssr: false });
+const AddPersonModal = dynamic(() => import('@/components/people/AddPersonModal').then((m) => m.AddPersonModal), { ssr: false });
+const modals = () => import('@/components/departments/DepartmentModals');
+const EditDepartmentModal = dynamic(() => modals().then((m) => m.EditDepartmentModal), { ssr: false });
+const DeleteDepartmentModal = dynamic(() => modals().then((m) => m.DeleteDepartmentModal), { ssr: false });
+const ChangeManagerModal = dynamic(() => modals().then((m) => m.ChangeManagerModal), { ssr: false });
+const AddMemberModal = dynamic(() => modals().then((m) => m.AddMemberModal), { ssr: false });
 
 type TabType = 'overview' | 'members' | 'tasks' | 'activity' | 'reports' | 'settings';
 
@@ -91,6 +94,14 @@ export default function DepartmentDetailPage() {
           failed.push(describeSectionError(name, err));
           return fallback;
         });
+      // People to pick from (add member, change head) load alongside the rest, not after it
+      const wsMembersError = (err: unknown) => {
+        failed.push(describeSectionError('workspace members', err));
+        return [] as WorkspaceMember[];
+      };
+      const wsMembersEarly = activeWorkspaceId
+        ? workspacesApi.getMembersAssignable(activeWorkspaceId).catch(wsMembersError)
+        : null;
       const [deptRes, membersRes, tasksRes, actRes, reportsRes] = await Promise.all([
         apiClient<Record<string, any>>(`/departments/${departmentId}`).then(normalizeDepartment),
         section('members', apiClient<Record<string, any>[]>(`/departments/${departmentId}/members`), null),
@@ -111,15 +122,15 @@ export default function DepartmentDetailPage() {
       setActivities(Array.isArray(actRes) ? actRes : []);
       setReports(reportsRes);
 
-      const wsId = activeWorkspaceId || deptRes.workspaceId;
-      if (wsId) {
-        const wsMems = await workspacesApi.getMembersAssignable(wsId).catch((err) => {
-          // Only used to pick people to add; the page still works without it.
-          setSectionErrors((prev) => [...prev, describeSectionError('workspace members', err)]);
-          return [];
-        });
-        setWorkspaceMembers(Array.isArray(wsMems) ? wsMems : []);
-      }
+      // Only used to pick people to add; the page still works without it. Without an active workspace id
+      // (rare), fall back to the department's own workspace after it is known.
+      const wsMems = wsMembersEarly
+        ? await wsMembersEarly
+        : deptRes.workspaceId
+          ? await workspacesApi.getMembersAssignable(deptRes.workspaceId).catch(wsMembersError)
+          : [];
+      setWorkspaceMembers(Array.isArray(wsMems) ? wsMems : []);
+      setSectionErrors([...failed]);
     } catch (err: any) {
       setError(err?.message || 'Failed to load department details.');
     } finally {
@@ -189,9 +200,7 @@ export default function DepartmentDetailPage() {
 
   if (loading && !dept) {
     return (
-      <div className="p-8 text-center text-xs text-muted-foreground">
-        Loading department workspace...
-      </div>
+      <DetailPageSkeleton label="Loading department" />
     );
   }
 
@@ -836,78 +845,90 @@ export default function DepartmentDetailPage() {
       )}
 
       {/* Modals */}
-      <EditDepartmentModal
-        isOpen={isEditOpen}
-        onClose={() => setIsEditOpen(false)}
-        department={dept}
-        onUpdate={async (id, payload) => {
-          await apiClient(`/departments/${id}`, {
-            method: 'PATCH',
-            body: JSON.stringify(payload),
-          });
-          await loadDepartmentData();
-        }}
-      />
+      {isEditOpen && (
+        <EditDepartmentModal
+          isOpen
+          onClose={() => setIsEditOpen(false)}
+          department={dept}
+          onUpdate={async (id, payload) => {
+            await apiClient(`/departments/${id}`, {
+              method: 'PATCH',
+              body: JSON.stringify(payload),
+            });
+            await loadDepartmentData();
+          }}
+        />
+      )}
 
-      <DeleteDepartmentModal
-        isOpen={isDeleteOpen}
-        onClose={() => setIsDeleteOpen(false)}
-        department={dept}
-        onConfirm={async (id) => {
-          await apiClient(`/departments/${id}`, { method: 'DELETE' });
-          router.push('/departments');
-        }}
-      />
+      {isDeleteOpen && (
+        <DeleteDepartmentModal
+          isOpen
+          onClose={() => setIsDeleteOpen(false)}
+          department={dept}
+          onConfirm={async (id) => {
+            await apiClient(`/departments/${id}`, { method: 'DELETE' });
+            router.push('/departments');
+          }}
+        />
+      )}
 
-      <ChangeManagerModal
-        isOpen={isChangeHeadOpen}
-        onClose={() => setIsChangeHeadOpen(false)}
-        department={dept}
-        members={workspaceMembers}
-        onSave={async (id, managerId) => {
-          await apiClient(`/departments/${id}/manager`, {
-            method: 'POST',
-            body: JSON.stringify({ managerId }),
-          });
-          await loadDepartmentData();
-        }}
-      />
+      {isChangeHeadOpen && (
+        <ChangeManagerModal
+          isOpen
+          onClose={() => setIsChangeHeadOpen(false)}
+          department={dept}
+          members={workspaceMembers}
+          onSave={async (id, managerId) => {
+            await apiClient(`/departments/${id}/manager`, {
+              method: 'POST',
+              body: JSON.stringify({ managerId }),
+            });
+            await loadDepartmentData();
+          }}
+        />
+      )}
 
-      <AddMemberModal
-        isOpen={isAddMemberOpen}
-        onClose={() => setIsAddMemberOpen(false)}
-        department={dept}
-        members={workspaceMembers}
-        onAdd={async (id, payload) => {
-          await apiClient(`/departments/${id}/members`, {
-            method: 'POST',
-            body: JSON.stringify(payload),
-          });
-          await loadDepartmentData();
-        }}
-      />
+      {isAddMemberOpen && (
+        <AddMemberModal
+          isOpen
+          onClose={() => setIsAddMemberOpen(false)}
+          department={dept}
+          members={workspaceMembers}
+          onAdd={async (id, payload) => {
+            await apiClient(`/departments/${id}/members`, {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            });
+            await loadDepartmentData();
+          }}
+        />
+      )}
 
-      <AdvancedAddTaskModal
-        isOpen={isCreateTaskOpen}
-        onClose={() => setIsCreateTaskOpen(false)}
-        workspaceId={activeWorkspaceId || dept.workspaceId}
-        defaultDepartmentId={dept.id}
-        sourceModule="DEPARTMENT"
-        sourceRecordId={dept.id}
-        onTaskCreated={() => loadDepartmentData()}
-      />
+      {isCreateTaskOpen && (
+        <AdvancedAddTaskModal
+          isOpen
+          onClose={() => setIsCreateTaskOpen(false)}
+          workspaceId={activeWorkspaceId || dept.workspaceId}
+          defaultDepartmentId={dept.id}
+          sourceModule="DEPARTMENT"
+          sourceRecordId={dept.id}
+          onTaskCreated={() => loadDepartmentData()}
+        />
+      )}
 
-      <TaskDetailDrawer
-        taskId={selectedTaskId}
-        isOpen={Boolean(selectedTaskId)}
-        onClose={() => setSelectedTaskId(null)}
-        workspaceId={activeWorkspaceId || dept.workspaceId}
-        onTaskUpdated={() => loadDepartmentData()}
-      />
+      {selectedTaskId && (
+        <TaskDetailDrawer
+          taskId={selectedTaskId}
+          isOpen
+          onClose={() => setSelectedTaskId(null)}
+          workspaceId={activeWorkspaceId || dept.workspaceId}
+          onTaskUpdated={() => loadDepartmentData()}
+        />
+      )}
 
-      {(activeWorkspaceId || dept.workspaceId) && (
+      {(activeWorkspaceId || dept.workspaceId) && isInviteModalOpen && (
         <AddPersonModal
-          isOpen={isInviteModalOpen}
+          isOpen
           onClose={() => setIsInviteModalOpen(false)}
           workspaceId={activeWorkspaceId || dept.workspaceId}
           departments={[dept]}

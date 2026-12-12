@@ -18,17 +18,20 @@ import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped} from '../../../api/scoped';
 import {ProgressBar} from '../../../components/charts';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {Button} from '../../../design/components/Button';
 import {Icon} from '../../../design/components/Icon';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {SkeletonBlock, SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
+import {projectHealthToken, projectTagSemantic} from '../../../design/statusTokens';
 import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {removeScopedCache} from '../../../infrastructure/offline/cacheStore';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {realtimeClient, useRealtimeEventSubscription, type RealtimeDomainEvent} from '../../../infrastructure/realtime';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
+import {CreateTaskSheet} from '../../tasks/editor/CreateTaskSheet';
 import {useScope} from '../../workspaces';
 import {fetchProject} from '../api';
 import {isProjectOverdue, knownProgress, label, routeProjectEvent} from '../logic';
@@ -66,6 +69,7 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
   const canRead = useCapability('projects.read', scope) === 'allowed';
   const [tab, setTab] = useState<ProjectTab>(route.params.tab ?? 'overview');
   const [commentsTick, setCommentsTick] = useState(0);
+  const [addingTask, setAddingTask] = useState(false);
 
   // Always ask the server on open; never trust an in-memory answer for access.
   const [opened] = useState(() => {
@@ -155,6 +159,9 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
     return <ScreenState kind={q.status === 'offline' ? 'offline' : 'error'} message={q.error} onRetry={reread} />;
   }
   const perms = project.currentUserPermissions;
+  const canAddTask = perms?.create_edit_tasks === true;
+  // Only health that needs a look (or good news) earns a tag; "in progress" is already implied
+  const health = project.status === 'COMPLETED' ? null : projectHealthToken(project.progressStatus);
   const pct = knownProgress(project.progress);
   const overdue = isProjectOverdue(project);
   const progressLabel =
@@ -187,8 +194,11 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
               {project.isBookmarked === true && <Icon name="star" size={14} color={tokens.semanticWarning} />}
               <StatusTag
                 label={label(project.status)}
-                semantic={project.status === 'COMPLETED' ? 'success' : project.status === 'ON_HOLD' ? 'warning' : overdue ? 'danger' : 'neutral'}
+                semantic={projectTagSemantic(project.status, overdue)}
               />
+              {health != null && health.semantic !== 'neutral' && health.semantic !== 'info' && (
+                <StatusTag label={health.label} semantic={health.semantic} />
+              )}
             </View>
           </View>
           {metaParts.length > 0 && (
@@ -216,6 +226,11 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
                 </Text>
               </View>
               <View style={[styles.emptyTrack, {backgroundColor: tokens.chartTrack}]} />
+            </View>
+          )}
+          {canAddTask && (
+            <View style={styles.headerActions}>
+              <Button label="Add task" icon="plus" size="sm" variant="secondary" disabled={!online} onPress={() => setAddingTask(true)} accessibilityLabel={`Add a task to ${project.name}`} />
             </View>
           )}
         </View>
@@ -260,6 +275,19 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
       {tab === 'files' && <FilesTab scope={scope} project={project} perms={perms} />}
       {tab === 'discussion' && <DiscussionTab scope={scope} project={project} refreshTick={commentsTick} onRead={reread} />}
       {tab === 'activity' && <ActivityReportsTab scope={scope} project={project} perms={perms} />}
+      {addingTask && (
+        <CreateTaskSheet
+          scope={scope}
+          visible
+          parent={{kind: 'project', id: project.id}}
+          defaultProjectId={project.id}
+          onClose={() => setAddingTask(false)}
+          onCreated={() => {
+            setAddingTask(false);
+            reread();
+          }}
+        />
+      )}
     </View>
   );
 }
@@ -271,6 +299,7 @@ const styles = StyleSheet.create({
   headerInner: {width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center', paddingHorizontal: spacing.base, paddingTop: spacing.md, paddingBottom: spacing.xs, gap: spacing.xs},
   titleRow: {flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm},
   titleText: {flex: 1, minWidth: 0},
+  headerActions: {flexDirection: 'row', justifyContent: 'flex-start'},
   titleBadges: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingTop: 2},
   emptyProgress: {gap: 4, paddingTop: 2},
   emptyProgressHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},

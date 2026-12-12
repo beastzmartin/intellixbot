@@ -56,7 +56,11 @@ export function MoreHubScreen({navigation}: Props): React.JSX.Element {
           (navigation.navigate as unknown as NavigateByName)(d.screen, d.params);
           return;
         case 'tasks':
-          rootNavigation.navigate('Tenant', {screen: 'TasksTab', params: {screen: d.screen}});
+          if (d.screen === 'TasksHome') {
+            rootNavigation.navigate('Tenant', {screen: 'TasksTab', params: {screen: 'TasksHome', params: d.params}});
+          } else {
+            rootNavigation.navigate('Tenant', {screen: 'TasksTab', params: {screen: d.screen}});
+          }
           return;
         case 'switcher':
           rootNavigation.navigate('WorkspaceSwitcher');

@@ -2,6 +2,17 @@
 
 import { CustomFieldDefinition, FieldMember, customFieldsApi } from '@/lib/api/custom-fields.api';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { BoardSkeleton, ListSkeleton } from '@/components/workspace-ui/Skeletons';
+import { PageHeader } from '@/components/workspace-ui/PageHeader';
+import { StatStrip } from '@/components/workspace-ui/StatStrip';
+import { ViewSwitcher } from '@/components/workspace-ui/ViewSwitcher';
+import { FilterBar } from '@/components/workspace-ui/FilterBar';
+import { useShortcuts } from '@/components/workspace-ui/useShortcuts';
+import { queryCache } from '@/lib/data/query-cache';
+import { groupByDue, todayIn } from '@/lib/tasks/due-buckets';
+import { TaskListRow } from './list/TaskListRow';
+import { QuickAddRow } from './list/QuickAddRow';
 import {
   AlertCircle,
   ArrowDownWideNarrow,
@@ -12,28 +23,20 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Circle,
   Copy,
-  FileCheck2,
-  GitBranch,
   Kanban,
   Layers,
   List,
   ListChecks,
   Pencil,
-  MapPin,
   Pin,
   Plus,
-  Repeat,
   Search,
   Star,
   Table2,
   Trash2,
-  Wand2,
   X,
 } from 'lucide-react';
-import { Avatar } from '@/components/ui/Avatar';
-import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import {
   TaskItem,
@@ -44,27 +47,38 @@ import {
 } from '@/lib/api/tasks.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useAuth } from '@/lib/auth/AuthContext';
-import { formatDue, humanize, priorityLabel, statsFromCounts } from '@/lib/tasks/task-format';
+import { statsFromCounts } from '@/lib/tasks/task-format';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
-import { AdvancedAddTaskModal } from './AdvancedAddTaskModal';
-import { AiTaskCreatorDialog } from './ai/AiTaskCreatorDialog';
 import { BulkActionToolbar } from './BulkActionToolbar';
-import { LogTimeModal } from './LogTimeModal';
-import { SavedViewsModal } from './SavedViewsModal';
 import { TaskAdvancedFilterDrawer, countActiveAdvancedFilters } from './TaskAdvancedFilterDrawer';
-import { TaskCalendarView } from './TaskCalendarView';
-import { TaskDetailDrawer } from './TaskDetailDrawer';
-import { TaskDuplicateModal } from './TaskDuplicateModal';
-import { TaskKanbanView } from './TaskKanbanView';
 import { TaskMoreActionsMenu } from './TaskMoreActionsMenu';
-import { TaskMoveModal } from './TaskMoveModal';
 import {
   DEFAULT_TABLE_COLUMN_ORDER,
   DEFAULT_TABLE_COLUMN_WIDTHS,
   TableColumnKey,
   TaskTableView,
 } from './TaskTableView';
+
+// Loaded on first use, not with the page: the task form (~4.4k lines), the detail drawer (~3.7k lines),
+// the board and calendar views and the small modals. The table (default view) and list stay in the page.
+const AdvancedAddTaskModal = dynamic(() => import('./AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
+const TaskDetailDrawer = dynamic(() => import('./TaskDetailDrawer').then((m) => m.TaskDetailDrawer), { ssr: false });
+const TaskKanbanView = dynamic(() => import('./TaskKanbanView').then((m) => m.TaskKanbanView), { ssr: false, loading: () => <BoardSkeleton /> });
+const TaskCalendarView = dynamic(() => import('./TaskCalendarView').then((m) => m.TaskCalendarView), { ssr: false, loading: () => <ListSkeleton rows={6} leading="none" /> });
+const SavedViewsModal = dynamic(() => import('./SavedViewsModal').then((m) => m.SavedViewsModal), { ssr: false });
+const LogTimeModal = dynamic(() => import('./LogTimeModal').then((m) => m.LogTimeModal), { ssr: false });
+const TaskMoveModal = dynamic(() => import('./TaskMoveModal').then((m) => m.TaskMoveModal), { ssr: false });
+const TaskDuplicateModal = dynamic(() => import('./TaskDuplicateModal').then((m) => m.TaskDuplicateModal), { ssr: false });
+
+const newQuickKey = () => `quick_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+/** First and last day (±7 days for the padded grid) of a calendar month, as ISO strings. */
+function monthRange(year: number, month: number): { dueAfter: string; dueBefore: string } {
+  const start = new Date(Date.UTC(year, month, 1) - 7 * 86_400_000);
+  const end = new Date(Date.UTC(year, month + 1, 1) + 7 * 86_400_000);
+  return { dueAfter: start.toISOString(), dueBefore: end.toISOString() };
+}
 
 export interface WorkspaceTasksHubProps {
   initialScope?: 'ALL' | 'MINE' | 'DEPT';
@@ -198,9 +212,15 @@ export function WorkspaceTasksHub({
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [addEditModalOpen, setAddEditModalOpen] = useState(false);
-  const [aiCreatorOpen, setAiCreatorOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
   const [quickCreateDueDate, setQuickCreateDueDate] = useState<string | undefined>(undefined);
+  const [quickCreateTitle, setQuickCreateTitle] = useState<string | undefined>(undefined);
+  // Calendar loads the month on screen; the board loads each column on its own
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const d = new Date();
+    return { year: d.getFullYear(), month: d.getMonth() };
+  });
+  const [columnTotals, setColumnTotals] = useState<Record<string, number> | undefined>(undefined);
   const [duplicateTarget, setDuplicateTarget] = useState<TaskItem | null>(null);
   const [moveTarget, setMoveTarget] = useState<TaskItem | null>(null);
   const [logTimeTarget, setLogTimeTarget] = useState<TaskItem | null>(null);
@@ -394,57 +414,119 @@ export function WorkspaceTasksHub({
     [activeWorkspaceId, contextKey],
   );
 
-  // Build effective query payload & fetch tasks
+  // Build effective query payload & fetch tasks.
+  // Results are cached per query (stale-while-revalidate): coming back to the page shows the last list at
+  // once while a fresh one loads. Realtime and mutation refreshes always go to the server.
   const fetchTasks = useCallback(async () => {
     if (!activeWorkspaceId || !prefsLoaded) return;
-    try {
-      setIsLoading(true);
-      setQueryError(null);
-      const effectiveLimit = viewMode === 'BOARD' || viewMode === 'CALENDAR' ? 200 : limit;
+    const ws = activeWorkspaceId;
+    type Loaded = {
+      data: TaskItem[];
+      groups: TaskQueryResponse['groups'];
+      total: number;
+      scopeCounts: Record<string, number>;
+      statusCounts: Record<string, number>;
+      columnTotals?: Record<string, number>;
+    };
+    const apply = (r: Loaded) => {
+      setTasks(r.data);
+      setGroups(r.groups);
+      setTotal(r.total);
+      setScopeCounts(r.scopeCounts);
+      setStatusCounts(r.statusCounts);
+      setColumnTotals(r.columnTotals);
+    };
+    const fromResponse = (res: TaskQueryResponse): Loaded => ({
+      data: res.data || [],
+      groups: res.groups,
+      total: res.meta?.total ?? (res.data?.length || 0),
+      scopeCounts: res.meta?.scopeCounts || {},
+      statusCounts: res.meta?.statusCounts || {},
+    });
 
-      if (activeSavedView?.id) {
-        const res = await tasksApi.executeSavedView(activeSavedView.id, {
-          limit: effectiveLimit,
-          offset,
+    const basePayload: TaskQueryFilter = normalizeFiltersForQuery({
+      ...advancedFilters,
+      workspaceId: ws,
+      scope: isPersonalWorkspace && scope === 'DEPT' ? 'ALL' : scope,
+      mineMode: scope === 'MINE' ? mineMode : undefined,
+      statusFilter,
+      search: debouncedSearch || undefined,
+      sortBy,
+      sortDirection,
+      groupBy: groupBy !== 'NONE' ? groupBy : undefined,
+      includeCounts: true,
+      limit,
+      offset,
+    });
+
+    let load: () => Promise<Loaded>;
+    let keyParts: unknown;
+    if (activeSavedView?.id) {
+      const viewLimit = viewMode === 'BOARD' || viewMode === 'CALENDAR' ? 200 : limit;
+      keyParts = ['view', activeSavedView.id, viewLimit, offset];
+      load = async () => fromResponse(await tasksApi.executeSavedView(activeSavedView.id, { limit: viewLimit, offset }));
+    } else if (viewMode === 'CALENDAR') {
+      // The month on screen (up to 500 tasks), plus the first page for counts and the "Unscheduled" list
+      const range = monthRange(calendarMonth.year, calendarMonth.month);
+      keyParts = ['calendar', basePayload, range];
+      load = async () => {
+        const [inMonth, page] = await Promise.all([
+          tasksApi.queryTasks({ ...basePayload, ...range, groupBy: undefined, includeCounts: false, limit: 500, offset: 0 }),
+          tasksApi.queryTasks({ ...basePayload, groupBy: undefined, limit, offset: 0 }),
+        ]);
+        const seen = new Set((inMonth.data || []).map((t) => t.id));
+        const unscheduled = (page.data || []).filter((t) => !t.dueDate && !seen.has(t.id));
+        return { ...fromResponse(page), data: [...(inMonth.data || []), ...unscheduled], groups: undefined };
+      };
+    } else if (viewMode === 'BOARD' && groupBy !== 'PRIORITY' && statuses.length > 0) {
+      // Each column loads its own first 50, so one busy column can't push the others off the board
+      keyParts = ['board', basePayload, statuses.map((st) => st.id)];
+      load = async () => {
+        const [counts, ...cols] = await Promise.all([
+          tasksApi.queryTasks({ ...basePayload, groupBy: undefined, limit: 1, offset: 0 }),
+          ...statuses.map((st) =>
+            tasksApi.queryTasks({ ...basePayload, statusIds: [st.id], groupBy: undefined, includeCounts: false, limit: 50, offset: 0 }),
+          ),
+        ]);
+        const totals: Record<string, number> = {};
+        statuses.forEach((st, i) => {
+          totals[st.id] = cols[i]?.meta?.total ?? (cols[i]?.data?.length || 0);
         });
-        setTasks(res.data || []);
-        setGroups(res.groups);
-        setTotal(res.meta?.total ?? (res.data?.length || 0));
-        setScopeCounts(res.meta?.scopeCounts || {});
-        setStatusCounts(res.meta?.statusCounts || {});
-        return;
+        return {
+          ...fromResponse(counts),
+          data: cols.flatMap((c) => c.data || []),
+          groups: undefined,
+          columnTotals: totals,
+        };
+      };
+    } else {
+      const effectiveLimit = viewMode === 'BOARD' ? 200 : limit;
+      const payload = { ...basePayload, limit: effectiveLimit };
+      keyParts = ['query', payload];
+      load = async () => fromResponse(await tasksApi.queryTasks(payload));
+    }
+
+    const cacheKey = [ws, 'tasks', 'hub', contextKey, JSON.stringify(keyParts)];
+    const cached = queryCache.get<Loaded>(cacheKey);
+    try {
+      setQueryError(null);
+      if (cached) {
+        apply(cached.data);
+        setIsLoading(false);
+      } else {
+        setIsLoading(true);
       }
-
-      const queryPayload: TaskQueryFilter = normalizeFiltersForQuery({
-        ...advancedFilters,
-        workspaceId: activeWorkspaceId,
-        scope: isPersonalWorkspace && scope === 'DEPT' ? 'ALL' : scope,
-        mineMode: scope === 'MINE' ? mineMode : undefined,
-        statusFilter,
-        search: debouncedSearch || undefined,
-        sortBy,
-        sortDirection,
-        groupBy: groupBy !== 'NONE' ? groupBy : undefined,
-        includeCounts: true,
-        limit: effectiveLimit,
-        offset,
-      });
-
-      const res = await tasksApi.queryTasks(queryPayload);
-      setTasks(res.data || []);
-      setGroups(res.groups);
-      setTotal(res.meta?.total ?? (res.data?.length || 0));
-      setScopeCounts(res.meta?.scopeCounts || {});
-      setStatusCounts(res.meta?.statusCounts || {});
+      apply(await queryCache.fetch(cacheKey, load, { force: true }));
     } catch (err: any) {
       setQueryError(err?.message || 'Failed to load workspace tasks');
-      setTasks([]);
+      if (!cached) setTasks([]);
     } finally {
       setIsLoading(false);
     }
   }, [
     activeWorkspaceId,
     prefsLoaded,
+    contextKey,
     viewMode,
     limit,
     offset,
@@ -458,6 +540,8 @@ export function WorkspaceTasksHub({
     sortBy,
     sortDirection,
     groupBy,
+    calendarMonth,
+    statuses,
   ]);
 
   useEffect(() => {
@@ -603,9 +687,9 @@ export function WorkspaceTasksHub({
   };
 
   // Selection & bulk operations
-  const toggleSelectTask = (id: string) => {
+  const toggleSelectTask = useCallback((id: string) => {
     setSelectedTaskIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  };
+  }, []);
 
   const toggleSelectAll = () => {
     const visibleIds = tasks.map((t) => t.id);
@@ -754,203 +838,97 @@ export function WorkspaceTasksHub({
 
   const stats = useMemo(() => statsFromCounts(statusCounts), [statusCounts]);
 
-  const openCreateTaskModal = (opts?: { dueDate?: string }) => {
+  const openCreateTaskModal = (opts?: { dueDate?: string; title?: string }) => {
     setEditingTask(null);
     setQuickCreateDueDate(opts?.dueDate);
+    setQuickCreateTitle(opts?.title);
     setAddEditModalOpen(true);
   };
 
-  const toggleQuickComplete = async (task: TaskItem) => {
-    const isDone = task.status?.category === 'DONE';
-    if (isDone) {
-      await completionGate.attemptReopen(task);
-    } else {
-      await completionGate.attemptComplete(task);
-    }
-  };
+  /** Resolves true when the task is done afterwards (a completion gate such as proof may stop it). */
+  // The gate object changes every render; keep the handler stable so list rows can skip re-rendering
+  const gateRef = useRef(completionGate);
+  gateRef.current = completionGate;
+  const toggleQuickComplete = useCallback(async (task: TaskItem): Promise<boolean> => {
+    const wasDone = task.status?.category === 'DONE';
+    const updated = wasDone ? await gateRef.current.attemptReopen(task) : await gateRef.current.attemptComplete(task);
+    if (!updated) return wasDone;
+    return updated.status?.category === 'DONE';
+  }, []);
+  const openTask = useCallback((id: string) => setSelectedTaskId(id), []);
 
-  const renderListRow = (task: TaskItem) => {
-    const isSelected = selectedTaskIds.includes(task.id);
-    const isDone = task.status?.category === 'DONE';
-    const isOverdue = Boolean(!isDone && task.dueDate && new Date(task.dueDate).getTime() < Date.now());
-    const checklistItems = (task.checklists || []).flatMap((cl) =>
-      (cl.items || []).filter((i) => !i.isArchived),
-    );
-    const checklistDone = checklistItems.filter((i) => i.isCompleted).length;
-    const checklistTotal = checklistItems.length;
-    const deptNames =
-      task.departments && task.departments.length > 0
-        ? task.departments.map((d) => d.department?.name).filter(Boolean)
-        : task.department?.name
-          ? [task.department.name]
-          : [];
+  // Load a task's detail while the pointer rests on its row, so the drawer usually opens filled.
+  // Only the row the pointer settles on is fetched (not every row it passes over).
+  const prefetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prefetchTask = useCallback(
+    (id: string) => {
+      if (!activeWorkspaceId) return;
+      const ws = activeWorkspaceId;
+      if (prefetchTimer.current) clearTimeout(prefetchTimer.current);
+      prefetchTimer.current = setTimeout(() => {
+        queryCache.fetch([ws, 'task', id], () => tasksApi.getTask(id), { staleMs: 15_000 }).catch(() => undefined);
+      }, 180);
+    },
+    [activeWorkspaceId],
+  );
+  useEffect(() => () => {
+    if (prefetchTimer.current) clearTimeout(prefetchTimer.current);
+  }, []);
 
-    return (
-      <div
-        key={task.id}
-        className="group flex flex-wrap sm:flex-nowrap items-center gap-3 px-4 py-2.5 border-b border-border/60 hover:bg-muted/30 transition-colors"
-      >
-        <input
-          type="checkbox"
-          checked={isSelected}
-          onChange={() => toggleSelectTask(task.id)}
-          aria-label={`Select ${task.title}`}
-          className="h-4 w-4 rounded border-border accent-primary cursor-pointer shrink-0"
+  /** Quick add from the list: title only (plus today's date in the Today group); the rest stays at defaults. */
+  const quickAddTask = useCallback(
+    async (title: string, dueToday: boolean) => {
+      if (!activeWorkspaceId) return;
+      const tz = activeWorkspace?.timezone || undefined;
+      const created = await tasksApi.createUnifiedTask(activeWorkspaceId, {
+        title,
+        idempotencyKey: newQuickKey(),
+        ...(dueToday ? { dueDate: todayIn(tz), dueTimezone: tz, applyDefaultDueTime: true } : {}),
+        // In "Mine" the new task should land in the list it was typed into
+        ...(scope === 'MINE' && user?.id ? { assigneeIds: [user.id] } : {}),
+      });
+      notify(`Created "${created.primaryTask?.title || title}"`);
+      emitWorkspaceTaskChanged(created.primaryTask);
+    },
+    [activeWorkspaceId, activeWorkspace?.timezone, scope, user?.id, notify, emitWorkspaceTaskChanged],
+  );
+
+  const timezone = activeWorkspace?.timezone || null;
+  const selecting = selectedTaskIds.length > 0;
+  const renderListRow = (task: TaskItem) => (
+    <TaskListRow
+      key={task.id}
+      task={task}
+      timezone={timezone}
+      selected={selectedTaskIds.includes(task.id)}
+      selecting={selecting}
+      isPersonalWorkspace={isPersonalWorkspace}
+      onToggleSelect={toggleSelectTask}
+      onToggleComplete={toggleQuickComplete}
+      onOpen={openTask}
+      onPrefetch={prefetchTask}
+      actions={
+        <TaskMoreActionsMenu
+          task={task}
+          workspaceId={activeWorkspaceId || ''}
+          statuses={statuses}
+          isFavorite={favoriteTaskIds.includes(task.id)}
+          onToggleFavorite={toggleFavoriteTask}
+          onOpenDetails={(t) => setSelectedTaskId(t.id)}
+          onOpenEditModal={(t) => openEditTaskModal(t)}
+          onOpenDuplicateModal={(t) => setDuplicateTarget(t)}
+          onOpenMoveModal={(t) => setMoveTarget(t)}
+          onOpenLogTimeModal={(t) => setLogTimeTarget(t)}
+          onTaskChanged={() => emitWorkspaceTaskChanged()}
+          onTaskRemoved={() => emitWorkspaceTaskChanged()}
+          onNotify={notify}
         />
+      }
+    />
+  );
 
-        <button
-          type="button"
-          onClick={() => toggleQuickComplete(task)}
-          title={isDone ? 'Reopen task' : 'Complete task'}
-          className="shrink-0 text-muted-foreground hover:text-primary transition-colors"
-        >
-          {isDone ? (
-            <CheckCircle2 className="h-4 w-4 text-success" strokeWidth={1.75} />
-          ) : (
-            <Circle className="h-4 w-4" strokeWidth={1.5} />
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSelectedTaskId(task.id)}
-          className="flex-1 min-w-0 text-left"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            {task.taskKey && (
-              <span className="text-[11px] font-mono text-muted-foreground shrink-0">{task.taskKey}</span>
-            )}
-            <span className={`text-sm font-medium truncate ${isDone ? 'line-through text-muted-foreground' : 'text-foreground'}`}>
-              {task.title}
-            </span>
-            {task.recurrenceRule && (
-              <span title="Repeats" className="shrink-0 text-muted-foreground">
-                <Repeat className="h-3.5 w-3.5" strokeWidth={1.5} />
-              </span>
-            )}
-            {task.requiresLocationVerification && (
-              <span title="On-site check required" className="shrink-0 text-muted-foreground">
-                <MapPin className="h-3.5 w-3.5" strokeWidth={1.5} />
-              </span>
-            )}
-            {task.untilDone && (
-              <span className="shrink-0 text-[11px] text-muted-foreground">Until done</span>
-            )}
-            {Number((task as any).carriedForwardCount || 0) > 0 && (
-              <span className="shrink-0 text-[11px] text-amber-700 dark:text-amber-400">
-                Carried {(task as any).carriedForwardCount}d
-              </span>
-            )}
-            {task.approvalStatus && task.approvalStatus !== 'NONE' && (
-              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
-                <FileCheck2 className="h-3 w-3" strokeWidth={1.5} />
-                {humanize(task.approvalStatus)}
-              </span>
-            )}
-            {(task._count?.subtasks || 0) > 0 && (
-              <span className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground shrink-0">
-                <GitBranch className="h-3 w-3" />
-                {task._count?.subtasks}
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 mt-1">
-            {task.project?.name && (
-              <span className="text-xs text-muted-foreground">{task.project.name}</span>
-            )}
-            {!isPersonalWorkspace &&
-              deptNames.slice(0, 2).map((dName, idx) => (
-                <span key={idx} className="text-xs text-muted-foreground">
-                  · {dName}
-                </span>
-              ))}
-            {task.labels?.slice(0, 3).map((lRel) => {
-              const lbl = lRel.label || (lRel as any);
-              const color = lbl?.color || '#64748b';
-              return (
-                <span
-                  key={lRel.labelId || lbl?.id}
-                  className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 text-[11px] text-muted-foreground"
-                >
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} aria-hidden />
-                  {lbl?.name}
-                </span>
-              );
-            })}
-          </div>
-        </button>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {checklistTotal > 0 && (
-            <span className="hidden items-center gap-1 font-mono text-[11px] tabular-nums text-muted-foreground sm:inline-flex">
-              <ListChecks className="h-3.5 w-3.5" strokeWidth={1.5} />
-              {checklistDone}/{checklistTotal}
-            </span>
-          )}
-
-          {task.status && (
-            <span className="hidden items-center gap-1.5 whitespace-nowrap text-xs text-foreground md:inline-flex">
-              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: task.status.color || '#71717a' }} aria-hidden />
-              {task.status.name}
-            </span>
-          )}
-
-          {task.priority && task.priority !== 'NONE' && (
-            <span
-              className={`hidden whitespace-nowrap text-xs sm:inline ${
-                task.priority === 'URGENT'
-                  ? 'font-medium text-destructive'
-                  : task.priority === 'HIGH'
-                    ? 'font-medium text-amber-700 dark:text-amber-400'
-                    : 'text-muted-foreground'
-              }`}
-            >
-              {priorityLabel(task.priority)}
-            </span>
-          )}
-
-          {task.dueDate && (
-            <span
-              className={`whitespace-nowrap text-xs tabular-nums ${isOverdue ? 'font-medium text-destructive' : 'text-muted-foreground'}`}
-            >
-              {formatDue(task.dueDate, task.dueTimezone || activeWorkspace?.timezone)}
-            </span>
-          )}
-
-          {task.assignments && task.assignments.length > 0 && (
-            <div className="flex -space-x-1.5">
-              {task.assignments.slice(0, 3).map((a) => (
-                <Avatar
-                  key={a.userId}
-                  src={a.user?.avatarUrl || undefined}
-                  name={a.user?.displayName || 'User'}
-                  size="sm"
-                  className="h-6 w-6 ring-2 ring-background"
-                />
-              ))}
-            </div>
-          )}
-
-          <TaskMoreActionsMenu
-            task={task}
-            workspaceId={activeWorkspaceId || ''}
-            statuses={statuses}
-            isFavorite={favoriteTaskIds.includes(task.id)}
-            onToggleFavorite={toggleFavoriteTask}
-            onOpenDetails={(t) => setSelectedTaskId(t.id)}
-            onOpenEditModal={(t) => openEditTaskModal(t)}
-            onOpenDuplicateModal={(t) => setDuplicateTarget(t)}
-            onOpenMoveModal={(t) => setMoveTarget(t)}
-            onOpenLogTimeModal={(t) => setLogTimeTarget(t)}
-            onTaskChanged={() => emitWorkspaceTaskChanged()}
-            onTaskRemoved={() => emitWorkspaceTaskChanged()}
-            onNotify={notify}
-          />
-        </div>
-      </div>
-    );
-  };
+  // N new task · / search · J/K move between list rows, Enter opens
+  useShortcuts({ n: canCreateTask ? () => openCreateTaskModal() : undefined }, Boolean(activeWorkspaceId));
 
   if (!activeWorkspaceId) {
     return (
@@ -962,125 +940,59 @@ export function WorkspaceTasksHub({
 
   return (
     <div className="space-y-4">
-      {/* Header Row */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <div className="flex items-baseline gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">
-              {title || (contextKey === 'MY_TASKS' ? 'My tasks' : 'Tasks')}
-            </h1>
-            <span className="font-mono text-sm tabular-nums text-muted-foreground">
-              {total} {total === 1 ? 'task' : 'tasks'}
-            </span>
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground">
+      <PageHeader
+        title={title || (contextKey === 'MY_TASKS' ? 'My tasks' : 'Tasks')}
+        context={
+          <>
             {subtitle ||
               (contextKey === 'MY_TASKS'
                 ? 'Work assigned to you, delegated by you, or followed by you'
                 : `Every task in ${activeWorkspace?.name || 'this workspace'}`)}
             {isPersonalWorkspace && ' · Personal workspace'}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {/* View Mode Switcher */}
-          <div role="tablist" aria-label="Layout" className="inline-flex h-9 items-center rounded-lg border border-border bg-muted p-0.5">
-            {(
-              [
+            <span className="tabular-nums"> · {total} {total === 1 ? 'task' : 'tasks'}</span>
+          </>
+        }
+        actions={
+          <>
+            <ViewSwitcher
+              label="Layout"
+              value={viewMode}
+              onChange={handleViewModeChange}
+              options={[
                 { key: 'TABLE', label: 'Table', icon: Table2 },
                 { key: 'LIST', label: 'List', icon: List },
                 { key: 'BOARD', label: 'Board', icon: Kanban },
                 { key: 'CALENDAR', label: 'Calendar', icon: CalendarIcon },
-              ] as const
-            ).map(({ key, label, icon: Icon }) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={viewMode === key}
-                aria-label={label}
-                onClick={() => handleViewModeChange(key)}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                  viewMode === key
-                    ? 'bg-surface text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-                <span className="hidden md:inline">{label}</span>
-              </button>
-            ))}
-          </div>
-
-          {canCreateTask && (
-            <Button variant="outline" onClick={() => setAiCreatorOpen(true)} className="gap-1.5">
-              <Wand2 className="h-4 w-4" strokeWidth={1.5} />
-              <span className="hidden sm:inline">Create with AI</span>
-              <span className="sm:hidden">AI</span>
-            </Button>
-          )}
-          {canCreateTask && (
-            <Button onClick={() => openCreateTaskModal()} className="gap-1.5">
-              <Plus className="h-4 w-4" strokeWidth={1.75} />
-              New task
-            </Button>
-          )}
-        </div>
-      </div>
+              ]}
+            />
+            {canCreateTask && (
+              <Button onClick={() => openCreateTaskModal()} className="gap-1.5" title="New task (N)">
+                <Plus className="h-4 w-4" strokeWidth={1.75} />
+                New task
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {/* Headline figures: each one is also the filter that lists those tasks */}
       {!activeSavedView && (
-        <dl className="grid grid-cols-2 overflow-hidden rounded-xl border border-border bg-surface sm:grid-cols-4">
-          {(
-            [
-              { key: 'PENDING', label: 'Open', value: stats.open, hint: 'Not started or in progress', filter: null },
-              { key: 'OVERDUE', label: 'Overdue', value: stats.overdue, hint: 'Past the due time', filter: 'OVERDUE' },
-              {
-                key: 'AWAITING_APPROVAL',
-                label: 'Awaiting approval',
-                value: stats.awaitingApproval,
-                hint: 'Submitted for review',
-                filter: 'AWAITING_APPROVAL',
-              },
-              { key: 'COMPLETED', label: 'Completed', value: stats.completed, hint: 'Done in this view', filter: 'COMPLETED' },
-            ] as const
-          ).map((f, i) => {
-            const active = Boolean(f.filter) && statusFilter === f.filter;
-            const Tag = f.filter ? 'button' : 'div';
-            return (
-              <Tag
-                key={f.key}
-                {...(f.filter
-                  ? {
-                      type: 'button' as const,
-                      'aria-pressed': active,
-                      title: active ? 'Show all tasks' : `Show only ${f.label.toLowerCase()} tasks`,
-                      onClick: () => {
-                        setActiveSavedView(null);
-                        setStatusFilter(active ? 'ALL' : (f.filter as string));
-                        setOffset(0);
-                      },
-                    }
-                  : {})}
-                className={`group px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-                  i > 0 ? 'border-l border-border' : ''
-                } ${i === 2 ? 'max-sm:border-l-0 max-sm:border-t' : ''} ${i === 3 ? 'max-sm:border-t' : ''} ${
-                  active ? 'bg-surface-active' : f.filter ? 'hover:bg-surface-hover' : ''
-                }`}
-              >
-                <dt className="text-xs text-muted-foreground">{f.label}</dt>
-                <dd
-                  className={`mt-1 text-2xl font-medium tabular-nums ${
-                    f.key === 'OVERDUE' && f.value > 0 ? 'text-destructive' : 'text-foreground'
-                  }`}
-                >
-                  {isLoading && !Object.keys(statusCounts).length ? '–' : f.value}
-                </dd>
-                <dd className="mt-0.5 truncate text-[11px] text-muted-foreground">{f.hint}</dd>
-              </Tag>
-            );
-          })}
-        </dl>
+        <StatStrip
+          label="Task summary"
+          loading={isLoading && !Object.keys(statusCounts).length}
+          selected={statusFilter}
+          onSelect={(key) => {
+            setActiveSavedView(null);
+            setStatusFilter(key || 'ALL');
+            setOffset(0);
+          }}
+          items={[
+            { key: 'OPEN', label: 'Open', value: stats.open, hint: 'Not started or in progress', readOnly: true },
+            { key: 'OVERDUE', label: 'Overdue', value: stats.overdue, hint: 'Past the due time', tone: stats.overdue > 0 ? 'danger' : undefined },
+            { key: 'AWAITING_APPROVAL', label: 'Awaiting approval', value: stats.awaitingApproval, hint: 'Submitted for review' },
+            { key: 'COMPLETED', label: 'Completed', value: stats.completed, hint: 'Done in this view' },
+          ]}
+        />
       )}
 
       {/* Scope Tabs */}
@@ -1303,33 +1215,20 @@ export function WorkspaceTasksHub({
         })}
       </div>
 
-      {/* Search, Sort, GroupBy & Advanced Filters Toolbar */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[200px] flex-1">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
-          <input
-            type="search"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search tasks"
-            aria-label="Search by title, key, description or label"
-            className="h-9 w-full rounded-lg border border-input-border bg-input pl-9 pr-8 text-[13px] placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring [&::-webkit-search-cancel-button]:hidden"
-          />
-          {searchInput && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchInput('');
-                setDebouncedSearch('');
-              }}
-              aria-label="Clear search"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
+      {/* Search, filters in force, sort, grouping and the advanced filter drawer */}
+      <FilterBar
+        search={debouncedSearch}
+        onSearch={(v) => {
+          setSearchInput(v);
+          setDebouncedSearch(v.trim());
+          setOffset(0);
+        }}
+        placeholder="Search tasks"
+        filters={activeFilterPills.map((p) => ({ key: p.key, label: p.label }))}
+        onRemoveFilter={(key) => activeFilterPills.find((p) => p.key === key)?.onClear()}
+        onClearAll={handleResetAllFilters}
+        trailing={
+          <div className="flex flex-wrap items-center gap-2">
         {/* Sort Selector */}
         <div className="flex items-center gap-1">
           <select
@@ -1429,37 +1328,9 @@ export function WorkspaceTasksHub({
             return res.meta?.total ?? res.data.length;
           }}
         />
-      </div>
-
-      {/* Active Filter Summary Chips */}
-      {(activeFilterPills.length > 0 || activeAdvancedCount > 0) && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs text-muted-foreground">Filtered by</span>
-          {activeFilterPills.map((pill) => (
-            <span
-              key={pill.key}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-surface pl-2.5 pr-1 text-xs text-foreground"
-            >
-              {pill.label}
-              <button
-                type="button"
-                onClick={pill.onClear}
-                aria-label={`Remove ${pill.label}`}
-                className="rounded p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
-          <button
-            type="button"
-            onClick={handleResetAllFilters}
-            className="ml-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-          >
-            Clear all
-          </button>
-        </div>
-      )}
+          </div>
+        }
+      />
 
       {/* Notifications & Partial Bulk Error Banner */}
       {toastMessage && (
@@ -1563,15 +1434,9 @@ export function WorkspaceTasksHub({
 
       {/* Main Content Area */}
       {isLoading && tasks.length === 0 ? (
-        <div aria-busy="true" aria-label="Loading tasks" className="overflow-hidden rounded-xl border border-border bg-surface">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="flex h-14 items-center gap-4 border-b border-border-subtle px-4 last:border-b-0">
-              <div className="h-4 w-4 rounded-full bg-surface-active" />
-              <div className="h-3 rounded bg-surface-active" style={{ width: `${32 - (i % 3) * 6}%` }} />
-              <div className="ml-auto h-3 w-16 rounded bg-surface-active" />
-              <div className="h-3 w-12 rounded bg-surface-active" />
-            </div>
-          ))}
+        <div role="status" aria-busy="true">
+          <span className="sr-only">Loading tasks</span>
+          <ListSkeleton rows={6} leading="check" />
         </div>
       ) : tasks.length === 0 && !queryError ? (
         <div className="rounded-xl border border-dashed border-border-strong bg-surface px-6 py-14 text-center">
@@ -1656,6 +1521,7 @@ export function WorkspaceTasksHub({
           statuses={statuses}
           workspaceId={activeWorkspaceId}
           groupByPriority={groupBy === 'PRIORITY'}
+          columnTotals={columnTotals}
           onSelectTask={(t) => setSelectedTaskId(t.id)}
           onQuickCreateInColumn={() => openCreateTaskModal()}
           onOpenEditModal={openEditTaskModal}
@@ -1668,56 +1534,66 @@ export function WorkspaceTasksHub({
       ) : viewMode === 'CALENDAR' ? (
         <TaskCalendarView
           tasks={tasks}
+          month={calendarMonth}
+          onMonthChange={setCalendarMonth}
           onSelectTask={(t) => setSelectedTaskId(t.id)}
           onQuickCreateForDate={(dateIso) => openCreateTaskModal({ dueDate: dateIso })}
           onTaskChanged={() => emitWorkspaceTaskChanged()}
           onNotify={notify}
         />
       ) : (
-        /* LIST VIEW */
-        <div className="rounded-2xl border border-border bg-card overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-muted/30 text-xs text-muted-foreground">
-            <label className="inline-flex items-center gap-2 cursor-pointer">
+        /* LIST VIEW: grouped by when work is due, unless another grouping is chosen */
+        <div className="overflow-hidden rounded-xl border border-border bg-surface">
+          <div className="flex items-center justify-between border-b border-border px-4 py-2 text-xs text-muted-foreground">
+            <label className="inline-flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
                 checked={tasks.length > 0 && tasks.every((t) => selectedTaskIds.includes(t.id))}
                 onChange={toggleSelectAll}
-                className="h-4 w-4 rounded border-border accent-primary"
+                className="h-4 w-4 rounded border-border accent-[var(--primary)]"
               />
-              <span>Select all on page ({tasks.length})</span>
+              <span>Select all on this page ({tasks.length})</span>
             </label>
-            <span className="tabular-nums">Total: {total}</span>
+            <span className="tabular-nums">{total} in total</span>
           </div>
 
-          {groups && groups.length > 0 ? (
-            groups.map((grp) => {
-              const isCollapsed = Boolean(collapsedListGroups[grp.key]);
-              return (
-                <div key={grp.key}>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCollapsedListGroups((prev) => ({ ...prev, [grp.key]: !prev[grp.key] }))
-                    }
-                    className="w-full flex items-center justify-between px-4 py-2 bg-muted/40 border-b border-border text-xs font-semibold hover:bg-muted/60"
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <ChevronDown
-                        className={`h-3.5 w-3.5 transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
-                      />
-                      {grp.label}
-                    </span>
-                    <Badge variant="outline" className="text-[10px]">
-                      {grp.count}
-                    </Badge>
-                  </button>
-                  {!isCollapsed && grp.tasks.map(renderListRow)}
-                </div>
-              );
-            })
-          ) : (
-            tasks.map(renderListRow)
+          {canCreateTask && (
+            <QuickAddRow
+              label={scope === 'MINE' ? 'Add a task for yourself' : 'Add a task'}
+              onCreate={(t) => quickAddTask(t, false)}
+              onOpenComposer={(t) => openCreateTaskModal({ title: t })}
+            />
           )}
+
+          {(groups && groups.length > 0
+            ? groups.map((grp) => ({ key: grp.key, label: grp.label, items: grp.tasks as TaskItem[] }))
+            : groupByDue(tasks, timezone)
+          ).map((grp) => {
+            const isCollapsed = Boolean(collapsedListGroups[grp.key]);
+            const isToday = !(groups && groups.length > 0) && grp.key === 'today';
+            return (
+              <section key={grp.key} aria-label={grp.label}>
+                <button
+                  type="button"
+                  aria-expanded={!isCollapsed}
+                  onClick={() => setCollapsedListGroups((prev) => ({ ...prev, [grp.key]: !prev[grp.key] }))}
+                  className="sticky top-0 z-[1] flex w-full items-center gap-2 border-b border-border bg-muted/60 px-4 py-1.5 text-left text-xs font-medium text-foreground backdrop-blur-sm hover:bg-muted"
+                >
+                  <ChevronDown className={`h-3.5 w-3.5 text-muted-foreground transition-transform duration-150 ${isCollapsed ? '-rotate-90' : ''}`} strokeWidth={1.75} />
+                  <span className={grp.key === 'overdue' ? 'text-destructive-ink' : undefined}>{grp.label}</span>
+                  <span className="tabular-nums text-muted-foreground">{grp.items.length}</span>
+                </button>
+                {!isCollapsed && isToday && canCreateTask && (
+                  <QuickAddRow
+                    label="Add a task due today"
+                    onCreate={(t) => quickAddTask(t, true)}
+                    onOpenComposer={(t) => openCreateTaskModal({ title: t, dueDate: todayIn(timezone) })}
+                  />
+                )}
+                {!isCollapsed && grp.items.map(renderListRow)}
+              </section>
+            );
+          })}
         </div>
       )}
 
@@ -1753,30 +1629,25 @@ export function WorkspaceTasksHub({
       )}
 
       {/* Drawers & Modals */}
-      <TaskDetailDrawer
-        taskId={selectedTaskId}
-        isOpen={Boolean(selectedTaskId)}
-        onClose={() => setSelectedTaskId(null)}
-        workspaceId={activeWorkspaceId}
-        onTaskUpdated={(updated) => emitWorkspaceTaskChanged(updated)}
-      />
+      {selectedTaskId && (
+        <TaskDetailDrawer
+          taskId={selectedTaskId}
+          isOpen
+          onClose={() => setSelectedTaskId(null)}
+          workspaceId={activeWorkspaceId}
+          onTaskUpdated={(updated) => emitWorkspaceTaskChanged(updated)}
+        />
+      )}
 
-      <AiTaskCreatorDialog
-        isOpen={aiCreatorOpen}
-        onClose={() => setAiCreatorOpen(false)}
-        workspaceId={activeWorkspaceId}
-        onCreated={(r) => {
-          emitWorkspaceTaskChanged();
-          notify(r.created.length === 1 ? `Created "${r.created[0].title}"` : `Created ${r.created.length} tasks with AI`);
-        }}
-      />
-
+      {addEditModalOpen && (
       <AdvancedAddTaskModal
-        isOpen={addEditModalOpen}
+        isOpen
+        defaultTitle={quickCreateTitle}
         onClose={() => {
           setAddEditModalOpen(false);
           setEditingTask(null);
           setQuickCreateDueDate(undefined);
+          setQuickCreateTitle(undefined);
         }}
         workspaceId={activeWorkspaceId}
         mode={editingTask ? 'edit' : 'create'}
@@ -1784,6 +1655,7 @@ export function WorkspaceTasksHub({
         initialTask={editingTask}
         defaultDueDate={quickCreateDueDate}
         onCreated={() => emitWorkspaceTaskChanged()}
+        onAiCreated={(r) => notify(r.created.length === 1 ? `Created "${r.created[0].title}"` : `Created ${r.created.length} tasks`)}
         onTaskCreated={(created: TaskItem | undefined) => {
           if (!created?.title) return;
           const mineOnly = scope === 'MINE' && mineMode === 'ASSIGNED_TO_ME';
@@ -1799,6 +1671,7 @@ export function WorkspaceTasksHub({
           if (updated?.title) notify(`Saved "${updated.title}"`);
         }}
       />
+      )}
 
       {duplicateTarget && (
         <TaskDuplicateModal
@@ -1841,8 +1714,9 @@ export function WorkspaceTasksHub({
         />
       )}
 
+      {savedViewModalOpen && (
       <SavedViewsModal
-        isOpen={savedViewModalOpen}
+        isOpen
         onClose={() => {
           setSavedViewModalOpen(false);
           setEditingSavedView(null);
@@ -1866,6 +1740,7 @@ export function WorkspaceTasksHub({
           notify(editingSavedView ? 'Saved view updated' : 'Saved view created');
         }}
       />
+      )}
       {completionGate.renderGateModals()}
     </div>
   );

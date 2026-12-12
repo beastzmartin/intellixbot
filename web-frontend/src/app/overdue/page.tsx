@@ -8,9 +8,12 @@ import { tasksApi, TaskItem } from '@/lib/api/tasks.api';
 import { formatDateInTimezone } from '@/lib/tasks/scheduling-helpers';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { TaskDetailDrawer } from '@/components/tasks/TaskDetailDrawer';
-import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
+import dynamic from 'next/dynamic';
+
+// The task form is large; it loads the first time it is opened, not with this page
+const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
 
 export default function OverduePage() {
   const { activeWorkspace: workspace, activeWorkspaceId, workspaceEpoch } = useWorkspace();

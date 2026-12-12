@@ -10,16 +10,21 @@ import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
+import {ProgressBar} from '../../../components/charts';
+import {Avatar} from '../../../design/components/Avatar';
 import {Button} from '../../../design/components/Button';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Sheet} from '../../../design/components/Sheet';
 import {SkeletonList} from '../../../design/components/Skeleton';
+import {StatusTag} from '../../../design/components/StatusTag';
+import {Text} from '../../../design/components/Text';
 import {sizes, spacing, useTheme} from '../../../design/theme';
 import type {DirectoryStackParamList} from '../../../navigation/types';
 import {useAdminGrants} from '../../people/hooks';
 import {PersonAdminPanel} from '../../people/screens/PersonAdminPanel';
 import {DepartmentAdminPanel, TeamAdminPanel} from '../../people/screens/StructureAdminPanels';
+import {CreateTaskSheet} from '../../tasks/editor/CreateTaskSheet';
 import {useScope} from '../../workspaces';
 import {loadDepartment, loadPerson, loadTeam} from '../api';
 
@@ -119,7 +124,10 @@ export function DepartmentDetailScreen({
   const tokens = useTheme();
   const scope = useScope();
   const allowed = useCapability('directory.departments') === 'allowed';
+  const canCreateTask = useCapability('tasks.create') === 'allowed';
   const sameScope = route.params.workspaceId === scope.workspaceId;
+  const [assigning, setAssigning] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const q = useScopedQuery({
     scope,
     key: ['department', route.params.departmentId],
@@ -129,30 +137,105 @@ export function DepartmentDetailScreen({
   if (!sameScope) {return <NotInThisWorkspace />;}
   if (!allowed) {return <ScreenState kind="denied" />;}
   if (q.data == null) {
+    if (q.status === 'loading') {
+      return (
+        <View style={[styles.fill, {backgroundColor: tokens.canvas}]}>
+          <SkeletonList rows={6} leading="circle" label="Loading department" />
+        </View>
+      );
+    }
     return <ScreenState kind={q.status === 'ready' || q.status === 'disabled' ? 'error' : q.status} message={q.error} onRetry={q.refresh} />;
   }
   const {department: d, members} = q.data;
+  const stats = d.taskStats;
+  const total = stats?.totalTasks ?? 0;
+  const pct = stats?.progressPercentage ?? (total > 0 ? Math.round(((stats?.completedTasks ?? 0) / total) * 100) : null);
+  const memberCount = d._count?.members ?? members.length;
   return (
-    <ScrollView
-      style={{backgroundColor: tokens.canvas}}
-      contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={q.refreshing} onRefresh={q.refresh} />}
-    >
-      <SectionHeader title="Department" />
-      <ListRow title={d.name} subtitle={d.description ?? null} meta={d.code ?? null} />
-      {d.manager != null && <ListRow title="Manager" subtitle={d.manager.displayName ?? null} />}
-      {d.parentDepartment != null && <ListRow title="Part of" subtitle={d.parentDepartment.name} />}
-      {d.childDepartments != null && d.childDepartments.length > 0 && (
-        <>
-          <SectionHeader title="Sub-departments" meta={String(d.childDepartments.length)} />
-          {d.childDepartments.map(c => (
-            <ListRow key={c.id} title={c.name} />
-          ))}
-        </>
+    <View style={[styles.fill, {backgroundColor: tokens.canvas}]}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={q.refreshing} onRefresh={q.refresh} />}
+      >
+        <View style={[styles.hero, {borderBottomColor: tokens.hairline}]}>
+          <View style={styles.heroTitle}>
+            <Text variant="headingMd" accessibilityRole="header" numberOfLines={2} style={styles.flexText}>
+              {d.name}
+            </Text>
+            {d.status !== 'ACTIVE' && <StatusTag label={d.status.charAt(0) + d.status.slice(1).toLowerCase()} semantic={d.status === 'ARCHIVED' ? 'warning' : 'neutral'} />}
+          </View>
+          <Text variant="bodySm" color="secondary">
+            {[d.code, `${memberCount} ${memberCount === 1 ? 'member' : 'members'}`, d.manager?.displayName != null ? `Head: ${d.manager.displayName}` : 'No head assigned'].filter(Boolean).join(' · ')}
+          </Text>
+          {d.description != null && d.description.trim() !== '' && (
+            <Text variant="bodySm" color="muted" numberOfLines={3}>
+              {d.description}
+            </Text>
+          )}
+          {total > 0 ? (
+            <>
+              <ProgressBar compact label="Tasks done" value={pct ?? 0} max={100} valueLabel={`${pct ?? 0}%`} tone={(stats?.overdueTasks ?? 0) > 0 ? 'danger' : 'brand'} />
+              <Text variant="bodySm" color={(stats?.overdueTasks ?? 0) > 0 ? 'danger' : 'secondary'}>
+                {[`${stats?.pendingTasks ?? 0} open`, (stats?.overdueTasks ?? 0) > 0 ? `${stats?.overdueTasks} overdue` : null, `${stats?.completedTasks ?? 0} done`].filter(Boolean).join(' · ')}
+              </Text>
+            </>
+          ) : (
+            <Text variant="bodySm" color="muted">
+              No tasks for this department yet
+            </Text>
+          )}
+          {canCreateTask && d.status === 'ACTIVE' && (
+            <View style={styles.heroActions}>
+              <Button label="Assign task" icon="plus" size="sm" variant="secondary" onPress={() => setAssigning(true)} accessibilityLabel={`Assign a task to ${d.name}`} />
+            </View>
+          )}
+          {notice != null && (
+            <Text variant="bodySm" color="success" accessibilityLiveRegion="polite">
+              {notice}
+            </Text>
+          )}
+        </View>
+
+        {d.parentDepartment != null && <ListRow title="Part of" subtitle={d.parentDepartment.name} icon="building" />}
+        {d.childDepartments != null && d.childDepartments.length > 0 && (
+          <>
+            <SectionHeader title="Sub-departments" meta={String(d.childDepartments.length)} />
+            {d.childDepartments.map(c => (
+              <ListRow key={c.id} title={c.name} icon="building" />
+            ))}
+          </>
+        )}
+
+        <SectionHeader title="Members" meta={String(members.length)} />
+        {members.length === 0 ? (
+          <ListRow title="No members yet" />
+        ) : (
+          members.map(m => (
+            <ListRow
+              key={m.userId}
+              title={m.user.displayName ?? 'Member'}
+              subtitle={[m.departmentRole === 'HEAD' ? 'Head' : m.departmentRole === 'MANAGER' ? 'Manager' : null, m.designation].filter(Boolean).join(' · ') || null}
+              leading={<Avatar name={m.user.displayName ?? 'Member'} url={m.user.avatarUrl ?? undefined} size="sm" />}
+            />
+          ))
+        )}
+        <DepartmentAdminPanel scope={scope} departmentId={d.id} name={d.name} status={d.status} onChanged={q.refresh} />
+      </ScrollView>
+
+      {assigning && (
+        <CreateTaskSheet
+          scope={scope}
+          visible
+          defaultDepartmentId={d.id}
+          onClose={() => setAssigning(false)}
+          onCreated={() => {
+            setAssigning(false);
+            setNotice(`Task assigned to ${d.name}.`);
+            q.refresh();
+          }}
+        />
       )}
-      <SectionHeader title="Members" meta={String(members.length)} />
-      <DepartmentAdminPanel scope={scope} departmentId={d.id} name={d.name} status={d.status} onChanged={q.refresh} />
-    </ScrollView>
+    </View>
   );
 }
 
@@ -194,4 +277,11 @@ export function TeamDetailScreen({route}: NativeStackScreenProps<DirectoryStackP
   );
 }
 
-const styles = StyleSheet.create({content: {paddingBottom: spacing['2xl'], width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'}});
+const styles = StyleSheet.create({
+  content: {paddingBottom: spacing['2xl'], width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
+  fill: {flex: 1},
+  hero: {paddingHorizontal: spacing.base, paddingTop: spacing.base, paddingBottom: spacing.md, gap: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth},
+  heroTitle: {flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm},
+  heroActions: {flexDirection: 'row', paddingTop: spacing.xs},
+  flexText: {flex: 1},
+});

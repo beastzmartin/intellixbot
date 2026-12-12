@@ -16,6 +16,48 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Changed — Premium UI phase 7: polish (`2026-12-12`, `DEC-360`)
+
+- **Web**: keyboard shortcuts (`/` search, `N` new task, `P` new project, `J`/`K` to move between tasks and Enter to open); "reduce motion" now stops all transitions; status text (green, amber, red, blue) is darker where needed so it is readable in light and dark mode; the task form loads only when opened on every page, so Today, Upcoming, Overdue, Inbox, Calendar, Templates, Clients, Members and the dashboard also ship 13–46 % less JavaScript up front. Full report: `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md`.
+
+### Changed — Premium UI phase 6: Departments (`2026-12-12`, `DEC-359`)
+
+- **Web**: Departments page shows real figures (including people not in any department, which always read 0 before) and calmer cards with completion, open and overdue work, the head and a quick "assign task" button. Dialogs and the task form load only when used: the page ships 49 % less JavaScript up front (265 → 135 kB) and a department's page 58 % less (338 → 143 kB); it also loads faster by fetching people in parallel.
+- **Mobile**: Departments has its own entry in More; department rows show the head and open/overdue work; a department's screen shows its progress and members and has "Assign task".
+
+### Changed — Premium UI phase 5: Ideas (`2026-12-12`, `DEC-358`)
+
+- **Web**: one way to add an idea. "New idea" now has "Fill with AI" and "Speak" inside the form (title, description, category, priority and tags, with Undo, and a note if similar ideas already exist); the separate "Capture with AI" dialog is gone. Shared header and headline figures; idea cards lead with the vote count and keep the rest quiet. The page ships 48 % less JavaScript up front (305 → 159 kB).
+- **Mobile**: review status wording matches the web ("Awaiting review").
+
+### Changed — Premium UI phase 4: Projects (`2026-12-12`, `DEC-357`)
+
+- **Web**: Projects page uses the shared header and headline figures; project cards are calmer and clearer (status, health only when it matters, progress with overdue and approvals, next milestone, due date, people). The 2,000-line page is now a small page plus separate parts; table, board, timeline and dialogs load only when used. A project's page ships 43 % less JavaScript up front (380 → 218 kB); its tabs load when opened.
+- **Mobile**: projects at risk or delayed are tagged in the list and on the project; "Add task" on a project opens New task inside that project.
+
+### Changed — Premium UI phase 3: Tasks pages (`2026-12-11`, `DEC-356`)
+
+- **Web**: Tasks page uses the shared header, headline figures and filter bar. List view groups work into Overdue, Today, Next 7 days, Later and No due date, with cleaner rows (instant complete, counts, due label, people) and an "Add a task" line (Enter to add, Tab for the full form). Calendar now loads the month you are looking at (tasks could be missing before); board loads each column separately. The task form, detail drawer, board and calendar load only when used: `/tasks` ships 35 % less JavaScript up front (351 → 227 kB). The detail drawer shows the task straight away and fills comments/activity after; hovering a row preloads it.
+- **Mobile**: opening a task starts loading it as your finger touches the row.
+
+### Changed — Premium UI phase 2: one way to create tasks, with AI inside (`2026-12-11`, `DEC-355`)
+
+- **Web**: "New task" is the only way in. Type a title or describe the work and press "Fill with AI" (or speak): one task fills the same form (assignees, dates, checklist, subtasks, repeat, tags, custom fields, proof) with an Undo; several tasks are reviewed and created in the same panel. The separate "Create with AI" button and dialogs are gone; ideas turn into tasks through the same form.
+- **Mobile**: the New task sheet has the same "Fill with AI" and "Speak". AI no longer keeps only the first task's title, description, priority and due date: one task fills the whole form, and several tasks (or details the phone form can't hold) open the review screen with nothing lost. Proof-of-completion rules from AI drafts are no longer dropped.
+
+### Added — Premium UI phase 1: shared foundation (`2026-12-11`, `DEC-354`)
+
+- **Web**: shared work-page components (`components/workspace-ui`: page header, clickable stat strip, view switcher, filter bar, entity row, status dot/pill, avatar stack, due label, progress bar, skeletons); one status/priority token map; dependency-free workspace query cache (`useWorkspaceQuery`) with de-duplication, stale-while-revalidate and reset on workspace switch/sign-out; page-shaped loading skeletons for Tasks, Ideas, Projects and Departments routes.
+- **Mobile**: shared status tokens; cached screens show the previous copy instantly and refresh in the background; `prefetchScoped` for opening details faster.
+
+### Added — Premium UI upgrade prompt (`2026-12-11`)
+
+- **Docs**: `docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md` — analysis and execution prompt for redesigning Tasks, Ideas, Projects and Departments on web and mobile, merging AI and manual task creation into one composer, and loading optimisations. No code changed.
+
+### Added — Premium UI upgrade prompt (`2026-12-11`)
+
+- **Docs**: `docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md` — analysis and execution prompt for redesigning Tasks, Ideas, Projects and Departments on web and mobile, merging AI and manual task creation into one composer, and loading optimisations. No code changed.
+
 ### Added — Notification Command Center (`2026-12-11`, `DEC-353`)
 
 - Web `/alerts-wallet`: Overview, Wallet & Spend, Messaging Channels, Notification Policies, Rules & Automation, Template Studio, Delivery Explorer, Usage & Analytics. Legacy routes unchanged.

@@ -1,24 +1,19 @@
 /** Presentation rules of the Ideas screens. What a person may do comes from `idea.capabilities`. */
 
+import {ideaReviewToken} from '../../design/statusTokens';
 import {humanize, type Tone} from '../approvals/logic';
 
 import type {IdeaItem, IdeaMeta, IdeaScopeFilter, IdeaSpaceFilter} from './types';
 
 export const VISIBILITY_LABEL: Record<string, string> = {PRIVATE: 'Only me', WORKSPACE: 'Open to workspace', DEPARTMENTS: 'Departments'};
 
+/** Review state as a tag; wording and colour come from the shared status tokens (same as web). */
 export function reviewMeta(status: string): {label: string; tone: Tone} | null {
-  switch (status) {
-    case 'PENDING':
-      return {label: 'In review', tone: 'info'};
-    case 'APPROVED':
-      return {label: 'Approved', tone: 'success'};
-    case 'CHANGES_REQUESTED':
-      return {label: 'Changes requested', tone: 'warning'};
-    case 'REJECTED':
-      return {label: 'Rejected', tone: 'danger'};
-    default:
-      return null;
+  if (!['PENDING', 'APPROVED', 'CHANGES_REQUESTED', 'REJECTED'].includes(status)) {
+    return null;
   }
+  const token = ideaReviewToken(status);
+  return {label: token.label, tone: token.semantic};
 }
 
 export const stageName = (idea: Pick<IdeaItem, 'stageId'>, meta: IdeaMeta | null | undefined): string | null =>

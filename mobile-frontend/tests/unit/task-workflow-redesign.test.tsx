@@ -31,6 +31,7 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({
     navigate: mockNavigate,
     setOptions: mockSetOptions,
+    setParams: jest.fn(),
     dispatch: mockDispatch,
     addListener: jest.fn((event: string, cb: (e: {preventDefault: () => void; data?: {action?: unknown}}) => void) => {
       if (event === 'beforeRemove') {
@@ -40,6 +41,7 @@ jest.mock('@react-navigation/native', () => ({
     }),
   }),
   useFocusEffect: jest.fn(),
+  useRoute: () => ({key: 'TasksHome', name: 'TasksHome', params: undefined}),
 }));
 
 jest.mock('../../src/infrastructure/haptics/hapticsAdapter', () => ({
@@ -95,7 +97,8 @@ const mockFetchAiTaskContext = jest.fn();
 const mockGenerateAiTaskDrafts = jest.fn();
 const mockCreateAiTasks = jest.fn();
 jest.mock('../../src/features/ai/api/aiApi', () => ({
-  fetchAiTaskContext: (...args: unknown[]) => mockFetchAiTaskContext(...args),
+  // The New task sheet asks for AI context on open; an unconfigured mock means "no AI here".
+  fetchAiTaskContext: (...args: unknown[]) => mockFetchAiTaskContext(...args) ?? Promise.resolve(null),
   generateAiTaskDrafts: (...args: unknown[]) => mockGenerateAiTaskDrafts(...args),
   createAiTasks: (...args: unknown[]) => mockCreateAiTasks(...args),
   validateAiTaskDrafts: jest.fn().mockImplementation(async (_scope: unknown, drafts: unknown[]) => ({
@@ -704,6 +707,153 @@ describe('Task workflow redesign & user journeys', () => {
     await waitFor(() => expect(ui.getByText('Saved')).toBeTruthy());
     fireEvent.press(ui.getByText('Open task'));
     expect(mockNavigate).toHaveBeenCalledWith('TaskDetail', {taskId: 'ai-task-1', workspaceId: 'ws_1'});
+  });
+
+  describe('Premium UI phase 2: AI inside the New task sheet', () => {
+    const fullDraft = (over: Record<string, unknown> = {}) => ({
+      ref: 'T1',
+      title: 'Review mobile deployment checklist',
+      description: 'Walk through the release checklist',
+      objectives: [],
+      deliverables: [],
+      acceptanceCriteria: ['APK installs'],
+      assigneeIds: ['u2'],
+      projectId: 'proj-1',
+      departmentId: null,
+      priority: 'HIGH',
+      taskType: 'TASK',
+      startDate: null,
+      dueDate: '2026-12-12',
+      dueTime: '10:30',
+      estimatedMinutes: 45,
+      labelIds: [],
+      newTags: [],
+      checklist: ['Check Android APK', 'Check iOS build'],
+      subtasks: [],
+      dependsOn: [],
+      recurrence: null,
+      customFieldValues: [],
+      proof: {photo: true, beforeAfter: false, location: false, signature: false, note: false, approval: false},
+      warnings: [],
+      ...over,
+    });
+    const aiCtx = (available = true) => ({
+      ok: true,
+      status: 200,
+      data: {
+        available,
+        reason: available ? null : 'AI is off for this workspace.',
+        timezone: 'Asia/Kolkata',
+        defaultDueTime: '18:00',
+        limits: {maxTasks: 10, maxInputChars: 2000, maxAudioBytes: 10_000_000, maxAudioSeconds: 300},
+        capabilities: {canAssign: true, canCreateLabels: false},
+        projects: [{id: 'proj-1', name: 'Core Platform'}],
+        members: [{id: 'u2', name: 'Aarav Patel'}],
+      },
+    });
+    const drafts = (list: unknown[]) => ({stillCurrent: true, result: {ok: true, status: 200, data: {warnings: [], drafts: list, meta: {requestId: 'req-1'}}}});
+
+    it('fills the same form from one draft, carries every field it can hold, and creates through the normal endpoint', async () => {
+      mockFetchAiTaskContext.mockResolvedValue(aiCtx());
+      mockGenerateAiTaskDrafts.mockResolvedValue(drafts([fullDraft()]));
+      mockCreateUnifiedTask.mockResolvedValue({stillCurrent: true, result: {ok: true, status: 201, data: {primaryTask: {id: 'task-ai-1'}}}});
+      const onCreated = jest.fn();
+      const onReview = jest.fn();
+      const scope = makeScope({workspaceId: 'ws_fill'});
+      const ui = render(withProviders(<CreateTaskSheet scope={scope} visible onClose={jest.fn()} onCreated={onCreated} onReviewAiDrafts={onReview} />, scope));
+
+      await waitFor(() => expect(ui.getByText('Fill with AI')).toBeTruthy());
+      expect(ui.queryByLabelText('Task creation mode')).toBeNull();
+      fireEvent.changeText(ui.getByLabelText('Task title'), 'ask aarav to review the deployment checklist tomorrow 10:30, photo proof');
+      await act(async () => {
+        fireEvent.press(ui.getByText('Fill with AI'));
+      });
+
+      await waitFor(() => expect(ui.getByDisplayValue('Review mobile deployment checklist')).toBeTruthy());
+      expect(onReview).not.toHaveBeenCalled();
+      expect(mockGenerateAiTaskDrafts.mock.calls[0][1].instruction).toBe('ask aarav to review the deployment checklist tomorrow 10:30, photo proof');
+      expect(ui.getByText(/AI filled title, description, priority, project and 5 more/)).toBeTruthy();
+
+      const createBtn = ui.getAllByLabelText('Create task')[0];
+      await act(async () => {
+        if (createBtn != null) {
+          fireEvent.press(createBtn);
+        }
+      });
+      await waitFor(() => expect(mockCreateUnifiedTask).toHaveBeenCalledTimes(1));
+      const body = mockCreateUnifiedTask.mock.calls[0][1];
+      expect(body.title).toBe('Review mobile deployment checklist');
+      expect(body.description).toContain('- [ ] APK installs');
+      expect(body.priority).toBe('HIGH');
+      expect(body.projectId).toBe('proj-1');
+      expect(body.assigneeIds).toEqual(['u2']);
+      expect(body.dueDate).toBe('2026-12-12T10:30:00');
+      expect(body.isAllDay).toBe(false);
+      expect(body.dueTimezone).toBe('Asia/Kolkata');
+      expect(body.estimatedMinutes).toBe(45);
+      expect(body.completionProofTypes).toEqual(['PHOTO']);
+      expect(JSON.stringify(body)).toContain('Check iOS build');
+      expect(onCreated).toHaveBeenCalledWith('task-ai-1');
+    });
+
+    it('hands several drafts to the review screen instead of dropping all but the first', async () => {
+      mockFetchAiTaskContext.mockResolvedValue(aiCtx());
+      mockGenerateAiTaskDrafts.mockResolvedValue(drafts([fullDraft(), fullDraft({ref: 'T2', title: 'Ship the build'})]));
+      const onReview = jest.fn();
+      const scope = makeScope({workspaceId: 'ws_multi'});
+      const ui = render(withProviders(<CreateTaskSheet scope={scope} visible onClose={jest.fn()} onCreated={jest.fn()} onReviewAiDrafts={onReview} />, scope));
+      await waitFor(() => expect(ui.getByText('Fill with AI')).toBeTruthy());
+      fireEvent.changeText(ui.getByLabelText('Task title'), 'review checklist and ship the build');
+      await act(async () => {
+        fireEvent.press(ui.getByText('Fill with AI'));
+      });
+      await waitFor(() => expect(onReview).toHaveBeenCalledTimes(1));
+      const prefill = onReview.mock.calls[0][0];
+      expect(prefill.drafts).toHaveLength(2);
+      expect(prefill.aiRequestId).toBe('req-1');
+      expect(mockCreateUnifiedTask).not.toHaveBeenCalled();
+    });
+
+    it('a draft with details the phone form cannot hold also goes to review, so nothing is lost', async () => {
+      mockFetchAiTaskContext.mockResolvedValue(aiCtx());
+      mockGenerateAiTaskDrafts.mockResolvedValue(drafts([fullDraft({departmentId: 'dept-1', proof: {photo: false, beforeAfter: false, location: true, signature: true, note: false, approval: false}})]));
+      const onReview = jest.fn();
+      const scope = makeScope({workspaceId: 'ws_lossy'});
+      const ui = render(withProviders(<CreateTaskSheet scope={scope} visible onClose={jest.fn()} onCreated={jest.fn()} onReviewAiDrafts={onReview} />, scope));
+      await waitFor(() => expect(ui.getByText('Fill with AI')).toBeTruthy());
+      fireEvent.changeText(ui.getByLabelText('Task title'), 'site visit with customer signature');
+      await act(async () => {
+        fireEvent.press(ui.getByText('Fill with AI'));
+      });
+      await waitFor(() => expect(onReview).toHaveBeenCalledTimes(1));
+      expect(onReview.mock.calls[0][0].drafts[0].proof.signature).toBe(true);
+    });
+
+    it('undo puts back what the person had typed', async () => {
+      mockFetchAiTaskContext.mockResolvedValue(aiCtx());
+      mockGenerateAiTaskDrafts.mockResolvedValue(drafts([fullDraft()]));
+      const scope = makeScope({workspaceId: 'ws_undo'});
+      const ui = render(withProviders(<CreateTaskSheet scope={scope} visible onClose={jest.fn()} onCreated={jest.fn()} onReviewAiDrafts={jest.fn()} />, scope));
+      await waitFor(() => expect(ui.getByText('Fill with AI')).toBeTruthy());
+      fireEvent.changeText(ui.getByLabelText('Task title'), 'my own words');
+      await act(async () => {
+        fireEvent.press(ui.getByText('Fill with AI'));
+      });
+      await waitFor(() => expect(ui.getByText('Undo AI fill')).toBeTruthy());
+      fireEvent.press(ui.getByText('Undo AI fill'));
+      expect(ui.getByDisplayValue('my own words')).toBeTruthy();
+      expect(ui.queryByText('Undo AI fill')).toBeNull();
+    });
+
+    it('shows no AI controls when AI is not available: the sheet is simply manual', async () => {
+      mockFetchAiTaskContext.mockResolvedValue(aiCtx(false));
+      const scope = makeScope({workspaceId: 'ws_noai'});
+      const ui = render(withProviders(<CreateTaskSheet scope={scope} visible onClose={jest.fn()} onCreated={jest.fn()} />, scope));
+      await waitFor(() => expect(mockFetchAiTaskContext).toHaveBeenCalled());
+      await waitFor(() => expect(ui.getByLabelText('Task title')).toBeTruthy());
+      expect(ui.queryByText('Fill with AI')).toBeNull();
+      expect(ui.queryByText('Speak')).toBeNull();
+    });
   });
 
   it('Journey 3: resolves HTTP 409 edit conflict in EditTaskSheet by reapplying edits and saving', async () => {

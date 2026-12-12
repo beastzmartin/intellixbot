@@ -2,11 +2,14 @@
 
 /** Promote to Task: confirms sharing for private ideas, then opens the standard task form pre-filled. */
 import React, { useEffect, useState } from 'react';
-import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { IdeaPrefill, ideasApi } from '@/lib/api/ideas.api';
 import { errorText } from './IdeaShared';
+import dynamic from 'next/dynamic';
+
+// The task form is large; it loads the first time it is opened, not with this page
+const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
 
 interface Props {
   workspaceId: string;
