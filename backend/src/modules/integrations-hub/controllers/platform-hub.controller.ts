@@ -2,13 +2,24 @@ import { Body, Get, Param, ParseUUIDPipe, Post, Put, Query, Controller } from '@
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Admin, AdminContext, Can, PlatformController } from '../../saas/platform/platform-admin.guard';
 import { PlatformConnectionsQueryDto, PolicyUpdateDto, ReasonDto } from '../dto/hub.dto';
+import { WhatsAppInboundService } from '../messaging/whatsapp-inbound.service';
 import { HubPlatformService } from '../platform/hub-platform.service';
 
 @ApiTags('Platform Integrations Hub')
 @PlatformController()
 @Controller('platform/integrations-hub')
 export class PlatformHubController {
-  constructor(private readonly hub: HubPlatformService) {}
+  constructor(
+    private readonly hub: HubPlatformService,
+    private readonly whatsappInbound: WhatsAppInboundService,
+  ) {}
+
+  @Get('whatsapp-inbound')
+  @Can('integrations.read')
+  @ApiOperation({ summary: 'Platform WhatsApp webhook URL, setup state and recent inbound events (test view)' })
+  whatsappInboundOverview() {
+    return this.whatsappInbound.adminOverview();
+  }
 
   @Get('overview')
   @Can('integrations.read')

@@ -10,6 +10,8 @@ import { McpConnectionsService } from './mcp/mcp-connections.service';
 import { McpServerService } from './mcp/mcp-server.service';
 import { ChannelRouterService } from './messaging/channel-router.service';
 import { WhatsAppCloudService } from './messaging/whatsapp-cloud.service';
+import { WhatsAppInboundController } from './messaging/whatsapp-inbound.controller';
+import { WhatsAppInboundService } from './messaging/whatsapp-inbound.service';
 import { WorkspaceSmtpService } from './messaging/workspace-smtp.service';
 import { HubPlatformService } from './platform/hub-platform.service';
 
@@ -24,6 +26,7 @@ import { HubPlatformService } from './platform/hub-platform.service';
     WorkspaceIntegrationsController,
     PersonalIntegrationsController,
     IntegrationCallbacksController,
+    WhatsAppInboundController,
     McpServerController,
     PlatformHubController,
   ],
@@ -34,6 +37,7 @@ import { HubPlatformService } from './platform/hub-platform.service';
     GoogleCalendarService,
     WorkspaceSmtpService,
     WhatsAppCloudService,
+    WhatsAppInboundService,
     ChannelRouterService,
     McpConnectionsService,
     McpServerService,
