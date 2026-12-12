@@ -1,4 +1,28 @@
 {
   "name": "AtmpMobile",
-  "displayName": "ATMP"
+  "displayName": "IntellixBot",
+  "expo": {
+    "name": "IntellixBot",
+    "slug": "intellixbot-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "com.intellixbot.mobile",
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ]
+    },
+    "plugins": [
+      "@react-native-google-signin/google-signin"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "6987fd2a-54a0-43c8-a486-e48cae7d488f"
+      }
+    },
+    "owner": "beasttech"
+  }
 }
