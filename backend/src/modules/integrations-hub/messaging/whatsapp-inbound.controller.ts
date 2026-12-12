@@ -12,6 +12,8 @@ import { WhatsAppInboundService } from './whatsapp-inbound.service';
 @ApiTags('Integrations Hub')
 @Controller('integrations/webhooks/whatsapp')
 export class WhatsAppInboundController {
+  private readonly logger = new Logger(WhatsAppInboundController.name);
+
   constructor(private readonly inbound: WhatsAppInboundService) {}
 
   @Get()
@@ -34,7 +36,15 @@ export class WhatsAppInboundController {
   @HttpCode(200)
   @ApiExcludeEndpoint()
   async receive(@Req() req: any, @Headers('x-hub-signature-256') signature: string, @Body() body: unknown) {
-    await this.inbound.receive(req.rawBody, signature, body);
+    try {
+      await this.inbound.receive(req.rawBody, signature, body);
+    } catch (e) {
+      // Diagnostics for provider onboarding: header names and body keys only, never values
+      this.logger.warn(
+        `Webhook refused. headers=[${Object.keys(req.headers || {}).join(',')}] bodyKeys=[${Object.keys(body && typeof body === 'object' ? (body as object) : {}).join(',')}] rawBody=${req.rawBody ? 'yes' : 'no'}`,
+      );
+      throw e;
+    }
     return { received: true };
   }
 }
