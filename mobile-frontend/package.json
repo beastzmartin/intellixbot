@@ -30,6 +30,7 @@
     "@react-navigation/native": "6.1.18",
     "@react-navigation/native-stack": "6.11.0",
     "expo": "~52.0.0",
+    "expo-asset": "~11.0.5",
     "libphonenumber-js": "1.13.18",
     "lucide-react-native": "^0.475.0",
     "openapi-fetch": "0.12.5",

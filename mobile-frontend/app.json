@@ -1,6 +1,4 @@
 {
-  "name": "AtmpMobile",
-  "displayName": "IntellixBot",
   "expo": {
     "name": "IntellixBot",
     "slug": "intellixbot-mobile",
@@ -16,13 +14,13 @@
       ]
     },
     "plugins": [
-      "@react-native-google-signin/google-signin"
+      "@react-native-google-signin/google-signin",
+      "expo-asset"
     ],
     "extra": {
       "eas": {
         "projectId": "6987fd2a-54a0-43c8-a486-e48cae7d488f"
       }
-    },
-    "owner": "beasttech"
+    }
   }
 }
