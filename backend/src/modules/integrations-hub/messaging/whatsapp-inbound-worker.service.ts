@@ -1,0 +1,413 @@
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { WhatsAppInboundEvent } from '@prisma/client';
+import { PrismaService } from '../../../core/database/prisma.service';
+import { HubJobsService } from '../core/hub-jobs.service';
+import { parseJson, randomToken, sanitizeIntegrationError } from '../core/hub-util';
+import { ConversationKey, conversationId, enqueueConversation } from './whatsapp-conversation';
+import {
+  EventOutcome,
+  WhatsAppAssistantConversationService,
+} from './whatsapp-assistant-conversation.service';
+import { REPLIES } from './whatsapp-assistant-router';
+import {
+  AssistantChannelContext,
+  AssistantReplyPurpose,
+  TransientInboundError,
+  TRUSTED_AUTHENTICITY,
+  WHATSAPP_INBOUND_JOB,
+} from './whatsapp-assistant.types';
+import { WhatsAppAssistantPolicyService } from './whatsapp-assistant-policy.service';
+import { WhatsAppAssistantReplyService } from './whatsapp-assistant-reply.service';
+import { WhatsAppAssistantDraftingService } from './whatsapp-assistant-drafting.service';
+import { WhatsAppIdentityService } from './whatsapp-identity.service';
+
+export const EVENT_LEASE_MS = 5 * 60_000;
+export const MAX_EVENT_ATTEMPTS = 4;
+/** After a long outage, old messages are closed instead of answered out of the blue. */
+export const MAX_EVENT_AGE_MS = 60 * 60_000;
+const MAX_CLOCK_SKEW_MS = 5 * 60_000;
+const MAX_EVENTS_PER_RUN = 20;
+const MAX_MESSAGES_PER_MINUTE = 20;
+const SWEEP_EVERY_MS = 60_000;
+
+export function eventRetryDelayMs(attempt: number): number {
+  // 10 s, 30 s, 90 s with up to 20 % jitter: someone is waiting for an answer
+  return Math.round(10_000 * Math.pow(3, Math.max(0, attempt - 1)) * (1 + Math.random() * 0.2));
+}
+
+type Claim =
+  | { type: 'EVENT'; event: WhatsAppInboundEvent }
+  | { type: 'BUSY' }
+  | { type: 'EMPTY'; nextAt: Date | null };
+
+/**
+ * Processes stored WhatsApp messages, one conversation at a time.
+ *
+ * RECEIVED -> PROCESSING -> PROCESSED | IGNORED | FAILED. A temporary failure returns the event to RECEIVED with
+ * nextAttemptAt. The outcome and the reply text are saved together before the reply is sent, so a failed reply
+ * never repeats the work. HubJobsService carries the jobs; a sweep re-queues anything a crash left behind.
+ */
+@Injectable()
+export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(WhatsAppInboundWorkerService.name);
+  private timer: NodeJS.Timeout | null = null;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+    private readonly jobs: HubJobsService,
+    private readonly policy: WhatsAppAssistantPolicyService,
+    private readonly identity: WhatsAppIdentityService,
+    private readonly conversation: WhatsAppAssistantConversationService,
+    private readonly replies: WhatsAppAssistantReplyService,
+    private readonly drafting: WhatsAppAssistantDraftingService,
+  ) {}
+
+  onModuleInit() {
+    this.jobs.register(WHATSAPP_INBOUND_JOB, (_job, p) =>
+      this.processConversation({
+        connectionId: typeof p.connectionId === 'string' ? p.connectionId : null,
+        phoneNumberId: String(p.phoneNumberId || ''),
+        fromPhone: String(p.fromPhone || ''),
+      }),
+    );
+    if (process.env.NODE_ENV === 'test' || process.env.INTEGRATION_WORKER_ENABLED === 'false')
+      return;
+    this.timer = setInterval(
+      () =>
+        void this.sweep().catch((err) => this.logger.warn(`WhatsApp inbox sweep: ${err?.message}`)),
+      SWEEP_EVERY_MS,
+    );
+    this.timer.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  /** Handles every due message of one conversation, oldest first. */
+  async processConversation(key: ConversationKey): Promise<{ handled: number; busy?: boolean }> {
+    if (!this.policy.getFlags().enabled || !key.phoneNumberId || !key.fromPhone)
+      return { handled: 0 };
+    let handled = 0;
+    for (; handled < MAX_EVENTS_PER_RUN; handled++) {
+      const claim = await this.claimNext(key);
+      // Whoever holds the conversation looks for more messages before letting go
+      if (claim.type === 'BUSY') return { handled, busy: true };
+      if (claim.type === 'EMPTY') {
+        if (claim.nextAt)
+          await enqueueConversation(
+            this.jobs,
+            key,
+            Math.max(1_000, claim.nextAt.getTime() - Date.now()),
+          );
+        return { handled };
+      }
+      await this.processEvent(claim.event);
+    }
+    await enqueueConversation(this.jobs, key);
+    return { handled };
+  }
+
+  /** The advisory lock makes "is anyone on this conversation?" and the claim one step, across servers. */
+  private async claimNext(key: ConversationKey): Promise<Claim> {
+    const token = randomToken(12);
+    return this.prisma.$transaction(async (tx): Promise<Claim> => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`wa-inbound:${conversationId(key)}`}, 0))`;
+      const now = new Date();
+      const mine = {
+        connectionId: key.connectionId,
+        phoneNumberId: key.phoneNumberId,
+        fromPhone: key.fromPhone,
+        kind: 'MESSAGE',
+      };
+      const running = await tx.whatsAppInboundEvent.findFirst({
+        where: {
+          ...mine,
+          processStatus: 'PROCESSING',
+          lockedAt: { gt: new Date(now.getTime() - EVENT_LEASE_MS) },
+        },
+        select: { id: true },
+      });
+      if (running) return { type: 'BUSY' };
+      const open = { ...mine, processStatus: 'RECEIVED' };
+      const next = await tx.whatsAppInboundEvent.findFirst({
+        where: { ...open, OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] },
+        orderBy: [{ providerTime: 'asc' }, { createdAt: 'asc' }],
+        select: { id: true },
+      });
+      if (!next) {
+        const later = await tx.whatsAppInboundEvent.findFirst({
+          where: open,
+          orderBy: { nextAttemptAt: 'asc' },
+          select: { nextAttemptAt: true },
+        });
+        return { type: 'EMPTY', nextAt: later?.nextAttemptAt ?? null };
+      }
+      const event = await tx.whatsAppInboundEvent.update({
+        where: { id: next.id },
+        data: {
+          processStatus: 'PROCESSING',
+          lockedBy: token,
+          lockedAt: now,
+          attempts: { increment: 1 },
+        },
+      });
+      return { type: 'EVENT', event };
+    });
+  }
+
+  private async processEvent(event: WhatsAppInboundEvent): Promise<void> {
+    let outcome: EventOutcome;
+    let channel: AssistantChannelContext | null = null;
+    let userId: string | null = null;
+    try {
+      const admitted = await this.admit(event);
+      if (admitted.ok) {
+        ({ channel, userId } = admitted);
+        // Known before handling, so messages that wait for a choice can be tied to this person later
+        await this.prisma.whatsAppInboundEvent.update({
+          where: { id: event.id },
+          data: { userId },
+        });
+        await this.replies.recordTrustedInboundTimestamp(
+          channel,
+          `+${event.fromPhone}`,
+          event.providerTime!,
+        );
+        outcome = await this.conversation.handle({ ...event, userId }, channel, userId);
+      } else {
+        outcome = { status: 'IGNORED', note: admitted.note };
+      }
+    } catch (err: any) {
+      const code =
+        err instanceof TransientInboundError
+          ? err.message
+          : `ERROR:${sanitizeIntegrationError(err)}`;
+      if (event.attempts < MAX_EVENT_ATTEMPTS) {
+        await this.settle(event, {
+          processStatus: 'RECEIVED',
+          processNote: `RETRY:${code}`.slice(0, 190),
+          nextAttemptAt: new Date(Date.now() + eventRetryDelayMs(event.attempts)),
+        });
+        return;
+      }
+      this.logger.warn(
+        `WhatsApp event ${event.id} failed after ${event.attempts} attempts: ${code}`,
+      );
+      outcome = {
+        status: 'FAILED',
+        note: code,
+        reply: channel ? { purpose: 'ERROR', text: REPLIES.failed } : null,
+      };
+    }
+
+    // A workspace's number also hears from its customers. Their words are not kept once we know they are not for us.
+    const notForUs = event.connectionId !== null && outcome.status === 'IGNORED' && !outcome.reply;
+    const saved = await this.settle(event, {
+      processStatus: outcome.status,
+      processNote: outcome.note.slice(0, 190),
+      processedAt: new Date(),
+      nextAttemptAt: null,
+      workspaceId: outcome.workspaceId ?? event.workspaceId,
+      replyText: outcome.reply?.text ?? null,
+      replyPurpose: outcome.reply?.purpose ?? null,
+      replyStatus: outcome.reply ? 'PENDING' : null,
+      ...(notForUs ? { text: null, mediaId: null, replyId: null } : {}),
+    });
+    if (saved && outcome.reply && channel && userId) {
+      await this.deliverReply(event.id, channel, userId).catch((err) =>
+        this.logger.warn(`WhatsApp reply for event ${event.id}: ${err?.message}`),
+      );
+    }
+  }
+
+  /** Writes only while this worker still owns the event; a worker that lost its lease changes nothing. */
+  private async settle(
+    event: WhatsAppInboundEvent,
+    data: Record<string, unknown>,
+  ): Promise<boolean> {
+    const r = await this.prisma.whatsAppInboundEvent.updateMany({
+      where: { id: event.id, processStatus: 'PROCESSING', lockedBy: event.lockedBy },
+      data: { ...data, lockedBy: null, lockedAt: null },
+    });
+    if (!r.count) this.logger.warn(`WhatsApp event ${event.id} was taken over by another worker.`);
+    return r.count > 0;
+  }
+
+  /** Everything that must hold before a message may act for an account. Nothing here reads the message itself. */
+  private async admit(
+    event: WhatsAppInboundEvent,
+  ): Promise<
+    { ok: true; channel: AssistantChannelContext; userId: string } | { ok: false; note: string }
+  > {
+    if (!(TRUSTED_AUTHENTICITY as readonly string[]).includes(event.authenticity || ''))
+      return { ok: false, note: 'UNVERIFIED_SOURCE' };
+    const sentAt = event.providerTime?.getTime();
+    if (!sentAt || sentAt > Date.now() + MAX_CLOCK_SKEW_MS)
+      return { ok: false, note: 'INVALID_TIMESTAMP' };
+    if (sentAt < Date.now() - MAX_EVENT_AGE_MS) return { ok: false, note: 'STALE' };
+    const channel = await this.channelOf(event);
+    if (!channel) return { ok: false, note: 'UNKNOWN_RECEIVER' };
+    const sender = await this.identity.resolveSender(event.fromPhone || '');
+    if (!sender.ok) return { ok: false, note: sender.reason };
+    // Across all channels, because it counts the phone number
+    const recent = await this.prisma.whatsAppInboundEvent.count({
+      where: {
+        fromPhone: event.fromPhone,
+        kind: 'MESSAGE',
+        userId: sender.userId,
+        id: { not: event.id },
+        processedAt: { gte: new Date(Date.now() - 60_000) },
+      },
+    });
+    if (recent >= MAX_MESSAGES_PER_MINUTE) return { ok: false, note: 'RATE_LIMITED' };
+    return { ok: true, channel, userId: sender.userId };
+  }
+
+  /** The receiving number decides the channel. A workspace event is bound to the connection that authenticated it. */
+  private async channelOf(event: WhatsAppInboundEvent): Promise<AssistantChannelContext | null> {
+    if (!event.phoneNumberId) return null;
+    if (!event.connectionId) {
+      const platformId = this.config.get<string>('intellix.phoneNumberId', '');
+      return platformId && event.phoneNumberId === platformId
+        ? { kind: 'PLATFORM', receiverPhoneId: event.phoneNumberId }
+        : null;
+    }
+    const c = await this.prisma.integrationConnection.findUnique({
+      where: { id: event.connectionId },
+    });
+    if (
+      !c ||
+      c.providerKey !== 'WHATSAPP_CLOUD' ||
+      c.scope !== 'WORKSPACE' ||
+      !c.workspaceId ||
+      c.workspaceId !== event.workspaceId
+    )
+      return null;
+    if (!c.isEnabled || c.status !== 'CONNECTED') return null;
+    const phoneNumberId = String(
+      parseJson<Record<string, unknown>>(c.configJson, {}).phoneNumberId || '',
+    );
+    if (phoneNumberId !== event.phoneNumberId) return null;
+    return {
+      kind: 'WORKSPACE',
+      receiverPhoneId: phoneNumberId,
+      connectionId: c.id,
+      workspaceId: c.workspaceId,
+    };
+  }
+
+  /**
+   * Sends the saved reply once. The reply service holds the 24-hour window, consent and duplicate checks. A refused
+   * or unclear send is recorded and left alone: there is no automatic paid retry and no template.
+   */
+  private async deliverReply(
+    eventId: string,
+    channel: AssistantChannelContext,
+    userId: string,
+  ): Promise<void> {
+    const e = await this.prisma.whatsAppInboundEvent.findUnique({ where: { id: eventId } });
+    if (!e?.replyText || e.replyStatus !== 'PENDING' || !e.fromPhone) return;
+    const out = await this.replies.sendReply({
+      logicalReplyKey: `${e.id}:reply`,
+      channel,
+      toPhone: `+${e.fromPhone}`,
+      purpose: (e.replyPurpose as AssistantReplyPurpose) || 'STATUS',
+      text: e.replyText,
+      inboundTimestamp: e.providerTime,
+      workspaceId: e.workspaceId,
+      userId,
+      correlationId: `wa-${e.id.slice(0, 8)}`,
+    });
+    await this.prisma.whatsAppInboundEvent.updateMany({
+      where: { id: e.id, replyStatus: 'PENDING' },
+      data: {
+        replyStatus: out.errorCode ? `${out.status}:${out.errorCode}`.slice(0, 190) : out.status,
+      },
+    });
+  }
+
+  /** Recovers from crashes: lost jobs, abandoned claims and replies that were saved but not sent. */
+  async sweep(now = new Date()): Promise<{ queued: number; expired: number; replies: number }> {
+    if (!this.policy.getFlags().enabled) return { queued: 0, expired: 0, replies: 0 };
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+    // Also closes what was stored while the assistant was off, so switching it on answers nothing old
+    const { count: expired } = await this.prisma.whatsAppInboundEvent.updateMany({
+      where: {
+        kind: 'MESSAGE',
+        processStatus: 'RECEIVED',
+        createdAt: { lt: ago(MAX_EVENT_AGE_MS) },
+      },
+      data: {
+        processStatus: 'IGNORED',
+        processNote: 'STALE',
+        processedAt: now,
+        nextAttemptAt: null,
+      },
+    });
+    await this.prisma.whatsAppInboundEvent.updateMany({
+      where: {
+        processStatus: 'PROCESSING',
+        attempts: { gte: MAX_EVENT_ATTEMPTS },
+        lockedAt: { lt: ago(EVENT_LEASE_MS) },
+      },
+      data: {
+        processStatus: 'FAILED',
+        processNote: 'WORKER_STOPPED',
+        processedAt: now,
+        lockedBy: null,
+        lockedAt: null,
+      },
+    });
+    await this.prisma.whatsAppInboundEvent.updateMany({
+      where: { processStatus: 'PROCESSING', lockedAt: { lt: ago(EVENT_LEASE_MS) } },
+      data: {
+        processStatus: 'RECEIVED',
+        processNote: 'RETRY:WORKER_STOPPED',
+        nextAttemptAt: null,
+        lockedBy: null,
+        lockedAt: null,
+      },
+    });
+
+    await this.drafting.sweep(now);
+
+    const waiting = await this.prisma.whatsAppInboundEvent.findMany({
+      where: {
+        kind: 'MESSAGE',
+        processStatus: 'RECEIVED',
+        phoneNumberId: { not: null },
+        fromPhone: { not: null },
+        createdAt: { lt: ago(15_000) },
+        OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+      },
+      distinct: ['connectionId', 'phoneNumberId', 'fromPhone'],
+      orderBy: { createdAt: 'asc' },
+      select: { connectionId: true, phoneNumberId: true, fromPhone: true },
+      take: 100,
+    });
+    for (const w of waiting) await enqueueConversation(this.jobs, w as ConversationKey);
+
+    const unsent = await this.prisma.whatsAppInboundEvent.findMany({
+      where: { replyStatus: 'PENDING', processedAt: { lt: ago(60_000) } },
+      orderBy: { processedAt: 'asc' },
+      take: 50,
+    });
+    let replies = 0;
+    for (const e of unsent) {
+      const channel = await this.channelOf(e);
+      if (channel && e.userId && e.processedAt && e.processedAt > ago(MAX_EVENT_AGE_MS)) {
+        await this.deliverReply(e.id, channel, e.userId);
+        replies++;
+      } else {
+        await this.prisma.whatsAppInboundEvent.updateMany({
+          where: { id: e.id, replyStatus: 'PENDING' },
+          data: { replyStatus: 'SUPPRESSED:NOT_DELIVERED' },
+        });
+      }
+    }
+    return { queued: waiting.length, expired, replies };
+  }
+}

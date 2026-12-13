@@ -4,6 +4,11 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ---
 
+## [Unreleased] — 2026-12-13 — Permanent backend address
+
+### Changed
+- Deployment docs and `deploy-backend.sh` use `https://backend.intellix.bot`; the retired temporary tunnel address is removed.
+
 ## [Unreleased] — 2026-12-11 — Mobile Graphite 2.0, More hub and Alerts & wallet
 
 ### Added
@@ -15,6 +20,17 @@ All notable changes, architectural decisions, and project milestones are recorde
 - Backend navigation item `workload` now requires `workload.read`, the key the workload service asserts (DEC-336).
 
 ## [Unreleased]
+
+### Added — WhatsApp assistant phase 3 (`2026-12-13`, `DEC-364`)
+
+- **Backend**: create tasks and ideas from WhatsApp by text or voice. The person reviews one draft and nothing is created until they confirm it; drafts can be changed, cancelled, resumed and expire after 15 minutes. Off by default. Additive migration `20270121000000_whatsapp_assistant_actions`.
+
+### Added — WhatsApp assistant phases 1 and 2 (`2026-12-13`, `DEC-362`, `DEC-363`)
+
+- **Backend**: durable worker for inbound WhatsApp messages on the platform number and on workspace numbers; verified sender and workspace resolution; numbered workspace choice; voice notes to text; free-text replies inside the 24-hour window. Off by default; creates no tasks or ideas yet. Additive migration `20270120000000_whatsapp_inbound_worker`.
+- **Security**: webhook route with a secret in the URL for IntellixAPI, which cannot sign; unsigned messages are never acted on.
+- **Security**: the request log masks the key in the platform webhook address.
+- **Fixed**: assistant replies got the country code twice and would have gone to a wrong number.
 
 ### Changed — Premium UI phase 7: polish (`2026-12-12`, `DEC-360`)
 

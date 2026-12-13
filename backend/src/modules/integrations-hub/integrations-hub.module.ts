@@ -9,6 +9,15 @@ import { GoogleCalendarService } from './google/google-calendar.service';
 import { McpConnectionsService } from './mcp/mcp-connections.service';
 import { McpServerService } from './mcp/mcp-server.service';
 import { ChannelRouterService } from './messaging/channel-router.service';
+import { WhatsAppAssistantPolicyService } from './messaging/whatsapp-assistant-policy.service';
+import { WhatsAppAssistantReplyService } from './messaging/whatsapp-assistant-reply.service';
+import { WhatsAppAssistantConversationService } from './messaging/whatsapp-assistant-conversation.service';
+import { WhatsAppAssistantDraftingService } from './messaging/whatsapp-assistant-drafting.service';
+import { WHATSAPP_ASSISTANT_INPUT_HANDLER } from './messaging/whatsapp-assistant.types';
+import { WhatsAppIdentityService } from './messaging/whatsapp-identity.service';
+import { WhatsAppInboundWorkerService } from './messaging/whatsapp-inbound-worker.service';
+import { WhatsAppMediaService } from './messaging/whatsapp-media.service';
+import { WhatsAppSessionService } from './messaging/whatsapp-session.service';
 import { WhatsAppCloudService } from './messaging/whatsapp-cloud.service';
 import { WhatsAppInboundController } from './messaging/whatsapp-inbound.controller';
 import { WhatsAppInboundService } from './messaging/whatsapp-inbound.service';
@@ -38,11 +47,27 @@ import { HubPlatformService } from './platform/hub-platform.service';
     WorkspaceSmtpService,
     WhatsAppCloudService,
     WhatsAppInboundService,
+    WhatsAppAssistantPolicyService,
+    WhatsAppAssistantReplyService,
+    WhatsAppIdentityService,
+    WhatsAppSessionService,
+    WhatsAppMediaService,
+    WhatsAppAssistantDraftingService,
+    { provide: WHATSAPP_ASSISTANT_INPUT_HANDLER, useExisting: WhatsAppAssistantDraftingService },
+    WhatsAppAssistantConversationService,
+    WhatsAppInboundWorkerService,
     ChannelRouterService,
     McpConnectionsService,
     McpServerService,
     HubPlatformService,
   ],
-  exports: [HubCoreService, ConnectionsService, McpConnectionsService, HubJobsService],
+  exports: [
+    HubCoreService,
+    ConnectionsService,
+    McpConnectionsService,
+    HubJobsService,
+    WhatsAppAssistantPolicyService,
+    WhatsAppAssistantReplyService,
+  ],
 })
 export class IntegrationsHubModule {}

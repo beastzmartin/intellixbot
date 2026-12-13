@@ -106,6 +106,14 @@ export class EnvironmentVariables {
   // --- Phase 2: IntellixAPI WhatsApp Configuration ---
   @IsString()
   @IsOptional()
+  INTELLIX_API_BASE_URL?: string;
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_API_KEY?: string;
+
+  @IsString()
+  @IsOptional()
   INTELLIX_API_URL: string = 'https://crmapi.intellixapi.com/api/meta';
 
   @IsString()
@@ -297,6 +305,76 @@ export class EnvironmentVariables {
   @IsString()
   @IsOptional()
   INTELLIX_ACCOUNT_NOTICE_TEMPLATE?: string;
+
+  // --- WhatsApp AI Assistant Phase 1 (Default OFF) ---
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_ENABLED?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_PLATFORM_TEXT_ENABLED?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_WORKSPACE_TEXT_ENABLED?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_INTERACTIVE_ENABLED?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_TEMPLATE_FALLBACK_ENABLED?: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(3600)
+  @IsOptional()
+  WHATSAPP_ASSISTANT_SESSION_SAFETY_MARGIN_SECONDS: number = 60;
+
+  @IsInt()
+  @Min(64)
+  @Max(4096)
+  @IsOptional()
+  WHATSAPP_ASSISTANT_MAX_TEXT_LENGTH: number = 4096;
+
+  // --- WhatsApp AI Assistant Phase 2 (inbound worker, default OFF) ---
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_DRAFTING_ENABLED?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_PLATFORM_VOICE_ENABLED?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_WORKSPACE_VOICE_ENABLED?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_PILOT_WORKSPACE_IDS?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_MEDIA_HOSTS?: string;
+
+  @IsInt()
+  @Min(5)
+  @Max(600)
+  @IsOptional()
+  WHATSAPP_ASSISTANT_MAX_AUDIO_SECONDS: number = 120;
+
+  @IsInt()
+  @Min(65536)
+  @Max(16777216)
+  @IsOptional()
+  WHATSAPP_ASSISTANT_MAX_AUDIO_BYTES: number = 2097152;
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_WEBHOOK_URL_KEY?: string;
 
   /** Express "trust proxy" value (e.g. "1"). Required behind a proxy for correct per-IP limits. */
   @IsString()

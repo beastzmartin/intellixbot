@@ -1,3 +1,25 @@
+## 111. Webhook URL key and permanent backend address (`2026-12-13`)
+
+- **WA-KEY-01**: the webhook URL key is an owner-supplied value (owner decision 2026-12-13). Register the keyed address in IntellixAPI; the un-keyed address keeps working until then.
+- **OPS-URL-01**: the Vercel project variables were not checked for the retired tunnel address. The server's `backend.env` was checked 2026-12-13 and is clean.
+- **WA-KEY-02** (`SECURITY`): the live server accepts unsigned webhooks (`INTELLIX_WEBHOOK_ALLOW_UNSIGNED=true`). Turn it off once the keyed URL works.
+
+## 111. WhatsApp assistant phase 3 (`2026-12-13`, `DEC-364`)
+
+- **WA-7**: model quality on real messages is not measured; tests script the model's answers.
+- **WA-8**: if the server stops between saving a task and starting its approval, the task exists without the approval. Same for every client, from before this work.
+- **WA-9**: no retention for `whatsapp_assistant_actions` until phase 4.
+- **AI-CC-1**: `ai-control-center.e2e-spec.ts` has 2 failing tests from before this work (price ceiling model; the voice list lacks `tasks.ai_comment_transcribe`).
+
+## 110. WhatsApp assistant phase 2 (`2026-12-13`, `DEC-363`)
+
+- **WA-1**: production may accept unsigned webhooks (`INTELLIX_WEBHOOK_ALLOW_UNSIGNED`). They are never acted on, but anyone can add rows to the admin tab. Closed by the keyed URL.
+- **WA-2**: the media response and download host of IntellixAPI are not documented; first live voice note decides.
+- **WA-3**: no retention for `whatsapp_inbound_events` until phase 4.
+- **WA-4**: integration jobs run one at a time per process, so a slow transcription delays other integration jobs.
+- **WA-5**: `RedisService` gives up after three reconnects; WhatsApp sessions then fail until the backend restarts.
+- **WA-6**: `integrations-hub.e2e-spec.ts` has 4 failing WhatsApp tests on origin `45f87d5`: the invitation template test maps 4 values, the registry now provides 2.
+
 ## 109. Premium UI phase 7 (`2026-12-12`, `DEC-360`)
 
 - **PUI-20**: the prompt's timing targets (warm route < 300 ms, skeleton < 100 ms, CLS ≈ 0) were not measured; only bundle sizes were.
@@ -293,7 +315,7 @@
 
 ## 62. Web frontend on Vercel (2026-12-06)
 
-- **VERCEL-001** (`DEPLOYMENT`): The backend is reached through a Cloudflare quick tunnel; its URL changes whenever the tunnel restarts. Update `NEXT_PUBLIC_API_BASE_URL` / `NEXT_PUBLIC_API_URL` in Vercel and redeploy each time, or host the backend on a stable domain.
+- ~~**VERCEL-001**~~ (`DEPLOYMENT`): **RESOLVED**: the backend has a permanent address, `https://backend.intellix.bot`.
 - **VERCEL-002** (`DEPLOYMENT`): Backend `CORS_ALLOWED_ORIGINS` must list `https://intellixbot-web-beast-tech-solutions.vercel.app`, or the browser blocks every API call.
 - **VERCEL-003** (`INFO`): Vercel production branch is `main` (behind `feat/mobile-app`); the current production deployment was triggered manually from `feat/mobile-app`.
 ## 67. Part 5A notifications — increment 1 (2026-12-06)

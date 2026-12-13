@@ -72,6 +72,6 @@ ssh "$HOST" "set -e; cd '$DIR'
   echo '$BRANCH $COMMIT' > DEPLOYED_COMMIT
   docker image prune -f >/dev/null"
 
-URL="$(ssh "$HOST" 'journalctl -u intellix-tunnel --no-pager | grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" | tail -1')"
+URL="${API_PUBLIC_ORIGIN:-https://backend.intellix.bot}"
 echo "==> Deployed $BRANCH@${COMMIT:0:7}"
 echo "    Health: $(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL/api/v1/health/live")  $URL/api/v1"

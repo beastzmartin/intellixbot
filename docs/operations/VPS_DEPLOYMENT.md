@@ -52,10 +52,9 @@ Postgres and Redis publish no ports; the API is only reachable through the tunne
 
 ## HTTPS (Cloudflare)
 
-The systemd service `intellix-tunnel` runs a Cloudflare quick tunnel to `127.0.0.1:4000`.
-Its `*.trycloudflare.com` address **changes whenever the tunnel or server restarts**. When it does,
-update `API_PUBLIC_URL` and `CORS_ALLOWED_ORIGINS` in `backend.env` and restart the backend. For a
-permanent address, move to a named tunnel on a Cloudflare-managed domain.
+The public backend address is `https://backend.intellix.bot` (Cloudflare, forwarding to `127.0.0.1:4000`).
+It is permanent. `API_PUBLIC_URL` in `backend.env` must use it. The earlier temporary tunnel address is
+retired and must not be used anywhere.
 
 ## Test mode vs production
 
