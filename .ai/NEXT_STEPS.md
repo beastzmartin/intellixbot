@@ -1,5 +1,7 @@
 # Prioritized Next Steps Queue
 
+0. Merge `feat/whatsapp-assistant` (live backend `eacdc24`) into `main` and `feat/mobile-app`.
+
 ## Webhook URL key and permanent backend address (2026-12-13) — next
 
 1. Owner: register the keyed webhook URL on `https://backend.intellix.bot` in IntellixAPI, then confirm a message is stored with authenticity `URL_KEY` (WA-KEY-01).

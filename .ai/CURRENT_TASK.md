@@ -1,5 +1,9 @@
 # Active Task Specification
 
+## Released (2026-12-13): WhatsApp assistant backend, phases 1–3 (`eacdc24`)
+
+- **Status**: `DEPLOYED (backend)`, flags off, webhook key set on the server. Unit 1118/1118, `tsc` clean. Live IntellixAPI delivery to the keyed address not tested yet.
+
 ## Completed (2026-12-13): Webhook URL key and permanent backend address
 
 - **Status**: local part done, uncommitted, not deployed. Key saved in the git-ignored `backend/.env`; old tunnel address removed from docs and `deploy-backend.sh`.

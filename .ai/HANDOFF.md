@@ -1,3 +1,13 @@
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant backend deployed)
+
+- **Live**: backend `eacdc24` from `feat/whatsapp-assistant`. Migrations `20270120000000` and `20270121000000` applied after a database backup. All `WHATSAPP_ASSISTANT_*` flags off.
+- **Verified**: health 200; keyed webhook accepts the configured key and refuses a wrong one (403); the old address still answers; the backend log masks the key.
+- **Not merged**: `main` and `feat/mobile-app` are still at `45f87d5`. Merge before deploying from them, or this release is undone.
+- **Next**: owner registers the keyed URL in IntellixAPI; confirm a message with authenticity `URL_KEY`; then release `.private/remove-unkeyed-whatsapp-webhook.patch` and turn unsigned webhooks off.
+- The "uncommitted, not deployed" wording in the entries below was their state when written.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-13 (Webhook URL key and permanent backend address)
 
 - **Backend address**: `https://backend.intellix.bot` is the only one. The temporary tunnel address is retired and removed from the docs and the deploy script.

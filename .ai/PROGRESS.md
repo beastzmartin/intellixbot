@@ -1,5 +1,7 @@
 # Project Milestone Progress & Verification Record
 
+## Released (2026-12-13): WhatsApp assistant backend (`eacdc24`), flags off. See `.ai/HANDOFF.md`.
+
 ## Completed (2026-12-13): Webhook URL key and permanent backend address
 
 - Old tunnel address removed from docs and the deploy script; webhook key saved locally only. Server not changed. See `.ai/KNOWN_ISSUES.md` §111.
