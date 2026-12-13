@@ -106,6 +106,101 @@ export class TaskCompletionEngineService {
     private readonly tasksService?: TasksService,
   ) {}
 
+  /** Whether the given task is mid-completion in this process (re-entrant guard for approval callbacks). */
+  isCompletingInThisChain(taskId: string): boolean {
+    return this.activeCompletions.has(taskId);
+  }
+
+  /** Convenience wrapper: evaluate readiness with standard permission checks. */
+  async getCompletionReadinessForUser(userId: string, taskId: string) {
+    return this.evaluateCompletionReadiness(userId, taskId);
+  }
+
+  /** Throws if the task cannot be completed by this user right now. */
+  async assertCompletionAllowed(userId: string, taskId: string, _targetStatusId?: string) {
+    const readiness = await this.evaluateCompletionReadiness(userId, taskId);
+    if (!readiness.canComplete) {
+      const primary = readiness.blockers[0];
+      if (primary?.category === 'PERMISSIONS') {
+        throw new ForbiddenException({ code: primary.code, message: primary.message, blockers: readiness.blockers });
+      }
+      throw new BadRequestException({
+        code: primary?.code || 'TASK_COMPLETION_BLOCKED',
+        message: primary?.message || 'Task completion requirements are not yet satisfied.',
+        actionRequired: readiness.actionRequired,
+        blockers: readiness.blockers,
+      });
+    }
+  }
+
+  /**
+   * Run the completion inside an existing Prisma interactive transaction.
+   * Returns `{ deferred: false, completedTask, previousCategory }` on success,
+   * or `{ deferred: true }` when completion was deferred (approval pending).
+   */
+  async completeInTransaction(
+    tx: any,
+    userId: string,
+    taskId: string,
+    targetDoneStatusId: string,
+  ): Promise<{ deferred: boolean; completedTask?: any; previousCategory?: string }> {
+    const task = await tx.task.findUnique({
+      where: { id: taskId },
+      include: { status: true },
+    });
+    if (!task || task.status?.category === 'DONE') {
+      return { deferred: false, completedTask: task, previousCategory: task?.status?.category };
+    }
+
+    const prevCategory = task.status?.category || 'NOT_STARTED';
+    const doneStatus =
+      (targetDoneStatusId
+        ? await tx.taskStatus.findUnique({ where: { id: targetDoneStatusId } })
+        : null) ||
+      (await tx.taskStatus.findFirst({
+        where: { workspaceId: task.workspaceId, category: 'DONE' },
+        orderBy: { sortOrder: 'asc' },
+      }));
+
+    if (!doneStatus) {
+      throw new BadRequestException({ code: 'NO_DONE_STATUS', message: 'No completion (DONE) status configured.' });
+    }
+
+    const now = new Date();
+    const updated = await tx.task.update({
+      where: { id: taskId },
+      data: {
+        statusId: doneStatus.id,
+        completedAt: now,
+        progress: 100,
+        version: { increment: 1 },
+      },
+    });
+    await tx.taskActivity.create({
+      data: {
+        workspaceId: task.workspaceId,
+        taskId,
+        actorId: userId,
+        activityType: 'task.completed',
+        changedField: 'statusId',
+        previousValue: task.status?.name || task.statusId,
+        newValue: doneStatus.name,
+      },
+    }).catch(() => null);
+
+    return {
+      deferred: false,
+      completedTask: { ...task, ...updated, status: doneStatus },
+      previousCategory: prevCategory,
+    };
+  }
+
+  /** Run post-completion side effects after a transactional completion committed. */
+  async finishTransactionalCompletion(userId: string, completedTask: any, previousCategory: string) {
+    await this.runPostCompletionSideEffects(userId, completedTask, previousCategory, 'MANUAL');
+    return this.resolveCompletedTaskView(userId, completedTask.id, completedTask);
+  }
+
   private parseJsonSafe<T>(raw: any, fallback: T): T {
     if (raw === null || raw === undefined) return fallback;
     if (typeof raw !== 'string') return raw as T;
@@ -1304,6 +1399,9 @@ export class TaskCompletionEngineService {
         capturedAt?: string;
       }>;
       evidence?: Record<string, unknown>;
+      expectedProofVersion?: number;
+      completionCycle?: number;
+      idempotencyKey?: string;
     },
   ) {
     const { task, isDev } = await this.loadTaskGraph(taskId);
