@@ -4,6 +4,13 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ---
 
+## [Unreleased] — 2026-12-13 — Next 16 and Cloudflare config on main
+
+### Fixed
+- Cloudflare builds from `main` no longer fail with a missing `open-next.config.ts`: the Next 16 / OpenNext branch (DEC-353) is merged into `main`.
+
+---
+
 ## [Unreleased] — 2026-12-11 — Mobile Graphite 2.0, More hub and Alerts & wallet
 
 ### Added

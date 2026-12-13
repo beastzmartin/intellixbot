@@ -49,7 +49,7 @@
 4. Optional: Meta Embedded Signup (NCC-L1), stored policy decision per delivery (NCC-L3).
 ## Web on Cloudflare Workers follow-ups (2026-12-11)
 
-1. Review and merge `chore/next16-cloudflare` into `main` (only `web-frontend/`, docs and `.ai/` changed).
+1. Done 2026-12-13: `chore/next16-cloudflare` merged into `main`. Feature branches still on Next 14 must merge `main` before their web code is released.
 2. **Owner**: in Cloudflare Workers Builds set root `web-frontend`, build `npm run cf:build`, deploy `npx wrangler deploy`, and the build variables (CF-003).
 3. **Owner**: add the Worker origin to backend `CORS_ALLOWED_ORIGINS` on the VPS (CF-002), then sign in end to end on the Worker URL before moving DNS off Vercel.
 

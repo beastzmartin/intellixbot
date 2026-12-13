@@ -1,3 +1,12 @@
+# AI Agent Handoff Brief — 2026-12-13 (Next 16 + Cloudflare config merged into `main`)
+
+- **State**: `main` now contains `chore/next16-cloudflare` (DEC-353: Next 16.5, React 19, OpenNext config). Web typecheck, 276/276 web tests and the OpenNext build pass. Backend unchanged.
+- **Why**: Cloudflare builds failed with "No `open-next.config.ts` file was found" when they used Next 14 web code from `main`.
+- **Mirror**: `beastzmartin/web-frontend` holds a copy of `web-frontend/`; its `e5f5994` is the code served on dash.intellix.bot (checked 2026-12-13).
+- **Open**: the Worker `web-frontend` is no longer in the Cloudflare account wrangler uses on the dev Mac (code 10007). Find its account before running `cf:deploy`, or a second, unattached Worker is created.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-12 (Premium UI upgrade released)
 
 - **State**: `2d7f79b` on `main`; web live (web Worker `web-frontend` version `95972729-0aa5-4a53-bd37-b32ad00a6a0f` from `chore/next16-cloudflare@f139ba9`). Backend unchanged by this work.
