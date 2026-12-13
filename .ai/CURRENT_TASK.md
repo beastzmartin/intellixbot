@@ -1,5 +1,40 @@
 # Active Task Specification
 
+## Completed (2026-12-13): WhatsApp assistant phase 4, controls and operations (`DEC-365`)
+
+- **Status**: `IMPLEMENTED`, pushed on `feat/whatsapp-assistant-phase4` (on top of the deployed `eacdc24`). Not deployed, not merged.
+- **Backend new** (`integrations-hub/messaging/`): `whatsapp-assistant-{settings,quota,billing,retention,monitor}.service.ts`; migration `20270122000000_whatsapp_assistant_controls` (additive) with rollback; `test/e2e/whatsapp-assistant-controls-postgres.e2e-spec.ts`.
+- **Backend changed**: the other assistant services, `whatsapp-inbound.service.ts`, hub controllers, DTO and module, `data-retention.service.ts`, `message-log.service.ts` (`settled`), `platform-settings.service.ts` (pause), config, `.env.example`, `schema.prisma`.
+- **Web new**: `src/app/integrations/whatsapp-assistant/page.tsx`, `src/lib/integrations/assistant-settings.ts`, `tests/unit/assistant-settings.test.ts`. **Web changed**: `components/admin/pages/integrations-hub.tsx` (WhatsApp assistant tab), `lib/api/integrations.api.ts`, navigation and route access; backend navigation registry.
+- **Contract**: `contracts/api/openapi.json` (new endpoints only) and `mobile-frontend/src/api/generated/openapi.ts`.
+- **Next**: owner approval to deploy (backend first, then web); pilot.
+
+## Released (2026-12-13): WhatsApp assistant backend, phases 1–3 (`eacdc24`)
+
+- **Status**: `DEPLOYED (backend)`, flags off, webhook key set on the server. Unit 1118/1118, `tsc` clean. Live IntellixAPI delivery to the keyed address not tested yet.
+
+## Completed (2026-12-13): Webhook URL key and permanent backend address
+
+- **Status**: local part done, uncommitted, not deployed. Key saved in the git-ignored `backend/.env`; old tunnel address removed from docs and `deploy-backend.sh`.
+- **Verification**: no tunnel address left in this checkout; `bash -n deploy-backend.sh` passes; `https://backend.intellix.bot/api/v1/health/live` returns 200.
+- **Server**: checked read-only, no old address; not changed.
+- **Not done**: key on the server, IntellixAPI registration, Vercel variables check (WA-KEY-01, WA-KEY-02, OPS-URL-01).
+
+## Completed (2026-12-13): WhatsApp assistant phase 3, drafting and confirmation (`DEC-364`)
+
+- **Status**: `IMPLEMENTED`, uncommitted in worktree `/Users/muzammil/Documents/tms-whatsapp-assistant` (`feat/whatsapp-assistant`), together with phases 1 and 2. Not deployed. All flags off.
+- **Backend new**: `backend/src/modules/integrations-hub/messaging/whatsapp-assistant-{drafting.service,preview}.ts`; migration `20270121000000_whatsapp_assistant_actions` (additive) with rollback; `test/e2e/whatsapp-drafting-postgres.e2e-spec.ts`.
+- **Backend changed**: `whatsapp-assistant-{router,conversation.service,policy.service}.ts`, `whatsapp-assistant.types.ts`, `whatsapp-inbound-worker.service.ts`, `integrations-hub.module.ts`, `ideas/services/ideas.service.ts` (optional `sourceKey`), `ai/core/ai.constants.ts` (feature group), config, `.env.example`, `schema.prisma`.
+- **Next**: owner approval to commit and push; pilot; phase 4.
+
+## Completed (2026-12-13): WhatsApp assistant phase 2, inbound worker (`DEC-363`), with phase 1 (`DEC-362`) ported
+
+- **Status**: `IMPLEMENTED`, uncommitted in worktree `/Users/muzammil/Documents/tms-whatsapp-assistant` (`feat/whatsapp-assistant`, from origin `45f87d5`). Not deployed. All flags off.
+- **Backend new** (`backend/src/modules/integrations-hub/messaging/`): `whatsapp-{conversation,assistant-router}.ts`, `whatsapp-{identity,session,media,inbound-worker,assistant-conversation}.service.ts`; from phase 1 `whatsapp-assistant.types.ts`, `whatsapp-assistant-{policy,reply}.service.ts`. Migration `20270120000000_whatsapp_inbound_worker` (additive) with rollback.
+- **Backend changed**: `whatsapp-inbound.{service,controller}.ts`, `whatsapp-cloud.service.ts`, `integrations-hub.module.ts`, `core/net-guard.ts`, `intellix.{service,types}.ts`, `intellix.config.ts`, `env.validation.ts`, `.env.example`, `schema.prisma`.
+- **Tests new**: `test/unit/whatsapp-assistant-phase{1,2}.spec.ts`, `test/e2e/whatsapp-inbound-worker-postgres.e2e-spec.ts`.
+- **Next**: owner approval to commit and push; then the pilot steps in the doc, section 8; then phase 3.
+
 ## Released (2026-12-12): Premium UI upgrade (`DEC-354`…`DEC-360`)
 
 - **Status**: `DEPLOYED (web)` — commit `2d7f79b`; web Worker `web-frontend` version `95972729-0aa5-4a53-bd37-b32ad00a6a0f` from `chore/next16-cloudflare@f139ba9`. Walkthrough results: `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md` §5a. The per-phase entries below say "uncommitted"; that was their state when written.

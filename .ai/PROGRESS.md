@@ -1,5 +1,31 @@
 # Project Milestone Progress & Verification Record
 
+## WhatsApp assistant phase 4 (`DEC-365`, 2026-12-13)
+
+- **Done**: workspace settings with reasons, personal and workspace limits, cost ledger with reserve and settle, 90-day text removal, pause without restart, monitoring, own worker pool.
+- **Verification**: `tsc` clean; unit **1118/1118**; PostgreSQL e2e: controls **25/25**, drafting 36/36, worker 28/28, data retention 7/7. `integrations-hub.e2e` 22/26, the same 4 as before. Mobile API types match the contract.
+- **Web**: settings page and Super Admin tab, checked in a browser (light, dark, phone width, refused and accepted changes, pause); web `tsc` clean, unit 280/280.
+- **Load** (development Mac, stand-ins): 30 people at once, all answered in 10.7 s, webhook p95 61 ms.
+- **Not verified**: live WhatsApp, AI provider, Redis, real prices, OTP under load.
+
+## Released (2026-12-13): WhatsApp assistant backend (`eacdc24`), flags off. See `.ai/HANDOFF.md`.
+
+## Completed (2026-12-13): Webhook URL key and permanent backend address
+
+- Old tunnel address removed from docs and the deploy script; webhook key saved locally only. Server not changed. See `.ai/KNOWN_ISSUES.md` §111.
+
+## WhatsApp assistant phase 3 (`DEC-364`, 2026-12-13)
+
+- **Done**: message to draft to confirmation to real task or idea, by text and voice, with edits, expiry, resume, several drafts, name questions and exactly-once creation.
+- **Verification**: `tsc` clean; unit **1116/1116**; PostgreSQL e2e: drafting **36/36**, worker **28/28**, ideas 8/8, AI task creator 11/11, AI ideas and reports 14/14. AI control center 49/51: the same 2 fail with the original AI file.
+- **Not verified**: real model answers, live WhatsApp, live Redis, a configured approval rule.
+
+## WhatsApp assistant phase 2 (`DEC-363`, 2026-12-13)
+
+- **Done**: IntellixAPI contract read from the vendor's published Postman collection; durable inbound worker, workspace webhook persistence, verified identity, workspace choice in Redis, voice download and transcription, reply transport. Phase 1 wrong-recipient defect (country code added twice) fixed.
+- **Verification**: `tsc` clean; unit **1107/1107**; PostgreSQL e2e **28/28** (provider, Redis and speech-to-text are stand-ins). `integrations-hub.e2e` 22/26: the same 4 tests fail on unmodified origin `45f87d5`.
+- **Not verified**: anything against live IntellixAPI, Meta, Redis or an AI provider.
+
 ## Premium UI upgrade released (`DEC-354`…`DEC-360`, 2026-12-12)
 
 - Signed-in walkthrough done on the release code against a local backend and test database (results and 4 fixes in `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md` §5a).

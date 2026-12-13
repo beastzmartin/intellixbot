@@ -50,6 +50,12 @@ export const AI_FEATURE_GROUPS: Record<
       'ideas.ai_proposal': 'Project proposals',
     },
   },
+  assistant: {
+    label: 'WhatsApp assistant',
+    features: {
+      'assistant.whatsapp_intent': 'Tell whether a WhatsApp message is a task, an idea or neither',
+    },
+  },
   reports: {
     label: 'AI Reports',
     features: {

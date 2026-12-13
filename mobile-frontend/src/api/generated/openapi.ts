@@ -22669,6 +22669,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/integrations/whatsapp-assistant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** WhatsApp assistant: settings, effective status with reasons, and usage */
+        get: operations["WorkspaceIntegrationsController_assistantView"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change WhatsApp assistant settings (administrators only) */
+        patch: operations["WorkspaceIntegrationsController_assistantUpdate"];
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/integrations/whatsapp": {
         parameters: {
             query?: never;
@@ -23167,6 +23185,74 @@ export interface paths {
         put?: never;
         /** MCP JSON-RPC endpoint (Authorization: Bearer itx_mcp_…) */
         post: operations["McpServerController_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/integrations-hub/whatsapp-assistant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** WhatsApp assistant health, queue, drafts, replies and cost (no message content) */
+        get: operations["PlatformHubController_assistantOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/integrations-hub/whatsapp-assistant/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Stop or resume the WhatsApp assistant everywhere, without a restart */
+        put: operations["PlatformHubController_assistantPause"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/integrations-hub/whatsapp-inbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform WhatsApp webhook URL, setup state and recent inbound events (test view) */
+        get: operations["PlatformHubController_whatsappInboundOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/integrations-hub/whatsapp-inbound/media/{mediaId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stream a WhatsApp inbound media file (audio/image/doc) for admin testing */
+        get: operations["PlatformHubController_whatsappInboundMedia"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -32551,6 +32637,12 @@ export interface components {
             password?: Record<string, never>;
         };
         TestEmailDto: Record<string, never>;
+        AssistantSettingsDto: {
+            /** @description Days until message text is removed. Shorter than 90 is allowed, longer is not. */
+            retentionDays?: number;
+            /** @description Required once before switching on: WhatsApp replies and AI use can cost money. */
+            acceptMessageCosts?: boolean;
+        };
         WhatsAppSettingsDto: {
             /** @description Write-only. */
             accessToken?: Record<string, never>;
@@ -32582,6 +32674,7 @@ export interface components {
             /** @description Workspace for tasks made from Google events. Null: the only workspace in the sync filter, otherwise the workspace you used most recently. */
             importWorkspaceId?: string | null;
         };
+        AssistantPauseDto: Record<string, never>;
         PolicyUpdateDto: Record<string, never>;
         GenerateDto: {
             /** @description Ask for this OpenRouter model first; it must be allowed and available. */
@@ -68219,6 +68312,48 @@ export interface operations {
             };
         };
     };
+    WorkspaceIntegrationsController_assistantView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceIntegrationsController_assistantUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantSettingsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     WorkspaceIntegrationsController_createWa: {
         parameters: {
             query?: never;
@@ -68909,6 +69044,82 @@ export interface operations {
         requestBody?: never;
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformHubController_assistantOverview: {
+        parameters: {
+            query: {
+                days: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformHubController_assistantPause: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantPauseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformHubController_whatsappInboundOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformHubController_whatsappInboundMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mediaId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

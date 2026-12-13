@@ -21,6 +21,23 @@ export interface IntellixWhatsAppTemplateRequest {
   };
 }
 
+export interface IntellixWhatsAppTextRequest {
+  messaging_product: 'whatsapp';
+  recipient_type: 'individual';
+  to: string;
+  type: 'text';
+  text: {
+    preview_url: boolean;
+    body: string;
+  };
+}
+
+export interface IntellixSendTextOptions {
+  correlationId?: string;
+  previewUrl?: boolean;
+  maxLength?: number;
+}
+
 export type IntellixSubmissionStatus = 'ACCEPTED' | 'REJECTED' | 'UNKNOWN' | 'CONFIGURATION_ERROR';
 
 export interface IntellixSendResult {

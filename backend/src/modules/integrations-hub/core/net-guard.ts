@@ -132,13 +132,14 @@ export interface GuardedResponse {
   ok: boolean;
   headers: Headers;
   text: () => Promise<string>;
+  bytes: () => Promise<Buffer>;
   json: <T = any>() => Promise<T>;
   body: ReadableStream<Uint8Array> | null;
   abort: () => void;
 }
 
-async function readLimited(res: Response, maxBytes: number): Promise<string> {
-  if (!res.body) return '';
+async function readLimited(res: Response, maxBytes: number): Promise<Buffer> {
+  if (!res.body) return Buffer.alloc(0);
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -152,7 +153,7 @@ async function readLimited(res: Response, maxBytes: number): Promise<string> {
     }
     chunks.push(value);
   }
-  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
+  return Buffer.concat(chunks.map((c) => Buffer.from(c)));
 }
 
 /** fetch() for untrusted destinations: public addresses only, no redirects, bounded size and time. */
@@ -188,8 +189,8 @@ export async function guardedFetch(rawUrl: string, opts: GuardedFetchOptions = {
     // Streaming callers own the timeout from here on
     clearTimeout(timer);
   }
-  let cached: string | null = null;
-  const text = async () => {
+  let cached: Buffer | null = null;
+  const bytes = async () => {
     if (cached !== null) return cached;
     try {
       cached = await readLimited(res, maxBytes);
@@ -198,11 +199,13 @@ export async function guardedFetch(rawUrl: string, opts: GuardedFetchOptions = {
       clearTimeout(timer);
     }
   };
+  const text = async () => (await bytes()).toString('utf8');
   return {
     status: res.status,
     ok: res.ok,
     headers: res.headers,
     text,
+    bytes,
     json: async <T = any>() => {
       const t = await text();
       try {

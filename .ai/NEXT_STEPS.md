@@ -1,5 +1,32 @@
 # Prioritized Next Steps Queue
 
+0. Merge `feat/whatsapp-assistant` (live backend `eacdc24`) into `main` and `feat/mobile-app`.
+
+## WhatsApp assistant phase 4 (`DEC-365`) — next
+
+1. Owner: approve the deploy of `feat/whatsapp-assistant-phase4` (pushed 2026-12-13).
+2. Release the web app after the backend: the settings page needs the new endpoints.
+3. Check the real price of WhatsApp service messages and set the `whatsapp_messages` rate.
+4. Decide when data retention moves from REPORT to APPLY; until then message text is counted, not removed.
+5. Pilot in the order of `docs/architecture/WHATSAPP_PHASE4_CONTROLS.md` section 7.
+6. Remove the un-keyed webhook address once IntellixAPI uses the keyed one; patches for both versions are listed in the phase 4 document, section 11.
+7. Fix the template check for WhatsApp invitations (KNOWN_ISSUES WA-6).
+
+## Webhook URL key and permanent backend address (2026-12-13) — next
+
+1. Owner: register the keyed webhook URL on `https://backend.intellix.bot` in IntellixAPI, then confirm a message is stored with authenticity `URL_KEY` (WA-KEY-01).
+2. Check the Vercel variables for the retired tunnel address (OPS-URL-01); the server is clean.
+3. Turn off `INTELLIX_WEBHOOK_ALLOW_UNSIGNED` once the keyed URL works (WA-KEY-02).
+
+## WhatsApp assistant (`DEC-363`) — next
+
+1. Owner: approve commit and push of `feat/whatsapp-assistant`, then deploy (additive migration).
+2. Owner: set `INTELLIX_WEBHOOK_URL_KEY`, register the keyed webhook URL in IntellixAPI, then turn unsigned webhooks off. Rotate the API key that was pasted into the phase document.
+3. After the keyed address has received a real message: apply `.private/remove-unkeyed-whatsapp-webhook.patch` as its own release (removes the un-keyed webhook address; order in the phase 2 document, section 8).
+4. Pilot with one workspace: text, then voice (`docs/architecture/WHATSAPP_PHASE2_INBOUND_WORKER.md` section 8).
+5. Phase 3 is done (`DEC-364`): after text and voice work in the pilot, set `WHATSAPP_ASSISTANT_DRAFTING_ENABLED=true` and check real Hindi, Hinglish and English messages.
+6. Phase 4: workspace settings, limits and budgets, 90-day retention (events and drafts), monitoring.
+
 ## Premium UI upgrade complete (`DEC-354`…`DEC-360`) — next
 
 1. Signed-in walkthrough on a test workspace (web and a device), including AI fill (tasks, ideas) with a live provider.

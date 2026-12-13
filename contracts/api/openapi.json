@@ -66551,6 +66551,72 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/integrations/whatsapp-assistant": {
+      "get": {
+        "operationId": "WorkspaceIntegrationsController_assistantView",
+        "summary": "WhatsApp assistant: settings, effective status with reasons, and usage",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Integrations Hub"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "WorkspaceIntegrationsController_assistantUpdate",
+        "summary": "Change WhatsApp assistant settings (administrators only)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Integrations Hub"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/integrations/whatsapp": {
       "post": {
         "operationId": "WorkspaceIntegrationsController_createWa",
@@ -67737,6 +67803,114 @@
         },
         "tags": [
           "Integrations Hub"
+        ]
+      }
+    },
+    "/api/v1/platform/integrations-hub/whatsapp-assistant": {
+      "get": {
+        "operationId": "PlatformHubController_assistantOverview",
+        "summary": "WhatsApp assistant health, queue, drafts, replies and cost (no message content)",
+        "parameters": [
+          {
+            "name": "days",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Integrations Hub"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/integrations-hub/whatsapp-assistant/pause": {
+      "put": {
+        "operationId": "PlatformHubController_assistantPause",
+        "summary": "Stop or resume the WhatsApp assistant everywhere, without a restart",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantPauseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Integrations Hub"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/integrations-hub/whatsapp-inbound": {
+      "get": {
+        "operationId": "PlatformHubController_whatsappInboundOverview",
+        "summary": "Platform WhatsApp webhook URL, setup state and recent inbound events (test view)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Integrations Hub"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/integrations-hub/whatsapp-inbound/media/{mediaId}": {
+      "get": {
+        "operationId": "PlatformHubController_whatsappInboundMedia",
+        "summary": "Stream a WhatsApp inbound media file (audio/image/doc) for admin testing",
+        "parameters": [
+          {
+            "name": "mediaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Integrations Hub"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
         ]
       }
     },
@@ -71994,6 +72168,10 @@
       "description": "WhatsApp OTP login, verification, token rotation, and multi-device sessions"
     },
     {
+      "name": "Account Security",
+      "description": "Login methods, password, two-factor authentication, step-up, and security activity"
+    },
+    {
       "name": "User Profile & Onboarding",
       "description": "Authenticated user profile and onboarding setup"
     },
@@ -72060,14 +72238,6 @@
     {
       "name": "Time Tracking",
       "description": "Server-authoritative timer tracking and manual logs"
-    },
-    {
-      "name": "Workload Management",
-      "description": "Team workload balance, criteria thresholds, and capacity planning"
-    },
-    {
-      "name": "Task Settings",
-      "description": "Centralized hierarchical workspace task configuration engine"
     },
     {
       "name": "Productivity & Views",
@@ -92281,6 +92451,19 @@
         "type": "object",
         "properties": {}
       },
+      "AssistantSettingsDto": {
+        "type": "object",
+        "properties": {
+          "retentionDays": {
+            "type": "number",
+            "description": "Days until message text is removed. Shorter than 90 is allowed, longer is not."
+          },
+          "acceptMessageCosts": {
+            "type": "boolean",
+            "description": "Required once before switching on: WhatsApp replies and AI use can cost money."
+          }
+        }
+      },
       "WhatsAppSettingsDto": {
         "type": "object",
         "properties": {
@@ -92354,6 +92537,10 @@
             "description": "Workspace for tasks made from Google events. Null: the only workspace in the sync filter, otherwise the workspace you used most recently."
           }
         }
+      },
+      "AssistantPauseDto": {
+        "type": "object",
+        "properties": {}
       },
       "PolicyUpdateDto": {
         "type": "object",

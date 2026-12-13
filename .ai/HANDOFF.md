@@ -1,3 +1,42 @@
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant phase 4, `DEC-365`)
+
+- **State**: phases 1 to 3 are deployed (`eacdc24`, all switches off). Phase 4 is pushed on `feat/whatsapp-assistant-phase4`, not deployed. Read `docs/architecture/WHATSAPP_PHASE4_CONTROLS.md`.
+- **Migration** waiting: `20270122000000_whatsapp_assistant_controls` (additive).
+- **Change in meaning**: `WHATSAPP_ASSISTANT_PILOT_WORKSPACE_IDS` now only allows a workspace to switch the assistant on; the workspace must still do it.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant backend deployed)
+
+- **Live**: backend `eacdc24` from `feat/whatsapp-assistant`. Migrations `20270120000000` and `20270121000000` applied after a database backup. All `WHATSAPP_ASSISTANT_*` flags off.
+- **Verified**: health 200; keyed webhook accepts the configured key and refuses a wrong one (403); the old address still answers; the backend log masks the key.
+- **Not merged**: `main` and `feat/mobile-app` are still at `45f87d5`. Merge before deploying from them, or this release is undone.
+- **Next**: owner registers the keyed URL in IntellixAPI; confirm a message with authenticity `URL_KEY`; then release `.private/remove-unkeyed-whatsapp-webhook.patch` and turn unsigned webhooks off.
+- The "uncommitted, not deployed" wording in the entries below was their state when written.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (Webhook URL key and permanent backend address)
+
+- **Backend address**: `https://backend.intellix.bot` is the only one. The temporary tunnel address is retired and removed from the docs and the deploy script.
+- **Webhook key**: the owner's `INTELLIX_WEBHOOK_URL_KEY` is in the git-ignored `backend/.env` of the main checkout only. Not set on the server, not registered in IntellixAPI. Only `feat/whatsapp-assistant` code reads it.
+- **Key**: the owner keeps the supplied value. Server `backend.env` checked 2026-12-13 (read-only): `API_PUBLIC_URL` is the permanent address, no old address; the old tunnel service is disabled; `INTELLIX_WEBHOOK_URL_KEY` is not set and `INTELLIX_WEBHOOK_ALLOW_UNSIGNED=true`. Live commit: `80f4b74`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant phase 3, `DEC-364`)
+
+- **State**: phases 1 to 3 are in worktree `/Users/muzammil/Documents/tms-whatsapp-assistant` (`feat/whatsapp-assistant`), uncommitted, not deployed, all flags off. Read `docs/architecture/WHATSAPP_PHASE3_DRAFTING.md`, then the phase 2 document.
+- **Two migrations** wait: `20270120000000_whatsapp_inbound_worker`, `20270121000000_whatsapp_assistant_actions` (both additive).
+- **Next**: owner decisions below, then phase 4.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant phase 2, `DEC-363`)
+
+- **State**: phases 1 and 2 are in worktree `/Users/muzammil/Documents/tms-whatsapp-assistant` (`feat/whatsapp-assistant`), uncommitted, not deployed, all flags off. Read `docs/architecture/WHATSAPP_PHASE2_INBOUND_WORKER.md` first. The phase 1 copy in the main checkout is outdated (it sends to wrong numbers): do not commit that one.
+- **Run the e2e suite**: `TEST_DATABASE_URL=<local>/task_management_whatsapp_test npx jest -i --config test/jest-e2e.json whatsapp-inbound-worker --forceExit` with `NODE_OPTIONS=--max-old-space-size=4096`. It truncates that database.
+- **Blocked on the owner**: push/deploy approval, keyed webhook registration, pilot workspace.
 # AI Agent Handoff Brief — 2026-12-13 (Next 16 + Cloudflare config merged into `main`)
 
 - **State**: `main` now contains `chore/next16-cloudflare` (DEC-353: Next 16.5, React 19, OpenNext config). Web typecheck, 276/276 web tests and the OpenNext build pass. Backend unchanged.
@@ -349,7 +388,7 @@
 - Owner approved deploying Parts 1 and 2. Backend `feat/automation-studio-redesign@a7ae65e` is live on the VPS (health 200). Pre-deploy backup `/opt/intellixbot/backups/pre-deploy-20261208T053058Z.sql.gz`; migrations `20270111000000_automation_quick_rules` and `20270112000000_automation_studio_part2` applied.
 - `origin/feat/mobile-app` was fast-forwarded to `a7ae65e` (it only gained Parts 1–2). The main checkout's local `feat/mobile-app` is behind it and has other sessions' uncommitted work: pull before committing there.
 - Web: the `a7ae65e` build was promoted to production in Vercel (`intellixbot-web.vercel.app`).
-- `API_PUBLIC_URL` is set in the server's `backend.env`, so webhook URLs in the editor are absolute. It follows the quick-tunnel URL, which changes when the tunnel restarts.
+- `API_PUBLIC_URL` is set in the server's `backend.env`, so webhook URLs in the editor are absolute. Use the permanent `https://backend.intellix.bot`.
 
 ---
 
@@ -532,9 +571,9 @@
 
 ## State
 - `web-frontend/` is deployed on Vercel: team BeastTech Solutions, project `intellixbot-web` (`prj_cuCfUX8dgDp3WICC0rUR9aTcmQDh`), root directory `web-frontend`, linked to `beastzmartin/intellixbot`. Production URL `https://intellixbot-web-beast-tech-solutions.vercel.app`, deployed from `feat/mobile-app` @ `40b38e2` (DEC-236).
-- Vercel env (all targets): `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_API_URL` = the owner's Cloudflare quick-tunnel backend URL. Websocket URL is derived from the API URL. Values are baked in at build time: change → redeploy.
+- Vercel env (all targets): `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_API_URL` = `https://backend.intellix.bot/api/v1`. Websocket URL is derived from the API URL. Values are baked in at build time: change → redeploy.
 - Fixed `web-frontend/src/app/notifications/page.tsx` (broken JSX from `fc896fd` failed `next build`); `tsc` and `next build` pass.
-- **Owner action**: backend `CORS_ALLOWED_ORIGINS` must include the Vercel origin, and the quick-tunnel URL changes on every tunnel restart (VERCEL-001/002).
+- **Owner action**: backend `CORS_ALLOWED_ORIGINS` must include the web origin (VERCEL-002).
 - **Next**: Vercel production branch is `main`; pushes to `main` will replace the production deployment with older code until `feat/mobile-app` is merged.
 
 ---

@@ -82,6 +82,7 @@ const ROUTE_PERMISSIONS: RouteAccessRule[] = [
   { prefix: '/activity', permission: 'activity.view', requiredModule: 'activity', excludeForGuest: true, section: 'Activity' },
   { prefix: '/archive', permission: 'archive.view', requiredModule: 'tasks', excludeForGuest: true, section: 'Archive' },
   { prefix: '/trash', permission: 'trash.view', requiredModule: 'tasks', excludeForGuest: true, section: 'Trash' },
+  { prefix: '/integrations/whatsapp-assistant', permission: 'integrations.manage', requiredModule: 'integrations', excludeInPersonal: true, excludeForGuest: true, section: 'WhatsApp Assistant' },
   { prefix: '/integrations/settings', permission: 'integrations.manage', requiredModule: 'integrations', excludeInPersonal: true, excludeForGuest: true, section: 'Integration Settings' },
   { prefix: '/settings/tasks', permission: 'settings.update', orPermission: 'task.create', requiredModule: 'tasks', excludeForGuest: true, section: 'Tasks Settings' },
   { prefix: '/settings/notifications', permission: 'workspace.read', section: 'Notification Settings' },

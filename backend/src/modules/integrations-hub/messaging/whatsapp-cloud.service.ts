@@ -10,6 +10,7 @@ import { HubCoreService } from '../core/hub-core.service';
 import { HubJobsService } from '../core/hub-jobs.service';
 import { API_PUBLIC_URL, HubActor, maskPhone, parseJson, randomToken, sanitizeIntegrationError } from '../core/hub-util';
 import { fieldIssues } from '../core/hub-util';
+import { WhatsAppInboundService } from './whatsapp-inbound.service';
 
 export interface WhatsAppSettingsInput {
   name?: string;
@@ -44,6 +45,7 @@ export class WhatsAppCloudService implements OnModuleInit {
     private readonly jobs: HubJobsService,
     @Optional() private readonly registry?: NotificationRegistryService,
     @Optional() private readonly templates?: NotificationTemplateService,
+    @Optional() private readonly inbound?: WhatsAppInboundService,
   ) {}
 
   onModuleInit() {
@@ -544,6 +546,109 @@ export class WhatsAppCloudService implements OnModuleInit {
     }
   }
 
+  /**
+   * Sends a free-form session text reply pinned strictly to a verified workspace WhatsApp Cloud connection.
+   * Never falls back to the platform sender and never sends templates.
+   */
+  async sendSessionText(
+    c: IntegrationConnection,
+    params: {
+      toPhone: string;
+      text: string;
+      workspaceId: string;
+      previewUrl?: boolean;
+      maxLength?: number;
+    },
+  ): Promise<RoutedResult> {
+    const providerKey = `WORKSPACE_WHATSAPP:${c.id}`;
+    const meta = { workspaceId: params.workspaceId, source: 'ASSISTANT' };
+    const fail = async (
+      status: RoutedResult['status'],
+      errorCategory: RoutedResult['errorCategory'],
+      errorCode: string,
+      errorMessage: string,
+    ): Promise<RoutedResult> => {
+      await this.logMessage(c, meta, params.toPhone, 'session_text', 'FAILED', null, errorCode, errorMessage);
+      await this.core.countUsage(c, 'MESSAGE_FAILED', false);
+      return { success: false, status, providerKey, providerId: c.id, errorCategory, errorCode, errorMessage };
+    };
+
+    if (
+      c.providerKey !== 'WHATSAPP_CLOUD' ||
+      c.scope !== 'WORKSPACE' ||
+      c.workspaceId !== params.workspaceId ||
+      !c.isEnabled ||
+      c.status !== 'CONNECTED'
+    ) {
+      return fail(
+        'CONFIGURATION_ERROR',
+        'CONFIG',
+        'CONNECTION_UNAVAILABLE',
+        'Workspace WhatsApp connection is disabled, disconnected, or does not belong to this workspace.',
+      );
+    }
+
+    const digits = String(params.toPhone || '').replace(/\D/g, '');
+    if (digits.length < 7 || digits.length > 15) {
+      return fail('FAILED', 'PROVIDER_REJECTED', 'INVALID_PHONE', 'The recipient has no valid WhatsApp number.');
+    }
+
+    const maxLength = Math.min(4096, Math.max(1, params.maxLength ?? 4096));
+    const bodyText = typeof params.text === 'string' ? params.text.trim() : '';
+    if (!bodyText) {
+      return fail('FAILED', 'PROVIDER_REJECTED', 'EMPTY_TEXT', 'Reply text must be non-empty.');
+    }
+    if (bodyText.length > maxLength) {
+      return fail('FAILED', 'PROVIDER_REJECTED', 'TEXT_TOO_LONG', `Reply text exceeds ${maxLength} characters.`);
+    }
+
+    const optedOut = await this.prisma.notificationConsent.findFirst({
+      where: {
+        channel: 'WHATSAPP',
+        status: 'OPTED_OUT',
+        scopeKey: { in: ['GLOBAL', params.workspaceId] },
+        user: { phoneNumber: { in: [`+${digits}`, digits] } },
+      },
+      select: { id: true },
+    });
+    if (optedOut) {
+      return fail('CONFIGURATION_ERROR', 'CONFIG', 'RECIPIENT_OPTED_OUT', 'The recipient opted out of WhatsApp messages.');
+    }
+
+    const rt = this.runtime(c);
+    if (!rt.cfg.phoneNumberId) {
+      return fail('CONFIGURATION_ERROR', 'CONFIG', 'PHONE_NUMBER_ID_MISSING', 'Workspace WhatsApp phoneNumberId is missing.');
+    }
+
+    try {
+      const body = await this.graph(c, `/${rt.cfg.phoneNumberId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: digits,
+          type: 'text',
+          text: { preview_url: Boolean(params.previewUrl), body: bodyText },
+        }),
+      });
+      const id = body?.messages?.[0]?.id ? String(body.messages[0].id) : undefined;
+      await this.logMessage(c, meta, params.toPhone, 'session_text', 'ACCEPTED', id || null, null, null);
+      await this.core.countUsage(c, 'MESSAGE_SENT');
+      await this.core.markHealth(c.id, true);
+      return { success: true, status: 'ACCEPTED', providerKey, providerId: c.id, providerMessageId: id };
+    } catch (err: any) {
+      const permanent = err.status === 400 && PERMANENT_META_CODES.has(Number(err.metaCode));
+      const auth = err.status === 401 || err.metaCode === 190;
+      await this.core.markHealth(c.id, false, err.message, auth ? { status: 'NEEDS_REAUTH' } : {});
+      return fail(
+        err.timeout ? 'TIMEOUT' : permanent || auth ? 'CONFIGURATION_ERROR' : 'FAILED',
+        err.timeout ? 'TIMEOUT' : auth ? 'AUTH' : permanent ? 'PROVIDER_REJECTED' : 'NETWORK',
+        err.metaCode ? `META_${err.metaCode}` : `HTTP_${err.status || 0}`,
+        err.message,
+      );
+    }
+  }
+
   private async logMessage(c: IntegrationConnection, meta: { workspaceId: string; source: string; deliveryId?: string | null }, phone: string, template: string, status: string, providerMessageId: string | null, errorCode: string | null, errorMessage: string | null) {
     await this.prisma.integrationMessageLog
       .create({
@@ -592,6 +697,8 @@ export class WhatsAppCloudService implements OnModuleInit {
       throw new ForbiddenException({ code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Missing or invalid signature.' });
     }
     const cfg = parseJson<Record<string, any>>(c.configJson, {});
+    // Kept first: if storing fails, Meta sees an error and delivers the whole request again
+    await this.inbound?.storeWorkspaceMessages(c, cfg, payload);
     let statuses = 0;
     let consents = 0;
     for (const entry of payload?.entry || []) {
@@ -609,6 +716,13 @@ export class WhatsAppCloudService implements OnModuleInit {
     }
     await this.core.log({ connection: c, action: 'WEBHOOK', summary: `Webhook processed: ${statuses} status update(s), ${consents} consent change(s)` });
     return { statuses, consents };
+  }
+
+  /** Media lookup (GET /{media-id}) with this connection's own token. The token goes nowhere but the caller. */
+  async mediaLookup(c: IntegrationConnection, mediaId: string): Promise<{ meta: any; accessToken: string }> {
+    const rt = this.runtime(c);
+    const meta = await this.graph(c, `/${mediaId}?phone_number_id=${encodeURIComponent(String(rt.cfg.phoneNumberId || ''))}`, {}, 10_000);
+    return { meta, accessToken: rt.creds.accessToken };
   }
 
   private async applyStatus(c: IntegrationConnection, s: any): Promise<number> {

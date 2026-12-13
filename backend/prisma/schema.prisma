@@ -59,6 +59,7 @@ model User {
   ownedOrganizations       Organization[]                  @relation("OrganizationOwner")
   organizationMemberships  OrganizationMembership[]
   ownedWorkspaces          Workspace[]                     @relation("WorkspaceOwner")
+  whatsappAssistantActions WhatsAppAssistantAction[]
   workspaceMemberships     WorkspaceMembership[]
   teamMemberships          TeamMember[]
   sentInvitations          Invitation[]                    @relation("InvitationInviter")
@@ -460,6 +461,8 @@ model Workspace {
   archivedAt         DateTime? @map("archived_at")
   deletedAt          DateTime? @map("deleted_at")
 
+  whatsappAssistantActions      WhatsAppAssistantAction[]
+  whatsappAssistantSettings     WhatsAppAssistantSettings?
   onboardings                   UserOnboarding[]
   generatedReports              GeneratedReport[]
   reportTemplates               ReportTemplate[]
@@ -4602,6 +4605,7 @@ model WorkspaceIdea {
   priority     String    @default("MEDIUM")
   tags         String? // JSON array of strings
   linkedTaskId String?   @map("linked_task_id")
+  sourceKey    String?   @unique @map("source_key") // Set when an outside action created it; makes a retry return this idea
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
   deletedAt    DateTime? @map("deleted_at")
@@ -4877,8 +4881,8 @@ model TaskCompletionProof {
   reviewedBy  User?     @relation("TaskProofReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
 
   @@unique([taskId, version])
-  @@index([taskId, status])
   @@unique([taskId, idempotencyKey])
+  @@index([taskId, status])
   @@index([taskId, completionCycle, version])
   @@index([workspaceId, createdAt])
   @@map("task_completion_proofs")
@@ -11193,22 +11197,145 @@ model WorkspaceDataRetentionSetting {
 /// Written before any processing so nothing is lost; providerEventId makes Meta's retries harmless.
 model WhatsAppInboundEvent {
   id              String    @id @default(uuid())
-  providerEventId String    @unique @map("provider_event_id") // msg:<wamid> or status:<wamid>:<status>
+  providerEventId String    @unique @map("provider_event_id") // msg:<wamid> or status:<wamid>:<status>; workspace numbers: ws:<connectionId>:msg:<wamid>
+  connectionId    String?   @map("connection_id") // Workspace-owned number that received it; null = platform number
+  workspaceId     String?   @map("workspace_id") // Pinned (workspace number) or resolved (platform number)
+  authenticity    String? // SIGNED, URL_KEY, UNSIGNED; null = stored before this was recorded. Only the first two are acted on
   kind            String // MESSAGE, STATUS
   phoneNumberId   String?   @map("phone_number_id")
   fromPhone       String?   @map("from_phone") // Digits only; matched against users.phone_number later
   messageType     String?   @map("message_type") // text, audio, image, document, button, interactive ...
   text            String?
   mediaId         String?   @map("media_id")
+  replyId         String?   @map("reply_id") // Id of the tapped button or list row
+  normalizedText  String?   @map("normalized_text") // Voice transcript, stored once so a retry never pays twice
   status          String? // Delivery receipt: sent, delivered, read, failed
   providerTime    DateTime? @map("provider_time")
-  processStatus   String    @default("RECEIVED") @map("process_status") // RECEIVED, PROCESSED, IGNORED, FAILED
-  processNote     String?   @map("process_note")
+  processStatus   String    @default("RECEIVED") @map("process_status") // RECEIVED, PROCESSING, PROCESSED, IGNORED, FAILED
+  processNote     String?   @map("process_note") // Reason code, never message content
+  attempts        Int       @default(0)
+  nextAttemptAt   DateTime? @map("next_attempt_at") // RECEIVED with a future time = waiting to retry
+  lockedBy        String?   @map("locked_by")
+  lockedAt        DateTime? @map("locked_at")
+  replyText       String?   @map("reply_text")
+  replyPurpose    String?   @map("reply_purpose")
+  replyStatus     String?   @map("reply_status") // PENDING, then the send outcome (ACCEPTED, SUPPRESSED, UNKNOWN ...)
   userId          String?   @map("user_id") // Set once the sender is matched to a verified account
   createdAt       DateTime  @default(now()) @map("created_at")
   processedAt     DateTime? @map("processed_at")
+  meteredAt       DateTime? @map("metered_at") // Counted against the daily limits once, however often it is retried
+  contentPurgedAt DateTime? @map("content_purged_at") // Text, media id and phone number removed by retention
 
+  @@index([contentPurgedAt, createdAt])
   @@index([processStatus, createdAt])
   @@index([fromPhone, createdAt])
+  @@index([replyStatus, processedAt])
+  @@index([connectionId, createdAt])
   @@map("whatsapp_inbound_events")
+}
+
+/// A task or idea a person is creating over WhatsApp: the draft, its confirmation and the result. Created items are
+/// tied to it by tasks.idempotency_key / workspace_ideas.source_key ("wa-<id>"), so a retry never creates another.
+model WhatsAppAssistantAction {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  workspaceId     String    @map("workspace_id")
+  channelKey      String    @map("channel_key") // platform:<phoneNumberId> or conn:<connectionId>; answers count only there
+  type            String // UNDECIDED, TASK_CREATE, IDEA_CREATE
+  state           String // NEEDS_INPUT, AWAITING_CONFIRMATION, EXECUTING, CREATED, APPROVAL_PENDING, CANCELLED, EXPIRED, FAILED
+  code            String // Shown to the person; a new one for every version
+  version         Int       @default(1)
+  instruction     String
+  draftJson       String    @default("{}") @map("draft_json")
+  choiceJson      String?   @map("choice_json") // The numbered options of the open question
+  prompt          String // What the person was last shown
+  promptedAt      DateTime  @map("prompted_at")
+  expiresAt       DateTime  @map("expires_at")
+  sourceEventId   String    @unique @map("source_event_id")
+  lastEventId     String    @map("last_event_id") // The message that last changed this row; a replay of it changes nothing
+  resultType      String?   @map("result_type") // TASK, IDEA
+  resultId        String?   @map("result_id")
+  resultTitle     String?   @map("result_title")
+  resultRef       String?   @map("result_ref")
+  error           String?
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  contentPurgedAt DateTime? @map("content_purged_at") // Text removed by retention; state and result stay
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([contentPurgedAt, createdAt])
+  @@index([userId, channelKey, createdAt])
+  @@index([state, expiresAt])
+  @@index([workspaceId])
+  @@map("whatsapp_assistant_actions")
+}
+
+/// What one workspace allows the WhatsApp assistant to do. No row = off. Platform switches and permissions come first.
+model WhatsAppAssistantSettings {
+  workspaceId        String    @id @map("workspace_id")
+  enabled            Boolean   @default(false)
+  platformNumber     Boolean   @default(false) @map("platform_number")
+  workspaceNumber    Boolean   @default(false) @map("workspace_number")
+  tasks              Boolean   @default(true)
+  ideas              Boolean   @default(false)
+  voice              Boolean   @default(false)
+  textPerUserPerDay  Int       @default(100) @map("text_per_user_per_day")
+  voicePerUserPerDay Int       @default(20) @map("voice_per_user_per_day")
+  requestsPerDay     Int       @default(500) @map("requests_per_day") // AI requests by everyone in the workspace
+  repliesPerMonth    Int       @default(1000) @map("replies_per_month")
+  retentionDays      Int       @default(90) @map("retention_days")
+  costsAcceptedAt    DateTime? @map("costs_accepted_at") // An administrator accepted that replies can cost money
+  costsAcceptedBy    String?   @map("costs_accepted_by")
+  updatedBy          String?   @map("updated_by")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@map("whatsapp_assistant_settings")
+}
+
+/// Counters raised only while below their limit, in one statement. Durable, so limits also hold without Redis.
+model WhatsAppAssistantUsage {
+  subject   String // user:<id> or ws:<id>
+  metric    String // TEXT, VOICE, REQUEST, REPLY, LIMIT_NOTICE
+  period    String // YYYY-MM-DD or YYYY-MM, UTC
+  value     Int      @default(0)
+  updatedAt DateTime @default(now()) @map("updated_at")
+
+  @@id([subject, metric, period])
+  @@index([updatedAt])
+  @@map("whatsapp_assistant_usage")
+}
+
+/// One row per reply the assistant meant to send: who pays, how it was authorized, and what became of it. No content.
+model WhatsAppAssistantSend {
+  id                String   @id @default(uuid())
+  logicalKey        String   @unique @map("logical_key")
+  workspaceId       String?  @map("workspace_id") // null: a platform reply to someone without a workspace
+  userId            String?  @map("user_id")
+  channel           String // PLATFORM, WORKSPACE
+  connectionId      String?  @map("connection_id")
+  billingOwner      String   @map("billing_owner") // PLATFORM (bills the workspace by its own rates) or WORKSPACE (pays Meta itself)
+  category          String   @default("SERVICE")
+  status            String // RESERVED, REFUSED, ACCEPTED, UNKNOWN, FAILED, SENT, DELIVERED, READ
+  reason            String?
+  authorization     String? // INCLUDED, HOLD, NO_RATE, NONE
+  priceStatus       String   @map("price_status") // CONFIGURED, UNKNOWN. UNKNOWN is never reported as free
+  amountMinor       Int?     @map("amount_minor")
+  currency          String?
+  priceVersion      String?  @map("price_version")
+  period            String // YYYY-MM the monthly limit was taken from
+  providerMessageId String?  @map("provider_message_id")
+  providerBillable  Boolean? @map("provider_billable") // As Meta reports it in the delivery receipt
+  providerCategory  String?  @map("provider_category")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@index([providerMessageId])
+  @@index([workspaceId, createdAt])
+  @@index([status, createdAt])
+  @@map("whatsapp_assistant_sends")
 }

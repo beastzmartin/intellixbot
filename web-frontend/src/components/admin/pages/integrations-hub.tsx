@@ -481,7 +481,7 @@ function WhatsAppWebhookTab() {
     events: Row[];
   }>('/integrations-hub/whatsapp-inbound');
   return (
-    <Panel title="Platform WhatsApp webhook" hint="Register this URL with IntellixAPI / Meta. Messages and delivery receipts sent to the platform number appear below (newest first). For testing only: nothing is acted on yet.">
+    <Panel title="Platform WhatsApp webhook" hint="Register this URL with IntellixAPI / Meta. Messages and delivery receipts sent to the platform number appear below (newest first). What people with an account wrote is hidden.">
       <LoadState error={error} loading={loading} has={Boolean(data)} onRetry={reload}>
         {data && (
           <div className="space-y-4">
@@ -512,7 +512,7 @@ function WhatsAppWebhookTab() {
                     <div className="space-y-1">
                       {r.text && <span className="line-clamp-2 block text-xs">{r.text}</span>}
                       {r.mediaId && <MediaCell mediaId={r.mediaId} messageType={r.messageType} />}
-                      {!r.text && !r.mediaId && <span className="text-xs text-muted-foreground">—</span>}
+                      {!r.text && !r.mediaId && <span className="text-xs text-muted-foreground">{r.redacted ? 'Hidden' : '—'}</span>}
                     </div>
                   ),
                 },
@@ -526,9 +526,164 @@ function WhatsAppWebhookTab() {
   );
 }
 
+interface AssistantOverview {
+  state: 'DISABLED' | 'PAUSED' | 'HEALTHY' | 'DEGRADED';
+  warnings: string[];
+  switches: Record<'enabled' | 'drafting' | 'platformText' | 'workspaceText' | 'platformVoice' | 'workspaceVoice', boolean>;
+  workspacesEnabled: number;
+  inbound: { outcomes: Array<{ status: string; code: string | null; count: number }> };
+  queue: { waiting: number; oldestSeconds: number | null; retrying: number };
+  secondsToAnswer: { p50: number | null; p95: number | null };
+  drafts: { created: number; byState: Array<{ type: string; state: string; count: number }> };
+  replies: { sent: number; perCreatedItem: number | null; byStatus: Array<{ channel: string; status: string; reason: string | null; priceStatus: string; currency: string | null; count: number; amountMinor: number | null }> };
+  retention: { mode: 'REPORT' | 'APPLY'; at: string; eventsCleared: number; draftsCleared: number } | null;
+}
+
+const ASSISTANT_WARNINGS: Record<string, string> = {
+  PAUSED: 'Paused. Messages are stored but not handled, and older than one hour they are dropped.',
+  QUEUE_LAG: 'The oldest message has waited more than five minutes. Check the AI provider.',
+  ABANDONED_WORK: 'A server stopped in the middle of a message. It is picked up again within a minute.',
+  UNSETTLED_CREATIONS: 'A confirmed draft has no result after ten minutes. It is settled automatically by looking the item up.',
+  FAILED_MESSAGES: 'Some messages failed after four attempts. See the outcomes below.',
+  UNCLEAR_SENDS: 'The provider did not say whether some replies were sent. Compare with the provider; do not send them again.',
+  UNSIGNED_WEBHOOKS: 'The old webhook address is still receiving messages. They are never acted on.',
+  TEMPLATES: 'A template was sent or is allowed. The assistant must never send one.',
+};
+const ASSISTANT_SWITCHES: Array<[keyof AssistantOverview['switches'], string]> = [
+  ['enabled', 'Assistant'],
+  ['drafting', 'Creating tasks and ideas'],
+  ['platformText', 'Text on the platform number'],
+  ['platformVoice', 'Voice on the platform number'],
+  ['workspaceText', 'Text on workspace numbers'],
+  ['workspaceVoice', 'Voice on workspace numbers'],
+];
+
+/** Health of the WhatsApp assistant, and the stop that needs no restart. Counts only, never what people wrote. */
+function WhatsAppAssistantTab({ canManage }: { canManage: boolean }) {
+  const [days, setDays] = useState('7');
+  const { data: d, error, loading, reload } = useAdmin<AssistantOverview>(`/integrations-hub/whatsapp-assistant?days=${days}`);
+  const [asking, setAsking] = useState(false);
+  const paused = d?.state === 'PAUSED';
+  const seconds = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${v} s`);
+  return (
+    <LoadState error={error} loading={loading} has={Boolean(d)} onRetry={reload}>
+      {d && (
+        <div className="space-y-5">
+          <Panel
+            title={{ DISABLED: 'Switched off on this server', PAUSED: 'Paused', HEALTHY: 'Running normally', DEGRADED: 'Running, needs attention' }[d.state]}
+            hint={`${num(d.workspacesEnabled)} workspace${d.workspacesEnabled === 1 ? ' has' : 's have'} switched the assistant on`}
+            actions={
+              <div className="flex gap-2">
+                <select aria-label="Period" value={days} onChange={(e) => setDays(e.target.value)} className="h-9 rounded-lg border border-border bg-surface px-2 text-sm">
+                  <option value="1">Last day</option>
+                  <option value="7">Last 7 days</option>
+                  <option value="30">Last 30 days</option>
+                </select>
+                {canManage && (
+                  <Button variant={paused ? 'primary' : 'outline'} onClick={() => setAsking(true)}>
+                    {paused ? 'Resume' : 'Pause everywhere'}
+                  </Button>
+                )}
+              </div>
+            }
+          >
+            {d.warnings.length > 0 && (
+              <ul className="mb-4 space-y-1.5 text-sm">
+                {d.warnings.map((w) => (
+                  <li key={w} className="rounded-lg border border-warning/25 bg-warning/5 px-3 py-2">{ASSISTANT_WARNINGS[w] || w}</li>
+                ))}
+              </ul>
+            )}
+            <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+              {ASSISTANT_SWITCHES.map(([k, name]) => (
+                <div key={k} className="flex justify-between gap-3"><dt className="text-muted-foreground">{name}</dt><dd>{d.switches[k] ? 'On' : 'Off'}</dd></div>
+              ))}
+            </dl>
+            <p className="mt-3 text-xs text-muted-foreground">These switches are set on the server. Pausing works at once and does not affect login codes or notifications.</p>
+          </Panel>
+
+          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            {[
+              ['Created items', num(d.drafts.created)],
+              ['Replies sent', num(d.replies.sent), d.replies.perCreatedItem === null ? undefined : `${d.replies.perCreatedItem} per created item`],
+              ['Time to answer', seconds(d.secondsToAnswer.p50), `95% within ${seconds(d.secondsToAnswer.p95)}`],
+              ['Waiting now', num(d.queue.waiting), d.queue.oldestSeconds === null ? undefined : `oldest ${seconds(d.queue.oldestSeconds)}`],
+            ].map(([k, v, note]) => (
+              <div key={k as string} className="rounded-xl border border-border bg-surface px-4 py-3">
+                <dt className="text-xs text-muted-foreground">{k}</dt>
+                <dd className="mt-1 font-mono text-xl tabular-nums">{v}</dd>
+                {note && <dd className="mt-0.5 text-xs text-muted-foreground">{note}</dd>}
+              </div>
+            ))}
+          </dl>
+
+          <div className="grid gap-5 lg:grid-cols-2">
+            <Panel title="What happened to messages">
+              <PlainTable
+                empty="No messages in this period."
+                rows={d.inbound.outcomes.map((o, i) => ({ id: String(i), ...o })) as unknown as Row[]}
+                columns={[
+                  { key: 'code', name: 'Outcome', render: (r) => words(r.code || r.status) },
+                  { key: 'status', name: 'State', render: (r) => words(r.status) },
+                  { key: 'count', name: 'Messages', right: true, render: (r) => num(r.count) },
+                ]}
+              />
+            </Panel>
+            <Panel title="Replies and cost" hint="A missing rate is shown as unknown, not as free">
+              <PlainTable
+                empty="No replies in this period."
+                rows={d.replies.byStatus.map((s, i) => ({ id: String(i), ...s })) as unknown as Row[]}
+                columns={[
+                  { key: 'status', name: 'Reply', render: (r) => (r.reason ? `${words(r.status)}: ${words(r.reason)}` : words(r.status)) },
+                  { key: 'channel', name: 'Number', render: (r) => (r.channel === 'PLATFORM' ? 'Platform' : 'Workspace') },
+                  { key: 'count', name: 'Count', right: true, render: (r) => num(r.count) },
+                  { key: 'cost', name: 'Cost', right: true, render: (r) => (['REFUSED', 'FAILED'].includes(r.status) ? '—' : r.amountMinor === null ? 'Unknown' : money(r.amountMinor * 10_000, r.currency || 'INR')) },
+                ]}
+              />
+            </Panel>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {!d.retention
+              ? 'Old message text has not been checked yet.'
+              : d.retention.mode === 'APPLY'
+                ? `Old message text was last removed ${when(d.retention.at)}: ${num(d.retention.eventsCleared + d.retention.draftsCleared)} entries.`
+                : `Data retention only reports for now: ${num(d.retention.eventsCleared + d.retention.draftsCleared)} old entries would be cleared. Switch data retention to apply to remove them.`}
+          </p>
+        </div>
+      )}
+      {asking && (
+        <ActionDialog
+          title={paused ? 'Resume the WhatsApp assistant?' : 'Pause the WhatsApp assistant everywhere?'}
+          description={paused ? 'Messages from the last hour are handled now. Older ones are dropped.' : 'It stops for every workspace within about ten seconds. Messages are stored; open drafts cannot be confirmed until you resume.'}
+          confirm={paused ? 'Resume' : 'Pause everywhere'}
+          danger={!paused}
+          onClose={() => setAsking(false)}
+          onConfirm={async (reason) => {
+            await adminSend('PUT', '/integrations-hub/whatsapp-assistant/pause', { paused: !paused, reason });
+            await reload();
+          }}
+        />
+      )}
+    </LoadState>
+  );
+}
+
+const OUTCOME_NAMES: Record<string, string> = {
+  HANDED_OFF: 'Drafted or answered',
+  UNVERIFIED_SOURCE: 'Not authenticated',
+  NO_ELIGIBLE_WORKSPACE: 'No workspace with the assistant',
+  STALE: 'Too old',
+  REPLY_LIMIT: 'Monthly reply limit',
+};
+const words = (code: string): string => {
+  if (OUTCOME_NAMES[code]) return OUTCOME_NAMES[code];
+  const t = code.replace(/_/g, ' ').toLowerCase();
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+
 export function IntegrationsHubPage() {
   const { can } = useAdminAccess();
-  const [tab, setTab] = useState<'overview' | 'policies' | 'connections' | 'jobs' | 'whatsapp'>('overview');
+  const [tab, setTab] = useState<'overview' | 'policies' | 'connections' | 'jobs' | 'assistant' | 'whatsapp'>('overview');
   const [days, setDays] = useState('30');
   const overview = useAdmin<Overview>(`/integrations-hub/overview?days=${days}`);
   const policies = useAdmin<Policies>('/integrations-hub/policies');
@@ -546,7 +701,7 @@ export function IntegrationsHubPage() {
         actions={tab === 'overview' ? <select aria-label="Period" value={days} onChange={(e) => setDays(e.target.value)} className="h-9 rounded-lg border border-border bg-surface px-2 text-sm"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select> : undefined}
       />
       <div className="mb-5">
-        <Tabs tabs={[['overview', 'Overview'], ['policies', 'Policies'], ['connections', 'Connections'], ['jobs', 'Queue'], ['whatsapp', 'WhatsApp webhook']]} value={tab} onChange={setTab} />
+        <Tabs tabs={[['overview', 'Overview'], ['policies', 'Policies'], ['connections', 'Connections'], ['jobs', 'Queue'], ['assistant', 'WhatsApp assistant'], ['whatsapp', 'WhatsApp webhook']]} value={tab} onChange={setTab} />
       </div>
 
       {tab === 'overview' && (
@@ -634,6 +789,8 @@ export function IntegrationsHubPage() {
           )}
         </LoadState>
       )}
+
+      {tab === 'assistant' && <WhatsAppAssistantTab canManage={can('integrations.manage')} />}
 
       {tab === 'policies' && (
         <LoadState error={policies.error} loading={policies.loading} has={Boolean(policies.data)} onRetry={policies.reload}>

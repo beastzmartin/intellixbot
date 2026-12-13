@@ -13,6 +13,8 @@ export interface MessageAttempt {
   errorCode?: string;
   errorMessage?: string;
   workspaceId?: string | null;
+  /** The sender already counted and charged this message (reserve before, settle after); only log it. */
+  settled?: boolean;
 }
 
 const mask = (v: string): string =>
@@ -60,7 +62,7 @@ export class MessageLogService {
           errorMessage: a.errorMessage?.slice(0, 300),
         },
       });
-      if (workspaceId && a.channel === 'WHATSAPP' && a.category !== 'OTP' && a.status === 'ACCEPTED') {
+      if (!a.settled && workspaceId && a.channel === 'WHATSAPP' && a.category !== 'OTP' && a.status === 'ACCEPTED') {
         await this.metering.record(workspaceId, 'whatsapp_messages', `wa:${row.id}`);
       }
     } catch (err) {
