@@ -120,6 +120,7 @@ OTPs are sent inside their own request and do not use this queue. A real OTP loa
 ## 10. Web pages
 
 - **Integrations, WhatsApp Assistant** (`/integrations/whatsapp-assistant`, `integrations.manage`): switch, numbers, tasks, ideas, voice, limits, usage and examples for members. It checks the same rules as the server, sends only what changed, and says why something does not work yet.
+- **Billing, WhatsApp assistant** (`/billing?tab=whatsapp`): switch, price per reply, who pays the next reply, replies and cost this month. The price is the `whatsapp_messages` usage rate, set in Super Admin; it also applies to other metered WhatsApp messages.
 - **Super Admin, Integrations Hub, WhatsApp assistant**: state, warnings in plain words, server switches, outcomes, cost, and Pause everywhere (a reason is required and audited).
 
 ## 11. Removing the old webhook address
