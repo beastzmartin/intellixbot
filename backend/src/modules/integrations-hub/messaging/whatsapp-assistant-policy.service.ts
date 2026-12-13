@@ -84,6 +84,14 @@ export class WhatsAppAssistantPolicyService {
     return list.includes('*') || list.includes(workspaceId.toLowerCase());
   }
 
+  /** The platform number members write to. It may differ from the one that sends login codes and notifications. */
+  platformPhoneNumberId(): string {
+    return (
+      this.configService.get<string>('intellix.assistant.phoneNumberId', '') ||
+      this.configService.get<string>('intellix.phoneNumberId', '')
+    );
+  }
+
   /** Conversations one server handles at the same time. */
   concurrency(): number {
     return Math.max(

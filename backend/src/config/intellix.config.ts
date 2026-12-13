@@ -32,6 +32,7 @@ export const intellixConfig = registerAs('intellix', () => ({
   requestTimeoutMs: parseInt(process.env.INTELLIX_REQUEST_TIMEOUT_MS || '10000', 10),
   assistant: {
     enabled: process.env.WHATSAPP_ASSISTANT_ENABLED === 'true',
+    phoneNumberId: (process.env.WHATSAPP_ASSISTANT_PHONE_NUMBER_ID || '').trim(),
     platformTextEnabled: process.env.WHATSAPP_ASSISTANT_PLATFORM_TEXT_ENABLED === 'true',
     workspaceTextEnabled: process.env.WHATSAPP_ASSISTANT_WORKSPACE_TEXT_ENABLED === 'true',
     interactiveEnabled: process.env.WHATSAPP_ASSISTANT_INTERACTIVE_ENABLED === 'true',

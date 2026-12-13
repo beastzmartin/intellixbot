@@ -1,3 +1,10 @@
+# AI Agent Handoff Brief — 2026-12-13 (assistant number, and web release overwritten)
+
+- **Two platform numbers**: members write to "IntellixBot" (ends 3323, id ends 9127); login codes leave from "IntellixAPI AI Automations" (ends 4880, id ends 3822 = `INTELLIX_PHONE_NUMBER_ID`). Do not swap that variable: the login template belongs to the second number. The assistant uses `WHATSAPP_ASSISTANT_PHONE_NUMBER_ID`.
+- **Web overwritten once**: about 16:34 to 16:56 UTC somebody force-pushed `beastzmartin/web-frontend` `main` from the `feat/mobile-app` checkout (Next 14), which has no WhatsApp assistant pages, so they returned 404. Restored on top as `d44ef7b`, without undoing that work. It will happen again until phase 4 is merged into `feat/mobile-app` and `main`. Never force-push that repository.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant open to all workspaces, Billing tab)
 
 - **Access**: at 15:43 UTC, on the owner's word, the server got `WHATSAPP_ASSISTANT_ENABLED`, `_PLATFORM_TEXT_ENABLED`, `_DRAFTING_ENABLED` = true and `_PILOT_WORKSPACE_IDS=*` (older `backend.env` kept in `/opt/intellixbot/backups/`). Each workspace still switches it on itself and accepts costs. Voice and workspace numbers stay off on the server. Emergency stop: Super Admin, Pause everywhere.

@@ -85,8 +85,8 @@ export class IntellixService {
    * Constructs the full endpoint according to IntellixAPI WhatsApp specification:
    * POST https://crmapi.intellixapi.com/api/meta/v19.0/{phone_number_id}/messages
    */
-  getEndpointUrl(): string {
-    return `${this.apiUrl}/${this.apiVersion}/${this.phoneNumberId}/messages`;
+  getEndpointUrl(phoneNumberId = this.phoneNumberId): string {
+    return `${this.apiUrl}/${this.apiVersion}/${phoneNumberId}/messages`;
   }
 
   /** True when live WhatsApp OTP delivery is possible via .env configuration. */
@@ -943,7 +943,7 @@ export class IntellixService {
         `[${correlationId}] Dispatching WhatsApp session text via IntellixAPI to ${this.maskRecipient(digits)}`,
       );
 
-      const response = await fetch(this.getEndpointUrl(), {
+      const response = await fetch(this.getEndpointUrl(options.phoneNumberId), {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${this.accessToken.trim()}`,

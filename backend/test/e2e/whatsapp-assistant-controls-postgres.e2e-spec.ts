@@ -25,7 +25,7 @@ const ANA = '919876543210';
 const IVY = '14155550101'; // ideas only
 const TIM = '14155550102'; // tasks only, may not assign others
 
-const sent: Array<{ to: string; body: string; type: string; via: string }> = [];
+const sent: Array<{ to: string; body: string; type: string; via: string; url: string }> = [];
 const stub = http.createServer((req, res) => {
   let b = '';
   req.on('data', (c) => (b += c));
@@ -37,6 +37,7 @@ const stub = http.createServer((req, res) => {
         body: j.text?.body,
         type: j.type,
         via: req.url?.startsWith('/graph') ? 'WORKSPACE' : 'PLATFORM',
+        url: req.url || '',
       });
     res
       .writeHead(200, { 'content-type': 'application/json' })
@@ -195,7 +196,9 @@ jest.setTimeout(180_000);
       ADMIN_PHONE_NUMBER: '',
       INTELLIX_API_URL: s,
       INTELLIX_ACCESS_TOKEN: 'x',
-      INTELLIX_PHONE_NUMBER_ID: PLATFORM_ID,
+      // Login codes leave from another number than the one members write to, as in production
+      INTELLIX_PHONE_NUMBER_ID: '1394500000000002',
+      WHATSAPP_ASSISTANT_PHONE_NUMBER_ID: PLATFORM_ID,
       INTELLIX_WEBHOOK_SIGNING_SECRET: SIGN,
       WHATSAPP_GRAPH_API_BASE: `${s}/graph`,
       INTEGRATIONS_ALLOW_PRIVATE_NETWORK: 'true',
@@ -546,6 +549,11 @@ jest.setTimeout(180_000);
       await settingsRow({ enabled: false });
       expect((await (await settings()).view(u.ana, w.acme)).status.assistant).toBe('DISABLED');
       expect(await say(TIM, 'task fix it')).not.toContain('Review task');
+    });
+
+    it('answers from the number the person wrote to, not from the one that sends login codes', async () => {
+      expect(await say(TIM, 'help')).toBeTruthy();
+      expect(sent[sent.length - 1].url).toContain(`/${PLATFORM_ID}/messages`);
     });
 
     it('checks input and permissions over HTTP too', async () => {

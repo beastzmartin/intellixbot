@@ -293,6 +293,8 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     if (intent.channel.kind === 'PLATFORM') {
       const res = await this.intellix.sendTextMessage(`+${digits}`, bodyText, {
         correlationId: intent.correlationId || 'wa-assistant',
+        // Always from the number the person wrote to
+        phoneNumberId: intent.channel.receiverPhoneId,
         previewUrl: intent.previewUrl,
         maxLength: flags.maxTextLength,
       });
@@ -425,7 +427,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     connection?: IntegrationConnection;
   }> {
     if (channel.kind === 'PLATFORM') {
-      const configuredPhoneId = this.configService.get<string>('intellix.phoneNumberId', '');
+      const configuredPhoneId = this.policy.platformPhoneNumberId();
       if (!channel.receiverPhoneId?.trim()) {
         return { valid: false, reason: 'Platform receiverPhoneId is missing.' };
       }

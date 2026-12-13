@@ -192,7 +192,7 @@ export default function WhatsAppAssistantPage() {
 
       <Section title="Where members write to" hint="The assistant answers from the number the message was sent to">
         <ul className="divide-y divide-border rounded-xl border border-border bg-surface">
-          <Switch label="Intellix.Bot number" hint="The number that sends your login codes. Members of several workspaces are asked which one they mean" checked={form.platformNumber} onChange={(v) => set('platformNumber', v)} disabled={locked} reason={reason('platformNumber')} error={problems.platformNumber} />
+          <Switch label="Intellix.Bot number" hint="The official IntellixBot number on WhatsApp. Members of several workspaces are asked which one they mean" checked={form.platformNumber} onChange={(v) => set('platformNumber', v)} disabled={locked} reason={reason('platformNumber')} error={problems.platformNumber} />
           <Switch label={view.ownNumber ? `Your own number (${view.ownNumber})` : 'Your own WhatsApp Business number'} hint="Always creates items in this workspace. Messages from customers are ignored and their text is not kept" checked={form.workspaceNumber} onChange={(v) => set('workspaceNumber', v)} disabled={locked} reason={reason('workspaceNumber')} error={problems.workspaceNumber} />
         </ul>
         {!view.ownNumberConnected && (

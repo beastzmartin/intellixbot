@@ -315,7 +315,7 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
   private async channelOf(event: WhatsAppInboundEvent): Promise<AssistantChannelContext | null> {
     if (!event.phoneNumberId) return null;
     if (!event.connectionId) {
-      const platformId = this.config.get<string>('intellix.phoneNumberId', '');
+      const platformId = this.policy.platformPhoneNumberId();
       return platformId && event.phoneNumberId === platformId
         ? { kind: 'PLATFORM', receiverPhoneId: event.phoneNumberId }
         : null;

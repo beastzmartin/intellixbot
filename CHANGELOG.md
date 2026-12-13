@@ -21,6 +21,10 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Fixed — WhatsApp assistant number (`2026-12-13`)
+
+- Messages to the IntellixBot number were ignored (`UNKNOWN_RECEIVER`), because login codes leave from another number. `WHATSAPP_ASSISTANT_PHONE_NUMBER_ID` names the number members write to; replies always leave from it. Empty keeps the old behaviour. Login codes and notifications are unchanged.
+
 ### Added — WhatsApp assistant in Billing (`2026-12-13`)
 
 - **Web**: Billing has a "WhatsApp assistant" tab with the switch, price per reply, who pays the next reply, replies and cost this month. Costs must be accepted before switching on.

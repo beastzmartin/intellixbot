@@ -358,6 +358,10 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
+  WHATSAPP_ASSISTANT_PHONE_NUMBER_ID?: string;
+
+  @IsString()
+  @IsOptional()
   WHATSAPP_ASSISTANT_MEDIA_HOSTS?: string;
 
   @IsInt()
