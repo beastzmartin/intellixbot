@@ -102,8 +102,16 @@ export class TemplateMappingItemDto {
   @IsOptional() @IsString() @MaxLength(15) language?: string | null;
 }
 
+export class WhatsAppTestMessageDto {
+  /** Recipient number with country code (digits; spaces and + are ignored). */
+  @IsString() @MaxLength(20) to!: string;
+  @IsOptional() @IsString() @MaxLength(120) eventKey?: string;
+  @IsOptional() @IsString() @MaxLength(512) templateName?: string;
+  @IsOptional() @IsString() @MaxLength(15) language?: string;
+}
+
 export class TemplateMappingDto {
-  @IsArray() @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => TemplateMappingItemDto) mappings!: TemplateMappingItemDto[];
+  @IsArray() @ArrayMaxSize(300) @ValidateNested({ each: true }) @Type(() => TemplateMappingItemDto) mappings!: TemplateMappingItemDto[];
 }
 
 export class McpServerDto {

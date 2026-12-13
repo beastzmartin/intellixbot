@@ -10,11 +10,11 @@ import {UNSTABLE_usePreventRemove, useNavigation} from '@react-navigation/native
 import React, {useEffect, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
 
-import {Field} from '../../../components/forms';
 import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
+import {TextField as Field} from '../../../design/components/TextField';
 import {spacing} from '../../../design/theme';
 import {displayPrefsStore} from '../../../i18n';
 import {getFilePicker} from '../../../infrastructure/files/filePicker';

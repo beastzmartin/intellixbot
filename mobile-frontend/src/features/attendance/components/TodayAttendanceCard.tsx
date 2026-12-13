@@ -9,11 +9,12 @@ import {Chip} from '../../../design/components/Chip';
 import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {Icon} from '../../../design/components/Icon';
 import {Sheet} from '../../../design/components/Sheet';
-import {SkeletonList} from '../../../design/components/Skeleton';
+import {SkeletonBlock} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
+import {fontFamilies} from '../../../design/typography';
 import {useDisplayPrefs, useT} from '../../../i18n';
 import {scanOfficeQrCode} from '../../../infrastructure/camera/attendanceCaptureAdapter';
 import {triggerHaptic} from '../../../infrastructure/haptics/hapticsAdapter';
@@ -91,6 +92,7 @@ export function TodayAttendanceCard({
   canAct,
   online,
   compact = false,
+  hero = false,
   allowedMethods,
   policyHints,
   policyAllowances,
@@ -109,6 +111,7 @@ export function TodayAttendanceCard({
   canAct: boolean;
   online: boolean;
   compact?: boolean;
+  hero?: boolean;
   allowedMethods?: ReadonlyArray<string> | undefined;
   policyHints?: AttendancePolicyHints | undefined;
   policyAllowances?: MyAttendancePolicyAllowances | null | undefined;
@@ -456,11 +459,14 @@ export function TodayAttendanceCard({
         onPress={() => setSyncSheetOpen(true)}
         accessibilityRole="button"
         accessibilityLabel="Inspect offline attendance sync queue"
-        style={[
+        style={({pressed}) => [
           styles.syncBanner,
           {
-            backgroundColor: hasProblem ? tokens.semanticDangerSurface : tokens.semanticInfoSurface,
-            borderColor: hasProblem ? tokens.semanticDanger : tokens.borderDefault,
+            backgroundColor: pressed
+              ? tokens.surfacePressed
+              : hasProblem
+                ? tokens.semanticDangerSurface
+                : tokens.semanticInfoSurface,
           },
         ]}
       >
@@ -521,7 +527,7 @@ export function TodayAttendanceCard({
             return (
               <View
                 key={item.localMutationId}
-                style={[styles.queueCard, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+                style={[styles.queueCard, {backgroundColor: tokens.surfaceSecondary}]}
               >
                 <View style={styles.spaceBetween}>
                   <Text variant="labelSm">
@@ -581,7 +587,7 @@ export function TodayAttendanceCard({
               {today.syncedReceipts.slice(0, 6).map(r => (
                 <View
                   key={r.idempotencyKey}
-                  style={[styles.queueCard, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}
+                  style={[styles.queueCard, {backgroundColor: tokens.surfaceSecondary}]}
                 >
                   <View style={styles.spaceBetween}>
                     <Text variant="labelSm">{r.eventType.replace(/_/g, ' ')}</Text>
@@ -601,7 +607,16 @@ export function TodayAttendanceCard({
   };
 
   if (today.status === 'loading') {
-    return <SkeletonList rows={2} />;
+    return (
+      <View style={styles.wrap} accessibilityRole="progressbar" accessibilityLabel="Loading today's attendance">
+        <View style={styles.head}>
+          <SkeletonBlock width={96} height={24} round />
+          <SkeletonBlock width={104} height={26} />
+        </View>
+        <SkeletonBlock width="58%" height={12} />
+        {canAct && <SkeletonBlock width="100%" height={sizes.control.md} />}
+      </View>
+    );
   }
 
   if (today.status !== 'ready' || state == null) {
@@ -648,13 +663,20 @@ export function TodayAttendanceCard({
     }
 
     return (
-      <Text variant="bodySm" color="muted">
-        {today.status === 'offline'
-          ? 'Offline, and today’s attendance was not saved on this device.'
-          : today.status === 'denied'
-            ? 'You don’t have permission to view attendance.'
-            : today.error ?? 'Attendance couldn’t be loaded.'}
-      </Text>
+      <View style={styles.wrap}>
+        <Text variant="bodySm" color="muted" accessibilityLiveRegion="polite">
+          {today.status === 'offline'
+            ? 'Offline, and today’s attendance was not saved on this device.'
+            : today.status === 'denied'
+              ? 'You don’t have permission to view attendance.'
+              : today.error ?? 'Attendance couldn’t be loaded.'}
+        </Text>
+        {today.status === 'error' && (
+          <View style={styles.rowWrap}>
+            <Button label="Try again" variant="ghost" size="sm" onPress={today.refresh} />
+          </View>
+        )}
+      </View>
     );
   }
 
@@ -716,36 +738,263 @@ export function TodayAttendanceCard({
       ? formatTime(checkOutAt, {timeZone: prefs.workspaceTimezone, hour12: prefs.timeFormat !== '24H'})
       : null;
 
+  const workedClockText =
+    timers.workedMs > 0 || timers.liveState === 'WORKING' || timers.liveState === 'ON_BREAK'
+      ? formatTimerDuration(timers.workedMs)
+      : '00:00:00';
+  const shiftProgressRatio =
+    timers.targetMinutes > 0
+      ? Math.min(1, Math.max(0, timers.workedMinutes / timers.targetMinutes))
+      : 0;
+  const heroPrimaryButton =
+    effectiveCanAct &&
+    (state.kind === 'not-checked-in' ||
+      state.kind === 'recorded' ||
+      state.kind === 'checked-out' ||
+      record?.canCheckIn) ? (
+      <Button
+        label={
+          state.kind === 'checked-out'
+            ? t('attendance.checkInNewSession')
+            : online
+              ? t('attendance.checkIn')
+              : t('attendance.queueCheckIn')
+        }
+        size="lg"
+        loading={today.busy === 'in'}
+        disabled={today.busy != null || gpsBusy || selfieBusy || !verificationEval.canInitiatePunch}
+        onPress={() => void performPunch('in')}
+      />
+    ) : null;
+  const heroCheckOutButton =
+    effectiveCanAct && (state.kind === 'checked-in' || record?.canCheckOut) ? (
+      <Button
+        label={online ? t('attendance.checkOut') : t('attendance.queueCheckOut')}
+        variant="secondary"
+        size="lg"
+        loading={today.busy === 'out'}
+        disabled={today.busy != null || gpsBusy || selfieBusy}
+        onPress={() => void performPunch('out')}
+      />
+    ) : null;
+
+  const verificationStepNumber =
+    gpsBusy || selfieBusy
+      ? 2
+      : record?.verificationStatus === 'VERIFIED' ||
+          (verificationEval.items.length > 0 && verificationEval.canInitiatePunch)
+        ? 3
+        : 1;
+  const verificationStepLabel =
+    gpsBusy || selfieBusy
+      ? 'Step 2 of 3 · Verifying capture'
+      : record?.verificationStatus === 'VERIFIED'
+        ? 'Step 3 of 3 · Verification confirmed'
+        : verificationEval.blockingReasons.length > 0
+          ? 'Step 2 of 3 · Verification input required'
+          : 'Step 3 of 3 · Ready to punch';
+
   return (
     <View style={styles.wrap}>
-      <View style={styles.head}>
-        <View style={styles.rowGap}>
-          <StatusTag label={primaryLabel} semantic={primarySemantic} />
-          {today.pendingPunchAction != null && (
-            <StatusTag label={`Queued: ${today.pendingPunchAction.replace(/_/g, ' ')}`} semantic="info" />
-          )}
-          {record?.verificationPending && (
-            <StatusTag label={t('attendance.pendingVerification')} semantic="warning" />
-          )}
-          {record?.verificationFlagged && <StatusTag label="Flagged" semantic="danger" />}
-        </View>
+      {hero ? (
+        <View style={[styles.heroCard, {backgroundColor: tokens.surfaceInverse}]}>
+          <View style={styles.head}>
+            <View style={styles.rowGap}>
+              <StatusTag label={primaryLabel} semantic={primarySemantic} />
+              {today.pendingPunchAction != null && (
+                <StatusTag label={`Queued: ${today.pendingPunchAction.replace(/_/g, ' ')}`} semantic="info" />
+              )}
+              {record?.verificationPending && (
+                <StatusTag label={t('attendance.pendingVerification')} semantic="warning" />
+              )}
+              {record?.verificationFlagged && <StatusTag label="Flagged" semantic="danger" />}
+            </View>
+            <View style={[styles.modePill, {backgroundColor: tokens.surfaceInverseRaised}]}>
+              <Text variant="labelSm" style={{color: tokens.textInverseSecondary}}>
+                {WORK_MODE_LABEL[record?.workMode ?? workMode] ?? (record?.workMode ?? workMode).replace('_', ' ')}
+              </Text>
+            </View>
+          </View>
 
-        <Text
-          variant="numericTabular"
-          style={{color: timers.liveState === 'ON_BREAK' ? tokens.semanticWarning : tokens.textPrimary}}
-          accessibilityLabel={`Worked ${formatTimerDuration(timers.workedMs)}`}
-        >
-          {timers.workedMs > 0 || timers.liveState === 'WORKING' || timers.liveState === 'ON_BREAK'
-            ? formatTimerDuration(timers.workedMs)
-            : '00:00:00'}
-        </Text>
-      </View>
+          <View style={styles.heroTimerBlock}>
+            <Text variant="labelSm" style={{color: tokens.textInverseSecondary}}>
+              {timers.liveState === 'ON_BREAK'
+                ? `${t('attendance.breakTimer')} · ${formatTimerDuration(timers.currentBreakElapsedMs)}`
+                : isMultiSession
+                  ? `Session #${timers.sessionCount} · ${formatTimerDuration(timers.currentSessionElapsedMs)}`
+                  : 'Worked duration today'}
+            </Text>
+            <Text
+              variant="monoMetric"
+              style={[
+                styles.heroTimerText,
+                {
+                  color:
+                    timers.liveState === 'ON_BREAK' ? tokens.warningOnInverse : tokens.textInverse,
+                },
+              ]}
+              accessibilityLabel={`Worked ${formatTimerDuration(timers.workedMs)}`}
+            >
+              {workedClockText}
+            </Text>
+          </View>
+
+          {(timers.liveState === 'WORKING' || timers.liveState === 'ON_BREAK' || timers.workedMinutes > 0) && (
+            <View style={styles.heroProgressWrap}>
+              <View style={styles.spaceBetween}>
+                <Text variant="caption" style={{color: tokens.textInverseSecondary}}>
+                  Shift target {formatHoursMinutes(timers.targetMinutes)}
+                </Text>
+                <Text variant="monoSm" style={{color: tokens.brandOnInverse}}>
+                  {timers.remainingMs > 0
+                    ? `${formatHoursMinutes(Math.ceil(timers.remainingMs / 60_000))} left`
+                    : 'Target met'}
+                </Text>
+              </View>
+              <View style={[styles.heroTrack, {backgroundColor: tokens.surfaceInverseRaised}]}>
+                <View
+                  style={[
+                    styles.heroFill,
+                    {
+                      width: `${Math.round(shiftProgressRatio * 100)}%`,
+                      backgroundColor:
+                        timers.liveState === 'ON_BREAK' ? tokens.warningOnInverse : tokens.brandOnInverse,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          )}
+
+          <View style={[styles.heroMetaRow, {borderTopColor: tokens.surfaceInverseRaised}]}>
+            {shiftLabel != null && (
+              <Text variant="caption" style={{color: tokens.textInverseSecondary}} numberOfLines={1}>
+                Shift: {shiftLabel}
+              </Text>
+            )}
+            <View style={styles.rowWrap}>
+              {record != null && record.status !== 'NOT_CHECKED_IN' && (
+                <Text variant="monoSm" style={{color: tokens.textInverseSecondary}}>
+                  {formatDayKey(serverDayKey(record.date))}
+                  {inTime != null ? ` · In ${inTime}` : ''}
+                  {outTime != null ? ` · Out ${outTime}` : ''}
+                </Text>
+              )}
+              {timers.breakMinutes > 0 && (
+                <Text variant="monoSm" style={{color: tokens.textInverseSecondary}}>
+                  Break {formatHoursMinutes(timers.breakMinutes)}
+                </Text>
+              )}
+              {rawOvertimeMins > 0 && (
+                <Text variant="monoSm" style={{color: tokens.brandOnInverse}}>
+                  {t('attendance.overtimeApproved')}: {formatHoursMinutes(timers.approvedOvertimeMinutes)}
+                </Text>
+              )}
+            </View>
+            {record?.verificationStatus != null && record.verificationStatus !== 'NONE' && (
+              <Text variant="caption" style={{color: tokens.textInverseSecondary}}>
+                Verification: {record.verificationStatus.replace(/_/g, ' ')}
+                {record.riskLevel != null && record.riskLevel !== 'LOW' ? ` (${record.riskLevel} risk)` : ''}
+              </Text>
+            )}
+          </View>
+        </View>
+      ) : (
+        <>
+          <View style={styles.head}>
+            <View style={styles.rowGap}>
+              <StatusTag label={primaryLabel} semantic={primarySemantic} />
+              {today.pendingPunchAction != null && (
+                <StatusTag label={`Queued: ${today.pendingPunchAction.replace(/_/g, ' ')}`} semantic="info" />
+              )}
+              {record?.verificationPending && (
+                <StatusTag label={t('attendance.pendingVerification')} semantic="warning" />
+              )}
+              {record?.verificationFlagged && <StatusTag label="Flagged" semantic="danger" />}
+            </View>
+
+            <Text
+              variant="monoMetric"
+              style={[
+                styles.compactTimerText,
+                {color: timers.liveState === 'ON_BREAK' ? tokens.semanticWarning : tokens.textPrimary},
+              ]}
+              accessibilityLabel={`Worked ${formatTimerDuration(timers.workedMs)}`}
+            >
+              {workedClockText}
+            </Text>
+          </View>
+
+          {shiftLabel != null && (
+            <Text variant="bodySm" color="secondary">
+              Shift: {shiftLabel}
+            </Text>
+          )}
+
+          {(timers.liveState === 'WORKING' || timers.liveState === 'ON_BREAK') && (
+            <View style={styles.timerPanel}>
+              <ProgressBar
+                label={
+                  timers.liveState === 'ON_BREAK'
+                    ? `${t('attendance.breakTimer')}: ${formatTimerDuration(timers.currentBreakElapsedMs)}`
+                    : isMultiSession
+                      ? `Session #${timers.sessionCount}: ${formatTimerDuration(timers.currentSessionElapsedMs)}`
+                      : t('attendance.workingEstimate')
+                }
+                value={timers.workedMinutes}
+                max={timers.targetMinutes}
+                valueLabel={
+                  timers.remainingMs > 0
+                    ? `${formatHoursMinutes(Math.ceil(timers.remainingMs / 60_000))} left`
+                    : 'Shift target met'
+                }
+                tone={timers.liveState === 'ON_BREAK' ? 'warning' : 'brand'}
+              />
+              <View style={styles.rowWrap}>
+                {timers.breakMinutes > 0 && (
+                  <Text variant="numericTabular" color="muted">
+                    Break total: {formatHoursMinutes(timers.breakMinutes)}
+                  </Text>
+                )}
+                {rawOvertimeMins > 0 && (
+                  <Text variant="numericTabular" color="secondary">
+                    {t('attendance.overtimeRaw')}: {formatHoursMinutes(rawOvertimeMins)} ·{' '}
+                    {t('attendance.overtimeApproved')}: {formatHoursMinutes(timers.approvedOvertimeMinutes)}
+                  </Text>
+                )}
+              </View>
+            </View>
+          )}
+
+          {record != null && (
+            <View style={styles.summaryBlock}>
+              {record.status !== 'NOT_CHECKED_IN' && (
+                <Text variant="caption" color="muted">
+                  {formatDayKey(serverDayKey(record.date))}
+                  {inTime != null ? ` · In ${inTime}` : ''}
+                  {outTime != null ? ` · Out ${outTime}` : ''}
+                  {record.workMode != null ? ` · ${record.workMode.replace('_', ' ')}` : ''}
+                </Text>
+              )}
+              {record.verificationStatus != null && record.verificationStatus !== 'NONE' && (
+                <Text variant="caption" color="secondary">
+                  Verification: {record.verificationStatus.replace(/_/g, ' ')}
+                  {record.riskLevel != null && record.riskLevel !== 'LOW' ? ` (${record.riskLevel} risk)` : ''}
+                </Text>
+              )}
+            </View>
+          )}
+        </>
+      )}
 
       {governanceRestrictionReason != null && (
-        <View style={[styles.permBanner, {borderColor: tokens.semanticWarning, backgroundColor: tokens.semanticWarningSurface}]}>
-          <Text variant="labelSm" color="primary">
-            {readOnlyMode ? 'Read-Only Attendance Mode' : 'Mobile Action Restricted'}
-          </Text>
+        <View style={[styles.permBanner, {backgroundColor: tokens.semanticWarningSurface}]}>
+          <View style={styles.rowGap}>
+            <Icon name="alert" size={sizes.icon.sm} color={tokens.semanticWarning} />
+            <Text variant="labelSm" color="primary">
+              {readOnlyMode ? 'Read-Only Attendance Mode' : 'Mobile Action Restricted'}
+            </Text>
+          </View>
           <Text variant="caption" color="secondary">
             {governanceRestrictionReason}
           </Text>
@@ -758,101 +1007,10 @@ export function TodayAttendanceCard({
         </Text>
       )}
 
-      {shiftLabel != null && (
-        <Text variant="bodySm" color="secondary">
-          Shift: {shiftLabel}
-        </Text>
-      )}
-
-      {(timers.liveState === 'WORKING' || timers.liveState === 'ON_BREAK') && (
-        <View style={styles.timerPanel}>
-          <ProgressBar
-            label={
-              timers.liveState === 'ON_BREAK'
-                ? `${t('attendance.breakTimer')}: ${formatTimerDuration(timers.currentBreakElapsedMs)}`
-                : isMultiSession
-                  ? `Session #${timers.sessionCount}: ${formatTimerDuration(timers.currentSessionElapsedMs)}`
-                  : t('attendance.workingEstimate')
-            }
-            value={timers.workedMinutes}
-            max={timers.targetMinutes}
-            valueLabel={
-              timers.remainingMs > 0
-                ? `${formatHoursMinutes(Math.ceil(timers.remainingMs / 60_000))} left`
-                : 'Shift target met'
-            }
-            tone={timers.liveState === 'ON_BREAK' ? 'warning' : 'brand'}
-          />
-          <View style={styles.rowWrap}>
-            {timers.breakMinutes > 0 && (
-              <Text variant="numericTabular" color="muted">
-                Break total: {formatHoursMinutes(timers.breakMinutes)}
-              </Text>
-            )}
-            {rawOvertimeMins > 0 && (
-              <Text variant="numericTabular" color="secondary">
-                {t('attendance.overtimeRaw')}: {formatHoursMinutes(rawOvertimeMins)} ·{' '}
-                {t('attendance.overtimeApproved')}: {formatHoursMinutes(timers.approvedOvertimeMinutes)}
-              </Text>
-            )}
-          </View>
-        </View>
-      )}
-
-      {record != null && (
-        <View style={styles.summaryBlock}>
-          {record.status !== 'NOT_CHECKED_IN' && (
-            <Text variant="caption" color="muted">
-              {formatDayKey(serverDayKey(record.date))}
-              {inTime != null ? ` · In ${inTime}` : ''}
-              {outTime != null ? ` · Out ${outTime}` : ''}
-              {record.workMode != null ? ` · ${record.workMode.replace('_', ' ')}` : ''}
-            </Text>
-          )}
-          {record.verificationStatus != null && record.verificationStatus !== 'NONE' && (
-            <Text variant="caption" color="secondary">
-              Verification: {record.verificationStatus.replace(/_/g, ' ')}
-              {record.riskLevel != null && record.riskLevel !== 'LOW' ? ` (${record.riskLevel} risk)` : ''}
-            </Text>
-          )}
-        </View>
-      )}
-
-      {effectiveCanAct && (
-        <View style={styles.rowWrap}>
-          {(state.kind === 'not-checked-in' ||
-            state.kind === 'recorded' ||
-            state.kind === 'checked-out' ||
-            record?.canCheckIn) && (
-            <Button
-              label={
-                state.kind === 'checked-out'
-                  ? t('attendance.checkInNewSession')
-                  : online
-                    ? t('attendance.checkIn')
-                    : t('attendance.queueCheckIn')
-              }
-              size="lg"
-              loading={today.busy === 'in'}
-              disabled={
-                today.busy != null ||
-                gpsBusy ||
-                selfieBusy ||
-                !verificationEval.canInitiatePunch
-              }
-              onPress={() => void performPunch('in')}
-            />
-          )}
-          {(state.kind === 'checked-in' || record?.canCheckOut) && (
-            <Button
-              label={online ? t('attendance.checkOut') : t('attendance.queueCheckOut')}
-              variant="secondary"
-              size="lg"
-              loading={today.busy === 'out'}
-              disabled={today.busy != null || gpsBusy || selfieBusy}
-              onPress={() => void performPunch('out')}
-            />
-          )}
+      {effectiveCanAct && (heroPrimaryButton != null || heroCheckOutButton != null) && (
+        <View style={styles.actionRow}>
+          {heroPrimaryButton != null && <View style={styles.actionCell}>{heroPrimaryButton}</View>}
+          {heroCheckOutButton != null && <View style={styles.actionCell}>{heroCheckOutButton}</View>}
         </View>
       )}
 
@@ -900,7 +1058,7 @@ export function TodayAttendanceCard({
           expanded={moreOptionsOpen || !verificationEval.canInitiatePunch}
           onToggle={() => setMoreOptionsOpen(v => !v)}
         >
-          <View style={[styles.panelBox, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+          <View style={[styles.panelBox, {backgroundColor: tokens.surfaceSecondary}]}>
             <Text variant="labelSm" color="secondary">
               Work mode
             </Text>
@@ -918,9 +1076,21 @@ export function TodayAttendanceCard({
 
             {verificationEval.items.length > 0 && (
               <>
-                <Text variant="labelSm" color="secondary" style={styles.sectionTop}>
-                  {t('attendance.verificationChecklist')} ({currentAction === 'CHECK_OUT' ? 'Check out' : 'Check in'})
-                </Text>
+                <View style={styles.verificationStepBar}>
+                  <Text variant="labelSm" color="secondary">
+                    {t('attendance.verificationChecklist')} ({currentAction === 'CHECK_OUT' ? 'Check out' : 'Check in'})
+                  </Text>
+                  <StatusTag
+                    label={verificationStepLabel}
+                    semantic={
+                      verificationStepNumber === 3 && record?.verificationStatus === 'VERIFIED'
+                        ? 'success'
+                        : verificationEval.blockingReasons.length > 0
+                          ? 'warning'
+                          : 'info'
+                    }
+                  />
+                </View>
                 {verificationEval.combinations.length > 1 && (
                   <Text variant="caption" color="muted">
                     Complete any option:{' '}
@@ -1044,10 +1214,13 @@ export function TodayAttendanceCard({
       )}
 
       {permissionBanner != null && (
-        <View style={[styles.permBanner, {borderColor: tokens.semanticWarning, backgroundColor: tokens.semanticWarningSurface}]}>
-          <Text variant="labelSm" color="primary">
-            {permissionBanner.title}
-          </Text>
+        <View style={[styles.permBanner, {backgroundColor: tokens.semanticWarningSurface}]}>
+          <View style={styles.rowGap}>
+            <Icon name="alert" size={sizes.icon.sm} color={tokens.semanticWarning} />
+            <Text variant="labelSm" color="primary">
+              {permissionBanner.title}
+            </Text>
+          </View>
           <Text variant="caption" color="secondary">
             {permissionBanner.message}
           </Text>
@@ -1122,6 +1295,64 @@ type VerificationRequirementItemFix = ReturnType<
 
 const styles = StyleSheet.create({
   wrap: {gap: spacing.sm},
+  heroCard: {
+    borderRadius: radius.xl,
+    padding: spacing.base,
+    gap: spacing.md,
+  },
+  modePill: {
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+  },
+  heroTimerBlock: {
+    gap: 4,
+  },
+  heroTimerText: {
+    fontFamily: fontFamilies.monoMedium,
+    fontSize: 36,
+    lineHeight: 42,
+    letterSpacing: -0.6,
+  },
+  compactTimerText: {
+    fontFamily: fontFamilies.monoMedium,
+    fontSize: 22,
+    lineHeight: 28,
+  },
+  heroProgressWrap: {
+    gap: 6,
+  },
+  heroTrack: {
+    height: 6,
+    borderRadius: radius.full,
+    overflow: 'hidden',
+  },
+  heroFill: {
+    height: '100%',
+    borderRadius: radius.full,
+  },
+  heroMetaRow: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: spacing.sm,
+    gap: 4,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  actionCell: {
+    flexGrow: 1,
+    minWidth: 140,
+  },
+  verificationStepBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+    marginTop: spacing.xs,
+  },
   head: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1137,9 +1368,8 @@ const styles = StyleSheet.create({
   summaryBlock: {gap: 2},
   breakBlock: {gap: spacing.xs, paddingTop: spacing.xs},
   panelBox: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
-    padding: spacing.sm,
+    padding: spacing.md,
     gap: spacing.xs,
   },
   sectionTop: {marginTop: spacing.xs},
@@ -1153,19 +1383,16 @@ const styles = StyleSheet.create({
   },
   fallbackBox: {gap: spacing.xs, paddingTop: spacing.xs},
   permBanner: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
     padding: spacing.sm,
     gap: spacing.xs,
   },
   syncBanner: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
     padding: spacing.sm,
   },
   sheetBody: {padding: spacing.base, gap: spacing.sm},
   queueCard: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
     padding: spacing.sm,
     gap: spacing.xs,

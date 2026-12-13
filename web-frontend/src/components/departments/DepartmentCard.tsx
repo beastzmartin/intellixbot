@@ -18,6 +18,10 @@ import { Department } from '@/types/department';
 import { Badge, type BadgeProps } from '@/components/ui/Badge';
 import { humanize } from '@/lib/tasks/task-format';
 import { cn } from '@/lib/utils';
+import { AvatarStack } from '@/components/workspace-ui/AvatarStack';
+import { ProgressBar } from '@/components/workspace-ui/ProgressBar';
+import { StatusPill } from '@/components/workspace-ui/StatusPill';
+import { Avatar } from '@/components/ui/Avatar';
 
 interface DepartmentCardProps {
   department: Department;
@@ -27,6 +31,8 @@ interface DepartmentCardProps {
   onChangeHead: (dept: Department) => void;
   onArchive: (dept: Department) => void;
   onDelete: (dept: Department) => void;
+  /** Opens the task composer with this department preset (shown when given). */
+  onAssignTask?: (dept: Department) => void;
 }
 
 const STATUS_BADGE_VARIANT: Record<string, BadgeProps['variant']> = {
@@ -43,6 +49,7 @@ export function DepartmentCard({
   onChangeHead,
   onArchive,
   onDelete,
+  onAssignTask,
 }: DepartmentCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -269,106 +276,79 @@ export function DepartmentCard({
     );
   }
 
+  const people = (department.members || []).map((m) => ({ id: m.userId, name: m.user?.displayName || 'Member', avatarUrl: m.user?.avatarUrl }));
+  const openTasks = metrics.pendingTasks;
+
   return (
-    <div className="flex flex-col justify-between rounded-xl border border-border bg-surface p-5 transition-colors hover:border-border-strong">
-      <div>
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-3">
-            <div
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border"
-              style={{
-                backgroundColor: `${accentColor}16`,
-                borderColor: `${accentColor}3d`,
-                color: accentColor,
-              }}
-            >
-              <Building2 className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <Link
-                  href={`/departments/${id}`}
-                  className="truncate text-[15px] font-medium text-foreground transition-colors hover:text-primary-ink"
-                >
-                  {name}
-                </Link>
-                <span className="shrink-0 rounded border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground tabular-nums">
-                  {code}
-                </span>
-              </div>
-              <div className="mt-1">
-                <Badge variant={badgeVariant}>{humanize(status)}</Badge>
-              </div>
-            </div>
-          </div>
-
-          {renderMenu()}
+    <article className="group flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 transition-colors duration-150 hover:border-border-strong">
+      <div className="flex items-start gap-3">
+        <div
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
+          style={{ backgroundColor: `${accentColor}16`, borderColor: `${accentColor}3d`, color: accentColor }}
+          aria-hidden="true"
+        >
+          <Building2 className="h-[18px] w-[18px]" />
         </div>
-
-        <p className="mt-3 min-h-[34px] line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-          {description || 'No department description provided.'}
-        </p>
-
-        <div className="flex items-center justify-between border-b border-border-subtle pb-3 pt-4 text-xs">
-          <div className="min-w-0">
-            <span className="block text-[11px] text-muted-foreground">Department head</span>
-            <span className="mt-0.5 block truncate font-medium text-foreground">
-              {manager ? manager.displayName : 'Not assigned'}
-            </span>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5 tabular-nums text-muted-foreground">
-            <Users className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="font-medium text-foreground">{memberCount}</span>
-            <span>members</span>
-          </div>
+        <div className="min-w-0 flex-1">
+          <Link href={`/departments/${id}`} className="block truncate text-sm font-semibold text-foreground hover:text-primary-ink">
+            {name}
+          </Link>
+          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="font-mono text-[11px]">{code}</span>
+            <span aria-hidden>·</span>
+            <span className="tabular-nums">{memberCount} {memberCount === 1 ? 'member' : 'members'}</span>
+          </p>
         </div>
+        {status !== 'ACTIVE' && <StatusPill tone={status === 'ARCHIVED' ? 'warning' : 'neutral'} label={humanize(status)} />}
+        {renderMenu()}
       </div>
 
-      <div className="pt-3.5">
-        <div className="mb-1.5 flex items-center justify-between text-xs tabular-nums">
-          <span className="text-muted-foreground">Task completion</span>
-          <span className="font-medium text-foreground">{metrics.completionRate}%</span>
-        </div>
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full bg-primary transition-[width] duration-200 ease-unslop"
-            style={{ width: `${clampedRate}%` }}
-          />
-        </div>
+      {description?.trim() && <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{description}</p>}
 
-        <div className="mt-3.5 grid grid-cols-4 gap-2 text-center">
-          <div className="rounded-lg border border-border-subtle bg-muted/50 px-1.5 py-1.5">
-            <span className="block text-xs font-semibold text-foreground tabular-nums">
-              {metrics.totalTasks}
-            </span>
-            <span className="text-[11px] text-muted-foreground">Total</span>
-          </div>
-          <div className="rounded-lg border border-border-subtle bg-muted/50 px-1.5 py-1.5">
-            <span className="block text-xs font-semibold text-warning tabular-nums">
-              {metrics.pendingTasks}
-            </span>
-            <span className="text-[11px] text-muted-foreground">Pending</span>
-          </div>
-          <div className="rounded-lg border border-border-subtle bg-muted/50 px-1.5 py-1.5">
-            <span className="block text-xs font-semibold text-success tabular-nums">
-              {metrics.completedTasks}
-            </span>
-            <span className="text-[11px] text-muted-foreground">Done</span>
-          </div>
-          <div className="rounded-lg border border-border-subtle bg-muted/50 px-1.5 py-1.5">
-            <span
-              className={cn(
-                'block text-xs font-semibold tabular-nums',
-                metrics.overdueTasks > 0 ? 'text-destructive' : 'text-muted-foreground',
-              )}
+      <div className="space-y-1.5">
+        {metrics.totalTasks > 0 ? (
+          <>
+            <ProgressBar value={clampedRate} label={`${name} task completion`} />
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+              <span>{openTasks} open</span>
+              {metrics.overdueTasks > 0 && <span className="text-destructive-ink">{metrics.overdueTasks} overdue</span>}
+              <span>{metrics.completedTasks} done</span>
+            </p>
+          </>
+        ) : (
+          <p className="text-xs text-muted-foreground">No tasks yet</p>
+        )}
+      </div>
+
+      <div className="mt-auto flex items-center justify-between gap-3 border-t border-border pt-3 text-xs">
+        <div className="flex min-w-0 items-center gap-2">
+          {manager ? (
+            <>
+              <Avatar src={manager.avatarUrl} name={manager.displayName} size="sm" className="h-6 w-6 text-[10px]" />
+              <span className="min-w-0">
+                <span className="block truncate font-medium text-foreground">{manager.displayName}</span>
+                <span className="block text-[11px] text-muted-foreground">Head</span>
+              </span>
+            </>
+          ) : (
+            <span className="text-muted-foreground">No head assigned</span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <AvatarStack people={people} max={3} />
+          {onAssignTask && status === 'ACTIVE' && (
+            <button
+              type="button"
+              onClick={() => onAssignTask(department)}
+              aria-label={`Assign a task to ${name}`}
+              title="Assign task"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {metrics.overdueTasks}
-            </span>
-            <span className="text-[11px] text-muted-foreground">Overdue</span>
-          </div>
+              <ListTodo className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
-    </div>
+    </article>
   );
 }

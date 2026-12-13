@@ -27,13 +27,14 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import { TaskItem, TaskStatus, tasksApi } from '@/lib/api/tasks.api';
+import { TaskActionCapabilities, TaskItem, TaskStatus, tasksApi } from '@/lib/api/tasks.api';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
 
 export interface TaskMoreActionsMenuProps {
   task: TaskItem;
   workspaceId: string;
   statuses?: TaskStatus[];
+  actionCapabilities?: Partial<TaskActionCapabilities> | null;
   triggerClassName?: string;
   align?: 'left' | 'right';
   isFavorite?: boolean;
@@ -58,6 +59,7 @@ export interface TaskMoreActionsMenuProps {
 export function TaskMoreActionsMenu({
   task,
   statuses = [],
+  actionCapabilities,
   triggerClassName,
   align = 'right',
   isFavorite = false,
@@ -137,6 +139,20 @@ export function TaskMoreActionsMenu({
   const isDone = task.status?.category === 'DONE';
   const isArchived = Boolean(task.isArchived);
   const isRecurring = Boolean(task.recurrenceRule || task.isRecurrenceOccurrence || task.recurrenceSeriesId);
+  const caps = actionCapabilities ?? task.actionCapabilities ?? null;
+  const allow = (v?: boolean) => v !== false;
+  const canUpdate = allow(caps?.canUpdate);
+  const canAssign = allow(caps?.canAssign);
+  const canComplete = allow(caps?.canComplete);
+  const canReopen = allow(caps?.canReopen);
+  const canArchive = allow(caps?.canArchive);
+  const canRestore = allow(caps?.canRestore);
+  const canDelete = allow(caps?.canDelete);
+  const canDuplicate = allow(caps?.canDuplicate);
+  const canManageChecklists = allow(caps?.canManageChecklists);
+  const canSubmitProof = allow(caps?.canSubmitProof);
+  const canTrackTime = allow(caps?.canTrackTime);
+  const canAccessApproval = allow(caps?.canSubmitApproval) || allow(caps?.canApproveTask);
 
   return (
     <div ref={rootRef} className="relative inline-block">
@@ -177,7 +193,7 @@ export function TaskMoreActionsMenu({
           )}
 
           {/* 2. Edit Task (Full Modal) */}
-          {onOpenEditModal && (
+          {onOpenEditModal && canUpdate && (
             <button
               type="button"
               onClick={() => {
@@ -191,6 +207,7 @@ export function TaskMoreActionsMenu({
           )}
 
           {/* 3. Rename Task */}
+          {canUpdate && (
           <button
             type="button"
             disabled={busy}
@@ -214,10 +231,12 @@ export function TaskMoreActionsMenu({
           >
             <Edit3 className="h-3.5 w-3.5 text-muted-foreground" /> Quick Rename
           </button>
+          )}
 
           <div className="my-1 border-t border-border" />
 
           {/* 4. Change Status */}
+          {canUpdate && (
           <button
             type="button"
             onClick={() => setSubMenu((m) => (m === 'status' ? 'none' : 'status'))}
@@ -228,9 +247,12 @@ export function TaskMoreActionsMenu({
             </span>
             <span className="text-[10px] text-muted-foreground">{task.status?.name}</span>
           </button>
-          {subMenu === 'status' && statuses.length > 0 && (
+          )}
+          {canUpdate && subMenu === 'status' && statuses.length > 0 && (
             <div className="ml-4 my-1 pl-2 border-l border-border space-y-0.5">
-              {statuses.map((st) => (
+              {statuses
+                .filter((st) => st.category !== 'DONE' || canComplete)
+                .map((st) => (
                 <button
                   key={st.id}
                   type="button"
@@ -256,6 +278,7 @@ export function TaskMoreActionsMenu({
           )}
 
           {/* 5. Change Priority */}
+          {canUpdate && (
           <button
             type="button"
             onClick={() => setSubMenu((m) => (m === 'priority' ? 'none' : 'priority'))}
@@ -266,7 +289,8 @@ export function TaskMoreActionsMenu({
             </span>
             <span className="text-[10px] text-muted-foreground">{task.priority}</span>
           </button>
-          {subMenu === 'priority' && (
+          )}
+          {canUpdate && subMenu === 'priority' && (
             <div className="ml-4 my-1 pl-2 border-l border-border space-y-0.5">
               {(['URGENT', 'HIGH', 'MEDIUM', 'LOW', 'NONE'] as const).map((p) => (
                 <button
@@ -293,6 +317,7 @@ export function TaskMoreActionsMenu({
           )}
 
           {/* 6. Change Due Date */}
+          {canUpdate && (
           <button
             type="button"
             onClick={() => setSubMenu((m) => (m === 'dueDate' ? 'none' : 'dueDate'))}
@@ -305,7 +330,8 @@ export function TaskMoreActionsMenu({
               {task.dueDate ? new Date(task.dueDate).toLocaleDateString() : 'None'}
             </span>
           </button>
-          {subMenu === 'dueDate' && (
+          )}
+          {canUpdate && subMenu === 'dueDate' && (
             <div className="p-2 mx-1 my-1 rounded-lg border border-border bg-muted/40 space-y-1.5">
               <input
                 type="date"
@@ -353,7 +379,7 @@ export function TaskMoreActionsMenu({
           )}
 
           {/* 7. Assign / Reassign */}
-          {onOpenAssignees && (
+          {onOpenAssignees && canAssign && (
             <button
               type="button"
               onClick={() => {
@@ -367,7 +393,7 @@ export function TaskMoreActionsMenu({
           )}
 
           {/* 8. Add Subtask */}
-          {onOpenAddSubtask && (
+          {onOpenAddSubtask && canDuplicate && (
             <button
               type="button"
               onClick={() => {
@@ -381,7 +407,7 @@ export function TaskMoreActionsMenu({
           )}
 
           {/* 9. Manage Checklists */}
-          {onOpenChecklists && (
+          {onOpenChecklists && canManageChecklists && (
             <button
               type="button"
               onClick={() => {
@@ -397,6 +423,7 @@ export function TaskMoreActionsMenu({
           <div className="my-1 border-t border-border" />
 
           {/* 10. Mark Complete / Reopen */}
+          {(isDone ? canReopen : canComplete) && (
           <button
             type="button"
             disabled={busy}
@@ -421,9 +448,10 @@ export function TaskMoreActionsMenu({
               </>
             )}
           </button>
+          )}
 
           {/* 11. Request / Review Approval */}
-          {onOpenApproval && (
+          {onOpenApproval && canAccessApproval && (
             <button
               type="button"
               onClick={() => {
@@ -437,7 +465,7 @@ export function TaskMoreActionsMenu({
           )}
 
           {/* 12. Submit Completion Proof */}
-          {onOpenProofModal && (
+          {onOpenProofModal && canSubmitProof && (
             <button
               type="button"
               onClick={() => {
@@ -451,6 +479,7 @@ export function TaskMoreActionsMenu({
           )}
 
           {/* 13. Duplicate */}
+          {canDuplicate && (
           <button
             type="button"
             onClick={() => {
@@ -469,9 +498,10 @@ export function TaskMoreActionsMenu({
           >
             <Copy className="h-3.5 w-3.5 text-muted-foreground" /> Duplicate Task
           </button>
+          )}
 
           {/* 14. Move */}
-          {onOpenMoveModal && (
+          {onOpenMoveModal && canUpdate && (
             <button
               type="button"
               onClick={() => {
@@ -485,6 +515,7 @@ export function TaskMoreActionsMenu({
           )}
 
           {/* 15. Toggle Until Done */}
+          {canUpdate && (
           <button
             type="button"
             disabled={busy}
@@ -504,6 +535,7 @@ export function TaskMoreActionsMenu({
             </span>
             <span className="text-[10px] text-primary">{task.untilDone ? 'On' : 'Off'}</span>
           </button>
+          )}
 
           {/* 16. Favorite / Pin */}
           {onToggleFavorite && (
@@ -537,7 +569,7 @@ export function TaskMoreActionsMenu({
           </button>
 
           {/* 18. Next Recurring Occurrence */}
-          {isRecurring && (
+          {isRecurring && canDuplicate && (
             <button
               type="button"
               disabled={busy}
@@ -555,6 +587,7 @@ export function TaskMoreActionsMenu({
           )}
 
           {/* 19. Start Timer / Log Time */}
+          {canTrackTime && (
           <button
             type="button"
             onClick={() => {
@@ -577,9 +610,10 @@ export function TaskMoreActionsMenu({
             )}
             {onOpenLogTimeModal ? 'Log Time Entry' : 'Start Timer'}
           </button>
+          )}
 
           {/* 20. Manage Labels */}
-          {onOpenLabels && (
+          {onOpenLabels && canUpdate && (
             <button
               type="button"
               onClick={() => {
@@ -607,9 +641,10 @@ export function TaskMoreActionsMenu({
             <Share2 className="h-3.5 w-3.5 text-muted-foreground" /> Copy Task Link
           </button>
 
-          <div className="my-1 border-t border-border" />
+          {(canArchive || canRestore || canDelete) && <div className="my-1 border-t border-border" />}
 
           {/* 22. Archive / Restore */}
+          {(isArchived ? canRestore : canArchive) && (
           <button
             type="button"
             disabled={busy}
@@ -639,8 +674,10 @@ export function TaskMoreActionsMenu({
               </>
             )}
           </button>
+          )}
 
           {/* 23. Move to Trash */}
+          {canDelete && (
           <button
             type="button"
             disabled={busy}
@@ -657,6 +694,7 @@ export function TaskMoreActionsMenu({
           >
             <Trash2 className="h-3.5 w-3.5" /> Move to Trash
           </button>
+          )}
         </div>
       )}
       {completionGate.renderGateModals()}

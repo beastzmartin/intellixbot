@@ -17,6 +17,7 @@ import {
   Square,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { Badge } from '@/components/ui/Badge';
 import { AttendanceCommandCenterOverviewResponse } from '@/lib/api/hr.api';
 
@@ -55,6 +56,9 @@ export function EmployeeSelfServiceCommandWidget({
   onOpenSelfieModal,
   onOpenRegularization,
 }: Props) {
+  const { hasPermission, isModuleEnabled } = useWorkspace();
+  // DEC-337: the shift planner lives in HRMS; plain members (no hrms.view) do not get the link.
+  const canOpenHrmsSchedule = isModuleEnabled('hrms') && hasPermission('hrms.view');
   const [breakCategory, setBreakCategory] = useState('LUNCH');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -365,12 +369,14 @@ export function EmployeeSelfServiceCommandWidget({
           >
             Apply leave
           </Link>
-          <Link
-            href="/hrms/shifts"
-            className="inline-flex items-center h-8 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground rounded-lg hover:bg-surface-hover"
-          >
-            My schedule
-          </Link>
+          {canOpenHrmsSchedule && (
+            <Link
+              href="/hrms/shifts"
+              className="inline-flex items-center h-8 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground rounded-lg hover:bg-surface-hover"
+            >
+              My schedule
+            </Link>
+          )}
         </div>
       </div>
     </section>

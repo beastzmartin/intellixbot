@@ -4,7 +4,6 @@ import Svg, {Rect} from 'react-native-svg';
 
 import {Text} from '../../design/components/Text';
 import {radius, spacing, useTheme} from '../../design/theme';
-import {fontFamilies} from '../../design/typography';
 
 import {describeSeries, formatNumber, safeValue, type ChartDatum} from './chartMath';
 
@@ -59,7 +58,7 @@ export function BarChart({
               <View style={styles.track} onLayout={index === 0 ? onTrackLayout : undefined}>
                 {trackWidth > 0 && (
                   <Svg width={trackWidth} height={8}>
-                    <Rect x={0} y={0} width={trackWidth} height={8} rx={4} fill={tokens.surfaceElevated} />
+                    <Rect x={0} y={0} width={trackWidth} height={8} rx={4} fill={tokens.chartTrack} />
                     {barW > 0 && (
                       <Rect
                         x={0}
@@ -91,5 +90,5 @@ const styles = StyleSheet.create({
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 28, paddingHorizontal: spacing.xs, borderRadius: radius.sm},
   label: {width: 96},
   track: {flex: 1, height: 8},
-  value: {width: 48, textAlign: 'right', fontFamily: fontFamilies.monoRegular, fontVariant: ['tabular-nums']},
+  value: {width: 48, textAlign: 'right', fontVariant: ['tabular-nums']},
 });

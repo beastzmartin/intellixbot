@@ -12,7 +12,7 @@ import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag, type StatusSemantic} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {
   decideFieldAuthorizationMobile,
@@ -220,7 +220,16 @@ export function MobileTeamFieldBoardPanel({
                 onPress={() => void inspectEmployeeTimeline(row.employeeId, row.fullName)}
                 accessibilityRole="button"
                 accessibilityLabel={`Inspect field timeline for ${row.fullName}`}
-                style={[styles.card, {borderColor: tokens.borderDefault}]}
+                style={({pressed}) => [
+                  styles.card,
+                  {
+                    backgroundColor: pressed
+                      ? tokens.surfacePressed
+                      : tokens.surface === tokens.surfaceSecondary
+                        ? tokens.surfaceElevated
+                        : tokens.surface,
+                  },
+                ]}
               >
                 <View style={styles.rowBetween}>
                   <Text variant="labelMd" style={styles.flexOne}>
@@ -266,7 +275,18 @@ export function MobileTeamFieldBoardPanel({
             </Text>
           ) : (
             pendingAuths.map(auth => (
-              <View key={auth.id} style={[styles.card, {borderColor: tokens.borderDefault}]}>
+              <View
+                key={auth.id}
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor:
+                      tokens.surface === tokens.surfaceSecondary
+                        ? tokens.surfaceElevated
+                        : tokens.surface,
+                  },
+                ]}
+              >
                 <View style={styles.rowBetween}>
                   <Text variant="labelMd" style={styles.flexOne}>
                     {auth.label}
@@ -354,7 +374,7 @@ export function MobileTeamFieldBoardPanel({
                       const vStatus = String(v.status ?? '');
                       const verified = Boolean(v.supervisorVerifiedAt);
                       return (
-                        <View key={vId} style={[styles.card, {borderColor: tokens.hairline}]}>
+                        <View key={vId} style={[styles.card, {backgroundColor: tokens.surfaceSecondary}]}>
                           <ListRow title={String(v.title ?? 'Client Visit')} subtitle={`Status: ${vStatus}${verified ? ' · Verified' : ''}`} />
                           {canApprove && !verified && vStatus === 'COMPLETED' && (
                             <Button
@@ -394,7 +414,7 @@ const styles = StyleSheet.create({
   root: {gap: spacing.md},
   panelBody: {gap: spacing.sm},
   chipWrap: {flexDirection: 'row', gap: spacing.xs, paddingBottom: spacing.xs},
-  card: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs},
+  card: {borderRadius: radius.md, padding: spacing.md, gap: spacing.xs},
   rowBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.xs},
   flexOne: {flex: 1},
   btnRow: {flexDirection: 'row', gap: spacing.sm},

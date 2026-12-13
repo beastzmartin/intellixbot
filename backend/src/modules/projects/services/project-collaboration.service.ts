@@ -12,6 +12,7 @@ import { AuditService } from '../../audit/audit.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { assertTaskReadable } from '../../tasks/services/task-read-policy.helper';
 import { ProjectAccessService, ProjectRoleType } from './project-access.service';
 import { ProjectProgressService } from './project-progress.service';
 import {
@@ -325,6 +326,8 @@ export class ProjectCollaborationService {
         });
         addedMembers.push(created);
       }
+
+      await this.authz?.invalidateAndNotify?.(project.workspaceId, input.userId, userId, 'PROJECT_MEMBERSHIP_CHANGED', true);
 
       await this.prisma.projectMemberHistory.create({
         data: {
@@ -1490,9 +1493,28 @@ export class ProjectCollaborationService {
 
     const taskFile = await this.prisma.taskAttachment.findUnique({
       where: { id: fileId },
-      include: { task: { select: { projectId: true } } },
+      include: {
+        task: {
+          select: {
+            id: true,
+            workspaceId: true,
+            projectId: true,
+            parentTaskId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            deletedAt: true,
+          },
+        },
+      },
     });
-    if (taskFile && !taskFile.deletedAt && taskFile.task?.projectId === projectId) {
+    if (taskFile && !taskFile.deletedAt && taskFile.task && !taskFile.task.deletedAt && taskFile.task.projectId === projectId) {
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.access, devStore: this.devStore },
+        userId,
+        taskFile.task,
+        { permission: PermissionKey.ATTACHMENT_READ },
+      );
       let buffer: Buffer | null = null;
       if (this.platformStorage && taskFile.storageKey) {
         buffer = await this.platformStorage

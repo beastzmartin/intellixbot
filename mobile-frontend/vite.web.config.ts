@@ -1,7 +1,30 @@
 import path from 'node:path';
 
 import react from '@vitejs/plugin-react';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
+
+/**
+ * Libraries such as @react-navigation/elements load images with `require('./icon.png')`. In the
+ * pre-bundled deps that require returns the module namespace (`{default: url}`), which
+ * react-native-web's Image ignores, so the stack header's back arrow rendered blank in the preview.
+ * Also exporting `uri` turns that namespace into a valid `{uri}` image source. Preview only.
+ */
+function reactNativeImageUri(): Plugin {
+  return {
+    name: 'rn-web-image-uri',
+    enforce: 'post',
+    transform(code, id) {
+      if (!/node_modules\/.+\.(png|jpe?g|gif|webp)(\?|$)/.test(id)) {
+        return null;
+      }
+      const match = /^export default (.+?);?\s*$/s.exec(code);
+      if (match == null) {
+        return null;
+      }
+      return {code: `const __src = ${match[1]};\nexport default __src;\nexport const uri = __src;\n`, map: null};
+    },
+  };
+}
 
 /**
  * Backend the preview proxies /api and /socket.io to. Default: local backend.
@@ -11,7 +34,7 @@ const apiProxyTarget = (process.env.API_PROXY_TARGET || 'http://localhost:4000')
 
 export default defineConfig({
   root: path.resolve(__dirname, 'web-preview'),
-  plugins: [react()],
+  plugins: [react(), reactNativeImageUri()],
   define: {
     __DEV__: true,
     global: 'globalThis',

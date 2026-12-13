@@ -1,10 +1,12 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { ConnectionsService } from '../core/connections.service';
 import { HubActor } from '../core/hub-util';
 import {
+  WhatsAppTestMessageDto,
   ActivityQueryDto,
   CapabilityUpdateDto,
   CreateMcpTokenDto,
@@ -145,6 +147,13 @@ export class WorkspaceIntegrationsController {
   @Get('whatsapp/:id/mapping')
   mapping(@CurrentUser('id') userId: string, @Param('workspaceId', ParseUUIDPipe) ws: string, @Param('id', ParseUUIDPipe) id: string) {
     return this.whatsapp.mappingView(userId, ws, id);
+  }
+
+  @Post('whatsapp/:id/test-message')
+  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  @ApiOperation({ summary: 'Send one approved template from the workspace\'s own number (never the official sender)' })
+  testWhatsApp(@CurrentUser() user: any, @Req() req: any, @Param('workspaceId', ParseUUIDPipe) ws: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: WhatsAppTestMessageDto) {
+    return this.whatsapp.sendTestMessage(actorOf(user, req), ws, id, dto);
   }
 
   @Put('whatsapp/:id/mapping')

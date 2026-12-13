@@ -1,4 +1,4 @@
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
@@ -163,6 +163,7 @@ export class ReportFilterQueryDto {
     }
     return undefined;
   })
+  @IsArray()
   customFieldFilters?: CustomFieldFilterInput[];
 
   @IsOptional()
@@ -251,6 +252,8 @@ export class CreateReportDefinitionDto {
   queryConfig!: Record<string, any>;
 
   @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
   columnsConfig?: string[];
 
   @IsString()
@@ -292,6 +295,8 @@ export class UpdateReportDefinitionDto {
   queryConfig?: Record<string, any>;
 
   @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
   columnsConfig?: string[];
 
   @IsString()
@@ -317,12 +322,21 @@ export class RunReportDto {
   filterOverrides?: Record<string, any>;
 
   @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
   limit?: number;
 
   @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
   page?: number;
 
   @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
   pageSize?: number;
 
   @IsOptional()

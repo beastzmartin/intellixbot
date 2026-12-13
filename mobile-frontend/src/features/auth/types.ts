@@ -50,6 +50,7 @@ export interface LinkChallengeDisplay {
 export interface AuthCoordinatorState {
   readonly phase: AuthPhase;
   readonly providers: ReadonlyArray<AuthProvider> | null;
+  readonly registrationEnabled?: boolean | undefined;
   readonly maskedDestination: string | null;
   readonly otpChannel: OtpChannel | null;
   readonly otpExpiresAt: number | null;

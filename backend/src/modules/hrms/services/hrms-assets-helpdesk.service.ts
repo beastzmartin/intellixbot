@@ -11,7 +11,8 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { SecretBoxService } from '../../auth/services/secret-box.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
+import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
 import {
   AssignOrTransferAssetDto,
   CreateGrievanceDto,
@@ -34,6 +35,7 @@ export class HrmsAssetsHelpdeskService {
     private readonly secretBox: SecretBoxService,
     @Optional() private readonly storage?: PlatformStorageService,
     @Optional() private readonly notifications?: NotificationEngineService,
+    @Optional() private readonly tenantSecurity?: TenantSecurityService,
   ) {}
 
   private sealGrievance(workspaceId: string, id: string, field: string, plain: string): string {
@@ -106,8 +108,26 @@ export class HrmsAssetsHelpdeskService {
       notes: dto.notes?.trim() || null,
     };
 
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'hrmsBranch', ids: [dto.branchId], field: 'branchId' },
+      ]);
+    } else if (dto.branchId && typeof (this.prisma as any).hrmsBranch?.findFirst === 'function') {
+      const branch = await (this.prisma as any).hrmsBranch.findFirst({ where: { id: dto.branchId, workspaceId }, select: { id: true } });
+      if (!branch) throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'Invalid branchId for this workspace.' });
+    }
+
     const row = dto.id
-      ? await this.prisma.hrmsAsset.update({ where: { id: dto.id }, data })
+      ? this.tenantSecurity
+        ? await this.tenantSecurity.atomicUpdateInWorkspace<any>('hrmsAsset', dto.id, workspaceId, data, {
+            resourceLabel: 'Asset',
+            code: 'ASSET_NOT_FOUND',
+          })
+        : await (async () => {
+            const existing = await this.prisma.hrmsAsset.findFirst({ where: { id: dto.id, workspaceId } });
+            if (!existing) throw new NotFoundException({ code: 'ASSET_NOT_FOUND', message: 'Asset not found in this workspace.' });
+            return this.prisma.hrmsAsset.update({ where: { id: existing.id }, data });
+          })()
       : await this.prisma.hrmsAsset.upsert({
           where: { workspaceId_assetTag: { workspaceId, assetTag } },
           create: { workspaceId, assetTag, status: 'AVAILABLE', ...data },
@@ -127,7 +147,7 @@ export class HrmsAssetsHelpdeskService {
   }
 
   async assignOrTransferAsset(actorId: string, workspaceId: string, assetId: string, dto: AssignOrTransferAssetDto) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_ASSETS_MANAGE, {
+    const auth = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_ASSETS_MANAGE, {
       write: true,
       feature: 'hrms_assets',
     });
@@ -137,6 +157,15 @@ export class HrmsAssetsHelpdeskService {
     ]);
     if (!asset) throw new NotFoundException({ code: 'ASSET_NOT_FOUND', message: 'Asset not found.' });
     if (!targetEmp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Target employee not found.' });
+    if (!auth.isOwner && auth.scope !== PermissionScope.ALL) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null && !visible.includes(targetEmp.id)) {
+        throw new ForbiddenException({
+          code: 'ASSET_SCOPE_DENIED',
+          message: 'You cannot assign assets to employees outside your authorized scope.',
+        });
+      }
+    }
     if (asset.status === 'RETIRED' || asset.status === 'LOST') {
       throw new ConflictException({ code: 'ASSET_UNAVAILABLE', message: `Cannot assign asset in status ${asset.status}.` });
     }
@@ -147,7 +176,7 @@ export class HrmsAssetsHelpdeskService {
     const result = await this.prisma.$transaction(async (tx) => {
       if (isTransfer && asset.currentEmployeeId) {
         await tx.hrmsAssetAssignment.updateMany({
-          where: { assetId: asset.id, employeeId: asset.currentEmployeeId, returnedAt: null },
+          where: { workspaceId, assetId: asset.id, employeeId: asset.currentEmployeeId, returnedAt: null },
           data: { returnedAt: new Date(), returnedCondition: cond, receivedById: actorId },
         });
       }
@@ -163,14 +192,16 @@ export class HrmsAssetsHelpdeskService {
           assignedById: actorId,
         },
       });
-      const updatedAsset = await tx.hrmsAsset.update({
-        where: { id: asset.id },
+      const assetUpdate = await tx.hrmsAsset.updateMany({
+        where: { id: asset.id, workspaceId },
         data: {
           status: 'ASSIGNED',
           currentEmployeeId: targetEmp.id,
           condition: cond,
         },
       });
+      if (assetUpdate.count === 0) throw new NotFoundException({ code: 'ASSET_NOT_FOUND', message: 'Asset not found.' });
+      const updatedAsset = await tx.hrmsAsset.findFirstOrThrow({ where: { id: asset.id, workspaceId } });
       return { asset: updatedAsset, assignment };
     });
 
@@ -200,7 +231,7 @@ export class HrmsAssetsHelpdeskService {
     const updated = await this.prisma.$transaction(async (tx) => {
       if (prevEmpId) {
         await tx.hrmsAssetAssignment.updateMany({
-          where: { assetId: asset.id, employeeId: prevEmpId, returnedAt: null },
+          where: { workspaceId, assetId: asset.id, employeeId: prevEmpId, returnedAt: null },
           data: {
             returnedAt: new Date(),
             returnedCondition: cond,
@@ -233,14 +264,16 @@ export class HrmsAssetsHelpdeskService {
           notes: dto.damageNotes || `Asset returned in ${cond} condition`,
         },
       });
-      return tx.hrmsAsset.update({
-        where: { id: asset.id },
+      const assetUpdate = await tx.hrmsAsset.updateMany({
+        where: { id: asset.id, workspaceId },
         data: {
           status: cond === 'DAMAGED' ? 'IN_MAINTENANCE' : 'AVAILABLE',
           currentEmployeeId: null,
           condition: cond,
         },
       });
+      if (assetUpdate.count === 0) throw new NotFoundException({ code: 'ASSET_NOT_FOUND', message: 'Asset not found.' });
+      return tx.hrmsAsset.findFirstOrThrow({ where: { id: asset.id, workspaceId } });
     });
 
     await this.audit.log({
@@ -265,13 +298,24 @@ export class HrmsAssetsHelpdeskService {
     const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
     const row = await this.prisma.hrmsAssetAssignment.findFirst({ where: { id: assignmentId, workspaceId } });
     if (!row) throw new NotFoundException({ code: 'ASSIGNMENT_NOT_FOUND', message: 'Asset assignment not found.' });
-    if (actorEmp && row.employeeId !== actorEmp.id) {
+    if (!actorEmp || row.employeeId !== actorEmp.id) {
       throw new ForbiddenException({ code: 'ASSET_ACK_FORBIDDEN', message: 'You can only acknowledge your own asset assignment.' });
     }
-    return this.prisma.hrmsAssetAssignment.update({
-      where: { id: row.id },
+    if (this.tenantSecurity) {
+      return this.tenantSecurity.atomicUpdateInWorkspace<any>(
+        'hrmsAssetAssignment',
+        row.id,
+        workspaceId,
+        { acknowledgedAt: new Date() },
+        { resourceLabel: 'Asset assignment', code: 'ASSIGNMENT_NOT_FOUND' },
+      );
+    }
+    const updated = await this.prisma.hrmsAssetAssignment.updateMany({
+      where: { id: row.id, workspaceId },
       data: { acknowledgedAt: new Date() },
     });
+    if (updated.count === 0) throw new NotFoundException({ code: 'ASSIGNMENT_NOT_FOUND', message: 'Asset assignment not found.' });
+    return this.prisma.hrmsAssetAssignment.findFirstOrThrow({ where: { id: row.id, workspaceId } });
   }
 
   // ============================================================================
@@ -309,15 +353,27 @@ export class HrmsAssetsHelpdeskService {
   }
 
   async createTicket(actorId: string, workspaceId: string, dto: CreateHelpdeskTicketDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_HELPDESK_SUBMIT, PermissionKey.HRMS_HELPDESK_MANAGE],
       { write: true, feature: 'hrms_helpdesk', allowSelfServiceWhenRestricted: true },
     );
+    const canManage = auth.isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_HELPDESK_MANAGE));
     const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
-    const employeeId = dto.employeeId || actorEmp?.id;
+    if (!canManage && dto.employeeId && dto.employeeId !== actorEmp?.id) {
+      throw new ForbiddenException({
+        code: 'TICKET_IMPERSONATION_DENIED',
+        message: 'You cannot file an HR helpdesk ticket on behalf of another employee.',
+      });
+    }
+    const employeeId = canManage ? (dto.employeeId || actorEmp?.id) : actorEmp?.id;
     if (!employeeId) throw new BadRequestException({ code: 'EMPLOYEE_REQUIRED', message: 'Linked employee record required to submit a ticket.' });
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: [employeeId], field: 'employeeId', requireNotDeleted: true },
+      ]);
+    }
 
     const count = await this.prisma.hrmsHelpdeskTicket.count({ where: { workspaceId } });
     const ticketNumber = `HRD-${new Date().getUTCFullYear()}-${String(count + 1).padStart(4, '0')}`;
@@ -383,17 +439,29 @@ export class HrmsAssetsHelpdeskService {
       createdAt: new Date().toISOString(),
     });
 
+    if (canManage && dto.assignedToUserId) {
+      if (this.tenantSecurity) {
+        await this.tenantSecurity.assertUsersActiveInWorkspace(workspaceId, [dto.assignedToUserId], 'assignedToUserId');
+      }
+    }
+
     const nextStatus = canManage && dto.status ? dto.status.toUpperCase() : ticket.status;
-    const updated = await this.prisma.hrmsHelpdeskTicket.update({
-      where: { id: ticket.id },
-      data: {
-        messagesJson: msgs as Prisma.InputJsonValue,
-        status: nextStatus,
-        ...(canManage && dto.assignedToUserId !== undefined ? { assignedToUserId: dto.assignedToUserId || null } : {}),
-        ...(canManage && dto.resolutionNotes !== undefined ? { resolutionNotes: dto.resolutionNotes.trim() } : {}),
-        ...(nextStatus === 'RESOLVED' || nextStatus === 'CLOSED' ? { resolvedAt: new Date() } : {}),
-      },
-    });
+    const updatePayload = {
+      messagesJson: msgs as Prisma.InputJsonValue,
+      status: nextStatus,
+      ...(canManage && dto.assignedToUserId !== undefined ? { assignedToUserId: dto.assignedToUserId || null } : {}),
+      ...(canManage && dto.resolutionNotes !== undefined ? { resolutionNotes: dto.resolutionNotes.trim() } : {}),
+      ...(nextStatus === 'RESOLVED' || nextStatus === 'CLOSED' ? { resolvedAt: new Date() } : {}),
+    };
+    const updated = this.tenantSecurity
+      ? await this.tenantSecurity.atomicUpdateInWorkspace<any>('hrmsHelpdeskTicket', ticket.id, workspaceId, updatePayload, {
+          resourceLabel: 'Helpdesk ticket',
+          code: 'TICKET_NOT_FOUND',
+        })
+      : await this.prisma.hrmsHelpdeskTicket.update({
+          where: { id: ticket.id },
+          data: updatePayload,
+        });
 
     if (canManage && !dto.isInternalNote && this.notifications && ticket.employee.userId && ticket.employee.userId !== actorId) {
       await this.notifications
@@ -433,6 +501,16 @@ export class HrmsAssetsHelpdeskService {
       { write: true, feature: 'hrms_helpdesk', allowSelfServiceWhenRestricted: true },
     );
     const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
+    if (dto.againstEmployeeId) {
+      if (this.tenantSecurity) {
+        await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+          { model: 'employee', ids: [dto.againstEmployeeId], field: 'againstEmployeeId', requireNotDeleted: true },
+        ]);
+      } else if (typeof (this.prisma as any).employee?.findFirst === 'function') {
+        const targetEmp = await (this.prisma as any).employee.findFirst({ where: { id: dto.againstEmployeeId, workspaceId, deletedAt: null }, select: { id: true } });
+        if (!targetEmp) throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'Invalid againstEmployeeId for this workspace.' });
+      }
+    }
     const count = await this.prisma.hrmsGrievance.count({ where: { workspaceId } });
     const caseNumber = `GRV-${new Date().getUTCFullYear()}-${String(count + 1).padStart(4, '0')}`;
 
@@ -574,25 +652,41 @@ export class HrmsAssetsHelpdeskService {
       });
     }
 
+    if (dto.assignedInvestigatorUserId || dto.escalatedToUserId) {
+      if (this.tenantSecurity) {
+        await this.tenantSecurity.assertUsersActiveInWorkspace(
+          workspaceId,
+          [dto.assignedInvestigatorUserId, dto.escalatedToUserId],
+          'grievanceAssigneeUserId',
+        );
+      }
+    }
+
     const nextEscalation = dto.escalate ? existing.escalationLevel + 1 : existing.escalationLevel;
     const nextStatus = dto.escalate ? 'ESCALATED' : dto.status ? dto.status.toUpperCase() : existing.status;
 
-    const updated = await this.prisma.hrmsGrievance.update({
-      where: { id: existing.id },
-      data: {
-        status: nextStatus,
-        escalationLevel: nextEscalation,
-        ...(dto.assignedInvestigatorUserId !== undefined ? { assignedInvestigatorUserId: dto.assignedInvestigatorUserId || null } : {}),
-        ...(dto.escalatedToUserId !== undefined ? { escalatedToUserId: dto.escalatedToUserId || null } : {}),
-        ...(dto.investigationNotes !== undefined
-          ? { investigationNotesEncrypted: this.sealGrievance(workspaceId, existing.id, 'investigation', dto.investigationNotes.trim()) }
-          : {}),
-        ...(dto.resolutionSummary !== undefined
-          ? { resolutionSummaryEncrypted: this.sealGrievance(workspaceId, existing.id, 'resolution', dto.resolutionSummary.trim()) }
-          : {}),
-        ...(['RESOLVED', 'CLOSED'].includes(nextStatus) ? { resolvedAt: new Date() } : {}),
-      },
-    });
+    const grievancePatch = {
+      status: nextStatus,
+      escalationLevel: nextEscalation,
+      ...(dto.assignedInvestigatorUserId !== undefined ? { assignedInvestigatorUserId: dto.assignedInvestigatorUserId || null } : {}),
+      ...(dto.escalatedToUserId !== undefined ? { escalatedToUserId: dto.escalatedToUserId || null } : {}),
+      ...(dto.investigationNotes !== undefined
+        ? { investigationNotesEncrypted: this.sealGrievance(workspaceId, existing.id, 'investigation', dto.investigationNotes.trim()) }
+        : {}),
+      ...(dto.resolutionSummary !== undefined
+        ? { resolutionSummaryEncrypted: this.sealGrievance(workspaceId, existing.id, 'resolution', dto.resolutionSummary.trim()) }
+        : {}),
+      ...(['RESOLVED', 'CLOSED'].includes(nextStatus) ? { resolvedAt: new Date() } : {}),
+    };
+    const updated = this.tenantSecurity
+      ? await this.tenantSecurity.atomicUpdateInWorkspace<any>('hrmsGrievance', existing.id, workspaceId, grievancePatch, {
+          resourceLabel: 'Grievance',
+          code: 'GRIEVANCE_NOT_FOUND',
+        })
+      : await this.prisma.hrmsGrievance.update({
+          where: { id: existing.id },
+          data: grievancePatch,
+        });
 
     await this.audit.log({
       workspaceId,

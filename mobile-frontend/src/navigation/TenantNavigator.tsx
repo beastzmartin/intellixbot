@@ -80,6 +80,7 @@ import {MyLeaveScreen} from '../features/leave/screens/MyLeaveScreen';
 import {MyTrackingScreen} from '../features/location-intel/screens/MyTrackingScreen';
 import {TeamLocationScreen} from '../features/location-intel/screens/TeamLocationScreen';
 import {useLocationTrackingHost} from '../features/location-intel/useLocationTracking';
+import {NotificationCommandCenterScreen} from '../features/notification-center/NotificationCommandCenterScreen';
 import {notificationTarget} from '../features/notifications/logic';
 import {notificationCenter} from '../features/notifications/notificationCenter';
 import {registerNotificationSyncHandlers} from '../features/notifications/notificationOfflineService';
@@ -109,7 +110,13 @@ import {WorkloadMemberScreen} from '../features/workload/screens/WorkloadMemberS
 import {WorkloadScreen} from '../features/workload/screens/WorkloadScreen';
 import {useScope, useShellState, workspaceContext} from '../features/workspaces';
 import {openAcrossWorkspaces} from '../features/workspaces/openAcrossWorkspaces';
-import {TenantHeaderActions, WorkspaceHeaderTitle} from '../features/workspaces/screens/WorkspaceHeaderTitle';
+import {MoreHubScreen} from '../features/workspaces/screens/MoreHubScreen';
+import {
+  AttendanceSettingsSummaryScreen,
+  WorkspaceModulesScreen,
+  WorkspaceRolesScreen,
+} from '../features/workspaces/screens/WorkspaceAdminScreens';
+import {TenantRootTopBar} from '../features/workspaces/screens/WorkspaceHeaderTitle';
 import {WorkspaceHomeScreen} from '../features/workspaces/screens/WorkspaceHomeScreen';
 import {isDeepLinkInScope, parseDeepLink} from '../infrastructure/deep-linking';
 import type {DeepLinkTarget} from '../infrastructure/deep-linking';
@@ -119,11 +126,13 @@ import {useRealtimeLifecycle} from '../infrastructure/realtime';
 
 import {consumePendingTarget, setTargetHandler} from './openTarget';
 import {isTabAvailable, type TenantTabDefinition} from './registry';
+import {requiredCapabilityForTarget, routeForTarget} from './targetRoutes';
 import type {
   AccountStackParamList,
   ApprovalsStackParamList,
-  DirectoryStackParamList,
-  IdeasStackParamList,
+  ModuleStackParamList,
+  MoreStackParamList,
+  ProjectsStackParamList,
   TasksStackParamList,
   TenantTabParamList,
   WorkspaceStackParamList,
@@ -132,29 +141,26 @@ import {useReducedMotion} from './useReducedMotion';
 
 const Tabs = createBottomTabNavigator<TenantTabParamList>();
 
-/** Stable header renderers (defined once, not per render). */
-function renderWorkspaceHeader(): React.JSX.Element {
-  return <WorkspaceHeaderTitle />;
-}
-function renderTenantHeaderActions(): React.JSX.Element {
-  return <TenantHeaderActions />;
-}
-function renderEmptyTitle(): React.JSX.Element | null {
-  return null;
+/** Stable header renderer (defined once, not per render). */
+function renderRootTopBar(): React.JSX.Element {
+  return <TenantRootTopBar />;
 }
 
 const ROOT_HEADER_OPTIONS: NativeStackNavigationOptions = {
-  title: '',
-  headerTitle: renderEmptyTitle,
-  headerLeft: renderWorkspaceHeader,
-  headerRight: renderTenantHeaderActions,
+  header: renderRootTopBar,
 };
 
 const WorkspaceStack = createNativeStackNavigator<WorkspaceStackParamList>();
-const DirectoryStack = createNativeStackNavigator<DirectoryStackParamList>();
 const TasksStack = createNativeStackNavigator<TasksStackParamList>();
 const ApprovalsStack = createNativeStackNavigator<ApprovalsStackParamList>();
-const IdeasStack = createNativeStackNavigator<IdeasStackParamList>();
+const ProjectsStack = createNativeStackNavigator<ProjectsStackParamList>();
+const MoreStack = createNativeStackNavigator<MoreStackParamList>();
+/**
+ * Only its typed `Screen` is used: react-navigation's Screen is a plain config element shared by
+ * every navigator, so the module screens below are declared once and mounted in both the Home and
+ * More stacks (DEC-336).
+ */
+const ModuleScreen = createNativeStackNavigator<ModuleStackParamList>().Screen;
 const AccountStack = createNativeStackNavigator<AccountStackParamList>();
 
 export function useStackOptions(): NativeStackNavigationOptions {
@@ -172,62 +178,110 @@ export function useStackOptions(): NativeStackNavigationOptions {
   };
 }
 
+/**
+ * Module destinations shared by the Home and More stacks (called as a function so the
+ * navigator sees plain Screen children). Opening one from More keeps the More tab active.
+ */
+function moduleScreens(): React.JSX.Element {
+  return (
+    <>
+    <ModuleScreen name="Invitations" options={{title: 'Invitations'}}>
+      {({route}) => <InvitationsScreen initialTab={route.params?.initialTab ?? 'received'} />}
+    </ModuleScreen>
+    <ModuleScreen name="InviteCreate" component={InviteCreateScreen} options={{title: 'Invite someone'}} />
+    <ModuleScreen name="AiAssistant" component={AiAssistantScreen} options={{title: 'AI Assistant'}} />
+    <ModuleScreen name="AiTaskCreator" component={AiTaskCreatorScreen} options={{title: 'AI Task Creator'}} />
+    <ModuleScreen name="TaskDetail" component={TaskDetailScreen} options={{title: 'Task'}} />
+    <ModuleScreen name="Analytics" component={AnalyticsScreen} options={{title: 'Analytics'}} />
+    <ModuleScreen name="Projects" component={ProjectsHomeScreen} options={{title: 'Projects'}} />
+    <ModuleScreen name="ProjectDetail" component={ProjectDetailScreen} options={{title: 'Project'}} />
+    <ModuleScreen name="Workload" component={WorkloadScreen} options={{title: 'Team workload'}} />
+    <ModuleScreen name="WorkloadMember" component={WorkloadMemberScreen} options={({route}) => ({title: route.params.name})} />
+    <ModuleScreen name="Attendance" component={AttendanceHomeScreen} options={{title: 'Attendance'}} />
+    <ModuleScreen name="AttendanceHistory" component={AttendanceHistoryScreen} options={{title: 'Attendance calendar'}} />
+    <ModuleScreen name="AttendancePolicy" component={AttendancePolicyScreen} options={{title: 'My policy & rules'}} />
+    <ModuleScreen name="AttendanceRequests" component={AttendanceRequestsScreen} options={{title: 'Attendance requests'}} />
+    <ModuleScreen name="TeamAttendance" component={TeamAttendanceScreen} options={{title: 'Team attendance'}} />
+    <ModuleScreen name="MyTracking" component={MyTrackingScreen} options={{title: 'My location tracking'}} />
+    <ModuleScreen name="TeamLocation" component={TeamLocationScreen} options={{title: 'Team locations'}} />
+    <ModuleScreen name="Leave" component={MyLeaveScreen} options={{title: 'My leave'}} />
+    <ModuleScreen name="LeaveApply" component={LeaveApplyScreen} options={{title: 'Apply for leave'}} />
+    <ModuleScreen name="LeaveApprovals" component={LeaveApprovalsScreen} options={{title: 'Leave approvals'}} />
+    <ModuleScreen name="HrmsHome" component={HrmsHomeScreen} options={{title: 'HRMS'}} />
+    <ModuleScreen name="HrmsDirectory" component={HrmsDirectoryScreen} options={{title: 'People directory'}} />
+    <ModuleScreen name="HrmsEmployeeProfile" component={HrmsEmployeeProfileScreen} options={({route}) => ({title: route.params.name})} />
+    <ModuleScreen name="HrmsOrgChart" component={HrmsOrgChartScreen} options={{title: 'Organization chart'}} />
+    <ModuleScreen name="HrmsDocuments" component={HrmsDocumentsScreen} options={{title: 'Employee documents'}} />
+    <ModuleScreen name="HrmsLeave" component={HrmsLeaveScreen} options={{title: 'Leave & balances'}} />
+    <ModuleScreen name="HrmsShifts" component={HrmsShiftsScreen} options={{title: 'Shifts & schedules'}} />
+    <ModuleScreen name="HrmsPolicies" component={HrmsPoliciesScreen} options={{title: 'Workforce policies'}} />
+    <ModuleScreen name="HrmsApprovals" component={HrmsApprovalsScreen} options={{title: 'HRMS approvals'}} />
+    <ModuleScreen name="HrmsPayslips" component={HrmsPayslipsScreen} options={{title: 'Payslips'}} />
+    <ModuleScreen name="HrmsExpenses" component={HrmsExpensesScreen} options={{title: 'Expenses & loans'}} />
+    <ModuleScreen name="HrmsOnboarding" component={HrmsOnboardingScreen} options={{title: 'Onboarding'}} />
+    <ModuleScreen name="HrmsPerformance" component={HrmsPerformanceScreen} options={{title: 'Performance'}} />
+    <ModuleScreen name="HrmsLearningAssets" component={HrmsLearningAssetsScreen} options={{title: 'Learning & assets'}} />
+    <ModuleScreen name="HrmsHelpdesk" component={HrmsHelpdeskScreen} options={{title: 'HR Helpdesk'}} />
+    <ModuleScreen name="HrmsSelfService" component={HrmsSelfServiceScreen} options={{title: 'My HR portal'}} />
+    <ModuleScreen name="HrmsManagerHub" component={HrmsManagerHubScreen} options={{title: 'Manager hub'}} />
+    <ModuleScreen name="HrmsAnalytics" component={HrmsAnalyticsScreen} options={{title: 'HR analytics'}} />
+    <ModuleScreen name="Reports" component={ReportsHomeScreen} options={{title: 'Reports'}} />
+    <ModuleScreen name="Inbox" component={InboxScreen} options={{title: 'Inbox'}} />
+    <ModuleScreen name="NotificationSettings" component={NotificationSettingsScreen} options={{title: 'Notification settings'}} />
+    <ModuleScreen name="Search" component={SearchScreen} options={{title: 'Search'}} />
+    <ModuleScreen name="MyWork" component={MyWorkScreen} options={{title: 'My Work'}} />
+    <ModuleScreen name="Dashboard" component={DashboardScreen} options={{title: 'Dashboard'}} />
+    <ModuleScreen name="ActivityFeed" component={ActivityFeedScreen} options={{title: 'Activity'}} />
+    <ModuleScreen name="ReportGenerate" component={ReportGenerateScreen} options={{title: 'Generate report'}} />
+    <ModuleScreen name="ReportDetail" component={ReportDetailScreen} options={{title: 'Report'}} />
+    </>
+  );
+}
+
 function WorkspaceTabStack(): React.JSX.Element {
   const options = useStackOptions();
   return (
     <WorkspaceStack.Navigator screenOptions={options}>
       <WorkspaceStack.Screen name="WorkspaceHome" component={WorkspaceHomeScreen} options={ROOT_HEADER_OPTIONS} />
-      <WorkspaceStack.Screen name="Invitations" options={{title: 'Invitations'}}>
-        {({route}) => <InvitationsScreen initialTab={route.params?.initialTab ?? 'received'} />}
-      </WorkspaceStack.Screen>
-      <WorkspaceStack.Screen name="InviteCreate" component={InviteCreateScreen} options={{title: 'Invite someone'}} />
-      <WorkspaceStack.Screen name="AiAssistant" component={AiAssistantScreen} options={{title: 'AI Assistant'}} />
-      <WorkspaceStack.Screen name="AiTaskCreator" component={AiTaskCreatorScreen} options={{title: 'AI Task Creator'}} />
-      {/* Part 9 */}
-      <WorkspaceStack.Screen name="TaskDetail" component={TaskDetailScreen} options={{title: 'Task'}} />
-      <WorkspaceStack.Screen name="Analytics" component={AnalyticsScreen} options={{title: 'Analytics'}} />
-      <WorkspaceStack.Screen name="Projects" component={ProjectsHomeScreen} options={{title: 'Projects'}} />
-      <WorkspaceStack.Screen name="ProjectDetail" component={ProjectDetailScreen} options={{title: 'Project'}} />
-      <WorkspaceStack.Screen name="Workload" component={WorkloadScreen} options={{title: 'Team workload'}} />
-      <WorkspaceStack.Screen name="WorkloadMember" component={WorkloadMemberScreen} options={({route}) => ({title: route.params.name})} />
-      <WorkspaceStack.Screen name="Attendance" component={AttendanceHomeScreen} options={{title: 'Attendance'}} />
-      <WorkspaceStack.Screen name="AttendanceHistory" component={AttendanceHistoryScreen} options={{title: 'Attendance calendar'}} />
-      <WorkspaceStack.Screen name="AttendancePolicy" component={AttendancePolicyScreen} options={{title: 'My policy & rules'}} />
-      <WorkspaceStack.Screen name="AttendanceRequests" component={AttendanceRequestsScreen} options={{title: 'Attendance requests'}} />
-      <WorkspaceStack.Screen name="TeamAttendance" component={TeamAttendanceScreen} options={{title: 'Team attendance'}} />
-      <WorkspaceStack.Screen name="MyTracking" component={MyTrackingScreen} options={{title: 'My location tracking'}} />
-      <WorkspaceStack.Screen name="TeamLocation" component={TeamLocationScreen} options={{title: 'Team locations'}} />
-      <WorkspaceStack.Screen name="Leave" component={MyLeaveScreen} options={{title: 'My leave'}} />
-      <WorkspaceStack.Screen name="LeaveApply" component={LeaveApplyScreen} options={{title: 'Apply for leave'}} />
-      <WorkspaceStack.Screen name="LeaveApprovals" component={LeaveApprovalsScreen} options={{title: 'Leave approvals'}} />
-      <WorkspaceStack.Screen name="HrmsHome" component={HrmsHomeScreen} options={{title: 'HRMS'}} />
-      <WorkspaceStack.Screen name="HrmsDirectory" component={HrmsDirectoryScreen} options={{title: 'People directory'}} />
-      <WorkspaceStack.Screen name="HrmsEmployeeProfile" component={HrmsEmployeeProfileScreen} options={({route}) => ({title: route.params.name})} />
-      <WorkspaceStack.Screen name="HrmsOrgChart" component={HrmsOrgChartScreen} options={{title: 'Organization chart'}} />
-      <WorkspaceStack.Screen name="HrmsDocuments" component={HrmsDocumentsScreen} options={{title: 'Employee documents'}} />
-      <WorkspaceStack.Screen name="HrmsLeave" component={HrmsLeaveScreen} options={{title: 'Leave & balances'}} />
-      <WorkspaceStack.Screen name="HrmsShifts" component={HrmsShiftsScreen} options={{title: 'Shifts & schedules'}} />
-      <WorkspaceStack.Screen name="HrmsPolicies" component={HrmsPoliciesScreen} options={{title: 'Workforce policies'}} />
-      <WorkspaceStack.Screen name="HrmsApprovals" component={HrmsApprovalsScreen} options={{title: 'HRMS approvals'}} />
-      <WorkspaceStack.Screen name="HrmsPayslips" component={HrmsPayslipsScreen} options={{title: 'Payslips'}} />
-      <WorkspaceStack.Screen name="HrmsExpenses" component={HrmsExpensesScreen} options={{title: 'Expenses & loans'}} />
-      <WorkspaceStack.Screen name="HrmsOnboarding" component={HrmsOnboardingScreen} options={{title: 'Onboarding'}} />
-      <WorkspaceStack.Screen name="HrmsPerformance" component={HrmsPerformanceScreen} options={{title: 'Performance'}} />
-      <WorkspaceStack.Screen name="HrmsLearningAssets" component={HrmsLearningAssetsScreen} options={{title: 'Learning & assets'}} />
-      <WorkspaceStack.Screen name="HrmsHelpdesk" component={HrmsHelpdeskScreen} options={{title: 'HR Helpdesk'}} />
-      <WorkspaceStack.Screen name="HrmsSelfService" component={HrmsSelfServiceScreen} options={{title: 'My HR portal'}} />
-      <WorkspaceStack.Screen name="HrmsManagerHub" component={HrmsManagerHubScreen} options={{title: 'Manager hub'}} />
-      <WorkspaceStack.Screen name="HrmsAnalytics" component={HrmsAnalyticsScreen} options={{title: 'HR analytics'}} />
-      <WorkspaceStack.Screen name="Reports" component={ReportsHomeScreen} options={{title: 'Reports'}} />
-      <WorkspaceStack.Screen name="Inbox" component={InboxScreen} options={{title: 'Inbox'}} />
-      <WorkspaceStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{title: 'Notification settings'}} />
-      <WorkspaceStack.Screen name="Search" component={SearchScreen} options={{title: 'Search'}} />
-      <WorkspaceStack.Screen name="MyWork" component={MyWorkScreen} options={{title: 'My Work'}} />
-      <WorkspaceStack.Screen name="Dashboard" component={DashboardScreen} options={{title: 'Dashboard'}} />
-      <WorkspaceStack.Screen name="ActivityFeed" component={ActivityFeedScreen} options={{title: 'Activity'}} />
-      <WorkspaceStack.Screen name="ReportGenerate" component={ReportGenerateScreen} options={{title: 'Generate report'}} />
-      <WorkspaceStack.Screen name="ReportDetail" component={ReportDetailScreen} options={{title: 'Report'}} />
+      {moduleScreens()}
     </WorkspaceStack.Navigator>
+  );
+}
+
+function ProjectsTabStack(): React.JSX.Element {
+  const options = useStackOptions();
+  return (
+    <ProjectsStack.Navigator screenOptions={options}>
+      <ProjectsStack.Screen name="ProjectsHome" component={ProjectsHomeScreen} options={ROOT_HEADER_OPTIONS} />
+      <ProjectsStack.Screen name="ProjectDetail" component={ProjectDetailScreen} options={{title: 'Project'}} />
+      <ProjectsStack.Screen name="TaskDetail" component={TaskDetailScreen} options={{title: 'Task'}} />
+    </ProjectsStack.Navigator>
+  );
+}
+
+/** More tab (DEC-336): hub, Ideas and Directory (formerly tabs), workspace administration, module screens. */
+function MoreTabStack(): React.JSX.Element {
+  const options = useStackOptions();
+  return (
+    <MoreStack.Navigator screenOptions={options}>
+      <MoreStack.Screen name="MoreHub" component={MoreHubScreen} options={ROOT_HEADER_OPTIONS} />
+      <MoreStack.Screen name="IdeasHome" component={IdeasHomeScreen} options={{title: 'Ideas'}} />
+      <MoreStack.Screen name="IdeaDetail" component={IdeaDetailScreen} options={{title: 'Idea'}} />
+      <MoreStack.Screen name="IdeaConvert" component={IdeaConvertScreen} options={{title: 'Convert idea'}} />
+      <MoreStack.Screen name="DirectoryHome" component={DirectoryHomeScreen} options={{title: 'Directory'}} />
+      <MoreStack.Screen name="PersonDetail" component={PersonDetailScreen} options={({route}) => ({title: route.params.name})} />
+      <MoreStack.Screen name="DepartmentDetail" component={DepartmentDetailScreen} options={({route}) => ({title: route.params.name})} />
+      <MoreStack.Screen name="TeamDetail" component={TeamDetailScreen} options={({route}) => ({title: route.params.name})} />
+      <MoreStack.Screen name="AddPeople" component={AddPeopleScreen} options={{title: 'Add people'}} />
+      <MoreStack.Screen name="OrgChart" component={OrgChartScreen} options={{title: 'Org chart'}} />
+      <MoreStack.Screen name="OrganizationInvitations" component={OrganizationInvitationsScreen} options={{title: 'Organization invitations'}} />
+      <MoreStack.Screen name="WorkspaceRoles" component={WorkspaceRolesScreen} options={{title: 'Roles'}} />
+      <MoreStack.Screen name="WorkspaceModules" component={WorkspaceModulesScreen} options={{title: 'Workspace settings'}} />
+      <MoreStack.Screen name="AttendanceSettingsSummary" component={AttendanceSettingsSummaryScreen} options={{title: 'Attendance settings'}} />
+      <MoreStack.Screen name="Billing" component={BillingScreen} options={{title: 'Billing & plan'}} />
+      <MoreStack.Screen name="NotificationCommandCenter" component={NotificationCommandCenterScreen} options={{title: 'Alerts & wallet'}} />
+      {moduleScreens()}
+    </MoreStack.Navigator>
   );
 }
 
@@ -239,34 +293,6 @@ function ApprovalsTabStack(): React.JSX.Element {
       <ApprovalsStack.Screen name="ApprovalDetail" component={ApprovalDetailScreen} options={{title: 'Approval'}} />
       <ApprovalsStack.Screen name="TaskDetail" component={TaskDetailScreen} options={{title: 'Task'}} />
     </ApprovalsStack.Navigator>
-  );
-}
-
-function IdeasTabStack(): React.JSX.Element {
-  const options = useStackOptions();
-  return (
-    <IdeasStack.Navigator screenOptions={options}>
-      <IdeasStack.Screen name="IdeasHome" component={IdeasHomeScreen} options={ROOT_HEADER_OPTIONS} />
-      <IdeasStack.Screen name="IdeaDetail" component={IdeaDetailScreen} options={{title: 'Idea'}} />
-      <IdeasStack.Screen name="IdeaConvert" component={IdeaConvertScreen} options={{title: 'Convert idea'}} />
-      <IdeasStack.Screen name="AiTaskCreator" component={AiTaskCreatorScreen} options={{title: 'Plan tasks with AI'}} />
-      <IdeasStack.Screen name="TaskDetail" component={TaskDetailScreen} options={{title: 'Task'}} />
-    </IdeasStack.Navigator>
-  );
-}
-
-function DirectoryTabStack(): React.JSX.Element {
-  const options = useStackOptions();
-  return (
-    <DirectoryStack.Navigator screenOptions={options}>
-      <DirectoryStack.Screen name="DirectoryHome" component={DirectoryHomeScreen} options={ROOT_HEADER_OPTIONS} />
-      <DirectoryStack.Screen name="PersonDetail" component={PersonDetailScreen} options={({route}) => ({title: route.params.name})} />
-      <DirectoryStack.Screen name="DepartmentDetail" component={DepartmentDetailScreen} options={({route}) => ({title: route.params.name})} />
-      <DirectoryStack.Screen name="TeamDetail" component={TeamDetailScreen} options={({route}) => ({title: route.params.name})} />
-      <DirectoryStack.Screen name="AddPeople" component={AddPeopleScreen} options={{title: 'Add people'}} />
-      <DirectoryStack.Screen name="OrgChart" component={OrgChartScreen} options={{title: 'Org chart'}} />
-      <DirectoryStack.Screen name="OrganizationInvitations" component={OrganizationInvitationsScreen} options={{title: 'Organization invitations'}} />
-    </DirectoryStack.Navigator>
   );
 }
 
@@ -333,17 +359,17 @@ function TasksTabStack(): React.JSX.Element {
 
 /** Bottom tab height above the device safe area (the bar grows by the inset). */
 const TAB_BAR_HEIGHT = 60;
-const TAB_ICON_SIZE = 22;
+const TAB_ICON_SIZE = 20;
 
 /**
- * Tab icon with a soft brand-tinted pill behind the active tab. The pill
- * fades in as focus changes, so the active tab reads without a heavy highlight.
+ * Graphite 2.0 compact active indicator: active pill uses inverse surface
+ * (`#202124` light / `#F2F3F5` dark) with crisp inverse glyph contrast.
  */
 function TabIcon({name, focused, color}: {name: GlyphName; focused: boolean; color: string}): React.JSX.Element {
   const tokens = useTheme();
   return (
-    <View style={[styles.tabPill, focused ? {backgroundColor: tokens.brandSubtle} : null]}>
-      <Glyph name={name} color={color} size={TAB_ICON_SIZE} />
+    <View style={[styles.tabPill, focused ? {backgroundColor: tokens.surfaceInverse} : null]}>
+      <Glyph name={name} color={focused ? tokens.textInverse : color} size={TAB_ICON_SIZE} />
     </View>
   );
 }
@@ -362,28 +388,25 @@ function tabIconRenderer(name: GlyphName): (p: TabIconProps) => React.JSX.Elemen
 
 const styles = StyleSheet.create({
   tabPill: {
-    minWidth: 68,
-    paddingHorizontal: 14,
-    height: 32,
-    borderRadius: 16,
+    minWidth: 52,
+    paddingHorizontal: 12,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
 });
 
-/** 5 well-spaced primary bottom tabs: Home, Tasks, Approvals, Ideas, Directory. Account lives in the global header Avatar. */
+/**
+ * At most 5 bottom tabs (DEC-336): Home, Tasks, Approvals, Projects, More. Ideas, Directory and every
+ * other destination live in More; Account stays in the header avatar. More is always available.
+ */
 export const TENANT_TABS: ReadonlyArray<TenantTabDefinition> = [
   {name: 'WorkspaceTab', title: 'Home', glyph: 'workspace', anyOf: null, component: WorkspaceTabStack},
   {name: 'TasksTab', title: 'Tasks', glyph: 'tasks', anyOf: ['tasks.read'], component: TasksTabStack},
   {name: 'ApprovalsTab', title: 'Approvals', glyph: 'approvals', anyOf: ['approvals.read'], component: ApprovalsTabStack},
-  {name: 'IdeasTab', title: 'Ideas', glyph: 'ideas', anyOf: ['ideas.read'], component: IdeasTabStack},
-  {
-    name: 'DirectoryTab',
-    title: 'Directory',
-    glyph: 'directory',
-    anyOf: ['directory.people', 'directory.departments', 'directory.teams'],
-    component: DirectoryTabStack,
-  },
+  {name: 'ProjectsTab', title: 'Projects', glyph: 'projects', anyOf: ['projects.read'], component: ProjectsTabStack},
+  {name: 'MoreTab', title: 'More', glyph: 'more', anyOf: null, component: MoreTabStack},
 ];
 
 export function TenantNavigator(): React.JSX.Element {
@@ -464,59 +487,7 @@ export function TenantNavigator(): React.JSX.Element {
 
   useEffect(() => {
     // One router for deep links, inbox taps, search results and My Work (repo units 13–14).
-    const requiredCapabilityForTarget = (target: DeepLinkTarget): CapabilityId | null => {
-      switch (target.kind) {
-        case 'approvals_home':
-        case 'approval':
-          return 'approvals.read';
-        case 'task':
-          return 'tasks.read';
-        case 'ai_tasks':
-          return 'ai.tasks';
-        case 'ai_home':
-          return 'ai.use';
-        case 'checklist_reviews':
-          return 'checklist.reviewQueue';
-        case 'ideas_home':
-        case 'idea':
-          return 'ideas.read';
-        case 'projects_home':
-        case 'project':
-          return 'projects.read';
-        case 'analytics_home':
-          return 'analytics.read';
-        case 'workload_home':
-          return 'workload.read';
-        case 'attendance_home':
-          return target.tab === 'team' || target.tab === 'approvals' || target.tab === 'crew'
-            ? 'attendance.team'
-            : 'attendance.view';
-        case 'leave_home':
-          return target.tab === 'approvals' ? 'leave.approve' : 'leave.view';
-        case 'hrms_home':
-          return target.tab === 'shifts'
-            ? 'hrms.shifts'
-            : target.tab === 'leave'
-              ? 'hrms.leave'
-              : target.tab === 'policies'
-                ? 'hrms.policies'
-                : target.tab === 'payslips'
-                  ? 'hrms.payslipsSelf'
-                  : 'hrms.view';
-        case 'tracking_self':
-          return 'locationIntel.self';
-        case 'tracking_team':
-          return 'locationIntel.live';
-        case 'reports_home':
-        case 'report':
-          return 'reports.access';
-        case 'activity':
-          return 'activity.feed';
-        default:
-          return null;
-      }
-    };
-
+    // Destinations per tab live in targetRoutes.ts (DEC-336 layout).
     const route = (target: DeepLinkTarget): void => {
       if (!isDeepLinkInScope(target, scope.workspaceId)) {
         return;
@@ -526,137 +497,12 @@ export function TenantNavigator(): React.JSX.Element {
         Alert.alert('Not available', 'You no longer have permission to open this item.');
         return;
       }
-      const resolvedWorkspaceId = target.workspaceId ?? scope.workspaceId;
-      if (target.kind === 'approvals_home') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'ApprovalsTab',
-          params: {screen: 'ApprovalsInbox'},
-        });
-      } else if (target.kind === 'approval') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'ApprovalsTab',
-          params: {screen: 'ApprovalDetail', params: {approvalId: target.approvalId, workspaceId: resolvedWorkspaceId}},
-        });
-      } else if (target.kind === 'task') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'TasksTab',
-          params: {
-            screen: 'TaskDetail',
-            params: {taskId: target.taskId, workspaceId: resolvedWorkspaceId, ...(target.tab != null ? {tab: target.tab} : {})},
-          },
-        });
-      } else if (target.kind === 'ideas_home') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'IdeasTab',
-          params: {screen: 'IdeasHome'},
-        });
-      } else if (target.kind === 'idea') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'IdeasTab',
-          params: {screen: 'IdeaDetail', params: {ideaId: target.ideaId, workspaceId: resolvedWorkspaceId}},
-        });
-      } else if (target.kind === 'ai_home') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'WorkspaceTab',
-          params: {screen: 'AiAssistant'},
-        });
-      } else if (target.kind === 'checklist_reviews') {
-        rootNavigation.navigate('Tenant', {screen: 'TasksTab', params: {screen: 'ChecklistReview'}});
-      } else if (target.kind === 'ai_tasks') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'TasksTab',
-          params: {screen: 'AiTaskCreator'},
-        });
-      } else if (target.kind === 'projects_home') {
-        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Projects'}});
-      } else if (target.kind === 'project') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'WorkspaceTab',
-          params: {screen: 'ProjectDetail', params: {projectId: target.projectId, workspaceId: resolvedWorkspaceId, ...(target.tab != null ? {tab: target.tab} : {})}},
-        });
-      } else if (target.kind === 'analytics_home') {
-        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Analytics'}});
-      } else if (target.kind === 'workload_home') {
-        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Workload'}});
-      } else if (target.kind === 'attendance_home') {
-        if (target.tab === 'history' || target.tab === 'calendar') {
-          rootNavigation.navigate('Tenant', {
-            screen: 'WorkspaceTab',
-            params: {screen: 'AttendanceHistory', params: {initialTab: 'CALENDAR'}},
-          });
-        } else if (target.tab === 'policy') {
-          rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'AttendancePolicy'}});
-        } else if (target.tab === 'requests') {
-          rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'AttendanceRequests'}});
-        } else if (
-          target.tab === 'team' ||
-          target.tab === 'approvals' ||
-          target.tab === 'crew' ||
-          target.tab === 'field'
-        ) {
-          const teamTab =
-            target.tab === 'approvals'
-              ? 'OPS'
-              : target.tab === 'crew'
-                ? 'CREW'
-                : target.tab === 'field'
-                  ? 'FIELD'
-                  : 'DAILY';
-          rootNavigation.navigate('Tenant', {
-            screen: 'WorkspaceTab',
-            params: {screen: 'TeamAttendance', params: {initialTab: teamTab}},
-          });
-        } else {
-          rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Attendance'}});
-        }
-      } else if (target.kind === 'leave_home') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'WorkspaceTab',
-          params: {
-            screen:
-              target.tab === 'approvals'
-                ? 'LeaveApprovals'
-                : target.tab === 'comp_off' || target.tab === 'conflicts'
-                  ? 'HrmsLeave'
-                  : 'Leave',
-          },
-        });
-      } else if (target.kind === 'hrms_home') {
-        const screenMap = {
-          shifts: 'HrmsShifts',
-          leave: 'HrmsLeave',
-          policies: 'HrmsPolicies',
-          payslips: 'HrmsPayslips',
-          self_service: 'HrmsSelfService',
-          manager_hub: 'HrmsManagerHub',
-        } as const;
-        const targetScreen = target.tab != null ? screenMap[target.tab] : 'HrmsHome';
-        rootNavigation.navigate('Tenant', {
-          screen: 'WorkspaceTab',
-          params: {screen: targetScreen},
-        });
-      } else if (target.kind === 'tracking_self') {
-        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'MyTracking'}});
-      } else if (target.kind === 'tracking_team') {
-        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'TeamLocation'}});
-      } else if (target.kind === 'notifications') {
-        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Inbox'}});
-      } else if (target.kind === 'search') {
-        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Search', params: target.q != null ? {q: target.q} : undefined}});
-      } else if (target.kind === 'my_work') {
-        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'MyWork'}});
-      } else if (target.kind === 'dashboard') {
-        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Dashboard'}});
-      } else if (target.kind === 'activity') {
-        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'ActivityFeed'}});
-      } else if (target.kind === 'reports_home') {
-        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Reports'}});
-      } else if (target.kind === 'report') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'WorkspaceTab',
-          params: {screen: 'ReportDetail', params: {reportId: target.reportId, workspaceId: resolvedWorkspaceId}},
-        });
-      }
+      const r = routeForTarget(target, scope.workspaceId);
+      // targetRoutes.test.ts checks every (tab, screen) pair against the registered stacks.
+      (rootNavigation.navigate as (name: 'Tenant', params: object) => void)('Tenant', {
+        screen: r.tab,
+        params: r.params != null ? {screen: r.screen, params: r.params} : {screen: r.screen},
+      });
     };
     const unregisterTargets = setTargetHandler(route);
     const pendingTarget = consumePendingTarget(scope.workspaceId);
@@ -699,17 +545,18 @@ export function TenantNavigator(): React.JSX.Element {
   }, [scope, answers]);
 
   return (
-    <Tabs.Navigator
+        <Tabs.Navigator
       screenOptions={({route}) => {
         const def = TENANT_TABS.find(t => t.name === route.name);
         return {
           headerShown: false,
-          tabBarActiveTintColor: tokens.brandPrimary,
+          tabBarActiveTintColor: tokens.textPrimary,
           tabBarInactiveTintColor: tokens.textSecondary,
           tabBarHideOnKeyboard: true,
           // Always stacked (icon over label): side-by-side labels crowd tablet and web widths.
           tabBarLabelPosition: 'below-icon',
           tabBarStyle: {
+            display: tabs.length <= 1 ? 'none' : 'flex',
             backgroundColor: tokens.surface,
             borderTopColor: tokens.hairline,
             borderTopWidth: StyleSheet.hairlineWidth,
@@ -728,7 +575,7 @@ export function TenantNavigator(): React.JSX.Element {
       {tabs.map(t => (
         <Tabs.Screen key={t.name} name={t.name} component={t.component} options={
             t.name === 'ApprovalsTab' && awaiting > 0
-              ? {title: t.title, tabBarBadge: awaiting > 99 ? '99+' : awaiting, tabBarAccessibilityLabel: `${t.title}, ${awaiting} awaiting your decision`, tabBarBadgeStyle: {backgroundColor: tokens.brandFill, color: tokens.textOnBrand, fontSize: typographyScale.caption.fontSize, fontFamily: fontFamilies.sansMedium}}
+              ? {title: t.title, tabBarBadge: awaiting > 99 ? '99+' : awaiting, tabBarAccessibilityLabel: `${t.title}, ${awaiting} awaiting your decision`, tabBarBadgeStyle: {backgroundColor: tokens.dangerFill, color: tokens.textOnBrand, fontSize: typographyScale.caption.fontSize, fontFamily: fontFamilies.sansMedium}}
               : {title: t.title, tabBarAccessibilityLabel: t.title}
           } />
       ))}

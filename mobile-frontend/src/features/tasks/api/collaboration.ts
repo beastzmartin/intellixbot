@@ -304,8 +304,18 @@ export function fetchComments(scope: ConfirmedScope, taskId: string, signal: Sig
   return scopedRead(scope, apiPaths.taskComments(taskId), TaskCommentsSchema, {signal});
 }
 
-/** POST /tasks/{id}/comments {content, parentCommentId?} (task.update). Mentions are `@<userId>` tokens in content. */
-export function postComment(scope: ConfirmedScope, taskId: string, body: {content: string; parentCommentId?: string}) {
+/** POST /tasks/{id}/comments {content, parentCommentId?, voiceAttachmentId?, ...} (task.update). */
+export function postComment(
+  scope: ConfirmedScope,
+  taskId: string,
+  body: {
+    content: string;
+    parentCommentId?: string;
+    voiceAttachmentId?: string;
+    voiceDurationSeconds?: number;
+    transcribe?: boolean;
+  },
+) {
   return scopedWrite(scope, apiPaths.taskComments(taskId), CreatedCommentSchema, {method: 'POST', body});
 }
 

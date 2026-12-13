@@ -1,9 +1,317 @@
+# AI Agent Handoff Brief — 2026-12-13 (Enterprise Tenant Security & IAM Standardization, `DEC-363`)
+
+- **State**: `DEC-363` implemented and verified against mocked unit suites + PG16 HTTP E2E (`tenant-hrms-iam-security-postgres.e2e-spec.ts`), uncommitted, not deployed. Detailed report: `docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md`.
+- **Key additions/fixes**:
+  - `TenantSecurityService` (`backend/src/modules/rbac/services/tenant-security.service.ts`) exported from `RbacModule`.
+  - Remediated `dispatch-due`, `task-settings/effective` + `predefined-filters`, `hrms/status`, and `attendance/purge-expired-selfies`.
+  - Eliminated cross-tenant IDOR, unvalidated foreign IDs, self-probation review bypasses, missing row-level scopes, and partial bulk mutations across all 7 HRMS services.
+  - Unified `AuthorizationService.can()` onto `resolveEffectivePermissionMatrix()`, fixed `ARCHIVED`/`CLIENT`/`LEAD_ROLES`/`canDelegatePermissionScope`, fixed `EntitlementsService.onInvalidate` (`matrixCache` + `secCtxCache` + DB/Redis `permissionRevision` bumps), and exposed `accessContract` in `/me/context` and `/me/context/switch-workspace` consumed by Web & Mobile.
+- **Verification**: `backend` `tsc -p tsconfig.build.json --noEmit` (`BACKEND_TSC_OK`), `web-frontend` `tsc --noEmit` (`WEB_TSC_OK`) + `npm test` (`296/296`), `mobile-frontend` `npm run typecheck` + `check:permissions-drift` (306) + `check:api-drift` + targeted Jest (`37/37`), `backend` unit suites + `tenant-hrms-iam-security-postgres` (`6/6` PASS) + `hrms-ecosystem-postgres` (`5/5` PASS). See `.ai/KNOWN_ISSUES.md` §112 for `_test` DB pending DEC-351/362 migration `P2022` note.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant backend deployed)
+
+- **Live**: backend `eacdc24` from `feat/whatsapp-assistant`. Migrations `20270120000000` and `20270121000000` applied after a database backup. All `WHATSAPP_ASSISTANT_*` flags off.
+- **Verified**: health 200; keyed webhook accepts the configured key and refuses a wrong one (403); the old address still answers; the backend log masks the key.
+- **Not merged**: `main` and `feat/mobile-app` are still at `45f87d5`. Merge before deploying from them, or this release is undone.
+- **Next**: owner registers the keyed URL in IntellixAPI; confirm a message with authenticity `URL_KEY`; then release `.private/remove-unkeyed-whatsapp-webhook.patch` and turn unsigned webhooks off.
+- The "uncommitted, not deployed" wording in the entries below was their state when written.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (Webhook URL key and permanent backend address)
+
+- **Backend address**: `https://backend.intellix.bot` is the only one. The temporary tunnel address is retired and removed from the docs and the deploy script.
+- **Webhook key**: the owner's `INTELLIX_WEBHOOK_URL_KEY` is in the git-ignored `backend/.env` of the main checkout only. Not set on the server, not registered in IntellixAPI. Only `feat/whatsapp-assistant` code reads it.
+- **Key**: the owner keeps the supplied value. Server `backend.env` checked 2026-12-13 (read-only): `API_PUBLIC_URL` is the permanent address, no old address; the old tunnel service is disabled; `INTELLIX_WEBHOOK_URL_KEY` is not set and `INTELLIX_WEBHOOK_ALLOW_UNSIGNED=true`. Live commit: `80f4b74`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp AI Tasks & Ideas — Phase 1 Initial Setup, `DEC-362`, Handoff to Claude)
+
+- **State**: Phase 1 initial setup is **implemented and unit-tested**, uncommitted, not deployed. **Phases 2–4 have NOT been started** (per owner request: initial setup only; Claude continues from here).
+- **Read first**: `docs/architecture/WHATSAPP_PHASE1_CONTRACT_MATRIX.md`.
+- **What was built**:
+  - Config & kill switches (all `false` by default): `INTELLIX_API_BASE_URL`, `INTELLIX_API_KEY`, `WHATSAPP_ASSISTANT_{ENABLED,PLATFORM_TEXT_ENABLED,WORKSPACE_TEXT_ENABLED,INTERACTIVE_ENABLED,TEMPLATE_FALLBACK_ENABLED,SESSION_SAFETY_MARGIN_SECONDS,MAX_TEXT_LENGTH}` in `intellix.config.ts`, `env.validation.ts`, `.env.example` (placeholders only, zero secrets).
+  - `IntellixService.sendTextMessage()` + `buildTextPayload()` (isolated from `sendAuthenticationOtp()`) and `WhatsAppCloudService.sendSessionText()` (workspace-pinned, zero platform fallback).
+  - `WhatsAppAssistantPolicyService` (single dispatch gate returning `SESSION_TEXT | SESSION_INTERACTIVE | SUPPRESS_*`, 24h window with 60s safety margin, fail-closed missing/future timestamps, monotonic timestamp helper, zero automatic templates) and `WhatsAppAssistantReplyService` (implements `Phase2ReplyTransport`, exported by `IntegrationsHubModule`, channel-scoped window tracking + logical reply claim/reconciliation lock).
+- **Verified**: `cd backend && NODE_OPTIONS=--max-old-space-size=8192 npx tsc --noEmit` (0 errors); `npx jest test/unit/intellix.service.spec.ts test/unit/whatsapp-inbound.spec.ts test/unit/whatsapp-assistant-phase1.spec.ts test/unit/notification-command-center.spec.ts` (**4/4 suites, 75/75 tests PASS**).
+- **Important gaps/blockers for Claude**:
+  1. Exported IntellixAPI Postman collection JSON is not yet in the repo; keep `WHATSAPP_ASSISTANT_*` flags `false` until live contract/auth scheme (`INTELLIX_API_KEY` vs `INTELLIX_ACCESS_TOKEN`) is confirmed.
+  2. `WhatsAppInboundService.fetchMedia(mediaId)` does not exist in source yet (Phase 2).
+  3. Workspace webhook `/integrations/webhooks/whatsapp/:id` does not yet persist messages to `whatsapp_inbound_events` (Phase 2).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-12 (Premium UI phase 7, `DEC-360`) — upgrade complete
+
+- **State**: phases 1–7 implemented, all uncommitted, not deployed. Read `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md` first.
+- **Conventions now in place**: shared parts in `components/workspace-ui`; status colours from `lib/ui/status-tokens.ts` (text uses `*-ink`); page shortcuts via `useShortcuts`; heavy modals/drawers via `next/dynamic` and mounted only when open; measure with `NEXT_DIST_DIR=.next-measure npx next build` and restore `tsconfig.json` afterwards.
+- **Next**: signed-in walkthrough, then commits per phase.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-12 (Premium UI phase 6, `DEC-359`)
+
+- **State**: implemented, uncommitted; files in `.ai/CURRENT_TASK.md` (DEC-357).
+- **Mobile**: tasks for a department use `CreateTaskSheet` `defaultDepartmentId`; More → Departments is `DirectoryHome` with `{segment: 'departments'}`.
+- **Next**: phase 7 (polish and measure).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-12 (Premium UI phase 5, `DEC-358`)
+
+- **State**: implemented, uncommitted; files in `.ai/CURRENT_TASK.md` (DEC-356). `AiIdeaComposer.tsx` is deleted in the working tree (not staged).
+- **Reuse**: `ComposerAiBar` now serves tasks and ideas (`transcribeWith`, `hint`, `finishVerb`).
+- **Next**: phase 6 (Departments, including a new mobile Departments list).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-12 (Premium UI phase 4, `DEC-357`)
+
+- **State**: implemented, uncommitted; files in `.ai/CURRENT_TASK.md` (DEC-355).
+- **How the Projects page is built now**: `useProjectsHub()` owns all state; parts take `{h}`. The split script used is kept out of the repo; originals of changed files are not in git history yet (uncommitted base), so review the diff against `HEAD` plus the earlier uncommitted work.
+- **Next**: phase 5 (Ideas).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-11 (Premium UI phase 3, `DEC-356`)
+
+- **State**: implemented, uncommitted; files in `.ai/CURRENT_TASK.md` (DEC-354).
+- **Patterns to reuse in phases 4–6**: `next/dynamic` + mount-on-open for heavy modals/drawers; `queryCache` keyed `[workspaceId, …]` with show-cached-then-refresh; `TaskListRow`-style rows; measure with `NEXT_DIST_DIR=.next-measure npx next build` (restore `tsconfig.json` afterwards; baseline sizes in `.ai/PROGRESS.md`).
+- **Next**: phase 4 (Projects) of `docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-11 (Premium UI phase 2, `DEC-355`)
+
+- **State**: implemented, uncommitted; files in `.ai/CURRENT_TASK.md` (DEC-353).
+- **Composer**: new-task UI everywhere is `AdvancedAddTaskModal` (web) / `CreateTaskSheet` (mobile). To open with AI pass `aiStart={{instruction, autoRun}}` (web) or navigate to Tasks with `{compose: true}` (mobile). Don't add new "Create with AI" dialogs.
+- **Next**: phase 3 of `docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-11 (Premium UI phase 1, `DEC-354`)
+
+- **State**: implemented, uncommitted on `feat/mobile-app` next to other sessions' uncommitted work; stage only the files listed in `.ai/CURRENT_TASK.md` (DEC-352).
+- **What exists now**: web `components/workspace-ui/*`, `lib/ui/status-tokens.ts`, `lib/data/useWorkspaceQuery` (use it for new reads; key without the workspace id, it is added), route skeletons; mobile `design/statusTokens.ts`, stale-while-revalidate in `useScopedQuery`, `prefetchScoped`.
+- **Next**: phase 2 of `docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md` (unified task composer).
+- **Note**: web target is pre-ES2015 for iteration: use `Array.from(map).forEach`, not `for…of` over Map/Set.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-11 (Notification Command Center, `DEC-351`)
+
+- **State**: implemented, uncommitted on `feat/mobile-app`, mixed with other sessions' work (DEC-350 is another session): stage only the DEC-351 files in `.ai/CURRENT_TASK.md`. Not deployed.
+- **What changed**: official sends are authorized against the wallet before dispatch (closes the free fallback); explicit sender modes; webhook crash paths fixed; low-balance alerts raised inside every wallet debit with a customer threshold; kill switch split (emergency stop vs official off); quota alerts; failover re-renders; registry-driven WhatsApp mapping; web `/alerts-wallet`; mobile More → Workspace administration → Alerts & wallet.
+- **Migration**: `20270118000000_notification_command_center` (additive; NULL modes keep old routing). Applied on `task_management_walletholds_test` only.
+- **Verification**: `.ai/PROGRESS.md` DEC-351. Not done: signed-in browser/device walkthrough, live sends.
+- **Note**: a booted backend may rewrite `contracts/api/openapi.json` tag order; the committed contract was regenerated with `npm run openapi:export`.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-11 (Member lifecycle upgrade, `DEC-350`)
 
 - **State**: implemented, uncommitted on `feat/mobile-app`, mixed with other sessions' uncommitted work: stage only the files listed in `.ai/CURRENT_TASK.md` (DEC-350). Not deployed. Note DEC-349 belongs to a parallel notifications audit.
 - **Behaviour changes to know**: `POST /people/accounts` with `DIRECT` for an existing account returns `EXISTING_USER_INVITED` (no membership until they accept); leaving a workspace keeps a `REMOVED` membership row (it used to be deleted); seat limits now also stop invitation acceptance and draft promotion.
 - **Owner steps**: review/commit; after deploy run `npm run members:integrity-audit:prod` (dry run) and decide on `--apply`; decide MEM-FLOW-P1-5 (member HR self-service).
 - **Not verified**: web flows in a live browser; socket disconnect on revocation.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-11 (Notification Systems, Alerts & Wallet & Customer WhatsApp API Audit)
+
+- **Latest Milestone**: Completed read-only cross-stack audit across `backend/`, `web-frontend/`, and `mobile-frontend/`, saved at [docs/audits/NOTIFICATION_ALERTS_WALLET_WHATSAPP_AUDIT_AND_UPGRADATION_PROMPT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/NOTIFICATION_ALERTS_WALLET_WHATSAPP_AUDIT_AND_UPGRADATION_PROMPT.md). Zero application files or DB state modified.
+- **Key Findings**:
+  - `P0`: Broken/`ERROR` `WHATSAPP_CLOUD` or `SMTP` falling back to Official platform sender bypasses pre-send wallet holds and sends paid Official messages for `$0` if post-send `reserve()` fails (`notification-delivery.service.ts:117-132, 327-366`); `NotificationWebhookService.verifyWhatsAppChallenge` throws `RangeError` (HTTP 500) on mismatched token length (`notification-webhook.service.ts:40-43`); `CentralWalletService` never triggers `Wallet.alertMinor` low-balance alerts and customers lack self-serve threshold controls; platform channel kill-switch blocks workspace-owned `WHATSAPP_CLOUD`/`SMTP`.
+  - `P1`: No explicit workspace choice between **Intellix.Bot Official** vs **Customer Own WhatsApp API** (`channel-router.service.ts:63-121`); admin controls fragmented across 4 pages (`/settings/notifications`, `/integrations`, `/billing?tab=wallet`, Super Admin); `WHATSAPP_MAPPABLE_EVENTS` capped at 11 hardcoded events (`catalog.ts:125-137`); `NOTIFY_ADMIN` & 80% quota warnings unwired (`notification-usage.service.ts:295-313`, `notification-delivery.service.ts:728-741`); cross-channel `triggerFallback` reuses incompatible template payloads (`1215-1251`); Mobile lacks admin Alerts/Wallet & notification settings.
+- **Next**: Execute the 5-phase prompt in [docs/audits/NOTIFICATION_ALERTS_WALLET_WHATSAPP_AUDIT_AND_UPGRADATION_PROMPT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/NOTIFICATION_ALERTS_WALLET_WHATSAPP_AUDIT_AND_UPGRADATION_PROMPT.md) to ship the unified Alerts, Wallet & Notification Settings hub and customer WhatsApp routing selector.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-11 (Complete Member Flow Audit & Upgradation Prompt)
+
+- **Latest Milestone**: Completed read-only end-to-end Member Flow audit across `backend/`, `web-frontend/`, and `mobile-frontend/`, saved at [docs/audits/COMPLETE_MEMBER_FLOW_AUDIT_AND_UPGRADATION_PROMPT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/COMPLETE_MEMBER_FLOW_AUDIT_AND_UPGRADATION_PROMPT.md). Zero app files, contracts, schemas, or DB state modified (`DEC-336..DEC-347` uncommitted changes preserved untouched).
+- **Top Findings**:
+  - `P0`: Email-only activation dead-ends when phone verification gate triggers (`account-provisioning.service.ts:696-702` + `login.service.ts:117-122` + `web-frontend/src/app/activate/page.tsx:83-93`); `activationMethod: 'DIRECT'` auto-accepts invitations server-side without consent (`account-provisioning.service.ts:843-851`); removing/leaving members leaks `ModuleSeatAssignment` paid seats (`membership-lifecycle.helper.ts:44` + `modular-subscription.service.ts:285-296`); `acceptInvitation` / `activateNow` / `resendActivation` bypass workspace seat checks and org email duplicate check.
+  - `P1`: `AccountCenterModal.tsx:542` links to `/invitations/accept` without token; plain `MEMBER` cannot leave a workspace on Web (`permissions.constant.ts` lacks `workspaces.view` required by `/workspaces`, and `WorkspacesTab` lacks Leave) or Mobile (generated `leaveWorkspace` unused); Mobile `deepLinkParser.ts` drops `/activate` & `/invitations/accept`; reactivated `REMOVED` memberships omit `scopedTaskIds`, `guestPermissions`, `taskAssignmentEligible`; post-`DEC-337` HRMS notification deep links hit blocked `/hrms/*` routes (`RBAC-HRMS-004`); Mobile `PersonAdminPanel` `ModuleSheet` misses `hrms`/`automation`/`integrations`/`billing`.
+- **Next**: Review and execute the 5-phase Master Solutions & Upgradation Prompt inside [docs/audits/COMPLETE_MEMBER_FLOW_AUDIT_AND_UPGRADATION_PROMPT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/COMPLETE_MEMBER_FLOW_AUDIT_AND_UPGRADATION_PROMPT.md).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-11 (Projects, Approvals & Ideas Redesign, `DEC-347`)
+
+- **Latest Milestone (`DEC-347`)**: Upgraded `ProjectsHome`, `ProjectDetail`, `ApprovalsInbox`, `ApprovalDetail`, `ApprovalActionSheet`, `IdeasHome`, `IdeaDetail`, and `IdeaConvert` inside `mobile-frontend/` onto Graphite 2.0 tokens, SVG `Icon`s, and a shared `RecordCard` primitive (`src/components/RecordCard.tsx`) with structurally isolated trailing overflow (`ActionMenuSheet`) and destination `footer` slots so secondary taps never fire card `onPress`.
+- **Design QA Score**: **`94/100`** (`18/20 PASS`, `2 NOT CHECKED — physical OS 200% Dynamic Type & live web/physical device pending REL-BLK-001`; see [`.ai/MOBILE_DESIGN_QA.md`](./MOBILE_DESIGN_QA.md) §9).
+- **Post-Final-Edit Verification (`mobile-frontend/`)**:
+  - Static hygiene (`15` touched/new source files): `HEX_MATCHES=0`, `RN_TEXT_IMPORTS=0`, `TEXT_GLYPH_MATCHES=0`.
+  - `npm run typecheck`: `0` errors; `npx eslint src tests --ext .ts,.tsx --quiet`: `0` errors; `npm run check:api-drift`: `OK`; `npm run check:permissions-drift`: `OK: 306 permission keys match the backend registry.`.
+  - `npx jest --runInBand`: `79 passed, 12 env-gated skipped (91 suites); 1,280 passed, 72 skipped (1,352 tests)` in `26.825s` (incl. `tests/unit/projects-approvals-ideas-redesign.test.tsx` `6/6` PASS).
+  - `npx vite build --config vite.web.config.ts`: `2,586` modules, `3.66s` (exit `0`); Metro iOS & Android release bundles: both exit `0`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-11 (Known-issues sweep, `DEC-346`)
+
+- **Uncommitted** on `feat/mobile-app`, mixed with other sessions' edits: stage only the files listed in `.ai/CURRENT_TASK.md` (DEC-346). Per-item results in `.ai/KNOWN_ISSUES.md` §97.
+- Behaviour changes: metering charges, admin wallet debits and recharge refunds no longer spend held money (`INSUFFICIENT` / `FUNDS_HELD`); attendance `liveState` is `MISSING_PUNCH` for an open check-in older than 24 h.
+- Owner step after deploy: run the compiled member-HRMS report in the backend container (command in `docs/operations/VPS_DEPLOYMENT.md`).
+- Test DB created: `task_management_walletholds_test` (migrations applied, test rows only). `task_management_dec337_test` was only read.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-10 (Mobile Everyday Task Workflow Redesign, `DEC-345`)
+
+- **Latest Milestone (`DEC-345`)**: Redesigned the everyday mobile task workflow inside `mobile-frontend/` (`TaskRowItem`, `TasksHomeScreen`, `TaskListView`, `BoardView`, `MyWorkScreen`, `TaskDetailScreen`, `CreateTaskSheet`, `EditTaskSheet`, `VoiceCaptureBar`, `AiDraftCard`, `AiTaskCreatorScreen`, `TextField`, `Sheet`, `schemas`, `workspace/logic`, `daily/logic`) using Graphite tokens and Lucide SVG `Icon`s while preserving all task permissions, saved views, offline drafts, selection behavior, and navigation.
+- **Design QA Score**: **`94/100`** (`18/20 PASS`, `2 NOT CHECKED — native pending REL-BLK-001`; see [`.ai/MOBILE_DESIGN_QA.md`](./MOBILE_DESIGN_QA.md) §8).
+- **Post-Final-Edit Verification (`mobile-frontend/`)**:
+  - Static hygiene (`16` touched source files): `HEX_MATCHES=0`, `RN_TEXT_IMPORTS=0`, `TEXT_GLYPH_MATCHES=0`.
+  - `npm run typecheck`: `0` errors; `npx eslint src tests --ext .ts,.tsx --quiet`: `0` errors; `npm run check:api-drift`: `OK`; `npm run check:permissions-drift`: `OK: 306 permission keys match the backend registry.`.
+  - `npx jest --runInBand`: `77 passed, 12 env-gated skipped (89 total suites); 1,265 passed, 72 skipped (1,337 tests)` in `12.709s` (incl. `tests/unit/task-workflow-redesign.test.tsx` `8/8` PASS verifying Manual Creation + Draft Persistence, Voice/AI Draft Review + Retry + Back Guard, and 409 Edit Conflict Resolution).
+  - `npx vite build --config vite.web.config.ts`: `2,585` modules, `6.48s` (exit `0`); Metro iOS & Android release bundles: both exit `0`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-10 (Data retention, Part C)
+
+- **Uncommitted** in worktree `/Users/muzammil/Documents/tms-r2-storage` (branch `feat/r2-storage-retention`) with Parts A and B. New migration `20270117000000_data_retention` (4 new tables, nothing else changed). `backend/node_modules` in the worktree is now an APFS clone (own Prisma client), `web-frontend`/`mobile-frontend` node_modules are symlinks — never commit them.
+- Retention runs **report-only** until a platform admin switches to apply (Super Admin → System Health → Data retention) or `DATA_RETENTION_MODE=apply`. Completed tasks are archived, never deleted (owner decision).
+- Test DB `task_management_retention_test` exists locally for `test/e2e/data-retention-postgres.e2e-spec.ts` (set `RETENTION_TEST_DATABASE_URL` when running from the worktree).
+- **Next**: owner review → commit → merge into `feat/mobile-app` → deploy; R2 setup (Part A) and backup setup (Part B) on the server; after one month of reports, switch retention to apply.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-10 (Offsite backups, Part B)
+
+- **Uncommitted** in worktree `/Users/muzammil/Documents/tms-r2-storage` (branch `feat/r2-storage-retention`), together with Part A. Untracked `backend/node_modules` and `mobile-frontend/node_modules` there are symlinks: never commit them.
+- Owner must do the one-time setup in `docs/operations/BACKUP_AND_RESTORE.md` (backup bucket + its own token, lifecycle + bucket lock rules, `BACKUP_ENCRYPTION_KEY` in password manager and `backend.env`, install timers). Until then nothing runs and the monitor stays quiet.
+- **Next**: Part C (12-month retention + admin export). Owner decision pending: completed tasks archived only (recommended) or exported + deleted.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-10 (R2-only storage, Part A)
+
+- **Uncommitted** in worktree `/Users/muzammil/Documents/tms-r2-storage` (branch `feat/r2-storage-retention`), not in the main folder. Merge or cherry-pick into `feat/mobile-app` before deploying.
+- Behaviour change: once Cloudflare R2 is set as default storage, local uploads switch off and uploads fail with 503 `STORAGE_PROVIDER_UNAVAILABLE` if R2 breaks (no disk fallback). Until then nothing changes on the live server (R2 is not default there).
+- Owner steps after deploy: configure R2 in Super Admin → test connection → set default → `node dist/scripts/migrate-local-storage-to-r2.js` (dry run) then `--apply` inside the backend container.
+- **Next**: Part B (encrypted daily DB backups to a separate R2 bucket), then Part C (12-month retention). Owner still to confirm: completed tasks after 12 months → archive only (recommended) or export + delete.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-10 (Mobile Home Redesign Complete, `DEC-341`)
+
+- **Latest Milestone (`DEC-341`)**: Redesigned the mobile Home (`WorkspaceHomeScreen`, `HomeDashboard`, `HeroMetricCard`, `HeroProgressRing`, `HomeWidgets`, `QuickAccessGrid`, `TodayAttendanceCard`, `ActionCenterPanel`, `AnnouncementsCard`, `ChecklistCard`, `Panel`) around `"What needs my attention today?"` with quiet hairline-bordered cards, consistent `16pt` insets, tabular numerals, `fontScale >= 1.3` hero stacking, denominator-gated `HeroProgressRing`, single-card `Today at a glance`, capability-filtered compact `Needs you` rows, aligned `TeamWorkloadRows`, compact 2-column `QuickAccessGrid`, layout-matched skeletons, and explicit zero/unavailable/stale/loading distinctions. Preserved all saved section preferences (`useDashboardPrefs`), data hooks, custom widgets, and workspace capability checks.
+- **Design QA Score**: **`94/100`** (`18/20 PASS`, `2 NOT CHECKED — physical OS Dynamic Type & live/physical device pending REL-BLK-001`; see [`.ai/MOBILE_DESIGN_QA.md`](./MOBILE_DESIGN_QA.md) §7).
+- **Post-Final-Edit Verification (`mobile-frontend/`)**:
+  - Static hygiene (`11` Home files): `HEX_MATCHES=0`, `RN_TEXT_IMPORTS=0`, `TEXT_GLYPH_MATCHES=0`.
+  - `npm run typecheck`: `0` errors; `npx eslint src tests --ext .ts,.tsx --quiet`: `0` errors; `npm run check:api-drift`: `OK`; `npm run check:permissions-drift`: `OK: 306 permission keys match the backend registry.`.
+  - `npx jest --runInBand`: `76 passed, 12 env-gated skipped (88 suites); 1,257 passed, 72 skipped (1,329 tests)` in `13.986s` (incl. `tests/unit/home-redesign.test.tsx`).
+  - `npx vite build --config vite.web.config.ts`: `2,585` modules, `12.22s` (exit `0`); `npx react-native bundle` iOS & Android: both exit `0`.
+
+## Previous Milestone — Graphite 2.0 Single-Screen Mobile Login (`DEC-340`)
+
+- **Latest Milestone (`DEC-340`)**: Consolidated mobile authentication (`mobile-frontend/src/features/auth/`, `navigation/AuthNavigator.tsx`, `design/components/{Sheet,TextField}.tsx`, `web-preview/main.tsx`) into a single-screen Graphite 2.0 `LoginScreen` (`MethodPickerScreen` compatibility alias) with in-place `<Sheet>` verification transitions (`AuthVerificationPanels`), fixing combined Email/Mobile + Password + `48×48` Show/Hide eye toggle + inline `"Forgot password?"`, `MfaScreen` alphanumeric `recovery_code` `<TextField>` (vs numeric `<OtpInput>` bug), `PhoneInput` `'IN'` default + error styling, `OtpInput` error border + `useReducedMotion()` shake + `"Edit"` destination + timers, and `?theme=light|dark|system` web preview query support. Published verified full-app catalog [`docs/product/SCREEN_REFERENCE.md`](../docs/product/SCREEN_REFERENCE.md) covering all mobile navigators/screens (`DEC-340` `AuthStack`) and all `116` Next.js web routes.
+- **Design QA Score**: **`96/100`** (`18/20 PASS`, `2 NOT CHECKED — native pending REL-BLK-001` for physical OS 200% Dynamic Type & physical iOS/Android hardware; see [`.ai/MOBILE_DESIGN_QA.md`](./MOBILE_DESIGN_QA.md) §6).
+- **Post-Final-Edit Verification (`mobile-frontend/`)**:
+  - `npm run typecheck`: `0` errors; `npx eslint src tests --ext .ts,.tsx --quiet`: `0` errors; `npm run check:api-drift`: `OK`; `npm run check:permissions-drift`: `OK: 306 permission keys match the backend registry.`.
+  - `npx jest --runInBand`: `75 passed, 12 env-gated skipped (87 suites); 1,243 passed, 72 skipped (1,315 tests)` in `9.046s` (Auth/Design targeted run: `6/6 suites, 73/73 tests PASS`, including `tests/unit/auth-login-screen.test.tsx`).
+  - `npx vite build --config vite.web.config.ts`: `2,582` modules, `5.51s` (exit `0`); `npx react-native bundle` iOS & Android: both exit `0`.
+  - Static Auth hygiene scans (`src/features/auth/`): `HEX_MATCHES=0`, `RN_TEXT_IMPORTS=0`, `TEXT_GLYPH_MATCHES=0`.
+  - Live Vite Web Preview (`http://127.0.0.1:5198/` Light & `?theme=dark` Dark, `320×720` / `390×844` / `430×932` / `768×1024`): `0` console/page errors, `0` horizontal overflow, `0` rest scroll on `390×844`; host-verified PNGs `final_step_18.png` (Light `390×844`) and `final_step_34.png` (Dark `768×1024` OTP `<Sheet>`).
+- **Scope Preserved**: Zero edits to `backend/`, database schemas, `contracts/api/openapi.json`, OTP/auth vendor mechanisms, `authCoordinator` private challenge/MFA/phone-gate/link tokens or single-flight guards, `accountFlowCoordinator` handoffs, or npm dependencies (`0` new packages).
+
+## Previous Milestone — Graphite 2.0 Flagship Mobile UI/UX — Part 2 of 2 (`DEC-339`)
+
+- **Scope boundary respected**: Exclusively inside `mobile-frontend/` plus `.ai/` design/memory docs and `CHANGELOG.md`. Zero modifications to `backend/`, database schemas, `contracts/api/openapi.json`, OTP/auth provider mechanisms, 4-layer capability gating (`capabilities.ts`), `scope.epoch` isolation, offline queues, or npm dependencies (`0` new packages). Full Section 32 deliverable: [`.ai/GRAPHITE_2_COMPLETION_REPORT.md`](./GRAPHITE_2_COMPLETION_REPORT.md).
+- **Delivered (Part 2 + Convergence)**:
+  - **Shared Primitives & 100% Legacy Retirement**: Fixed Dark `Button variant="secondary"` contrast (`surfaceElevated` `#24262B`), created `src/components/Notice.tsx` (`Notice`, `FlatSection`, `ChipGroup`, `ToggleRow`, `ActionSheetModal`, `TextAction`), extracted `src/design/components/CompletionCircle.tsx` (`48pt` accessible checkbox), bumped `Segmented` height (`minHeight: 42`, `48pt` total touch box) and `CommentsTab` reactions (`48pt`), flattened `DateField`/`TimeField` and `BulkSelection` `result`, and retired **every** caller of deprecated `components/forms.tsx` (10/10), `components/workflow.tsx` (8/8), and `tasks/workspace/ui.tsx` (5/5) (`0` remaining code imports in `src/` & `tests/`).
+  - **Attendance (`UIX-028` resolved) & Workforce Ops**: Upgraded `TodayAttendanceCard` (`hero` Signature Graphite card, `monoMetric` timer, shift progress track, guided 3-step verification status badge) alongside all Attendance screens and field/crew/ops/matrix panels.
+  - **HRMS (18/18, `UIX-027` resolved) & Leave**: Fixed `HrmsHomeScreen` duplicate metrics & dark tile contrast, added SVG `<BarChart>` department breakdown in `HrmsAnalyticsScreen`, flattened & centered (`sizes.maxContent` `720pt`) all 18 HRMS screens + 3 Leave screens.
+  - **Projects, Approvals, Ideas, Intellix AI, Analytics/Reports/Workload, Notifications, Directory/People/Workspaces, Onboarding, Account, Billing & Auth (`AUTH-UI-320` resolved)**: Flattened surfaces across Projects (+7 tabs), Approvals, Ideas, AI, Analytics/Reports/Workload, Notifications, People/Directory/Invitations/OrgChart/Workspaces, Account/Security (`TwoFactor`, `Profile`, `IdentifierSheet`), Onboarding, and Billing; fixed `PhoneInput.tsx` `minWidth: 0` & `OtpInput.tsx` flex digits (`fontFamilies.monoRegular`) for zero `320px` overflow, switched `MfaScreen` onto `<Segmented>`, fixed `MethodPickerScreen` `12px` vertical spacing, centered Auth flows at `440pt`, and added `tests/unit/design/part2-graphite-screens.test.tsx` (`9/9` PASS).
+  - **Follow-up Fixes (post-Part 2)**: Added persisted `ThemePreference` (`light` / `dark` / `system`, white `#FFFFFF` default in `App.tsx` & `web-preview/` + **Account → Preferences → Appearance** selector in `PreferencesScreen.tsx`), and stripped client-only `allowOffline` via shared `pickPunchRequestBody()` in `attendance/api.ts` & `useTodayAttendance.ts` (`ATT-DTO-ALLOWOFFLINE` resolved, preventing HTTP `400 "property allowOffline should not exist"` on check-in/out).
+- **Verification (post-final code edit)**:
+  - `npm run typecheck`: exit 0 (`0` errors).
+  - `npx eslint src tests --ext .ts,.tsx --quiet`: exit 0 (`0` errors).
+  - `npm run check:api-drift`: `OK: generated types match the OpenAPI contract.`
+  - `npm run check:permissions-drift`: `OK: 306 permission keys match the backend registry.`
+  - `npx jest --runInBand`: `74` passed, `12` skipped (`env`-gated `live-*.test.ts`) of `86` suites; `1,225` passed, `72` skipped of `1,297` tests (`14.853 s`).
+  - `npx vite build --config vite.web.config.ts`: `2,588` modules transformed (`dist/assets/index-CN3hkO0e.js`), built in `6.45 s`.
+  - `npx react-native bundle` (iOS & Android): both exit 0 (`Done writing bundle output`).
+  - Live Chromium Web Preview QA (`http://127.0.0.1:5199/` -> `:4310`): `MethodPicker` `12px` uniform vertical spacing, `PhoneInput` & `AccountFlow` zero `320×720` horizontal overflow, `430×932` & `768×1024` centered Auth column (`x=189, w=390`), `0` console errors, `0` failed requests.
+- **Open / Physical Hardware Required**: Physical iOS/Android VoiceOver/TalkBack & native sensor/audio capture (`REL-BLK-001` / `AUDIO-MOD-001`), `.ttf` font asset bundling (`FONTS-001`), and live backend integration suite run (`MOBILE_API_URL`).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-10 (Graphite 2.0 Flagship Mobile UI/UX — Part 1 of 2, `DEC-338`)
+
+- **Scope boundary respected**: Exclusively inside `mobile-frontend/` (plus `.ai/` and `CHANGELOG.md` documentation). Zero modifications to `backend/`, database schemas, `contracts/api/openapi.json`, auth/OTP flows, permissions/capabilities (`useCapability`), workspace isolation (`scope.epoch`), offline queueing (`outboxQueue`), or unapproved dependencies.
+- **Completed screens & views (Part 1)**:
+  - **Core Shell & Navigation**: `TenantRootTopBar`, `WorkspaceHeaderTitle` (Graphite monogram identity + compact switcher), `WorkspaceModuleBar` (compact `radius.md` segmented Graphite `surfaceInverse` switcher), `WorkspaceSwitcherSheet` (migrated off legacy `workflow.tsx` `Notice`), `TenantNavigator` (`60pt` tab bar with refined `52x28` Graphite inverse active pill, `20pt` `Glyph` icons, preserving `DEC-336` 5 tabs `Home | Tasks | Approvals | Projects | More`), `MoreHubScreen`, `WorkspaceAdminScreens`.
+  - **Flagship Home & Daily**: `HomeDashboard` (Tasks `HeroMetricCard` paired with SVG `HeroProgressRing` showing real completion `%`, full-width `ProgressBar`, JetBrains Mono `codeMedium` stats for Active projects & Tracked today, progressive `MoreOptionsToggle`), `DashboardScreen` (borderless `surfaceSecondary` widget panels centered at `sizes.maxContent`), `MyWorkScreen` (tablet-centered grouped list), `ActionCenterPanel` (migrated off legacy `workflow.tsx`), `SearchScreen` (per-entity SVG icons `GROUP_ICONS`, recent `clock` rows, horizontal group filter `Chip`s, `sizes.maxContent` tablet layout), `SavedViewsScreens` & `ActivityFeedScreen` (migrated off legacy `forms.tsx` `Chips`/`Field`/`SheetModal` onto `design/components`).
+  - **Tasks, Detail, Creation & Collaboration**: `TasksHomeScreen` (`Segmented` scope selector + direct List/Board view toggle in toolbar + tablet centering), `TaskRowItem` (migrated `Avatar`/`AvatarStack`/`Icon`/`IconButton` off `workspace/ui.tsx`, surfaces server `_count.{subtasks,comments,attachments}` via `schemas.ts` with SVG micro icons & `monoSm` counters), `TaskListView` (`SkeletonList`, `tokens.chartTrack` progress bar), `BoardView` (`surfaceSecondary` columns, borderless `surface`/`surfaceElevated` cards, micro comment/attachment counts), `sheets.tsx` (`FilterSheet` with searchable statuses > 6 items, migrated off `workspace/ui.tsx` `Sheet`/`SheetRow`), `InboxView`, `ArchiveView`, `TrashView`, `ChecklistReviewScreen`, `TaskTemplatesScreen` (760pt column centering), `TaskDetailScreen` (fixed header + breadcrumb/key + `Segmented` tabs above independent scrolling tab panes, flat `surfaceSecondary` property/description/label blocks, `MoreOptionsToggle`, sticky thumb-zone CTA, `surfacePressed` row feedback), `CommentsTab` (`FlatList` + pinned `KeyboardAvoidingView` bottom composer, `VoiceNoteBubble` powered by `infrastructure/audio/audioPlayer.ts` with Play/Pause, real progress track, `monoSm` duration/position, `StatusTag` transcription status, expandable transcript, inline nested replies & reply banner, fail-closed voice tray), `FilesTab` (independent scroll, borderless `surfaceSecondary` cards, `IconButton` preview/remove), `CreateTaskSheet` & `EditTaskSheet` (flat surfaces replacing bordered boxes, sticky footer).
+- **Updated shared components (`src/design/components/*` & `src/components/*`)**:
+  - `Segmented` (borderless track + subtle active thumb in light/dark), `Chip` (flat resting `surfaceSecondary`, `radius.md`), `Disclosure` (flat progressive trigger), `Badge` / `StatusTag` / `SearchField` / `ScreenState` / `ActionMenuSheet` (`surfaceTertiary` contrast parity + focus ring & `minWidth: 0` on `TextField` and `SearchField` preventing 320pt flex overflow), `SyncNotice` (borderless banner), `DateTimePickerSheet` (`stepperRow` contrast).
+  - **Icons (`Icon.tsx`)**: Added Lucide SVG icons `archive`, `bookmark`, `link`, `list-checks`, `message`, `paperclip`, `repeat`, `volume` (stroke-aligned with existing `Icon` / `Glyph` stroke `1.75` and `BrandIcon`).
+- **Design token & typography rules (`tokens.ts`, `theme.ts`, `typography.ts`)**:
+  - Light: `canvas`/`surface: #FFFFFF`, `surfaceElevated: #FAFAFC`, `surfaceSecondary: #F5F5F7`, `surfaceTertiary: #EFF0F2`, `surfacePressed: #ECEEF2`, `textPrimary: #202124`, `textSecondary`/`textMuted`/`textPlaceholder: #666B75` (WCAG AA >= 4.5:1 on `#FFFFFF` 5.34:1, `#F5F5F7` 4.91:1, `#EFF0F2` 4.69:1 — documented reconciliation of `#6B7280` which measured 4.44:1 on `#F5F5F7`), `borderDefault`/`hairline: #E8E9ED`, `statusSuccess: #15803D`, `statusWarning: #B45309`, `statusDanger`/`dangerFill: #DC2626`, `semanticDanger: #C42F3A` (4.79:1 on `#FDEBED` tint vs 4.20:1 for `#DC2626`).
+  - Dark: `canvas: #111214`, `surface`/`surfaceSecondary: #1A1B1F`, `surfaceElevated: #24262B`, `surfacePressed: #2C2E35`, `textPrimary: #F2F3F5`, `textSecondary`/`textMuted: #A1A1AA`, `brandPrimary: #7B93FF`, `brandFill: #3355FF`, `borderDefault`/`hairline: #292B30`.
+  - Chart/focus tokens added to both schemes: `focusRing`, `selectionSurface`, `chartTrack`, `chartGrid`, `chartNeutral`.
+  - Typography (`typography.ts`): Added `heroMetric` (`32pt` tabular bold), `monoMetric` (`28pt` JetBrains Mono tabular), `monoSm` (`12pt` monospace tabular), and `tabular-nums` across display/mono scales while keeping IBM Plex Sans / JetBrains Mono mappings with existing fallback rules (no missing local font imports).
+- **Widget & chart inventory**: `HeroMetricCard` (32pt `heroMetric`, `trailing` slot for SVG progress ring), `MetricCard`/`MetricGrid`, `ProgressBar` (`tokens.chartTrack`, reduced-motion safe Animated bar), `DonutChart`, `SemiGauge`, `BarChart` (`tokens.chartTrack`), `LineChart` (`tokens.chartGrid`), `Sparkline`, `Timeline`, `DashboardWidget`, `HeroProgressRing`.
+- **Loading, state & motion guidelines**: `SkeletonList`/`SkeletonBlock` & `ScreenState` (`loading`, `empty`, `empty-search`, `offline`, `error`, `denied`, `module-off`), `SyncNotice` for stale/offline caches; all motion uses RN `Animated` gated by `useReducedMotion()` (`120/200/280/400ms`, zero native Reanimated worklet breaks on Vite/Jest).
+- **Files modified / created (53 files in `mobile-frontend/`)**:
+  - Core design/audio: `src/design/{tokens,typography}.ts`, `src/design/components/{ActionMenuSheet,Badge,Chip,DateTimePickerSheet,Disclosure,Icon,ScreenState,SearchField,Segmented,StatusTag,TextField}.tsx`, `src/components/SyncNotice.tsx`, `src/components/charts/{BarChart,DonutChart,HeroMetricCard,LineChart,ProgressBar,SemiGauge}.tsx`, `src/infrastructure/audio/audioPlayer.ts` (new).
+  - Navigation & Part 1 features: `src/navigation/TenantNavigator.tsx`, `src/features/workspaces/screens/{WorkspaceHeaderTitle,WorkspaceSwitcherSheet}.tsx`, `src/features/dashboards/components/HomeDashboard.tsx`, `src/features/daily/screens/{ActionCenterPanel,ActivityFeedScreen,DashboardScreen,MyWorkScreen,SavedViewsScreens,SearchScreen}.tsx`, `src/features/projects/screens/ProjectsHomeScreen.tsx` (1-line `chartTrack` contrast align), `src/features/tasks/api/{collabSchemas,collaboration,schemas}.ts`, `src/features/tasks/detail/{CommentsTab,FilesTab,TaskDetailScreen}.tsx`, `src/features/tasks/editor/{CreateTaskSheet,EditTaskSheet}.tsx`, `src/features/tasks/views/{ArchiveView,ChecklistReviewScreen,InboxView,TaskRowItem,TaskTemplatesScreen,TasksHomeScreen,TrashView}.tsx`, `src/features/tasks/workspace/{BoardView,TaskListView,sheets}.tsx`.
+  - Tests: `tests/unit/design/graphite-v2-ui.test.tsx`, `tests/unit/design/part1-graphite-screens.test.tsx` (new), `tests/unit/part10/collaboration.test.ts`.
+- **Verification results (run after final edit)**:
+  - `npm run typecheck` (`tsc --noEmit`): exit 0 (0 errors).
+  - `npx eslint src tests --ext .ts,.tsx --quiet`: exit 0 (0 errors, 0 warnings).
+  - `npm run check:api-drift`: `OK: generated types match the OpenAPI contract.`
+  - `npm run check:permissions-drift`: `OK: 306 permission keys match the backend registry.`
+  - `npx jest --runInBand`: 73 suites passed, 12 env-gated `live-*.test.ts` suites skipped; 1,216 tests passed, 72 skipped, 0 failed across Light/Dark & 320/390/430/768px tests.
+  - `npx vite build --config vite.web.config.ts`: exit 0 (2,589 modules, `dist/assets/index-Bvkd9niG.js`).
+  - `npx react-native bundle` (iOS & Android release bundles): both exit 0 (`main.ios.jsbundle`, `index.android.bundle`).
+  - Headless browser preview inspection (`http://127.0.0.1:5199/`, Dark mode, `320x720`, `390x844`, `430x932`, `768x1024`): mounted cleanly with 0 console/network errors; surfaced flex input overflow on `TextInput` at 320px + focus-ring box mismatch (subsequently fixed in shared `TextField` & `SearchField`).
+- **Remaining items & Unsupported native capabilities**:
+  - Native `AtmpAudioRecorder` & `AtmpAudioPlayer` TurboModules are not linked in mobile native binaries: mobile audio recording & native playback fail closed honestly (audio file attachment & AI transcript UI work; web preview supports authenticated `<Audio>` playback).
+  - `auth/` screens (`PhoneInput.tsx`, `AccountFlow.tsx`, `MethodPicker`) remain outside Part 1 scope (saw minor 320px phone input width & button spacing items in unauthenticated preview — keep for Auth/Part 2).
+  - Live authenticated Playwright screenshot walkthrough & `live-*.test.ts` require a seeded running test DB + API session.
+- **Proposed dependencies (none added)**: Optional future native linking only if owner approves: `react-native-audio-recorder-player` / `react-native-track-player` (or custom `AtmpAudioPlayer`/`AtmpAudioRecorder` Swift/Kotlin TurboModules), plus bundling `IBMPlexSans-*` and `JetBrainsMono-*` `.ttf` assets under `assets/fonts/`.
+- **Remaining for Part 2**: Attendance screens, HRMS (18 screens, incl. `UIX-027` `HrmsDirectoryScreen` dark mode rows & `UIX-028` `TodayAttendanceCard` dark clock/buttons), Leave, Location Intelligence, Reports/Analytics/Workload, Deep AI Assistant redesign, Directory/People, Ideas, Approvals detail/inbox internals, Notifications inbox, Account/Security, Billing, Auth polish, and full retiring of `components/forms.tsx` / `components/workflow.tsx` / `workspace/ui.tsx`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-10 (Claude: members never see HRMS, `DEC-337`)
+
+- **Delivered (uncommitted)**: MEMBER role has no `hrms.*` (18 keys retired from existing workspaces by the seed); HRMS opens only with `hrms.view` on server nav, web (route-access, fallback nav, ModuleContext, two member-facing `/hrms` links) and mobile capabilities; HRMS-only notices skip people without `hrms.view`; web Workload uses `workload.read`; web check-in quick action respects member module access. Read-only report `npm run rbac:report-member-hrms` lists custom roles / workspace MEMBER copies / overrides that still grant HRMS.
+- **Verified**: Backend `tsc --noEmit` exit 0; full backend unit run 89/89 suites, 956/956 tests PASS; targeted jest 12 suites / 144 tests PASS (`member-hrms-hidden`, `navigation-workload-permission`, `module-switch-rbac-hardening`, `part1-role-dashboard-navigation`, `notification-member-lifecycle`, `hrms`, `hrms-part05-ecosystem`, `hrms-lifecycle`, `hrms-payroll`, `prompt3-notifications-rbac-outbox`, `notification-engine-v2`, `dto-validation-whitelist`). Web `tsc --noEmit` 0 errors; `npm test` 252/252. Mobile `check:permissions-drift` 306 OK; `check:api-drift` OK; eslint on touched files 0; `npm test -- --runInBand` 72 passed / 12 env-gated skipped (1,207 passed, 72 skipped); `typecheck` 1 error in `TaskListView.tsx` from another session's in-progress edit (MOB-TSC-337). Browser check PASS for member / HR manager / owner on web and mobile preview (LIVE-337, `.ai/KNOWN_ISSUES.md` §93).
+- **Open**: RBAC-HRMS-002/003/004, UIX-024, UIX-027/028 (deferred: another session was editing mobile design files), MOB-TSC-337. See `.ai/KNOWN_ISSUES.md` §93.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-10 (Claude: mobile 5-tab bar, More hub, member/admin parity, `DEC-336`)
+
+- **Delivered (uncommitted)**: tab bar Home · Tasks · Approvals (live badge) · Projects · More; Ideas and Directory now live in More; capability-only More hub with search and a Workspace administration group (invite, add people, sent invitations, roles viewer, settings & modules, attendance settings, billing) for admin capabilities only; Home hero and first section follow the active module (HRMS: My HR Portal / Manager Hub / HRMS Hub); no `/me/analytics` for guests/clients; no tracking snapshot on Home mount; deep links via `navigation/targetRoutes.ts`. Backend: nav `workload` → `workload.read`.
+- **Verified**: mobile `npm run typecheck` 0 errors; `npx eslint src tests --ext .ts,.tsx --quiet` 0 errors; `check:permissions-drift` 306 keys OK; `check:api-drift` OK; `npm test -- --runInBand` 71 suites passed, 12 env-gated skipped (1,200 tests passed, 72 skipped), incl. new `tests/unit/more-hub/more-hub-model.test.ts` and `home-and-more-render.test.tsx` (70 tests); `npx vite build --config vite.web.config.ts` 2,588 modules; `npx react-native bundle --platform ios` exit 0. Backend `nest build` exit 0; `openapi:export` ran clean (contract file left unchanged, see `OPENAPI-TAGS-001`); `navigation-workload-permission.spec.ts`, `module-switch-rbac-hardening.spec.ts`, `part1-role-dashboard-navigation.spec.ts` 3/3 suites, 26/26 tests. Browser 390×844 light/dark, member + admin: no overflow, 0 console errors on these screens. Screenshots: `/Users/muzammil/Library/Application Support/Claude/side-session-notes/local_567f3d8a-bc1f-43be-897e-76e858c98128/dec336-screenshots/` (14 files).
+- **Open**: `NAV-WORKLOAD-WEB`, `UIX-027`, `UIX-028`, `OPENAPI-TAGS-001` (see `.ai/KNOWN_ISSUES.md` §92). Test DB accounts changed (`TESTDB-QA-001`). Preview `:5174` and backend `:4310` were started by an earlier session and left running.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-10 (Claude: real-backend check of the Antigravity redesign)
+
+- **Where "Request payload validation failed" came from**: the long-running preview on `:5173` was started with `web:preview:live`, so it proxies `/api` to the **live VPS backend** (`https://backend.intellix.bot`), which runs older code than this working tree. Against a backend built from the current tree (incl. the `DEC-334` DTO fixes) no request failed validation: Home in all three modules, Tasks, Approvals, Ideas, Directory, module switch, task create. **The live app keeps showing the error until the backend is committed, pushed and deployed** (`AGENTS.md` §4); not deployed.
+- **Fixed (mobile)**: `HeroMetricCard` default tone is now `graphite` (`surfaceInverse`, rule T2), used on Home and HRMS home; new tokens `surfaceInverseRaised`, `textInverseSecondary`, `brandOnInverse` replace raw `rgba()` in the card (`DEC-335`). Home figure "My tasks" renamed "Owned or assigned" and links renamed "Open tasks": the dashboard counts owned **or** assigned tasks while the Tasks tab "My Tasks" lists assigned only (`UIX-024`). Web preview: stack back arrow was blank (`require('*.png')` namespace), fixed by a preview-only Vite plugin in `vite.web.config.ts` (`UIX-025`).
+- **Checks**: mobile `typecheck` 0 errors; `tests/unit/design` 16/16 (new graphite hero test); browser check on `:5174` → test backend `:4310` (DB `task_management_redesign_test`, one HOSPITAL demo workspace, OTP/e-mail senders on a dead port).
+- **Not done**: dev DB `task_management_dev` still lacks 6 migrations (auto-mode blocked `migrate deploy` there); demo attendance shows "Checked in" while break-start says no active check-in (`UIX-026`, demo data); nothing committed.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-10 (Mobile Redesign, Top-Bar Module Switcher & Payload Validation Fix)
+
+- **Delivered (`backend/`, `web-frontend/`, `mobile-frontend/`)**: Fixed `"Request payload validation failed."` errors (decorated nested/object/array DTO fields across 10 backend DTO files, structured `details[]` error extraction in Web & Mobile API clients, `SaveTaskDraftDto` envelope `{ contextKey, title?, draftData }` in Mobile `CreateTaskSheet`/task API, and read-only metadata stripping on Web `/attendance/settings`), moved Mobile Module Switcher into `TenantRootTopBar` directly below `WorkspaceHeaderTitle` with live in-epoch `withMountedScope` propagation (`navigation/index.tsx`), and completed `DEC-326` Graphite mobile redesign (`ScreenContainer`, `Avatar`/`AvatarStack`, `HeroMetricCard`, `SemiGauge`, ring `DonutChart`, segmented `ProgressBar`, `Timeline`, dark-pill tabs, virtualized HRMS/Reports lists) with zero new npm dependencies (`DEC-333`, `DEC-334`).
+- **Verified Post-Final-Edit**: Backend `nest build` (exit 0) + `dto-validation-whitelist.spec.ts` & `module-switch-rbac-hardening.spec.ts` (`2/2` suites, `16/16` PASS); Web `tsc --noEmit` (0 errors) + `npm test` (`47/47` suites, `245/245` PASS); Mobile `typecheck` (0), `eslint` (0 errors), `check:permissions-drift` (`306/306`), `check:api-drift` (OK), `jest --runInBand` (`69` passed / `12` skipped of `81` suites; `1,129` passed / `72` skipped of `1,201` tests), Vite web build (`2,584` modules, `4.76s`), Metro iOS bundle (exit 0), and Playwright Chromium preview (`390x844` Light & Dark, module switches, draft payload `PUT /workspaces/ws_1/task-drafts` verified).
+- **Important**: Working tree contains multiple uncommitted change sets on `feat/mobile-app`; also note pre-existing localhost Vite process PID `14597` on `:5173` was left untouched (`5199` was used ephemerally and torn down).
 
 ---
 
@@ -254,7 +562,7 @@
 - Owner approved deploying Parts 1 and 2. Backend `feat/automation-studio-redesign@a7ae65e` is live on the VPS (health 200). Pre-deploy backup `/opt/intellixbot/backups/pre-deploy-20261208T053058Z.sql.gz`; migrations `20270111000000_automation_quick_rules` and `20270112000000_automation_studio_part2` applied.
 - `origin/feat/mobile-app` was fast-forwarded to `a7ae65e` (it only gained Parts 1–2). The main checkout's local `feat/mobile-app` is behind it and has other sessions' uncommitted work: pull before committing there.
 - Web: the `a7ae65e` build was promoted to production in Vercel (`intellixbot-web.vercel.app`).
-- `API_PUBLIC_URL` is set in the server's `backend.env`, so webhook URLs in the editor are absolute. It follows the quick-tunnel URL, which changes when the tunnel restarts.
+- `API_PUBLIC_URL` is set in the server's `backend.env`, so webhook URLs in the editor are absolute. Use the permanent `https://backend.intellix.bot`.
 
 ---
 
@@ -437,9 +745,9 @@
 
 ## State
 - `web-frontend/` is deployed on Vercel: team BeastTech Solutions, project `intellixbot-web` (`prj_cuCfUX8dgDp3WICC0rUR9aTcmQDh`), root directory `web-frontend`, linked to `beastzmartin/intellixbot`. Production URL `https://intellixbot-web-beast-tech-solutions.vercel.app`, deployed from `feat/mobile-app` @ `40b38e2` (DEC-236).
-- Vercel env (all targets): `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_API_URL` = the owner's Cloudflare quick-tunnel backend URL. Websocket URL is derived from the API URL. Values are baked in at build time: change → redeploy.
+- Vercel env (all targets): `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_API_URL` = `https://backend.intellix.bot/api/v1`. Websocket URL is derived from the API URL. Values are baked in at build time: change → redeploy.
 - Fixed `web-frontend/src/app/notifications/page.tsx` (broken JSX from `fc896fd` failed `next build`); `tsc` and `next build` pass.
-- **Owner action**: backend `CORS_ALLOWED_ORIGINS` must include the Vercel origin, and the quick-tunnel URL changes on every tunnel restart (VERCEL-001/002).
+- **Owner action**: backend `CORS_ALLOWED_ORIGINS` must include the web origin (VERCEL-002).
 - **Next**: Vercel production branch is `main`; pushes to `main` will replace the production deployment with older code until `feat/mobile-app` is merged.
 
 ---
@@ -1379,3 +1687,7 @@
 
 ## Handoff — HRMS Part 05 complete (2026-12-05)
 All six steps done and verified (see report). Test DB: task_management_hrms_test (50 migrations). Remaining items are listed in KNOWN_ISSUES §61.
+
+
+## Latest (2026-12-12): WhatsApp inbound webhook
+Receiver stored events in `whatsapp_inbound_events`; no task creation yet. Next: get IntellixAPI inbound docs/secrets, then build the processor per docs/architecture/WHATSAPP_INTEGRATION_AUDIT.md §4.

@@ -11,6 +11,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
+import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -62,6 +63,7 @@ export class HrmsShiftsHolidaysService {
     @Optional() private readonly notifications?: NotificationEngineService,
     @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
     @Optional() private readonly outbox?: OutboxService,
+    @Optional() private readonly tenantSecurity?: TenantSecurityService,
   ) {}
 
   async safeReconcileDates(workspaceId: string, fromKey: string, toKey: string, employeeIds?: string[]) {
@@ -103,6 +105,13 @@ export class HrmsShiftsHolidaysService {
       [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.HRMS_LEAVE_MANAGE, PermissionKey.HRMS_SETTINGS_MANAGE],
       { write: true, feature: 'hrms_shifts' },
     );
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'hrmsBranch', ids: [dto.branchId], field: 'branchId' },
+        { model: 'department', ids: [dto.departmentId], field: 'departmentId' },
+        { model: 'hrmsEmployeeCategory', ids: [dto.categoryId], field: 'categoryId' },
+      ]);
+    }
     const data: Prisma.HrmsHolidayCalendarUncheckedCreateInput = {
       workspaceId,
       name: dto.name.trim(),
@@ -119,7 +128,19 @@ export class HrmsShiftsHolidaysService {
       isActive: dto.isActive ?? true,
     };
     const row = calendarId
-      ? await this.prisma.hrmsHolidayCalendar.update({ where: { id: calendarId }, data })
+      ? this.tenantSecurity
+        ? await this.tenantSecurity.atomicUpdateInWorkspace<any>(
+            'hrmsHolidayCalendar',
+            calendarId,
+            workspaceId,
+            data as unknown as Record<string, unknown>,
+            { resourceLabel: 'Holiday calendar', code: 'HOLIDAY_CALENDAR_NOT_FOUND', extraWhere: { deletedAt: null } },
+          )
+        : await (async () => {
+            const exCal = await this.prisma.hrmsHolidayCalendar.findFirst({ where: { id: calendarId, workspaceId, deletedAt: null } });
+            if (!exCal) throw new NotFoundException('Holiday calendar not found.');
+            return this.prisma.hrmsHolidayCalendar.update({ where: { id: exCal.id }, data });
+          })()
       : await this.prisma.hrmsHolidayCalendar.create({ data });
 
     await this.audit.log({
@@ -310,6 +331,29 @@ export class HrmsShiftsHolidaysService {
       ? await this.prisma.hrmsShiftDefinition.findFirst({ where: { id: shiftId, workspaceId, deletedAt: null } })
       : null;
     if (shiftId && !existing) throw new NotFoundException('Shift definition not found.');
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'hrmsBranch', ids: dto.applicableBranchIds || [], field: 'applicableBranchIds' },
+        { model: 'department', ids: dto.applicableDepartmentIds || [], field: 'applicableDepartmentIds' },
+        { model: 'hrmsWorkforcePolicy', ids: dto.compatiblePolicyIds || [], field: 'compatiblePolicyIds' },
+      ]);
+    } else {
+      const branchIds = Array.from(new Set((dto.applicableBranchIds || []).filter(Boolean)));
+      if (branchIds.length > 0) {
+        const count = await this.prisma.hrmsBranch.count({ where: { workspaceId, id: { in: branchIds } } });
+        if (count !== branchIds.length) throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'Invalid applicableBranchIds for this workspace.' });
+      }
+      const deptIds = Array.from(new Set((dto.applicableDepartmentIds || []).filter(Boolean)));
+      if (deptIds.length > 0) {
+        const count = await this.prisma.department.count({ where: { workspaceId, id: { in: deptIds } } });
+        if (count !== deptIds.length) throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'Invalid applicableDepartmentIds for this workspace.' });
+      }
+      const policyIds = Array.from(new Set((dto.compatiblePolicyIds || []).filter(Boolean)));
+      if (policyIds.length > 0) {
+        const count = await this.prisma.hrmsWorkforcePolicy.count({ where: { workspaceId, id: { in: policyIds } } });
+        if (count !== policyIds.length) throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'Invalid compatiblePolicyIds for this workspace.' });
+      }
+    }
     if (!shiftId && this.entitlements) {
       if (typeof (this.entitlements as any).forWorkspace === 'function') {
         const ent = await (this.entitlements as any).forWorkspace(workspaceId).catch(() => null);
@@ -390,9 +434,17 @@ export class HrmsShiftsHolidaysService {
           data: { isDefault: false },
         });
       }
-      const saved = shiftId
-        ? await tx.hrmsShiftDefinition.update({ where: { id: shiftId }, data })
-        : await tx.hrmsShiftDefinition.create({ data });
+      let saved: any;
+      if (shiftId) {
+        const res = await tx.hrmsShiftDefinition.updateMany({
+          where: { id: shiftId, workspaceId, deletedAt: null },
+          data: data as Prisma.HrmsShiftDefinitionUncheckedUpdateManyInput,
+        });
+        if (res.count === 0) throw new NotFoundException('Shift definition not found.');
+        saved = await tx.hrmsShiftDefinition.findFirstOrThrow({ where: { id: shiftId, workspaceId, deletedAt: null } });
+      } else {
+        saved = await tx.hrmsShiftDefinition.create({ data });
+      }
 
       await (tx as any).hrmsShiftDefinitionVersion.create({
         data: {
@@ -492,10 +544,22 @@ export class HrmsShiftsHolidaysService {
     if (shift.isDefault && dto.status === 'ARCHIVED') {
       throw new ConflictException({ code: 'CANNOT_ARCHIVE_DEFAULT_SHIFT', message: 'Designate another default shift before archiving this one.' });
     }
-    const updated = await this.prisma.hrmsShiftDefinition.update({
-      where: { id: shift.id },
-      data: { status: dto.status, isActive: dto.status === 'ACTIVE', updatedById: actorId },
-    });
+    const updated = this.tenantSecurity
+      ? await this.tenantSecurity.atomicUpdateInWorkspace<any>(
+          'hrmsShiftDefinition',
+          shift.id,
+          workspaceId,
+          { status: dto.status, isActive: dto.status === 'ACTIVE', updatedById: actorId },
+          { resourceLabel: 'Shift definition', extraWhere: { deletedAt: null } },
+        )
+      : await (async () => {
+          const res = await this.prisma.hrmsShiftDefinition.updateMany({
+            where: { id: shift.id, workspaceId, deletedAt: null },
+            data: { status: dto.status, isActive: dto.status === 'ACTIVE', updatedById: actorId },
+          });
+          if (res.count === 0) throw new NotFoundException('Shift definition not found.');
+          return this.prisma.hrmsShiftDefinition.findFirstOrThrow({ where: { id: shift.id, workspaceId } });
+        })();
     await this.audit.log({
       workspaceId,
       actorId,
@@ -541,7 +605,7 @@ export class HrmsShiftsHolidaysService {
   }
 
   async assignShift(actorId: string, workspaceId: string, dto: CreateShiftAssignmentDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_MANAGE],
@@ -549,6 +613,25 @@ export class HrmsShiftsHolidaysService {
     );
     const shift = await this.prisma.hrmsShiftDefinition.findFirst({ where: { id: dto.shiftId, workspaceId, deletedAt: null } });
     if (!shift) throw new NotFoundException('Shift definition not found.');
+
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: [dto.employeeId], field: 'employeeId', requireNotDeleted: true },
+        { model: 'hrmsTeam', ids: [dto.teamId], field: 'teamId' },
+        { model: 'department', ids: [dto.departmentId], field: 'departmentId' },
+        { model: 'hrmsBranch', ids: [dto.branchId], field: 'branchId' },
+        { model: 'hrmsRotationPattern', ids: [dto.rotationPatternId], field: 'rotationPatternId' },
+      ]);
+    }
+    if (dto.employeeId && !auth.isOwner && auth.scope !== PermissionScope.ALL) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null && !visible.includes(dto.employeeId)) {
+        throw new ForbiddenException({
+          code: 'SHIFT_SCOPE_DENIED',
+          message: 'You cannot assign shifts outside your authorized scope.',
+        });
+      }
+    }
 
     const assignment = await this.prisma.hrmsShiftAssignment.create({
       data: {
@@ -750,12 +833,26 @@ export class HrmsShiftsHolidaysService {
   }
 
   async upsertRosterEntry(actorId: string, workspaceId: string, dto: UpsertRosterEntryDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_MANAGE],
       { write: true, feature: 'hrms_shifts' },
     );
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: [dto.employeeId], field: 'employeeId', requireNotDeleted: true },
+      ]);
+    }
+    if (!auth.isOwner && auth.scope !== PermissionScope.ALL) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null && !visible.includes(dto.employeeId)) {
+        throw new ForbiddenException({
+          code: 'ROSTER_SCOPE_DENIED',
+          message: 'You cannot modify roster entries outside your authorized scope.',
+        });
+      }
+    }
     const dateKey = dto.date.slice(0, 10);
     const date = dateKeyToUtcDate(dateKey);
 
@@ -791,6 +888,9 @@ export class HrmsShiftsHolidaysService {
     const targetShift = dto.shiftId
       ? await this.prisma.hrmsShiftDefinition.findFirst({ where: { id: dto.shiftId, workspaceId, deletedAt: null } })
       : null;
+    if (dto.shiftId && !targetShift) {
+      throw new NotFoundException('Shift definition not found in this workspace.');
+    }
 
     const isDraft = dto.publishState === 'DRAFT';
     const now = new Date();
@@ -1248,8 +1348,8 @@ export class HrmsShiftsHolidaysService {
     const { scope, isOwner } = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
-      [PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY, PermissionKey.ATTENDANCE_CREATE, PermissionKey.HRMS_POLICIES_VIEW],
-      { write: true, feature: 'hrms_shifts' },
+      [PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY, PermissionKey.ATTENDANCE_CREATE],
+      { write: true, feature: 'hrms_shifts', allowSelfServiceWhenRestricted: true },
     );
 
     const emp = dto.employeeId
@@ -1262,8 +1362,26 @@ export class HrmsShiftsHolidaysService {
           include: { department: true },
         });
     if (!emp) throw new BadRequestException('Employee record required to submit a workforce request.');
-    if (dto.employeeId && emp.userId !== actorId && scope === PermissionScope.OWN) {
-      throw new ForbiddenException('You can only submit requests for your own employee record.');
+    if (dto.employeeId && emp.userId !== actorId) {
+      if (scope === PermissionScope.OWN) {
+        throw new ForbiddenException('You can only submit requests for your own employee record.');
+      }
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
+      if (visible !== null && !visible.includes(emp.id)) {
+        throw new ForbiddenException('You cannot submit workforce requests for an employee outside your authorized scope.');
+      }
+    }
+    if (this.tenantSecurity) {
+      const p = (dto.payload as any) || {};
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: [dto.targetEmployeeId], field: 'targetEmployeeId', requireNotDeleted: true },
+        {
+          model: 'hrmsShiftDefinition',
+          ids: [dto.shiftId, p.requesterShiftId, p.targetShiftId, p.shiftId],
+          field: 'shiftId',
+          requireNotDeleted: true,
+        },
+      ]);
     }
 
     const requestType = dto.requestType.toUpperCase();
@@ -1529,13 +1647,13 @@ export class HrmsShiftsHolidaysService {
     const [reqShift, reqOpenShift] = await Promise.all([
       createdRow?.shiftId
         ? this.prisma.hrmsShiftDefinition.findFirst({
-            where: { id: createdRow.shiftId },
+            where: { id: createdRow.shiftId, workspaceId },
             select: { id: true, code: true, name: true, startTime: true, endTime: true, color: true },
           })
         : Promise.resolve(null),
       createdRow?.openShiftId
         ? (this.prisma as any).hrmsOpenShift?.findFirst({
-            where: { id: createdRow.openShiftId },
+            where: { id: createdRow.openShiftId, workspaceId },
             select: { id: true, date: true, status: true, slotsRequired: true, slotsFilled: true },
           }).catch(() => null)
         : Promise.resolve(null),
@@ -1700,14 +1818,14 @@ export class HrmsShiftsHolidaysService {
     const [shiftsList, openShiftsList] = await Promise.all([
       shiftIds.length > 0
         ? this.prisma.hrmsShiftDefinition.findMany({
-            where: { id: { in: shiftIds } },
+            where: { workspaceId, id: { in: shiftIds } },
             select: { id: true, code: true, name: true, startTime: true, endTime: true, color: true },
           })
         : Promise.resolve([]),
       openShiftIds.length > 0
         ? (this.prisma as any).hrmsOpenShift
             ?.findMany({
-              where: { id: { in: openShiftIds } },
+              where: { workspaceId, id: { in: openShiftIds } },
               select: { id: true, date: true, status: true, slotsRequired: true, slotsFilled: true },
             })
             .catch(() => [])
@@ -1838,8 +1956,8 @@ export class HrmsShiftsHolidaysService {
               where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.targetEmployeeId, date: dt } },
               include: { shift: true },
             }),
-            tx.employee.findFirst({ where: { id: req.employeeId }, select: { id: true, branchId: true, departmentId: true, teamId: true } }),
-            tx.employee.findFirst({ where: { id: req.targetEmployeeId }, select: { id: true, branchId: true, departmentId: true, teamId: true } }),
+            tx.employee.findFirst({ where: { id: req.employeeId, workspaceId: req.workspaceId }, select: { id: true, branchId: true, departmentId: true, teamId: true } }),
+            tx.employee.findFirst({ where: { id: req.targetEmployeeId, workspaceId: req.workspaceId }, select: { id: true, branchId: true, departmentId: true, teamId: true } }),
             tx.hrmsShiftAssignment.findMany({
               where: { workspaceId: req.workspaceId, isActive: true, effectiveFrom: { lte: dt }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: dt } }] },
               include: { shift: true },
@@ -1862,8 +1980,8 @@ export class HrmsShiftsHolidaysService {
             defShift?.id ||
             null;
           const [shiftADef, shiftBDef] = await Promise.all([
-            shiftAId ? tx.hrmsShiftDefinition.findFirst({ where: { id: shiftAId }, select: { currentVersion: true } }) : null,
-            shiftBId ? tx.hrmsShiftDefinition.findFirst({ where: { id: shiftBId }, select: { currentVersion: true } }) : null,
+            shiftAId ? tx.hrmsShiftDefinition.findFirst({ where: { id: shiftAId, workspaceId: req.workspaceId }, select: { currentVersion: true } }) : null,
+            shiftBId ? tx.hrmsShiftDefinition.findFirst({ where: { id: shiftBId, workspaceId: req.workspaceId }, select: { currentVersion: true } }) : null,
           ]);
 
           await tx.hrmsShiftRosterEntry.upsert({
@@ -1931,7 +2049,7 @@ export class HrmsShiftsHolidaysService {
           });
           const replacementShiftId = req.shiftId || payload.requesterShiftId || reqEntry?.shiftId || null;
           const shiftDef = replacementShiftId
-            ? await tx.hrmsShiftDefinition.findFirst({ where: { id: replacementShiftId }, select: { currentVersion: true } })
+            ? await tx.hrmsShiftDefinition.findFirst({ where: { id: replacementShiftId, workspaceId: req.workspaceId }, select: { currentVersion: true } })
             : null;
           await tx.hrmsShiftRosterEntry.upsert({
             where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: dt } },
@@ -1999,7 +2117,7 @@ export class HrmsShiftsHolidaysService {
           const keys = eachDateKey(req.targetDate.toISOString().slice(0, 10), end.toISOString().slice(0, 10), 60);
           const targetShiftId = req.shiftId || payload.shiftId || null;
           const shiftDef = targetShiftId
-            ? await tx.hrmsShiftDefinition.findFirst({ where: { id: targetShiftId }, select: { currentVersion: true } })
+            ? await tx.hrmsShiftDefinition.findFirst({ where: { id: targetShiftId, workspaceId: req.workspaceId }, select: { currentVersion: true } })
             : null;
           for (const dk of keys) {
             const dt = dateKeyToUtcDate(dk);
@@ -2468,12 +2586,13 @@ export class HrmsShiftsHolidaysService {
 
   /** Authorized manual/import attendance input when Attendance module is NOT subscribed. */
   async importManualAttendance(actorId: string, workspaceId: string, dto: BulkImportHrmsAttendanceDto) {
-    const { state } = await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_ATTENDANCE_SYNC, PermissionKey.ATTENDANCE_EDIT, PermissionKey.HRMS_SHIFTS_MANAGE],
       { write: true, feature: 'hrms_attendance_sync' },
     );
+    const { state } = auth;
     if (state.features.attendanceModuleSubscribed) {
       throw new BadRequestException({
         code: 'ATTENDANCE_MODULE_ACTIVE',
@@ -2481,10 +2600,50 @@ export class HrmsShiftsHolidaysService {
       });
     }
 
-    let imported = 0;
-    for (const row of dto.rows.slice(0, 500)) {
-      const emp = await this.prisma.employee.findFirst({ where: { id: row.employeeId, workspaceId, deletedAt: null } });
-      if (!emp) continue;
+    const boundedRows = dto.rows.slice(0, 500);
+    const rowEmpIds = Array.from(new Set(boundedRows.map((r) => r.employeeId).filter(Boolean)));
+    const rowShiftIds = Array.from(new Set(boundedRows.map((r) => r.shiftId).filter((v): v is string => Boolean(v))));
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: rowEmpIds, field: 'rows.employeeId', requireNotDeleted: true },
+        { model: 'hrmsShiftDefinition', ids: rowShiftIds, field: 'rows.shiftId', requireNotDeleted: true },
+      ]);
+    } else {
+      if (rowEmpIds.length > 0) {
+        const empCount = await this.prisma.employee.count({ where: { workspaceId, id: { in: rowEmpIds }, deletedAt: null } });
+        if (empCount !== rowEmpIds.length) {
+          throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'One or more employeeId values do not belong to this workspace.' });
+        }
+      }
+      if (rowShiftIds.length > 0) {
+        const shiftCount = await this.prisma.hrmsShiftDefinition.count({ where: { workspaceId, id: { in: rowShiftIds }, deletedAt: null } });
+        if (shiftCount !== rowShiftIds.length) {
+          throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'One or more shiftId values do not belong to this workspace.' });
+        }
+      }
+    }
+    if (!auth.isOwner && auth.scope !== PermissionScope.ALL && rowEmpIds.length > 0) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null && rowEmpIds.some((id) => !visible.includes(id))) {
+        throw new ForbiddenException({
+          code: 'ATTENDANCE_IMPORT_SCOPE_DENIED',
+          message: 'You cannot import attendance for employees outside your authorized scope.',
+        });
+      }
+    }
+
+    const employees = await this.prisma.employee.findMany({
+      where: { id: { in: rowEmpIds }, workspaceId, deletedAt: null },
+      select: { id: true, userId: true },
+    });
+    const empById = new Map(employees.map((e) => [e.id, e]));
+
+    const prepared: Array<{ row: (typeof boundedRows)[number]; emp: { id: string; userId: string | null }; dateKey: string; dt: Date }> = [];
+    for (const row of boundedRows) {
+      const emp = empById.get(row.employeeId);
+      if (!emp) {
+        throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'Invalid employeeId in attendance import.' });
+      }
       const dateKey = row.date.slice(0, 10);
       const dt = dateKeyToUtcDate(dateKey);
       const [existingRec, lockedPeriod] = await Promise.all([
@@ -2500,49 +2659,62 @@ export class HrmsShiftsHolidaysService {
           message: `Cannot overwrite manual attendance on ${dateKey} because that period is locked.`,
         });
       }
-      const normStatus = row.status.toUpperCase();
-      await this.prisma.attendanceRecord.upsert({
-        where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: dt } },
-        create: {
-          workspaceId,
-          employeeId: emp.id,
-          userId: emp.userId || null,
-          date: dt,
-          status: normStatus,
-          checkInAt: row.checkInAt ? new Date(row.checkInAt) : null,
-          checkOutAt: row.checkOutAt ? new Date(row.checkOutAt) : null,
-          rawCheckInAt: row.checkInAt ? new Date(row.checkInAt) : null,
-          rawCheckOutAt: row.checkOutAt ? new Date(row.checkOutAt) : null,
-          rawSource: 'IMPORT',
-          workMinutes: row.workMinutes ?? 0,
-          payableUnits: normStatus === 'ABSENT' ? 0 : normStatus === 'HALF_DAY' ? 0.5 : 1,
-          workMode: (row.workMode || 'ON_SITE').toUpperCase(),
-          shiftId: row.shiftId || null,
-          source: 'IMPORT',
-          notes: row.notes || 'Manual HRMS import',
-          approvedById: actorId,
-          approvedAt: new Date(),
-        },
-        update: {
-          status: normStatus,
-          checkInAt: row.checkInAt ? new Date(row.checkInAt) : undefined,
-          checkOutAt: row.checkOutAt ? new Date(row.checkOutAt) : undefined,
-          ...(row.workMinutes !== undefined ? { workMinutes: row.workMinutes } : {}),
-          payableUnits: normStatus === 'ABSENT' ? 0 : normStatus === 'HALF_DAY' ? 0.5 : 1,
-          ...(row.workMode ? { workMode: row.workMode.toUpperCase() } : {}),
-          ...(row.shiftId !== undefined ? { shiftId: row.shiftId } : {}),
-          source: 'IMPORT',
-          notes: row.notes || 'Manual HRMS import',
-          approvedById: actorId,
-          approvedAt: new Date(),
-        },
-      });
-      if (this.attendanceReconciliation && (row.checkInAt || row.checkOutAt)) {
-        await this.attendanceReconciliation
-          .recalculateEmployeeDay(workspaceId, emp.id, dateKey, { actorId })
-          .catch(() => null);
+      prepared.push({ row, emp, dateKey, dt });
+    }
+
+    const imported = await this.prisma.$transaction(async (tx) => {
+      let count = 0;
+      for (const { row, emp, dt } of prepared) {
+        const normStatus = row.status.toUpperCase();
+        await tx.attendanceRecord.upsert({
+          where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: dt } },
+          create: {
+            workspaceId,
+            employeeId: emp.id,
+            userId: emp.userId || null,
+            date: dt,
+            status: normStatus,
+            checkInAt: row.checkInAt ? new Date(row.checkInAt) : null,
+            checkOutAt: row.checkOutAt ? new Date(row.checkOutAt) : null,
+            rawCheckInAt: row.checkInAt ? new Date(row.checkInAt) : null,
+            rawCheckOutAt: row.checkOutAt ? new Date(row.checkOutAt) : null,
+            rawSource: 'IMPORT',
+            workMinutes: row.workMinutes ?? 0,
+            payableUnits: normStatus === 'ABSENT' ? 0 : normStatus === 'HALF_DAY' ? 0.5 : 1,
+            workMode: (row.workMode || 'ON_SITE').toUpperCase(),
+            shiftId: row.shiftId || null,
+            source: 'IMPORT',
+            notes: row.notes || 'Manual HRMS import',
+            approvedById: actorId,
+            approvedAt: new Date(),
+          },
+          update: {
+            status: normStatus,
+            checkInAt: row.checkInAt ? new Date(row.checkInAt) : undefined,
+            checkOutAt: row.checkOutAt ? new Date(row.checkOutAt) : undefined,
+            ...(row.workMinutes !== undefined ? { workMinutes: row.workMinutes } : {}),
+            payableUnits: normStatus === 'ABSENT' ? 0 : normStatus === 'HALF_DAY' ? 0.5 : 1,
+            ...(row.workMode ? { workMode: row.workMode.toUpperCase() } : {}),
+            ...(row.shiftId !== undefined ? { shiftId: row.shiftId } : {}),
+            source: 'IMPORT',
+            notes: row.notes || 'Manual HRMS import',
+            approvedById: actorId,
+            approvedAt: new Date(),
+          },
+        });
+        count += 1;
       }
-      imported += 1;
+      return count;
+    });
+
+    if (this.attendanceReconciliation) {
+      for (const { row, emp, dateKey } of prepared) {
+        if (row.checkInAt || row.checkOutAt) {
+          await this.attendanceReconciliation
+            .recalculateEmployeeDay(workspaceId, emp.id, dateKey, { actorId })
+            .catch(() => null);
+        }
+      }
     }
 
     await this.audit.log({

@@ -91,7 +91,7 @@ export function ListGroup({title, footer, children}: {title?: string | null | un
           {title}
         </Text>
       )}
-      <View style={[styles.groupList, {backgroundColor: tokens.surface, borderColor: tokens.borderSubtle}]}>
+      <View style={[styles.groupList, {backgroundColor: tokens.surfaceSecondary}]}>
         <RowPlacementContext.Provider value="grouped">
           {rows.map((row, i) => (
             <View key={i} style={i > 0 ? {borderTopWidth: hairlineWidth, borderTopColor: tokens.hairline} : null}>
@@ -146,5 +146,5 @@ const styles = StyleSheet.create({
   },
   group: {gap: spacing.sm},
   groupNote: {paddingHorizontal: spacing.xs},
-  groupList: {borderWidth: hairlineWidth, borderRadius: radius.lg, overflow: 'hidden'},
+  groupList: {borderRadius: radius.lg, overflow: 'hidden'},
 });

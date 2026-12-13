@@ -9,11 +9,14 @@ import { EmptyStatePanel } from '@/components/ui/EmptyIllustration';
 import { tasksApi, TaskItem } from '@/lib/api/tasks.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { TaskDetailDrawer } from '@/components/tasks/TaskDetailDrawer';
-import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
 import { formatDue, priorityLabel } from '@/lib/tasks/task-format';
 import { cn } from '@/lib/utils';
+import dynamic from 'next/dynamic';
+
+// The task form is large; it loads the first time it is opened, not with this page
+const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
 
 export default function UpcomingPage() {
   const { activeWorkspace: workspace, activeWorkspaceId, workspaceEpoch } = useWorkspace();

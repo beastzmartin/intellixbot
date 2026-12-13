@@ -560,4 +560,47 @@ describe('AttendanceCalculator (Authoritative Engine)', () => {
       }).liveState,
     ).toBe('CHECKED_OUT');
   });
+
+  // UIX-026: generated demo data checks people in without work sessions; the app showed "Checked in" while
+  // break/check-out refused a check-in older than 24 h with NO_ACTIVE_CHECKIN.
+  describe('open check-ins without work sessions (UIX-026)', () => {
+    const now = new Date('2026-12-11T10:00:00Z');
+    const hoursAgo = (h: number) => new Date(now.getTime() - h * 3600_000);
+
+    it('treats a recent session-less check-in as working and allows a break', () => {
+      const s = deriveAttendanceLiveState({
+        record: { checkInAt: hoursAgo(2), checkOutAt: null },
+        sessions: [],
+        now,
+      });
+      expect(s.liveState).toBe('WORKING');
+      expect(s.canStartBreak).toBe(true);
+    });
+
+    it('stays working after a break on a session-less check-in ends', () => {
+      const s = deriveAttendanceLiveState({
+        record: { checkInAt: hoursAgo(3), checkOutAt: null },
+        sessions: [{ id: 'b1', sessionType: 'BREAK', startedAt: hoursAgo(1), endedAt: hoursAgo(0.5) }],
+        now,
+      });
+      expect(s.liveState).toBe('WORKING');
+      expect(s.canCheckOut).toBe(true);
+    });
+
+    it('reports a check-in older than 24 h as a missing punch, not working', () => {
+      for (const sessions of [
+        [],
+        [{ id: 'w1', sessionType: 'WORK', startedAt: hoursAgo(26), endedAt: null }],
+      ]) {
+        const s = deriveAttendanceLiveState({
+          record: { checkInAt: hoursAgo(26), checkOutAt: null },
+          sessions,
+          now,
+        });
+        expect(s.liveState).toBe('MISSING_PUNCH');
+        expect(s.canStartBreak).toBe(false);
+        expect(s.canCheckOut).toBe(false);
+      }
+    });
+  });
 });

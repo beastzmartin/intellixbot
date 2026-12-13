@@ -443,8 +443,10 @@ export default function DashboardPage() {
   );
 
   const quickActionIds = overview?.definition?.quickActions || [];
+  // Module on for the workspace and not switched off for this member (memberModuleAccess), plus attendance.create.
   const canCheckInOut = Boolean(
     securityContext?.enabledModules?.includes('attendance') &&
+    (securityContext?.isOwner || securityContext?.memberModuleAccess?.attendance !== false) &&
     (securityContext?.isOwner || securityContext?.effectivePermissions?.includes('attendance.create')),
   );
   const myAtt = overview?.sections?.myAttendance || {};

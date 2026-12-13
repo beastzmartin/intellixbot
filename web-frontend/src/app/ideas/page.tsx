@@ -2,16 +2,12 @@
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { CalendarDays, Columns3, LayoutGrid, Lightbulb, List, Plus, Search, SlidersHorizontal, Wand2, X } from 'lucide-react';
-import { AiIdeaComposer } from '@/components/ideas/ai/AiIdeaComposer';
+import { CalendarDays, Columns3, LayoutGrid, List, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import { IdeaBoard } from '@/components/ideas/IdeaBoard';
 import { IdeaCard } from '@/components/ideas/IdeaCard';
-import { IdeaDrawer } from '@/components/ideas/IdeaDrawer';
-import { IdeaFormDefaults, IdeaFormModal } from '@/components/ideas/IdeaFormModal';
+import type { IdeaFormDefaults } from '@/components/ideas/IdeaFormModal';
 import { MenuItem, VISIBILITY, errorText, fieldClass } from '@/components/ideas/IdeaShared';
-import { IdeaCalendar, IdeaList } from '@/components/ideas/IdeaViews';
-import { PromoteIdea } from '@/components/ideas/PromoteIdea';
-import { StageManagerDialog } from '@/components/ideas/StageManagerDialog';
 import { Button } from '@/components/ui/Button';
 import { EmptyStatePanel } from '@/components/ui/EmptyIllustration';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -22,6 +18,19 @@ import {
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
+import { BoardSkeleton, ListSkeleton } from '@/components/workspace-ui/Skeletons';
+import { PageHeader } from '@/components/workspace-ui/PageHeader';
+import { StatStrip } from '@/components/workspace-ui/StatStrip';
+
+// The board is the default view and stays in the page; the drawer, the form and the other views load on first use
+const IdeaDrawer = dynamic(() => import('@/components/ideas/IdeaDrawer').then((m) => m.IdeaDrawer), { ssr: false });
+const IdeaFormModal = dynamic(() => import('@/components/ideas/IdeaFormModal').then((m) => m.IdeaFormModal), { ssr: false });
+const IdeaList = dynamic(() => import('@/components/ideas/IdeaViews').then((m) => m.IdeaList), { ssr: false, loading: () => <ListSkeleton rows={8} leading="none" /> });
+const IdeaCalendar = dynamic(() => import('@/components/ideas/IdeaViews').then((m) => m.IdeaCalendar), { ssr: false, loading: () => <ListSkeleton rows={6} leading="none" /> });
+const PromoteIdea = dynamic(() => import('@/components/ideas/PromoteIdea').then((m) => m.PromoteIdea), { ssr: false });
+const StageManagerDialog = dynamic(() => import('@/components/ideas/StageManagerDialog').then((m) => m.StageManagerDialog), { ssr: false });
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 const SPACES: Array<[IdeaViewState['space'], string]> = [
   ['ALL', 'All Spaces'], ['SKETCHPAD', 'Sketchpad'], ['OPEN', 'Open Floor'], ['TEAM', 'Team Room'],
@@ -66,7 +75,6 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
   const [showFilters, setShowFilters] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [form, setForm] = useState<{ idea?: Idea; defaults?: IdeaFormDefaults } | null>(null);
-  const [composing, setComposing] = useState(false);
   const [promoteId, setPromoteId] = useState<string | null>(null);
   const [managingStages, setManagingStages] = useState(false);
   const [version, setVersion] = useState(0);
@@ -352,16 +360,27 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
     );
   }
 
-  const cards: Array<[string, number | string | undefined, Partial<IdeaViewState> | null]> = [
-    ['Total Ideas', stats?.total, { scope: 'all', filters: {} }],
-    ['My Ideas', stats?.mine, { scope: 'mine', filters: {} }],
-    ['Total Votes', stats?.votes, null],
-    ['Total Suggestions', stats?.suggestions, null],
-    ['Awaiting Review', stats?.awaitingReview, { scope: 'all', view: 'list', filters: { review: 'PENDING' } }],
-    ['Scheduled Conversions', stats?.scheduled, { scope: 'all', view: 'list', filters: { conversion: 'SCHEDULED' } }],
-    ['Converted into Tasks', stats?.converted, { scope: 'all', view: 'list', filters: { conversion: 'CONVERTED' } }],
-    ['Conversion Rate', stats ? `${stats.conversionRate}%` : undefined, null],
+  const figures: Array<{ key: string; label: string; value: number | string | undefined; target: Partial<IdeaViewState> | null }> = [
+    { key: 'total', label: 'All ideas', value: stats?.total, target: { scope: 'all', filters: {} } },
+    { key: 'mine', label: 'My ideas', value: stats?.mine, target: { scope: 'mine', filters: {} } },
+    { key: 'review', label: 'Awaiting review', value: stats?.awaitingReview, target: { scope: 'all', view: 'list', filters: { review: 'PENDING' } } },
+    { key: 'scheduled', label: 'Scheduled to convert', value: stats?.scheduled, target: { scope: 'all', view: 'list', filters: { conversion: 'SCHEDULED' } } },
+    { key: 'converted', label: 'Converted to tasks', value: stats?.converted, target: { scope: 'all', view: 'list', filters: { conversion: 'CONVERTED' } } },
+    { key: 'rate', label: 'Conversion rate', value: stats ? `${stats.conversionRate}%` : undefined, target: null },
   ];
+  const onlyFilter = Object.keys(view.filters).length === 1 ? Object.entries(view.filters)[0] : null;
+  const selectedFigure =
+    onlyFilter?.[0] === 'review' && onlyFilter[1] === 'PENDING'
+      ? 'review'
+      : onlyFilter?.[0] === 'conversion' && onlyFilter[1] === 'SCHEDULED'
+        ? 'scheduled'
+        : onlyFilter?.[0] === 'conversion' && onlyFilter[1] === 'CONVERTED'
+          ? 'converted'
+          : Object.keys(view.filters).length === 0 && view.scope === 'mine'
+            ? 'mine'
+            : Object.keys(view.filters).length === 0 && view.scope === 'all'
+              ? 'total'
+              : null;
   const filterSelect = (key: string, label: string, options: Array<[string, string]>) => (
     <select aria-label={label} className={`${fieldClass} !h-8 !text-xs`} value={view.filters[key] || ''}
       onChange={(e) => {
@@ -396,30 +415,33 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
 
   return (
     <div className="min-w-0 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2 text-xl font-medium tracking-tight">
-          <Lightbulb className="h-5 w-5 text-primary-ink" aria-hidden /> Ideas
-        </h1>
-        <div className="flex gap-2">
-          {meta.permissions.manageStages && <Button variant="secondary" onClick={() => setManagingStages(true)}>Columns</Button>}
-          {meta.permissions.create && (
-            <Button variant="secondary" onClick={() => setComposing(true)} title="Write or say it roughly; AI structures it">
-              <Wand2 className="h-4 w-4" strokeWidth={1.5} /><span className="hidden sm:inline">Capture with AI</span><span className="sm:hidden">AI</span>
-            </Button>
-          )}
-          {meta.permissions.create && <Button onClick={() => setForm({})} title="Shortcut: N"><Plus className="h-4 w-4" />New Idea</Button>}
-        </div>
-      </div>
+      <PageHeader
+        title="Ideas"
+        context={
+          <span className="tabular-nums">
+            {stats ? [plural(stats.total, 'idea'), plural(stats.votes, 'vote'), plural(stats.suggestions, 'suggestion')].join(' · ') : 'Capture, discuss and turn ideas into work'}
+          </span>
+        }
+        actions={
+          <>
+            {meta.permissions.manageStages && <Button variant="outline" size="sm" onClick={() => setManagingStages(true)}>Columns</Button>}
+            {meta.permissions.create && (
+              <Button onClick={() => setForm({})} title="New idea (N). Write it roughly or say it; AI can shape it inside the form" className="gap-1.5">
+                <Plus className="h-4 w-4" strokeWidth={1.75} />New idea
+              </Button>
+            )}
+          </>
+        }
+      />
 
-      <div className="grid grid-cols-4 gap-2 xl:grid-cols-8">
-        {cards.map(([label, value, target]) => (
-          <button key={label} type="button" disabled={!target} onClick={() => target && change(target)}
-            className="min-w-0 rounded-xl border border-border bg-surface px-2 py-2 text-left enabled:hover:border-border-strong sm:px-3">
-            <span className="block text-lg font-semibold tabular-nums">{value ?? '–'}</span>
-            <span className="block break-words text-[11px] leading-tight text-muted-foreground">{label}</span>
-          </button>
-        ))}
-      </div>
+      {/* Headline figures double as filters; votes and suggestions are in the header line */}
+      <StatStrip
+        label="Idea overview"
+        loading={!stats}
+        selected={selectedFigure}
+        onSelect={(key) => change((figures.find((f) => f.key === (key ?? 'total')) ?? figures[0]).target!)}
+        items={figures.map((f) => ({ key: f.key, label: f.label, value: f.value ?? null, readOnly: !f.target }))}
+      />
 
       {meta.permissions.create && (
         <form onSubmit={(e) => { e.preventDefault(); submitCapture(); }} className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface p-2">
@@ -550,8 +572,9 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
       {view.view === 'kanban' && effectiveView !== 'kanban' && <p className="text-xs text-muted-foreground">This selection is shown as a grid.</p>}
 
       {loading ? (
-        <div className="flex gap-3 overflow-hidden" aria-busy="true">
-          {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-80 w-72 shrink-0" />)}
+        <div role="status" aria-busy="true">
+          <span className="sr-only">Loading ideas</span>
+          <BoardSkeleton />
         </div>
       ) : empty ? (
         <EmptyStatePanel
@@ -598,16 +621,10 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
         <IdeaFormModal open workspaceId={workspaceId} meta={meta} idea={form.idea} defaults={form.defaults} onClose={() => setForm(null)}
           onSaved={(_, warning) => { setNotice(warning ? { text: warning, bad: true } : { text: 'Idea saved.' }); refresh(); }} />
       )}
-      <AiIdeaComposer
-        open={composing}
-        workspaceId={workspaceId}
-        onClose={() => setComposing(false)}
-        onOpenIdea={(id) => { setComposing(false); openIdea(id); }}
-        // The idea form decides the space (Sketchpad, Open Floor, Team Room) and saves; nothing is shared before that
-        onUse={(d) => { setComposing(false); setForm({ defaults: { title: d.title, description: d.description, category: d.category, priority: d.priority, tags: d.tags } }); }}
-      />
-      <PromoteIdea workspaceId={workspaceId} ideaId={promoteId} onClose={() => { setPromoteId(null); refresh(); }}
-        onConverted={(text) => { setNotice({ text }); refresh(); }} />
+      {promoteId && (
+        <PromoteIdea workspaceId={workspaceId} ideaId={promoteId} onClose={() => { setPromoteId(null); refresh(); }}
+          onConverted={(text) => { setNotice({ text }); refresh(); }} />
+      )}
       {managingStages && (
         <StageManagerDialog workspaceId={workspaceId} stages={meta.stages} onClose={() => setManagingStages(false)} onChanged={refresh} />
       )}

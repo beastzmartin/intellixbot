@@ -8,12 +8,13 @@ import {Button} from './Button';
 import {Icon, type IconName} from './Icon';
 import {Text} from './Text';
 
-export type ScreenStateKind = 'loading' | 'empty' | 'empty-search' | 'denied' | 'offline' | 'error';
+export type ScreenStateKind = 'loading' | 'empty' | 'empty-search' | 'denied' | 'module-off' | 'offline' | 'error';
 
 const TITLES: Record<Exclude<ScreenStateKind, 'loading'>, string> = {
   empty: 'Nothing here yet',
   'empty-search': 'No matches',
   denied: 'You don’t have access',
+  'module-off': 'Module turned off',
   offline: 'You’re offline',
   error: 'Couldn’t load this',
 };
@@ -23,6 +24,7 @@ const MARKS: Record<Exclude<ScreenStateKind, 'loading'>, IconName> = {
   empty: 'inbox',
   'empty-search': 'search',
   denied: 'lock',
+  'module-off': 'lock',
   offline: 'info',
   error: 'alert',
 };
@@ -55,7 +57,7 @@ export function ScreenState({
     );
   }
   const tint = kind === 'error' ? tokens.semanticDanger : tokens.textSecondary;
-  const fill = kind === 'error' ? tokens.semanticDangerSurface : tokens.surfaceElevated;
+  const fill = kind === 'error' ? tokens.semanticDangerSurface : tokens.surfaceTertiary;
   const ring = kind === 'error' ? tokens.semanticDanger : tokens.borderStrong;
   return (
     <View style={styles.box} accessibilityLiveRegion="polite">

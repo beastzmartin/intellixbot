@@ -75,8 +75,10 @@ export function useTaskCompletionAction(options: UseTaskCompletionActionOptions 
       if (
         (Array.isArray(blockers) && blockers.length > 0) ||
         actionRequired === 'SUBMIT_FOR_APPROVAL' ||
+        actionRequired === 'AWAIT_APPROVAL' ||
         code === 'TASK_COMPLETION_BLOCKED' ||
         code === 'APPROVAL_SUBMISSION_REQUIRED' ||
+        code === 'APPROVAL_SUBMITTED' ||
         code === 'APPROVAL_PENDING'
       ) {
         setGateState({

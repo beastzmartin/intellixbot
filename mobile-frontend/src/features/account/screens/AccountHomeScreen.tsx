@@ -9,6 +9,7 @@ import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useState} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 
+import {useCapability} from '../../../access/usePermission';
 import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
@@ -27,6 +28,7 @@ type Props = NativeStackScreenProps<AccountStackParamList, 'AccountSecurity'>;
 
 export function AccountHomeScreen({navigation}: Props): React.JSX.Element {
   const scope = useOptionalScope();
+  const canBilling = useCapability('billing.read', scope) === 'allowed';
   const root = useNavigation();
   const profile = useResource(loadProfile);
   const security = useResource(() => loadAccountSecurity());
@@ -96,7 +98,7 @@ export function AccountHomeScreen({navigation}: Props): React.JSX.Element {
       {scope != null && (
         <Group title="Workspace">
           <Row icon="workspace" label={scope.workspaceName} detail="Switch workspace" chevron onPress={() => root.navigate('WorkspaceSwitcher')} />
-          {(scope.isPersonal || scope.grants.has('billing.view') || scope.grants.has('billing.manage')) && (
+          {canBilling && (
             <Row icon="key" label="Billing" detail={scope.isPersonal ? 'Free personal plan' : 'Plan, seats, invoices and AI credits'} chevron onPress={() => navigation.navigate('Billing')} />
           )}
         </Group>
@@ -104,7 +106,7 @@ export function AccountHomeScreen({navigation}: Props): React.JSX.Element {
 
       <Group title="Account">
         <Row icon="person" label="Profile" detail="Photo, name, time zone, language" chevron onPress={() => navigation.navigate('Profile')} />
-        <Row icon="sliders" label="Preferences" detail="Time format and notifications" chevron onPress={() => navigation.navigate('Preferences')} />
+        <Row icon="sliders" label="Preferences" detail="Appearance, time format and notifications" chevron onPress={() => navigation.navigate('Preferences')} />
         <Row icon="invite" label="Invitations" chevron onPress={() => navigation.navigate('ReceivedInvitations')} />
       </Group>
 

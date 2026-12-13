@@ -10,19 +10,22 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
-import {Field, FormSheet, MAX_COLUMN, Notice, Section, TextAction} from '../../../components/workflow';
+import {FlatSection as Section, Notice, TextAction} from '../../../components/Notice';
 import {apiPaths} from '../../../config/api';
 import {Button} from '../../../design/components/Button';
+import {Icon} from '../../../design/components/Icon';
+import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
 import {Sheet, SheetRow} from '../../../design/components/Sheet';
 import {SkeletonList} from '../../../design/components/Skeleton';
+import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {TextField} from '../../../design/components/TextField';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {secureImageSource} from '../../../infrastructure/downloads/secureAttachment';
 import type {IdeasStackParamList} from '../../../navigation/types';
 import {Avatar} from '../../account/Avatar';
-import {TONE_TEXT} from '../../approvals/components/ApprovalRow';
 import {humanize, relativeTime, stamp} from '../../approvals/logic';
 import {useScope} from '../../workspaces';
 import {
@@ -49,7 +52,7 @@ import {useIdeasChanged} from '../bus';
 import {IdeaAiEnhanceSheet} from '../components/IdeaAiEnhanceSheet';
 import {IdeaEditSheet, ReviewDecisionSheet, ReviewerSheet, ScheduleSheet, useIdeaWrite} from '../components/IdeaSheets';
 import {useIdeaDetail} from '../hooks/useIdeas';
-import {activityText, CONVERSION_STATE, moveTargets, REVIEW_ACTIONS, reviewMeta, stageName, VISIBILITY_LABEL, type ReviewDecision} from '../logic';
+import {activityText, CONVERSION_STATE, ideaSpaceLabel, moveTargets, REVIEW_ACTIONS, reviewMeta, stageName, VISIBILITY_LABEL, type ReviewDecision} from '../logic';
 import type {IdeaComment, IdeaReply} from '../types';
 
 type Props = NativeStackScreenProps<IdeasStackParamList, 'IdeaDetail'>;
@@ -63,11 +66,23 @@ type SheetState =
   | null;
 
 function EditCommentSheet({initial, busy, onClose, onSave}: {initial: string; busy: boolean; onClose: () => void; onSave: (body: string) => void}): React.JSX.Element {
+  const tokens = useTheme();
   const [body, setBody] = useState(initial);
   return (
-    <FormSheet title="Edit" onClose={onClose} busy={busy} footer={<Button label="Save" size="lg" loading={busy} disabled={body.trim() === ''} onPress={() => onSave(body.trim())} />}>
-      <Field label="Text" value={body} onChangeText={setBody} multiline />
-    </FormSheet>
+    <Sheet
+      title="Edit"
+      onClose={onClose}
+      dismissDisabled={busy}
+      footer={
+        <View style={[styles.sheetFooter, {borderTopColor: tokens.hairline}]}>
+          <Button label="Save" size="lg" loading={busy} disabled={body.trim() === ''} onPress={() => onSave(body.trim())} />
+        </View>
+      }
+    >
+      <View style={styles.sheetBody}>
+        <TextField label="Text" tone="canvas" value={body} onChangeText={setBody} multiline />
+      </View>
+    </Sheet>
   );
 }
 
@@ -249,9 +264,27 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
           {banner != null && <Notice tone={banner.tone} text={banner.text} />}
 
           <View style={styles.header}>
-            <Text variant="labelSm" color={review != null ? TONE_TEXT[review.tone] : 'secondary'} accessibilityLiveRegion="polite">
-              {[stageName(idea, meta.data), review?.label, idea.archivedAt != null ? 'Archived' : null].filter(Boolean).join(' · ')}
-            </Text>
+            <View style={styles.headerTop}>
+              <View style={styles.headerMetaCol}>
+                <View style={styles.tagRow}>
+                  {idea.linkedTaskId != null ? (
+                    <StatusTag label="Converted" semantic="success" />
+                  ) : (
+                    review != null && <StatusTag label={review.label} semantic={review.tone} />
+                  )}
+                  {idea.archivedAt != null && <StatusTag label="Archived" semantic="neutral" />}
+                </View>
+                <View style={styles.spaceStageRow}>
+                  <Icon name="layers" size={14} color={tokens.textMuted} />
+                  <Text variant="caption" color="secondary" numberOfLines={1} style={styles.flex}>
+                    {[ideaSpaceLabel(idea), stageName(idea, meta.data)].filter(Boolean).join(' · ')}
+                  </Text>
+                </View>
+              </View>
+              {menu.some(m => m.show) && (
+                <IconButton icon="more" label="Idea actions" onPress={() => setSheet({kind: 'menu'})} />
+              )}
+            </View>
             <Text variant="headingMd" accessibilityRole="header">
               {idea.title}
             </Text>
@@ -285,7 +318,6 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
               ) : null}
               {idea.voteCount > 0 && !stale && <TextAction label="Voters" onPress={() => setSheet({kind: 'voters'})} />}
               {!stale && <TextAction label={idea.following ? 'Following' : 'Follow'} selected={idea.following} disabled={write.busy} onPress={() => void write.run(() => toggleIdeaFollow(scope, idea.id, !idea.following), '')} />}
-              {menu.some(m => m.show) && <TextAction label="More" accessibilityLabel="Idea actions" onPress={() => setSheet({kind: 'menu'})} />}
             </View>
           </View>
 
@@ -293,20 +325,40 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
             <Notice tone={idea.conversionState === 'FAILED' || idea.conversionState === 'BLOCKED' ? 'danger' : 'info'} text={[CONVERSION_STATE[idea.conversionState], idea.conversionError].filter(Boolean).join(': ')} />
           )}
 
-          {linked != null && (
+          {(linked != null || idea.linkedTaskId != null) && (
             <Section title="Linked task">
-              {linked.removed ? (
+              {linked?.removed === true ? (
                 <Text variant="bodySm" color="secondary">
                   The task created from this idea was removed.
                 </Text>
               ) : (
-                <Pressable accessibilityRole="button" style={styles.link} onPress={() => navigation.navigate('TaskDetail', {taskId: linked.id, workspaceId: scope.workspaceId})}>
-                  <Text variant="bodyMd" color="brand">
-                    {[linked.taskKey, linked.title].filter(Boolean).join(' · ') || 'Open task'}
-                  </Text>
-                  <Text variant="bodySm" color="secondary">
-                    {linked.completed ? 'Completed' : (linked.statusName ?? 'Open')} · {linked.progress}%
-                  </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={[linked?.taskKey, linked?.title].filter(Boolean).join(' · ') || 'Open converted task'}
+                  style={({pressed}) => [
+                    styles.linkCard,
+                    {
+                      backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary,
+                      borderColor: tokens.hairline,
+                    },
+                  ]}
+                  onPress={() => {
+                    const destTaskId = linked?.id ?? idea.linkedTaskId;
+                    if (destTaskId != null) {
+                      navigation.navigate('TaskDetail', {taskId: destTaskId, workspaceId: scope.workspaceId});
+                    }
+                  }}
+                >
+                  <Icon name="external-link" size={16} color={tokens.brandPrimary} />
+                  <View style={styles.flex}>
+                    <Text variant="bodyMd" color="brand" numberOfLines={2}>
+                      {[linked?.taskKey, linked?.title].filter(Boolean).join(' · ') || 'Open converted task'}
+                    </Text>
+                    <Text variant="bodySm" color="secondary">
+                      {linked != null ? `${linked.completed ? 'Completed' : (linked.statusName ?? 'Open')} · ${linked.progress}%` : 'Tap to open task destination'}
+                    </Text>
+                  </View>
+                  <Icon name="chevron-right" size={16} color={tokens.textMuted} />
                 </Pressable>
               )}
             </Section>
@@ -386,7 +438,7 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
                     <TextAction label="Stop replying" onPress={() => setReplyTo(null)} />
                   </View>
                 )}
-                <Field label={replyTo != null ? 'Reply' : tab === 'COMMENT' ? 'Add a comment' : 'Suggest an improvement'} value={draft} onChangeText={setDraft} multiline maxLength={4000} />
+                <TextField label={replyTo != null ? 'Reply' : tab === 'COMMENT' ? 'Add a comment' : 'Suggest an improvement'} tone="canvas" value={draft} onChangeText={setDraft} multiline maxLength={4000} />
                 <View style={styles.end}>
                   <Button label="Post" variant="secondary" loading={write.busy} disabled={draft.trim() === ''} onPress={() => void post()} />
                 </View>
@@ -406,7 +458,7 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
       </ScrollView>
 
       {(can?.review === true || can?.submitReview === true || can?.promote === true) && (
-        <View style={[styles.bar, {backgroundColor: tokens.surface, borderTopColor: tokens.hairline}]}>
+        <View style={[styles.bar, {backgroundColor: tokens.surface, borderTopColor: tokens.hairline, paddingBottom: Math.max(insets.bottom, spacing.sm)}]}>
           <View style={styles.barRow}>
             {can.review ? (
               (['APPROVE', 'REQUEST_CHANGES', 'REJECT'] as const).map(d => (
@@ -504,14 +556,20 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
         />
       )}
       {sheet?.kind === 'confirm' && (
-        <FormSheet
+        <Sheet
           title={sheet.title}
           onClose={closeSheet}
-          busy={write.busy}
-          footer={<Button label={sheet.label} size="lg" variant="destructive" loading={write.busy} onPress={() => void sheet.run().then(closeSheet)} />}
+          dismissDisabled={write.busy}
+          footer={
+            <View style={[styles.sheetFooter, {borderTopColor: tokens.hairline}]}>
+              <Button label={sheet.label} size="lg" variant="destructive" loading={write.busy} onPress={() => void sheet.run().then(closeSheet)} />
+            </View>
+          }
         >
-          <Text variant="bodyMd">{sheet.text}</Text>
-        </FormSheet>
+          <View style={styles.sheetBody}>
+            <Text variant="bodyMd">{sheet.text}</Text>
+          </View>
+        </Sheet>
       )}
       {sheet?.kind === 'edit' && <IdeaEditSheet scope={scope} idea={idea} meta={meta.data} onClose={closeSheet} onOutcome={onOutcome} />}
       {sheet?.kind === 'schedule' && <ScheduleSheet scope={scope} idea={idea} onClose={closeSheet} onOutcome={onOutcome} />}
@@ -524,19 +582,34 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  content: {paddingBottom: spacing.xl},
-  column: {width: '100%', maxWidth: MAX_COLUMN, alignSelf: 'center'},
+  content: {paddingBottom: spacing['2xl']},
+  column: {width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   header: {padding: spacing.base, gap: spacing.sm},
+  headerTop: {flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm},
+  headerMetaCol: {flex: 1, gap: spacing.xs},
+  tagRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  spaceStageRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   line: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
   entry: {flexDirection: 'row', gap: spacing.sm, paddingVertical: spacing.xs},
   reply: {paddingLeft: spacing['2xl']},
   commentActions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md},
   composer: {gap: spacing.xs},
   end: {alignItems: 'flex-end'},
-  link: {minHeight: 44, justifyContent: 'center'},
+  linkCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: sizes.control.lg,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: hairlineWidth,
+  },
   preview: {width: '100%', height: 240, borderRadius: radius.md},
   bleed: {marginHorizontal: -spacing.base},
   bar: {borderTopWidth: hairlineWidth, paddingHorizontal: spacing.base, paddingVertical: spacing.sm},
-  barRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, width: '100%', maxWidth: MAX_COLUMN, alignSelf: 'center'},
+  barRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   barButton: {flexGrow: 1},
+  sheetBody: {paddingHorizontal: spacing.base, paddingBottom: spacing.md, gap: spacing.md},
+  sheetFooter: {borderTopWidth: hairlineWidth, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
 });

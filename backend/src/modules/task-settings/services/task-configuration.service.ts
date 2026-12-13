@@ -2,6 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import {
   ConfigOriginLevel,
@@ -64,6 +65,7 @@ export class TaskConfigurationService {
     private readonly prisma: PrismaService,
     private readonly authz: AuthorizationService,
     @Optional() private readonly devStore?: DevFallbackStore,
+    @Optional() private readonly tenantSecurity?: TenantSecurityService,
   ) {}
 
   invalidateWorkspaceCache(workspaceId: string) {
@@ -516,6 +518,92 @@ export class TaskConfigurationService {
         selfApprovalLockedOff: wsSelfApprovalLockedOff,
       },
       capabilities,
+    };
+  }
+
+  /**
+   * HTTP-facing authorization-enforced effective policy resolver.
+   * - Requires active workspace membership and valid task/settings read permissions.
+   * - Validates optional departmentId / projectId / templateId belong to workspaceId.
+   * - Returns full policy only when actor holds TASK_SETTINGS_VIEW or SETTINGS_UPDATE;
+   *   ordinary employees receive only sanitized execution policy fields needed by workflows.
+   */
+  async resolveEffectiveConfigurationForActor(
+    actorId: string,
+    workspaceId: string,
+    query: { departmentId?: string | null; projectId?: string | null; templateId?: string | null } = {},
+  ): Promise<ResolvedTaskConfigurationResult | Record<string, unknown>> {
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertActiveWorkspaceMembership(actorId, workspaceId, {
+        disallowClient: true,
+        anyPermissions: [
+          PermissionKey.TASK_SETTINGS_VIEW,
+          PermissionKey.SETTINGS_UPDATE,
+          PermissionKey.TASK_READ,
+          PermissionKey.TASK_CREATE,
+        ],
+      });
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'department', ids: [query.departmentId], field: 'departmentId' },
+        { model: 'project', ids: [query.projectId], field: 'projectId', requireNotDeleted: true },
+        { model: 'taskTemplate', ids: [query.templateId], field: 'templateId' },
+      ]);
+    } else {
+      const allowed = await Promise.all([
+        this.authz.can(actorId, PermissionKey.TASK_SETTINGS_VIEW, { workspaceId }).catch(() => false),
+        this.authz.can(actorId, PermissionKey.SETTINGS_UPDATE, { workspaceId }).catch(() => false),
+        this.authz.can(actorId, PermissionKey.TASK_READ, { workspaceId }).catch(() => false),
+        this.authz.can(actorId, PermissionKey.TASK_CREATE, { workspaceId }).catch(() => false),
+      ]);
+      if (!allowed.some(Boolean)) {
+        await this.authz.assertPermission(actorId, PermissionKey.TASK_SETTINGS_VIEW, { workspaceId });
+      }
+    }
+
+    const full = await this.resolveEffectiveConfiguration({
+      workspaceId,
+      departmentId: query.departmentId,
+      projectId: query.projectId,
+      templateId: query.templateId,
+      userId: actorId,
+    });
+
+    if (full.capabilities?.canView) {
+      return full;
+    }
+
+    // Sanitized workflow-only view for ordinary employees without administrative settings access
+    return {
+      sanitized: true,
+      workspaceTimezone: full.workspaceTimezone,
+      effective: {
+        maxRemindersPerTask: full.effective.maxRemindersPerTask,
+        defaultReminderMode: full.effective.defaultReminderMode,
+        defaultReminderIntervals: full.effective.defaultReminderIntervals,
+        allowCreatorReminderOverride: full.effective.allowCreatorReminderOverride,
+        reminderSmartSuggestEnabled: full.effective.reminderSmartSuggestEnabled,
+        reminderChannels: full.effective.reminderChannels,
+        approvalMasterEnabled: full.effective.approvalMasterEnabled,
+        checklistBlockCompletionOpen: full.effective.checklistBlockCompletionOpen,
+        checklistRequireApprovalItem: full.effective.checklistRequireApprovalItem,
+        checklistRequireProof: full.effective.checklistRequireProof,
+        checklistAllowedProofTypes: full.effective.checklistAllowedProofTypes,
+        checklistAllowItemOverride: full.effective.checklistAllowItemOverride,
+        defaultDueTime: full.effective.defaultDueTime,
+        defaultDueTimePreset: full.effective.defaultDueTimePreset,
+        allowPersonalDueTimeOverride: full.effective.allowPersonalDueTimeOverride,
+        defaultTaskViewFilter: full.effective.defaultTaskViewFilter,
+        timeTrackingEnabled: full.effective.timeTrackingEnabled,
+        autoStartTimerOnInProgress: full.effective.autoStartTimerOnInProgress,
+        allowSimultaneousTimers: full.effective.allowSimultaneousTimers,
+        requireEstimateForAutoTrack: full.effective.requireEstimateForAutoTrack,
+        requireApprovalForManualEdits: full.effective.requireApprovalForManualEdits,
+      },
+      mandatoryFloors: full.mandatoryFloors,
+      capabilities: {
+        canView: false,
+        canEditPersonalPreferences: true,
+      },
     };
   }
 

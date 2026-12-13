@@ -6,7 +6,7 @@
  * identifies it for navigation keys, query keys and late-response checks.
  */
 
-import type {ContextOrganization, ContextWorkspace, MeContext, PendingInvitation} from '../../api/responses';
+import type {AccessContract, ContextOrganization, ContextWorkspace, MeContext, PendingInvitation} from '../../api/responses';
 
 export type AppModule = 'tasks' | 'attendance' | 'hrms';
 
@@ -26,8 +26,13 @@ export interface ConfirmedScope {
   readonly grants: ReadonlySet<string>;
   readonly enabledModules?: ReadonlyArray<string> | null;
   readonly memberModuleAccess?: Readonly<Record<string, boolean>> | null;
+  readonly permissionRevision?: number | null | undefined;
+  readonly permissionScopes?: Readonly<Record<string, string>> | null | undefined;
+  readonly moduleAvailability?: Readonly<Record<string, {available: boolean; reasonCode?: string | null | undefined}>> | null | undefined;
+  readonly capabilityDenialReasons?: Readonly<Record<string, string>> | null | undefined;
   readonly navigationAttendanceAvailable?: boolean | null;
   readonly navigationHrmsAvailable?: boolean | null;
+  readonly navigationItemIds?: ReadonlySet<string> | null;
   readonly activeModule?: AppModule;
   readonly confirmedAt: number;
 }
@@ -40,8 +45,11 @@ export interface ContextSnapshot {
   readonly personalWorkspaceId: string | null;
   readonly lastActiveWorkspaceId?: string | null;
   readonly lastActiveModule?: AppModule | null;
+  readonly permissionRevision?: number | null | undefined;
+  readonly accessContract?: AccessContract | null | undefined;
   readonly navigationAttendanceAvailable?: boolean | null;
   readonly navigationHrmsAvailable?: boolean | null;
+  readonly navigationItemIds?: ReadonlyArray<string> | null;
   readonly workspaces: ReadonlyArray<ContextWorkspace>;
   readonly organizations: ReadonlyArray<ContextOrganization>;
   readonly pendingInvitations: ReadonlyArray<PendingInvitation>;

@@ -17,11 +17,11 @@
 import {NavigationContainer, DefaultTheme, DarkTheme} from '@react-navigation/native';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {AppState, useColorScheme} from 'react-native';
+import {AppState, StatusBar} from 'react-native';
 
 import {organizationAnswers} from '../access/organizationAnswers';
 import type {OnboardingState} from '../api/responses';
-import {useTheme} from '../design/theme';
+import {useResolvedColorScheme, useTheme} from '../design/theme';
 import {authCoordinator} from '../features/auth/coordinator';
 import {fetchOnboardingState} from '../features/onboarding/operations';
 import {OnboardingWizardScreen} from '../features/onboarding/screens/OnboardingWizardScreen';
@@ -75,8 +75,15 @@ function withMountedScope(Component: React.ComponentType): React.ComponentType {
     if (mounted == null) {
       return null;
     }
+    const currentValue =
+      shell.phase === 'ready' &&
+      shell.scope.epoch === mounted.epoch &&
+      shell.scope.accountId === mounted.accountId &&
+      shell.scope.workspaceId === mounted.workspaceId
+        ? shell.scope
+        : mounted;
     return (
-      <ScopeContext.Provider value={mounted}>
+      <ScopeContext.Provider value={currentValue}>
         <Component />
       </ScopeContext.Provider>
     );
@@ -101,7 +108,7 @@ export function RootNavigator(): React.JSX.Element {
   const session = useSessionState();
   const shell = useShellState();
   const tokens = useTheme();
-  const scheme = useColorScheme();
+  const scheme = useResolvedColorScheme();
   const reduced = useReducedMotion();
   const [onboarding, setOnboarding] = useState<Onboarding>({status: 'unknown'});
   const checkedSession = useRef<string | null>(null);
@@ -283,7 +290,8 @@ export function RootNavigator(): React.JSX.Element {
 
   return (
     <NavigationContainer theme={navTheme}>
-        <Stack.Navigator
+      <StatusBar barStyle={scheme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={tokens.canvas} />
+      <Stack.Navigator
           screenOptions={{
             headerShown: false,
             animation: reduced ? 'none' : 'fade',

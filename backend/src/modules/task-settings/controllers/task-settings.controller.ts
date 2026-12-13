@@ -79,12 +79,10 @@ export class TaskSettingsController {
     @Query('projectId') projectId?: string,
     @Query('templateId') templateId?: string,
   ) {
-    return this.configService.resolveEffectiveConfiguration({
-      workspaceId,
+    return this.configService.resolveEffectiveConfigurationForActor(userId, workspaceId, {
       departmentId,
       projectId,
       templateId,
-      userId,
     });
   }
 
@@ -110,9 +108,12 @@ export class TaskSettingsController {
 
   @Post('workspaces/:workspaceId/task-settings/reminders/dispatch-due')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Trigger due reminder queue delivery check cleanly' })
-  async dispatchDueReminders() {
-    return this.remindersService.processDueReminders();
+  @ApiOperation({ summary: 'Trigger workspace-scoped due reminder delivery check (admin only)' })
+  async dispatchDueReminders(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.remindersService.dispatchWorkspaceDueReminders(userId, workspaceId);
   }
 
   // TAB 02 — APPROVAL
@@ -243,8 +244,11 @@ export class TaskSettingsController {
 
   @Get('workspaces/:workspaceId/task-settings/predefined-filters')
   @ApiOperation({ summary: 'List dynamic predefined task filter definitions' })
-  async getPredefinedFilters() {
-    return PREDEFINED_TASK_FILTER_DEFINITIONS;
+  async getPredefinedFilters(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.taskSettingsService.getPredefinedFilters(userId, workspaceId);
   }
 
   @Patch('workspaces/:workspaceId/task-settings/filters-defaults')

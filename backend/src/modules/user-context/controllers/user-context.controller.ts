@@ -11,7 +11,7 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsBoolean, IsIn, IsInt, IsString, IsArray, Min } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsBoolean, IsIn, IsInt, IsObject, IsString, IsArray, Min } from 'class-validator';
 import { IsEntityId } from '../../../common/dto/id-validators';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -36,6 +36,7 @@ export class SwitchWorkspaceDto {
   preferredDashboard?: string;
 
   @IsOptional()
+  @IsObject()
   navigationPrefs?: Record<string, any>;
 }
 
@@ -64,6 +65,7 @@ export class UpdateWorkspacePreferenceDto {
   preferredDashboard?: string;
 
   @IsOptional()
+  @IsObject()
   navigationPrefs?: Record<string, any>;
 }
 

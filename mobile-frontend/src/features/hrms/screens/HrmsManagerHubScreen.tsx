@@ -15,7 +15,7 @@ import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
 import {fetchHrmsManagerHub, submitHrmsTeamTransfer, type HrmsManagerHub} from '../api';
 
@@ -313,7 +313,7 @@ export function HrmsManagerHubScreen(): React.JSX.Element {
                 {transferError}
               </Text>
             )}
-            <View style={[styles.selectedCard, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+            <View style={[styles.selectedCard, {backgroundColor: tokens.surfaceSecondary}]}>
               <Text variant="labelSm" color="secondary">
                 Selected employee
               </Text>
@@ -345,7 +345,12 @@ export function HrmsManagerHubScreen(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   flex: {flex: 1},
   form: {gap: spacing.md, paddingBottom: spacing.md},
   heroAction: {marginTop: spacing.md},
@@ -354,8 +359,7 @@ const styles = StyleSheet.create({
   searchWrap: {paddingBottom: spacing.sm, paddingHorizontal: spacing.md},
   sectionWrap: {marginTop: spacing.md, paddingHorizontal: spacing.md},
   selectedCard: {
-    borderWidth: hairlineWidth,
-    borderRadius: 10,
+    borderRadius: radius.md,
     gap: 2,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,

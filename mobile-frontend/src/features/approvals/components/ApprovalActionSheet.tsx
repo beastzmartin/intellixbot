@@ -9,14 +9,16 @@ import {Pressable, StyleSheet, View} from 'react-native';
 
 import type {ApiError} from '../../../api/client';
 import type {ScopedWriteResult} from '../../../api/scoped';
-import {Field, FormSheet, Notice} from '../../../components/workflow';
+import {Notice} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
+import {Icon} from '../../../design/components/Icon';
+import {Sheet} from '../../../design/components/Sheet';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {TextField} from '../../../design/components/TextField';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {triggerHaptic} from '../../../infrastructure/haptics/hapticsAdapter';
 import {generateUuidV4} from '../../../infrastructure/offline';
 import {stepUpBroker} from '../../auth/stepUp';
-import {Icon} from '../../tasks/workspace/ui';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {
   cancelApprovalRequest,
@@ -153,17 +155,18 @@ export function ApprovalActionSheet({scope, details, action, onClose, onResult}:
   };
 
   return (
-    <FormSheet
+    <Sheet
       title={action.title}
       onClose={onClose}
-      busy={busy}
+      dismissDisabled={busy}
       footer={
-        <>
+        <View style={[styles.footer, {borderTopColor: tokens.hairline}]}>
           {error != null && <Notice tone="danger" text={error} />}
           <Button label={action.label} size="lg" variant={action.danger ? 'destructive' : 'primary'} loading={busy} onPress={() => void confirm()} />
-        </>
+        </View>
       }
     >
+      <View style={styles.body}>
       <Text variant="bodyMd" numberOfLines={3}>
         {requestTitle(details)}
       </Text>
@@ -217,20 +220,25 @@ export function ApprovalActionSheet({scope, details, action, onClose, onResult}:
       {needsPerson && <PersonPicker scope={scope} label="To" selected={target} onSelect={setTarget} excludeSelf />}
 
       {action.note !== 'none' && (
-        <Field
-          label={action.note === 'optional' ? `${action.noteLabel} (optional)` : action.noteLabel}
+        <TextField
+          label={action.note === 'optional' ? `${action.noteLabel} (optional)` : `${action.noteLabel} (required)`}
+          hint={action.note === 'required' ? 'Required before confirming.' : undefined}
+          tone="canvas"
           value={note}
           onChangeText={setNote}
           multiline
           maxLength={4000}
         />
       )}
-    </FormSheet>
+      </View>
+    </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  check: {flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 44},
+  body: {paddingHorizontal: spacing.base, paddingBottom: spacing.md, gap: spacing.md},
+  footer: {borderTopWidth: hairlineWidth, paddingHorizontal: spacing.base, paddingTop: spacing.sm, gap: spacing.sm},
+  check: {flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: sizes.control.md},
   box: {width: 20, height: 20, borderRadius: radius.sm, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center'},
 });

@@ -278,6 +278,38 @@ export interface TaskItem {
   subtasks?: TaskItem[];
   customFields?: Record<string, any>;
   labels?: Array<{ id?: string; labelId?: string; name?: string; color?: string; label?: { id: string; name: string; color: string } }>;
+  actionCapabilities?: TaskActionCapabilities;
+}
+
+export interface TaskActionCapabilities {
+  canView: boolean;
+  canUpdate: boolean;
+  canAssign: boolean;
+  canComplete: boolean;
+  canReopen: boolean;
+  canArchive: boolean;
+  canRestore: boolean;
+  canDelete: boolean;
+  canDuplicate: boolean;
+  canComment: boolean;
+  canDeleteOwnComment: boolean;
+  canModerateComments: boolean;
+  canUploadAttachment: boolean;
+  canDeleteOwnAttachment: boolean;
+  canModerateAttachments: boolean;
+  canManageChecklists: boolean;
+  canConfigureChecklists: boolean;
+  canCompleteChecklist: boolean;
+  canSubmitChecklistProof: boolean;
+  canReviewChecklist: boolean;
+  canApproveChecklist: boolean;
+  canTrackTime: boolean;
+  canManageTimeEntries: boolean;
+  canApproveTimeEntries: boolean;
+  canSubmitApproval: boolean;
+  canApproveTask: boolean;
+  canSubmitProof: boolean;
+  canReviewProof: boolean;
 }
 
 export interface CreateUnifiedTaskPayload {

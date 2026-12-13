@@ -26,7 +26,7 @@ import {Sheet} from '../../../design/components/Sheet';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {useDisplayPrefs, useT} from '../../../i18n';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -359,7 +359,7 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
       <View style={styles.topHeader}>
         <View style={styles.spaceBetween}>
           <View style={styles.flex1}>
-            <Text variant="headingMd" accessibilityRole="header">
+            <Text variant="titleScreen" accessibilityRole="header">
               {t('attendance.title')}
             </Text>
             <Text variant="bodySm" color="secondary" numberOfLines={1}>
@@ -383,13 +383,15 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
               styles.warnBanner,
               {
                 backgroundColor: tokens.semanticWarningSurface,
-                borderColor: tokens.semanticWarning,
               },
             ]}
           >
-            <Text variant="labelSm" color="primary">
-              {gov?.readOnly ? 'Read-Only Attendance Mode' : !punchGate.allowed ? 'Mobile Attendance Restricted' : 'Offline Sync Disabled'}
-            </Text>
+            <View style={styles.rowGap}>
+              <Icon name="alert" size={sizes.icon.sm} color={tokens.semanticWarning} />
+              <Text variant="labelSm" color="primary">
+                {gov?.readOnly ? 'Read-Only Attendance Mode' : !punchGate.allowed ? 'Mobile Attendance Restricted' : 'Offline Sync Disabled'}
+              </Text>
+            </View>
             <Text variant="caption" color="secondary">
               {(!punchGate.allowed ? punchGate.reason : offlineFeature.reason) ??
                 'Restricted by platform or workspace governance policy.'}
@@ -403,24 +405,27 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
               styles.warnBanner,
               {
                 backgroundColor: tokens.semanticWarningSurface,
-                borderColor: tokens.semanticWarning,
               },
             ]}
           >
-            <Text variant="caption" color="primary">
-              Device clock differs from workspace server time. Punches remain anchored to authoritative server time.
-            </Text>
+            <View style={styles.rowGap}>
+              <Icon name="clock" size={sizes.icon.sm} color={tokens.semanticWarning} />
+              <Text variant="caption" color="primary" style={styles.flex1}>
+                Device clock differs from workspace server time. Punches remain anchored to authoritative server time.
+              </Text>
+            </View>
           </View>
         )}
       </View>
 
       {/* Primary Hero Card: Timer, Break Toggle, Work Mode, Verification Checklist & Offline Queue */}
-      <Panel title="Today">
+      <View style={styles.heroWrap}>
         <TodayAttendanceCard
           scope={scope}
           today={today}
           canAct={canAct}
           online={online}
+          hero
           deviceTrusted={deviceTrusted}
           allowedMethods={eff?.allowedMethods ?? settingsQ.data?.effectiveAllowedMethods}
           policyHints={{
@@ -461,7 +466,7 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
             });
           }}
         />
-      </Panel>
+      </View>
 
       {/* Field Duty Quick Switcher & Visits (when checked in or in Field mode) */}
       {(today.state?.kind === 'checked-in' ||
@@ -502,13 +507,16 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
               style={({pressed}) => [
                 styles.actionTile,
                 {
-                  borderColor: tokens.borderDefault,
-                  backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceElevated,
+                  backgroundColor: pressed
+                    ? tokens.surfacePressed
+                    : tokens.surface === tokens.surfaceSecondary
+                      ? tokens.surfaceElevated
+                      : tokens.surface,
                 },
               ]}
             >
               <View style={styles.rowGap}>
-                <Icon name={item.icon} size={sizes.icon.sm} color={tokens.brandFill} />
+                <Icon name={item.icon} size={sizes.icon.sm} color={tokens.brandPrimary} />
                 <Text variant="labelSm" numberOfLines={1}>
                   {item.label}
                 </Text>
@@ -882,15 +890,21 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   topHeader: {paddingHorizontal: spacing.base, paddingTop: spacing.base, paddingBottom: spacing.xs, gap: spacing.xs},
+  heroWrap: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   spaceBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm},
   flex1: {flex: 1, gap: 2},
   clockBadge: {alignItems: 'flex-end', gap: 2},
   warnBanner: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
-    padding: spacing.xs + 2,
+    padding: spacing.sm,
+    gap: 4,
   },
   actionGrid: {
     flexDirection: 'row',
@@ -899,10 +913,9 @@ const styles = StyleSheet.create({
   },
   actionTile: {
     width: '48%',
-    minHeight: 56,
-    borderWidth: hairlineWidth,
+    minHeight: 68,
     borderRadius: radius.md,
-    padding: spacing.sm,
+    padding: spacing.md,
     justifyContent: 'space-between',
     gap: 4,
   },

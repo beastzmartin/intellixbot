@@ -9,6 +9,10 @@ import { NotificationsService } from '../../notifications/services/notifications
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { NotificationChannelType } from '../../notifications/constants/notification.types';
 import { TaskConfigurationService } from './task-configuration.service';
+import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
+import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { AuditService } from '../../audit/audit.service';
 import {
   PLATFORM_DEFAULT_TASK_POLICY,
   formatReminderOffsetLabel,
@@ -40,7 +44,10 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
     private readonly notificationsService: NotificationsService,
     @Optional() private readonly devStore?: DevFallbackStore,
     @Optional() private readonly notificationEngine?: NotificationEngineService,
-  ) {}
+    @Optional() private readonly authz?: AuthorizationService,
+    @Optional() private readonly tenantSecurity?: TenantSecurityService,
+    @Optional() private readonly audit?: AuditService,
+  ) { }
 
   onModuleInit() {
     if (process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID) {
@@ -627,9 +634,9 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
           savedIntervals = parsed.map((entry: any) =>
             typeof entry === 'number'
               ? {
-                  reminderType: entry === 0 ? 'AT_DUE_DATE' : 'BEFORE_DUE_DATE',
-                  offsetMinutes: entry,
-                }
+                reminderType: entry === 0 ? 'AT_DUE_DATE' : 'BEFORE_DUE_DATE',
+                offsetMinutes: entry,
+              }
               : entry,
           );
         }
@@ -644,9 +651,48 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Processes due TaskReminders with WhatsApp dispatch via IntellixService + In-App notification + DeliveryLog audit.
+   * Workspace-scoped manual reminder dispatch restricted to workspace reminder administrators.
+   * Never dispatches reminders belonging to any other workspace.
    */
-  async processDueReminders(limit = 50): Promise<{ processed: number; sent: number; failed: number; skipped: number }> {
+  async dispatchWorkspaceDueReminders(
+    actorId: string,
+    workspaceId: string,
+    limit = 50,
+  ): Promise<{ workspaceId: string; processed: number; sent: number; failed: number; skipped: number }> {
+    const allowedPerms = [
+      PermissionKey.TASK_SETTINGS_REMINDERS_MANAGE,
+      PermissionKey.SETTINGS_UPDATE,
+    ];
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertAdministrativeAction(actorId, workspaceId, allowedPerms, {
+        action: 'task_settings.reminders.manual_dispatch',
+        resourceType: 'task_reminder_queue',
+        resourceId: workspaceId,
+      });
+    } else if (this.authz) {
+      const [canRem, canSet] = await Promise.all([
+        this.authz.can(actorId, PermissionKey.TASK_SETTINGS_REMINDERS_MANAGE, { workspaceId }).catch(() => false),
+        this.authz.can(actorId, PermissionKey.SETTINGS_UPDATE, { workspaceId }).catch(() => false),
+      ]);
+      if (!canRem && !canSet) {
+        await this.authz.assertPermission(actorId, PermissionKey.TASK_SETTINGS_REMINDERS_MANAGE, { workspaceId });
+      }
+    } else {
+      throw new Error('Authorization service unavailable for manual reminder dispatch.');
+    }
+
+    const result = await this.processDueReminders(limit, workspaceId);
+    return { workspaceId, ...result };
+  }
+
+  /**
+   * Processes due TaskReminders with WhatsApp dispatch via IntellixService + In-App notification + DeliveryLog audit.
+   * Global execution (`workspaceId` omitted) is reserved for the internal background poller / trusted worker only.
+   */
+  async processDueReminders(
+    limit = 50,
+    workspaceId?: string,
+  ): Promise<{ processed: number; sent: number; failed: number; skipped: number }> {
     if (this.isProcessing) return { processed: 0, sent: 0, failed: 0, skipped: 0 };
     this.isProcessing = true;
 
@@ -660,6 +706,7 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
       if (this.devStore?.isDevModeActive()) {
         for (const [taskId, remList] of this.devStore.taskReminders.entries()) {
           const task = this.devStore.tasks.get(taskId);
+          if (workspaceId && task?.workspaceId !== workspaceId) continue;
           for (const rem of remList) {
             if (processed >= limit) break;
             if (rem.status !== 'PENDING') continue;
@@ -731,10 +778,10 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
               } else {
                 const formattedDue = task.dueDate
                   ? new Intl.DateTimeFormat('en-US', {
-                      timeZone: rem.timezone || ws?.timezone || 'UTC',
-                      dateStyle: 'medium',
-                      timeStyle: 'short',
-                    }).format(new Date(task.dueDate))
+                    timeZone: rem.timezone || ws?.timezone || 'UTC',
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  }).format(new Date(task.dueDate))
                   : 'Scheduled';
                 const appUrl = process.env.APP_WEB_URL || 'http://localhost:3000';
                 const waRes = await this.intellixService.sendTaskReminderTemplate(
@@ -804,6 +851,7 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
       const dueReminders = await this.prisma.taskReminder.findMany({
         where: {
           status: 'PENDING',
+          ...(workspaceId ? { task: { workspaceId } } : {}),
           OR: [
             { nextRetryAt: null, scheduledAt: { lte: now } },
             { nextRetryAt: { lte: now } },
@@ -896,10 +944,10 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
         if (this.notificationEngine) {
           const formattedDue = task.dueDate
             ? new Intl.DateTimeFormat('en-US', {
-                timeZone: rem.timezone || task.workspace?.timezone || 'UTC',
-                dateStyle: 'medium',
-                timeStyle: 'short',
-              }).format(task.dueDate)
+              timeZone: rem.timezone || task.workspace?.timezone || 'UTC',
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            }).format(task.dueDate)
             : 'Scheduled';
           const engineChannels = channels.filter((c): c is NotificationChannelType =>
             ['IN_APP', 'EMAIL', 'WHATSAPP', 'WEB_PUSH', 'MOBILE_PUSH'].includes(c),
@@ -911,8 +959,8 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
             rem.offsetMinutes < 0
               ? 'task.overdue'
               : rem.offsetMinutes === 0
-              ? 'task.due_today'
-              : 'task.reminder_triggered';
+                ? 'task.due_today'
+                : 'task.reminder_triggered';
 
           const dispatchRes = await this.notificationEngine
             .dispatch({
@@ -993,35 +1041,35 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
             } else {
               const formattedDue = task.dueDate
                 ? new Intl.DateTimeFormat('en-US', {
-                    timeZone: rem.timezone || task.workspace?.timezone || 'UTC',
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  }).format(task.dueDate)
+                  timeZone: rem.timezone || task.workspace?.timezone || 'UTC',
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                }).format(task.dueDate)
                 : 'Scheduled';
 
               const allowed = (await this.entitlements?.hasFeature(rem.workspaceId, 'whatsapp_reminders')) ?? true;
               const waRes: IntellixSendResult = !allowed
                 ? {
-                    success: false,
-                    status: 'REJECTED',
-                    errorCode: 'FEATURE_NOT_AVAILABLE',
-                    errorMessage: 'WhatsApp reminders are not available on this plan.',
-                  }
+                  success: false,
+                  status: 'REJECTED',
+                  errorCode: 'FEATURE_NOT_AVAILABLE',
+                  errorMessage: 'WhatsApp reminders are not available on this plan.',
+                }
                 : await requestAuthContext.run({ workspaceId: rem.workspaceId }, () =>
-                    this.intellixService.sendTaskReminderTemplate(
-                      {
-                        recipientPhoneNumber: membership.user.phoneNumber as string,
-                        recipientName: membership.user.displayName || 'Team Member',
-                        taskKey: task.taskKey,
-                        taskTitle: task.title,
-                        dueDateFormatted: formattedDue,
-                        intervalLabel: label,
-                        projectOrWorkspaceName: task.project?.name || task.workspace?.name || 'Workspace',
-                        taskUrl,
-                      },
-                      `reminder-${rem.id}`,
-                    ),
-                  );
+                  this.intellixService.sendTaskReminderTemplate(
+                    {
+                      recipientPhoneNumber: membership.user.phoneNumber as string,
+                      recipientName: membership.user.displayName || 'Team Member',
+                      taskKey: task.taskKey,
+                      taskTitle: task.title,
+                      dueDateFormatted: formattedDue,
+                      intervalLabel: label,
+                      projectOrWorkspaceName: task.project?.name || task.workspace?.name || 'Workspace',
+                      taskUrl,
+                    },
+                    `reminder-${rem.id}`,
+                  ),
+                );
 
               await this.prisma.reminderDeliveryLog.create({
                 data: {
@@ -1119,11 +1167,11 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
     const users =
       userIds.length > 0 && typeof this.prisma.user?.findMany === 'function'
         ? await this.prisma.user
-            .findMany({
-              where: { id: { in: userIds } },
-              select: { id: true, displayName: true, phoneNumber: true, avatarUrl: true },
-            })
-            .catch(() => [])
+          .findMany({
+            where: { id: { in: userIds } },
+            select: { id: true, displayName: true, phoneNumber: true, avatarUrl: true },
+          })
+          .catch(() => [])
         : [];
     const userMap = new Map(users.map((u) => [u.id, u]));
     return {

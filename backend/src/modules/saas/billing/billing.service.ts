@@ -749,6 +749,7 @@ export class BillingService {
           p.workspaceId,
           { kind: 'CASH', amountMinor, category: 'REFUND', reason: 'Recharge refunded', reference: `refund:${key}`, actorId: actor.userId },
           tx,
+          { respectHolds: true },
         );
       }
       const r = await tx.refund.create({ data: { paymentId, amountMinor, reason, requestedBy: actor.userId, idempotencyKey: key } });

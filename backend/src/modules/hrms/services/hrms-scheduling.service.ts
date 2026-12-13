@@ -9,6 +9,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
+import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
 import { resolveAssignedShiftAssignment } from '../../hr/domain/attendance-calculator';
@@ -52,6 +53,7 @@ export class HrmsSchedulingService {
     private readonly shiftsHolidays: HrmsShiftsHolidaysService,
     @Optional() private readonly notifications?: NotificationEngineService,
     @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
+    @Optional() private readonly tenantSecurity?: TenantSecurityService,
   ) {}
 
   private async assertSlotNotPeriodLocked(workspaceId: string, dateKey: string) {
@@ -166,6 +168,23 @@ export class HrmsSchedulingService {
     });
     if (duplicate) throw new ConflictException(`Rotation pattern code '${code}' already exists.`);
 
+    const scopeType = (dto.scopeType || 'WORKSPACE').toUpperCase();
+    if (this.tenantSecurity && dto.scopeTargetId) {
+      const targetModelMap: Record<string, { model: string; requireNotDeleted?: boolean }> = {
+        DEPARTMENT: { model: 'department' },
+        BRANCH: { model: 'hrmsBranch' },
+        TEAM: { model: 'hrmsTeam' },
+        DESIGNATION: { model: 'hrmsDesignation' },
+        EMPLOYEE: { model: 'employee', requireNotDeleted: true },
+      };
+      const spec = targetModelMap[scopeType];
+      if (spec) {
+        await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+          { model: spec.model, ids: [dto.scopeTargetId], field: 'scopeTargetId', requireNotDeleted: spec.requireNotDeleted },
+        ]);
+      }
+    }
+
     const data = {
       workspaceId,
       name: dto.name.trim(),
@@ -174,7 +193,7 @@ export class HrmsSchedulingService {
       patternType: (dto.patternType || 'WEEKLY').toUpperCase(),
       cycleDays: Math.max(1, dto.cycleDays),
       sequence: seq as unknown as Prisma.InputJsonValue,
-      scopeType: (dto.scopeType || 'WORKSPACE').toUpperCase(),
+      scopeType,
       scopeTargetId: dto.scopeTargetId || null,
       effectiveFrom,
       effectiveTo,
@@ -184,7 +203,16 @@ export class HrmsSchedulingService {
     };
 
     const row = patternId
-      ? await (this.prisma as any).hrmsRotationPattern.update({ where: { id: patternId }, data })
+      ? this.tenantSecurity
+        ? await this.tenantSecurity.atomicUpdateInWorkspace<any>('hrmsRotationPattern', patternId, workspaceId, data, {
+            resourceLabel: 'Rotation pattern',
+            code: 'ROTATION_PATTERN_NOT_FOUND',
+          })
+        : await (async () => {
+            const exPat = await (this.prisma as any).hrmsRotationPattern.findFirst({ where: { id: patternId, workspaceId } });
+            if (!exPat) throw new NotFoundException('Rotation pattern not found.');
+            return (this.prisma as any).hrmsRotationPattern.update({ where: { id: exPat.id }, data });
+          })()
       : await (this.prisma as any).hrmsRotationPattern.create({ data });
 
     await this.audit.log({
@@ -201,12 +229,20 @@ export class HrmsSchedulingService {
   }
 
   async previewRotationSchedule(actorId: string, workspaceId: string, dto: GenerateRotationScheduleDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_SHIFTS_VIEW, PermissionKey.HRMS_SHIFTS_MANAGE],
       { feature: 'hrms_shifts' },
     );
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: dto.employeeIds || [], field: 'employeeIds', requireNotDeleted: true },
+        { model: 'department', ids: [dto.departmentId], field: 'departmentId' },
+        { model: 'hrmsBranch', ids: [dto.branchId], field: 'branchId' },
+        { model: 'hrmsTeam', ids: [dto.teamId], field: 'teamId' },
+      ]);
+    }
     const pattern = await (this.prisma as any).hrmsRotationPattern.findFirst({
       where: { id: dto.patternId, workspaceId },
     });
@@ -214,7 +250,7 @@ export class HrmsSchedulingService {
 
     const fromKey = dto.from.slice(0, 10);
     const toKey = dto.to.slice(0, 10);
-    const employees = await this.resolveTargetEmployees(workspaceId, {
+    let employees = await this.resolveTargetEmployees(workspaceId, {
       employeeIds: dto.employeeIds,
       departmentId: dto.departmentId,
       branchId: dto.branchId,
@@ -222,6 +258,15 @@ export class HrmsSchedulingService {
       scopeType: pattern.scopeType,
       scopeTargetId: pattern.scopeTargetId,
     });
+    if (!auth.isOwner && auth.scope !== PermissionScope.ALL) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null) {
+        if (dto.employeeIds?.length && dto.employeeIds.some((id) => !visible.includes(id))) {
+          throw new ForbiddenException({ code: 'ROTATION_SCOPE_DENIED', message: 'You cannot schedule employees outside your authorized scope.' });
+        }
+        employees = employees.filter((e) => visible.includes(e.id));
+      }
+    }
     if (employees.length === 0) {
       return { pattern, from: fromKey, to: toKey, slots: [], skippedLockedCount: 0, conflicts: [] };
     }
@@ -316,13 +361,19 @@ export class HrmsSchedulingService {
   }
 
   async applyRotationSchedule(actorId: string, workspaceId: string, dto: GenerateRotationScheduleDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_MANAGE],
       { write: true, feature: 'hrms_shifts' },
     );
     const preview = await this.previewRotationSchedule(actorId, workspaceId, dto);
+    if (!auth.isOwner && auth.scope !== PermissionScope.ALL && preview.slots.length > 0) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null && preview.slots.some((s) => !visible.includes(s.employeeId))) {
+        throw new ForbiddenException({ code: 'ROTATION_SCOPE_DENIED', message: 'You cannot apply rotation schedules outside your authorized scope.' });
+      }
+    }
     const actionableSlots = preview.slots.filter((s) => !s.willSkipOverride);
 
     const blockingAll = actionableSlots.flatMap((s) => s.blockingConflicts);
@@ -476,7 +527,7 @@ export class HrmsSchedulingService {
   // ======================== BULK ROSTER, COPY, DRAFT BATCH & PUBLISH ========================
 
   async bulkAssignRoster(actorId: string, workspaceId: string, dto: BulkAssignRosterDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_MANAGE],
@@ -491,6 +542,22 @@ export class HrmsSchedulingService {
     const empIds = Array.from(new Set(dto.employeeIds));
     if (empIds.length === 0 || dateKeys.length === 0) {
       return { updatedCount: 0, skippedLockedOverrideCount: 0, warnings: [] };
+    }
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: empIds, field: 'employeeIds', requireNotDeleted: true },
+      ]);
+    } else {
+      const validEmps = await this.prisma.employee.findMany({ where: { id: { in: empIds }, workspaceId, deletedAt: null }, select: { id: true } });
+      if (validEmps.length !== empIds.length) {
+        throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'One or more employeeIds do not belong to this workspace.' });
+      }
+    }
+    if (!auth.isOwner && auth.scope !== PermissionScope.ALL) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null && empIds.some((id) => !visible.includes(id))) {
+        throw new ForbiddenException({ code: 'ROSTER_SCOPE_DENIED', message: 'You cannot bulk-assign roster entries outside your authorized scope.' });
+      }
     }
 
     const shift = dto.shiftId
@@ -632,22 +699,38 @@ export class HrmsSchedulingService {
   }
 
   async copyRosterPeriod(actorId: string, workspaceId: string, dto: CopyRosterPeriodDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_MANAGE],
       { write: true, feature: 'hrms_shifts' },
     );
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: dto.employeeIds || [], field: 'employeeIds', requireNotDeleted: true },
+        { model: 'department', ids: [dto.departmentId], field: 'departmentId' },
+        { model: 'hrmsBranch', ids: [dto.branchId], field: 'branchId' },
+      ]);
+    }
 
     const srcFromKey = dto.sourceFrom.slice(0, 10);
     const srcToKey = dto.sourceTo.slice(0, 10);
     const dstFromKey = dto.targetFrom.slice(0, 10);
     const srcDates = eachDateKey(srcFromKey, srcToKey, 62);
-    const employees = await this.resolveTargetEmployees(workspaceId, {
+    let employees = await this.resolveTargetEmployees(workspaceId, {
       employeeIds: dto.employeeIds,
       departmentId: dto.departmentId,
       branchId: dto.branchId,
     });
+    if (!auth.isOwner && auth.scope !== PermissionScope.ALL) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null) {
+        if (dto.employeeIds?.length && dto.employeeIds.some((id) => !visible.includes(id))) {
+          throw new ForbiddenException({ code: 'ROSTER_SCOPE_DENIED', message: 'You cannot copy roster entries outside your authorized scope.' });
+        }
+        employees = employees.filter((e) => visible.includes(e.id));
+      }
+    }
     const empIds = employees.map((e) => e.id);
     if (empIds.length === 0 || srcDates.length === 0) return { copiedCount: 0, skippedLockedOverrideCount: 0 };
 
@@ -794,7 +877,7 @@ export class HrmsSchedulingService {
   }
 
   async saveDraftBatch(actorId: string, workspaceId: string, dto: SaveRosterDraftBatchDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_MANAGE],
@@ -802,6 +885,34 @@ export class HrmsSchedulingService {
     );
     const items = Array.isArray(dto.entries) ? dto.entries : [];
     if (items.length === 0) return { savedCount: 0, entries: [], warnings: [] };
+
+    const itemEmpIds = Array.from(new Set(items.map((i) => i.employeeId).filter(Boolean)));
+    const itemShiftIds = Array.from(new Set(items.map((i) => i.shiftId).filter((v): v is string => Boolean(v))));
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: itemEmpIds, field: 'entries.employeeId', requireNotDeleted: true },
+        { model: 'hrmsShiftDefinition', ids: itemShiftIds, field: 'entries.shiftId', requireNotDeleted: true },
+      ]);
+    } else {
+      if (itemEmpIds.length > 0) {
+        const count = await this.prisma.employee.count({ where: { workspaceId, id: { in: itemEmpIds }, deletedAt: null } });
+        if (count !== itemEmpIds.length) {
+          throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'One or more employeeId values do not belong to this workspace.' });
+        }
+      }
+      if (itemShiftIds.length > 0) {
+        const count = await this.prisma.hrmsShiftDefinition.count({ where: { workspaceId, id: { in: itemShiftIds }, deletedAt: null } });
+        if (count !== itemShiftIds.length) {
+          throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'One or more shiftId values do not belong to this workspace.' });
+        }
+      }
+    }
+    if (!auth.isOwner && auth.scope !== PermissionScope.ALL && itemEmpIds.length > 0) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null && itemEmpIds.some((id) => !visible.includes(id))) {
+        throw new ForbiddenException({ code: 'ROSTER_SCOPE_DENIED', message: 'You cannot save draft roster entries outside your authorized scope.' });
+      }
+    }
 
     const blockingAll: ScheduleConflictItem[] = [];
     const warningsAll: ScheduleConflictItem[] = [];
@@ -950,12 +1061,19 @@ export class HrmsSchedulingService {
   }
 
   async publishRoster(actorId: string, workspaceId: string, dto: PublishRosterDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_MANAGE],
       { write: true, feature: 'hrms_shifts' },
     );
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: dto.employeeIds || [], field: 'employeeIds', requireNotDeleted: true },
+        { model: 'department', ids: [dto.departmentId], field: 'departmentId' },
+        { model: 'hrmsBranch', ids: [dto.branchId], field: 'branchId' },
+      ]);
+    }
 
     const fromKey = dto.from.slice(0, 10);
     const toKey = dto.to.slice(0, 10);
@@ -982,6 +1100,12 @@ export class HrmsSchedulingService {
         shift: { select: { id: true, currentVersion: true } },
       },
     });
+    if (!auth.isOwner && auth.scope !== PermissionScope.ALL && targets.length > 0) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null && targets.some((t: any) => !visible.includes(t.employeeId))) {
+        throw new ForbiddenException({ code: 'ROSTER_SCOPE_DENIED', message: 'You cannot publish roster entries outside your authorized scope.' });
+      }
+    }
 
     if (targets.length === 0) {
       throw new BadRequestException('No unpublished draft or scheduled roster changes exist in the selected window.');
@@ -1281,6 +1405,15 @@ export class HrmsSchedulingService {
     if (dto.targetStaffCount < dto.minStaffCount) {
       throw new BadRequestException('targetStaffCount cannot be less than minStaffCount.');
     }
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'hrmsBranch', ids: [dto.branchId], field: 'branchId' },
+        { model: 'department', ids: [dto.departmentId], field: 'departmentId' },
+        { model: 'hrmsTeam', ids: [dto.teamId], field: 'teamId' },
+        { model: 'hrmsShiftDefinition', ids: [dto.shiftId], field: 'shiftId', requireNotDeleted: true },
+        { model: 'hrmsDesignation', ids: [dto.designationId], field: 'designationId' },
+      ]);
+    }
     const data = {
       workspaceId,
       name: dto.name.trim(),
@@ -1297,7 +1430,16 @@ export class HrmsSchedulingService {
       isActive: dto.isActive ?? true,
     };
     return reqId
-      ? (this.prisma as any).hrmsStaffingRequirement.update({ where: { id: reqId }, data })
+      ? this.tenantSecurity
+        ? this.tenantSecurity.atomicUpdateInWorkspace('hrmsStaffingRequirement', reqId, workspaceId, data, {
+            resourceLabel: 'Staffing requirement',
+            code: 'STAFFING_REQUIREMENT_NOT_FOUND',
+          })
+        : (async () => {
+            const exReq = await (this.prisma as any).hrmsStaffingRequirement.findFirst({ where: { id: reqId, workspaceId } });
+            if (!exReq) throw new NotFoundException('Staffing requirement not found.');
+            return (this.prisma as any).hrmsStaffingRequirement.update({ where: { id: exReq.id }, data });
+          })()
       : (this.prisma as any).hrmsStaffingRequirement.create({ data });
   }
 
@@ -1600,6 +1742,15 @@ export class HrmsSchedulingService {
     });
     if (!shift) throw new NotFoundException('Shift definition not found.');
 
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'hrmsBranch', ids: [dto.branchId], field: 'branchId' },
+        { model: 'department', ids: [dto.departmentId], field: 'departmentId' },
+        { model: 'hrmsTeam', ids: [dto.teamId], field: 'teamId' },
+        { model: 'hrmsDesignation', ids: [dto.designationId], field: 'designationId' },
+      ]);
+    }
+
     const openShift = await (this.prisma as any).hrmsOpenShift.create({
       data: {
         workspaceId,
@@ -1673,6 +1824,11 @@ export class HrmsSchedulingService {
     );
 
     const canManage = isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_SHIFTS_MANAGE));
+    if (dto.employeeId && this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: [dto.employeeId], field: 'employeeId', requireNotDeleted: true },
+      ]);
+    }
     const emp = dto.employeeId
       ? await this.prisma.employee.findFirst({ where: { id: dto.employeeId, workspaceId, deletedAt: null } })
       : await this.access.resolveActorEmployee(actorId, workspaceId);
@@ -1968,6 +2124,12 @@ export class HrmsSchedulingService {
       if (!canManage || (visible !== null && !visible.includes(targetId))) {
         throw new ForbiddenException('You can only update your own availability preferences.');
       }
+    }
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: [targetId], field: 'employeeId', requireNotDeleted: true },
+        { model: 'hrmsShiftDefinition', ids: dto.preferredShiftIds || [], field: 'preferredShiftIds', requireNotDeleted: true },
+      ]);
     }
 
     return (this.prisma as any).hrmsEmployeeAvailability.upsert({

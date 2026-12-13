@@ -4,7 +4,6 @@ import Svg, {Circle, Line, Path} from 'react-native-svg';
 
 import {Text} from '../../design/components/Text';
 import {radius, spacing, useTheme} from '../../design/theme';
-import {fontFamilies} from '../../design/typography';
 
 import {describeSeries, formatNumber, linePaths, lineSegments, safeValue, type ChartDatum} from './chartMath';
 
@@ -69,9 +68,9 @@ export function LineChart({
           <View style={[styles.plot, {height}]} onLayout={onLayout}>
             {width > 0 && (
               <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
-                <Line x1={0} y1={SVG_PAD_V} x2={width} y2={SVG_PAD_V} stroke={tokens.hairline} strokeWidth={1} strokeDasharray="3 4" />
-                <Line x1={0} y1={height / 2} x2={width} y2={height / 2} stroke={tokens.hairline} strokeWidth={1} strokeDasharray="3 4" />
-                <Line x1={0} y1={height - 1} x2={width} y2={height - 1} stroke={tokens.hairline} strokeWidth={1} />
+                <Line x1={0} y1={SVG_PAD_V} x2={width} y2={SVG_PAD_V} stroke={tokens.chartGrid} strokeWidth={1} strokeDasharray="3 4" />
+                <Line x1={0} y1={height / 2} x2={width} y2={height / 2} stroke={tokens.chartGrid} strokeWidth={1} strokeDasharray="3 4" />
+                <Line x1={0} y1={height - 1} x2={width} y2={height - 1} stroke={tokens.chartGrid} strokeWidth={1} />
                 {areaPath !== '' && <Path d={areaPath} fill={tokens.brandPrimary} fillOpacity={0.12} />}
                 {strokePath !== '' && (
                   <Path d={strokePath} fill="none" stroke={tokens.brandPrimary} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
@@ -128,7 +127,7 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm},
   pill: {paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.full},
-  mono: {fontFamily: fontFamilies.monoRegular, fontVariant: ['tabular-nums']},
+  mono: {fontVariant: ['tabular-nums']},
   plot: {overflow: 'visible'},
   dotHit: {position: 'absolute', width: 24, height: 24},
   axis: {flexDirection: 'row', justifyContent: 'space-between'},

@@ -22,7 +22,8 @@ describe('Prompt 7 web route access & nested guard matrix (HIER-024)', () => {
       ['/attendance/devices', 'attendance.manage'],
       ['/attendance/leave', 'leave.view'],
       ['/leave', 'leave.view'],
-      ['/hrms/documents', 'hrms.documents.view'],
+      // DEC-337: HRMS sub-pages also need hrms.view (covered in member-hrms-hidden.test.ts)
+      ['/hrms', 'hrms.view'],
       ['/location-intelligence/settings', 'location_intel.settings_manage'],
       ['/settings', 'settings.update'],
       ['/settings/notifications', 'workspace.read'],

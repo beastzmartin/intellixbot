@@ -136,6 +136,17 @@ describe('attendance', () => {
     expect(deriveTodayState([leave], '2026-12-03', '2026-12-02', '2026-12-04').kind).toBe('recorded');
   });
 
+  it('trusts the server live state for an open check-in too old to act on (UIX-026)', () => {
+    const stale = rec({
+      date: '2026-12-02T00:00:00.000Z',
+      checkInAt: '2026-12-02T03:30:00Z',
+      liveState: 'MISSING_PUNCH',
+    });
+    expect(deriveTodayState([stale], '2026-12-03', '2026-12-02', '2026-12-04').kind).toBe('not-checked-in');
+    const working = rec({date: '2026-12-02T00:00:00.000Z', checkInAt: '2026-12-02T20:30:00Z', liveState: 'WORKING'});
+    expect(deriveTodayState([working], '2026-12-03', '2026-12-02', '2026-12-04').kind).toBe('checked-in');
+  });
+
   it('treats an open record on the workspace day around midnight as current', () => {
     // Workspace still on yesterday's day (behind the device): the open record is current.
     const y = rec({date: '2026-12-02T00:00:00.000Z', checkInAt: '2026-12-02T15:00:00Z'});

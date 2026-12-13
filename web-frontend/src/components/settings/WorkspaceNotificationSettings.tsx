@@ -5,7 +5,7 @@ import { workspaceNotificationsApi, AudienceSpec } from '@/lib/api/notifications
 import { NotificationAudienceBuilder } from './NotificationAudienceBuilder';
 import { Bell, CheckCircle2, Lock, Play, Plus, RefreshCw, RotateCcw, Search, ShieldAlert, Trash2 } from 'lucide-react';
 
-type WsNotifTab =
+export type WsNotifTab =
   | 'general'
   | 'events'
   | 'channels'
@@ -32,8 +32,18 @@ const TABS: Array<{ id: WsNotifTab; label: string }> = [
   { id: 'usage', label: 'Usage' },
 ];
 
-export function WorkspaceNotificationSettings({ workspaceId }: { workspaceId: string }) {
-  const [tab, setTab] = useState<WsNotifTab>('general');
+export function WorkspaceNotificationSettings({
+  workspaceId,
+  tabs,
+  initialTab,
+}: {
+  workspaceId: string;
+  /** Show only these sections (the Notification Command Center embeds subsets of this page). */
+  tabs?: WsNotifTab[];
+  initialTab?: WsNotifTab;
+}) {
+  const visibleTabs = tabs?.length ? TABS.filter((t) => tabs.includes(t.id)) : TABS;
+  const [tab, setTab] = useState<WsNotifTab>(initialTab && visibleTabs.some((t) => t.id === initialTab) ? initialTab : visibleTabs[0]?.id || 'general');
   const [policy, setPolicy] = useState<{ settings: any; channels: any[]; eventMatrix: any[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -215,8 +225,9 @@ export function WorkspaceNotificationSettings({ workspaceId }: { workspaceId: st
       )}
 
       {/* Sub-tabs */}
+      {visibleTabs.length > 1 && (
       <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1.5 dark:border-slate-800 dark:bg-slate-900">
-        {TABS.map((t) => (
+        {visibleTabs.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
@@ -230,6 +241,7 @@ export function WorkspaceNotificationSettings({ workspaceId }: { workspaceId: st
           </button>
         ))}
       </div>
+      )}
 
       {/* 1. GENERAL */}
       {tab === 'general' && (

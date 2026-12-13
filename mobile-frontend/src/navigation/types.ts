@@ -10,11 +10,17 @@
 
 import type {NavigatorScreenParams} from '@react-navigation/native';
 
+import type {DraftWarning, TaskDraft} from '../features/ai/types';
+
+/** AI drafts handed from the New task sheet to the review screen, so they are not drafted twice. */
+export type AiReviewPrefillParams = {instruction: string; drafts: TaskDraft[]; warnings: DraftWarning[]; aiRequestId?: string | undefined};
+
 /** Task detail route params. `tab` opens Comments / Files / Activity directly (repo unit 10 links). */
 export type TaskDetailParams = {taskId: string; workspaceId: string; tab?: 'details' | 'comments' | 'files' | 'activity'};
 
 export type TasksStackParamList = {
-  TasksHome: undefined;
+  /** `compose`: open the New task sheet (where AI lives) on arrival; used by the old "Create with AI" links. */
+  TasksHome: {compose?: boolean | undefined} | undefined;
   TaskInbox: undefined;
   TaskArchive: undefined;
   TaskTrash: undefined;
@@ -31,6 +37,7 @@ export type TasksStackParamList = {
         initialInstruction?: string;
         projectId?: string;
         confirmShare?: boolean;
+        prefill?: AiReviewPrefillParams;
       }
     | undefined;
 };
@@ -51,13 +58,17 @@ export type IdeasStackParamList = {
         initialInstruction?: string;
         projectId?: string;
         confirmShare?: boolean;
+        prefill?: AiReviewPrefillParams;
       }
     | undefined;
   TaskDetail: TaskDetailParams;
 };
 
-export type WorkspaceStackParamList = {
-  WorkspaceHome: undefined;
+/**
+ * Module screens shared by the Home and More stacks (DEC-336). Registered once per stack from the
+ * same list in TenantNavigator, so a destination opened from Home or from More keeps that tab active.
+ */
+export type ModuleStackParamList = {
   Invitations: {initialTab?: 'received' | 'sent'} | undefined;
   InviteCreate: undefined;
   AiAssistant: undefined;
@@ -67,6 +78,7 @@ export type WorkspaceStackParamList = {
         initialInstruction?: string;
         projectId?: string;
         confirmShare?: boolean;
+        prefill?: AiReviewPrefillParams;
       }
     | undefined;
   // Part 9 — dashboard destinations (reached from the Workspace home "More" list)
@@ -120,8 +132,42 @@ export type WorkspaceStackParamList = {
   HrmsAnalytics: undefined;
 };
 
+export type WorkspaceStackParamList = {WorkspaceHome: undefined} & ModuleStackParamList;
+
+/** Projects tab (DEC-336): list → detail, tasks open inside the tab. */
+export type ProjectsStackParamList = {
+  ProjectsHome: undefined;
+  ProjectDetail: ModuleStackParamList['ProjectDetail'];
+  TaskDetail: TaskDetailParams;
+};
+
+/**
+ * More tab (DEC-336): the hub, the destinations that used to be tabs (Ideas, Directory), workspace
+ * administration, and every shared module screen.
+ */
+export type MoreStackParamList = ModuleStackParamList & {
+  MoreHub: undefined;
+  IdeasHome: undefined;
+  IdeaDetail: IdeasStackParamList['IdeaDetail'];
+  IdeaConvert: IdeasStackParamList['IdeaConvert'];
+  /** `segment` opens a tab directly (More → Departments opens 'departments'). */
+  DirectoryHome: {segment?: 'people' | 'departments' | 'teams' | undefined} | undefined;
+  PersonDetail: DirectoryStackParamList['PersonDetail'];
+  DepartmentDetail: DirectoryStackParamList['DepartmentDetail'];
+  TeamDetail: DirectoryStackParamList['TeamDetail'];
+  AddPeople: undefined;
+  OrgChart: undefined;
+  OrganizationInvitations: undefined;
+  WorkspaceRoles: undefined;
+  WorkspaceModules: undefined;
+  AttendanceSettingsSummary: undefined;
+  Billing: undefined;
+  NotificationCommandCenter: undefined;
+};
+
 export type DirectoryStackParamList = {
-  DirectoryHome: undefined;
+  /** `segment` opens a tab directly (More → Departments opens 'departments'). */
+  DirectoryHome: {segment?: 'people' | 'departments' | 'teams' | undefined} | undefined;
   PersonDetail: {workspaceId: string; memberId: string; name: string};
   DepartmentDetail: {workspaceId: string; departmentId: string; name: string};
   TeamDetail: {organizationId: string; teamId: string; name: string};
@@ -152,8 +198,8 @@ export type TenantTabParamList = {
   WorkspaceTab: NavigatorScreenParams<WorkspaceStackParamList> | undefined;
   TasksTab: NavigatorScreenParams<TasksStackParamList> | undefined;
   ApprovalsTab: NavigatorScreenParams<ApprovalsStackParamList> | undefined;
-  IdeasTab: NavigatorScreenParams<IdeasStackParamList> | undefined;
-  DirectoryTab: NavigatorScreenParams<DirectoryStackParamList> | undefined;
+  ProjectsTab: NavigatorScreenParams<ProjectsStackParamList> | undefined;
+  MoreTab: NavigatorScreenParams<MoreStackParamList> | undefined;
 };
 
 export type RootStackParamList = {

@@ -50,8 +50,8 @@ export function Chip({
           style={[
             styles.chip,
             {
-              borderColor: on ? tokens.brandPrimary : tokens.borderDefault,
-              backgroundColor: on ? tokens.brandSubtle : pressed ? tokens.surfacePressed : tokens.surface,
+              borderColor: on ? tokens.brandPrimary : 'transparent',
+              backgroundColor: on ? tokens.brandSubtle : pressed ? tokens.surfacePressed : tokens.surfaceSecondary,
               opacity: disabled === true ? 0.4 : 1,
             },
           ]}
@@ -74,6 +74,6 @@ export function Chip({
 
 const styles = StyleSheet.create({
   hit: {minHeight: sizes.touch, justifyContent: 'center'},
-  chip: {flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, borderWidth: 1, borderRadius: radius.full, paddingHorizontal: spacing.md},
+  chip: {flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.md},
   count: {fontVariant: ['tabular-nums']},
 });

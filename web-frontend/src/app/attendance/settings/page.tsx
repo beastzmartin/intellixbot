@@ -198,7 +198,32 @@ export default function AttendanceSettingsPage() {
     if (!activeWorkspaceId || !canManage) return;
     try {
       setSaving(true);
-      const saved = await hrApi.updateAttendanceSettings(activeWorkspaceId, form);
+      const {
+        workspaceId: _workspaceId,
+        timezone: _timezone,
+        effectiveAllowedMethods: _effectiveAllowedMethods,
+        maxPlatformSelfieRetentionDays: _maxPlatformSelfieRetentionDays,
+        platformPolicy: _platformPolicy,
+        platformLocks: _platformLocks,
+        governance: _governance,
+        activePolicyVersion: _activePolicyVersion,
+        locationPolicy,
+        ...writableRest
+      } = form as AttendanceSettingsData & Record<string, any>;
+      const sanitizedLocationPolicy = locationPolicy
+        ? {
+            consentRequired: locationPolicy.consentRequired,
+            captureMode: locationPolicy.captureMode,
+            storeRawCoordinates: locationPolicy.storeRawCoordinates,
+            retentionDays: locationPolicy.retentionDays,
+            coordinateViewerRoles: locationPolicy.coordinateViewerRoles,
+          }
+        : undefined;
+      const payload: Partial<AttendanceSettingsData> = {
+        ...writableRest,
+        ...(sanitizedLocationPolicy ? { locationPolicy: sanitizedLocationPolicy } : {}),
+      };
+      const saved = await hrApi.updateAttendanceSettings(activeWorkspaceId, payload);
       setForm(saved);
       setNotice({ type: 'success', text: 'Attendance rules saved to workspace configuration.' });
     } catch (err: any) {

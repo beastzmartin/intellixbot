@@ -2,8 +2,9 @@
 
 import { DictateButton } from '@/components/voice/DictateButton';
 import React, { useState, useEffect, useRef } from 'react';
+import dynamic from 'next/dynamic';
+import { queryCache } from '@/lib/data/query-cache';
 import { TaskFieldsCard } from './fields/TaskFieldsCard';
-import { TaskLocationPanel } from './TaskLocationPanel';
 import { timeLabel } from '@/lib/tasks/custom-fields';
 import { useRouter } from 'next/navigation';
 import {
@@ -77,12 +78,8 @@ import {
 import { TaskApprovalSection } from '@/components/approvals/TaskApprovalSection';
 import { taskSettingsApi } from '@/lib/api/task-settings.api';
 import { Dialog } from '@/components/ui/Dialog';
-import { LogTimeModal } from './LogTimeModal';
-import { TaskMoveModal } from './TaskMoveModal';
-import { TaskDuplicateModal } from './TaskDuplicateModal';
-import { AdvancedAddTaskModal } from './AdvancedAddTaskModal';
 import { TaskMoreActionsMenu } from './TaskMoreActionsMenu';
-import { VoiceNoteRecorder, UploadedVoiceAttachment } from './VoiceNoteRecorder';
+import type { UploadedVoiceAttachment } from './VoiceNoteRecorder';
 import { VoiceCommentPlayer } from './VoiceCommentPlayer';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
 import {
@@ -104,6 +101,14 @@ interface TaskDetailDrawerProps {
   isFullPage?: boolean;
 }
 
+// Parts most people never open on a given task load only when used (map, recorder, task form, modals)
+const TaskLocationPanel = dynamic(() => import('./TaskLocationPanel').then((m) => m.TaskLocationPanel), { ssr: false });
+const VoiceNoteRecorder = dynamic(() => import('./VoiceNoteRecorder').then((m) => m.VoiceNoteRecorder), { ssr: false });
+const LogTimeModal = dynamic(() => import('./LogTimeModal').then((m) => m.LogTimeModal), { ssr: false });
+const TaskMoveModal = dynamic(() => import('./TaskMoveModal').then((m) => m.TaskMoveModal), { ssr: false });
+const TaskDuplicateModal = dynamic(() => import('./TaskDuplicateModal').then((m) => m.TaskDuplicateModal), { ssr: false });
+const AdvancedAddTaskModal = dynamic(() => import('./AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
+
 export function TaskDetailDrawer({
   taskId,
   isOpen,
@@ -117,9 +122,39 @@ export function TaskDetailDrawer({
   const { activeWorkspace, hasPermission } = useWorkspace();
   const [task, setTask] = useState<TaskItem | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  // Comments, activity, files, time, dependencies… arrive after the task itself is on screen
+  const [relatedLoading, setRelatedLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const canApproveGovernance = hasPermission('task.approve') || hasPermission('approval.decide');
+  const actionCaps = task?.actionCapabilities;
+  const canUpdateTask = actionCaps ? actionCaps.canUpdate : hasPermission('task.update');
+  const canCompleteTask = actionCaps ? actionCaps.canComplete : hasPermission('task.complete');
+  const canReopenTask = actionCaps ? actionCaps.canReopen : hasPermission('task.reopen');
+  const canCommentTask = actionCaps ? actionCaps.canComment : hasPermission('comment.create');
+  const canDeleteOwnCommentTask = actionCaps
+    ? actionCaps.canDeleteOwnComment
+    : hasPermission('comment.create') || hasPermission('comment.delete');
+  const canModerateCommentsTask = actionCaps ? actionCaps.canModerateComments : hasPermission('comment.delete');
+  const canUploadAttachmentTask = actionCaps ? actionCaps.canUploadAttachment : hasPermission('attachment.create');
+  const canDeleteOwnAttachmentTask = actionCaps
+    ? actionCaps.canDeleteOwnAttachment
+    : hasPermission('attachment.create') || hasPermission('attachment.delete');
+  const canModerateAttachmentsTask = actionCaps ? actionCaps.canModerateAttachments : hasPermission('attachment.delete');
+  const canManageChecklistsTask = actionCaps
+    ? actionCaps.canManageChecklists
+    : hasPermission('checklist.manage') || hasPermission('checklist.configure') || hasPermission('task.update');
+  const canSubmitChecklistProofTask = actionCaps
+    ? actionCaps.canSubmitChecklistProof
+    : hasPermission('checklist.submit_proof') || hasPermission('checklist.complete') || hasPermission('task.complete');
+  const canReviewChecklistTask = actionCaps
+    ? actionCaps.canReviewChecklist
+    : hasPermission('checklist.review') || hasPermission('task.approve');
+  const canSubmitProofTask = actionCaps
+    ? actionCaps.canSubmitProof
+    : hasPermission('checklist.submit_proof') || hasPermission('task.complete') || hasPermission('task.update');
+  const canApproveGovernance = actionCaps
+    ? actionCaps.canApproveTask || actionCaps.canReviewProof
+    : hasPermission('task.approve') || hasPermission('approval.decide');
 
   // Collaborative presence and realtime channel
   const { viewers, typingUsers, startTyping, stopTyping } = useTaskPresence(isOpen && task?.id ? task.id : null);
@@ -272,16 +307,26 @@ export function TaskDetailDrawer({
 
   // Fetch task and dependencies
   const loadTask = async (id: string) => {
-    try {
-      setIsLoading(true);
-      setError(null);
-      const data = await tasksApi.getTask(id);
+    const cacheKey = [workspaceId || activeWorkspace?.id || '', 'task', id];
+    const showTask = (data: TaskItem) => {
       setTask(data);
       setTitle(data.title);
       setDescription(data.description || '');
       setEditingDuration(data.estimatedMinutes != null ? String(data.estimatedMinutes) : '');
+    };
+    try {
+      setError(null);
+      // A row hovered in the list may already have loaded this task: show it at once, then refresh
+      const cached = queryCache.get<TaskItem>(cacheKey);
+      if (cached) showTask(cached.data);
+      // Only a different (or first) task replaces the drawer with the skeleton; a reload keeps it on screen
+      if (!cached && task?.id !== id) setIsLoading(true);
+      const data = await queryCache.fetch(cacheKey, () => tasksApi.getTask(id), { force: true });
+      showTask(data);
+      setIsLoading(false);
 
-      // Load related items in parallel
+      // Related items load in parallel behind the visible task
+      setRelatedLoading(true);
       const [deps, time, comms, atts, acts, groups, milestones, remBundle] = await Promise.all([
         tasksApi.getDependencies(id).catch(() => ({ predecessors: [], successors: [] })),
         tasksApi.getTaskTimeEntries(id).catch(() => []),
@@ -306,6 +351,7 @@ export function TaskDetailDrawer({
       setError(err?.message || 'Failed to load task details');
     } finally {
       setIsLoading(false);
+      setRelatedLoading(false);
     }
   };
 
@@ -1034,6 +1080,18 @@ export function TaskDetailDrawer({
     }
   };
 
+  // Esc closes the side drawer, unless a dialog opened from inside it (edit, move, proof…) is on top
+  useEffect(() => {
+    if (!isOpen || isFullPage) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelectorAll('[role="dialog"], [role="alertdialog"]').length > 1) return;
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, isFullPage, onClose]);
+
   if (!isOpen) return null;
 
   const containerClasses = isFullPage
@@ -1049,7 +1107,10 @@ export function TaskDetailDrawer({
         />
       )}
 
-      <div className={containerClasses}>
+      <div
+        className={containerClasses}
+        {...(!isFullPage ? { role: 'dialog', 'aria-modal': true, 'aria-label': task?.title || 'Task details' } : {})}
+      >
         {/* Solid Header Bar (Zero Glass Effect) */}
         <div className="flex items-center justify-between border-b border-border px-6 py-3.5 bg-card sticky top-0 z-20">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1131,7 +1192,7 @@ export function TaskDetailDrawer({
             )}
 
             {/* Edit Full Task Modal Trigger */}
-            {task && (
+            {task && canUpdateTask && (
               <Button
                 type="button"
                 size="sm"
@@ -1151,6 +1212,7 @@ export function TaskDetailDrawer({
                 task={task}
                 workspaceId={workspaceId}
                 statuses={statuses}
+                actionCapabilities={actionCaps}
                 triggerClassName="h-8 w-8 rounded-lg border border-border bg-card flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                 isFavorite={isFavorite}
                 onToggleFavorite={() => setIsFavorite((v) => !v)}
@@ -1158,7 +1220,7 @@ export function TaskDetailDrawer({
                 onOpenDuplicateModal={() => setShowDuplicateModal(true)}
                 onOpenMoveModal={() => setShowMoveModal(true)}
                 onOpenLogTimeModal={() => setShowLogTimeModal(true)}
-                onOpenProofModal={() => setGovernanceNotice('Use the Completion Proof card in the sidebar to upload task proof.')}
+                onOpenProofModal={() => completionGate.openProofModal(task)}
                 onNotify={(msg) => setGovernanceNotice(msg)}
                 onTaskChanged={async (updated) => {
                   if (updated?.id === task.id) {
@@ -1225,41 +1287,48 @@ export function TaskDetailDrawer({
               <div className="flex items-center gap-2.5 flex-wrap">
                 {/* 1-Click Complete / Reopen Toggle */}
                 {task.status?.category === 'DONE' ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={handleReopenTask}
-                    className="h-7 px-2.5 text-xs font-semibold rounded-lg border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 gap-1.5 shadow-xs"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Completed
-                  </Button>
+                  canReopenTask && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleReopenTask}
+                      className="h-7 px-2.5 text-xs font-semibold rounded-lg border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 gap-1.5 shadow-xs"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Completed
+                    </Button>
+                  )
                 ) : (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={handleCompleteTask}
-                    className="h-7 px-2.5 text-xs font-medium rounded-lg border-border bg-background hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 gap-1.5 shadow-xs transition-colors"
-                  >
-                    <Circle className="h-3.5 w-3.5 text-muted-foreground" />
-                    Mark Complete
-                  </Button>
+                  canCompleteTask && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleCompleteTask}
+                      className="h-7 px-2.5 text-xs font-medium rounded-lg border-border bg-background hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 gap-1.5 shadow-xs transition-colors"
+                    >
+                      <Circle className="h-3.5 w-3.5 text-muted-foreground" />
+                      Mark Complete
+                    </Button>
+                  )
                 )}
 
                 {/* Status Dropdown with Dot */}
                 <div className="relative flex items-center">
                   <select
                     value={task.status.id}
+                    disabled={!canUpdateTask}
                     onChange={(e) => handleStatusChange(e.target.value)}
-                    className="h-7 rounded-lg border border-border bg-background pl-6 pr-6 text-xs font-semibold text-foreground focus:outline-none focus:ring-1 focus:ring-primary appearance-none cursor-pointer hover:border-border/80 transition-colors"
+                    className="h-7 rounded-lg border border-border bg-background pl-6 pr-6 text-xs font-semibold text-foreground focus:outline-none focus:ring-1 focus:ring-primary appearance-none cursor-pointer hover:border-border/80 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    {statuses.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
+                    {statuses
+                      .filter((s) => s.id === task.status.id || s.category !== 'DONE' || canCompleteTask)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
                   </select>
                   <span
                     className={`absolute left-2 w-2 h-2 rounded-full pointer-events-none ${
@@ -1279,8 +1348,9 @@ export function TaskDetailDrawer({
                 <div className="relative flex items-center">
                   <select
                     value={task.priority}
+                    disabled={!canUpdateTask}
                     onChange={(e) => handlePriorityChange(e.target.value)}
-                    className={`h-7 rounded-lg border pl-6 pr-6 text-xs font-semibold appearance-none cursor-pointer transition-colors ${
+                    className={`h-7 rounded-lg border pl-6 pr-6 text-xs font-semibold appearance-none cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
                       task.priority === 'URGENT'
                         ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400'
                         : task.priority === 'HIGH'
@@ -1336,11 +1406,12 @@ export function TaskDetailDrawer({
                   <input
                     type="text"
                     value={title}
+                    disabled={!canUpdateTask}
                     onChange={(e) => setTitle(e.target.value)}
                     onBlur={handleTitleBlur}
                     onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
                     placeholder="Task title"
-                    className="w-full bg-transparent text-2xl font-bold tracking-tight text-foreground placeholder:text-muted-foreground/50 border-0 border-b border-transparent hover:border-border/80 focus:border-primary focus:ring-0 focus:outline-none transition-colors px-0 py-1"
+                    className="w-full bg-transparent text-2xl font-bold tracking-tight text-foreground placeholder:text-muted-foreground/50 border-0 border-b border-transparent hover:border-border/80 focus:border-primary focus:ring-0 focus:outline-none transition-colors px-0 py-1 disabled:opacity-80"
                   />
                 </div>
 
@@ -1616,16 +1687,20 @@ export function TaskDetailDrawer({
                                       </Badge>
                                     </div>
                                     <div className="flex items-center gap-1.5 shrink-0">
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        className="h-6 px-2 text-[10px]"
-                                        onClick={() => handleOpenProofModal(item)}
-                                      >
-                                        Submit Proof
-                                      </Button>
-                                      {item.approvalStatus === 'SUBMITTED_FOR_REVIEW' && (
+                                      {canSubmitChecklistProofTask && (
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="outline"
+                                          className="h-6 px-2 text-[10px]"
+                                          onClick={() => handleOpenProofModal(item)}
+                                        >
+                                          Submit Proof
+                                        </Button>
+                                      )}
+                                      {item.approvalStatus === 'SUBMITTED_FOR_REVIEW' &&
+                                        canReviewChecklistTask &&
+                                        item.completedBy !== currentUser?.id && (
                                         <>
                                           <Button
                                             type="button"
@@ -1727,6 +1802,7 @@ export function TaskDetailDrawer({
                                   {completedItems}/{totalItems}
                                 </span>
                               </div>
+                              {canManageChecklistsTask && (
                               <div className="flex items-center gap-0.5 shrink-0">
                                 {clIdx > 0 && (
                                   <button
@@ -1783,6 +1859,7 @@ export function TaskDetailDrawer({
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
                               </div>
+                              )}
                             </div>
 
                             {totalItems > 0 && (
@@ -1872,7 +1949,8 @@ export function TaskDetailDrawer({
                                         </div>
                                       </label>
 
-                                      <div className="flex items-center gap-0.5 shrink-0">
+                                      {canManageChecklistsTask && (
+                              <div className="flex items-center gap-0.5 shrink-0">
                                         {item.isArchived ? (
                                           <button
                                             type="button"
@@ -1955,6 +2033,7 @@ export function TaskDetailDrawer({
                                           </>
                                         )}
                                       </div>
+                                      )}
                                     </div>
 
                                     {isEditingThis && editingItemDraft && (
@@ -2287,6 +2366,7 @@ export function TaskDetailDrawer({
                         <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                           Attachments ({attachments.length})
                         </span>
+                        {canUploadAttachmentTask && (
                         <div className="flex items-center gap-2">
                           {task.projectId && (
                             <select
@@ -2320,9 +2400,11 @@ export function TaskDetailDrawer({
                             Upload File
                           </Button>
                         </div>
+                        )}
                       </div>
 
                       {attachments.length === 0 ? (
+                        canUploadAttachmentTask ? (
                         <div
                           onClick={() => fileInputRef.current?.click()}
                           className="p-6 rounded-xl border border-dashed border-border text-center cursor-pointer hover:bg-muted/30 transition-colors"
@@ -2331,6 +2413,9 @@ export function TaskDetailDrawer({
                           <p className="text-xs font-medium text-foreground">Click or drop files to attach documentation</p>
                           <p className="text-[11px] text-muted-foreground mt-0.5">Images, PDFs, audio/video, or archives (max 25 MB)</p>
                         </div>
+                        ) : (
+                        <p className="text-xs text-muted-foreground italic py-3 text-center">No attachments on this task.</p>
+                        )
                       ) : (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           {attachments.map((att) => (
@@ -2356,17 +2441,20 @@ export function TaskDetailDrawer({
                                 >
                                   <Download className="h-3.5 w-3.5" />
                                 </button>
-                                <button
-                                  type="button"
-                                  aria-label={`Delete ${att.originalFileName}`}
-                                  onClick={async () => {
-                                    await tasksApi.deleteTaskAttachment(att.id);
-                                    setAttachments(attachments.filter((a) => a.id !== att.id));
-                                  }}
-                                  className="text-muted-foreground hover:text-destructive p-1 transition-colors"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                {(canModerateAttachmentsTask ||
+                                  (att.uploadedBy === currentUser?.id && canDeleteOwnAttachmentTask)) && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Delete ${att.originalFileName}`}
+                                    onClick={async () => {
+                                      await tasksApi.deleteTaskAttachment(att.id);
+                                      setAttachments(attachments.filter((a) => a.id !== att.id));
+                                    }}
+                                    className="text-muted-foreground hover:text-destructive p-1 transition-colors"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
                               </div>
                             </div>
                           ))}
@@ -2407,7 +2495,9 @@ export function TaskDetailDrawer({
                         <div className="space-y-4">
                           {/* Comments List */}
                           <div className="space-y-3.5">
-                            {comments.length === 0 ? (
+                            {comments.length === 0 && relatedLoading ? (
+                              <p className="py-3 text-center text-xs text-muted-foreground" aria-live="polite">Loading comments…</p>
+                            ) : comments.length === 0 ? (
                               <p className="text-xs text-muted-foreground italic py-3 text-center">
                                 No comments yet. Start the conversation below.
                               </p>
@@ -2416,11 +2506,28 @@ export function TaskDetailDrawer({
                                 <div key={comment.id} className="flex gap-3 text-xs">
                                   <Avatar name={comment.author.displayName} size="sm" className="h-8 w-8 shrink-0" />
                                   <div className="flex-1 space-y-1.5">
-                                    <div className="flex items-center justify-between">
+                                    <div className="flex items-center justify-between gap-2">
                                       <span className="font-semibold text-foreground">{comment.author.displayName}</span>
-                                      <span className="text-[10px] text-muted-foreground">
-                                        {new Date(comment.createdAt).toLocaleDateString()} {new Date(comment.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                      </span>
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-[10px] text-muted-foreground">
+                                          {new Date(comment.createdAt).toLocaleDateString()} {new Date(comment.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                        </span>
+                                        {(canModerateCommentsTask ||
+                                          (comment.authorId === currentUser?.id && canDeleteOwnCommentTask)) && (
+                                          <button
+                                            type="button"
+                                            aria-label="Delete comment"
+                                            onClick={async () => {
+                                              await tasksApi.deleteTaskComment(comment.id);
+                                              setComments((prev) => prev.filter((c) => c.id !== comment.id));
+                                            }}
+                                            className="text-muted-foreground hover:text-destructive p-0.5 transition-colors"
+                                            title="Delete comment"
+                                          >
+                                            <Trash2 className="h-3 w-3" />
+                                          </button>
+                                        )}
+                                      </div>
                                     </div>
                                     {comment.content ? (
                                       <div className="p-3 rounded-lg bg-background border border-border text-foreground whitespace-pre-wrap leading-relaxed">
@@ -2483,6 +2590,7 @@ export function TaskDetailDrawer({
                           </div>
 
                           {/* Comment Composer */}
+                          {canCommentTask && (
                           <form onSubmit={handleAddComment} className="space-y-2.5 pt-2">
                             <DictateButton
                               workspaceId={workspaceId}
@@ -2551,11 +2659,14 @@ export function TaskDetailDrawer({
                               </Button>
                             </div>
                           </form>
+                          )}
                         </div>
                       ) : (
                         /* Activity Timeline */
                         <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-                          {activity.length === 0 ? (
+                          {activity.length === 0 && relatedLoading ? (
+                            <p className="py-3 text-center text-xs text-muted-foreground" aria-live="polite">Loading activity…</p>
+                          ) : activity.length === 0 ? (
                             <p className="text-xs text-muted-foreground italic py-3 text-center">No activity recorded yet.</p>
                           ) : (
                             activity.map((act) => (
@@ -3300,22 +3411,24 @@ export function TaskDetailDrawer({
                             </p>
                           </div>
                         )}
-                        <div className="space-y-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="primary"
-                            className="w-full h-8 text-xs font-semibold"
-                            onClick={() => completionGate.openProofModal(task)}
-                          >
-                            {task.completionProofStatus === 'REJECTED' ||
-                            task.completionProofStatus === 'CHANGES_REQUESTED'
-                              ? 'Resubmit Completion Proof'
-                              : task.completionProofSubmittedAt
-                                ? 'View / Review Proof'
-                                : 'Submit Photo, Video, Audio, File or Link'}
-                          </Button>
-                        </div>
+                        {(canSubmitProofTask || (canApproveGovernance && Boolean(task.completionProofSubmittedAt))) && (
+                          <div className="space-y-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="primary"
+                              className="w-full h-8 text-xs font-semibold"
+                              onClick={() => completionGate.openProofModal(task)}
+                            >
+                              {task.completionProofStatus === 'REJECTED' ||
+                              task.completionProofStatus === 'CHANGES_REQUESTED'
+                                ? 'Resubmit Completion Proof'
+                                : task.completionProofSubmittedAt
+                                  ? 'View / Review Proof'
+                                  : 'Submit Photo, Video, Audio, File or Link'}
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -3397,16 +3510,19 @@ export function TaskDetailDrawer({
       {/* Submodals */}
       {task && (
         <>
+          {showLogTimeModal && (
           <LogTimeModal
-            isOpen={showLogTimeModal}
+            isOpen
             onClose={() => setShowLogTimeModal(false)}
             taskId={task.id}
             taskTitle={task.title}
             onTimeLogged={() => loadTask(task.id)}
           />
+          )}
 
+          {showMoveModal && (
           <TaskMoveModal
-            isOpen={showMoveModal}
+            isOpen
             onClose={() => setShowMoveModal(false)}
             taskId={task.id}
             taskTitle={task.title}
@@ -3416,9 +3532,11 @@ export function TaskDetailDrawer({
               if (onTaskUpdated && task) onTaskUpdated(task);
             }}
           />
+          )}
 
+          {showDuplicateModal && (
           <TaskDuplicateModal
-            isOpen={showDuplicateModal}
+            isOpen
             onClose={() => setShowDuplicateModal(false)}
             taskId={task.id}
             originalTitle={task.title}
@@ -3426,6 +3544,7 @@ export function TaskDetailDrawer({
               if (onTaskUpdated) onTaskUpdated(newTask);
             }}
           />
+          )}
 
           <Dialog
             isOpen={Boolean(proofModalItem)}
@@ -3626,7 +3745,7 @@ export function TaskDetailDrawer({
                 ))
               )}
             </div>
-            {itemSubmissionsModal?.item && (
+            {itemSubmissionsModal?.item && canSubmitChecklistProofTask && (
               <div className="flex justify-end gap-2 pt-3 border-t border-border mt-3">
                 <Button
                   type="button"

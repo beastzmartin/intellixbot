@@ -66,18 +66,22 @@ module.exports = {
         success: {
           DEFAULT: 'rgb(var(--success-rgb) / <alpha-value>)',
           foreground: 'rgb(var(--success-foreground-rgb) / <alpha-value>)',
+          ink: 'rgb(var(--success-ink-rgb) / <alpha-value>)',
         },
         warning: {
           DEFAULT: 'rgb(var(--warning-rgb) / <alpha-value>)',
           foreground: 'rgb(var(--warning-foreground-rgb) / <alpha-value>)',
+          ink: 'rgb(var(--warning-ink-rgb) / <alpha-value>)',
         },
         destructive: {
           DEFAULT: 'rgb(var(--destructive-rgb) / <alpha-value>)',
           foreground: 'rgb(var(--destructive-foreground-rgb) / <alpha-value>)',
+          ink: 'rgb(var(--destructive-ink-rgb) / <alpha-value>)',
         },
         info: {
           DEFAULT: 'rgb(var(--info-rgb) / <alpha-value>)',
           foreground: 'rgb(var(--info-foreground-rgb) / <alpha-value>)',
+          ink: 'rgb(var(--info-ink-rgb) / <alpha-value>)',
         },
       },
       fontFamily: {

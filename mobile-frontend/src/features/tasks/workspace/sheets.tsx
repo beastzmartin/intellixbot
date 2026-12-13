@@ -8,6 +8,8 @@ import {StyleSheet, View} from 'react-native';
 
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
+import {SearchField} from '../../../design/components/SearchField';
+import {Sheet, SheetRow} from '../../../design/components/Sheet';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {spacing} from '../../../design/theme';
@@ -32,7 +34,6 @@ import {
   type SortKey,
   type TaskFilters,
 } from './logic';
-import {Sheet, SheetRow} from './ui';
 import type {useTaskActions} from './useTaskActions';
 
 function Choices<T extends string>({label, options, selected, onPress}: {label: string; options: ReadonlyArray<{value: T; label: string}>; selected: ReadonlyArray<T>; onPress: (v: T) => void}): React.JSX.Element {
@@ -76,8 +77,15 @@ export function FilterSheet({
   const [groupBy, setGroupBy] = useState(group);
   const [sortBy, setSortBy] = useState(sort);
   const [picking, setPicking] = useState<'assignee' | 'project' | null>(null);
+  const [statusQuery, setStatusQuery] = useState('');
   const context = usePickerContext(scope, draft.project?.id ?? null, true);
   const data = context.data;
+  const visibleStatuses =
+    data == null
+      ? []
+      : statusQuery.trim() === ''
+        ? data.statuses
+        : data.statuses.filter(s => s.name.toLowerCase().includes(statusQuery.trim().toLowerCase()));
 
   return (
     <Sheet
@@ -101,15 +109,25 @@ export function FilterSheet({
         onPress={v => setDraft(d => ({...d, priorities: toggleIn(d.priorities, v, x => x === v)}))}
       />
       {data != null && data.statuses.length > 0 && (
-        <Choices
-          label="Status"
-          options={data.statuses.map(s => ({value: s.id, label: s.name}))}
-          selected={draft.statuses.map(s => s.id)}
-          onPress={id => {
-            const name = data.statuses.find(s => s.id === id)?.name ?? 'Status';
-            setDraft(d => ({...d, statuses: toggleIn(d.statuses, {id, name}, x => x.id === id)}));
-          }}
-        />
+        <View style={styles.block}>
+          <Text variant="labelSm" color="secondary">
+            Status
+          </Text>
+          {data.statuses.length > 6 && (
+            <SearchField value={statusQuery} onChangeText={setStatusQuery} placeholder="Filter statuses" accessibilityLabel="Filter statuses" />
+          )}
+          <View style={styles.chips}>
+            {visibleStatuses.map(s => (
+              <Chip
+                key={s.id}
+                label={s.name}
+                selected={draft.statuses.some(x => x.id === s.id)}
+                accessibilityLabel={`Status: ${s.name}`}
+                onPress={() => setDraft(d => ({...d, statuses: toggleIn(d.statuses, {id: s.id, name: s.name}, x => x.id === s.id)}))}
+              />
+            ))}
+          </View>
+        </View>
       )}
       {context.status === 'loading' && <SkeletonList rows={3} />}
       {showAssignee && <SheetRow icon="user" label="Assignee" detail={draft.assignee?.name ?? 'Anyone'} onPress={() => setPicking('assignee')} />}

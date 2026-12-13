@@ -100,7 +100,7 @@ export function InboxView({scope: propScope}: Props): React.JSX.Element {
   const items = tasks.items;
 
   return (
-    <View style={styles.flex}>
+    <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
       <View style={styles.toolbar}>
         {canCreate && listId != null && <Button label="Capture" size="sm" onPress={() => setCapturing(true)} accessibilityLabel="Add a task to your inbox" />}
         {canSelect && items.length > 0 && !selection.active && (
@@ -128,7 +128,7 @@ export function InboxView({scope: propScope}: Props): React.JSX.Element {
           onEndReached={tasks.loadMore}
           onEndReachedThreshold={0.4}
           ListFooterComponent={tasks.loadingMore ? <ActivityIndicator style={styles.more} color={tokens.textMuted} /> : null}
-          contentContainerStyle={items.length === 0 ? styles.emptyContainer : undefined}
+          contentContainerStyle={items.length === 0 ? styles.emptyContainer : styles.listContent}
           ListEmptyComponent={<ScreenState kind="empty" message="Your quick-capture inbox is empty." />}
           style={{backgroundColor: tokens.canvas}}
         />
@@ -152,7 +152,8 @@ export function InboxView({scope: propScope}: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  toolbar: {flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs},
+  toolbar: {flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, width: '100%', maxWidth: 760, alignSelf: 'center'},
+  listContent: {width: '100%', maxWidth: 760, alignSelf: 'center', paddingBottom: spacing['2xl']},
   emptyContainer: {flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
   more: {padding: spacing.base},
 });

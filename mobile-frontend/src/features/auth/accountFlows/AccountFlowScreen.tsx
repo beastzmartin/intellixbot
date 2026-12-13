@@ -8,23 +8,23 @@
  */
 
 import React, {useEffect, useState, useSyncExternalStore} from 'react';
-import {Linking, ScrollView, StyleSheet, View} from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import {KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, useWindowDimensions, View} from 'react-native';
+import {SafeAreaView} from 'react-native-safe-area-context';
 
-import {Chips, Field, ToggleRow} from '../../../components/forms';
+import {ChipGroup as Chips, Notice, ToggleRow} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
+import {IconButton} from '../../../design/components/IconButton';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
+import {TextField as Field} from '../../../design/components/TextField';
 import {spacing, useTheme} from '../../../design/theme';
 import {AuthBrandHeader} from '../components/AuthBrandHeader';
 import {OtpInput} from '../components/OtpInput';
-import {PhoneInput, type PhoneInputValue} from '../components/PhoneInput';
+import {createEmptyPhoneValue, PhoneInput, type PhoneInputValue} from '../components/PhoneInput';
 
 import {accountFlowCoordinator as flow, type AccountFlowState} from './coordinator';
 import {challengeClock, isEmail, registrationVariants, validateRegistration, type FieldErrors} from './logic';
 import type {ChallengeStatus} from './schemas';
-
-const EMPTY_PHONE: PhoneInputValue = {nationalNumber: '', e164: null, isValid: false, countryCode: 'IN'};
 
 function useFlow(): AccountFlowState {
   return useSyncExternalStore(l => flow.subscribe(l), flow.getState);
@@ -45,35 +45,36 @@ function useNow(active: boolean): number {
 export function AccountFlowScreen(): React.JSX.Element {
   const s = useFlow();
   const tokens = useTheme();
-  const insets = useSafeAreaInsets();
+  const {width} = useWindowDimensions();
+  const horizontalPad = width < 400 ? spacing.base : spacing.lg;
+
   const title: Record<NonNullable<AccountFlowState['flow']>, string> = {
     register: 'Create your account',
     recover: 'Reset your password',
     activate: 'Activate your account',
     invite: 'Invitation',
   };
+
   return (
-    <ScrollView
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={[styles.container, {backgroundColor: tokens.canvas, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24}]}
-    >
-      <AuthBrandHeader />
-      <Text variant="headingLg" accessibilityRole="header" style={styles.title}>
-        {s.flow != null ? title[s.flow] : ''}
-      </Text>
-      {s.notice != null && (
-        <Text variant="bodySm" color="success" accessibilityLiveRegion="polite" style={styles.gap}>
-          {s.notice}
-        </Text>
-      )}
-      <StepBody s={s} />
-      {s.error != null && (
-        <Text variant="bodySm" color="danger" accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.gap}>
-          {s.error}
-        </Text>
-      )}
-      <Button label={s.step === 'recover-done' || s.step === 'activate-done' ? 'Go to sign in' : 'Back to sign in'} variant="ghost" onPress={() => flow.exit()} style={styles.back} />
-    </ScrollView>
+    <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[styles.container, {paddingHorizontal: horizontalPad, paddingVertical: spacing.base}]}
+        >
+          <AuthBrandHeader subtitle={s.flow != null ? title[s.flow] : null} />
+          {s.notice != null && <Notice tone="success" text={s.notice} />}
+          <StepBody s={s} />
+          {s.error != null && <Notice tone="danger" text={s.error} />}
+          <Button
+            label={s.step === 'recover-done' || s.step === 'activate-done' ? 'Go to sign in' : 'Back to sign in'}
+            variant="ghost"
+            onPress={() => flow.exit()}
+            style={styles.back}
+          />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
@@ -111,12 +112,14 @@ function StepBody({s}: {s: AccountFlowState}): React.JSX.Element | null {
 // ------------------------------------------------------------ registration
 
 function RegisterForm({s}: {s: AccountFlowState}): React.JSX.Element {
+  const tokens = useTheme();
   const variants = registrationVariants(s.policy);
   const [method, setMethod] = useState<'phone' | 'email'>('phone');
   const [name, setName] = useState('');
-  const [phone, setPhone] = useState<PhoneInputValue>(EMPTY_PHONE);
+  const [phone, setPhone] = useState<PhoneInputValue>(() => createEmptyPhoneValue());
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [terms, setTerms] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
 
@@ -125,6 +128,10 @@ function RegisterForm({s}: {s: AccountFlowState}): React.JSX.Element {
       setMethod('email');
     }
   }, [variants.phone, variants.email]);
+
+  useEffect(() => {
+    return () => setPassword('');
+  }, []);
 
   if (s.policy == null) {
     return (
@@ -147,7 +154,7 @@ function RegisterForm({s}: {s: AccountFlowState}): React.JSX.Element {
   const submit = (): void => {
     const e = validateRegistration({method, name, phoneE164: phone.e164, email, password, acceptTerms: terms}, s.policy);
     setErrors(e);
-    if (Object.keys(e).length > 0 || phone.e164 == null && method === 'phone') {
+    if (Object.keys(e).length > 0 || (phone.e164 == null && method === 'phone')) {
       return;
     }
     if (method === 'phone' && phone.e164 != null) {
@@ -164,49 +171,52 @@ function RegisterForm({s}: {s: AccountFlowState}): React.JSX.Element {
       {method === 'email' && (
         <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" error={errors.email} />
       )}
-      <View style={styles.field}>
-        <Text variant="labelSm">{method === 'email' ? 'Mobile number (verified on WhatsApp)' : 'Mobile number'}</Text>
-        <PhoneInput value={phone} onChangeValue={setPhone} disabled={s.submitting} />
-        {errors.phone != null && (
-          <Text variant="caption" color="danger" accessibilityRole="alert">
-            {errors.phone}
-          </Text>
-        )}
-      </View>
+      <PhoneInput
+        label={method === 'email' ? 'Mobile number (verified on WhatsApp)' : 'Mobile number'}
+        value={phone}
+        onChangeValue={setPhone}
+        error={errors.phone}
+        disabled={s.submitting}
+      />
       <Field
         label={method === 'email' ? 'Password' : 'Password (optional)'}
         value={password}
         onChangeText={setPassword}
-        secureTextEntry
+        secureTextEntry={!showPassword}
         autoComplete="new-password"
         textContentType="newPassword"
         error={errors.password}
         hint={policy != null ? `At least ${policy.minLength} characters${policy.requireUppercase ? ', an uppercase letter' : ''}${policy.requireNumber ? ', a number' : ''}${policy.requireSpecial ? ', a symbol' : ''}.` : null}
+        trailing={
+          <IconButton
+            icon={showPassword ? 'eye-off' : 'eye'}
+            label={showPassword ? 'Hide password' : 'Show password'}
+            color={tokens.textSecondary}
+            onPress={() => setShowPassword(v => !v)}
+            disabled={s.submitting}
+          />
+        }
       />
       <ToggleRow label="I accept the Terms of Service and Privacy Policy" value={terms} onChange={setTerms} />
-      {errors.terms != null && (
-        <Text variant="caption" color="danger" accessibilityRole="alert">
-          {errors.terms}
-        </Text>
-      )}
+      {errors.terms != null && <Notice tone="danger" text={errors.terms} />}
       <View style={styles.row}>
         {s.policy.termsUrl != null && /^https:\/\//.test(s.policy.termsUrl) && <Button label="Read terms" size="sm" variant="ghost" onPress={() => void Linking.openURL(s.policy?.termsUrl ?? '')} />}
         {s.policy.privacyUrl != null && /^https:\/\//.test(s.policy.privacyUrl) && <Button label="Read privacy policy" size="sm" variant="ghost" onPress={() => void Linking.openURL(s.policy?.privacyUrl ?? '')} />}
       </View>
-      <Button label="Send code" size="lg" loading={s.submitting} disabled={s.submitting} onPress={submit} />
+      <Button label="Send code" size="lg" fullWidth loading={s.submitting} disabled={s.submitting} onPress={submit} />
     </View>
   );
 }
 
 function PhoneStep({s}: {s: AccountFlowState}): React.JSX.Element {
-  const [phone, setPhone] = useState<PhoneInputValue>(EMPTY_PHONE);
+  const [phone, setPhone] = useState<PhoneInputValue>(() => createEmptyPhoneValue());
   return (
     <View style={styles.stack}>
       <Text variant="bodyMd" color="secondary">
         Confirm your mobile number. We send a code on WhatsApp.
       </Text>
-      <PhoneInput value={phone} onChangeValue={setPhone} disabled={s.submitting} />
-      <Button label="Send code" size="lg" loading={s.submitting} disabled={s.submitting || phone.e164 == null} onPress={() => phone.e164 != null && void flow.submitRegistrationPhone(phone.e164)} />
+      <PhoneInput label="WhatsApp number" value={phone} onChangeValue={setPhone} disabled={s.submitting} />
+      <Button label="Send code" size="lg" fullWidth loading={s.submitting} disabled={s.submitting || phone.e164 == null} onPress={() => phone.e164 != null && void flow.submitRegistrationPhone(phone.e164)} />
     </View>
   );
 }
@@ -216,7 +226,7 @@ function NameStep({s}: {s: AccountFlowState}): React.JSX.Element {
   return (
     <View style={styles.stack}>
       <Field label="Full name" value={name} onChangeText={setName} autoComplete="name" />
-      <Button label="Create account" size="lg" loading={s.submitting} disabled={s.submitting || name.trim().length < 2} onPress={() => void flow.submitRegistrationName(name)} />
+      <Button label="Create account" size="lg" fullWidth loading={s.submitting} disabled={s.submitting || name.trim().length < 2} onPress={() => void flow.submitRegistrationName(name)} />
     </View>
   );
 }
@@ -262,10 +272,10 @@ function CodeStep({s}: {s: AccountFlowState}): React.JSX.Element {
         Enter the 6-digit code we sent {via}
         {s.maskedDestination != null ? ` to ${s.maskedDestination}` : ''}.
       </Text>
-      <OtpInput value={code} onChangeValue={setCode} disabled={s.submitting || clock?.dead === true} autoFocus />
+      <OtpInput value={code} onChangeValue={setCode} disabled={s.submitting || clock?.dead === true} error={s.error != null} autoFocus />
       {s.step === 'activate-code' && <Field label="Your name" value={name} onChangeText={setName} autoComplete="name" />}
       {clock != null && (
-        <Text variant="caption" color={clock.dead ? 'danger' : 'muted'} accessibilityLiveRegion="polite">
+        <Text variant="monoSm" color={clock.dead ? 'danger' : 'secondary'} accessibilityLiveRegion="polite">
           {clock.expired
             ? 'This code expired. Request a new one.'
             : clock.dead
@@ -277,7 +287,7 @@ function CodeStep({s}: {s: AccountFlowState}): React.JSX.Element {
                   : ' '}
         </Text>
       )}
-      <Button label="Verify" size="lg" loading={s.submitting} disabled={s.submitting || code.length !== 6 || clock?.dead === true} onPress={submit} />
+      <Button label="Verify" size="lg" fullWidth loading={s.submitting} disabled={s.submitting || code.length !== 6 || clock?.dead === true} onPress={submit} />
       <Button
         label={clock != null && clock.resendIn > 0 ? `Resend code in ${clock.resendIn}s` : 'Resend code'}
         variant="ghost"
@@ -294,7 +304,7 @@ function RecoverIdentifier({s}: {s: AccountFlowState}): React.JSX.Element {
   const emailOk = s.policy?.emailOtp !== false;
   const phoneOk = s.policy?.whatsappOtp !== false;
   const [mode, setMode] = useState<'phone' | 'email'>(phoneOk ? 'phone' : 'email');
-  const [phone, setPhone] = useState<PhoneInputValue>(EMPTY_PHONE);
+  const [phone, setPhone] = useState<PhoneInputValue>(() => createEmptyPhoneValue());
   const [email, setEmail] = useState('');
   const identifier = mode === 'phone' ? phone.e164 : isEmail(email) ? email.trim() : null;
   return (
@@ -306,29 +316,61 @@ function RecoverIdentifier({s}: {s: AccountFlowState}): React.JSX.Element {
         <Chips label="Send the code to" options={[{value: 'phone', label: 'Mobile'}, {value: 'email', label: 'Email'}]} value={mode} onChange={setMode} />
       )}
       {mode === 'phone' ? (
-        <PhoneInput value={phone} onChangeValue={setPhone} disabled={s.submitting} />
+        <PhoneInput label="Mobile number" value={phone} onChangeValue={setPhone} disabled={s.submitting} />
       ) : (
         <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoComplete="email" />
       )}
-      <Button label="Send code" size="lg" loading={s.submitting} disabled={s.submitting || identifier == null} onPress={() => identifier != null && void flow.submitRecoveryIdentifier(identifier)} />
+      <Button label="Send code" size="lg" fullWidth loading={s.submitting} disabled={s.submitting || identifier == null} onPress={() => identifier != null && void flow.submitRecoveryIdentifier(identifier)} />
     </View>
   );
 }
 
 function NewPassword({s}: {s: AccountFlowState}): React.JSX.Element {
+  const tokens = useTheme();
   const [pw, setPw] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [showPw, setShowPw] = useState(false);
   const [extra, setExtra] = useState('');
   const [useRecovery, setUseRecovery] = useState(false);
   const mismatch = confirm !== '' && pw !== confirm;
+
+  useEffect(() => {
+    return () => {
+      setPw('');
+      setConfirm('');
+    };
+  }, []);
+
   return (
     <View style={styles.stack}>
-      <Field label="New password" value={pw} onChangeText={setPw} secureTextEntry autoComplete="new-password" textContentType="newPassword" />
-      <Field label="Confirm new password" value={confirm} onChangeText={setConfirm} secureTextEntry error={mismatch ? 'The passwords don’t match.' : null} />
+      <Field
+        label="New password"
+        value={pw}
+        onChangeText={setPw}
+        secureTextEntry={!showPw}
+        autoComplete="new-password"
+        textContentType="newPassword"
+        trailing={
+          <IconButton
+            icon={showPw ? 'eye-off' : 'eye'}
+            label={showPw ? 'Hide password' : 'Show password'}
+            color={tokens.textSecondary}
+            onPress={() => setShowPw(v => !v)}
+            disabled={s.submitting}
+          />
+        }
+      />
+      <Field
+        label="Confirm new password"
+        value={confirm}
+        onChangeText={setConfirm}
+        secureTextEntry={!showPw}
+        error={mismatch ? 'The passwords don’t match.' : null}
+      />
       {s.resetExtra === 'MFA' && (
         <>
           <ToggleRow label="Use a recovery code instead" value={useRecovery} onChange={v => {setUseRecovery(v); setExtra('');}} />
-          <Field label={useRecovery ? 'Recovery code' : 'Authenticator code'} value={extra} onChangeText={setExtra} autoCapitalize="none" keyboardType={useRecovery ? 'default' : 'number-pad'} />
+          <Field label={useRecovery ? 'Recovery code' : 'Authenticator code'} value={extra} onChangeText={setExtra} autoCapitalize={useRecovery ? 'characters' : 'none'} keyboardType={useRecovery ? 'default' : 'number-pad'} />
         </>
       )}
       {s.resetExtra === 'SECOND_CHANNEL' && (
@@ -337,6 +379,7 @@ function NewPassword({s}: {s: AccountFlowState}): React.JSX.Element {
       <Button
         label="Change password"
         size="lg"
+        fullWidth
         loading={s.submitting}
         disabled={s.submitting || pw === '' || pw !== confirm || (s.resetExtra != null && s.resetExtra !== 'NONE' && extra.trim() === '')}
         onPress={() =>
@@ -365,7 +408,7 @@ function ActivationPreviewStep({s}: {s: AccountFlowState}): React.JSX.Element | 
           “{a.personalMessage}”
         </Text>
       )}
-      <Text variant="caption" color="muted">
+      <Text variant="caption" color="secondary">
         Link valid until {new Date(a.expiresAt).toLocaleString()}.
       </Text>
       {usable.length === 0 ? (
@@ -378,6 +421,7 @@ function ActivationPreviewStep({s}: {s: AccountFlowState}): React.JSX.Element | 
             key={c.channel}
             label={`Send code ${c.channel === 'EMAIL' ? 'by email' : 'on WhatsApp'} to ${c.masked}`}
             size="lg"
+            fullWidth
             variant={c.channel === 'WHATSAPP' ? 'primary' : 'secondary'}
             loading={s.submitting}
             disabled={s.submitting}
@@ -386,7 +430,7 @@ function ActivationPreviewStep({s}: {s: AccountFlowState}): React.JSX.Element | 
         ))
       )}
       {a.setupPassword && (
-        <Text variant="caption" color="muted">
+        <Text variant="caption" color="secondary">
           After you sign in, set a password from Account → Security.
         </Text>
       )}
@@ -416,7 +460,7 @@ function InvitePreviewStep({s}: {s: AccountFlowState}): React.JSX.Element | null
           Projects: {(i.projects ?? []).map(p => p.name).join(', ')}
         </Text>
       )}
-      <Text variant="caption" color={open ? 'muted' : 'warning'}>
+      <Text variant="caption" color={open ? 'secondary' : 'warning'}>
         {open ? `Sent to ${i.maskedPhone ?? 'your contact'} · valid until ${new Date(i.expiresAt).toLocaleDateString()}` : 'This invitation is no longer open.'}
       </Text>
       {open && (
@@ -424,17 +468,21 @@ function InvitePreviewStep({s}: {s: AccountFlowState}): React.JSX.Element | null
           Sign in or create an account with the invited contact. The invitation then appears under Account → Received invitations, where you can accept it.
         </Text>
       )}
-      {open && <Button label="Create account" size="lg" onPress={() => void flow.beginRegistration()} />}
+      {open && <Button label="Create account" size="lg" fullWidth onPress={() => void flow.beginRegistration()} />}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {flexGrow: 1, paddingHorizontal: 24},
-  title: {marginTop: spacing.lg, marginBottom: spacing.md},
+  flex: {flex: 1},
+  container: {
+    flexGrow: 1,
+    gap: spacing.base,
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
+  },
   stack: {gap: spacing.md},
-  field: {gap: 4},
   row: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  gap: {marginTop: spacing.sm, marginBottom: spacing.sm},
-  back: {marginTop: spacing.lg, alignSelf: 'center'},
+  back: {marginTop: spacing.sm, alignSelf: 'center'},
 });

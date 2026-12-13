@@ -1,5 +1,73 @@
 # Prioritized Next Steps Queue
 
+0. Merge `feat/whatsapp-assistant` (live backend `eacdc24`) into `main` and `feat/mobile-app`.
+
+## Enterprise Tenant Security & IAM Hardening (`2026-12-13`, `DEC-363` `IMPLEMENTED`, uncommitted)
+
+1. Review [docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md) and commit/push `DEC-363` security hardening changes cleanly per `AGENTS.md`.
+2. Apply pending Prisma migrations cleanly to `_test` databases and update `backend/test/e2e/module-switch-rbac-security-postgres.e2e-spec.ts:202` `MEMBER` `/hrms/me/portal` expectation to align with `DEC-337` (`403`), then re-run `attendance-v3-part04-postgres`, `tasks-postgres`, `team-access`, and `module-switch-rbac-security-postgres`.
+3. Run `cd backend && npm run openapi:export` and `cd mobile-frontend && npm run generate:api` if OpenAPI schema consumers need the extended `accessContract` / security fields exported.
+
+## Webhook URL key and permanent backend address (2026-12-13) — next
+
+1. Owner: register the keyed webhook URL on `https://backend.intellix.bot` in IntellixAPI, then confirm a message is stored with authenticity `URL_KEY` (WA-KEY-01).
+2. Check the Vercel variables for the retired tunnel address (OPS-URL-01); the server is clean.
+3. Turn off `INTELLIX_WEBHOOK_ALLOW_UNSIGNED` once the keyed URL works (WA-KEY-02).
+
+## WhatsApp AI Tasks & Ideas — Handoff to Claude (`DEC-362` Phase 1 Done)
+
+1. Obtain and inspect exported IntellixAPI Postman collection JSON to verify `INTELLIX_API_KEY` auth scheme, free-form text, interactive buttons/lists, and media download contract.
+2. Execute **Phase 2** (`WhatsAppInboundEvent` durable worker via `HubJobsService`, workspace webhook persistence into `whatsapp_inbound_events`, canonical E.164 verified user resolution, workspace selection/pinning, scoped Redis session state, `fetchMedia` + `AiTaskCreatorService.transcribe` voice normalization) wiring into `Phase2ReplyTransport` (`WhatsAppAssistantReplyService`).
+3. Execute **Phase 3** (AI Tasks & Ideas drafting, mandatory human confirmation, idempotent domain execution) and **Phase 4** (workspace governance settings, rate limits, FinOps ledger, 90-day retention, rollout).
+
+## Premium UI upgrade complete (`DEC-354`…`DEC-360`) — next
+
+1. Signed-in walkthrough on a test workspace (web and a device), including AI fill (tasks, ideas) with a live provider.
+2. Commit per phase from the file lists in `.ai/CURRENT_TASK.md` (other sessions' work is also uncommitted).
+3. Follow-ups in `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md` §6 (task drawer split, board load-more, People tab split, idea drawer order/feed, detail headers, department trend).
+
+## Premium UI phase 6 follow-ups (`DEC-359`)
+
+1. Signed-in check: `/departments` figures (unassigned count), card assign-task, detail page; phone More → Departments, rows, Assign task.
+2. Web department detail layout redesign; a 4-week trend needs a server endpoint first.
+3. Phase 7: polish (keyboard shortcuts, motion, empty states, dark mode pass) and a full before/after table.
+
+## Premium UI phase 5 follow-ups (`DEC-358`)
+
+1. Signed-in check of `/ideas`: New idea → Fill with AI / Speak / Undo, look-alike note, quick capture, figures as filters, board/list/grid/calendar, promote.
+2. Idea drawer restructure and a Feed (Top/New/Trending) view.
+3. Phase 6: Departments.
+
+## Premium UI phase 4 follow-ups (`DEC-357`)
+
+1. Signed-in check of `/projects` (tabs, filters, all six views, kanban drag, templates, every modal) and a project's tabs; mobile Add task inside a project.
+2. Split `ProjectPeopleTab.tsx`; add owner/last activity columns to the projects table; restyle the project detail header.
+3. Phase 5: Ideas.
+
+## Premium UI phase 3 follow-ups (`DEC-356`)
+
+1. Signed-in check of `/tasks`: quick add (top, Today, Mine), Tab → composer, complete/reopen with a proof-gated task, board columns with more than 50 tasks, calendar month switching, drawer opening from a hovered row.
+2. Phase 4: Projects (split the 2,049-line page).
+
+## Premium UI phase 2 follow-ups (`DEC-355`)
+
+1. Signed-in check with a live AI provider: web composer (one draft → Assign; several → Create; Undo; voice; idea → tasks linked) and the phone sheet on a device.
+2. Remove the deprecated `AiTaskCreatorDialog` wrapper after one release.
+
+## Premium UI upgrade (`2026-12-11`, `DEC-354` phase 1 `IMPLEMENTED`, uncommitted)
+
+1. Phase 2: one task composer (manual + AI in the same form) on web and mobile; fix the mobile AI mode that keeps only the first draft's title/description/priority/due (prompt §4).
+2. Phase 3: Tasks pages on the shared components and `useWorkspaceQuery`; split `TaskDetailDrawer.tsx`; build `DetailPanel` and `InlineEdit`.
+3. Phases 4–7: Projects, Ideas, Departments (incl. new mobile Departments list), polish and before/after performance numbers.
+4. Owner decision: add an ESLint config for `web-frontend` (`npm run lint` currently cannot run).
+
+## Notification Command Center (`2026-12-11`, `DEC-351` `IMPLEMENTED`, uncommitted)
+
+1. Owner review of the DEC-351 files (list in `.ai/CURRENT_TASK.md`); commit only those, push, deploy backend with `infrastructure/deploy/deploy-backend.sh` (it backs up and runs `prisma migrate deploy`).
+2. Signed-in browser check of `/alerts-wallet` (all 8 views, a billing-less admin, a logs-less admin) and the mobile Alerts & wallet screen.
+3. In a test workspace after deploy: one official and one own-account send per channel, one fallback with a $0 wallet (must not send officially).
+4. Optional: Meta Embedded Signup (NCC-L1), stored policy decision per delivery (NCC-L3), selected-recipient picker on web (NCC-L4).
+
 ## Member lifecycle upgrade (`2026-12-11`, `DEC-350` `IMPLEMENTED`, uncommitted)
 
 1. Owner review of the uncommitted DEC-350 files (list in `.ai/CURRENT_TASK.md`), then commit and push; deploy backend per `docs/operations/VPS_DEPLOYMENT.md`.
@@ -8,6 +76,71 @@
 4. Owner decision on member HR self-service (MEM-FLOW-P1-5 / DEC-337).
 5. Production universal-link domain and association files (MEM-UL-001).
 6. Follow-ups: single lifecycle state-machine service (MEM-ORCH-001); mobile My Work on `mineMode=MY_WORK`; verify socket room disconnect on revocation (MEM-RT-001).
+
+## Notification Systems, Alerts & Wallet & Customer WhatsApp Channel Upgradation (`2026-12-11`, `DEC-349` `PROPOSED`)
+
+1. Review [docs/audits/NOTIFICATION_ALERTS_WALLET_WHATSAPP_AUDIT_AND_UPGRADATION_PROMPT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/NOTIFICATION_ALERTS_WALLET_WHATSAPP_AUDIT_AND_UPGRADATION_PROMPT.md) and execute the 5-phase Master Upgradation Prompt (Backend Billing/Webhook/Wallet Alerts Fix -> Customer Official-vs-BYO Channel Selector & Dynamic Template Catalog -> Web Admin Alerts & Wallet + Notifications Hub -> Mobile Parity -> Verification & Tests).
+
+## Complete Member Flow Upgradation (`2026-12-11`, `DEC-348` `PROPOSED`)
+
+1. Review [docs/audits/COMPLETE_MEMBER_FLOW_AUDIT_AND_UPGRADATION_PROMPT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/COMPLETE_MEMBER_FLOW_AUDIT_AND_UPGRADATION_PROMPT.md) and approve/execute the 5-phase Master Solutions & Upgradation Prompt (Backend Lifecycle/Seats/Consent/Auth -> Member Self-Service RBAC -> Web Fixes -> Mobile Parity & Deep Links -> Verification & Tests).
+
+## Projects, Approvals & Ideas Redesign follow-ups (`2026-12-11`, `DEC-347`)
+
+1. Review & stage `mobile-frontend/` changes (`RecordCard`, `ProgressBar compact`, `features/projects`, `features/approvals`, `features/ideas`, `tests/unit/projects-approvals-ideas-redesign.test.tsx`) together with `.ai/` memory updates cleanly on `feat/mobile-app`.
+2. When native binaries (`REL-BLK-001`) or live authenticated web preview credentials are available, verify physical OS `200%` Dynamic Type scaling and end-to-end authenticated gestures on `ProjectsHome`, `ProjectDetail`, `ApprovalsInbox`, `ApprovalDetail`, `IdeasHome`, and `IdeaDetail`/`IdeaConvert`.
+
+## Known-issues sweep follow-ups (2026-12-11, `DEC-346`)
+
+1. Review and commit the DEC-346 hunks (wallet holds, stale check-in live state, `warningOnInverse`, analytics keys, RBAC report command); deploy backend (no migration).
+2. Owner, after deploy: `ssh root@162.35.39.181 'docker exec intellix-backend node dist/scripts/report-member-hrms-access.js'` (read-only) and review the list (RBAC-HRMS-002).
+3. Regenerate the shared Prisma client (`npx prisma generate` in `backend/`) so `data-retention-postgres.e2e-spec.ts` type-checks (TSC-RET-001).
+4. Optional: `HeroMetricCard` graphite accents → `*OnInverse` tokens (UIX-INV-001); live dark-mode check of the Attendance hero.
+
+## R2-only storage, offsite backups, 12-month retention (2026-12-10, `DEC-342`)
+
+1. ~~Part A (R2-only uploads, no silent local fallback, migration script)~~ done, uncommitted on `feat/r2-storage-retention` (worktree `/Users/muzammil/Documents/tms-r2-storage`): review, commit, merge into `feat/mobile-app`, deploy.
+2. ~~Part B: encrypted daily pg_dump to a separate R2 bucket + restore drill~~ done (`DEC-343`, uncommitted). Owner one-time setup: `docs/operations/BACKUP_AND_RESTORE.md`; then run the backup and drill once by hand on the VPS.
+3. ~~Part C: 12-month retention with admin export~~ done (`DEC-344`, uncommitted; completed tasks archive-only). Keep report mode for one month, confirm the attendance period with a CA, then switch to apply in Super Admin.
+5. Review, commit and merge `feat/r2-storage-retention` (Parts A–C) into `feat/mobile-app`, then deploy (migration `20270117000000_data_retention` is additive).
+4. Owner: create R2 buckets/tokens and the backup encryption key. Today the only backup is the pre-deploy dump on the same VPS.
+
+## Post-Graphite 2.0 Single-Screen Login & Mobile UI Transformation (`DEC-340`, `DEC-339`, `DEC-338`)
+
+1. **Review & Commit Mobile/Web/Backend Change Set**: Stage hunks cleanly across `mobile-frontend/`, `backend/`, `web-frontend/`, `contracts/`, and `.ai/` on `feat/mobile-app`, push to `origin`, and follow `AGENTS.md` §4 for backend deployment (non-destructive backup + `prisma migrate deploy`).
+2. **Physical Native Device Verification (`REL-BLK-001` / `UIX-012`)**: Once native `ios/` and `android/` Xcode/Gradle binaries are initialized, run VoiceOver (iOS), TalkBack (Android), Dynamic Type `1.3x`–`2.0x` (including single-screen `LoginScreen` & `<Sheet>` verification panels), native GPS/camera/QR/selfie hardware capture, haptic hardware confirmation, real Google Sign-In SDK flow, and authenticated Light/Dark walkthrough across all modules (`tests/integration/live-*.test.ts`).
+3. **Owner Decisions Pending**:
+   - `AUDIO-MOD-001`: Approve linking `AtmpAudioRecorder`/`AtmpAudioPlayer` TurboModules or a native audio package (`mobile-frontend/src/infrastructure/audio/*` currently fails closed cleanly on native).
+   - `FONTS-001` / `UIX-019`: Supply/bundle OFL `IBMPlexSans-*` and `JetBrainsMono-*` `.ttf` files under `mobile-frontend/assets/fonts/`.
+   - `UIX-022`: Apply the drafted `AGENTS.md` §5 mobile governance section (blocked from automated agent edit by permission classifier).
+   - `UIX-024`, `RBAC-HRMS-002..004`, `DEVDB-001`, `EVD-002`.
+
+## Members never see HRMS follow-ups (2026-12-10, `DEC-337`)
+
+1. ~~Browser check (LIVE-337)~~ done 2026-12-10; device check still open.
+2. Commit DEC-337 files (hunks), push, deploy backend; after the first boot run `npm run rbac:report-member-hrms` on production and review the list with the owner (RBAC-HRMS-002).
+3. Owner decisions: member home for payslips/expenses/helpdesk (RBAC-HRMS-004); whether PROJECT_MANAGER should keep HRMS (RBAC-HRMS-003); one "My tasks" definition (UIX-024).
+4. Mobile dark mode UIX-027 / UIX-028 once the other mobile design session is done.
+
+## Mobile tab bar & More hub follow-ups (2026-12-10, `DEC-336`)
+
+1. Review and commit the DEC-336 files listed in `.ai/CURRENT_TASK.md` (stage hunks: several files also carry other sessions' uncommitted edits). Backend change needs push + `deploy-backend.sh` to reach the live server.
+2. ~~Web: switch Workload gating to `workload.read` (`NAV-WORKLOAD-WEB`).~~ Done in DEC-337 session.
+3. Dark-mode fixes: `HrmsDirectoryScreen` rows (`UIX-027`), `TodayAttendanceCard` clock and buttons (`UIX-028`).
+4. Optional: in-app editors for roles / attendance settings once the owner wants admin edits on mobile (`MORE-001`).
+
+
+## Real-backend check follow-ups (2026-12-10, Claude)
+
+1. Commit, push and deploy the backend (`AGENTS.md` §4): only then does the live app stop returning "Request payload validation failed" (`OPS-PREVIEW-001`).
+2. Owner: one server definition of "my tasks" for the dashboard and the Tasks tab (`UIX-024`).
+3. Demo generator: open attendance session for "checked in" demo rows (`UIX-026`).
+
+## Mobile UX Redesign, Top-Bar Module Switcher & Validation Fixes Follow-Ups (2026-12-10)
+
+1. **Git Review & Deployment (`AGENTS.md` §4)**: Review modified files across `backend/`, `web-frontend/`, and `mobile-frontend/`, commit cleanly, push to `origin`, and deploy backend via `infrastructure/deploy/deploy-backend.sh` (note `DEVDB-001` pending dev DB migration decision before local DB runs).
+2. **Owner Pending Items**: `UIX-019` (font asset bundling decision), `UIX-021` (optional visual reference image), `UIX-022` (apply `AGENTS.md` mobile governance section), and physical iOS/Android native build runtime (`REL-BLK-001` / `UIX-012`) when native binaries are initialized.
+3. **Incremental Form & List Cleanup**: Migrate remaining secondary screen `ScrollView` lists and legacy `components/forms.tsx` wrappers incrementally (`UIX-016`, `UIX-020`).
 
 ## Notifications overhaul follow-ups (2026-12-10)
 

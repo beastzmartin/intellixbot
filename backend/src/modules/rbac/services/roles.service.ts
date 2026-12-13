@@ -393,7 +393,11 @@ export class RolesService {
       return created;
     });
 
-    this.authz.invalidatePermissionCache(workspaceId);
+    if (this.authz.invalidateAndNotify) {
+      await this.authz.invalidateAndNotify(workspaceId, undefined, userId, 'ROLE_CREATED', true);
+    } else {
+      this.authz.invalidatePermissionCache(workspaceId);
+    }
 
     await this.audit.logEvent({
       userId,
@@ -557,7 +561,11 @@ export class RolesService {
       });
     });
 
-    this.authz.invalidatePermissionCache(workspaceId);
+    if (this.authz.invalidateAndNotify) {
+      await this.authz.invalidateAndNotify(workspaceId, undefined, userId, 'ROLE_UPDATED', true);
+    } else {
+      this.authz.invalidatePermissionCache(workspaceId);
+    }
 
     await this.audit.logEvent({
       userId,
@@ -693,7 +701,11 @@ export class RolesService {
       }
     });
 
-    this.authz.invalidatePermissionCache(workspaceId);
+    if (this.authz.invalidateAndNotify) {
+      await this.authz.invalidateAndNotify(workspaceId, undefined, userId, 'ROLE_RESET', true);
+    } else {
+      this.authz.invalidatePermissionCache(workspaceId);
+    }
 
     await this.audit.logEvent({
       userId,
@@ -745,7 +757,11 @@ export class RolesService {
       data: { roleId, ...(memberType ? { memberType, accountType: null } : {}) },
     });
 
-    this.authz.invalidatePermissionCache(workspaceId);
+    if (this.authz.invalidateAndNotify) {
+      await this.authz.invalidateAndNotify(workspaceId, undefined, userId, 'ROLE_ASSIGNED', true);
+    } else {
+      this.authz.invalidatePermissionCache(workspaceId);
+    }
 
     await this.audit.logEvent({
       userId,
@@ -788,7 +804,11 @@ export class RolesService {
     }
 
     await this.prisma.role.delete({ where: { id: roleId } });
-    this.authz.invalidatePermissionCache(workspaceId);
+    if (this.authz.invalidateAndNotify) {
+      await this.authz.invalidateAndNotify(workspaceId, undefined, userId, 'ROLE_DELETED', true);
+    } else {
+      this.authz.invalidatePermissionCache(workspaceId);
+    }
 
     await this.audit.logEvent({
       userId,
@@ -925,7 +945,11 @@ export class RolesService {
       }
     });
 
-    this.authz.invalidatePermissionCache(workspaceId, membership.userId);
+    if (this.authz.invalidateAndNotify) {
+      await this.authz.invalidateAndNotify(workspaceId, membership.userId, userId, 'MEMBER_OVERRIDES_UPDATED', true);
+    } else {
+      this.authz.invalidatePermissionCache(workspaceId, membership.userId);
+    }
 
     await this.outbox
       ?.recordEvent({

@@ -152,8 +152,10 @@ export function ModuleProvider({ children }: { children: React.ReactNode }) {
     if (isExternalClientOnly || isPersonal || isGuest || !activeWorkspace) return false;
     if (!isModuleEnabled('hrms')) return false;
     if (navigationMeta !== null) return navigationMeta.hrmsAvailable;
+    // DEC-337: same rule as the server — HRMS opens only with hrms.view.
+    if (!activeWorkspace.isOwner && !hasPermission('hrms.view')) return false;
     return authorizedNavItems.some((i) => i.moduleGroup === 'hrms');
-  }, [isExternalClientOnly, isPersonal, isGuest, activeWorkspace, isModuleEnabled, navigationMeta, authorizedNavItems]);
+  }, [isExternalClientOnly, isPersonal, isGuest, activeWorkspace, isModuleEnabled, navigationMeta, authorizedNavItems, hasPermission]);
 
   const getLandingRoute = useCallback(
     (mod: AppModule): string => {

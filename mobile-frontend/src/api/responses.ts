@@ -160,6 +160,10 @@ const NavMetaSchema = z
   .object({
     attendanceAvailable: z.boolean().optional(),
     hrmsAvailable: z.boolean().optional(),
+    items: z.array(z.object({id: str})).optional(),
+    groups: z
+      .array(z.object({key: str, items: z.array(z.object({id: str}))}))
+      .optional(),
   })
   .nullable()
   .optional();
@@ -208,6 +212,39 @@ export const PendingInvitationSchema = z.object({
 });
 export type PendingInvitation = z.infer<typeof PendingInvitationSchema>;
 
+export const ModuleAvailabilitySchema = z.object({
+  available: z.boolean(),
+  workspaceEnabled: z.boolean(),
+  planEntitled: z.boolean(),
+  seatAssigned: z.boolean(),
+  memberAllowed: z.boolean(),
+  reasonCode: nstr,
+});
+
+export const AccessContractSchema = z.object({
+  permissionRevision: z.number(),
+  effectivePermissions: z.array(str),
+  permissionScopes: z.record(z.string(), str).optional(),
+  moduleAvailability: z.record(z.string(), ModuleAvailabilitySchema).optional(),
+  accessRestrictions: z
+    .object({
+      workspaceStatus: str.optional(),
+      subscriptionAccess: str.optional(),
+      isPersonal: z.boolean().optional(),
+      isGuest: z.boolean().optional(),
+      isClient: z.boolean().optional(),
+      isArchived: z.boolean().optional(),
+      scopedProjectIds: z.array(str).optional(),
+      scopedTaskIds: z.array(str).optional(),
+      unmetSignInRequirements: z.array(str).optional(),
+      reasonCodes: z.array(str).optional(),
+    })
+    .nullable()
+    .optional(),
+  capabilityDenialReasons: z.record(z.string(), str).optional(),
+});
+export type AccessContract = z.infer<typeof AccessContractSchema>;
+
 export const MeContextSchema = z.object({
   user: z
     .object({
@@ -234,6 +271,7 @@ export const MeContextSchema = z.object({
     permissionRevision: nnum,
   }),
   activePermissions: z.array(str),
+  accessContract: AccessContractSchema.nullable().optional(),
   navigation: NavMetaSchema,
   organizations: z.array(ContextOrganizationSchema),
   workspaces: z.array(ContextWorkspaceSchema),
@@ -261,6 +299,7 @@ export const SwitchWorkspaceSchema = z.object({
     organization: z.object({id: str, name: str, slug: nstr}).nullable().optional(),
   }),
   effectivePermissions: z.array(str),
+  accessContract: AccessContractSchema.nullable().optional(),
   navigation: NavMetaSchema,
 });
 export type SwitchWorkspaceResponse = z.infer<typeof SwitchWorkspaceSchema>;
@@ -304,6 +343,18 @@ export const PersonDetailSchema = PersonRowSchema.extend({
 export type PersonDetail = z.infer<typeof PersonDetailSchema>;
 
 // backend/src/modules/departments/services/departments.service.ts
+/** Task counts the departments API returns with each department (list and detail). */
+export const DepartmentTaskStatsSchema = z
+  .object({
+    totalTasks: z.number().optional(),
+    pendingTasks: z.number().optional(),
+    completedTasks: z.number().optional(),
+    overdueTasks: z.number().optional(),
+    progressPercentage: z.number().optional(),
+  })
+  .passthrough();
+export type DepartmentTaskStats = z.infer<typeof DepartmentTaskStatsSchema>;
+
 export const DepartmentCardSchema = z.object({
   id: str,
   name: str,
@@ -314,6 +365,7 @@ export const DepartmentCardSchema = z.object({
   manager: UserRefSchema.nullable().optional(),
   parentDepartment: z.object({id: str, name: str}).nullable().optional(),
   totalMembers: z.number().optional(),
+  taskStats: DepartmentTaskStatsSchema.optional(),
 });
 export type DepartmentCard = z.infer<typeof DepartmentCardSchema>;
 
@@ -333,6 +385,7 @@ export const DepartmentDetailSchema = z.object({
   parentDepartment: z.object({id: str, name: str}).nullable().optional(),
   childDepartments: z.array(z.object({id: str, name: str})).optional(),
   _count: z.object({members: z.number()}).optional(),
+  taskStats: DepartmentTaskStatsSchema.optional(),
 });
 export type DepartmentDetail = z.infer<typeof DepartmentDetailSchema>;
 

@@ -1792,6 +1792,7 @@ export class BulkTaskOperationDto {
   @ApiPropertyOptional({ description: 'Set due date for all selected tasks (ISO 8601 or null to clear)' })
   @NormalizeOptionalId()
   @IsOptional()
+  @IsISO8601()
   dueDate?: string | null;
 
   @ApiPropertyOptional({ description: 'IANA timezone for bulk due date update' })

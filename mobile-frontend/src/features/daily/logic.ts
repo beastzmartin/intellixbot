@@ -190,6 +190,27 @@ export function groupMyWork(work: MyWork, activeWorkspaceId: string): MyWorkGrou
   return [...groups.values()].sort((a, b) => (a.isActive !== b.isActive ? (a.isActive ? -1 : 1) : a.workspaceName.localeCompare(b.workspaceName)));
 }
 
+/** Picks the soonest open dated item across workspaces for My Work top focus. */
+export function pickNextDatedItem(items: MyWork['items']): MyWork['items'][number] | null {
+  let best: MyWork['items'][number] | null = null;
+  let bestTs = Number.POSITIVE_INFINITY;
+  for (const item of items) {
+    const cat = item.status?.category;
+    if (cat === 'DONE' || cat === 'CANCELLED' || item.dueDate == null) {
+      continue;
+    }
+    const ts = Date.parse(item.dueDate);
+    if (!Number.isFinite(ts)) {
+      continue;
+    }
+    if (ts < bestTs) {
+      best = item;
+      bestTs = ts;
+    }
+  }
+  return best;
+}
+
 // ------------------------------------------------------------ ordering (views, workspaces, layout)
 
 export function moveItem<T>(list: ReadonlyArray<T>, index: number, direction: -1 | 1): T[] {

@@ -211,14 +211,37 @@ export async function apiClient<T>(
         if (!getAccessToken()) window.dispatchEvent(new CustomEvent('atmp:session-expired'));
       }
       const nestedErr = data?.error && typeof data.error === 'object' ? data.error : null;
+      const errCode =
+        data?.code ||
+        nestedErr?.code ||
+        (typeof data?.error === 'string' ? data.error : undefined);
+      const rawDetails: unknown[] = Array.isArray(nestedErr?.details)
+        ? nestedErr.details
+        : Array.isArray(data?.details)
+          ? data.details
+          : [];
+      const formattedDetails = rawDetails
+        .map((item: any) => {
+          if (typeof item === 'string') return item.trim();
+          if (item && typeof item === 'object' && typeof item.message === 'string') {
+            return item.field && !item.message.startsWith(item.field)
+              ? `${item.field}: ${item.message}`
+              : item.message;
+          }
+          return '';
+        })
+        .filter(Boolean);
+      const baseDetail = data?.detail || nestedErr?.message || data?.message;
+      const resolvedDetail =
+        formattedDetails.length > 0 &&
+        (errCode === 'VALIDATION_FAILED' || baseDetail === 'Request payload validation failed.' || !baseDetail)
+          ? formattedDetails.slice(0, 4).join(' · ')
+          : baseDetail;
       const problem: ProblemDetails = {
         status: response.status,
         title: nestedErr?.message || data?.message || response.statusText,
-        detail: data?.detail || nestedErr?.message || data?.message,
-        code:
-          data?.code ||
-          nestedErr?.code ||
-          (typeof data?.error === 'string' ? data.error : undefined),
+        detail: resolvedDetail,
+        code: errCode,
         errors: data?.errors || nestedErr || data,
       };
       if (problem.code === 'REAUTH_REQUIRED' && reauthHandler && !attempt.reauthenticated) {

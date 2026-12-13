@@ -373,4 +373,19 @@ describe('Graphite v2 UI primitives, contrast, pickers & safety sheets', () => {
       'insights',
     ]);
   });
+
+  it('maintains WCAG AA (>= 4.5:1) contrast for Graphite 2.0 light and dark text/status pairs', () => {
+    for (const scheme of [graphiteTokens.light, graphiteTokens.dark]) {
+      for (const surface of [scheme.canvas, scheme.surface, scheme.surfaceElevated, scheme.surfaceSecondary]) {
+        expect(contrastRatio(scheme.textPrimary, surface)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(scheme.textSecondary, surface)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(scheme.brandPrimary, surface)).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(contrastRatio(scheme.semanticSuccess, scheme.semanticSuccessSurface)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(scheme.semanticWarning, scheme.semanticWarningSurface)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(scheme.semanticDanger, scheme.semanticDangerSurface)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(scheme.textInverse, scheme.surfaceInverse)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(scheme.textInverseSecondary, scheme.surfaceInverse)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
 });

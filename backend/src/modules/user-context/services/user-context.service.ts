@@ -430,6 +430,21 @@ export class UserContextService {
         activePermissions,
         activePermissionMatrix,
         securityContext: resolvedBundle.securityContext,
+        accessContract: resolvedBundle.securityContext
+          ? {
+              permissionRevision: resolvedBundle.securityContext.permissionRevision,
+              effectivePermissions: resolvedBundle.securityContext.effectivePermissions,
+              permissionScopes: resolvedBundle.securityContext.permissionScopes,
+              moduleAvailability: resolvedBundle.securityContext.moduleAvailability || {},
+              featureEntitlements: resolvedBundle.securityContext.featureEntitlements || null,
+              accessRestrictions: resolvedBundle.securityContext.accessRestrictions || null,
+              capabilityDenialReasons: resolvedBundle.securityContext.capabilityDenialReasons || {},
+              role: resolvedBundle.securityContext.role,
+              isOwner: resolvedBundle.securityContext.isOwner,
+              memberType: resolvedBundle.securityContext.memberType,
+              navigation: resolvedBundle.navigation,
+            }
+          : null,
         dashboardContext: resolvedBundle.dashboardContext,
         navigation: resolvedBundle.navigation,
         organizations: organizations.map((org) => ({
@@ -1005,6 +1020,21 @@ export class UserContextService {
       effectivePermissions,
       permissionMatrix,
       securityContext: resolvedBundle.securityContext,
+      accessContract: resolvedBundle.securityContext
+        ? {
+            permissionRevision: resolvedBundle.securityContext.permissionRevision,
+            effectivePermissions: resolvedBundle.securityContext.effectivePermissions,
+            permissionScopes: resolvedBundle.securityContext.permissionScopes,
+            moduleAvailability: resolvedBundle.securityContext.moduleAvailability || {},
+            featureEntitlements: resolvedBundle.securityContext.featureEntitlements || null,
+            accessRestrictions: resolvedBundle.securityContext.accessRestrictions || null,
+            capabilityDenialReasons: resolvedBundle.securityContext.capabilityDenialReasons || {},
+            role: resolvedBundle.securityContext.role,
+            isOwner: resolvedBundle.securityContext.isOwner,
+            memberType: resolvedBundle.securityContext.memberType,
+            navigation: resolvedBundle.navigation,
+          }
+        : null,
       dashboardContext: resolvedBundle.dashboardContext,
       navigation: resolvedBundle.navigation,
     };

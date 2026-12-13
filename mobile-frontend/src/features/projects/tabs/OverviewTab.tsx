@@ -24,7 +24,7 @@ import {Sheet} from '../../../design/components/Sheet';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {
@@ -42,7 +42,7 @@ import {
   saveProjectAsTemplate,
   setManualProgress,
 } from '../api';
-import {canProject, describeImpact, impactChanged, label, PROGRESS_STATUSES} from '../logic';
+import {canProject, describeImpact, impactChanged, knownProgress, label, PROGRESS_STATUSES} from '../logic';
 import type {NotificationPrefs, ProjectDetail, ProjectImpact, ProjectOverview} from '../schemas';
 import {ProjectFormSheet} from '../screens/ProjectFormSheet';
 
@@ -50,14 +50,15 @@ type Write = Promise<{result: {ok: boolean; problem?: {detail?: string | undefin
 
 function formatProjectSummaryShare(data: {
   exportedAt: string;
-  project: {name: string; status: string; progress: number; dueDate?: string | null | undefined};
+  project: {name: string; status: string; progress?: number | null | undefined; dueDate?: string | null | undefined};
   tasks?: ReadonlyArray<{title: string; taskKey?: string | null | undefined; dueDate?: string | null | undefined; completedAt?: string | null | undefined}> | undefined;
   milestones?: ReadonlyArray<{title: string; status: string; targetDate: string}> | undefined;
   files?: ReadonlyArray<{originalFileName: string; versionNumber?: number | undefined}> | undefined;
 }): string {
+  const pct = knownProgress(data.project.progress);
   const lines: string[] = [
     data.project.name,
-    `Status: ${label(data.project.status)} (${data.project.progress}% complete)`,
+    `Status: ${label(data.project.status)} (${pct != null ? `${pct}% complete` : 'progress not set'})`,
   ];
   if (data.project.dueDate != null) {
     lines.push(`Due date: ${data.project.dueDate.slice(0, 10)}`);
@@ -120,7 +121,7 @@ export function OverviewTab({
   const [deleteImpact, setDeleteImpact] = useState<{impact: ProjectImpact; changedNotice: string | null} | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [progress, setProgress] = useState(String(project.progress));
+  const [progress, setProgress] = useState(String(knownProgress(project.progress) ?? '0'));
   const [progressError, setProgressError] = useState<string | null>(null);
   const [progressStatus, setProgressStatus] = useState<string>(project.progressStatus ?? 'IN_PROGRESS');
   const [note, setNote] = useState('');
@@ -382,7 +383,19 @@ export function OverviewTab({
         </View>
 
         {project.description != null && project.description !== '' && <Text variant="bodyMd">{project.description}</Text>}
-        <ProgressBar label="Progress" value={project.progress} max={100} valueLabel={`${project.progress}% · ${label(project.progressStatus)}`} />
+        {knownProgress(project.progress) != null ? (
+          <ProgressBar
+            compact
+            label="Progress"
+            value={knownProgress(project.progress)}
+            max={100}
+            valueLabel={`${knownProgress(project.progress)}% · ${label(project.progressStatus)}`}
+          />
+        ) : (
+          <Text variant="bodySm" color="muted">
+            Progress not tracked yet
+          </Text>
+        )}
 
         {s != null && (
           <MetricGrid>
@@ -396,7 +409,7 @@ export function OverviewTab({
         {status.length > 0 && <DonutChart title="Tasks by status" data={status} centerLabel={`${s?.totalTasks ?? 0}`} />}
 
         {(ov.data?.upcomingDeadlines ?? []).length > 0 && (
-          <View style={[styles.card, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+          <View style={[styles.card, {backgroundColor: tokens.surfaceSecondary}]}>
             <Text variant="labelSm">Upcoming deadlines</Text>
             {(ov.data?.upcomingDeadlines ?? []).slice(0, 5).map(d => (
               <Text key={d.id} variant="bodySm">
@@ -427,7 +440,7 @@ export function OverviewTab({
             ) : (
               (history.data ?? []).slice(0, 10).map(h => (
                 <Text key={h.id} variant="bodySm" color="secondary">
-                  {new Date(h.createdAt).toLocaleDateString()} · {h.previousProgress ?? '—'}% → {h.progress ?? '—'}% {h.progressStatus != null ? `· ${label(h.progressStatus)}` : ''}
+                  {new Date(h.createdAt).toLocaleDateString()} · {h.previousProgress ?? '—'}% to {h.progress ?? '—'}% {h.progressStatus != null ? `· ${label(h.progressStatus)}` : ''}
                   {h.note != null ? ` · ${h.note}` : ''}
                 </Text>
               ))
@@ -451,7 +464,7 @@ export function OverviewTab({
         <Sheet title="Project settings & preferences" onClose={() => setSettingsOpen(false)}>
           <View style={styles.sheetBody}>
             {canUpdate && !archived && (
-              <View style={[styles.card, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+              <View style={[styles.card, {backgroundColor: tokens.surfaceSecondary}]}>
                 <Text variant="labelMd">Manual progress override</Text>
                 <TextField
                   label="Progress (%)"
@@ -478,7 +491,7 @@ export function OverviewTab({
               </View>
             )}
 
-            <View style={[styles.card, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+            <View style={[styles.card, {backgroundColor: tokens.surfaceSecondary}]}>
               <Text variant="labelMd">My project notifications</Text>
               {prefs.data == null ? (
                 <Text variant="bodySm" color="muted">
@@ -563,9 +576,16 @@ export function OverviewTab({
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  body: {padding: spacing.base, gap: spacing.sm, paddingBottom: spacing.xl * 2},
+  body: {
+    padding: spacing.base,
+    gap: spacing.sm,
+    paddingBottom: spacing.xl * 2,
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44},
-  card: {gap: spacing.xs, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.base},
+  card: {gap: spacing.xs, borderRadius: radius.md, padding: spacing.base},
   moreStack: {gap: spacing.sm},
   sheetBody: {padding: spacing.base, gap: spacing.base},
 });

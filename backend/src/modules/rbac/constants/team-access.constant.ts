@@ -142,9 +142,19 @@ const LEAD_ROLES: string[] = [
   SystemRoleKey.DEPARTMENT_HEAD,
   SystemRoleKey.PROJECT_MANAGER,
   SystemRoleKey.HR_MANAGER,
+  SystemRoleKey.HR_ADMIN,
+  SystemRoleKey.HR_EXECUTIVE,
+  SystemRoleKey.PAYROLL_MANAGER,
+  SystemRoleKey.REPORTING_MANAGER,
 ];
 const FULL_ROLES: string[] = [SystemRoleKey.OWNER, SystemRoleKey.ADMIN];
-const OUTSIDE_ROLES: string[] = [SystemRoleKey.GUEST, SystemRoleKey.PROJECT_COLLABORATOR];
+const OUTSIDE_ROLES: string[] = [
+  SystemRoleKey.GUEST,
+  SystemRoleKey.PROJECT_COLLABORATOR,
+  'CLIENT',
+  'EXTERNAL_CLIENT',
+  'CLIENT_EXTERNAL',
+];
 
 export function isFullAccessRole(roleKey?: string | null): boolean {
   return FULL_ROLES.includes(roleKey || '');
@@ -188,6 +198,28 @@ for (const section of TEAM_ACCESS_SECTIONS) {
 
 export const SECTION_PERMISSIONS = Array.from(SECTIONS_BY_PERMISSION.keys());
 
+/** HRMS keys the MEMBER system role carried before DEC-337 (employee self-service inside HRMS). */
+export const MEMBER_RETIRED_HRMS_PERMISSIONS: PermissionKey[] = [
+  PermissionKey.HRMS_VIEW,
+  PermissionKey.HRMS_DIRECTORY_VIEW,
+  PermissionKey.HRMS_ORG_VIEW,
+  PermissionKey.HRMS_DOCUMENTS_VIEW,
+  PermissionKey.HRMS_LEAVE_VIEW,
+  PermissionKey.HRMS_LEAVE_APPLY,
+  PermissionKey.HRMS_SHIFTS_VIEW,
+  PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY,
+  PermissionKey.HRMS_POLICIES_VIEW,
+  PermissionKey.HRMS_PAYSLIPS_SELF_VIEW,
+  PermissionKey.HRMS_EXPENSES_APPLY,
+  PermissionKey.HRMS_ONBOARDING_VIEW,
+  PermissionKey.HRMS_PERFORMANCE_VIEW,
+  PermissionKey.HRMS_LEARNING_VIEW,
+  PermissionKey.HRMS_ASSETS_VIEW,
+  PermissionKey.HRMS_HELPDESK_SUBMIT,
+  PermissionKey.HRMS_GRIEVANCES_SUBMIT,
+  PermissionKey.HRMS_OFFBOARDING_VIEW,
+];
+
 /** Permissions older versions gave these system roles and that the seed now takes back. */
 export const RETIRED_ROLE_PERMISSIONS: Partial<Record<SystemRoleKey, PermissionKey[]>> = {
   [SystemRoleKey.MEMBER]: [
@@ -198,6 +230,8 @@ export const RETIRED_ROLE_PERMISSIONS: Partial<Record<SystemRoleKey, PermissionK
     PermissionKey.ANALYTICS_READ,
     PermissionKey.REPORT_READ,
     PermissionKey.REPORTS_VIEW,
+    // DEC-337: plain members never see HRMS. Taken back from existing workspaces' MEMBER role on boot.
+    ...MEMBER_RETIRED_HRMS_PERMISSIONS,
   ],
   [SystemRoleKey.VIEWER]: [PermissionKey.DEPARTMENT_VIEW, PermissionKey.PROJECT_VIEW_REPORTS],
 };

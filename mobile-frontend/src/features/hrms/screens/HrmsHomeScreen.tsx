@@ -3,7 +3,7 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {Pressable, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
-import {MetricCard, MetricGrid} from '../../../components/charts';
+import {HeroMetricCard} from '../../../components/charts';
 import {Panel} from '../../../components/Panel';
 import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {Icon, type IconName} from '../../../design/components/Icon';
@@ -11,7 +11,7 @@ import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {fetchHrmsDashboard, fetchHrmsStatus, type HrmsDashboard, type HrmsSubscriptionState} from '../api';
@@ -90,7 +90,8 @@ export function HrmsHomeScreen({navigation}: Props): React.JSX.Element {
   if (status && (status.isPersonal || !status.available || status.access === 'BLOCKED')) {
     return (
       <ScreenState
-        kind="denied"
+        kind="module-off"
+        title="HRMS is turned off"
         message={status.reason ?? 'Subscribe to the HRMS module in Billing to access employee records.'}
       />
     );
@@ -168,21 +169,21 @@ export function HrmsHomeScreen({navigation}: Props): React.JSX.Element {
           <SkeletonList rows={4} />
         </View>
       ) : data != null ? (
-        <Panel title="Workforce summary">
-          <MetricGrid>
-            <MetricCard label="Headcount" value={String(data.summary.totalHeadcount)} />
-            <MetricCard label="Active" value={String(data.summary.activeCount)} />
-            <MetricCard label="Probation" value={String(data.summary.probationCount)} />
-            <MetricCard
-              label="HRMS seats"
-              value={
-                data.subscription.seatLimit != null
-                  ? `${data.subscription.seatsUsed}/${data.subscription.seatLimit}`
-                  : String(data.subscription.seatsUsed)
-              }
-            />
-          </MetricGrid>
-        </Panel>
+        <>
+          <HeroMetricCard
+            label="Workforce summary"
+            value={`${data.summary.totalHeadcount} employees`}
+            subtitle={`${data.summary.activeCount} active · ${data.summary.probationCount} on probation · ${data.summary.departmentsCount} departments`}
+            badge={
+              data.subscription.seatLimit != null
+                ? `${data.subscription.seatsUsed}/${data.subscription.seatLimit} seats`
+                : `${data.subscription.seatsUsed} seats`
+            }
+            icon="users"
+            tone="graphite"
+            action={canDirectory ? {label: 'Directory', onPress: () => navigation.navigate('HrmsDirectory')} : undefined}
+          />
+        </>
       ) : null}
 
       {visibleHero.length > 0 && (
@@ -197,13 +198,16 @@ export function HrmsHomeScreen({navigation}: Props): React.JSX.Element {
                 style={({pressed}) => [
                   styles.heroTile,
                   {
-                    borderColor: tokens.borderDefault,
-                    backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceElevated,
+                    backgroundColor: pressed
+                      ? tokens.surfacePressed
+                      : tokens.surface === tokens.surfaceSecondary
+                        ? tokens.surfaceElevated
+                        : tokens.surface,
                   },
                 ]}
               >
                 <View style={styles.heroRow}>
-                  <Icon name={item.icon} size={sizes.icon.sm} color={tokens.brandFill} />
+                  <Icon name={item.icon} size={sizes.icon.sm} color={tokens.brandPrimary} />
                   <Text variant="labelSm" numberOfLines={1}>
                     {item.label}
                   </Text>
@@ -402,15 +406,19 @@ export function HrmsHomeScreen({navigation}: Props): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   skeletonPad: {padding: spacing.base},
   heroGrid: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
   heroTile: {
     width: '48%',
-    minHeight: 58,
-    borderWidth: hairlineWidth,
+    minHeight: 68,
     borderRadius: radius.md,
-    padding: spacing.sm,
+    padding: spacing.md,
     justifyContent: 'space-between',
     gap: 4,
   },

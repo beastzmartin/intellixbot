@@ -6,6 +6,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  useWindowDimensions,
   View,
   type DimensionValue,
 } from 'react-native';
@@ -25,6 +26,8 @@ export function Sheet({
   children,
   footer,
   maxHeight = '85%',
+  maxWidth = 640,
+  tabletCentered = false,
   dismissDisabled = false,
 }: {
   title: string;
@@ -33,28 +36,47 @@ export function Sheet({
   children: React.ReactNode;
   footer?: React.ReactNode;
   maxHeight?: DimensionValue;
+  maxWidth?: number | undefined;
+  tabletCentered?: boolean | undefined;
   dismissDisabled?: boolean | undefined;
 }): React.JSX.Element {
   const tokens = useTheme();
   const insets = useSafeAreaInsets();
+  const {width} = useWindowDimensions();
   const reduced = useReducedMotion();
   const safeClose = dismissDisabled === true ? (): void => undefined : onClose;
+  const centered = tabletCentered && width >= 600;
   return (
     <Modal visible transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={safeClose} statusBarTranslucent>
       <KeyboardAvoidingView
-        style={[styles.backdrop, {backgroundColor: tokens.overlay}]}
+        style={[
+          styles.backdrop,
+          centered && styles.backdropCentered,
+          {backgroundColor: tokens.overlay},
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <Pressable style={styles.flex} onPress={safeClose} accessibilityRole="button" accessibilityLabel="Close" />
+        <Pressable
+          style={centered ? StyleSheet.absoluteFill : styles.flex}
+          onPress={safeClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        />
         <View
           style={[
             styles.sheet,
-            {backgroundColor: tokens.surface, maxHeight, paddingBottom: insets.bottom + spacing.sm},
+            centered && styles.sheetCentered,
+            {
+              backgroundColor: tokens.surface,
+              maxHeight,
+              maxWidth,
+              paddingBottom: centered ? spacing.base : insets.bottom + spacing.sm,
+            },
           ]}
           accessibilityViewIsModal
         >
-          <SheetGrabber />
-          <View style={styles.head}>
+          {!centered && <SheetGrabber />}
+          <View style={[styles.head, centered && styles.headCentered]}>
             <View style={styles.titleCol}>
               <Text variant="headingSm" accessibilityRole="header" numberOfLines={2}>
                 {title}
@@ -67,7 +89,9 @@ export function Sheet({
             </View>
             <IconButton icon="close" label="Close" onPress={safeClose} disabled={dismissDisabled === true} />
           </View>
-          <ScrollView keyboardShouldPersistTaps="handled">{children}</ScrollView>
+          <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+            {children}
+          </ScrollView>
           {footer}
         </View>
       </KeyboardAvoidingView>
@@ -143,12 +167,16 @@ export function SheetRow({
 const styles = StyleSheet.create({
   flex: {flex: 1},
   backdrop: {flex: 1, justifyContent: 'flex-end'},
+  backdropCentered: {justifyContent: 'center', paddingHorizontal: spacing.base},
   sheet: {
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
+    borderTopLeftRadius: radius['2xl'],
+    borderTopRightRadius: radius['2xl'],
     width: '100%',
     maxWidth: 640,
     alignSelf: 'center',
+  },
+  sheetCentered: {
+    borderRadius: radius['2xl'],
   },
   grabber: {alignSelf: 'center', width: 36, height: 4, borderRadius: 2, marginTop: spacing.sm},
   head: {
@@ -158,6 +186,9 @@ const styles = StyleSheet.create({
     paddingRight: spacing.xs,
     paddingVertical: spacing.xs,
     gap: spacing.sm,
+  },
+  headCentered: {
+    paddingTop: spacing.sm,
   },
   titleCol: {flex: 1, gap: 2},
   row: {flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 48, paddingHorizontal: spacing.base},

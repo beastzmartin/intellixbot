@@ -6,7 +6,7 @@ import {Pressable, StyleSheet, View} from 'react-native';
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import {useRealtimeEventSubscription} from '../../../infrastructure/realtime';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {fetchTaskApprovalSummary} from '../api/approvalsApi';
@@ -39,7 +39,7 @@ export function TaskApprovalSection({scope, taskId, onOpenApproval}: {scope: Con
       onPress={() => onOpenApproval(req.id)}
       accessibilityRole="button"
       accessibilityLabel={`Approval: ${status.label}. Open request`}
-      style={[styles.row, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}
+      style={({pressed}) => [styles.row, {backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary}]}
     >
       <View style={styles.flex}>
         <Text variant="labelMd">Approval</Text>
@@ -58,5 +58,5 @@ export function TaskApprovalSection({scope, taskId, onOpenApproval}: {scope: Con
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  row: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 52, paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderRadius: radius.md, borderWidth: hairlineWidth},
+  row: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 52, paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderRadius: radius.md},
 });

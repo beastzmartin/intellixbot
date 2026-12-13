@@ -10,7 +10,7 @@ import {Button} from '../../../design/components/Button';
 import {Chip as GraphiteChip} from '../../../design/components/Chip';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {generateUuidV4} from '../../../infrastructure/offline/outboxQueue';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
@@ -227,7 +227,14 @@ function Chip({label, on, onPress}: {label: string; on: boolean; onPress: () => 
 }
 
 const styles = StyleSheet.create({
-  content: {padding: spacing.base, gap: spacing.base, paddingBottom: spacing['2xl']},
+  content: {
+    padding: spacing.base,
+    gap: spacing.base,
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   group: {gap: spacing.sm},
   chips: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
   row: {flexDirection: 'row', gap: spacing.md},

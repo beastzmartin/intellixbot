@@ -1,16 +1,18 @@
 /** Confirmation and editing sheets of one idea. Each write is sent once and its refusal is shown. */
 
 import React, {useRef, useState} from 'react';
-import {View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
 
 import type {ApiError} from '../../../api/client';
 import type {ScopedWriteResult} from '../../../api/scoped';
-import {Chips, Field, FormSheet, Notice} from '../../../components/workflow';
+import {ChipGroup as Chips, Notice} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
 import {MoreOptionsToggle} from '../../../design/components/Disclosure';
+import {Sheet, SheetRow} from '../../../design/components/Sheet';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
+import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
 import {classifyFailure} from '../../approvals/logic';
-import {SheetRow} from '../../tasks/workspace/ui';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {assignIdeaReviewer, decideIdeaReview, scheduleIdeaConversion, submitIdeaForReview, updateIdea} from '../api/ideasApi';
 import {ideasChanged} from '../bus';
@@ -68,6 +70,7 @@ interface Base {
 }
 
 export function ReviewDecisionSheet({scope, idea, decision, onClose, onOutcome}: Base & {decision: ReviewDecision}): React.JSX.Element {
+  const tokens = useTheme();
   const def = REVIEW_ACTIONS[decision];
   const [comment, setComment] = useState('');
   const w = useIdeaWrite(scope, onOutcome);
@@ -82,25 +85,28 @@ export function ReviewDecisionSheet({scope, idea, decision, onClose, onOutcome}:
     }
   };
   return (
-    <FormSheet
+    <Sheet
       title={def.title}
       onClose={onClose}
-      busy={w.busy}
+      dismissDisabled={w.busy}
       footer={
-        <>
+        <View style={[styles.footer, {borderTopColor: tokens.hairline}]}>
           {w.error != null && <Notice tone="danger" text={w.error} />}
           <Button label={def.label} size="lg" variant={decision === 'REJECT' ? 'destructive' : 'primary'} loading={w.busy} onPress={() => void send()} />
-        </>
+        </View>
       }
     >
-      <Text variant="bodyMd">{idea.title}</Text>
-      <Field label={def.noteLabel} value={comment} onChangeText={setComment} multiline maxLength={2000} />
-    </FormSheet>
+      <View style={styles.body}>
+        <Text variant="bodyMd">{idea.title}</Text>
+        <TextField label={def.noteLabel} tone="canvas" value={comment} onChangeText={setComment} multiline maxLength={2000} />
+      </View>
+    </Sheet>
   );
 }
 
 /** Submit for review, or change who reviews. Reviewers offered are those the server marks as able to review. */
 export function ReviewerSheet({scope, idea, meta, mode, onClose, onOutcome}: Base & {meta: IdeaMeta | null; mode: 'submit' | 'assign'}): React.JSX.Element {
+  const tokens = useTheme();
   const [reviewer, setReviewer] = useState<string | null>(idea.reviewerId ?? null);
   const [note, setNote] = useState('');
   const w = useIdeaWrite(scope, onOutcome);
@@ -115,29 +121,32 @@ export function ReviewerSheet({scope, idea, meta, mode, onClose, onOutcome}: Bas
     }
   };
   return (
-    <FormSheet
+    <Sheet
       title={mode === 'submit' ? 'Submit for review' : 'Choose reviewer'}
       onClose={onClose}
-      busy={w.busy}
+      dismissDisabled={w.busy}
       footer={
-        <>
+        <View style={[styles.footer, {borderTopColor: tokens.hairline}]}>
           {w.error != null && <Notice tone="danger" text={w.error} />}
           <Button label={mode === 'submit' ? 'Submit for review' : 'Save reviewer'} size="lg" loading={w.busy} onPress={() => void send()} />
-        </>
+        </View>
       }
     >
-      <View>
-        <SheetRow label="Any eligible reviewer" selected={reviewer == null} onPress={() => setReviewer(null)} />
-        {people.map(p => (
-          <SheetRow key={p.id} label={p.displayName ?? 'Member'} selected={reviewer === p.id} onPress={() => setReviewer(p.id)} />
-        ))}
+      <View style={styles.body}>
+        <View>
+          <SheetRow label="Any eligible reviewer" selected={reviewer == null} onPress={() => setReviewer(null)} />
+          {people.map(p => (
+            <SheetRow key={p.id} label={p.displayName ?? 'Member'} selected={reviewer === p.id} onPress={() => setReviewer(p.id)} />
+          ))}
+        </View>
+        {mode === 'submit' && <TextField label="Note for the reviewer (optional)" tone="canvas" value={note} onChangeText={setNote} multiline maxLength={2000} />}
       </View>
-      {mode === 'submit' && <Field label="Note for the reviewer (optional)" value={note} onChangeText={setNote} multiline maxLength={2000} />}
-    </FormSheet>
+    </Sheet>
   );
 }
 
 export function IdeaEditSheet({scope, idea, meta, onClose, onOutcome}: Base & {meta: IdeaMeta | null}): React.JSX.Element {
+  const tokens = useTheme();
   const [title, setTitle] = useState(idea.title);
   const [description, setDescription] = useState(idea.description ?? '');
   const [category, setCategory] = useState(idea.category);
@@ -177,44 +186,47 @@ export function IdeaEditSheet({scope, idea, meta, onClose, onOutcome}: Base & {m
   };
 
   return (
-    <FormSheet
+    <Sheet
       title="Edit idea"
       onClose={onClose}
-      busy={w.busy}
+      dismissDisabled={w.busy}
       footer={
-        <>
+        <View style={[styles.footer, {borderTopColor: tokens.hairline}]}>
           {w.error != null && <Notice tone="danger" text={w.error} />}
           <Button label="Save changes" size="lg" loading={w.busy} onPress={() => void save()} />
-        </>
+        </View>
       }
     >
-      <Field label="Title" value={title} onChangeText={setTitle} maxLength={200} />
-      <Field label="Description" value={description} onChangeText={setDescription} multiline />
-      <Chips label="Priority" value={priority} onChange={setPriority} options={[{value: 'LOW', label: 'Low'}, {value: 'MEDIUM', label: 'Medium'}, {value: 'HIGH', label: 'High'}, {value: 'URGENT', label: 'Urgent'}]} />
-      <MoreOptionsToggle
-        label="More options"
-        summary={[category.trim() || 'GENERAL', canShare ? (VISIBILITY_LABEL[visibility] ?? visibility) : null].filter(Boolean).join(' · ')}
-        expanded={showMore}
-        onToggle={() => setShowMore(v => !v)}
-      >
-        <Field label="Category" value={category} onChangeText={setCategory} autoCapitalize="characters" />
-        <Field label="Tags (comma separated)" value={tags} onChangeText={setTags} />
-        {canShare && (
-          <Chips label="Visibility" value={visibility} onChange={setVisibility} options={(['PRIVATE', 'WORKSPACE', 'DEPARTMENTS'] as const).map(v => ({value: v, label: VISIBILITY_LABEL[v] as string}))} />
-        )}
-        {canShare && visibility === 'DEPARTMENTS' && (
-          <View>
-            {options.map(d => (
-              <SheetRow key={d.id} label={d.name} selected={departments.includes(d.id)} onPress={() => setDepartments(departments.includes(d.id) ? departments.filter(x => x !== d.id) : [...departments, d.id])} />
-            ))}
-          </View>
-        )}
-      </MoreOptionsToggle>
-    </FormSheet>
+      <View style={styles.body}>
+        <TextField label="Title" tone="canvas" value={title} onChangeText={setTitle} maxLength={200} />
+        <TextField label="Description" tone="canvas" value={description} onChangeText={setDescription} multiline />
+        <Chips label="Priority" value={priority} onChange={setPriority} options={[{value: 'LOW', label: 'Low'}, {value: 'MEDIUM', label: 'Medium'}, {value: 'HIGH', label: 'High'}, {value: 'URGENT', label: 'Urgent'}]} />
+        <MoreOptionsToggle
+          label="More options"
+          summary={[category.trim() || 'GENERAL', canShare ? (VISIBILITY_LABEL[visibility] ?? visibility) : null].filter(Boolean).join(' · ')}
+          expanded={showMore}
+          onToggle={() => setShowMore(v => !v)}
+        >
+          <TextField label="Category" tone="canvas" value={category} onChangeText={setCategory} autoCapitalize="characters" />
+          <TextField label="Tags (comma separated)" tone="canvas" value={tags} onChangeText={setTags} />
+          {canShare && (
+            <Chips label="Visibility" value={visibility} onChange={setVisibility} options={(['PRIVATE', 'WORKSPACE', 'DEPARTMENTS'] as const).map(v => ({value: v, label: VISIBILITY_LABEL[v] as string}))} />
+          )}
+          {canShare && visibility === 'DEPARTMENTS' && (
+            <View>
+              {options.map(d => (
+                <SheetRow key={d.id} label={d.name} selected={departments.includes(d.id)} onPress={() => setDepartments(departments.includes(d.id) ? departments.filter(x => x !== d.id) : [...departments, d.id])} />
+              ))}
+            </View>
+          )}
+        </MoreOptionsToggle>
+      </View>
+    </Sheet>
   );
 }
 
 export function ScheduleSheet({scope, idea, onClose, onOutcome}: Base): React.JSX.Element {
+  const tokens = useTheme();
   const [mode, setMode] = useState<'AFTER_DAYS' | 'AFTER_APPROVAL'>('AFTER_APPROVAL');
   const [days, setDays] = useState('7');
   const [confirmShare, setConfirmShare] = useState(false);
@@ -234,22 +246,29 @@ export function ScheduleSheet({scope, idea, onClose, onOutcome}: Base): React.JS
     }
   };
   return (
-    <FormSheet
+    <Sheet
       title="Schedule conversion to task"
       onClose={onClose}
-      busy={w.busy}
+      dismissDisabled={w.busy}
       footer={
-        <>
+        <View style={[styles.footer, {borderTopColor: tokens.hairline}]}>
           {w.error != null && <Notice tone="danger" text={w.error} />}
           <Button label="Schedule" size="lg" loading={w.busy} onPress={() => void save()} />
-        </>
+        </View>
       }
     >
-      <Chips label="When" value={mode} onChange={setMode} options={[{value: 'AFTER_APPROVAL', label: 'After approval'}, {value: 'AFTER_DAYS', label: 'After some days'}]} />
-      {mode === 'AFTER_DAYS' && <Field label="Days from now" value={days} onChangeText={setDays} keyboardType="number-pad" />}
-      {idea.visibility === 'PRIVATE' && (
-        <SheetRow label="Share this private idea through the task" selected={confirmShare} onPress={() => setConfirmShare(!confirmShare)} />
-      )}
-    </FormSheet>
+      <View style={styles.body}>
+        <Chips label="When" value={mode} onChange={setMode} options={[{value: 'AFTER_APPROVAL', label: 'After approval'}, {value: 'AFTER_DAYS', label: 'After some days'}]} />
+        {mode === 'AFTER_DAYS' && <TextField label="Days from now" tone="canvas" value={days} onChangeText={setDays} keyboardType="number-pad" />}
+        {idea.visibility === 'PRIVATE' && (
+          <SheetRow label="Share this private idea through the task" selected={confirmShare} onPress={() => setConfirmShare(!confirmShare)} />
+        )}
+      </View>
+    </Sheet>
   );
 }
+
+const styles = StyleSheet.create({
+  body: {paddingHorizontal: spacing.base, paddingBottom: spacing.md, gap: spacing.md},
+  footer: {borderTopWidth: hairlineWidth, paddingHorizontal: spacing.base, paddingTop: spacing.sm, gap: spacing.sm},
+});

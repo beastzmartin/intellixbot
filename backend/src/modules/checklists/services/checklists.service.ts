@@ -19,7 +19,7 @@ import { NotificationsService } from '../../notifications/services/notifications
 import { ProjectAccessService } from '../../projects/services/project-access.service';
 import { ProjectProgressService } from '../../projects/services/project-progress.service';
 import { TaskCompletionEngineService } from '../../tasks/services/task-completion-engine.service';
-import { isTaskEligibleForReadScope, resolveTaskReadContext } from '../../tasks/services/task-read-policy.helper';
+import { assertTaskReadable, isTaskEligibleForReadScope, resolveTaskReadContext } from '../../tasks/services/task-read-policy.helper';
 import {
   CreateChecklistDto,
   CreateChecklistItemDto,
@@ -97,12 +97,30 @@ export class ChecklistsService {
     userId: string,
     workspaceId: string,
     projectId: string | null | undefined,
-    mode: 'view' | 'complete' | 'edit' | 'configure',
+    mode: 'view' | 'complete' | 'submit_proof' | 'edit' | 'configure' | 'review' | 'approve',
+    context?: { task?: any; item?: any },
   ) {
+    const resolvedTask = context?.task;
+    if (resolvedTask?.deletedAt) {
+      throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+    }
+    if (mode !== 'view' && resolvedTask?.isArchived) {
+      throw new BadRequestException({ code: 'TASK_ARCHIVED', message: 'Archived task checklists cannot be modified.' });
+    }
+
     if (mode === 'view') {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_READ, { workspaceId });
-      if (projectId && this.projectAccess) {
-        await this.projectAccess.assertProjectAction(userId, projectId, 'view');
+      if (resolvedTask) {
+        await assertTaskReadable(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          userId,
+          resolvedTask,
+          { permission: PermissionKey.TASK_READ },
+        );
+      } else {
+        await this.authz.assertPermission(userId, PermissionKey.TASK_READ, { workspaceId });
+        if (projectId && this.projectAccess) {
+          await this.projectAccess.assertProjectAction(userId, projectId, 'view');
+        }
       }
       return;
     }
@@ -110,6 +128,29 @@ export class ChecklistsService {
     if (mode === 'complete') {
       const ok = await this.hasAnyPermission(userId, workspaceId, [
         PermissionKey.CHECKLIST_COMPLETE,
+        PermissionKey.TASK_COMPLETE,
+        PermissionKey.CHECKLIST_MANAGE,
+      ]);
+      if (!ok) {
+        throw new ForbiddenException({
+          code: 'PERMISSION_DENIED',
+          message: 'Missing permission to complete checklist items.',
+        });
+      }
+      if (context?.item?.assignedUserId && context.item.assignedUserId !== userId) {
+        const canManageOthers = await this.hasAnyPermission(userId, workspaceId, [
+          PermissionKey.CHECKLIST_MANAGE,
+          PermissionKey.CHECKLIST_CONFIGURE,
+        ]);
+        if (!canManageOthers) {
+          throw new ForbiddenException({
+            code: 'CHECKLIST_ASSIGNED_TO_OTHER',
+            message: 'Only checklist managers can complete items assigned to another user.',
+          });
+        }
+      }
+    } else if (mode === 'submit_proof') {
+      const ok = await this.hasAnyPermission(userId, workspaceId, [
         PermissionKey.CHECKLIST_SUBMIT_PROOF,
         PermissionKey.TASK_COMPLETE,
         PermissionKey.CHECKLIST_MANAGE,
@@ -117,7 +158,7 @@ export class ChecklistsService {
       if (!ok) {
         throw new ForbiddenException({
           code: 'PERMISSION_DENIED',
-          message: 'Missing permission to complete checklist items or submit proof.',
+          message: 'Missing permission to submit checklist proof.',
         });
       }
     } else if (mode === 'edit') {
@@ -146,9 +187,35 @@ export class ChecklistsService {
             'Only authorized leads/managers can modify mandatory checks, delete required items, or alter approval rules.',
         });
       }
+    } else if (mode === 'review' || mode === 'approve') {
+      const ok = await this.hasAnyPermission(userId, workspaceId, [
+        PermissionKey.CHECKLIST_REVIEW,
+        PermissionKey.CHECKLIST_MANAGE,
+        PermissionKey.CHECKLIST_CONFIGURE,
+        PermissionKey.TASK_APPROVE,
+      ]);
+      if (!ok) {
+        throw new ForbiddenException({
+          code: 'CHECKLIST_REVIEW_FORBIDDEN',
+          message:
+            mode === 'approve'
+              ? 'Insufficient permission to approve or request changes on checklist submissions.'
+              : 'Insufficient permission to review checklist submissions.',
+        });
+      }
     }
 
-    if (projectId && this.projectAccess) {
+    if (resolvedTask) {
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        resolvedTask,
+      );
+    } else if (projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, projectId, 'view');
+    }
+
+    if (mode !== 'review' && mode !== 'approve' && projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, projectId, 'create_edit_tasks');
     }
   }
@@ -794,7 +861,7 @@ export class ChecklistsService {
   async getTaskChecklists(userId: string, taskId: string, includeArchived = false) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.assertChecklistPermission(userId, devTask.workspaceId, devTask.projectId, 'view');
+      await this.assertChecklistPermission(userId, devTask.workspaceId, devTask.projectId, 'view', { task: devTask });
       return (devTask.checklists || [])
         .slice()
         .sort((a: any, b: any) => (a.sortOrder || 0) - (b.sortOrder || 0))
@@ -810,12 +877,12 @@ export class ChecklistsService {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true },
     });
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
-    await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'view');
+    await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'view', { task });
 
     const checklists = await this.prisma.checklist.findMany({
       where: { taskId },
@@ -853,7 +920,7 @@ export class ChecklistsService {
   async createChecklist(userId: string, taskId: string, dto: CreateChecklistDto) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.assertChecklistPermission(userId, devTask.workspaceId, devTask.projectId, 'edit');
+      await this.assertChecklistPermission(userId, devTask.workspaceId, devTask.projectId, 'edit', { task: devTask });
       const policy = await this.getEffectiveChecklistPolicy(devTask);
       const nextSort = dto.sortOrder ?? (devTask.checklists?.length || 0) + 1;
       const checklistId = this.devStore.nextId('chk');
@@ -882,14 +949,14 @@ export class ChecklistsService {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, projectId: true, departmentId: true, deletedAt: true },
+      select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true },
     });
 
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
-    await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit');
+    await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit', { task });
     const policy = await this.getEffectiveChecklistPolicy(task);
 
     const created = await this.prisma.checklist.create({
@@ -990,7 +1057,7 @@ export class ChecklistsService {
     const devFound = this.findDevChecklistById(checklistId);
     if (devFound && this.devStore?.isDevModeActive()) {
       const { task, checklist } = devFound;
-      await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit');
+      await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit', { task });
       const prevTitle = checklist.title;
       if (dto.title !== undefined) checklist.title = dto.title.trim();
       if (dto.sortOrder !== undefined) checklist.sortOrder = dto.sortOrder;
@@ -1018,7 +1085,7 @@ export class ChecklistsService {
 
     const checklist = await this.prisma.checklist.findUnique({
       where: { id: checklistId },
-      include: { task: { select: { id: true, workspaceId: true, projectId: true } } },
+      include: { task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } } },
     });
 
     if (!checklist) {
@@ -1030,6 +1097,7 @@ export class ChecklistsService {
       checklist.workspaceId,
       checklist.task?.projectId,
       'edit',
+      { task: checklist.task },
     );
 
     const updated = await this.prisma.checklist.update({
@@ -1074,7 +1142,7 @@ export class ChecklistsService {
   async reorderChecklists(userId: string, taskId: string, orderedChecklistIds: string[]) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.assertChecklistPermission(userId, devTask.workspaceId, devTask.projectId, 'edit');
+      await this.assertChecklistPermission(userId, devTask.workspaceId, devTask.projectId, 'edit', { task: devTask });
       const orderMap = new Map(orderedChecklistIds.map((id, i) => [id, i + 1]));
       for (const cl of devTask.checklists || []) {
         if (orderMap.has(cl.id)) cl.sortOrder = orderMap.get(cl.id);
@@ -1088,12 +1156,12 @@ export class ChecklistsService {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true },
     });
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
-    await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit');
+    await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit', { task });
 
     await Promise.all(
       orderedChecklistIds.map((id, index) =>
@@ -1118,7 +1186,7 @@ export class ChecklistsService {
     const devFound = this.findDevChecklistById(checklistId);
     if (devFound && this.devStore?.isDevModeActive()) {
       const { task, checklist } = devFound;
-      await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit');
+      await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit', { task });
       const copyId = this.devStore.nextId('chk');
       const copy = {
         ...checklist,
@@ -1157,14 +1225,14 @@ export class ChecklistsService {
     const src = await this.prisma.checklist.findUnique({
       where: { id: checklistId },
       include: {
-        task: { select: { id: true, workspaceId: true, projectId: true } },
+        task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } },
         items: { where: { isArchived: false }, orderBy: { sortOrder: 'asc' } },
       },
     });
     if (!src) {
       throw new NotFoundException({ code: 'CHECKLIST_NOT_FOUND', message: 'Checklist not found.' });
     }
-    await this.assertChecklistPermission(userId, src.workspaceId, src.task?.projectId, 'edit');
+    await this.assertChecklistPermission(userId, src.workspaceId, src.task?.projectId, 'edit', { task: src.task });
 
     const created = await this.prisma.checklist.create({
       data: {
@@ -1220,6 +1288,7 @@ export class ChecklistsService {
         task.workspaceId,
         task.projectId,
         hasMandatory ? 'configure' : 'edit',
+        { task },
       );
       task.checklists = (task.checklists || []).filter((c: any) => c.id !== checklistId);
       await this.updateTaskProgressIfChecklistBased(task.id);
@@ -1234,7 +1303,7 @@ export class ChecklistsService {
     const checklist = await this.prisma.checklist.findUnique({
       where: { id: checklistId },
       include: {
-        task: { select: { id: true, workspaceId: true, projectId: true } },
+        task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } },
         items: true,
       },
     });
@@ -1251,6 +1320,7 @@ export class ChecklistsService {
       checklist.workspaceId,
       checklist.task?.projectId,
       hasMandatory ? 'configure' : 'edit',
+      { task: checklist.task },
     );
 
     await this.prisma.checklist.delete({ where: { id: checklistId } });
@@ -1277,6 +1347,7 @@ export class ChecklistsService {
         task.workspaceId,
         task.projectId,
         needsConfig ? 'configure' : 'edit',
+        { task },
       );
       const policy = await this.getEffectiveChecklistPolicy(task);
       const nextSort = dto.sortOrder ?? (checklist.items?.length || 0) + 1;
@@ -1293,7 +1364,7 @@ export class ChecklistsService {
 
     const checklist = await this.prisma.checklist.findUnique({
       where: { id: checklistId },
-      include: { task: { select: { id: true, workspaceId: true, projectId: true, departmentId: true } } },
+      include: { task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } } },
     });
 
     if (!checklist) {
@@ -1306,6 +1377,7 @@ export class ChecklistsService {
       checklist.workspaceId,
       checklist.task?.projectId,
       needsConfig ? 'configure' : 'edit',
+      { task: checklist.task },
     );
 
     const policy = await this.getEffectiveChecklistPolicy(
@@ -1337,7 +1409,7 @@ export class ChecklistsService {
     const devFound = this.findDevChecklistById(checklistId);
     if (devFound && this.devStore?.isDevModeActive()) {
       const { task, checklist } = devFound;
-      await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit');
+      await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit', { task });
       const orderMap = new Map(orderedItemIds.map((id, i) => [id, i + 1]));
       for (const item of checklist.items || []) {
         if (orderMap.has(item.id)) item.sortOrder = orderMap.get(item.id);
@@ -1351,7 +1423,7 @@ export class ChecklistsService {
 
     const checklist = await this.prisma.checklist.findUnique({
       where: { id: checklistId },
-      include: { task: { select: { id: true, workspaceId: true, projectId: true } } },
+      include: { task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } } },
     });
     if (!checklist) {
       throw new NotFoundException({ code: 'CHECKLIST_NOT_FOUND', message: 'Checklist not found.' });
@@ -1361,6 +1433,7 @@ export class ChecklistsService {
       checklist.workspaceId,
       checklist.task?.projectId,
       'edit',
+      { task: checklist.task },
     );
 
     await Promise.all(
@@ -1418,7 +1491,7 @@ export class ChecklistsService {
 
     const src = await this.prisma.checklistItem.findUnique({
       where: { id: itemId },
-      include: { checklist: { include: { task: { select: { id: true, workspaceId: true, projectId: true } } } } },
+      include: { checklist: { include: { task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } } } } },
     });
     if (!src) {
       throw new NotFoundException({ code: 'CHECKLIST_ITEM_NOT_FOUND', message: 'Checklist item not found.' });
@@ -1428,6 +1501,7 @@ export class ChecklistsService {
       src.checklist.workspaceId,
       src.checklist.task?.projectId,
       'edit',
+      { task: src.checklist.task, item: src },
     );
 
     const dup = await this.prisma.checklistItem.create({
@@ -1470,6 +1544,7 @@ export class ChecklistsService {
         task.workspaceId,
         task.projectId,
         needsConfig ? 'configure' : 'edit',
+        { task, item },
       );
       item.isArchived = isArchived;
       item.archivedAt = isArchived ? new Date() : null;
@@ -1490,7 +1565,7 @@ export class ChecklistsService {
 
     const item = await this.prisma.checklistItem.findUnique({
       where: { id: itemId },
-      include: { checklist: { include: { task: { select: { id: true, workspaceId: true, projectId: true } } } } },
+      include: { checklist: { include: { task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } } } } },
     });
     if (!item) {
       throw new NotFoundException({ code: 'CHECKLIST_ITEM_NOT_FOUND', message: 'Checklist item not found.' });
@@ -1501,6 +1576,7 @@ export class ChecklistsService {
       item.checklist.workspaceId,
       item.checklist.task?.projectId,
       needsConfig ? 'configure' : 'edit',
+      { task: item.checklist.task, item },
     );
 
     const updated = await this.prisma.checklistItem.update({
@@ -1531,7 +1607,7 @@ export class ChecklistsService {
     const devFound = this.findDevItemById(itemId);
     if (devFound && this.devStore?.isDevModeActive()) {
       const { task, item } = devFound;
-      await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'complete');
+      await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'submit_proof', { task, item });
       const policy = await this.getEffectiveChecklistPolicy(task);
       const proofType =
         dto.proofType ||
@@ -1597,7 +1673,7 @@ export class ChecklistsService {
       include: {
         checklist: {
           include: {
-            task: { select: { id: true, workspaceId: true, projectId: true, departmentId: true, title: true } },
+            task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, title: true, deletedAt: true, isArchived: true } },
           },
         },
       },
@@ -1611,7 +1687,8 @@ export class ChecklistsService {
       userId,
       item.checklist.workspaceId,
       item.checklist.task?.projectId,
-      'complete',
+      'submit_proof',
+      { task: item.checklist.task, item },
     );
 
     const policy = await this.getEffectiveChecklistPolicy(
@@ -1700,18 +1777,7 @@ export class ChecklistsService {
     const devFound = this.findDevItemById(itemId);
     if (devFound && this.devStore?.isDevModeActive()) {
       const { task, item } = devFound;
-      const canReview = await this.hasAnyPermission(userId, task.workspaceId, [
-        PermissionKey.CHECKLIST_REVIEW,
-        PermissionKey.CHECKLIST_MANAGE,
-        PermissionKey.CHECKLIST_CONFIGURE,
-        PermissionKey.TASK_APPROVE,
-      ]);
-      if (!canReview) {
-        throw new ForbiddenException({
-          code: 'CHECKLIST_REVIEW_FORBIDDEN',
-          message: 'Insufficient permission to review checklist submissions.',
-        });
-      }
+      await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'approve', { task, item });
       const policy = await this.getEffectiveChecklistPolicy(task);
       const subs = this.devStore.checklistSubmissions.get(itemId) || [];
       const latestSub = subs[0];
@@ -1773,7 +1839,7 @@ export class ChecklistsService {
       include: {
         checklist: {
           include: {
-            task: { select: { id: true, workspaceId: true, projectId: true, departmentId: true, title: true } },
+            task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, title: true, deletedAt: true, isArchived: true } },
           },
         },
         submissions: { orderBy: { version: 'desc' }, take: 1 },
@@ -1784,18 +1850,13 @@ export class ChecklistsService {
       throw new NotFoundException({ code: 'CHECKLIST_ITEM_NOT_FOUND', message: 'Checklist item not found.' });
     }
 
-    const canReviewAny = await this.hasAnyPermission(userId, item.checklist.workspaceId, [
-      PermissionKey.CHECKLIST_REVIEW,
-      PermissionKey.CHECKLIST_MANAGE,
-      PermissionKey.CHECKLIST_CONFIGURE,
-      PermissionKey.TASK_APPROVE,
-    ]);
-    if (!canReviewAny) {
-      throw new ForbiddenException({
-        code: 'CHECKLIST_REVIEW_FORBIDDEN',
-        message: 'Insufficient permission to review checklist submissions.',
-      });
-    }
+    await this.assertChecklistPermission(
+      userId,
+      item.checklist.workspaceId,
+      item.checklist.task?.projectId,
+      'approve',
+      { task: item.checklist.task, item },
+    );
 
     const policy = await this.getEffectiveChecklistPolicy(
       item.checklist.task || { workspaceId: item.checklist.workspaceId },
@@ -1919,7 +1980,7 @@ export class ChecklistsService {
       include: {
         checklist: {
           include: {
-            task: { select: { id: true, workspaceId: true, projectId: true, departmentId: true } },
+            task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } },
           },
         },
         submissions: { orderBy: { version: 'desc' }, take: 1 },
@@ -1954,6 +2015,7 @@ export class ChecklistsService {
         item.checklist.workspaceId,
         item.checklist.task?.projectId,
         'configure',
+        { task: item.checklist.task, item },
       );
     } else if (hasStructureEdit) {
       await this.assertChecklistPermission(
@@ -1961,6 +2023,7 @@ export class ChecklistsService {
         item.checklist.workspaceId,
         item.checklist.task?.projectId,
         'edit',
+        { task: item.checklist.task, item },
       );
     } else if (hasCompletionToggle) {
       await this.assertChecklistPermission(
@@ -1968,6 +2031,7 @@ export class ChecklistsService {
         item.checklist.workspaceId,
         item.checklist.task?.projectId,
         'complete',
+        { task: item.checklist.task, item },
       );
     }
 
@@ -2216,6 +2280,7 @@ export class ChecklistsService {
       task.workspaceId,
       task.projectId,
       hasGovernanceEdit ? 'configure' : hasStructureEdit ? 'edit' : 'complete',
+      { task, item },
     );
 
     const policy = await this.getEffectiveChecklistPolicy(task);
@@ -2339,13 +2404,14 @@ export class ChecklistsService {
         devFound.task.workspaceId,
         devFound.task.projectId,
         'view',
+        { task: devFound.task },
       );
       return this.devStore.checklistSubmissions.get(itemId) || [];
     }
 
     const item = await this.prisma.checklistItem.findUnique({
       where: { id: itemId },
-      include: { checklist: { include: { task: { select: { id: true, workspaceId: true, projectId: true } } } } },
+      include: { checklist: { include: { task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true } } } } },
     });
     if (!item) {
       throw new NotFoundException({ code: 'CHECKLIST_ITEM_NOT_FOUND', message: 'Checklist item not found.' });
@@ -2355,6 +2421,7 @@ export class ChecklistsService {
       item.checklist.workspaceId,
       item.checklist.task?.projectId,
       'view',
+      { task: item.checklist.task },
     );
 
     const submissions = await (this.prisma as any).checklistItemSubmission.findMany({
@@ -2585,6 +2652,7 @@ export class ChecklistsService {
         task.workspaceId,
         task.projectId,
         isProtected ? 'configure' : 'edit',
+        { task, item },
       );
       checklist.items = (checklist.items || []).filter((i: any) => i.id !== itemId);
       await this.updateTaskProgressIfChecklistBased(task.id);
@@ -2599,7 +2667,7 @@ export class ChecklistsService {
     const item = await this.prisma.checklistItem.findUnique({
       where: { id: itemId },
       include: {
-        checklist: { include: { task: { select: { id: true, workspaceId: true, projectId: true } } } },
+        checklist: { include: { task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } } } },
       },
     });
 
@@ -2613,6 +2681,7 @@ export class ChecklistsService {
       item.checklist.workspaceId,
       item.checklist.task?.projectId,
       isProtected ? 'configure' : 'edit',
+      { task: item.checklist.task, item },
     );
 
     await this.prisma.checklistItem.delete({ where: { id: itemId } });

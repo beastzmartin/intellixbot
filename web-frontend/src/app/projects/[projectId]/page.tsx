@@ -1,6 +1,10 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import dynamic from 'next/dynamic';
+import { projectHealthToken } from '@/lib/ui/status-tokens';
+import { StatusPill } from '@/components/workspace-ui/StatusPill';
+import { DetailPageSkeleton, ListSkeleton } from '@/components/workspace-ui/Skeletons';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -37,7 +41,6 @@ import {
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Avatar } from '@/components/ui/Avatar';
-import { Skeleton } from '@/components/ui/Skeleton';
 import { Card } from '@/components/ui/Card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
@@ -54,38 +57,38 @@ import { tasksApi, TaskItem, TaskStatus } from '@/lib/api/tasks.api';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
-import { TaskDetailDrawer } from '@/components/tasks/TaskDetailDrawer';
 import { BulkActionToolbar } from '@/components/tasks/BulkActionToolbar';
 import { FilterBuilder, FilterCondition } from '@/components/tasks/FilterBuilder';
-import { SavedViewsModal } from '@/components/tasks/SavedViewsModal';
-import { QuickCreateTaskModal } from '@/components/tasks/QuickCreateTaskModal';
 import { ProjectActionMenu } from '@/components/projects/ProjectActionMenu';
 import { ProjectEmblem } from '@/components/projects/ProjectEmblem';
-import { ProjectFormModal } from '@/components/projects/ProjectFormModal';
-import {
-  ArchiveProjectModal,
-  ChangeOwnerModal,
-  DeleteProjectModal,
-  DuplicateProjectModal,
-  IncompleteTasksCompletionModal,
-  SaveProjectTemplateModal,
-} from '@/components/projects/ProjectLifecycleModals';
-import {
-  ManageProjectDepartmentsModal,
-  ManageProjectMembersModal,
-} from '@/components/projects/ProjectTeamModals';
 import { ProjectOverviewTab } from '@/components/projects/tabs/ProjectOverviewTab';
-import { ProjectTasksSectionsTab } from '@/components/projects/tabs/ProjectTasksSectionsTab';
-import { ProjectTimelineTab } from '@/components/projects/tabs/ProjectTimelineTab';
-import { ProjectMilestonesTab } from '@/components/projects/tabs/ProjectMilestonesTab';
-import { ProjectPeopleTab } from '@/components/projects/tabs/ProjectPeopleTab';
-import { ProjectWorkloadTab } from '@/components/projects/tabs/ProjectWorkloadTab';
-import { ProjectFilesTab } from '@/components/projects/tabs/ProjectFilesTab';
-import { ProjectCommentsTab } from '@/components/projects/tabs/ProjectCommentsTab';
-import {
-  ProjectActivityTab,
-  ProjectSettingsTab,
-} from '@/components/projects/tabs/ProjectActivityReportsSettingsTabs';
+
+// Overview is the first tab and stays in the page; every other tab, the task drawer and the modals load when
+// first opened (premium UI phase 4).
+const tabLoading = () => <ListSkeleton rows={6} />;
+const ProjectTasksSectionsTab = dynamic(() => import('@/components/projects/tabs/ProjectTasksSectionsTab').then((m) => m.ProjectTasksSectionsTab), { ssr: false, loading: tabLoading });
+const ProjectTimelineTab = dynamic(() => import('@/components/projects/tabs/ProjectTimelineTab').then((m) => m.ProjectTimelineTab), { ssr: false, loading: tabLoading });
+const ProjectMilestonesTab = dynamic(() => import('@/components/projects/tabs/ProjectMilestonesTab').then((m) => m.ProjectMilestonesTab), { ssr: false, loading: tabLoading });
+const ProjectPeopleTab = dynamic(() => import('@/components/projects/tabs/ProjectPeopleTab').then((m) => m.ProjectPeopleTab), { ssr: false, loading: tabLoading });
+const ProjectWorkloadTab = dynamic(() => import('@/components/projects/tabs/ProjectWorkloadTab').then((m) => m.ProjectWorkloadTab), { ssr: false, loading: tabLoading });
+const ProjectFilesTab = dynamic(() => import('@/components/projects/tabs/ProjectFilesTab').then((m) => m.ProjectFilesTab), { ssr: false, loading: tabLoading });
+const ProjectCommentsTab = dynamic(() => import('@/components/projects/tabs/ProjectCommentsTab').then((m) => m.ProjectCommentsTab), { ssr: false, loading: tabLoading });
+const ProjectActivityTab = dynamic(() => import('@/components/projects/tabs/ProjectActivityReportsSettingsTabs').then((m) => m.ProjectActivityTab), { ssr: false, loading: tabLoading });
+const ProjectSettingsTab = dynamic(() => import('@/components/projects/tabs/ProjectActivityReportsSettingsTabs').then((m) => m.ProjectSettingsTab), { ssr: false, loading: tabLoading });
+const TaskDetailDrawer = dynamic(() => import('@/components/tasks/TaskDetailDrawer').then((m) => m.TaskDetailDrawer), { ssr: false });
+const QuickCreateTaskModal = dynamic(() => import('@/components/tasks/QuickCreateTaskModal').then((m) => m.QuickCreateTaskModal), { ssr: false });
+const SavedViewsModal = dynamic(() => import('@/components/tasks/SavedViewsModal').then((m) => m.SavedViewsModal), { ssr: false });
+const ProjectFormModal = dynamic(() => import('@/components/projects/ProjectFormModal').then((m) => m.ProjectFormModal), { ssr: false });
+const lifecycle = () => import('@/components/projects/ProjectLifecycleModals');
+const DuplicateProjectModal = dynamic(() => lifecycle().then((m) => m.DuplicateProjectModal), { ssr: false });
+const SaveProjectTemplateModal = dynamic(() => lifecycle().then((m) => m.SaveProjectTemplateModal), { ssr: false });
+const DeleteProjectModal = dynamic(() => lifecycle().then((m) => m.DeleteProjectModal), { ssr: false });
+const ChangeOwnerModal = dynamic(() => lifecycle().then((m) => m.ChangeOwnerModal), { ssr: false });
+const ArchiveProjectModal = dynamic(() => lifecycle().then((m) => m.ArchiveProjectModal), { ssr: false });
+const IncompleteTasksCompletionModal = dynamic(() => lifecycle().then((m) => m.IncompleteTasksCompletionModal), { ssr: false });
+const team = () => import('@/components/projects/ProjectTeamModals');
+const ManageProjectMembersModal = dynamic(() => team().then((m) => m.ManageProjectMembersModal), { ssr: false });
+const ManageProjectDepartmentsModal = dynamic(() => team().then((m) => m.ManageProjectDepartmentsModal), { ssr: false });
 
 type ProjectTab =
   | 'overview'
@@ -99,14 +102,6 @@ type ProjectTab =
 
 type TasksSubView = 'sections' | 'board' | 'table' | 'timeline' | 'workload';
 
-const PROGRESS_HEALTH_STYLES: Record<string, string> = {
-  NOT_STARTED: 'bg-muted text-muted-foreground border-border',
-  IN_PROGRESS: 'bg-blue-500/10 text-blue-600 border-blue-500/30',
-  ON_TRACK: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30',
-  AT_RISK: 'bg-amber-500/10 text-amber-600 border-amber-500/30',
-  DELAYED: 'bg-destructive/10 text-destructive border-destructive/30',
-  COMPLETED: 'bg-emerald-500/15 text-emerald-700 border-emerald-500/40',
-};
 
 export default function ProjectDetailPage() {
   const params = useParams();
@@ -390,11 +385,7 @@ export default function ProjectDetailPage() {
 
   if (isLoading && !project) {
     return (
-      <div className="space-y-5">
-        <Skeleton className="h-12 w-72 rounded-xl" />
-        <Skeleton className="h-36 w-full rounded-xl" />
-        <Skeleton className="h-96 w-full rounded-xl" />
-      </div>
+      <DetailPageSkeleton label="Loading project" />
     );
   }
 
@@ -598,13 +589,10 @@ export default function ProjectDetailPage() {
                 </select>
 
                 {/* Progress Health Status Pill */}
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium ${
-                    PROGRESS_HEALTH_STYLES[progressStatus] || 'bg-muted text-foreground border-border'
-                  }`}
-                >
-                  {progressStatus.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase())}
-                </span>
+                {(() => {
+                  const health = projectHealthToken(progressStatus);
+                  return health ? <StatusPill tone={health.tone} label={health.label} /> : null;
+                })()}
 
                 {/* Progress Mode Toggle */}
                 <button
@@ -800,7 +788,7 @@ export default function ProjectDetailPage() {
                   { id: 'timeline', label: 'Timeline', icon: Clock },
                   { id: 'workload', label: 'Workload', icon: Users },
                 ] as const
-              ).filter((sv) => sv.id !== 'workload' || hasPermission('workload.view')).map((sv) => {
+              ).filter((sv) => sv.id !== 'workload' || hasPermission('workload.read')).map((sv) => {
                 const Icon = sv.icon;
                 return (
                   <button
@@ -976,7 +964,7 @@ export default function ProjectDetailPage() {
             />
           )}
 
-          {tasksSubView === 'workload' && hasPermission('workload.view') && (
+          {tasksSubView === 'workload' && hasPermission('workload.read') && (
             <ProjectWorkloadTab
               projectId={project.id}
               departments={project.departments || []}
@@ -1057,34 +1045,40 @@ export default function ProjectDetailPage() {
       />
 
       {/* Task Drawer */}
-      <TaskDetailDrawer
-        taskId={selectedTaskId}
-        isOpen={Boolean(selectedTaskId)}
-        onClose={() => setSelectedTaskId(null)}
-        workspaceId={project.workspaceId}
-        onTaskUpdated={() => fetchProjectData()}
-      />
+      {selectedTaskId && (
+        <TaskDetailDrawer
+          taskId={selectedTaskId}
+          isOpen
+          onClose={() => setSelectedTaskId(null)}
+          workspaceId={project.workspaceId}
+          onTaskUpdated={() => fetchProjectData()}
+        />
+      )}
 
       {/* Create Task Modal */}
-      <QuickCreateTaskModal
-        isOpen={showCreateTaskModal}
-        onClose={() => setShowCreateTaskModal(false)}
-        workspaceId={project.workspaceId}
-        defaultProjectId={project.id}
-        defaultTaskGroupId={createTaskGroupId}
-        onTaskCreated={() => fetchProjectData()}
-      />
+      {showCreateTaskModal && (
+        <QuickCreateTaskModal
+          isOpen
+          onClose={() => setShowCreateTaskModal(false)}
+          workspaceId={project.workspaceId}
+          defaultProjectId={project.id}
+          defaultTaskGroupId={createTaskGroupId}
+          onTaskCreated={() => fetchProjectData()}
+        />
+      )}
 
       {/* Saved View Modal */}
-      <SavedViewsModal
-        isOpen={showSavedViewsModal}
-        onClose={() => setShowSavedViewsModal(false)}
-        workspaceId={project.workspaceId}
-        projectId={project.id}
-        currentViewType={activeTab}
-        filters={activeFilters}
-        onViewSaved={() => {}}
-      />
+      {showSavedViewsModal && (
+        <SavedViewsModal
+          isOpen
+          onClose={() => setShowSavedViewsModal(false)}
+          workspaceId={project.workspaceId}
+          projectId={project.id}
+          currentViewType={activeTab}
+          filters={activeFilters}
+          onViewSaved={() => {}}
+        />
+      )}
 
       {/* Manual Progress Dialog */}
       <Dialog open={manualProgressOpen} onOpenChange={(o) => !o && setManualProgressOpen(false)} className="max-w-md">
@@ -1231,78 +1225,96 @@ export default function ProjectDetailPage() {
       </Dialog>
 
       {/* Lifecycle Modals */}
-      <ProjectFormModal
-        isOpen={editProjectOpen}
-        onClose={() => setEditProjectOpen(false)}
-        workspaceId={project.workspaceId}
-        project={project}
-        currentUserId={user?.id}
-        onSaved={() => fetchProjectData()}
-      />
-      <DuplicateProjectModal
-        isOpen={duplicateOpen}
-        onClose={() => setDuplicateOpen(false)}
-        project={project}
-        onDuplicated={(newProj) => router.push(`/projects/${newProj.id}`)}
-      />
-      <SaveProjectTemplateModal
-        isOpen={saveTemplateOpen}
-        onClose={() => setSaveTemplateOpen(false)}
-        project={project}
-        onSaved={() => {}}
-      />
-      <DeleteProjectModal
-        isOpen={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
-        project={project}
-        onDeleted={() => router.push('/projects')}
-      />
-      <ChangeOwnerModal
-        isOpen={changeOwnerOpen}
-        onClose={() => setChangeOwnerOpen(false)}
-        project={project}
-        workspaceId={project.workspaceId}
-        onUpdated={fetchProjectData}
-      />
-      <ArchiveProjectModal
-        isOpen={archiveOpen}
-        onClose={() => setArchiveOpen(false)}
-        project={project}
-        onCompleted={() => {
-          setActionNotice({
-            tone: 'success',
-            message: project.status === 'ARCHIVED' ? 'Project restored.' : 'Project archived.',
-          });
-          fetchProjectData();
-        }}
-      />
-      <ManageProjectMembersModal
-        isOpen={manageMembersOpen}
-        onClose={() => setManageMembersOpen(false)}
-        project={project}
-        workspaceId={project.workspaceId}
-        canManage={canManageMembers}
-        onUpdated={fetchProjectData}
-      />
-      <ManageProjectDepartmentsModal
-        isOpen={manageDeptsOpen}
-        onClose={() => setManageDeptsOpen(false)}
-        project={project}
-        workspaceId={project.workspaceId}
-        canManage={canEditProject}
-        onUpdated={fetchProjectData}
-      />
-      <IncompleteTasksCompletionModal
-        isOpen={Boolean(pendingStatusPrompt)}
-        onClose={() => setPendingStatusPrompt(null)}
-        projectName={project.name}
-        incompleteCount={pendingStatusPrompt?.incompleteCount || 0}
-        onConfirmComplete={() =>
-          pendingStatusPrompt
-            ? handleInlineUpdate({ status: pendingStatusPrompt.status, confirmIncompleteTasks: true })
-            : Promise.resolve()
-        }
-      />
+      {editProjectOpen && (
+        <ProjectFormModal
+          isOpen
+          onClose={() => setEditProjectOpen(false)}
+          workspaceId={project.workspaceId}
+          project={project}
+          currentUserId={user?.id}
+          onSaved={() => fetchProjectData()}
+        />
+      )}
+      {duplicateOpen && (
+        <DuplicateProjectModal
+          isOpen
+          onClose={() => setDuplicateOpen(false)}
+          project={project}
+          onDuplicated={(newProj) => router.push(`/projects/${newProj.id}`)}
+        />
+      )}
+      {saveTemplateOpen && (
+        <SaveProjectTemplateModal
+          isOpen
+          onClose={() => setSaveTemplateOpen(false)}
+          project={project}
+          onSaved={() => {}}
+        />
+      )}
+      {deleteOpen && (
+        <DeleteProjectModal
+          isOpen
+          onClose={() => setDeleteOpen(false)}
+          project={project}
+          onDeleted={() => router.push('/projects')}
+        />
+      )}
+      {changeOwnerOpen && (
+        <ChangeOwnerModal
+          isOpen
+          onClose={() => setChangeOwnerOpen(false)}
+          project={project}
+          workspaceId={project.workspaceId}
+          onUpdated={fetchProjectData}
+        />
+      )}
+      {archiveOpen && (
+        <ArchiveProjectModal
+          isOpen
+          onClose={() => setArchiveOpen(false)}
+          project={project}
+          onCompleted={() => {
+            setActionNotice({
+              tone: 'success',
+              message: project.status === 'ARCHIVED' ? 'Project restored.' : 'Project archived.',
+            });
+            fetchProjectData();
+          }}
+        />
+      )}
+      {manageMembersOpen && (
+        <ManageProjectMembersModal
+          isOpen
+          onClose={() => setManageMembersOpen(false)}
+          project={project}
+          workspaceId={project.workspaceId}
+          canManage={canManageMembers}
+          onUpdated={fetchProjectData}
+        />
+      )}
+      {manageDeptsOpen && (
+        <ManageProjectDepartmentsModal
+          isOpen
+          onClose={() => setManageDeptsOpen(false)}
+          project={project}
+          workspaceId={project.workspaceId}
+          canManage={canEditProject}
+          onUpdated={fetchProjectData}
+        />
+      )}
+      {pendingStatusPrompt && (
+        <IncompleteTasksCompletionModal
+          isOpen
+          onClose={() => setPendingStatusPrompt(null)}
+          projectName={project.name}
+          incompleteCount={pendingStatusPrompt?.incompleteCount || 0}
+          onConfirmComplete={() =>
+            pendingStatusPrompt
+              ? handleInlineUpdate({ status: pendingStatusPrompt.status, confirmIncompleteTasks: true })
+              : Promise.resolve()
+          }
+        />
+      )}
       {actionNotice && (
         <div
           role="status"

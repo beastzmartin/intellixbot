@@ -10,6 +10,7 @@ import {
   SupportAccessController, SupportController,
 } from './customer/customer.controllers';
 import { PortalService } from './customer/portal.service';
+import { WalletAlertService } from './customer/wallet-alert.service';
 import { AnnouncementsService } from './platform/announcements.service';
 import { AttendanceGovernanceService } from './platform/attendance-governance.service';
 import { CommerceService } from './platform/commerce.service';
@@ -39,7 +40,7 @@ import { PlatformTeamService } from './platform/team.service';
   ],
   providers: [
     AffiliatesService, AnnouncementsService, AttendanceGovernanceService, BillingService, CommerceService, CouponsService, OperationsService,
-    ImpersonationService, PlatformAdminGuard, PlatformDirectoryService, PlatformTeamService, PortalService, RazorpayGateway,
+    ImpersonationService, PlatformAdminGuard, PlatformDirectoryService, PlatformTeamService, PortalService, WalletAlertService, RazorpayGateway,
     SaasSchedulerService, StripeGateway, SupportService, BillingAnalyticsService, ManualPaymentsService, ModularAdminService,
     ModularBillingService, ModularPortalService, ModularSubscriptionService,
   ],

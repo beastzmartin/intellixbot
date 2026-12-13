@@ -12,12 +12,14 @@ import {GestureHandlerRootView} from 'react-native-gesture-handler';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 
 import {configureStorage} from '../branding/BrandingCache';
+import {configureThemeStorage} from '../design/theme';
 import {StepUpHost} from '../features/auth/components/StepUpHost';
 import {RootNavigator} from '../navigation';
 
 export default function App(): React.JSX.Element {
   useEffect(() => {
     configureStorage(AsyncStorage);
+    void configureThemeStorage(AsyncStorage, 'light');
   }, []);
 
   return (

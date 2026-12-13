@@ -1,16 +1,17 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
+import {FlatList, RefreshControl, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {Button} from '../../../design/components/Button';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
+import {ScreenContainer} from '../../../design/components/Screen';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Sheet} from '../../../design/components/Sheet';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {Toast} from '../../../design/components/Toast';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
 import {acknowledgeHrmsDocument, fetchHrmsDocuments, type HrmsDocument} from '../api';
 
@@ -73,48 +74,63 @@ export function HrmsDocumentsScreen(): React.JSX.Element {
   };
 
   if (!canDocs) {
-    return <ScreenState kind="denied" message="Employee documents aren’t available for your role." />;
+    return (
+      <ScreenContainer>
+        <ScreenState kind="denied" message="Employee documents aren’t available for your role." />
+      </ScreenContainer>
+    );
   }
 
+  const listHeader = (
+    <View>
+      {error != null && (
+        <View style={styles.pad}>
+          <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+            {error}
+          </Text>
+        </View>
+      )}
+      <SectionHeader title={`Employee documents (${docs.length})`} />
+    </View>
+  );
+
   return (
-    <View style={styles.flex}>
-      <ScrollView
-        style={{backgroundColor: tokens.canvas}}
+    <ScreenContainer>
+      <FlatList
+        data={loading && docs.length === 0 ? [] : docs}
+        keyExtractor={doc => doc.id}
+        ListHeaderComponent={listHeader}
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={tokens.textMuted} />}
-      >
-        {error != null && (
-          <View style={styles.pad}>
-            <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
-              {error}
-            </Text>
-          </View>
-        )}
-        <SectionHeader title={`Employee documents (${docs.length})`} />
-        {loading && docs.length === 0 ? (
-          <View style={styles.pad}>
-            <SkeletonList rows={4} />
-          </View>
-        ) : !loading && docs.length === 0 ? (
-          <ScreenState kind="empty" message="No employee documents uploaded yet." />
-        ) : (
-          docs.map(doc => {
-            const pendingAck = doc.requiresAcknowledgment && !doc.acknowledgedAt;
-            return (
-              <ListRow
-                key={doc.id}
-                icon="list"
-                title={doc.title}
-                subtitle={`${doc.employee?.fullName ?? 'Employee'} · ${doc.category} · v${doc.currentVersion}${doc.expiryDate ? ` · Exp ${doc.expiryDate.slice(0, 10)}` : ''}`}
-                meta={doc.acknowledgedAt ? 'Acknowledged' : pendingAck ? 'Needs review' : doc.computedStatus ?? undefined}
-                showChevron
-                accessibilityHint={pendingAck ? 'Opens preview sheet to review and acknowledge document' : 'Opens document details'}
-                onPress={() => setSelectedDoc(doc)}
-              />
-            );
-          })
-        )}
-      </ScrollView>
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={tokens.brandPrimary} />}
+        ListEmptyComponent={
+          loading ? (
+            <View style={styles.pad}>
+              <SkeletonList rows={4} />
+            </View>
+          ) : (
+            <ScreenState kind="empty" message="No employee documents uploaded yet." />
+          )
+        }
+        renderItem={({item: doc}) => {
+          const pendingAck = doc.requiresAcknowledgment && !doc.acknowledgedAt;
+          return (
+            <ListRow
+              icon="list"
+              title={doc.title}
+              subtitle={`${doc.employee?.fullName ?? 'Employee'} · ${doc.category} · v${doc.currentVersion}${doc.expiryDate ? ` · Exp ${doc.expiryDate.slice(0, 10)}` : ''}`}
+              trailing={
+                <StatusTag
+                  label={doc.acknowledgedAt ? 'Acknowledged' : pendingAck ? 'Needs review' : doc.computedStatus ?? 'On file'}
+                  semantic={doc.acknowledgedAt ? 'success' : pendingAck ? 'warning' : 'neutral'}
+                />
+              }
+              showChevron
+              accessibilityHint={pendingAck ? 'Opens preview sheet to review and acknowledge document' : 'Opens document details'}
+              onPress={() => setSelectedDoc(doc)}
+            />
+          );
+        }}
+      />
 
       {selectedDoc != null && (
         <Sheet
@@ -171,13 +187,18 @@ export function HrmsDocumentsScreen(): React.JSX.Element {
       {toastMessage != null && (
         <Toast message={toastMessage} actionLabel="Dismiss" onAction={() => setToastMessage(null)} />
       )}
-    </View>
+    </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: {flex: 1},
-  content: {paddingBottom: spacing['2xl']},
-  pad: {padding: spacing.md},
+  content: {
+    paddingBottom: spacing['2xl'],
+    flexGrow: 1,
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
+  pad: {padding: spacing.base},
   sheetBody: {padding: spacing.base, gap: spacing.sm},
 });

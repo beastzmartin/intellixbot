@@ -14,7 +14,7 @@ import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
 import {
   createHrmsTicket,
@@ -347,7 +347,7 @@ export function HrmsHelpdeskScreen(): React.JSX.Element {
               expanded={ticketMoreOpen}
               onToggle={(): void => setTicketMoreOpen(prev => !prev)}
             >
-              <View style={[styles.switchRow, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+              <View style={[styles.switchRow, {backgroundColor: tokens.surfaceSecondary}]}>
                 <View style={styles.flex}>
                   <Text variant="labelMd" color="primary">
                     Mark ticket confidential
@@ -442,7 +442,7 @@ export function HrmsHelpdeskScreen(): React.JSX.Element {
               ))}
             </ScrollView>
 
-            <View style={[styles.switchRow, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+            <View style={[styles.switchRow, {backgroundColor: tokens.surfaceSecondary}]}>
               <View style={styles.flex}>
                 <Text variant="labelMd" color="primary">
                   Submit anonymously
@@ -481,7 +481,12 @@ export function HrmsHelpdeskScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   chips: {gap: spacing.xs},
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   flex: {flex: 1},
   form: {gap: spacing.md, paddingBottom: spacing.md},
   heroActions: {gap: spacing.sm},
@@ -491,7 +496,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,

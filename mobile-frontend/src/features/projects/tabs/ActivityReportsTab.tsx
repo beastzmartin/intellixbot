@@ -12,7 +12,7 @@ import {useScopedQuery} from '../../../api/scoped';
 import {BarChart, MetricCard, MetricGrid, ProgressBar} from '../../../components/charts';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {spacing} from '../../../design/theme';
+import {sizes, spacing} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {fetchProjectActivity, fetchProjectReports, fetchProjectWorkload} from '../api';
 import {label} from '../logic';
@@ -63,6 +63,13 @@ export function ActivityReportsTab({scope, project, perms}: {scope: ConfirmedSco
 }
 
 const styles = StyleSheet.create({
-  body: {padding: spacing.base, gap: spacing.sm, paddingBottom: spacing.xl * 2},
+  body: {
+    padding: spacing.base,
+    gap: spacing.sm,
+    paddingBottom: spacing.xl * 2,
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   block: {gap: spacing.xs},
 });

@@ -9,6 +9,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsEntityId, NormalizeOptionalId } from '../../../common/dto/id-validators';
 
 export const TEAM_VISIBILITIES = ['ORGANIZATION', 'WORKSPACE', 'PRIVATE'] as const;
 export const TEAM_MEMBER_ROLES = ['LEADER', 'MEMBER'] as const;
@@ -86,11 +87,15 @@ export class UpdateTeamDto {
   visibility?: string;
 
   @ApiPropertyOptional({ description: 'Link/move team to a workspace in the same organization, or null to unmap' })
+  @NormalizeOptionalId()
   @IsOptional()
+  @IsEntityId()
   workspaceId?: string | null;
 
   @ApiPropertyOptional({ description: 'Optional active department inside workspaceId, or null to clear' })
+  @NormalizeOptionalId()
   @IsOptional()
+  @IsEntityId()
   departmentId?: string | null;
 }
 

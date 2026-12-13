@@ -1,205 +1,101 @@
 /**
- * OAuth account link consent screen.
- *
- * Shown when the user signs in with Google and the Google account is linked
- * to an existing ATMP account with a different primary login. The user must
- * choose to link the accounts and prove ownership of the existing account.
- *
- * Sensitive state (challengeId, Google idToken) is held by the coordinator;
- * this screen only reads display-safe info from AuthCoordinatorState.
- *
- * BLOCKED: exact proof flow schema depends on contracts/api/openapi.json.
- * When requiredProof === 'password', a password input is shown.
- * When requiredProof === 'otp', an OTP send→verify flow is used.
- * When requiredProof === 'unknown', we request OTP as the safest fallback.
+ * Standalone Google account link screen, sharing AccountLinkBody /
+ * AccountLinkFooter with LoginScreen's verification <Sheet>.
  */
 
-import React, {useState} from 'react';
-import {
-  View,
-  ScrollView,
-  KeyboardAvoidingView,
-  Platform,
-  StyleSheet,
-} from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import React from 'react';
+import {KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View} from 'react-native';
+import {SafeAreaView} from 'react-native-safe-area-context';
 
-import {Button} from '../../../design/components/Button';
 import {Text} from '../../../design/components/Text';
-import {TextField} from '../../../design/components/TextField';
-import {useTheme} from '../../../design/theme';
-import {OtpInput} from '../components/OtpInput';
+import {spacing, useTheme} from '../../../design/theme';
+import {
+  AccountLinkBody,
+  AccountLinkFooter,
+  useAccountLinkController,
+} from '../components/AuthVerificationPanels';
 import {useAuthFlow} from '../hooks/useAuthFlow';
+
+const OTP_LENGTH = 6;
 
 export function AccountLinkScreen(): React.JSX.Element {
   const tokens = useTheme();
-  const insets = useSafeAreaInsets();
   const {state, actions} = useAuthFlow();
-
-  const [password, setPassword] = useState('');
-  const [otpCode, setOtpCode] = useState('');
-
   const link = state.linkChallengeDisplay;
-  const needsPassword = link?.requiredProof === 'password';
-  const needsOtp = link?.requiredProof === 'otp' || link?.requiredProof === 'unknown';
-
   const isLinkVerify = state.phase === 'link-verify';
 
-  const handleConfirmConsent = () => {
-    // Move to the proof step
-    void actions.confirmLink();
-  };
-
-  const handleSubmitProof = () => {
-    if (needsPassword && password !== '') {
-      void actions.submitLinkProof({password});
-      setPassword('');
-    } else if (needsOtp && otpCode.length === 6) {
-      void actions.submitLinkProof({otpCode});
-      setOtpCode('');
-    }
-  };
+  const controller = useAccountLinkController({
+    isLinkVerify,
+    linkChallengeDisplay: link,
+    otpChannel: state.otpChannel,
+    otpExpiresAt: state.otpExpiresAt,
+    resendAvailableAt: state.resendAvailableAt,
+    submitting: state.submitting,
+    error: state.error,
+    onSubmitProof: actions.submitLinkProof,
+  });
 
   if (link == null) {
-    return <View style={{flex: 1, backgroundColor: tokens.canvas}} />;
+    return <View style={[styles.flex, {backgroundColor: tokens.canvas}]} />;
   }
 
+  const canSubmitProof =
+    (controller.needsPassword && controller.password !== '') ||
+    (controller.needsOtp && controller.otpCode.length === OTP_LENGTH);
+
   return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    <SafeAreaView
+      edges={['top', 'bottom', 'left', 'right']}
+      style={[styles.flex, {backgroundColor: tokens.canvas}]}
     >
-      <ScrollView
-        contentContainerStyle={[
-          styles.container,
-          {
-            backgroundColor: tokens.canvas,
-            paddingTop: insets.top + 16,
-            paddingBottom: insets.bottom + 24,
-          },
-        ]}
-        keyboardShouldPersistTaps="handled"
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        {/* Consent phase */}
-        {!isLinkVerify && (
-          <>
-            <Text variant="headingLg" color="primary" style={styles.title}>
-              Link your accounts
-            </Text>
-            <Text variant="bodyMd" color="secondary" style={styles.body}>
-              A {link.providerLabel} sign-in is already linked to{' '}
-              <Text variant="bodyMd" color="primary">
-                {link.maskedExistingIdentifier}
-              </Text>
-              . Link these accounts so you can sign in with either method.
-            </Text>
-            <Button
-              variant="primary"
-              size="lg"
-              label="Link accounts"
-              onPress={handleConfirmConsent}
-              loading={state.submitting}
-              style={styles.actionButton}
+        <ScrollView
+          contentContainerStyle={styles.container}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Text variant="titleScreen" color="primary" accessibilityRole="header">
+            {isLinkVerify ? 'Confirm your identity' : 'Link your accounts'}
+          </Text>
+
+          <AccountLinkBody
+            isLinkVerify={isLinkVerify}
+            linkChallengeDisplay={link}
+            otpExpiresAt={state.otpExpiresAt}
+            submitting={state.submitting}
+            error={state.error}
+            onResend={actions.resendOtp}
+            controller={controller}
+          />
+
+          <View style={styles.footer}>
+            <AccountLinkFooter
+              isLinkVerify={isLinkVerify}
+              submitting={state.submitting}
+              canSubmitProof={canSubmitProof}
+              onConfirmConsent={() => void actions.confirmLink()}
+              onSubmitProof={controller.handleSubmitProof}
+              onCancel={() => void actions.cancelLink()}
             />
-            <Button
-              variant="ghost"
-              size="lg"
-              label="Cancel — sign in separately"
-              onPress={actions.cancelLink}
-              disabled={state.submitting}
-              style={styles.cancelButton}
-            />
-          </>
-        )}
-
-        {/* Proof phase */}
-        {isLinkVerify && (
-          <>
-            <Text variant="headingLg" color="primary" style={styles.title}>
-              Confirm your identity
-            </Text>
-            <Text variant="bodyMd" color="secondary" style={styles.body}>
-              To link your accounts, verify that you own{' '}
-              <Text variant="bodyMd" color="primary">
-                {link.maskedExistingIdentifier}
-              </Text>
-              .
-            </Text>
-
-            {needsPassword && (
-              <TextField
-                value={password}
-                onChangeText={setPassword}
-                placeholder="Password"
-                secureTextEntry
-                textContentType="password"
-                autoComplete="current-password"
-                editable={!state.submitting}
-                accessibilityLabel="Password for existing account"
-                returnKeyType="done"
-                onSubmitEditing={handleSubmitProof}
-                style={styles.fieldGap}
-              />
-            )}
-
-            {needsOtp && (
-              <OtpInput
-                value={otpCode}
-                onChangeValue={setOtpCode}
-                disabled={state.submitting}
-                autoFocus
-                style={styles.otpInput}
-              />
-            )}
-
-            {state.error != null && (
-              <Text
-                variant="caption"
-                color="danger"
-                style={styles.error}
-                accessibilityLiveRegion="polite"
-                accessibilityRole="alert"
-              >
-                {state.error}
-              </Text>
-            )}
-
-            <Button
-              variant="primary"
-              size="lg"
-              label="Confirm"
-              onPress={handleSubmitProof}
-              loading={state.submitting}
-              disabled={
-                state.submitting ||
-                (needsPassword && password === '') ||
-                (needsOtp && otpCode.length < 6)
-              }
-              style={styles.actionButton}
-            />
-            <Button
-              variant="ghost"
-              size="lg"
-              label="Cancel"
-              onPress={actions.cancelLink}
-              disabled={state.submitting}
-              style={styles.cancelButton}
-            />
-          </>
-        )}
-      </ScrollView>
-    </KeyboardAvoidingView>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  container: {flexGrow: 1, paddingHorizontal: 24},
-  title: {marginTop: 24, marginBottom: 16},
-  body: {marginBottom: 24},
-  fieldGap: {marginBottom: 16},
-  otpInput: {alignSelf: 'center', marginBottom: 16},
-  error: {textAlign: 'center', marginBottom: 8},
-  actionButton: {marginTop: 8},
-  cancelButton: {marginTop: 8},
+  container: {
+    flexGrow: 1,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.xl,
+    gap: spacing.base,
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
+  },
+  footer: {marginTop: spacing.sm},
 });

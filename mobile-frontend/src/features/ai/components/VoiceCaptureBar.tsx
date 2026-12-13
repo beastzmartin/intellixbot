@@ -6,26 +6,29 @@
  * and sends audio solely through the backend transcription endpoint.
  */
 
-import React, {useCallback, useState} from 'react';
-import {StyleSheet, View} from 'react-native';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {ActivityIndicator, StyleSheet, View} from 'react-native';
 
 import {useScopedQuery} from '../../../api/scoped';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
 import {Icon} from '../../../design/components/Icon';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import type {RecordedAudioPayload} from '../../../infrastructure/audio';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {useVoiceRecorder} from '../recording/useVoiceRecorder';
 import {transcribeRecordedAudio} from '../transcription/transcriptionService';
 import {fetchVoiceCapabilities, languageChips, voiceAvailability, type VoiceCapabilities} from '../voice/voiceCapabilities';
 
+export type VoiceCaptureUiState = 'idle' | 'recording' | 'paused' | 'recorded' | 'transcribing' | 'error';
+
 interface Props {
   scope: ConfirmedScope;
   limits: {maxAudioBytes: number; maxAudioSeconds: number};
   disabled?: boolean;
   onTranscribed: (text: string) => void;
+  onStateChange?: (state: VoiceCaptureUiState) => void;
   transcribeOverride?: (
     scope: ConfirmedScope,
     audio: RecordedAudioPayload,
@@ -44,6 +47,7 @@ export function VoiceCaptureBar({
   limits,
   disabled = false,
   onTranscribed,
+  onStateChange,
   transcribeOverride,
 }: Props): React.JSX.Element {
   const tokens = useTheme();
@@ -59,6 +63,23 @@ export function VoiceCaptureBar({
   const [language, setLanguage] = useState('auto');
   const [transcribing, setTranscribing] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const justTranscribedRef = useRef(false);
+
+  const effectiveError = recorder.error ?? statusError;
+  useEffect(() => {
+    if (onStateChange == null) {
+      return;
+    }
+    if (transcribing) {
+      onStateChange('transcribing');
+    } else if (effectiveError != null) {
+      onStateChange('error');
+    } else if (recorder.state === 'idle' && justTranscribedRef.current) {
+      justTranscribedRef.current = false;
+    } else {
+      onStateChange(recorder.state);
+    }
+  }, [onStateChange, transcribing, effectiveError, recorder.state]);
 
   const handleTranscribe = useCallback(async () => {
     if (recorder.audio == null || transcribing) {
@@ -70,8 +91,10 @@ export function VoiceCaptureBar({
       if (transcribeOverride != null) {
         const res = await transcribeOverride(scope, recorder.audio, language);
         if (res.ok && res.text != null) {
-          onTranscribed(res.text);
+          justTranscribedRef.current = true;
           await recorder.discard();
+          setTranscribing(false);
+          onTranscribed(res.text);
         } else {
           setStatusError(res.error ?? 'Transcription failed.');
         }
@@ -80,8 +103,10 @@ export function VoiceCaptureBar({
 
       const res = await transcribeRecordedAudio(scope, recorder.audio, language);
       if (res.ok && res.result != null) {
-        onTranscribed(res.result.text);
+        justTranscribedRef.current = true;
         await recorder.discard();
+        setTranscribing(false);
+        onTranscribed(res.result.text);
       } else {
         setStatusError(res.error ?? 'Transcription failed.');
       }
@@ -91,11 +116,27 @@ export function VoiceCaptureBar({
   }, [recorder, transcribing, transcribeOverride, scope, language, onTranscribed]);
 
   return (
-    <View style={[styles.container, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
+    <View
+      style={[
+        styles.container,
+        {
+          backgroundColor: tokens.surface,
+          borderColor:
+            recorder.state === 'recording'
+              ? tokens.semanticDanger
+              : recorder.state === 'paused'
+                ? tokens.semanticWarning
+                : tokens.hairline,
+        },
+      ]}
+    >
       <View style={styles.topRow}>
-        <Text variant="labelSm" color="secondary">
-          Voice note
-        </Text>
+        <View style={styles.titleRow}>
+          <Icon name="mic" size={14} color={tokens.textSecondary} />
+          <Text variant="labelSm" color="secondary">
+            Voice note
+          </Text>
+        </View>
         <View style={styles.langRow}>
           {LANGUAGES.map(l => (
             <Chip
@@ -115,7 +156,7 @@ export function VoiceCaptureBar({
         </Text>
       )}
 
-      {availability.kind === 'cloud' && recorder.state === 'idle' && (
+      {availability.kind === 'cloud' && recorder.state === 'idle' && !transcribing && (
         <View style={styles.controlsRow}>
           <Button
             label={recorder.recorderAvailable ? 'Record voice' : 'Mic unavailable'}
@@ -123,7 +164,10 @@ export function VoiceCaptureBar({
             size="sm"
             variant="secondary"
             disabled={disabled || !recorder.recorderAvailable}
-            onPress={() => void recorder.start()}
+            onPress={() => {
+              setStatusError(null);
+              void recorder.start();
+            }}
           />
           <Button
             label={recorder.pickerAvailable ? 'Upload audio' : 'File picker unavailable'}
@@ -131,14 +175,17 @@ export function VoiceCaptureBar({
             size="sm"
             variant="ghost"
             disabled={disabled || !recorder.pickerAvailable}
-            onPress={() => void recorder.pickFile()}
+            onPress={() => {
+              setStatusError(null);
+              void recorder.pickFile();
+            }}
           />
         </View>
       )}
 
-      {(recorder.state === 'recording' || recorder.state === 'paused') && (
+      {(recorder.state === 'recording' || recorder.state === 'paused') && !transcribing && (
         <View style={styles.controlsRow}>
-          <View style={styles.recStatus}>
+          <View style={styles.recStatus} accessibilityLiveRegion="polite">
             <Icon
               name={recorder.state === 'recording' ? 'mic' : 'pause'}
               size={14}
@@ -157,42 +204,88 @@ export function VoiceCaptureBar({
             <Button label="Resume" icon="play" size="sm" variant="secondary" onPress={() => void recorder.resume()} />
           )}
           <Button label="Stop" icon="stop" size="sm" variant="primary" onPress={() => void recorder.stop()} />
-          <Button label="Cancel" size="sm" variant="ghost" onPress={() => void recorder.discard()} />
+          <Button
+            label="Cancel"
+            icon="trash"
+            size="sm"
+            variant="ghost"
+            onPress={() => {
+              setStatusError(null);
+              void recorder.discard();
+            }}
+          />
         </View>
       )}
 
-      {availability.kind === 'cloud' && recorder.state === 'idle' && (
+      {availability.kind === 'cloud' && recorder.state === 'idle' && !transcribing && (
         <Text variant="bodySm" color="secondary">
           Text appears after you stop recording.{availability.disclosure != null ? ` ${availability.disclosure}` : ''}
         </Text>
       )}
 
-      {recorder.state === 'recorded' && recorder.audio != null && (
+      {transcribing && (
+        <View style={styles.transcribingRow} accessibilityLiveRegion="polite">
+          <ActivityIndicator size="small" color={tokens.brandPrimary} />
+          <Text variant="labelMd" color="primary" style={styles.flexOne}>
+            Transcribing voice note...
+          </Text>
+          <Text variant="monoSm" color="muted">
+            {recorder.audio != null ? formatSeconds(recorder.audio.durationSeconds) : ''}
+          </Text>
+        </View>
+      )}
+
+      {recorder.state === 'recorded' && recorder.audio != null && !transcribing && (
         <View style={styles.controlsRow}>
           <Text variant="bodySm" color="secondary" style={styles.flexOne} numberOfLines={1}>
             {recorder.audio.fileName} ({formatSeconds(recorder.audio.durationSeconds)})
           </Text>
-          <Button
-            label="Transcribe"
-            size="sm"
-            variant="primary"
-            loading={transcribing}
-            onPress={() => void handleTranscribe()}
-          />
+          {statusError == null ? (
+            <Button
+              label="Transcribe"
+              icon="sparkles"
+              size="sm"
+              variant="primary"
+              onPress={() => void handleTranscribe()}
+            />
+          ) : (
+            <Button
+              label="Retry"
+              icon="refresh"
+              size="sm"
+              variant="secondary"
+              onPress={() => void handleTranscribe()}
+            />
+          )}
           <Button
             label="Discard"
+            icon="trash"
             size="sm"
             variant="ghost"
-            disabled={transcribing}
-            onPress={() => void recorder.discard()}
+            onPress={() => {
+              setStatusError(null);
+              void recorder.discard();
+            }}
           />
         </View>
       )}
 
-      {(recorder.error ?? statusError) != null && (
-        <Text variant="bodySm" color="danger">
-          {recorder.error ?? statusError}
-        </Text>
+      {effectiveError != null && (
+        <View style={styles.errorRow} accessibilityLiveRegion="polite">
+          <Icon name="alert" size={14} color={tokens.semanticDanger} />
+          <Text variant="bodySm" color="danger" style={styles.flexOne}>
+            {effectiveError}
+          </Text>
+          {recorder.error != null && recorder.state === 'idle' && recorder.recorderAvailable && (
+            <Button
+              label="Retry"
+              icon="refresh"
+              size="sm"
+              variant="ghost"
+              onPress={() => void recorder.start()}
+            />
+          )}
+        </View>
       )}
     </View>
   );
@@ -200,10 +293,15 @@ export function VoiceCaptureBar({
 
 const styles = StyleSheet.create({
   container: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
     padding: spacing.md,
     gap: spacing.sm,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
   topRow: {
     flexDirection: 'row',
@@ -222,6 +320,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: spacing.sm,
+  },
+  transcribingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  errorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
   recStatus: {
     flexDirection: 'row',

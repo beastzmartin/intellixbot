@@ -16,6 +16,7 @@ import { formatDateKeyInTz } from '../../hrms/domain/workforce-calculator';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { EffectiveAttendancePolicy } from '../domain/attendance-calculator';
 import {
@@ -73,6 +74,7 @@ export class AttendanceVerificationService {
     @Optional() private readonly approvalEngine?: ApprovalEngineService,
     @Optional() private readonly reconciliation?: AttendanceReconciliationService,
     @Optional() private readonly channels?: AttendanceChannelsService,
+    @Optional() private readonly tenantSecurity?: TenantSecurityService,
   ) {}
 
   private async emitOutboxSafe(
@@ -1292,6 +1294,34 @@ export class AttendanceVerificationService {
   // 6. Automated Evidence Retention Cleanup (Preserves Derived Outcomes & Logs)
   // ---------------------------------------------------------------------------
 
+  async purgeExpiredSelfieEvidenceForWorkspace(
+    actorId: string,
+    workspaceId: string,
+  ): Promise<{ purgedCount: number; preservedHoldCount: number }> {
+    if (!workspaceId) {
+      throw new ForbiddenException({
+        code: 'WORKSPACE_ACCESS_DENIED',
+        message: 'A valid workspaceId is required to purge expired selfie evidence.',
+      });
+    }
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertAdministrativeAction(
+        actorId,
+        workspaceId,
+        [PermissionKey.ATTENDANCE_MANAGE],
+        {
+          action: 'attendance.selfie_retention_purge_triggered',
+          resourceType: 'stored_file_asset',
+          resourceId: workspaceId,
+        },
+      );
+    } else {
+      await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    }
+    await this.entitlements?.assertAttendanceAccess(workspaceId, 'WRITE');
+    return this.purgeExpiredSelfieEvidence(workspaceId, actorId);
+  }
+
   async purgeExpiredSelfieEvidence(workspaceId?: string, actorId?: string): Promise<{ purgedCount: number; preservedHoldCount: number }> {
     if (!this.storage || typeof (this.prisma as any).storedFileAsset?.findMany !== 'function') {
       return { purgedCount: 0, preservedHoldCount: 0 };
@@ -1351,7 +1381,10 @@ export class AttendanceVerificationService {
         .catch(() => null);
       await this.prisma.attendancePunchEvent
         .updateMany({
-          where: { selfieAssetId: asset.id },
+          where: {
+            selfieAssetId: asset.id,
+            ...(workspaceId ? { workspaceId } : asset.workspaceId ? { workspaceId: asset.workspaceId } : {}),
+          },
           data: { selfiePurgedAt: now },
         })
         .catch(() => null);

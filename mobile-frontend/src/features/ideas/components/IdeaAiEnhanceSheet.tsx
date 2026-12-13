@@ -15,7 +15,7 @@ import {Chip} from '../../../design/components/Chip';
 import {Sheet} from '../../../design/components/Sheet';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {
   fetchIdeaDiscussionSummary,
@@ -353,7 +353,6 @@ const styles = StyleSheet.create({
   flexOne: {flex: 1},
   compareWrap: {gap: spacing.sm, marginTop: spacing.xs},
   compareBox: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
     padding: spacing.md,
     gap: 4,

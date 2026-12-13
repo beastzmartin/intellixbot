@@ -145,21 +145,52 @@ export interface PunchRequestOptions {
   readonly notes?: string | undefined;
 }
 
-/** Check-in/out answers include `employee` but not `user`; the same schema covers both. */
-export function checkIn(scope: ConfirmedScope, opts?: PunchRequestOptions): Promise<ScopedWriteResult<AttendanceRecord>> {
-  return scopedWrite(scope, apiPaths.workspaceAttendanceCheckIn(scope.workspaceId), AttendanceRecordSchema, {
+/** Whitelist only CheckInDto / CheckOutDto properties so client-only flags (e.g. allowOffline) never reach ValidationPipe. */
+export function pickPunchRequestBody(opts?: PunchRequestOptions): PunchRequestOptions {
+  if (opts == null) {
+    return {};
+  }
+  return {
+    ...(opts.workMode !== undefined ? {workMode: opts.workMode} : {}),
+    ...(opts.method !== undefined ? {method: opts.method} : {}),
+    ...(opts.qrToken !== undefined ? {qrToken: opts.qrToken} : {}),
+    ...(opts.selfieAssetId !== undefined ? {selfieAssetId: opts.selfieAssetId} : {}),
+    ...(opts.captureChallengeId !== undefined ? {captureChallengeId: opts.captureChallengeId} : {}),
+    ...(opts.accessibilityFallback !== undefined ? {accessibilityFallback: opts.accessibilityFallback} : {}),
+    ...(opts.accessibilityReason !== undefined ? {accessibilityReason: opts.accessibilityReason} : {}),
+    ...(opts.latitude !== undefined ? {latitude: opts.latitude} : {}),
+    ...(opts.longitude !== undefined ? {longitude: opts.longitude} : {}),
+    ...(opts.accuracyMeters !== undefined ? {accuracyMeters: opts.accuracyMeters} : {}),
+    ...(opts.isMocked !== undefined ? {isMocked: opts.isMocked} : {}),
+    ...(opts.clientRecordedAt !== undefined ? {clientRecordedAt: opts.clientRecordedAt} : {}),
+    ...(opts.deviceId !== undefined ? {deviceId: opts.deviceId} : {}),
+    ...(opts.platform !== undefined ? {platform: opts.platform} : {}),
+    ...(opts.idempotencyKey !== undefined ? {idempotencyKey: opts.idempotencyKey} : {}),
+    ...(opts.clientEventId !== undefined ? {clientEventId: opts.clientEventId} : {}),
+    ...(opts.notes !== undefined ? {notes: opts.notes} : {}),
+  };
+}
+
+function submitPunch(
+  scope: ConfirmedScope,
+  path: string,
+  opts?: PunchRequestOptions,
+): Promise<ScopedWriteResult<AttendanceRecord>> {
+  const body = pickPunchRequestBody(opts);
+  return scopedWrite(scope, path, AttendanceRecordSchema, {
     method: 'POST',
-    body: opts ?? {},
-    ...(opts?.idempotencyKey ? {idempotencyKey: opts.idempotencyKey} : {}),
+    body,
+    ...(body.idempotencyKey ? {idempotencyKey: body.idempotencyKey} : {}),
   });
 }
 
+/** Check-in/out answers include `employee` but not `user`; the same schema covers both. */
+export function checkIn(scope: ConfirmedScope, opts?: PunchRequestOptions): Promise<ScopedWriteResult<AttendanceRecord>> {
+  return submitPunch(scope, apiPaths.workspaceAttendanceCheckIn(scope.workspaceId), opts);
+}
+
 export function checkOut(scope: ConfirmedScope, opts?: PunchRequestOptions): Promise<ScopedWriteResult<AttendanceRecord>> {
-  return scopedWrite(scope, apiPaths.workspaceAttendanceCheckOut(scope.workspaceId), AttendanceRecordSchema, {
-    method: 'POST',
-    body: opts ?? {},
-    ...(opts?.idempotencyKey ? {idempotencyKey: opts.idempotencyKey} : {}),
-  });
+  return submitPunch(scope, apiPaths.workspaceAttendanceCheckOut(scope.workspaceId), opts);
 }
 
 export const OfflineSyncResponseSchema = z.object({
@@ -871,9 +902,12 @@ export function deriveTodayState(
 ): TodayState {
   const sorted = [...records].sort((a, b) => (serverDayKey(b.date) ?? '').localeCompare(serverDayKey(a.date) ?? ''));
   const window = new Set([yesterdayKey, todayKey, tomorrowKey]);
+  const OPEN_LIVE_STATES = new Set(['WORKING', 'ON_BREAK', 'PENDING_VERIFICATION']);
   const isOpenRecord = (r: AttendanceRecord): boolean => {
-    if (r.liveState === 'WORKING' || r.liveState === 'ON_BREAK' || r.liveState === 'PENDING_VERIFICATION') {
-      return true;
+    // The server's live state is authoritative: it already rules out a check-in too old to break or check out
+    // from (reported as MISSING_PUNCH), which the raw fields below would still call open (UIX-026).
+    if (r.liveState != null && r.liveState !== '') {
+      return OPEN_LIVE_STATES.has(r.liveState);
     }
     if (r.sessions?.some(s => s.endedAt == null)) {
       return true;
@@ -897,8 +931,8 @@ export function deriveTodayState(
   if (today.checkInAt != null && today.checkOutAt != null) {
     return {kind: 'checked-out', record: today};
   }
-  if (today.checkInAt == null) {
-    // e.g. ON_LEAVE / HOLIDAY / ABSENT entered by an administrator
+  if (today.checkInAt == null || today.liveState === 'MISSING_PUNCH') {
+    // e.g. ON_LEAVE / HOLIDAY / ABSENT entered by an administrator, or a check-in left open too long
     return {kind: 'recorded', record: today};
   }
   return {kind: 'checked-in', record: today};

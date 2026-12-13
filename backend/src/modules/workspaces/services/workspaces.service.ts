@@ -640,7 +640,11 @@ export class WorkspacesService {
           .catch(() => null);
       }
 
-      this.authz.invalidatePermissionCache?.(workspaceId);
+      if (this.authz.invalidateAndNotify) {
+        await this.authz.invalidateAndNotify(workspaceId, undefined, userId, 'WORKSPACE_UPDATED', true);
+      } else {
+        this.authz.invalidatePermissionCache?.(workspaceId);
+      }
 
       await this.audit.logEvent({
         userId,
@@ -912,7 +916,11 @@ export class WorkspacesService {
       },
     });
 
-    this.authz.invalidatePermissionCache?.(workspaceId);
+    if (this.authz.invalidateAndNotify) {
+      await this.authz.invalidateAndNotify(workspaceId, undefined, userId, 'WORKSPACE_ARCHIVED', true);
+    } else {
+      this.authz.invalidatePermissionCache?.(workspaceId);
+    }
 
     await this.audit.logEvent({
       userId,
@@ -941,7 +949,11 @@ export class WorkspacesService {
       },
     });
 
-    this.authz.invalidatePermissionCache?.(workspaceId);
+    if (this.authz.invalidateAndNotify) {
+      await this.authz.invalidateAndNotify(workspaceId, undefined, userId, 'WORKSPACE_RESTORED', true);
+    } else {
+      this.authz.invalidatePermissionCache?.(workspaceId);
+    }
 
     await this.audit.logEvent({
       userId,
@@ -1100,7 +1112,11 @@ export class WorkspacesService {
       }
     });
 
-    this.authz.invalidatePermissionCache?.(workspaceId);
+    if (this.authz.invalidateAndNotify) {
+      await this.authz.invalidateAndNotify(workspaceId, undefined, userId, 'OWNERSHIP_TRANSFERRED', true);
+    } else {
+      this.authz.invalidatePermissionCache?.(workspaceId);
+    }
 
     await this.audit.logEvent({
       userId,
@@ -1766,7 +1782,11 @@ export class WorkspacesService {
           .catch(() => null);
       }
 
-      this.authz.invalidatePermissionCache?.(workspaceId);
+      if (this.authz.invalidateAndNotify) {
+        await this.authz.invalidateAndNotify(workspaceId, undefined, userId, 'WORKSPACE_SETTINGS_UPDATED', true);
+      } else {
+        this.authz.invalidatePermissionCache?.(workspaceId);
+      }
 
       await this.audit.logEvent({
         userId,

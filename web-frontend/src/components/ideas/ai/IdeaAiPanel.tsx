@@ -9,7 +9,6 @@ import React, { useEffect, useState } from 'react';
 import { Check, ClipboardCopy, FolderPlus, ListChecks, MessagesSquare, RotateCcw, Search, Wand2 } from 'lucide-react';
 import { AiError, AiLoading, AiMetaLine, AiNotice, LinesField, aiInputClass } from '@/components/ai/AiParts';
 import { ProjectFormModal } from '@/components/projects/ProjectFormModal';
-import { AiTaskCreatorDialog } from '@/components/tasks/ai/AiTaskCreatorDialog';
 import { Button } from '@/components/ui/Button';
 import {
   ActionResponse,
@@ -26,6 +25,10 @@ import { Idea, ideasApi } from '@/lib/api/ideas.api';
 import { ACTION_HINTS, ACTION_LABELS, RELATION_LABELS, actionText, applyResult, composeProposal } from '@/lib/ideas/ai-ideas';
 import { cn } from '@/lib/utils';
 import { Markdown, errorText } from '../IdeaShared';
+import dynamic from 'next/dynamic';
+
+// The task form is large; it loads the first time it is opened, not with this page
+const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
 
 interface Props {
   workspaceId: string;
@@ -173,6 +176,17 @@ export function IdeaAiPanel({ workspaceId, idea, onChanged, onOpenIdea }: Props)
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [workError, setWorkError] = useState('');
   const [workNotice, setWorkNotice] = useState('');
+  /** Tasks made from this idea's plan are linked back to it, whether one was assigned from the form or several created from the AI list. */
+  const linkCreated = async (ids: string[]) => {
+    if (!ids.length || !plan) return;
+    try {
+      await aiIdeasApi.linkTasks(workspaceId, idea.id, { taskIds: ids, confirmShare: plan.requiresShareConfirmation ? shareOk : undefined });
+      setWorkNotice(`${ids.length} ${ids.length === 1 ? 'task' : 'tasks'} created and linked to this idea.`);
+      onChanged();
+    } catch (e) {
+      setWorkError(`The tasks were created, but the idea could not be linked: ${errorText(e)}`);
+    }
+  };
   const [proposal, setProposal] = useState<{ proposal: ProjectProposal; canCreateProject: boolean; meta: AiResultMeta } | null>(null);
   const [projectOpen, setProjectOpen] = useState(false);
 
@@ -513,24 +527,18 @@ export function IdeaAiPanel({ workspaceId, idea, onChanged, onOpenIdea }: Props)
       </Section>
 
       {creatorOpen && plan && (
-        <AiTaskCreatorDialog
+        <AdvancedAddTaskModal
           isOpen
           workspaceId={workspaceId}
-          initialInstruction={plan.instruction}
+          aiStart={{ instruction: plan.instruction, autoRun: true }}
           defaultProjectId={plan.projectId}
           defaultDepartmentId={plan.departmentId}
           onClose={() => setCreatorOpen(false)}
-          onCreated={async (result) => {
-            const ids = result.created.map((c) => c.taskId);
-            if (!ids.length) return;
-            try {
-              await aiIdeasApi.linkTasks(workspaceId, idea.id, { taskIds: ids, confirmShare: plan.requiresShareConfirmation ? shareOk : undefined });
-              setWorkNotice(`${ids.length} ${ids.length === 1 ? 'task' : 'tasks'} created and linked to this idea.`);
-              onChanged();
-            } catch (e) {
-              setWorkError(`The tasks were created, but the idea could not be linked: ${errorText(e)}`);
-            }
+          // One task filled into the form and assigned, or several AI tasks created from the list: link either way
+          onTaskCreated={(task) => {
+            if (task?.id) void linkCreated([task.id]);
           }}
+          onAiCreated={(result) => void linkCreated(result.created.map((c) => c.taskId))}
         />
       )}
       {projectOpen && proposal && (

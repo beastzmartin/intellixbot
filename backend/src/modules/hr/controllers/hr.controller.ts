@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Optional,
   Post,
@@ -39,6 +40,8 @@ import {
 } from '../dto/attendance-calendar.dto';
 import { AttendanceVerificationService, RequestVerificationContext } from '../services/attendance-verification.service';
 import { LeaveService } from '../services/leave.service';
+import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { AuthorizationService } from '../../rbac/services/authorization.service';
 import {
   AppealVerificationReviewDto,
   BulkAttendanceCorrectionDto,
@@ -79,6 +82,7 @@ export class HrController {
     @Optional() private readonly reconciliation?: AttendanceReconciliationService,
     @Optional() private readonly commandCenter?: AttendanceCommandCenterService,
     @Optional() private readonly calendarService?: AttendanceCalendarService,
+    @Optional() private readonly authz?: AuthorizationService,
   ) {}
 
   private extractReqContext(
@@ -780,9 +784,18 @@ export class HrController {
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
   ) {
-    await this.attendanceService.getAttendanceSettings(userId, workspaceId);
-    if (!this.verificationService) return { purgedCount: 0, preservedHoldCount: 0 };
-    return this.verificationService.purgeExpiredSelfieEvidence(workspaceId, userId);
+    if (!this.verificationService) {
+      if (this.authz) {
+        await this.authz.assertPermission(userId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+      } else {
+        throw new ForbiddenException({
+          code: 'ATTENDANCE_PURGE_FORBIDDEN',
+          message: 'Administrator permission is required to purge expired selfie evidence.',
+        });
+      }
+      return { purgedCount: 0, preservedHoldCount: 0 };
+    }
+    return this.verificationService.purgeExpiredSelfieEvidenceForWorkspace(userId, workspaceId);
   }
 
   @Get('attendance/:recordId/verification-timeline')

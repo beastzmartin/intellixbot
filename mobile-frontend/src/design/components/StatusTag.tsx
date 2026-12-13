@@ -25,7 +25,7 @@ export function StatusTag({
     success: theme.semanticSuccessSurface,
     warning: theme.semanticWarningSurface,
     danger: theme.semanticDangerSurface,
-    neutral: theme.surfaceElevated,
+    neutral: theme.surfaceTertiary,
   };
 
   const textColors: Record<StatusSemantic, string> = {

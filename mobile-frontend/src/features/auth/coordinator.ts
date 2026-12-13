@@ -45,6 +45,7 @@ import type {AuthCoordinatorListener, AuthCoordinatorState, AuthProvider} from '
 const INITIAL_STATE: AuthCoordinatorState = {
   phase: 'idle',
   providers: null,
+  registrationEnabled: true,
   maskedDestination: null,
   otpChannel: null,
   otpExpiresAt: null,
@@ -106,6 +107,7 @@ class AuthCoordinatorImpl {
         ...INITIAL_STATE,
         phase: 'method-picker',
         providers: [],
+        registrationEnabled: false,
         error: this._errorMessage(result),
       });
       return;
@@ -117,7 +119,8 @@ class AuthCoordinatorImpl {
       {id: 'email_otp', enabled: p.emailOtp},
       {id: 'google', enabled: p.google},
     ];
-    this._emit({...INITIAL_STATE, phase: 'method-picker', providers});
+    const registrationEnabled = p.registration !== false && p.registrationEnabled !== false;
+    this._emit({...INITIAL_STATE, phase: 'method-picker', providers, registrationEnabled});
   }
 
   selectWhatsApp(): void {

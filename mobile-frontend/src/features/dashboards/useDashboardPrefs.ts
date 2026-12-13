@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useState} from 'react';
 
 import {getPersistentStorage} from '../../infrastructure/offline/storageAdapter';
-import type {ConfirmedScope} from '../workspaces/types';
+import type {AppModule, ConfirmedScope} from '../workspaces/types';
 
 export type HomeSectionId = 'glance' | 'attendance' | 'needs_you' | 'insights';
 
@@ -22,13 +22,28 @@ export interface HomeDashboardPrefs {
   readonly order: ReadonlyArray<HomeSectionId>;
   readonly hidden: ReadonlyArray<HomeSectionId>;
   readonly defaultInsightsExpanded: boolean;
+  /** True once the person reordered sections; until then the active module decides the order (DEC-336). */
+  readonly customOrder: boolean;
 }
 
 export const DEFAULT_DASHBOARD_PREFS: HomeDashboardPrefs = {
   order: ['glance', 'attendance', 'needs_you', 'insights'],
   hidden: [],
   defaultInsightsExpanded: false,
+  customOrder: false,
 };
+
+/** Section order per active module (DEC-336): the module's own section comes first. */
+export const MODULE_SECTION_ORDER: Readonly<Record<AppModule, ReadonlyArray<HomeSectionId>>> = {
+  tasks: ['glance', 'needs_you', 'attendance', 'insights'],
+  attendance: ['attendance', 'needs_you', 'glance', 'insights'],
+  hrms: ['needs_you', 'attendance', 'glance', 'insights'],
+};
+
+/** The order Home renders: the person's own order once they changed it, otherwise the module default. */
+export function effectiveSectionOrder(prefs: HomeDashboardPrefs, activeModule: AppModule): ReadonlyArray<HomeSectionId> {
+  return prefs.customOrder ? prefs.order : MODULE_SECTION_ORDER[activeModule];
+}
 
 function storageKey(scope: ConfirmedScope): string {
   return `atmp.home.dashboard-prefs.v1:${scope.accountId}:${scope.workspaceId}`;
@@ -54,10 +69,14 @@ export function normalizeDashboardPrefs(raw: unknown): HomeDashboardPrefs {
   }
   const rawHidden = Array.isArray(obj.hidden) ? obj.hidden.filter((id): id is HomeSectionId => typeof id === 'string' && validIds.has(id as HomeSectionId)) : [];
   const hidden = Array.from(new Set(rawHidden));
+  // Prefs saved before DEC-336 have no flag: an order that differs from the default was chosen by the person.
+  const customOrder =
+    obj.customOrder === true || (obj.customOrder !== false && order.some((id, i) => id !== DEFAULT_DASHBOARD_PREFS.order[i]));
   return {
     order,
     hidden,
     defaultInsightsExpanded: obj.defaultInsightsExpanded === true,
+    customOrder,
   };
 }
 
@@ -85,7 +104,8 @@ export function reorderHomeSection(
 export function useDashboardPrefs(scope: ConfirmedScope): {
   prefs: HomeDashboardPrefs;
   toggleVisible: (id: HomeSectionId) => void;
-  moveSection: (id: HomeSectionId, delta: -1 | 1) => void;
+  /** `base` is the order on screen (the module default until the person reorders). */
+  moveSection: (id: HomeSectionId, delta: -1 | 1, base?: ReadonlyArray<HomeSectionId>) => void;
   setDefaultInsightsExpanded: (expanded: boolean) => void;
   resetPrefs: () => void;
 } {
@@ -134,10 +154,11 @@ export function useDashboardPrefs(scope: ConfirmedScope): {
   );
 
   const moveSection = useCallback(
-    (id: HomeSectionId, delta: -1 | 1) => {
+    (id: HomeSectionId, delta: -1 | 1, base?: ReadonlyArray<HomeSectionId>) => {
       persist(prev => ({
         ...prev,
-        order: reorderHomeSection(prev.order, id, delta),
+        customOrder: true,
+        order: reorderHomeSection(prev.customOrder ? prev.order : base ?? prev.order, id, delta),
       }));
     },
     [persist],

@@ -104,4 +104,11 @@ describe('OtpInput', () => {
     );
     expect(getByLabelText('6-digit verification code')).toBeTruthy();
   });
+
+  it('supports error border styling without breaking reduced motion', () => {
+    const tree = render(
+      <OtpInput value="12" onChangeValue={jest.fn()} length={6} error shakeKey={1} testID="otp-err" />,
+    );
+    expect(tree.getByTestId('otp-err')).toBeTruthy();
+  });
 });

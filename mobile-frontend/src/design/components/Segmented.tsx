@@ -20,11 +20,12 @@ export function Segmented<T extends string>({
   accessibilityLabel?: string | undefined;
 }): React.JSX.Element {
   const tokens = useTheme();
+  const activeBackground = tokens.surface === tokens.surfaceSecondary ? tokens.surfaceElevated : tokens.surface;
   return (
     <View
       accessibilityRole="tablist"
       accessibilityLabel={accessibilityLabel}
-      style={[styles.wrap, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}, style]}
+      style={[styles.wrap, {backgroundColor: tokens.surfaceSecondary}, style]}
     >
       {options.map(o => {
         const selected = o.value === value;
@@ -34,7 +35,14 @@ export function Segmented<T extends string>({
             accessibilityRole="tab"
             accessibilityState={{selected}}
             onPress={() => onChange(o.value)}
-            style={({pressed}) => [styles.item, selected ? {backgroundColor: tokens.surface, borderColor: tokens.borderDefault} : pressed ? {backgroundColor: tokens.surfacePressed} : null]}
+            style={({pressed}) => [
+              styles.item,
+              selected
+                ? {backgroundColor: activeBackground, borderColor: tokens.borderSubtle, borderWidth: hairlineWidth}
+                : pressed
+                  ? {backgroundColor: tokens.surfacePressed}
+                  : null,
+            ]}
           >
             <Text variant="labelSm" color={selected ? 'primary' : 'secondary'}>
               {o.label}
@@ -49,19 +57,18 @@ export function Segmented<T extends string>({
 const styles = StyleSheet.create({
   wrap: {
     flexDirection: 'row',
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
-    padding: 2,
+    padding: 3,
+    gap: 2,
     marginHorizontal: spacing.base,
     marginVertical: spacing.sm,
   },
   item: {
     flex: 1,
-    minHeight: 36,
+    minHeight: 42,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: radius.sm,
-    borderWidth: hairlineWidth,
-    borderColor: 'transparent',
+    borderRadius: radius.md - 2,
+    paddingHorizontal: spacing.sm,
   },
 });

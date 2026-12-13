@@ -24,7 +24,8 @@
 ### 1.1 Workspace Home — `features/workspaces/screens/WorkspaceHomeScreen.tsx` + `features/dashboards/components/HomeDashboard.tsx`
 - Job: "What needs me today in this workspace?"
 - First viewport: header (switcher, search, notifications, avatar), hero metric, needs-you items.
-- Layout: per `MOBILE_DASHBOARD_WIDGETS.md` §2: hero → needs you → today at a glance → attendance → insights (collapsed) → quick access → "More workspace tools" grouped rows (Productivity & views, Insights & operations).
+- Layout (DEC-336): greeting → hero chosen by the active module (Tasks: Today's focus; Attendance: attendance command center; HRMS: HRMS Hub for HR admins, Manager Hub for approvers, My HR Portal for members, never Team attendance) → sections in module order until the person reorders (`MODULE_SECTION_ORDER`: tasks glance first, attendance attendance first, HRMS needs-you first) → "All tools" row to More. No "More workspace tools" list.
+- Data rules (DEC-336): `GET /me/analytics` only with `analytics.personal` (never guests/clients; the glance section hides without it); no location-tracking snapshot on mount.
 - Components: `HeroMetricCard` (`PROPOSED`), `MetricGrid`, `TodayAttendanceCard`, `TaskRowItem`, `ListGroup`/`ListRow`, `Sheet` (Customize home).
 - Data: `useHomeDashboard` (`dashboard-summary`, `me/tasks?filter=upcoming`), `useTodayAttendance`, approvals dashboard, announcements, checklist card.
 - Permissions: each block gated (capabilities + `enabledModules`; see nav §1.1).
@@ -47,6 +48,17 @@
 
 ### 1.6 Saved views — `features/daily/screens/SavedViewsScreens.tsx` (`SavedViewsScreen`, `ViewTasksScreen`)
 - List of saved views; view shows tasks with the view's filters as read-only chips.
+
+### 1.7 More hub — `features/workspaces/screens/MoreHubScreen.tsx` + `features/workspaces/moreHub.ts` (DEC-336)
+- Job: "Where is everything that is not a tab?"
+- First viewport: search field, the active module's shortcuts group.
+- Layout: search → groups in order: `<Module> shortcuts` (Tasks tools / Attendance, leave & field / People & HR), Productivity, the other module groups, Dashboards & reports, Workspace administration (admin capabilities only), Account & notifications.
+- Components: `SearchField`, `ListGroup`/`ListRow`, `ScreenState` (`empty-search`).
+- Data: none of its own (capabilities + `/me/context` snapshot for the received-invitations count).
+- Permissions: every row has a capability (`buildMoreHub`); Directory is offered unless the Teams read was refused, else the HRMS directory.
+
+### 1.8 Workspace admin viewers — `features/workspaces/screens/WorkspaceAdminScreens.tsx` (DEC-336)
+- Roles (`roles.read`, `GET /workspaces/{id}/roles`), Workspace settings & modules (`settings.workspace`, `/me/context` enabled modules + member module access + "Managed on the web" list), Attendance settings (`attendance.manage`, `GET /workspaces/{id}/attendance/settings`). Read-only; each says changes are made on the web. Loading, denied, offline and error states.
 
 ## 2. Tasks
 
@@ -76,14 +88,14 @@
 ## 3. Projects
 
 ### 3.1 Projects home — `features/projects/screens/ProjectsHomeScreen.tsx`
-- Job: which projects need attention.
-- Layout: search + status chips → `ProjectCard` list (name, status, progress, members, due) → FAB create (if allowed).
+- Job: "How is this project progressing?"
+- Layout: search + quick KPI summary + filter/sort sheet + status segments → `ProjectCard` on `RecordCard` (name first, owner/deadline context, aligned progress label + `%` above compact `ProgressBar`, explicit `Not set` empty-progress state when `progress == null`, trailing role-gated overflow `ActionMenuSheet`) → FAB create (if allowed).
 - Data: `/workspaces/{id}/projects`, `/projects/summary`.
 
 ### 3.2 Project detail — `features/projects/screens/ProjectDetailScreen.tsx` + `features/projects/tabs/*`
-- Header: name, status, progress ring (real `progress`), key dates, members.
-- Tabs: Overview, Structure, Milestones, People, Discussion, Files, Activity & reports (existing tab files). Horizontal scroll tab bar, lazy-loaded.
-- Overview: progress history `Sparkline` (`/projects/{id}/progress/history`), workload bars (`/projects/{id}/workload`), milestones next 3.
+- Header: name first, status + overdue indicators, owner/deadline context, compact `ProgressBar` or `Not set` empty-progress state.
+- Tabs: Overview, Tasks, Discussion, Files, Milestones, People, Reports (`OverviewTab`, `StructureTab`, `DiscussionTab`, `FilesTab`, `MilestonesTab`, `PeopleTab`, `ActivityReportsTab`). Horizontal scroll tab bar, lazy-loaded; layout-matched `SkeletonBlock`/`SkeletonList` loading state.
+- Overview: progress history (`Sparkline`, nullable `progress` guarded cleanly), workload bars (`/projects/{id}/workload`), milestones next 3.
 - Edit via `ProjectFormSheet`; access changes and approval structure behind confirms.
 
 ## 4. Attendance and location
@@ -123,10 +135,10 @@
 
 ## 7. Ideas and approvals
 
-- **Ideas home** (`IdeasHomeScreen`): sort chips (Newest, Most voted, Most discussed), status filter (Converted / Not converted), list rows with vote count; quick capture sheet (`QuickIdeaCaptureSheet`).
-- **Idea detail** (`IdeaDetailScreen`): idea, votes, discussion, activity; AI enhance is a draft; Convert → `IdeaConvertScreen` (prefill from server, person confirms).
-- **Approvals inbox** (`ApprovalsInboxScreen`): segments by state (awaiting me first); rows show requester, type, age; badge = server count.
-- **Approval detail** (`ApprovalDetailScreen`): summary, `ApprovalStageTimeline`, attachments; Approve / Reject as sticky bar; reject requires reason when the server requires it.
+- **Ideas home** (`IdeasHomeScreen`): segmented views (All, Mine, In review, Trending), filter & sort sheet, `RecordCard`-backed `IdeaRow` leading with title + excerpt (`excerpt`/`description`), one quiet `Space · Stage` metadata line, conditional engagement signals (`voteCount > 0`, discussion `> 0`, review-needed, conversion status — omitted when absent/zero), isolated `RecordCard.footer` destination link when converted (`TaskDetail`), role-gated trailing overflow `ActionMenuSheet`, and quick capture sheet (`QuickIdeaCaptureSheet`).
+- **Idea detail** (`IdeaDetailScreen`): `StatusTag` + quiet `Space · Stage` header, trailing `IconButton` menu (`capabilities`-gated), discussion tabs, AI enhance draft, explicit linked task destination card (`linkedTask` or `linkedTaskId` fallback), and safe-area action bar → `IdeaConvertScreen` (single-task `prominent` form + AI multi-task breakdown + private share confirmation).
+- **Approvals inbox** (`ApprovalsInboxScreen`): visibly distinct `Needs review`, `My requests`, and `History` segments with view descriptor banner (`Waiting on your decision` / `Submitted by you` / `Past & resolved`); `ApprovalRow` on `RecordCard` leads with request title, requester + relative time, readable `Overdue` / `Escalated` / `Delegated` states, stage/decision context, distinct `"Unsent offline: <Decision> (not confirmed)"` warning pill (`outboxQueue`), and isolated overflow `ActionMenuSheet` (`Review & decide`/`Open request`, `Open linked task`, `Dismiss unsent offline note`).
+- **Approval detail** (`ApprovalDetailScreen`) & `ApprovalActionSheet`: `StatusTag` + `Overdue`/`Escalated`/`Delegated` badges, distinct unsent offline `<Notice tone="warning">` + `Dismiss`, `"Server-confirmed decisions"` section, `ApprovalStageTimeline`, attachments, safe-area primary bar (`actions`-gated) opening `ApprovalActionSheet` with explicit labels, `(required)` hints, and disabled confirm until required reason/comment is entered.
 
 ## 8. Notifications — `features/notifications/screens/*`
 
@@ -160,6 +172,6 @@ There is no calendar tab or screen in mobile today. Calendar views exist inside:
 
 ## 14. Auth, onboarding and system screens
 
-- **Auth** (`features/auth/screens/*`: MethodPicker, PhoneInput, OtpVerify, EmailInput, EmailOtpVerify, Password, Mfa, PhoneGate, AccountLink): one task per screen, `AuthBrandHeader` (existing brand mark only), primary button bottom, OTP field with auto-advance and paste, resend timer from server settings. **Do not change auth logic or OTP flows** (`AGENTS.md`).
+- **Auth** (`features/auth/screens/LoginScreen.tsx` / `MethodPickerScreen.tsx` alias, `components/{AuthBrandHeader,AuthVerificationPanels,PhoneInput,OtpInput}.tsx`, and fallback `screens/*`): Consolidated single-screen Graphite 2.0 sign-in experience (`DEC-340`) with compact `44×44` `AuthBrandHeader` lockup, `<Segmented>` credential switcher (`WhatsApp` | `Password` | `Email Code`, hidden when ≤ 1 credential method exists), combined Email/Mobile + Password form (with `48×48` Show/Hide eye toggle & inline `"Forgot password?"`), Google button (elevated primary when Google-only), `"Create account"` footer gated by `registrationEnabled`, and non-destructive in-place `<Sheet>` verification (`AuthVerificationSheet`: OTP + `"Edit"` destination + timers, MFA `totp` 6-digit `<OtpInput>` vs alphanumeric `recovery_code` `<TextField>`, Pre-Auth Phone Gate, Google Account Link). Preserves `authCoordinator` private tokens, `_gen` cancellation guard, fail-closed `GET /auth/providers` gating, `sessionEntryPoints.acceptAuthResponse`, and `accountFlowCoordinator` handoffs (`AGENTS.md`, ZERO backend/OTP changes).
 - **Onboarding** (`OnboardingWizardScreen`): steps with progress (step x of y), skip where the server allows.
 - **System** (`screens/*`: Bootstrap, Restoring, Locked, Offline, SignedOut, SessionPhoneGate): centred `ScreenState` layouts, one action each.

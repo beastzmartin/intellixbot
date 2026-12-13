@@ -1,4 +1,76 @@
+## 112. Enterprise Tenant Security & IAM Standardization (`2026-12-13`, `DEC-363`)
+
+- **SEC-TEST-DB-01**: Local test PostgreSQL databases (`task_management_test`, `task_management_hierarchy_test`) do not yet have columns from uncommitted DEC-351/362 migrations (`notification_workspace_settings.whatsapp_sender_mode`), triggering `P2022` `badQueries` in legacy E2E teardown assertions (`tasks-postgres`, `team-access`, `module-switch-rbac-security-postgres`) even after RBAC assertions pass.
+- **SEC-E2E-DEC337**: `backend/test/e2e/module-switch-rbac-security-postgres.e2e-spec.ts:202` still asserts `200` for `MEMBER` on `GET /hrms/me/portal`, predating `DEC-337` which removed `hrms.view` and all `hrms.*` keys from `MEMBER`.
+- **SEC-TSC-FULL**: Full `backend` `tsc --noEmit` (covering `src/**/*` + all `test/**/*`) timed out/contended on host memory; `tsc -p tsconfig.build.json --noEmit` (`src/**/*`) passed cleanly and modified tests were compiled and executed via Jest.
+
+## 111. Webhook URL key and permanent backend address (`2026-12-13`)
+
+- **WA-KEY-01**: the webhook URL key is an owner-supplied value (owner decision 2026-12-13). Register the keyed address in IntellixAPI; the un-keyed address keeps working until then.
+- **OPS-URL-01**: the Vercel project variables were not checked for the retired tunnel address. The server's `backend.env` was checked 2026-12-13 and is clean.
+- **WA-KEY-02** (`SECURITY`): the live server accepts unsigned webhooks (`INTELLIX_WEBHOOK_ALLOW_UNSIGNED=true`). Turn it off once the keyed URL works.
+
+## 110. WhatsApp AI Tasks & Ideas Phase 1 (`2026-12-13`, `DEC-362`)
+
+- **WA-P1-01**: IntellixAPI Postman collection JSON has not been exported/supplied yet; live vendor support for free-form text, interactive buttons/lists, media download, and the `INTELLIX_API_KEY` auth scheme remain `UNVERIFIED` (`WHATSAPP_ASSISTANT_*` flags stay `false`).
+- **WA-P1-02**: `WhatsAppInboundService.fetchMedia(mediaId)` does not exist in source yet (despite being referenced in the earlier integration guide); must be implemented and SSRF-hardened in Phase 2 after Postman contract verification.
+- **WA-P1-03**: Workspace inbound webhook (`/integrations/webhooks/whatsapp/:id` -> `WhatsAppCloudService.receiveWebhook`) still handles status receipts and STOP/START consent only and does not yet persist messages into `whatsapp_inbound_events` (Phase 2 scope).
+
 ## 101. Member lifecycle upgrade (`2026-12-11`, `DEC-350`)
+
+## 109. Premium UI phase 7 (`2026-12-12`, `DEC-360`)
+
+- **PUI-20**: the prompt's timing targets (warm route < 300 ms, skeleton < 100 ms, CLS ≈ 0) were not measured; only bundle sizes were.
+- **PUI-21**: older components outside the upgrade still use `text-warning`/`text-success` for small text, which is below AA in light mode; new code should use `text-*-ink`.
+
+## 108. Premium UI phase 6 (`2026-12-12`, `DEC-359`)
+
+- **PUI-17**: the web department detail page keeps its old layout (only loading and lazy parts changed).
+- **PUI-18**: no 4-week completion trend on department cards: the API has no trend data.
+- **PUI-19**: Departments not walked through signed in after this change.
+
+## 107. Premium UI phase 5 (`2026-12-12`, `DEC-358`)
+
+- **PUI-2**: `RESOLVED` — mobile now says "Awaiting review" (shared token).
+- **PUI-15**: Fill with AI in the idea form has not been run against a live AI provider.
+- **PUI-16**: the idea drawer keeps its current section order (problem → proposal → impact → discussion → decision not done).
+
+## 106. Premium UI phase 4 (`2026-12-12`, `DEC-357`)
+
+- **PUI-12**: the Projects page parts read state through one `ProjectsHub` object (moved verbatim); further tidy-up into smaller hooks is possible but not needed for behaviour.
+- **PUI-13**: `ProjectPeopleTab.tsx` (1,829 lines) is still one file.
+- **PUI-14**: Projects pages not walked through signed in after the split.
+
+## 105. Premium UI phase 3 (`2026-12-11`, `DEC-356`)
+
+- **PUI-8**: board columns show the first 50 tasks each with "Showing 50 of N"; there is no per-column "load more" yet.
+- **PUI-9**: `TaskDetailDrawer.tsx` is still one 3.6k-line file; its data and heavy parts now load on demand, but the section split and shared `DetailPanel`/`InlineEdit` are not done.
+- **PUI-10**: due grouping in the List view groups the current page (50 rows) only.
+- **PUI-11**: the Tasks page has not been walked through signed in after this change.
+
+## 104. Premium UI phase 2 (`2026-12-11`, `DEC-355`)
+
+- **PUI-5**: "Filled by AI" is one note for the whole fill with a single Undo, not a marker and undo per field.
+- **PUI-6**: the phone form cannot hold department, new tags, custom fields, task type, per-subtask people/dates, yearly repeats, repeat end dates or site/signature/before-after/manager sign-off proof; such drafts go to the review screen (or, in list/project sheets, are listed as "not added here").
+- **PUI-7**: the AI composer flow has not been run signed in against a live AI provider (web or device).
+
+## 103. Premium UI phase 1 (`2026-12-11`, `DEC-354`)
+
+- **PUI-1**: `web-frontend` has no ESLint config, so `npm run lint` (`next lint`) only prompts to create one; web code is checked by `tsc` and tests only.
+- **PUI-2**: idea review wording differs: web/shared tokens say "Awaiting review" for `PENDING`, mobile `features/ideas/logic.ts reviewMeta` says "In review". Unify in phase 5.
+- **PUI-3**: task routes now show page-shaped skeletons instead of the Super-Admin-configured `PageLoader` style while their code loads; other routes still use the configured loader.
+- **PUI-4**: `DueLabel` follows the existing `dueState` rule, so a task due earlier today shows as overdue (red), not "today".
+
+## 102. Notification Command Center (`2026-12-11`, `DEC-351`)
+
+- **NOTIF-P0-1..P0-4, P1-1..P1-6, P2-1, P2-2**: `RESOLVED` (uncommitted, not deployed). Evidence in `docs/audits/NOTIFICATION_COMMAND_CENTER_REPORT.md` §3.
+- **NOTIF-P2-3**: `PARTIALLY RESOLVED` — guided steps, webhook status, dynamic mapping and test message done; Meta Embedded Signup not built (`NCC-L1`).
+- **NCC-X1..X8**: `RESOLVED` (webhook signature/verify-token crash paths, unsafe manual retry, payload bodies in delivery lists, unreturned included allowance, routing-error official fallback, `settledMinor` read).
+- **NCC-L2**: quota counters are per channel, not split official vs own (split is in delivery records/analytics).
+- **NCC-L3**: per-delivery policy decision is not stored.
+- **NCC-L4**: wallet-alert "selected people" only via API.
+- **NCC-L5**: Policies/Automation/Templates web views reuse the older settings editor styling.
+- **NCC-V1**: not yet checked in a signed-in browser or on a device; no live chargeable send tested.
 
 - **MEM-FLOW-P0-1..P0-4, P1-1, P1-2, P1-4, P1-6, P1-7, P2-1..P2-3**: `RESOLVED` (uncommitted, not deployed). Evidence per item in [`docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md`](../docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md) §9.
 - **MEM-FLOW-P1-3**: `ALREADY RESOLVED` before this work (`parseAccountLink` in `features/auth/accountFlows/logic.ts`).
@@ -9,6 +81,91 @@
 - **MEM-INV-001** (`OPEN`, policy): pending invitations sent by an administrator who later leaves stay valid.
 - **MEM-WEB-LINT** (`OPEN`, pre-existing): `web-frontend` has no ESLint configuration; `next lint` prompts to create one.
 - **TEST-ENV** (pre-existing): `test/e2e/tasks-postgres.e2e-spec.ts` — `creates new accounts from a mobile number only` fails (registration policy expectation, unrelated) and several cases time out at 5 s on this 8 GB machine.
+
+## 100. Notification Systems, Alerts & Wallet & Customer WhatsApp API Audit (`2026-12-11`)
+
+- **NOTIF-WALLET-P0..P2 (`OPEN`, audited)**: 13 confirmed cross-stack bugs & gaps documented with exact `file:line` citations in [`docs/audits/NOTIFICATION_ALERTS_WALLET_WHATSAPP_AUDIT_AND_UPGRADATION_PROMPT.md`](../docs/audits/NOTIFICATION_ALERTS_WALLET_WHATSAPP_AUDIT_AND_UPGRADATION_PROMPT.md):
+  - `P0-1`: Broken/`ERROR` workspace `WHATSAPP_CLOUD`/`SMTP` falling back to Official platform sender skips pre-send wallet holds (`notification-delivery.service.ts:117-132`) and delivers Official messages for `$0` if post-send `reserve()` fails (`356-365`).
+  - `P0-2`: `NotificationWebhookService.verifyWhatsAppChallenge` throws unhandled `RangeError` (HTTP 500) when submitted token byte length differs (`notification-webhook.service.ts:40-43`).
+  - `P0-3`: `CentralWalletService` spends never evaluate `Wallet.alertMinor` low-balance alerts, and customers cannot set `alertMinor` themselves (`central-wallet.service.ts:429-540`, `commerce.service.ts:453`).
+  - `P0-4`: Platform channel disable (`NotificationChannelConfig`) blocks BYO `WHATSAPP_CLOUD`/`SMTP` sends.
+  - `P1-1..P1-6` & `P2-1..P2-3`: Missing explicit **Intellix.Bot Official vs Customer Own WhatsApp** routing selector; admin controls split across 4 pages with no unified Alerts & Wallet page; 11 hardcoded `WHATSAPP_MAPPABLE_EVENTS` rejecting HRMS/attendance/alert events; unwired `NOTIFY_ADMIN` & 80% quota warnings; cross-channel `triggerFallback` failing to re-render target templates; missing Mobile admin parity; opaque cost/rate breakdown.
+
+## 99. Complete Member Flow Audit (`2026-12-11`)
+
+- **MEM-FLOW-P0..P2 (`OPEN`, audited)**: 14 confirmed cross-stack issues cataloged with exact `file:line` citations in [`docs/audits/COMPLETE_MEMBER_FLOW_AUDIT_AND_UPGRADATION_PROMPT.md`](../docs/audits/COMPLETE_MEMBER_FLOW_AUDIT_AND_UPGRADATION_PROMPT.md) Part II:
+  - `P0-1`: Email-only `PENDING_ACTIVATION` user activation throws unhandled error on phone verification gate in Web `/activate`.
+  - `P0-2`: `activationMethod: 'DIRECT'` auto-accepts existing users into external workspaces server-side without consent.
+  - `P0-3`: `cleanupWorkspaceOperationalStateTx` does not release `ModuleSeatAssignment` rows, leaking paid modular seats after member removal/leave.
+  - `P0-4`: Seat limit bypasses in `acceptInvitation` (reusable/concurrent invites), `DRAFT` promotion (`activateNow` / `resendActivation`), and email-only org duplicate invite check.
+  - `P1-1..P1-7` & `P2-1..P2-3`: Tokenless `AccountCenterModal` invitation links; `MEMBER` Leave Workspace lockout on Web & missing UI on Mobile; missing `/activate` & `/invitations/accept` parsing in Mobile `deepLinkParser.ts`; partial field updates on re-invited `REMOVED` members; post-`DEC-337` HRMS self-service & notification routing dead-ends (`RBAC-HRMS-004`); hardcoded 15-module list in Mobile `PersonAdminPanel`; permissive `!activeWorkspace` `hasModuleAccess` fallback; unguarded action buttons in Web `/workspaces`; `MY_WORK` vs `/my-tasks` count mismatch (`UIX-024`); and uncleaned `TaskAssignment`/`TaskWatcher`/`TeamMember`/stale `lastActiveWorkspaceId` on member exit.
+
+## 98. Projects, Approvals & Ideas Redesign (`2026-12-11`, `DEC-347`)
+
+- **IDEA-CONVERT-CARD-BORDER (`RESOLVED`)**: `IdeaConvertScreen` form card previously set `borderColor: tokens.borderDefault` without `borderWidth`, leaving the card border invisible. Added `borderWidth: hairlineWidth`, `tokens.hairline`, `prominent` on `Task title`, `KeyboardAvoidingView` + `automaticallyAdjustKeyboardInsets`, `<Notice>`, and Lucide SVG button icons (`check-circle`, `sparkles`).
+- **APPROVAL-DELEGATED-BADGE-DUP (`RESOLVED`)**: When `displayStatus === 'DELEGATED'` or `'ESCALATED'`, both `<StatusTag>` and the secondary state chip rendered the same label twice on `ApprovalRow` and `ApprovalDetailScreen`; deduplicated the secondary chip whenever `displayStatus` already expresses `DELEGATED`/`ESCALATED`.
+- **IDEAS-META-STAGE-GUARD (`RESOLVED`)**: Guarded `stageName` in `src/features/ideas/logic.ts` (`(meta?.stages ?? []).find(...)`) against unprimed partial query objects cleanly without altering server responses.
+- **REL-BLK-001 (`OPEN`, standing)**: Physical iOS/Android hardware checks (`#9` OS `200%` Dynamic Type, `#20` native device / authenticated live browser walkthrough) remain `NOT CHECKED — native pending REL-BLK-001` until native binaries are initialized.
+
+## 97. Known-issues sweep (2026-12-11, `DEC-346`)
+
+- **AUTO-RT-002 (`RESOLVED`, not deployed)**: `WalletsService.charge` (metering: WhatsApp, report exports, usage rates) now locks every wallet and refuses what active holds reserve (`INSUFFICIENT`); admin debits (`commerce.adjustWallet`) and wallet-recharge refunds use `debit(..., {respectHolds: true})` and fail with `FUNDS_HELD`. `CentralWalletService.commit` still settles its own hold. Test: `backend/test/e2e/wallet-holds-postgres.e2e-spec.ts` (own DB `task_management_walletholds_test`).
+- **UIX-026 (`RESOLVED`, not deployed)**: cause — demo data writes open check-ins with no work sessions; the app showed any open record from yesterday/today as "Checked in", while break/check-out accept only a check-in younger than 24 h. Server `deriveAttendanceLiveState` now reports an open check-in older than `OPEN_CHECKIN_MAX_AGE_MS` (24 h) as `MISSING_PUNCH`, and a break on a session-less check-in no longer ends it; mobile `deriveTodayState` trusts the server `liveState`. Tests: `attendance-calculator.spec.ts`, mobile `part9/attendance-leave.test.ts`.
+- **UIX-028 (`RESOLVED`, remaining case)**: in dark mode the on-break hero clock and progress used `semanticWarning` (#F0B23C, 1.9:1 on the light hero). New token `warningOnInverse` (4.5:1 / 8.5:1); `tests/unit/design/inverse-surface-contrast.test.ts`. Checked by token contrast + RNTL, not in a live dark preview.
+- **UIX-INV-001 (`OPEN`, minor)**: `HeroMetricCard` graphite tone draws warning/danger/success accents with `semantic*` tokens; in dark mode (light hero) icons may fall below 3:1. Use `*OnInverse` tokens when next touched.
+- **WEB-KEY-001 (`RESOLVED`)**: `AttendanceAnalyticsWidget` bar/row keys now include the index (labels are shortened MM-DD / two letters and repeat). Not re-checked in a live browser.
+- **RBAC-HRMS-002 (`OWNER`)**: script verified on `task_management_dec337_test` (0/0/0). In production run the compiled script: `docker exec intellix-backend node dist/scripts/report-member-hrms-access.js` (`npm run rbac:report-member-hrms` needs ts-node, which the container lacks); documented in `docs/operations/VPS_DEPLOYMENT.md`.
+- **Already fixed before this sweep (verified)**: EVD-003 (`assertProofAttachmentsOnTask`, `PROOF_ATTACHMENT_NOT_ON_TASK`), DEPT-004 (per-section errors + Retry), N5A-004 (`milestone.overdue` as `MILESTONE`), SEC-AI-001 (`ai-control-center.spec.ts` 20/20), MOB-TSC-337 (mobile `tsc` 0), UIX-027 (`ListRow` token surfaces), AUTO-UI-003 (`next build` exit 0, 111 pages; web `tsc` 0).
+- **AUTO-002 / AUTO-003 / AUTO-005 (`CLOSED`, not reproducible)**: the classic engine they describe was removed (DEC-300). Quick Rules dedupe per event id (`event:<eventId>`), retry temporary failures with backoff, and filter through evaluated conditions (no unchecked trigger options).
+- **TSC-RET-001 (`INFO`)**: backend `tsc` shows 2 errors in `test/e2e/data-retention-postgres.e2e-spec.ts` (`dataExportPackage`) after commit `ec37419`; the shared Prisma client was not regenerated for the new model. Run `npx prisma generate` in `backend/` once no other session needs the old client.
+
+## 96. Graphite 2.0 Single-Screen Mobile Login & UX Consolidation (2026-12-10, `DEC-340`)
+
+- **MFA-RECOVERY-INPUT (`RESOLVED`)**: `MfaScreen.tsx` previously passed `recovery_code` to `<OtpInput length={8} />` (`replace(/[^0-9]/g, '')`), stripping letters and hyphens from alphanumeric recovery codes (`ABCD-EFGH`). Replaced with `<TextField autoCapitalize="characters" autoCorrect={false} placeholder="XXXX-XXXX" />` inside shared `AuthVerificationPanels.tsx` + `MfaScreen.tsx`, keeping 6-digit `<OtpInput>` for `totp` (`auth-login-screen.test.tsx` + live browser verified).
+- **AUTH-PHONE-COUNTRY-DEFAULT (`RESOLVED`)**: `PhoneInputScreen.tsx` hardcoded `'US'` while `PhoneInput.tsx` and `AccountFlowScreen.tsx` used `'IN'`. Unified via `DEFAULT_PHONE_COUNTRY = 'IN'` & `createEmptyPhoneValue()` in `PhoneInput.tsx` with full `TextField`-matching error alert styling.
+- **BROWSER-SANDBOX-THEME (`MITIGATED` for Web Preview)**: Added `?theme=light|dark|system` URL query override in `mobile-frontend/web-preview/main.tsx` (persisted cleanly without adding in-app demo slop), enabling automated Chromium Light & Dark preview QA even when `page.emulateMedia()` is unavailable in the sandbox (`final_step_18.png`, `final_step_34.png`).
+- **REL-BLK-001 (`OPEN`, standing)**: Physical iOS/Android hardware checks (200% OS Dynamic Type, VoiceOver/TalkBack, native haptic hardware, native biometric/Google Play Services sign-in) remain `NOT CHECKED — native pending REL-BLK-001` until native binaries are initialized.
+
+## 95. Graphite 2.0 Mobile Part 2 (2026-12-10, `DEC-339`)
+
+- **UIX-027 (`RESOLVED`)**: `HrmsDirectoryScreen` rows now render on Graphite dark-aware surfaces with `sizes.maxContent` (`720pt`) tablet centering (`tests/unit/design/part2-graphite-screens.test.tsx`).
+- **UIX-028 (`RESOLVED`)**: `TodayAttendanceCard` upgraded to Signature Graphite Hero (`surfaceInverse`, `monoMetric` live timer, `radius.full` shift progress bar) without outer `<Panel title="Today">` wrapping; `Button variant="secondary"` elevates cleanly to `surfaceElevated` (`#24262B`) in dark mode (`part2-graphite-screens.test.tsx`).
+- **AUTH-UI-320 (`RESOLVED`)**: Fixed `PhoneInput.tsx` `minWidth: 0` `320px` overflow, flex `OtpInput.tsx` boxes (`fontFamilies.monoRegular`), `MethodPickerScreen` `12px` button gap, and `440pt` column centering — visually verified in live Chromium preview (`320×720`, `390×844`, `430×932`, `768×1024`) with `0` overflow and `0` console errors.
+- **UIX-016 / UIX-020 / PART2-SCOPE (`RESOLVED`)**: Migrated all remaining callers of `components/forms.tsx`, `components/workflow.tsx`, and `tasks/workspace/ui.tsx` onto `design/components/*`, `components/Notice.tsx`, and `CompletionCircle.tsx` (`0` deprecated UI imports across `src/` & `tests/`); enforced `sizes.maxContent` across Directory, Invitations, OrgChart, Workspaces, Leave, Reports, Analytics, Workload, Projects, Approvals, Ideas, AI, Attendance, and HRMS.
+- **ATT-DTO-ALLOWOFFLINE (`RESOLVED`)**: `useTodayAttendance.ts` spread `...opts` (including client-side `allowOffline` passed by `TodayAttendanceCard.tsx`) into `checkIn`/`checkOut` POST bodies, causing NestJS `ValidationPipe` (`forbidNonWhitelisted`) to return HTTP `400 "property allowOffline should not exist"`. Fixed via shared `pickPunchRequestBody()` whitelist helper in `attendance/api.ts` and `useTodayAttendance.ts` + regression test in `tests/unit/validation-payloads.test.ts`.
+- **BROWSER-SANDBOX-THEME (`INFO`)**: Headless QA browser sandbox does not support `page.emulateMedia()` (`prefers-color-scheme`), so Chromium web preview captures show dark mode; both Light and Dark themes are verified via Jest RNTL (`part1-graphite-screens.test.tsx`, `part2-graphite-screens.test.tsx`, `graphite-v2-ui.test.tsx`).
+
+## 94. Graphite 2.0 Mobile Part 1 (2026-12-10, `DEC-338`)
+
+- **AUDIO-MOD-001 (`OPEN / PROPOSED`)**: Native `AtmpAudioRecorder` and `AtmpAudioPlayer` TurboModules are not linked in the iOS/Android native binaries yet; microphone capture & native audio playback fail closed gracefully (`audioRecorder.ts`, `audioPlayer.ts`, `CommentsTab.tsx`). Linking native audio modules or `react-native-track-player` / `react-native-audio-recorder-player` stays `PROPOSED` for Part 2 / native build release.
+- **FONTS-001 (`INFO`)**: `mobile-frontend/assets/fonts/` contains `FONTS.md` only; `IBMPlexSans-*` and `JetBrainsMono-*` `.ttf` files are not bundled in native binaries (web preview maps local `@font-face` fallbacks, native falls back to system sans/mono).
+- **AUTH-UI-320 (`INFO`, outside Part 1 scope)**: Headless Vite preview check (`:5199`, dark mode, `320x720`) showed phone `<TextInput>` inside `auth/components/PhoneInput.tsx` + `AccountFlow.tsx` extends 7.7–14.5px past right margin at 320px width and `MethodPicker` secondary buttons touch with 0px gap (`auth/` was strictly out of scope for Part 1). Shared `TextField` and `SearchField` were fixed with `minWidth: 0` + aligned height.
+- **LIVE-PREVIEW-AUTH (`INFO`)**: Without a pre-seeded authenticated browser storage state, headless Vite preview lands on `MethodPicker` (OTP vendor blocked / never bypassed); Part 1 authenticated screens are verified across Light/Dark & `320/390/430/768` widths via Jest RNTL (`part1-graphite-screens.test.tsx`), `typecheck`, Vite build, and Metro iOS/Android release bundles. Run an authenticated browser sweep with test credentials before final release.
+- **PART2-SCOPE (`OPEN`)**: Part 2 mobile modules (Attendance, HRMS incl. `UIX-027` & `UIX-028`, Leave, Location Intelligence, Reports/Analytics/Workload, Deep AI Assistant, Directory/People, Ideas, Approvals, Notifications, Account, Billing) await Part 2 execution and final retirement of remaining legacy `components/forms.tsx`, `components/workflow.tsx`, and `workspace/ui.tsx` callers.
+
+## 93. Members never see HRMS (2026-12-10, `DEC-337`)
+
+- **RBAC-HRMS-001 (`RESOLVED`, not deployed)**: MEMBER had 18 `hrms.*` keys and HRMS nav items opened on `leave.view` / `attendance.view` / `approval.read`, so members saw the HRMS switcher, HRMS Dashboard, My HR Portal, Directory, Org chart. Fixed server + web + mobile; audit `docs/audits/MEMBER_DASHBOARD_RBAC_HRMS_AUDIT.md`.
+- **RBAC-HRMS-002 (`OWNER`)**: workspaces that edited "Employee / Member", custom roles and per-member overrides can still grant HRMS on purpose. Run `npm run rbac:report-member-hrms` (read-only) against each database after deploy and review the list.
+- **RBAC-HRMS-003 (`INFO`)**: PROJECT_MANAGER system role holds self-service HRMS keys without `hrms.view`, so it no longer sees HRMS either. Add `hrms.view` to that role if project managers should keep payslips/expenses.
+- **RBAC-HRMS-004 (`OWNER`)**: payslips, expense claims and HR helpdesk have no member-facing home outside HRMS. Decide whether to add one (e.g. "My Profile → Payslips").
+- **UIX-024 (`OWNER`)**: "My tasks" still differs (Home/My Work = owned **or** assigned, Tasks tab = assigned). Left as is: product decision.
+- **LIVE-337 (`RESOLVED` 2026-12-10, browser)**: isolated backend :4106 + web :3106 + mobile preview :5176 on DB `task_management_dec337_test` (fresh, migrations + `demo:generate --industry HOSPITAL --size small --email-only`). Seeded the 18 old HRMS keys onto MEMBER first; backend boot removed them (DB count 0). Member (Payal Mishra): web switcher Tasks | Attendance only, `/me/context` hrmsAvailable false and 0 `hrms.*` grants, `/hrms`, `/hrms/me`, `/hrms/leave`, `/hrms/payroll/payslips`, `/hrms/directory` show "You don't have access", Leave and Attendance work (check-in, apply leave, no "My schedule"/HRMS links), 0 `/hrms` API calls, 0 HTTP 4xx; mobile 390×844 switcher Tasks | Attendance, More hub without any HR/HRMS entry, all API 200, 0 console errors. HR Manager (Sumit Tiwari): Tasks | Attendance | HRMS, 22 HRMS nav items, My HR Portal loads. Owner: HRMS overview loads, 23 items. Not checked: real devices, mobile dark mode (the app follows its own theme setting). Test DB left in place; test accounts use fictitious +91900003370x numbers.
+- **WEB-KEY-001 (`RESOLVED` §97; was OPEN, pre-existing, minor)**: `AttendanceAnalyticsWidget.tsx` `VerticalBarStrip` logs React "two children with the same key" on `/attendance`.
+- **INFO-337-MEMBERDASH**: a MEMBER who manages people (e.g. a ward sister) lands on the "My Team" (MANAGER_OVERVIEW) dashboard, by design (`managedTeamScope`).
+- **MOB-TSC-337 (`RESOLVED` §97)**: mobile `typecheck` showed one error in `src/features/tasks/workspace/TaskListView.tsx` (`Skeleton` not found) — a file another session was editing at the same time, not part of DEC-337.
+
+## 92. Mobile tab bar & More hub (2026-12-10, `DEC-336`)
+
+- **NAV-DIR-001 (`RESOLVED`)**: Directory was a tab gated on `directory.people`/`departments` or an *allowed* org `directory.teams` answer that nothing settled, so members with `team.read` or `hrms.directory.view` had no Directory. More now offers Directory when Teams is not refused, else the HRMS directory.
+- **NAV-WORKLOAD-001 (`RESOLVED`, server + mobile)**: server nav `workload` used `workload.view`, which no endpoint asserts; now `workload.read`.
+- **NAV-WORKLOAD-WEB (`RESOLVED` 2026-12-10, `DEC-337` session)**: web now uses `workload.read` in route-access, fallback nav, dashboard quick action and project workload sub-view. Was: web still gates Workload on `workload.view` (`web-frontend/src/lib/workspace/route-access.ts`, `lib/navigation/navigation-fallback.ts`, `components/dashboards/DashboardQuickActions.tsx`, `app/projects/[projectId]/page.tsx`). Both keys are granted together today (`team-access.constant.ts`), so no visible break; align when web is next touched.
+- **MORE-001 (`INFO`)**: mobile admin viewers are read-only. Editing roles, workspace/task/HRMS settings, attendance settings, clients, audit log and the calendar remain web-only; the screens say so.
+- **OPENAPI-TAGS-001 (`INFO`)**: `npm run openapi:export` on the current working tree only reorders the global tag list (drops "Account Security", adds "Workload Management", "Task Settings"). DEC-336 changed no controller or DTO, so `contracts/api/openapi.json` was restored to its previous content; `check:api-drift` OK. Whoever owns those tag changes should export and commit them.
+- **UIX-027 (`RESOLVED` — §94/§97; was OPEN, deferred by the DEC-337 session: another session was editing mobile design files)**: `HrmsDirectoryScreen` rows keep a white background in dark mode (seen in the 390×844 dark check).
+- **UIX-028 (`RESOLVED` — §94/§97; was OPEN, deferred by the DEC-337 session for the same reason)**: `TodayAttendanceCard` in dark mode: the live clock text is nearly invisible and Check out / Start break buttons stay white.
+- **UIX-029 (`INFO`)**: web preview logs one `findDOMNode is deprecated` warning during sign-in / choose-workspace (library, no stack); not on Home, More or the admin viewers.
+- **TESTDB-QA-001 (`INFO`)**: for the screenshots, `task_management_redesign_test` was changed: Puja Das and Manas Dutta got fictitious `@example.com` emails, `+91900000033x` phones and a test password; Manas Dutta moved to Workspace Admin. Details in the side-session notes file `dec336-test-accounts.md` (outside the repo). No other database touched.
 
 ## 91. Notifications overhaul & member lifecycle alerts (2026-12-10)
 
@@ -31,7 +188,7 @@
 
 ## 90. Module Switcher Hardening & End-to-End RBAC Audit (2026-12-10)
 
-- **SEC-AI-001 (`OPEN`, pre-existing unrelated)**: `backend/test/unit/ai-control-center.spec.ts:275` fails (`featureCatalog()` now includes `tasks.ai_comment_transcribe` added by upstream voice-comment work). Left untouched per audit scope containment.
+- **SEC-AI-001 (`RESOLVED` — AI-CC-001)**: `backend/test/unit/ai-control-center.spec.ts:275` fails (`featureCatalog()` now includes `tasks.ai_comment_transcribe` added by upstream voice-comment work). Left untouched per audit scope containment.
 - **TEST-TIMEOUT-001 (`INFO`, host load)**: `backend/test/e2e/team-access.e2e-spec.ts:154` sets no explicit per-test timeout (defaults to `5000 ms`) and timed out once under sequential 6-suite PG16 load before passing cleanly (`53.5 s`) with `--testTimeout=15000`.
 - **ENV-MIG-TEST (`INFO`)**: Applied upstream additive migration `20270116000000_task_voice_comments` to `task_management_hierarchy_test` and `task_management_test` so PostgreSQL E2E suites match current Prisma schema.
 
@@ -39,7 +196,7 @@
 
 - **EVD-001 (`INFO` — trust model)**: GPS, camera source and capture time are device-reported; the server checks range, geofence, age and order but cannot detect spoofing. Supervisor approval (`requireApproval`) is the control.
 - **EVD-002 (`OPEN`)**: `retentionDays` is stored and validated but no job deletes evidence files yet.
-- **EVD-003 (`OPEN`)**: proof attachments are client-supplied descriptors (pre-existing behaviour); the server does not yet check that each `attachmentId` belongs to the same task.
+- **EVD-003 (`RESOLVED` — see §91)**: proof attachments are client-supplied descriptors (pre-existing behaviour); the server does not yet check that each `attachmentId` belongs to the same task.
 - **EVD-004 (`OPEN`)**: web live camera needs `getUserMedia` (HTTPS + camera permission); desktops without a camera cannot satisfy camera-only slots — use the mobile app once its capture UI exists.
 
 ## 88. Department dashboard data + Business Ops audit (2026-12-10)
@@ -47,19 +204,19 @@
 - **DEPT-001 (`FIXED`, not deployed)**: department list/detail showed 0 members, 0 tasks, 0 % and 0 overdue — web/API field-name mismatch. Fixed by `departments.normalize.ts`.
 - **DEPT-002 (`FIXED`, not deployed)**: department member "active tasks" counted tasks in every workspace the user belongs to (no `workspaceId` filter) — numbers leaked across tenants as counts.
 - **DEPT-003 (`FIXED`, not deployed)**: department task totals included soft-deleted tasks.
-- **DEPT-004 (`OPEN`)**: department detail page still swallows load errors for members/tasks/activity/reports (`.catch(() => [])`), so a permission error looks like "no data".
+- **DEPT-004 (`RESOLVED` — see §91)**: department detail page still swallows load errors for members/tasks/activity/reports (`.catch(() => [])`), so a permission error looks like "no data".
 - **OPS-001 (`OPEN`)**: chat, process runs and LMS courses do not exist yet; see `docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md`.
 - **OPS-002 (`INFO`)**: 244 uncommitted files on `feat/mobile-app` from earlier sessions (mobile Graphite v2 + backend permission scoping in hr/hrms/rbac/user-context) are not recorded as finished.
 
 ## 87. Mobile design governance audit (2026-12-09, `DEC-326`)
 
-- **UIX-014 (`RESOLVED` — 2026-12-10, `DEC-327`)**: Closed across `mobile-frontend/src/access/capabilities.ts`, `features/workspaces/contextStore.ts`, `api/responses.ts`, and `WorkspaceHomeScreen.tsx`: capabilities, navigation tabs, and home tiles now intersect RBAC permissions with `enabledModules`, `!isOwner => memberModuleAccess`, `excludeForGuest`, and top-level server `navigation.{attendanceAvailable,hrmsAvailable}`. (Original note: `TenantNavigator` tabs checked capabilities only.)
-- **UIX-015 (`OPEN` — duplicate avatar)**: two avatar implementations (`features/account/Avatar.tsx`, `features/tasks/workspace/ui.tsx`); no `AvatarStack`.
-- **UIX-016 (`OPEN` — duplicate form kits)**: `Field`/`Chips` exist in both `components/forms.tsx` and `components/workflow.tsx` alongside `design/components/TextField` and `Chip`; legacy `SheetModal`/`FormSheet` beside `Sheet`.
-- **UIX-017 (`OPEN` — icon scale/stroke drift)**: `Icon` default size 18 and stroke 1.75, `Glyph` stroke 2; off-scale sizes 15, 18, 19, 28 in feature code.
-- **UIX-018 (`OPEN` — tokens vs canonical palette)**: `tokens.ts` still holds Graphite v2 values (canvas #fafafa, accent #3b3bff, status #15803d/#b45309/#b91c1c); canonical values in `.ai/MOBILE_DESIGN_SYSTEM.md` §3 are not yet applied. No `surfaceInverse`, `titleScreen` (24–28/700), `radius` 20, `spacing` 40 or `motion.chart`; metrics use JetBrains Mono via `numericTabular` instead of tabular sans; `sizes.touch` is 44 (target 48).
-- **UIX-019 (`OPEN` — fonts not bundled)**: IBM Plex Sans / JetBrains Mono referenced in `typography.ts` but `assets/fonts/` holds only `FONTS.md` (still true after Graphite v2, previously noted as A17).
-- **UIX-020 (`OPEN` — list virtualisation)**: 78 files under `src/features` use `ScrollView` and many render lists with `.map`; only ~29 use `FlatList`/`SectionList`. Unbounded lists must be audited against `.ai/MOBILE_UI_UX_RULES.md` §8.
+- **UIX-014 (`RESOLVED` — 2026-12-10, `DEC-327`, `DEC-333`)**: Closed across `mobile-frontend/src/access/capabilities.ts`, `features/workspaces/contextStore.ts`, `api/responses.ts`, `WorkspaceHeaderTitle.tsx` (`TenantRootTopBar` + `WorkspaceModuleBar`), `TenantNavigator.tsx`, `navigation/index.tsx` (`withMountedScope`), and `WorkspaceHomeScreen.tsx`.
+- **UIX-015 (`RESOLVED` — 2026-12-10, `DEC-333`)**: Unified `Avatar` and `AvatarStack` implemented in `mobile-frontend/src/design/components/Avatar.tsx`; `features/account/Avatar.tsx` and `features/tasks/workspace/ui.tsx` re-export from it cleanly, and `TaskRowItem.tsx` uses `AvatarStack`.
+- **UIX-016 (`PARTIAL` — 2026-12-10)**: Aligned `FormSheet` (`components/workflow.tsx` to `radius['2xl']`, `sizes.maxContent`, `sizes.touch`) and updated `TextField.tsx` onto `tokens.textPlaceholder` + borderless `surfaceSecondary`/`surfaceTertiary`; legacy compatibility wrappers (`Field`/`Chips`/`SheetModal`) in `components/forms.tsx` & `components/workflow.tsx` remain for older screens until incremental form migration completes.
+- **UIX-017 (`RESOLVED` — 2026-12-10, `DEC-333`)**: Updated `Glyph.tsx` stroke width to `1.75` and `Icon.tsx` default size to `20`.
+- **UIX-018 (`RESOLVED` — 2026-12-10, `DEC-333`)**: Migrated `tokens.ts` light/dark palettes to canonical Graphite values (preserving all existing keys and adding `surfaceSecondary`, `surfaceTertiary`, `surfaceInverse`, `textTertiary`, `textPlaceholder`, `brandSubtlest`, `statusSuccess`, `statusWarning`, `statusDanger`), extended `theme.ts` (`spacing['2.5xl']: 40`, `radius['2xl']: 20`, `sizes.touch: 48`, `sizes.control.md: 48`, `motion.chart: 400`), and extended `typography.ts` (`titleScreen` `24/32`, sans `numericTabular`).
+- **UIX-019 (`OPEN` — fonts not bundled)**: IBM Plex Sans / JetBrains Mono referenced in `typography.ts` (`assets/fonts/` holds `FONTS.md`; system + Web preview fallback active; no new binary/npm assets added per `AGENTS.md` §3).
+- **UIX-020 (`PARTIAL` — 2026-12-10)**: Migrated unbounded HRMS & Reports lists (`HrmsDirectoryScreen`, `HrmsPayslipsScreen`, `HrmsDocumentsScreen`, `ReportsHomeScreen` → `FlatList` + `ScreenContainer`; `HrmsApprovalsScreen` → `SectionList` + `ScreenContainer`); minor form/detail screens continue using `ScrollView` / `ScreenContainer scroll`.
 - **UIX-021 (`PENDING` — owner)**: the visual reference image named in the master prompt was not attached; `.ai/MOBILE_DESIGN_REFERENCE.md` §3 waits for it.
 - **UIX-022 (`OPEN` — governance entry not applied)**: the `AGENTS.md` §5 mobile rule and 10-step procedure could not be written by the agent (permission classifier blocks edits to agent-instruction files). The text is drafted (see `.ai/HANDOFF.md`) and duplicated in `.ai/MOBILE_DESIGN_SYSTEM.md` §11. Stale lines remain: `AGENTS.md` §3 "NO PREMATURE MOBILE CODING", `.ai/RULES.md` §2 "DO NOT scaffold mobile code", `.ai/MEMORY.md` §2–3 "Mobile Development: Blocked".
 - **UIX-023 (`INFO` — data gaps for widgets)**: no endpoint for a per-day task completion series, a "my upcoming reminders" feed, or a project health score; those widgets stay `PROPOSED` (`.ai/MOBILE_DASHBOARD_WIDGETS.md`). OpenAPI responses for `/me/analytics`, `/workload`, `/approval-dashboard`, `/me/my-work` carry no response schema, so mobile relies on its own zod schemas.
@@ -246,14 +403,14 @@
 
 ## 62. Web frontend on Vercel (2026-12-06)
 
-- **VERCEL-001** (`DEPLOYMENT`): The backend is reached through a Cloudflare quick tunnel; its URL changes whenever the tunnel restarts. Update `NEXT_PUBLIC_API_BASE_URL` / `NEXT_PUBLIC_API_URL` in Vercel and redeploy each time, or host the backend on a stable domain.
+- ~~**VERCEL-001**~~ (`DEPLOYMENT`): **RESOLVED**: the backend has a permanent address, `https://backend.intellix.bot`.
 - **VERCEL-002** (`DEPLOYMENT`): Backend `CORS_ALLOWED_ORIGINS` must list `https://intellixbot-web-beast-tech-solutions.vercel.app`, or the browser blocks every API call.
 - **VERCEL-003** (`INFO`): Vercel production branch is `main` (behind `feat/mobile-app`); the current production deployment was triggered manually from `feat/mobile-app`.
 ## 67. Part 5A notifications — increment 1 (2026-12-06)
 - **N5A-001** (`BLOCKED`): IntellixAPI template discovery, sender listing and status webhooks/retrieval are undocumented; the IntellixAPI provider is `PARTIAL` and claims no delivered/read status.
 - **N5A-002** (`BLOCKED`): Automation Studio Part 5 (domain events, capability matrix) does not exist; Part 5A integrates with the Part 3/4 runtime only (AUTO-BLK-002).
 - **N5A-003** (`OPEN`): personal (USER-scope) WhatsApp/SMTP not built; SMTP OAuth and provider presets not built.
-- **N5A-004** (`OPEN`): the `milestone.overdue` sweep files notices under the project id (`resourceType: 'PROJECT'`), so the send-time relevance check skips them.
+- **N5A-004** (`RESOLVED` §91): the `milestone.overdue` sweep files notices under the project id (`resourceType: 'PROJECT'`), so the send-time relevance check skips them.
 - **N5A-005** (`OPEN`, low): `notification-provider.service.ts` seeds IntellixAPI phone-number/WABA/business IDs as config defaults.
 - **N5A-006** (behaviour change): existing customer SMTP connections on ports other than 25/465/587/2525 now fail their next send/test and must be edited.
 - **N5A-007**: `UNKNOWN_OUTCOME` deliveries are not reconciled automatically (the provider gave no message id); they wait for an operator.
@@ -319,7 +476,7 @@
 
 - **AUTO-UI-001** (`DEFERRED`, Part 5): no "task becomes overdue" trigger exists (`task.overdue` is only a reminder notification); the journey uses "Status changed" + "due date before now".
 - **AUTO-UI-002** (`DEFERRED`, Part 7): no starter-template catalog for automations; the builder offers none.
-- **AUTO-UI-003** (`OPEN`, pre-existing on this branch): web `src/app/notifications/page.tsx` (syntax) and `src/app/hrms/payroll/*`, `components/hrms/PayrollSubNav.tsx` (33 type errors) block `next build`; automation files type-check clean.
+- **AUTO-UI-003** (`RESOLVED` §97, `next build` passes): web `src/app/notifications/page.tsx` (syntax) and `src/app/hrms/payroll/*`, `components/hrms/PayrollSubNav.tsx` (33 type errors) block `next build`; automation files type-check clean.
 - **AUTO-UI-004** (`INFO`): no built-in role reads automations without managing them; a read-only viewer is a custom role (tests create "Automation reader").
 - **AUTO-UI-005** (`INFO`): `npm run openapi:export` with `TS_NODE_TRANSPILE_ONLY=true` drops the `channel` path parameter of two platform notification routes; those two entries were restored from HEAD.
 - **AUTO-UI-006** (`OPEN`): rule search/filter pages in memory over at most 2000 rules per workspace; move module/owner filtering into SQL if workspaces grow past that.
@@ -327,7 +484,7 @@
 ## 60. Automation Studio Part 2 — runtime and wallet holds (2026-12-05)
 
 - **AUTO-RT-001** (`PROPOSED`, owner): DEC-230 Central Wallet contract needs owner approval; until then only sandbox chargeability policies exist (tests) and no production paid capability is available.
-- **AUTO-RT-002** (`OPEN`): `MeteringService.record` → `WalletsService.charge` (WhatsApp, report exports, `automation_runs` when a rate is active) and admin adjustments do not respect holds; they can take money a hold counted on, and a later commit then returns `INSUFFICIENT_AT_COMMIT` (step billing REVIEW). Route those through `CentralWalletService` in Part 6.
+- **AUTO-RT-002** (`RESOLVED` §97): `MeteringService.record` → `WalletsService.charge` (WhatsApp, report exports, `automation_runs` when a rate is active) and admin adjustments do not respect holds; they can take money a hold counted on, and a later commit then returns `INSUFFICIENT_AT_COMMIT` (step billing REVIEW). Route those through `CentralWalletService` in Part 6.
 - **AUTO-RT-003** (`INFO`): "two workers" are two worker ids with separate connections in one process; not exercised as two OS processes.
 - **AUTO-RT-004** (`OPEN`): no for-each iteration yet (`iteration_key` always empty); fan-out is parallel edges (≤ 10).
 - **AUTO-RT-005** (`OPEN`, pre-existing): funds notices use `usage.limit_approaching`, whose template renders "Usage Alert:  at %" with the variables `MeteringService.notifyOwner` passes.
@@ -347,10 +504,10 @@
 
 - **AUTO-BLK-001** (`BLOCKED`, dependency: owner-approved Central Wallet Architecture): no document found; wallet charges usage after the work (`MeteringService.record` → `WalletsService.charge`, `INSUFFICIENT` only logged), no reservations, no reconciliation job, `usage_rates.currency` never compared with wallet currency, AI credits are a separate ledger (USD nanos). All `PER_USE` automation capabilities stay `UNAVAILABLE`; WhatsApp channel refused for automations (DEC-215).
 - **AUTO-BLK-002** (`BLOCKED`): the Automation Studio pack's Part 5 domain list is not in the repo; the fallback domain list was audited instead.
-- **AUTO-002** (`OPEN`, owner Part 3): `AutomationsService.handleDomainEvent` drops every event for the same task + trigger within 1.5 s (`recentExecutions`), including distinct events such as two quick status changes. Not changed in Part 1 because emitters were not all verified; the Studio worker dedups by `execution_key`.
-- **AUTO-003** (`OPEN`, owner Part 3): the automation outbox handler catches rule errors, so failed rules are recorded (execution + `automation.failed`) but never retried by the outbox.
+- **AUTO-002** (`CLOSED` §97, engine removed): `AutomationsService.handleDomainEvent` drops every event for the same task + trigger within 1.5 s (`recentExecutions`), including distinct events such as two quick status changes. Not changed in Part 1 because emitters were not all verified; the Studio worker dedups by `execution_key`.
+- **AUTO-003** (`CLOSED` §97, engine removed): the automation outbox handler catches rule errors, so failed rules are recorded (execution + `automation.failed`) but never retried by the outbox.
 - **AUTO-004** (`OPEN`): `ASSIGN_USER` `ROUND_ROBIN` is least-open-tasks selection, not rotation, and `pg_advisory_xact_lock` errors are swallowed.
-- **AUTO-005** (`OPEN`, owner Part 3): trigger `options` (e.g. `toStatus`) are stored but never evaluated by the classic engine.
+- **AUTO-005** (`CLOSED` §97, engine removed): trigger `options` (e.g. `toStatus`) are stored but never evaluated by the classic engine.
 - **AUTO-006** (`OPEN`, owner Part 2): web `/automations` form is basic (free-text status value, round robin without department picker, simulation needs a task picker); the API client now uses the real routes and payload shape.
 - **AUTO-007** (`INFO`): the backfill (`AutomationFoundationService.backfillDefinitions`) has no CLI script yet; run it from a Nest context. Rules it lists in `withIssues` keep running unchanged on the classic engine.
 - **Environment**: during verification another session's in-progress `notification-event-registry.ts:1355/1374` (`'WORKSPACE_OWNERS'`) temporarily broke `tsc`/ts-jest for 38 suites; it was fixed by that session before the final run (`tsc` 0, all suites re-run). Web `src/app/notifications/page.tsx` (another session) still has JSX syntax errors; web type check was run excluding it.
@@ -464,3 +621,28 @@
 - **AIB-006** (`OPEN`, pre-existing): `http-exception.filter.ts` has three Prettier warnings on lines not touched by this work.
 - **AIG-001** (`OPEN`, verification, 2026-12-03): Alert e-mails go through the platform transactional e-mail provider; with real credentials, confirm one arrives for a rejected key. Recipients need a verified e-mail address on their account.
 - **AIG-002** (`OPEN`, limitation, 2026-12-03): Live refresh polls (20–30 s, visible tabs only); there is no push channel. Cross-process: outage and key alerts raised by one API instance are cleared by the next success seen by that instance or by upkeep.
+
+## §92 Real-backend check of the mobile redesign (2026-12-10, Claude)
+
+| ID | Status | Issue |
+|---|---|---|
+| UIX-024 | RESOLVED (label) | Home "My tasks" (dashboard summary: owned **or** assigned, `dashboard-statistics.service.ts` ~L2047) vs Tasks tab "My Tasks" (`ASSIGNED_TO_ME`). Home now says "Owned or assigned". Owner may still want one shared definition server-side. |
+| UIX-025 | RESOLVED | Web preview only: stack header back arrow blank because `require('back-icon.png')` returned `{default}`; Vite plugin `rn-web-image-uri`. |
+| UIX-026 | RESOLVED (§97) | Generated demo attendance: Home card shows "Checked in" but `POST attendance/break-start` returns `NO_ACTIVE_CHECKIN`. Likely demo generator writes the day row without an open session. |
+| OPS-PREVIEW-001 | OPEN | `:5173` preview started with `web:preview:live` talks to production; newer local mobile code + older VPS backend = "Request payload validation failed". Deploy the backend or run the preview against a local backend. |
+
+## §93 R2-only storage follow-ups (2026-12-10, DEC-342)
+
+- **STOR-001**: Offsite backups are built (DEC-343) but inactive until the owner does the one-time setup in `docs/operations/BACKUP_AND_RESTORE.md`.
+- **STOR-005**: Backup upload is one PUT with a 60 s timeout; switch to multipart before the dump passes ~2 GB.
+- **STOR-006**: Shell scripts (`backup-db.sh`, `restore-drill.sh`) and real `pg_dump`/`pg_restore` were not run (no Postgres client tools locally); first run on the VPS is the real test.
+- ~~**OPS-DEPLOY-001**~~: **RESOLVED 2026-12-13**: `deploy-backend.sh` checks health at `https://backend.intellix.bot`.
+- **STOR-002**: After R2 becomes default, an R2 outage blocks all uploads (intended, no disk fallback). Super Admin shows a red banner; there is no email alert yet.
+- **STOR-003**: Workspace avatars/logos and HRMS services that inject `PlatformStorageService` optionally may still store inline data when the service is absent (unit-test setups only); production always has it.
+- **STOR-004**: Super Admin storage banner not checked in a browser (needs owner login + 2FA).
+- **RET-001**: Export packages are a list of files (CSV per dataset + copied files), not one zip; a zip needs a new package (`PROPOSED`).
+- **RET-002**: Mobile has no Data & retention screen (web only, like other admin settings, DEC-336).
+- **RET-003**: Leave requests/ledgers are not in the retention job yet; they stay in the database.
+- **RET-004**: Exports are built in the backend process memory-light (streamed CSV), but file copies are read whole into memory one at a time; very large attachments (>100 MB) in trashed tasks will be slow.
+- **RET-005**: In apply mode, completed tasks are archived before the export runs, so an `EXPORT_FAILED` run still shows them archived (archiving is not destructive).
+

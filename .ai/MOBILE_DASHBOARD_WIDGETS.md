@@ -55,7 +55,7 @@ Legend: data source `VERIFIED` = consumed by mobile today; `CONTRACT` = in OpenA
 - **Variants:** compact (in `MetricGrid`, 2–4 per row), card, hero (graphite).
 - **Interaction:** tap opens the filtered list behind the number (for example overdue → Tasks filtered overdue).
 - **Permissions:** `workspace.read` for workspace summary; personal analytics are self-scoped.
-- **Component:** `MetricCard` / `HeroMetricCard` (`PROPOSED`).
+- **Component:** `MetricCard` / `HeroMetricCard` (`IMPLEMENTED`).
 
 ### W2 Sparkline
 - **Purpose:** direction of a metric over recent periods.
@@ -70,18 +70,18 @@ Legend: data source `VERIFIED` = consumed by mobile today; `CONTRACT` = in OpenA
 - **Data:** `dashboard-summary.metrics.priorityBreakdown`, `PersonalAnalytics.statusCategoryBreakdown` / `priorityBreakdown`. `VERIFIED`.
 - **Variants:** bar with legend; compact (no legend, label row only).
 - **Interaction:** tap a legend item → filtered task list.
-- **Component:** `ProgressBar` (`segments` prop `PROPOSED`).
+- **Component:** `ProgressBar` (`segments` prop `IMPLEMENTED`).
 
 ### W4 Ring
 - **Purpose:** one ratio toward 100% (completion rate, on-time rate).
 - **Data:** `metrics.completionRate` (summary), `PersonalAnalytics.completionRate` / `onTimeRate` (nullable → empty state). `VERIFIED`.
 - **Variants:** sm 48 (inline), md 72 (widget), lg 120 (detail).
-- **Component:** `DonutChart` single-value mode (`PROPOSED` variant).
+- **Component:** `DonutChart` single-value mode (`IMPLEMENTED` variant).
 
 ### W5 Semi-gauge
 - **Purpose:** performance against a target where "higher is better" (on-time rate, attendance punctuality).
 - **Data:** `PersonalAnalytics.onTimeRate` `VERIFIED`. Attendance punctuality: `CONTRACT` (`/workspaces/{id}/hrms/analytics/attendance-utilization`, shape unconfirmed). Targets: only when the server provides one; otherwise no target tick.
-- **Component:** `SemiGauge` `PROPOSED`.
+- **Component:** `SemiGauge` `IMPLEMENTED`.
 
 ### W6 Bars
 - **Purpose:** compare a few categories or periods.
@@ -161,11 +161,11 @@ Legend: data source `VERIFIED` = consumed by mobile today; `CONTRACT` = in OpenA
 
 | # | Widget | Data | Component |
 |---|---|---|---|
-| W1 | Metric | `VERIFIED` | `IMPLEMENTED` (`MetricCard`); hero `PROPOSED` |
+| W1 | Metric | `VERIFIED` | `IMPLEMENTED` (`MetricCard`, `HeroMetricCard`) |
 | W2 | Sparkline | partial (`VERIFIED` project/attendance; tasks `PROPOSED`) | `IMPLEMENTED` |
-| W3 | Segmented progress | `VERIFIED` | segments `PROPOSED` |
-| W4 | Ring | `VERIFIED` | single-value mode `PROPOSED` |
-| W5 | Semi-gauge | `VERIFIED` (onTimeRate) | `PROPOSED` |
+| W3 | Segmented progress | `VERIFIED` | `IMPLEMENTED` (`ProgressBar` `segments`) |
+| W4 | Ring | `VERIFIED` | `IMPLEMENTED` (`DonutChart` single-value mode) |
+| W5 | Semi-gauge | `VERIFIED` (onTimeRate) | `IMPLEMENTED` (`SemiGauge`) |
 | W6 | Bars | `VERIFIED` | `IMPLEMENTED` |
 | W7 | Distribution | `VERIFIED` | `IMPLEMENTED` |
 | W8 | Attendance today | `VERIFIED` | `IMPLEMENTED` |
@@ -178,4 +178,4 @@ Legend: data source `VERIFIED` = consumed by mobile today; `CONTRACT` = in OpenA
 | W15 | Reminders | `PROPOSED` (backend) | `PROPOSED` |
 | W16 | Workload | `VERIFIED` | `IMPLEMENTED` (`BarChart`) |
 | W17 | Work hours | `VERIFIED` (+ `CONTRACT` per-day) | `PROPOSED` composition |
-| W18 | Timeline | `VERIFIED` | generic `PROPOSED` |
+| W18 | Timeline | `VERIFIED` | `IMPLEMENTED` (`Timeline`) |

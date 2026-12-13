@@ -3,7 +3,13 @@ import { ConfigService } from '@nestjs/config';
 import { MessageLogService } from '../../../saas/core/message-log.service';
 import { PlatformIntegrationsService } from '../../../integrations/platform-integrations.service';
 import { NotificationProviderService } from '../../../notifications/services/notification-provider.service';
-import { IntellixSendResult, IntellixWhatsAppTemplateRequest } from './intellix.types';
+import {
+  IntellixSendResult,
+  IntellixSendTextOptions,
+  IntellixWhatsAppTemplateRequest,
+  IntellixWhatsAppTextRequest,
+} from './intellix.types';
+import { PhoneService } from '../../services/phone.service';
 import { RouteMeta, channelRouterRegistry } from '../../../integrations-hub/core/channel-router.registry';
 
 /** Which workspace notification a direct WhatsApp send represents, for workspace-owned numbers. */
@@ -40,6 +46,7 @@ export class IntellixService {
     @Optional()
     @Inject(forwardRef(() => PlatformIntegrationsService))
     private readonly platformIntegrations?: PlatformIntegrationsService,
+    @Optional() private readonly phoneService?: PhoneService,
   ) {
     this.apiUrl = this.configService.get<string>(
       'intellix.apiUrl',
@@ -849,5 +856,172 @@ export class IntellixService {
         errorMessage,
       };
     }
+  }
+
+  /**
+   * Builds a Meta-compatible free-form session text payload for the platform number.
+   * Does not verify live vendor support; callers must pass the Phase 1 dispatch policy gate first.
+   */
+  buildTextPayload(
+    recipientPhoneNumber: string,
+    text: string,
+    previewUrl = false,
+  ): IntellixWhatsAppTextRequest {
+    return {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: this.normalizeRecipientDigits(recipientPhoneNumber),
+      type: 'text',
+      text: {
+        preview_url: Boolean(previewUrl),
+        body: text,
+      },
+    };
+  }
+
+  /**
+   * Sends a free-form session text reply through the platform IntellixAPI number.
+   * Completely isolated from OTP dispatch (`sendAuthenticationOtp`) and never falls back to templates.
+   */
+  async sendTextMessage(
+    toPhone: string,
+    text: string,
+    options: IntellixSendTextOptions = {},
+  ): Promise<IntellixSendResult> {
+    const correlationId = options.correlationId || 'assistant-text';
+    const maxLength = Math.min(4096, Math.max(1, options.maxLength ?? 4096));
+
+    let digits: string;
+    try {
+      digits = this.normalizeRecipientDigits(toPhone);
+    } catch (err: unknown) {
+      return {
+        success: false,
+        status: 'REJECTED',
+        errorCode: 'INVALID_PHONE',
+        errorMessage: (err as Error)?.message || 'Invalid recipient phone number.',
+      };
+    }
+
+    const bodyText = typeof text === 'string' ? text.trim() : '';
+    if (!bodyText) {
+      return {
+        success: false,
+        status: 'REJECTED',
+        errorCode: 'EMPTY_TEXT',
+        errorMessage: 'Reply text must be non-empty.',
+      };
+    }
+    if (bodyText.length > maxLength) {
+      return {
+        success: false,
+        status: 'REJECTED',
+        errorCode: 'TEXT_TOO_LONG',
+        errorMessage: `Reply text exceeds ${maxLength} characters.`,
+      };
+    }
+
+    if (!this.accessToken || this.accessToken.trim() === '') {
+      this.logger.warn(
+        `[${correlationId}] INTELLIX_ACCESS_TOKEN is not configured. Assistant text was NOT sent.`,
+      );
+      return {
+        success: false,
+        status: 'CONFIGURATION_ERROR',
+        errorCode: 'INTELLIX_ACCESS_TOKEN_MISSING',
+        errorMessage: 'Platform WhatsApp access token is not configured.',
+      };
+    }
+
+    const payload = this.buildTextPayload(digits, bodyText, options.previewUrl);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      this.logger.log(
+        `[${correlationId}] Dispatching WhatsApp session text via IntellixAPI to ${this.maskRecipient(digits)}`,
+      );
+
+      const response = await fetch(this.getEndpointUrl(), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.accessToken.trim()}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeout);
+      const responseBody = await response.json().catch(() => null);
+
+      if (response.ok) {
+        const messageId = responseBody?.messages?.[0]?.id
+          ? String(responseBody.messages[0].id)
+          : undefined;
+        this.logger.log(
+          `[${correlationId}] IntellixAPI accepted session text. Provider ID: ${messageId || 'none'}`,
+        );
+        return {
+          success: true,
+          status: 'ACCEPTED',
+          providerMessageId: messageId,
+        };
+      }
+
+      const metaCode = responseBody?.error?.code ? Number(responseBody.error.code) : null;
+      const errorInfo = String(
+        responseBody?.error?.message || response.statusText || `HTTP ${response.status}`,
+      ).slice(0, 300);
+      this.logger.warn(
+        `[${correlationId}] IntellixAPI rejected session text (HTTP ${response.status}${metaCode ? `, code ${metaCode}` : ''})`,
+      );
+      return {
+        success: false,
+        status: 'REJECTED',
+        errorCode: metaCode ? `META_${metaCode}` : `HTTP_${response.status}`,
+        errorMessage: errorInfo,
+      };
+    } catch (err: unknown) {
+      clearTimeout(timeout);
+      const isAbort = (err as Error)?.name === 'AbortError';
+      const errorMessage = isAbort
+        ? `IntellixAPI session text timed out after ${this.timeoutMs}ms`
+        : (err as Error)?.message || 'Network error';
+
+      this.logger.error(`[${correlationId}] IntellixAPI session text dispatch failure: ${errorMessage}`);
+
+      return {
+        success: false,
+        status: isAbort ? 'UNKNOWN' : 'REJECTED',
+        errorCode: isAbort ? 'PROVIDER_TIMEOUT' : 'NETWORK_ERROR',
+        errorMessage,
+      };
+    }
+  }
+
+  private normalizeRecipientDigits(rawPhone: string): string {
+    if (this.phoneService) {
+      const e164 = this.phoneService.normalizeToE164(rawPhone);
+      return this.phoneService.formatForIntellix(e164);
+    }
+    const cleaned = String(rawPhone || '').trim().replace(/[\s\-().]/g, '');
+    if (!cleaned) {
+      throw new Error('Phone number must be a valid non-empty string.');
+    }
+    const digits = cleaned.startsWith('+')
+      ? cleaned.slice(1).replace(/\D/g, '')
+      : cleaned.startsWith('00')
+        ? cleaned.slice(2).replace(/\D/g, '')
+        : cleaned.replace(/\D/g, '');
+    if (digits.length < 7 || digits.length > 15) {
+      throw new Error(`Invalid phone number length (${digits.length} digits). Must be 7-15 digits.`);
+    }
+    return digits;
+  }
+
+  private maskRecipient(digits: string): string {
+    if (digits.length <= 4) return '****';
+    return `${digits.slice(0, 2)}****${digits.slice(-4)}`;
   }
 }

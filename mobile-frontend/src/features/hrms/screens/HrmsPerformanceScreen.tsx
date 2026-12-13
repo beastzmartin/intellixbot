@@ -12,7 +12,7 @@ import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {Toast} from '../../../design/components/Toast';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
 import {acknowledgeHrmsReview, fetchHrmsGoals, fetchHrmsReviews, type HrmsGoal, type HrmsReview} from '../api';
 
@@ -186,7 +186,12 @@ export function HrmsPerformanceScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   pad: {padding: spacing.base},
   sheetBody: {padding: spacing.base, gap: spacing.sm},
 });

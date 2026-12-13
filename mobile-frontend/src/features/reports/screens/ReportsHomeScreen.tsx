@@ -1,17 +1,18 @@
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback} from 'react';
-import {RefreshControl, ScrollView, StyleSheet} from 'react-native';
+import {FlatList, RefreshControl, StyleSheet, View} from 'react-native';
 import {z} from 'zod';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
 import {SyncNotice, formatSyncedAt} from '../../../components/SyncNotice';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
+import {ScreenContainer} from '../../../design/components/Screen';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useRealtimeEventSubscription} from '../../../infrastructure/realtime';
@@ -70,24 +71,15 @@ export function ReportsHomeScreen({navigation}: Props): React.JSX.Element {
   );
 
   if (!canAccess) {
-    return <ScreenState kind="denied" message="You don’t have access to reports in this workspace." />;
+    return (
+      <ScreenContainer>
+        <ScreenState kind="denied" message="You don’t have access to reports in this workspace." />
+      </ScreenContainer>
+    );
   }
 
-  return (
-    <ScrollView
-      style={{backgroundColor: tokens.canvas}}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl
-          refreshing={recent.refreshing}
-          onRefresh={() => {
-            recent.refresh();
-            types.refresh();
-          }}
-          tintColor={tokens.textMuted}
-        />
-      }
-    >
+  const listHeader = (
+    <View>
       {canCreate && (
         <>
           <SectionHeader title="Generate report" />
@@ -116,34 +108,63 @@ export function ReportsHomeScreen({navigation}: Props): React.JSX.Element {
 
       <SectionHeader title="Recent reports" />
       <SyncNotice stale={recent.stale} syncedAt={recent.syncedAt} offline={!online} />
-      {recent.data == null ? (
-        recent.status === 'loading' ? (
-          <SkeletonList rows={4} leading="none" label="Loading recent reports" />
-        ) : (
-          <ScreenState kind={recent.status === 'offline' ? 'offline' : recent.status === 'denied' ? 'denied' : 'error'} message={recent.error} onRetry={recent.refresh} />
-        )
-      ) : recent.data.items.length === 0 ? (
-        <ScreenState kind="empty" message="No reports yet." />
-      ) : (
-        recent.data.items.map(r => (
+    </View>
+  );
+
+  return (
+    <ScreenContainer>
+      <FlatList
+        data={recent.data?.items ?? []}
+        keyExtractor={r => r.id}
+        ListHeaderComponent={listHeader}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={recent.refreshing}
+            onRefresh={() => {
+              recent.refresh();
+              types.refresh();
+            }}
+            tintColor={tokens.brandPrimary}
+          />
+        }
+        ListEmptyComponent={
+          recent.data == null ? (
+            recent.status === 'loading' ? (
+              <SkeletonList rows={4} leading="none" label="Loading recent reports" />
+            ) : (
+              <ScreenState kind={recent.status === 'offline' ? 'offline' : recent.status === 'denied' ? 'denied' : 'error'} message={recent.error} onRetry={recent.refresh} />
+            )
+          ) : (
+            <ScreenState kind="empty" message="No reports yet." />
+          )
+        }
+        ListFooterComponent={
+          <Text variant="caption" color="muted" style={styles.note}>
+            Attendance, leave and workload report types aren’t offered by the Report Center yet.
+          </Text>
+        }
+        renderItem={({item: r}) => (
           <ListRow
-            key={r.id}
             title={r.name}
             subtitle={`${r.format} · ${r.periodLabel ?? r.reportTypeLabel} · ${formatSyncedAt(new Date(r.createdAt).getTime())}`}
             trailing={<StatusTag label={reportStatusLabel(r.status)} semantic={reportStatusSemantic(r.status)} />}
             showChevron
             onPress={() => navigation.navigate('ReportDetail', {reportId: r.id, workspaceId: scope.workspaceId})}
           />
-        ))
-      )}
-      <Text variant="caption" color="muted" style={styles.note}>
-        Attendance, leave and workload report types aren’t offered by the Report Center yet.
-      </Text>
-    </ScrollView>
+        )}
+      />
+    </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    flexGrow: 1,
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   note: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
 });

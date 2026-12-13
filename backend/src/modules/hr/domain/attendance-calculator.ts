@@ -318,6 +318,12 @@ export interface DerivedAttendanceLiveState {
   canEndBreak: boolean;
 }
 
+/**
+ * How long an open check-in stays usable. Break, check-out and mode switches only accept a check-in younger than
+ * this (attendance.service.ts), so an older open check-in must not be shown as "working" either (UIX-026).
+ */
+export const OPEN_CHECKIN_MAX_AGE_MS = 24 * 3600_000;
+
 export function deriveAttendanceLiveState(params: {
   record?: {
     status?: string | null;
@@ -338,6 +344,8 @@ export function deriveAttendanceLiveState(params: {
   pendingOfflineCount?: number;
   checkoutDuringBreakPolicy?: 'AUTO_CLOSE_BREAK' | 'BLOCK';
   allowMultipleSessionsPerDay?: boolean;
+  /** When given, an open check-in older than OPEN_CHECKIN_MAX_AGE_MS is reported as a missing punch. */
+  now?: Date;
 }): DerivedAttendanceLiveState {
   const sessions = params.sessions || [];
   const openBreak = sessions
@@ -357,10 +365,24 @@ export function deriveAttendanceLiveState(params: {
     verificationStatus === 'PENDING' ||
     verificationStatus === 'PENDING_REVIEW' ||
     verificationStatus === 'REVIEW_REQUIRED';
+  // A record checked in without work sessions (older data, generated demo data) counts as open from checkInAt;
+  // a break taken on it must not end that (only work sessions replace the legacy check-in).
+  const workSessionCount = sessions.filter((s) => s.sessionType !== 'BREAK').length;
+  const legacyOpenRaw = workSessionCount === 0 && Boolean(rec?.checkInAt) && !rec?.checkOutAt;
+  const openSince = openWork
+    ? new Date(openWork.startedAt).getTime()
+    : legacyOpenRaw
+      ? new Date(rec!.checkInAt as Date | string).getTime()
+      : null;
+  const staleOpen =
+    !openBreak &&
+    params.now !== undefined &&
+    openSince !== null &&
+    params.now.getTime() - openSince >= OPEN_CHECKIN_MAX_AGE_MS;
   const isMissingPunch =
-    rec?.discrepancyCode === 'MISSING_PUNCH' && rec?.discrepancyStatus === 'OPEN';
+    (rec?.discrepancyCode === 'MISSING_PUNCH' && rec?.discrepancyStatus === 'OPEN') || staleOpen;
 
-  const hasLegacyOpen = sessions.length === 0 && Boolean(rec?.checkInAt) && !rec?.checkOutAt && !isMissingPunch;
+  const hasLegacyOpen = legacyOpenRaw && !isMissingPunch;
   const isWorking = (Boolean(openWork) || hasLegacyOpen) && !isMissingPunch;
   const isOnBreak = Boolean(openBreak);
   const isCheckedOut =

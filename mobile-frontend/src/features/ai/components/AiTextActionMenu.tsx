@@ -16,7 +16,7 @@ import {Chip} from '../../../design/components/Chip';
 import {Sheet} from '../../../design/components/Sheet';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {runAiRewrite, runAiSummarize, runAiTranslate} from '../api/aiApi';
 
@@ -156,7 +156,7 @@ export function AiTextActionMenu({
             <Text variant="labelSm" color="secondary">
               Original text (preserved until applied)
             </Text>
-            <View style={[styles.compareBox, {backgroundColor: tokens.canvas, borderColor: tokens.hairline}]}>
+            <View style={[styles.compareBox, {backgroundColor: tokens.canvas}]}>
               <Text variant="bodySm" color="secondary">
                 {text}
               </Text>
@@ -180,7 +180,6 @@ const styles = StyleSheet.create({
   chipRow: {flexDirection: 'row', gap: spacing.xs, paddingVertical: 2},
   modalBody: {padding: spacing.base, gap: spacing.md},
   compareBox: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
     padding: spacing.md,
   },

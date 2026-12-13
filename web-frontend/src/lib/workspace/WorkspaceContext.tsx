@@ -411,8 +411,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           workspaceType: nextWs?.type,
           memberType: res.permissionMatrix?.memberType,
           isExternalClientOnly,
-          hasPermission: (key) => nextIsOwner || nextPermSet.has(key),
+          hasPermission: (key) => nextPermSet.has(key),
           isModuleVisible: (moduleKey) =>
+            res.securityContext?.moduleAvailability?.[moduleKey]?.available !== false &&
             isWorkspaceModuleVisible({
               moduleKey: moduleKey as WorkspaceModuleKey,
               workspaceType: nextWs?.type,
@@ -449,6 +450,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (Array.isArray(activeWorkspace.signInRequirements) && activeWorkspace.signInRequirements.length > 0) {
         return false;
       }
+      if (securityContext?.accessRestrictions?.unmetSignInRequirements?.length) {
+        return false;
+      }
+      if (
+        (activeWorkspace.status || '').toUpperCase() === 'ARCHIVED' &&
+        permissionKey !== 'workspace.restore' &&
+        permissionKey !== 'workspace.delete'
+      ) {
+        return false;
+      }
       if (activePermissionMatrix?.permissions?.[permissionKey]) {
         return activePermissionMatrix.permissions[permissionKey].granted;
       }
@@ -457,7 +468,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
       return activePermissions.includes(permissionKey);
     },
-    [activeWorkspace, activePermissionMatrix, activePermissions]
+    [activeWorkspace, activePermissionMatrix, activePermissions, securityContext]
   );
 
   const getPermissionScope = useCallback(
@@ -466,17 +477,29 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (Array.isArray(activeWorkspace.signInRequirements) && activeWorkspace.signInRequirements.length > 0) {
         return 'NO_ACCESS';
       }
+      if (securityContext?.accessRestrictions?.unmetSignInRequirements?.length) {
+        return 'NO_ACCESS';
+      }
+      if ((activeWorkspace.status || '').toUpperCase() === 'ARCHIVED') {
+        return permissionKey === 'workspace.restore' || permissionKey === 'workspace.delete' ? 'ALL' : 'NO_ACCESS';
+      }
       if (activePermissionMatrix?.permissions?.[permissionKey]) {
         return activePermissionMatrix.permissions[permissionKey].scope || 'NO_ACCESS';
+      }
+      if (securityContext?.permissionScopes?.[permissionKey]) {
+        return securityContext.permissionScopes[permissionKey];
       }
       if (!activePermissionMatrix && activeWorkspace.isOwner) return 'ALL';
       return 'NO_ACCESS';
     },
-    [activeWorkspace, activePermissionMatrix]
+    [activeWorkspace, activePermissionMatrix, securityContext]
   );
 
   const isModuleEnabled = useCallback(
     (moduleKey: WorkspaceModuleKey) => {
+      if (securityContext?.moduleAvailability?.[moduleKey]?.available === false) {
+        return false;
+      }
       // Fails closed until a workspace is confirmed (P1-7)
       return isModuleVisibleInContext({
         moduleKey,
@@ -493,7 +516,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           : null,
       });
     },
-    [isExternalClientOnly, activeWorkspace, activePermissionMatrix]
+    [isExternalClientOnly, activeWorkspace, activePermissionMatrix, securityContext]
   );
 
   const toggleFavoriteWorkspace = useCallback(

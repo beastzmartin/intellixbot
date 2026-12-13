@@ -8,6 +8,9 @@ import { TaskItem, tasksApi } from '@/lib/api/tasks.api';
 
 interface TaskCalendarViewProps {
   tasks: TaskItem[];
+  /** Controlled month (0-based). When given, the parent loads that month's tasks. */
+  month?: { year: number; month: number };
+  onMonthChange?: (next: { year: number; month: number }) => void;
   onSelectTask: (task: TaskItem) => void;
   onQuickCreateForDate?: (dateIso: string) => void;
   onTaskChanged: () => void;
@@ -18,15 +21,23 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export function TaskCalendarView({
   tasks,
+  month: controlledMonth,
+  onMonthChange,
   onSelectTask,
   onQuickCreateForDate,
   onTaskChanged,
   onNotify,
 }: TaskCalendarViewProps) {
-  const [cursor, setCursor] = useState(() => {
+  const [ownCursor, setOwnCursor] = useState(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
   });
+  const cursor = controlledMonth ? new Date(controlledMonth.year, controlledMonth.month, 1) : ownCursor;
+  const setCursor = (next: Date | ((prev: Date) => Date)) => {
+    const value = typeof next === 'function' ? next(cursor) : next;
+    if (onMonthChange) onMonthChange({ year: value.getFullYear(), month: value.getMonth() });
+    if (!controlledMonth) setOwnCursor(value);
+  };
   const [draggedTask, setDraggedTask] = useState<TaskItem | null>(null);
 
   const year = cursor.getFullYear();

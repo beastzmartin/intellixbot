@@ -21,7 +21,7 @@ import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../design/them
 import {AccountIcon, type AccountIconName} from './icons';
 
 /** Tablets and wide windows keep a readable column. */
-const MAX_WIDTH = 640;
+const MAX_WIDTH = sizes.maxContent;
 
 export function Page({children, onRefresh, refreshing}: {children: React.ReactNode; onRefresh?: () => void; refreshing?: boolean}): React.JSX.Element {
   const tokens = useTheme();
@@ -50,7 +50,7 @@ export function Group({title, footer, children}: {title?: string; footer?: strin
           {title}
         </Text>
       )}
-      <View style={[styles.list, {backgroundColor: tokens.surface, borderColor: tokens.borderSubtle}]}>
+      <View style={[styles.list, {backgroundColor: tokens.surfaceSecondary}]}>
         {rows.map((row, i) => (
           <View key={i} style={i > 0 ? {borderTopWidth: hairlineWidth, borderTopColor: tokens.hairline} : null}>
             {row}
@@ -193,7 +193,7 @@ export function Skeleton({rows = 5}: {rows?: number}): React.JSX.Element {
   const tokens = useTheme();
   return (
     <View style={[styles.page, styles.column]}>
-      <View style={[styles.list, {backgroundColor: tokens.surface, borderColor: tokens.borderSubtle}]}>
+      <View style={[styles.list, {backgroundColor: tokens.surfaceSecondary}]}>
         <SkeletonList rows={rows} leading="square" label="Loading account section" />
       </View>
     </View>
@@ -280,7 +280,7 @@ const styles = StyleSheet.create({
   column: {width: '100%', maxWidth: MAX_WIDTH, alignSelf: 'center', gap: spacing.lg},
   group: {gap: spacing.sm},
   groupTitle: {paddingHorizontal: spacing.xs},
-  list: {borderWidth: hairlineWidth, borderRadius: radius.lg, overflow: 'hidden'},
+  list: {borderRadius: radius.lg, overflow: 'hidden'},
   row: {flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: spacing.base, paddingVertical: spacing.sm, gap: spacing.md},
   iconBox: {width: 20, alignItems: 'center'},
   rowText: {flex: 1, gap: 2},

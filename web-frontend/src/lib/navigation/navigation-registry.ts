@@ -4,6 +4,7 @@ import {
   BarChart2,
   BarChart3,
   Bell,
+  BellRing,
   BookOpenCheck,
   Briefcase,
   Building2,
@@ -67,6 +68,7 @@ import {
 
 export const NAVIGATION_ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   CreditCard,
+  BellRing,
   Activity,
   Archive,
   BarChart2,

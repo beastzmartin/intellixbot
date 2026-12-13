@@ -9,6 +9,8 @@ import { GoogleCalendarService } from './google/google-calendar.service';
 import { McpConnectionsService } from './mcp/mcp-connections.service';
 import { McpServerService } from './mcp/mcp-server.service';
 import { ChannelRouterService } from './messaging/channel-router.service';
+import { WhatsAppAssistantPolicyService } from './messaging/whatsapp-assistant-policy.service';
+import { WhatsAppAssistantReplyService } from './messaging/whatsapp-assistant-reply.service';
 import { WhatsAppCloudService } from './messaging/whatsapp-cloud.service';
 import { WhatsAppInboundController } from './messaging/whatsapp-inbound.controller';
 import { WhatsAppInboundService } from './messaging/whatsapp-inbound.service';
@@ -38,11 +40,20 @@ import { HubPlatformService } from './platform/hub-platform.service';
     WorkspaceSmtpService,
     WhatsAppCloudService,
     WhatsAppInboundService,
+    WhatsAppAssistantPolicyService,
+    WhatsAppAssistantReplyService,
     ChannelRouterService,
     McpConnectionsService,
     McpServerService,
     HubPlatformService,
   ],
-  exports: [HubCoreService, ConnectionsService, McpConnectionsService, HubJobsService],
+  exports: [
+    HubCoreService,
+    ConnectionsService,
+    McpConnectionsService,
+    HubJobsService,
+    WhatsAppAssistantPolicyService,
+    WhatsAppAssistantReplyService,
+  ],
 })
 export class IntegrationsHubModule {}

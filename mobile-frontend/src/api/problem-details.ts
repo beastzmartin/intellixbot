@@ -83,6 +83,36 @@ function parseFieldIssues(raw: unknown): FieldIssue[] | undefined {
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
+function parseValidationDetails(raw: unknown): {
+  summary?: string | undefined;
+  fieldIssues?: FieldIssue[] | undefined;
+} {
+  if (!Array.isArray(raw)) {return {};}
+  const messages: string[] = [];
+  const fieldIssues: FieldIssue[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && item.trim()) {
+      messages.push(item.trim());
+      continue;
+    }
+    if (typeof item === 'object' && item !== null) {
+      const rec = item as Record<string, unknown>;
+      const msg = typeof rec.message === 'string' ? rec.message.trim() : '';
+      const field = typeof rec.field === 'string' ? rec.field.trim() : undefined;
+      if (msg) {
+        messages.push(field && !msg.startsWith(field) ? `${field}: ${msg}` : msg);
+      }
+      if (field && msg) {
+        fieldIssues.push({field, code: typeof rec.code === 'string' ? rec.code : 'VALIDATION_FAILED', message: msg});
+      }
+    }
+  }
+  return {
+    summary: messages.length > 0 ? messages.slice(0, 3).join(' · ') : undefined,
+    fieldIssues: fieldIssues.length > 0 ? fieldIssues : undefined,
+  };
+}
+
 export function parseProblemDetails(body: unknown, httpStatus: number): ProblemDetails {
   if (typeof body !== 'object' || body === null) {
     return {
@@ -97,16 +127,24 @@ export function parseProblemDetails(body: unknown, httpStatus: number): ProblemD
   // Backend envelope: {success:false, error:{...}, meta:{requestId}}
   const e = typeof b.error === 'object' && b.error !== null ? (b.error as Record<string, unknown>) : null;
   const meta = typeof b.meta === 'object' && b.meta !== null ? (b.meta as Record<string, unknown>) : null;
+  const code = str(b.code) ?? str(e?.code);
+  const rawDetail = str(b.detail) ?? str(e?.message) ?? str(e?.detail);
+  const validation = parseValidationDetails(b.details ?? e?.details);
+  const explicitFieldIssues = parseFieldIssues(b.fieldIssues) ?? parseFieldIssues(e?.fieldIssues);
+  const detail =
+    validation.summary != null && (code === 'VALIDATION_FAILED' || rawDetail === 'Request payload validation failed.' || rawDetail == null)
+      ? validation.summary
+      : rawDetail;
 
   return {
     type: str(b.type) ?? 'about:blank',
     title: str(b.title) ?? str(e?.code) ?? 'Unknown Error',
     status: typeof b.status === 'number' ? b.status : httpStatus,
-    detail: str(b.detail) ?? str(e?.message) ?? str(e?.detail),
+    detail,
     instance: str(b.instance),
-    code: str(b.code) ?? str(e?.code),
+    code,
     requestId: str(b.requestId) ?? str(meta?.requestId),
-    fieldIssues: parseFieldIssues(b.fieldIssues) ?? parseFieldIssues(e?.fieldIssues),
+    fieldIssues: explicitFieldIssues ?? validation.fieldIssues,
     extensions: e != null ? pickExtensions(e) : undefined,
   };
 }

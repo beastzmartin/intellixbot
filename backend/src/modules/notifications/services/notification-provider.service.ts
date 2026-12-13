@@ -943,8 +943,8 @@ export class NotificationProviderService implements OnModuleInit {
     if (!routed.handled && routed.platformBlocked) {
       return {
         success: false,
-        status: 'CONFIGURATION_ERROR',
-        errorCategory: 'CONFIG',
+        status: routed.retryable ? 'FAILED' : 'CONFIGURATION_ERROR',
+        errorCategory: routed.retryable ? 'NETWORK' : 'CONFIG',
         errorMessage: routed.platformBlocked,
         usedWorkspaceChannel: false,
       };
@@ -1120,9 +1120,9 @@ export class NotificationProviderService implements OnModuleInit {
     if (!routed.handled && routed.platformBlocked) {
       return {
         success: false,
-        status: 'CONFIGURATION_ERROR',
-        errorCategory: 'CONFIG',
-        errorCode: 'WORKSPACE_CHANNEL_REQUIRED',
+        status: routed.retryable ? 'FAILED' : 'CONFIGURATION_ERROR',
+        errorCategory: routed.retryable ? 'NETWORK' : 'CONFIG',
+        errorCode: routed.retryable ? 'ROUTING_UNAVAILABLE' : 'WORKSPACE_CHANNEL_REQUIRED',
         errorMessage: routed.platformBlocked,
         usedWorkspaceChannel: false,
       };

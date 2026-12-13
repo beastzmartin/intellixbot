@@ -275,7 +275,9 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     moduleGroup: 'tasks',
     excludeInPersonal: true,
     excludeForGuest: true,
-    requiredPermissions: ['workload.view'],
+    // workload.service.ts asserts workload.read (workloadLimit(), getWorkspaceWorkload()); showing the
+    // item on workload.view alone led to a page whose reads are refused. Mobile uses the same key (DEC-336).
+    requiredPermissions: ['workload.read'],
     order: 145,
   },
 
@@ -416,6 +418,19 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     excludeForGuest: true,
     requiredAnyPermissions: ['settings.update', 'workspace.update'],
     order: 200,
+  },
+  // Notification Command Center (DEC-351): alerts, messaging channels, wallet spend and delivery reliability
+  {
+    id: 'alerts-wallet',
+    label: 'Notification Command Center',
+    href: '/alerts-wallet',
+    icon: 'BellRing',
+    group: 'admin',
+    moduleGroup: 'tasks',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    requiredAnyPermissions: ['notifications.manage', 'notifications.logs.view', 'billing.view', 'integrations.read'],
+    order: 204,
   },
   // Billing & Plan: modules, member and workspace slots, invoices. Hidden in personal space (no subscription there).
   {
@@ -635,7 +650,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'CalendarOff',
     group: 'hrms',
     moduleGroup: 'hrms',
-    requiredAnyPermissions: ['hrms.leave.view', 'leave.view'],
+    requiredAnyPermissions: ['hrms.leave.view'],
     requiredModule: 'hrms',
     excludeInPersonal: true,
     excludeForGuest: true,
@@ -648,7 +663,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'CalendarClock',
     group: 'hrms',
     moduleGroup: 'hrms',
-    requiredAnyPermissions: ['hrms.shifts.view', 'hrms.attendance.sync', 'attendance.view'],
+    requiredAnyPermissions: ['hrms.shifts.view', 'hrms.attendance.sync'],
     requiredModule: 'hrms',
     excludeInPersonal: true,
     excludeForGuest: true,
@@ -687,7 +702,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'FileCheck2',
     group: 'hrms',
     moduleGroup: 'hrms',
-    requiredAnyPermissions: ['hrms.leave.approve', 'hrms.workforce.approve', 'leave.approve', 'approval.read'],
+    requiredAnyPermissions: ['hrms.leave.approve', 'hrms.workforce.approve', 'leave.approve'],
     requiredModule: 'hrms',
     excludeInPersonal: true,
     excludeForGuest: true,
@@ -917,6 +932,9 @@ export function resolveAuthorizedNavigation(params: {
     if (isGuest && item.excludeForGuest) return false;
     if (item.ownerOnly && !params.isOwner) return false;
     if (!isModAllowed(item.requiredModule)) return false;
+    // DEC-337: the HRMS module is opened by hrms.view alone. Without it no HRMS item shows, whatever
+    // attendance/leave/approval keys the person holds (plain members never see HRMS).
+    if (item.moduleGroup === 'hrms' && !params.isOwner && !permSet.has('hrms.view')) return false;
 
     if (item.requiredPermissions && !params.isOwner) {
       const ok = item.requiredPermissions.every((p) => permSet.has(p));
@@ -984,6 +1002,8 @@ export function resolveAuthorizedNavigation(params: {
     !isPersonal &&
     !isGuest &&
     !params.isExternalClientOnly &&
+    isModAllowed('hrms') &&
+    (params.isOwner || permSet.has('hrms.view')) &&
     items.some((i) => i.moduleGroup === 'hrms');
 
   return { items, groups, attendanceAvailable, hrmsAvailable };

@@ -266,12 +266,15 @@ export class TaskCompletionEngineService {
       };
     }
 
-    // 1. User permissions
+    // 1. User permissions & task visibility scope
     if (!options?.skipPermissionCheck) {
       try {
-        await this.authz.assertPermission(userId, PermissionKey.TASK_COMPLETE, {
-          workspaceId: task.workspaceId,
-        });
+        await assertTaskReadable(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          userId,
+          task,
+          { permission: PermissionKey.TASK_COMPLETE },
+        );
         if (task.projectId && this.projectAccess) {
           await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
         }
@@ -1304,9 +1307,30 @@ export class TaskCompletionEngineService {
     },
   ) {
     const { task, isDev } = await this.loadTaskGraph(taskId);
-    await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+    );
+    const secCtx = await (this.authz as any).resolveUserSecurityContext?.(userId, task.workspaceId)?.catch?.(() => null) ?? null;
+    const permSet = new Set<string>(secCtx?.effectivePermissions || []);
+    const hasSubmitProofPerm =
+      Boolean(secCtx?.isOwner) ||
+      permSet.has(PermissionKey.CHECKLIST_SUBMIT_PROOF) ||
+      permSet.has(PermissionKey.TASK_COMPLETE) ||
+      permSet.has(PermissionKey.TASK_UPDATE) ||
+      (!secCtx &&
+        (await Promise.all([
+          this.authz.can(userId, PermissionKey.CHECKLIST_SUBMIT_PROOF, { workspaceId: task.workspaceId }).catch(() => false),
+          this.authz.can(userId, PermissionKey.TASK_COMPLETE, { workspaceId: task.workspaceId }).catch(() => false),
+          this.authz.can(userId, PermissionKey.TASK_UPDATE, { workspaceId: task.workspaceId }).catch(() => false),
+        ])).some(Boolean));
+    if (!hasSubmitProofPerm) {
+      throw new ForbiddenException({
+        code: 'COMPLETION_PROOF_SUBMIT_DENIED',
+        message: 'You do not have permission to submit completion proof for this task.',
+      });
+    }
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
     }

@@ -71,11 +71,21 @@ export class ApprovalGateService {
     if (this.passes(taskId, checkpoint)) return;
     const pending = await this.active({ taskId }, checkpoint, key);
     if (pending) this.wait(pending, checkpoint, false);
+    if (checkpoint === 'STATUS') {
+      const otherActiveTransition = await this.prisma.approvalRequest.findFirst({
+        where: { taskId, checkpoint: { in: ['START', 'STATUS', 'COMPLETION', 'REOPEN'] }, status: { in: ACTIVE_REQUEST }, engineVersion: { gte: 2 } },
+      });
+      if (otherActiveTransition) this.wait(otherActiveTransition, otherActiveTransition.checkpoint as Checkpoint, false);
+    }
     const task = await this.prisma.task.findUnique({ where: { id: taskId }, select: { workspaceId: true, approvalHold: true } });
     if (!task) return;
     if (task.approvalHold && checkpoint !== 'ASSIGNMENT') {
       const hold = await this.prisma.approvalRequest.findFirst({ where: { taskId, checkpoint: 'CREATION', status: { in: ACTIVE_REQUEST } } });
       if (hold) this.wait(hold, 'CREATION', false);
+      throw conflict('APPROVAL_PENDING', 'This task is on approval hold and cannot transition until released.', {
+        checkpoint: 'CREATION',
+        actionRequired: 'AWAIT_APPROVAL',
+      });
     }
     const settings = await this.context.settings(task.workspaceId);
     if (!settings.enabled || !(await this.uses(task.workspaceId, checkpoint))) return;
@@ -103,7 +113,9 @@ export class ApprovalGateService {
   async status(userId: string, task: { id: string; workspaceId: string; statusId: string; status?: { category?: string } | null }, next: { id: string; category: string }) {
     if (task.statusId === next.id) return;
     const change = { type: 'STATUS', statusId: next.id };
-    if (next.category === 'ACTIVE' && task.status?.category === 'NOT_STARTED') await this.guard(userId, task.id, 'START', '', change);
+    if ((next.category === 'ACTIVE' || next.category === 'DONE') && task.status?.category === 'NOT_STARTED') {
+      await this.guard(userId, task.id, 'START', '', change);
+    }
     if (next.category !== 'DONE') await this.guard(userId, task.id, 'STATUS', next.id, change);
     if (task.status?.category === 'DONE' && next.category !== 'DONE') await this.guard(userId, task.id, 'REOPEN', '', change);
   }
@@ -142,7 +154,11 @@ export class ApprovalGateService {
       if (s.definition) {
         await this.prisma.task.update({ where: { id: taskId }, data: { approvalHold: 'CREATION' } });
         const r = await this.engine.submit(userId, { workspaceId: t.workspaceId, taskId, checkpoint: 'CREATION', pendingChange: { type: 'RELEASE' }, selection: s });
-        held = r;
+        if (!r || r.status === 'APPROVED') {
+          await this.prisma.task.update({ where: { id: taskId }, data: { approvalHold: null } });
+        } else {
+          held = r;
+        }
       }
     }
     const others = t.assignments.map((a) => a.userId).filter((id) => id !== userId);

@@ -13,7 +13,7 @@ import {SearchField} from '../../../design/components/SearchField';
 import {Segmented} from '../../../design/components/Segmented';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import type {DirectoryStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {
@@ -23,6 +23,7 @@ import {
   loadPeoplePage,
   loadTeams,
 } from '../api';
+import {departmentSubtitle} from '../logic';
 
 type Props = NativeStackScreenProps<DirectoryStackParamList, 'DirectoryHome'>;
 type Segment = 'people' | 'departments' | 'teams';
@@ -51,7 +52,7 @@ function stateKind(status: QueryStatus, isEmpty: boolean, searching: boolean) {
   return null;
 }
 
-export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
+export function DirectoryHomeScreen({navigation, route}: Props): React.JSX.Element {
   const tokens = useTheme();
   const scope = useScope();
   const people = useCapability('directory.people');
@@ -70,7 +71,10 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
     return out;
   }, [people, departments, teams, scope.organizationId]);
 
-  const [segment, setSegment] = useState<Segment | null>(segments[0]?.value ?? null);
+  const wanted = route?.params?.segment;
+  const [segment, setSegment] = useState<Segment | null>(
+    (wanted != null && segments.some(s => s.value === wanted) ? wanted : null) ?? segments[0]?.value ?? null,
+  );
   useEffect(() => {
     if (segment == null || !segments.some(s => s.value === segment)) {
       setSegment(segments[0]?.value ?? null);
@@ -144,6 +148,7 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
     return (
       <FlatList
         style={{backgroundColor: tokens.canvas}}
+        contentContainerStyle={styles.content}
         data={kind == null ? items : []}
         keyExtractor={t => t.id}
         ListHeaderComponent={header}
@@ -175,6 +180,7 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
   return (
     <FlatList<PersonRow | DepartmentCard>
       style={{backgroundColor: tokens.canvas}}
+      contentContainerStyle={styles.content}
       data={kind == null ? (list.items as ReadonlyArray<PersonRow | DepartmentCard>) : []}
       keyExtractor={item => item.id}
       ListHeaderComponent={header}
@@ -205,7 +211,7 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
         ) : (
           <ListRow
             title={(item as DepartmentCard).name}
-            subtitle={(item as DepartmentCard).manager?.displayName ?? (item as DepartmentCard).code ?? null}
+            subtitle={departmentSubtitle(item as DepartmentCard)}
             meta={(item as DepartmentCard).totalMembers != null ? String((item as DepartmentCard).totalMembers) : null}
             showChevron
             onPress={() =>
@@ -246,6 +252,7 @@ function PersonListRow({person, onPress}: {person: PersonRow; onPress: (p: Perso
 }
 
 const styles = StyleSheet.create({
+  content: {paddingBottom: spacing['2xl'], width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   adminRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   searchWrap: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm},
   footer: {textAlign: 'center', padding: spacing.base, fontVariant: ['tabular-nums']},

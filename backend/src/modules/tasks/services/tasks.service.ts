@@ -34,6 +34,7 @@ import {
   resolveActorDepartmentIds,
   resolveTaskReadContext,
 } from './task-read-policy.helper';
+import { resolveTaskActionCapabilities } from './task-action-capabilities.helper';
 import {
   resolveLedWorkspaceTeamMemberIds,
   resolvePrimaryReportSubtreeUserIds,
@@ -1936,7 +1937,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         userId,
         hydrated,
       );
-      return hydrated;
+      const actionCapabilities = await resolveTaskActionCapabilities(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        hydrated,
+      );
+      return { ...hydrated, actionCapabilities };
     }
 
     try {
@@ -2198,11 +2204,18 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           .catch(() => []);
       }
 
+      const actionCapabilities = await resolveTaskActionCapabilities(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        task,
+      );
+
       return this.enrichTaskPart08BFields({
         ...task,
         clientApprovals,
         proofSubmissions,
         locationVerifications,
+        actionCapabilities,
       });
     } catch (err: any) {
       if (err instanceof NotFoundException) throw err;
@@ -2794,8 +2807,21 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         });
       }
 
-      const hydratedBefore = this.hydrateDevTask(devTask);
+    const hydratedBefore = this.hydrateDevTask(devTask);
       const changedFields: string[] = [];
+
+      if (dto.requiresApproval === false && devTask.requiresApproval) await this.assertMayDropApproval(userId, devTask);
+      if (dto.approvalWorkflowId !== undefined && dto.approvalWorkflowId !== devTask.approvalWorkflowId && devTask.requiresApproval) {
+        await this.assertMayDropApproval(userId, devTask);
+      }
+      if (dto.isArchived !== undefined && dto.isArchived !== Boolean(devTask.isArchived)) {
+        await assertTaskReadable(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          userId,
+          hydratedBefore,
+          { permission: dto.isArchived ? PermissionKey.TASK_ARCHIVE : PermissionKey.TASK_RESTORE },
+        );
+      }
 
       if (dto.projectId !== undefined || dto.taskListId !== undefined) {
         const nextProjectId = dto.projectId !== undefined ? dto.projectId || null : devTask.projectId;
@@ -2862,6 +2888,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
             changedFields.push('statusId');
           }
         } else {
+          if (prevCat === 'DONE' && st.category !== 'DONE') {
+            await assertTaskReadable(
+              { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+              userId,
+              hydratedBefore,
+              { permission: PermissionKey.TASK_REOPEN },
+            );
+          }
           if (st.category === 'CANCELLED') {
             devTask.completedAt = new Date();
           } else if (st.category !== 'DONE') {
@@ -3315,6 +3349,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     if (dto.requiresApproval === false && task.requiresApproval) await this.assertMayDropApproval(userId, task);
     if (dto.approvalWorkflowId !== undefined && dto.approvalWorkflowId !== task.approvalWorkflowId && task.requiresApproval) await this.assertMayDropApproval(userId, task);
+    if (dto.isArchived !== undefined && dto.isArchived !== Boolean(task.isArchived)) {
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        task,
+        { permission: dto.isArchived ? PermissionKey.TASK_ARCHIVE : PermissionKey.TASK_RESTORE },
+      );
+    }
     if (this.approvalGate && validatedAssigneeIds !== undefined) {
       const there = new Set((task.assignments || []).map((a: any) => a.userId));
       await this.approvalGate.assign(userId, taskId, validatedAssigneeIds.filter((id) => !there.has(id) && id !== userId));
@@ -3331,6 +3373,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException({ code: 'INVALID_STATUS', message: 'Status not found in this workspace.' });
       }
       newStatusCategory = newStatus.category;
+      if (task.status?.category === 'DONE' && newStatus.category !== 'DONE') {
+        await assertTaskReadable(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          userId,
+          task,
+          { permission: PermissionKey.TASK_REOPEN },
+        );
+      }
       await this.approvalGate?.status(userId, task, newStatus);
       await this.taskLocation?.assertStartGate(task, newStatus.category);
 
@@ -5370,16 +5420,30 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async reorderTask(userId: string, taskId: string, dto: ReorderTaskDto) {
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, taskKey: true, title: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: {
+        id: true,
+        taskKey: true,
+        title: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+      },
     });
 
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_UPDATE },
+    );
 
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
@@ -6333,9 +6397,18 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async archiveTask(userId: string, taskId: string) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_ARCHIVE, {
-        workspaceId: devTask.workspaceId,
-      });
+      if (devTask.deletedAt) {
+        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+      }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.TASK_ARCHIVE },
+      );
+      if (devTask.projectId && this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'create_edit_tasks');
+      }
       devTask.isArchived = true;
       devTask.archivedAt = new Date();
       devTask.version = (devTask.version || 1) + 1;
@@ -6350,16 +6423,33 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, taskKey: true, title: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: {
+        id: true,
+        taskKey: true,
+        title: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+      },
     });
 
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_ARCHIVE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_ARCHIVE },
+    );
+    if (task.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
+    }
 
     const updated = await this.prisma.task.update({
       where: { id: taskId },
@@ -6379,9 +6469,18 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async restoreTask(userId: string, taskId: string) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_RESTORE, {
-        workspaceId: devTask.workspaceId,
-      });
+      if (devTask.deletedAt) {
+        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+      }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.TASK_RESTORE },
+      );
+      if (devTask.projectId && this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'create_edit_tasks');
+      }
       devTask.isArchived = false;
       devTask.archivedAt = null;
       devTask.version = (devTask.version || 1) + 1;
@@ -6395,16 +6494,33 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, taskKey: true, title: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: {
+        id: true,
+        taskKey: true,
+        title: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+      },
     });
 
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_RESTORE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_RESTORE },
+    );
+    if (task.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
+    }
 
     const updated = await this.prisma.task.update({
       where: { id: taskId },
@@ -7463,6 +7579,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     if (dto.duplicate) required.add(PermissionKey.TASK_CREATE);
     if (dto.complete) required.add(PermissionKey.TASK_COMPLETE);
     if (dto.reopen) required.add(PermissionKey.TASK_REOPEN);
+    if (dto.isArchived === true) required.add(PermissionKey.TASK_ARCHIVE);
+    if (dto.isArchived === false) required.add(PermissionKey.TASK_RESTORE);
     if (dto.addAssigneeId || dto.removeAssigneeId) required.add(PermissionKey.TASK_ASSIGN);
 
     const hasFieldUpdates =
@@ -7472,11 +7590,16 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       dto.departmentIds !== undefined ||
       dto.dueDate !== undefined ||
       dto.untilDone !== undefined ||
-      dto.isArchived !== undefined ||
       Boolean(dto.addLabelIds?.length) ||
       Boolean(dto.removeLabelIds?.length) ||
       Boolean(dto.addWatcherId) ||
-      (!dto.moveToTrash && !dto.duplicate && !dto.complete && !dto.reopen && !dto.addAssigneeId && !dto.removeAssigneeId);
+      (!dto.moveToTrash &&
+        !dto.duplicate &&
+        !dto.complete &&
+        !dto.reopen &&
+        dto.isArchived === undefined &&
+        !dto.addAssigneeId &&
+        !dto.removeAssigneeId);
     if (hasFieldUpdates) required.add(PermissionKey.TASK_UPDATE);
     return Array.from(required);
   }
@@ -7742,7 +7865,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       dto.removeLabelIds ||
       dto.addWatcherId ||
       dto.dueDate !== undefined ||
-      dto.untilDone !== undefined
+      dto.untilDone !== undefined ||
+      dto.isArchived !== undefined
     ) {
       let count = 0;
       const errors: Array<{ taskId: string; code?: string; message: string }> = [];
@@ -7830,6 +7954,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
         userId,
         this.hydrateDevTask(devTask),
+        { permission: PermissionKey.COMMENT_READ },
       );
       return (this.devStore.taskComments.get(taskId) || []).filter((c) => !c.deletedAt);
     }
@@ -7872,6 +7997,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
         userId,
         task,
+        { permission: PermissionKey.COMMENT_READ },
       );
 
       return await this.prisma.taskComment.findMany({
@@ -7918,9 +8044,18 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async createTaskComment(userId: string, taskId: string, dto: CreateTaskCommentDto) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-        workspaceId: devTask.workspaceId,
-      });
+      if (devTask.deletedAt) {
+        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+      }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.COMMENT_CREATE },
+      );
+      if (devTask.projectId && this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'create_edit_tasks');
+      }
       const member = this.devStore.getWorkspaceMembers(devTask.workspaceId).find((m) => m.userId === userId);
       const comment = {
         id: this.devStore.nextId('tcmt'),
@@ -7954,14 +8089,28 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, taskKey: true, title: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: {
+        id: true,
+        taskKey: true,
+        title: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+      },
     });
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
-    await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.COMMENT_CREATE },
+    );
 
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
@@ -8039,6 +8188,16 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
   async toggleCommentReaction(userId: string, taskId: string, commentId: string, emoji: string) {
     if (this.devStore?.isDevModeActive() && this.devStore.tasks.has(taskId)) {
+      const devTask = this.devStore.tasks.get(taskId);
+      if (!devTask || devTask.deletedAt) {
+        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+      }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.COMMENT_READ },
+      );
       const comments = this.devStore.taskComments.get(taskId) || [];
       const target = comments.find((c) => c.id === commentId && !c.deletedAt);
       if (!target) throw new NotFoundException({ code: 'COMMENT_NOT_FOUND', message: 'Comment not found.' });
@@ -8055,17 +8214,30 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const comment = await this.prisma.taskComment.findUnique({
       where: { id: commentId },
-      include: { task: { select: { workspaceId: true, projectId: true } } },
+      include: {
+        task: {
+          select: {
+            id: true,
+            workspaceId: true,
+            projectId: true,
+            parentTaskId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            deletedAt: true,
+          },
+        },
+      },
     });
-    if (!comment || comment.deletedAt) {
+    if (!comment || comment.deletedAt || !comment.task || comment.task.deletedAt || comment.taskId !== taskId) {
       throw new NotFoundException({ code: 'COMMENT_NOT_FOUND', message: 'Comment not found.' });
     }
-    await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-      workspaceId: comment.workspaceId,
-    });
-    if (comment.task?.projectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, comment.task.projectId, 'view');
-    }
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      comment.task,
+      { permission: PermissionKey.COMMENT_READ },
+    );
 
     const existing = await this.prisma.commentReaction.findUnique({
       where: {
@@ -8113,12 +8285,72 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async assertCanDeleteComment(userId: string, workspaceId: string, comment: any, task: any) {
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+    );
+    if (task?.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
+    }
+
+    const canModerate = await this.authz
+      .can(userId, PermissionKey.COMMENT_DELETE, { workspaceId })
+      .catch(() => false);
+    if (canModerate) return;
+
+    if (comment.authorId === userId) {
+      const canCreate = await this.authz
+        .can(userId, PermissionKey.COMMENT_CREATE, { workspaceId })
+        .catch(() => false);
+      if (canCreate) return;
+    }
+
+    throw new ForbiddenException({
+      code: 'COMMENT_DELETE_DENIED',
+      message: 'You do not have permission to delete this comment.',
+    });
+  }
+
+  private async assertCanDeleteAttachment(userId: string, workspaceId: string, attachment: any, task: any) {
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+    );
+    if (task?.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, task.projectId, 'manage_files');
+    }
+
+    const canModerate = await this.authz
+      .can(userId, PermissionKey.ATTACHMENT_DELETE, { workspaceId })
+      .catch(() => false);
+    if (canModerate) return;
+
+    if (attachment.uploadedBy === userId) {
+      const canCreate = await this.authz
+        .can(userId, PermissionKey.ATTACHMENT_CREATE, { workspaceId })
+        .catch(() => false);
+      if (canCreate) return;
+    }
+
+    throw new ForbiddenException({
+      code: 'ATTACHMENT_DELETE_DENIED',
+      message: 'You do not have permission to delete this attachment.',
+    });
+  }
+
   async deleteTaskComment(userId: string, commentId: string) {
     if (this.devStore?.isDevModeActive()) {
       for (const [tid, list] of this.devStore.taskComments.entries()) {
         const c = list.find((item) => item.id === commentId && !item.deletedAt);
         if (c) {
-          await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, { workspaceId: c.workspaceId });
+          const devTask = this.devStore.tasks.get(tid);
+          if (!devTask || devTask.deletedAt) {
+            throw new NotFoundException({ code: 'COMMENT_NOT_FOUND', message: 'Comment not found.' });
+          }
+          await this.assertCanDeleteComment(userId, c.workspaceId, c, this.hydrateDevTask(devTask));
           c.deletedAt = new Date();
           return { success: true };
         }
@@ -8127,17 +8359,25 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const comment = await this.prisma.taskComment.findUnique({
       where: { id: commentId },
-      include: { task: { select: { workspaceId: true, projectId: true } } },
+      include: {
+        task: {
+          select: {
+            id: true,
+            workspaceId: true,
+            projectId: true,
+            parentTaskId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            deletedAt: true,
+          },
+        },
+      },
     });
-    if (!comment || comment.deletedAt) {
+    if (!comment || comment.deletedAt || !comment.task || comment.task.deletedAt) {
       throw new NotFoundException({ code: 'COMMENT_NOT_FOUND', message: 'Comment not found.' });
     }
-    await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-      workspaceId: comment.workspaceId,
-    });
-    if (comment.task?.projectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, comment.task.projectId, 'create_edit_tasks');
-    }
+    await this.assertCanDeleteComment(userId, comment.workspaceId, comment, comment.task);
 
     await this.prisma.taskComment.update({
       where: { id: commentId },
@@ -8159,6 +8399,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
         userId,
         this.hydrateDevTask(devTask),
+        { permission: PermissionKey.ATTACHMENT_READ },
       );
       return (this.devStore.taskAttachments.get(taskId) || []).filter((a) => !a.deletedAt);
     }
@@ -8201,6 +8442,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
         userId,
         task,
+        { permission: PermissionKey.ATTACHMENT_READ },
       );
 
       return await this.prisma.taskAttachment.findMany({
@@ -8295,11 +8537,17 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-        workspaceId: devTask.workspaceId,
-      });
+      if (devTask.deletedAt) {
+        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+      }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.ATTACHMENT_CREATE },
+      );
       if (devTask.projectId && this.projectAccess) {
-        await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'create_edit_tasks');
+        await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'manage_files');
       }
       let persisted: {
         providerKey?: string;
@@ -8336,7 +8584,32 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           dto.contentBase64,
         );
       }
-      const finalStorageKey = persisted.checksumSha256 || !dto.storageKey ? persisted.storageKey : dto.storageKey;
+      let verifiedStorageKey = persisted.storageKey;
+      if (!persisted.checksumSha256 && dto.storageKey) {
+        const candidateKey = String(dto.storageKey);
+        if (candidateKey.includes('..') || candidateKey.startsWith('/')) {
+          throw new ForbiddenException({ code: 'STORAGE_KEY_FORBIDDEN', message: 'Invalid storage key reference.' });
+        }
+        const ownedPrefix =
+          candidateKey.startsWith(`tasks/${taskId}/`) ||
+          candidateKey.startsWith(`uploads/${devTask.workspaceId}/`) ||
+          candidateKey.startsWith(`workspaces/${devTask.workspaceId}/`);
+        let ownedObject = false;
+        if (!ownedPrefix && typeof (this.prisma as any).storageObject?.findFirst === 'function') {
+          const hit = await (this.prisma as any).storageObject
+            .findFirst({ where: { storageKey: candidateKey, workspaceId: devTask.workspaceId }, select: { id: true } })
+            .catch(() => null);
+          ownedObject = Boolean(hit);
+        }
+        if (!ownedPrefix && !ownedObject) {
+          throw new ForbiddenException({
+            code: 'STORAGE_KEY_FORBIDDEN',
+            message: 'Storage object does not belong to this workspace or task.',
+          });
+        }
+        verifiedStorageKey = candidateKey;
+      }
+      const finalStorageKey = verifiedStorageKey;
       const member = this.devStore.getWorkspaceMembers(devTask.workspaceId).find((m) => m.userId === userId);
       const attId = this.devStore.nextId('tatt');
       const attachment = {
@@ -8373,17 +8646,31 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, taskKey: true, title: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: {
+        id: true,
+        taskKey: true,
+        title: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+      },
     });
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
-    await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.ATTACHMENT_CREATE },
+    );
 
     if (task.projectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
+      await this.projectAccess.assertProjectAction(userId, task.projectId, 'manage_files');
     }
 
     await this.entitlements?.assertStorage(task.workspaceId, binaryBuffer?.byteLength || dto.sizeBytes || 0);
@@ -8422,7 +8709,32 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         dto.contentBase64,
       );
     }
-    const finalStorageKey = persisted.checksumSha256 || !dto.storageKey ? persisted.storageKey : dto.storageKey;
+    let verifiedStorageKey = persisted.storageKey;
+    if (!persisted.checksumSha256 && dto.storageKey) {
+      const candidateKey = String(dto.storageKey);
+      if (candidateKey.includes('..') || candidateKey.startsWith('/')) {
+        throw new ForbiddenException({ code: 'STORAGE_KEY_FORBIDDEN', message: 'Invalid storage key reference.' });
+      }
+      const ownedPrefix =
+        candidateKey.startsWith(`tasks/${taskId}/`) ||
+        candidateKey.startsWith(`uploads/${task.workspaceId}/`) ||
+        candidateKey.startsWith(`workspaces/${task.workspaceId}/`);
+      let ownedObject = false;
+      if (!ownedPrefix && typeof (this.prisma as any).storageObject?.findFirst === 'function') {
+        const hit = await (this.prisma as any).storageObject
+          .findFirst({ where: { storageKey: candidateKey, workspaceId: task.workspaceId }, select: { id: true } })
+          .catch(() => null);
+        ownedObject = Boolean(hit);
+      }
+      if (!ownedPrefix && !ownedObject) {
+        throw new ForbiddenException({
+          code: 'STORAGE_KEY_FORBIDDEN',
+          message: 'Storage object does not belong to this workspace or task.',
+        });
+      }
+      verifiedStorageKey = candidateKey;
+    }
+    const finalStorageKey = verifiedStorageKey;
 
     const created = await this.prisma.taskAttachment.create({
       data: {
@@ -8516,6 +8828,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
       userId,
       owningTask,
+      { permission: PermissionKey.ATTACHMENT_READ },
     );
 
     const storageKey = String(attachment.storageKey || '');
@@ -8556,7 +8869,11 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       for (const [tid, list] of this.devStore.taskAttachments.entries()) {
         const att = list.find((a) => a.id === attachmentId && !a.deletedAt);
         if (att) {
-          await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, { workspaceId: att.workspaceId });
+          const devTask = this.devStore.tasks.get(tid);
+          if (!devTask || devTask.deletedAt) {
+            throw new NotFoundException({ code: 'ATTACHMENT_NOT_FOUND', message: 'Attachment not found.' });
+          }
+          await this.assertCanDeleteAttachment(userId, att.workspaceId, att, this.hydrateDevTask(devTask));
           att.deletedAt = new Date();
           return { success: true };
         }
@@ -8565,17 +8882,25 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const attachment = await this.prisma.taskAttachment.findUnique({
       where: { id: attachmentId },
-      include: { task: { select: { projectId: true } } },
+      include: {
+        task: {
+          select: {
+            id: true,
+            workspaceId: true,
+            projectId: true,
+            parentTaskId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            deletedAt: true,
+          },
+        },
+      },
     });
-    if (!attachment || attachment.deletedAt) {
+    if (!attachment || attachment.deletedAt || !attachment.task || attachment.task.deletedAt) {
       throw new NotFoundException({ code: 'ATTACHMENT_NOT_FOUND', message: 'Attachment not found.' });
     }
-    await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-      workspaceId: attachment.workspaceId,
-    });
-    if (attachment.task?.projectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, attachment.task.projectId, 'create_edit_tasks');
-    }
+    await this.assertCanDeleteAttachment(userId, attachment.workspaceId, attachment, attachment.task);
 
     await this.prisma.taskAttachment.update({
       where: { id: attachmentId },

@@ -1,5 +1,106 @@
 # Active Task Specification
 
+## Completed (2026-12-13): Backend Tenant Security, HRMS IDOR Remediation & Authoritative IAM Standardization (`DEC-363`)
+
+- **Status**: `IMPLEMENTED`, uncommitted, not deployed. Full details: [docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md](../docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md).
+- **Backend new**: `backend/src/modules/rbac/services/tenant-security.service.ts`, `backend/test/unit/tenant-iam-security.spec.ts`, `backend/test/e2e/tenant-hrms-iam-security-postgres.e2e-spec.ts`.
+- **Backend changed**: `backend/src/modules/rbac/{rbac.module,constants/permissions.constant,constants/team-access.constant,services/authorization.service,services/roles.service}.ts`, `backend/src/modules/task-settings/{controllers/task-settings.controller,services/task-configuration.service,services/task-reminders.service,services/task-settings.service}.ts`, `backend/src/modules/hr/{controllers/hr.controller,services/attendance-verification.service}.ts`, `backend/src/modules/hrms/controllers/hrms.controller.ts`, `backend/src/modules/hrms/services/{hrms-assets-helpdesk,hrms-expenses-benefits,hrms-learning,hrms-leave,hrms-onboarding,hrms-scheduling,hrms-shifts-holidays}.service.ts`, `backend/src/modules/user-context/services/user-context.service.ts`, `backend/src/modules/workspaces/services/workspaces.service.ts`, `backend/src/modules/saas/modular/modular-portal.service.ts`, `backend/src/modules/projects/services/{project-collaboration,project-access}.service.ts`.
+- **Web & Mobile changed**: `web-frontend/src/lib/api/workspaces.api.ts`, `web-frontend/src/lib/workspace/{WorkspaceContext.tsx,route-access.ts}`; `mobile-frontend/src/api/responses.ts`, `mobile-frontend/src/features/workspaces/{types.ts,contextStore.ts}`, `mobile-frontend/src/access/capabilities.ts`.
+- **Docs new**: `docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md`.
+
+## Released (2026-12-13): WhatsApp assistant backend, phases 1–3 (`eacdc24`)
+
+- **Status**: `DEPLOYED (backend)`, flags off, webhook key set on the server. Unit 1118/1118, `tsc` clean. Live IntellixAPI delivery to the keyed address not tested yet.
+
+## Completed (2026-12-13): Webhook URL key and permanent backend address
+
+- **Status**: local part done, uncommitted, not deployed. Key saved in the git-ignored `backend/.env`; old tunnel address removed from docs and `deploy-backend.sh`.
+- **Verification**: no tunnel address left in this checkout; `bash -n deploy-backend.sh` passes; `https://backend.intellix.bot/api/v1/health/live` returns 200.
+- **Server**: checked read-only, no old address; not changed.
+- **Not done**: key on the server, IntellixAPI registration, Vercel variables check (WA-KEY-01, WA-KEY-02, OPS-URL-01).
+
+## Completed (2026-12-13): WhatsApp AI Tasks & Ideas — Phase 1 Initial Setup (`DEC-362`)
+
+- **Status**: `IMPLEMENTED (Phase 1 Foundation)`, uncommitted, not deployed. Phases 2–4 deferred for Claude execution.
+- **Docs**: `docs/architecture/WHATSAPP_PHASE1_CONTRACT_MATRIX.md`
+- **Backend new**: `backend/src/modules/integrations-hub/messaging/{whatsapp-assistant.types,whatsapp-assistant-policy.service,whatsapp-assistant-reply.service}.ts`, `backend/test/unit/whatsapp-assistant-phase1.spec.ts`.
+- **Backend changed**: `backend/src/config/{intellix.config,env.validation}.ts`, `backend/.env.example`, `backend/src/modules/auth/providers/intellix/{intellix.types,intellix.service}.ts`, `backend/src/modules/integrations-hub/messaging/whatsapp-cloud.service.ts`, `backend/src/modules/integrations-hub/integrations-hub.module.ts`, `backend/test/unit/intellix.service.spec.ts`.
+- **Verification**: `tsc --noEmit` 0 errors; 4/4 Jest unit suites (75/75 tests) PASS.
+- **Next (for Claude)**: Verify exported IntellixAPI Postman collection JSON, then implement Phase 2 (inbound worker, workspace webhook persistence, verified user/workspace resolution, Redis session state, `fetchMedia` + voice normalization).
+
+## Completed (2026-12-12): WhatsApp inbound webhook receiver + integration audit (`DEC-361`)
+
+- **Status**: `IMPLEMENTED`, uncommitted, not deployed. Audit/plan: [docs/architecture/WHATSAPP_INTEGRATION_AUDIT.md](../docs/architecture/WHATSAPP_INTEGRATION_AUDIT.md).
+- **Backend new**: `integrations-hub/messaging/whatsapp-inbound.{service,controller}.ts`, `test/unit/whatsapp-inbound.spec.ts`, migration `20270119000000_whatsapp_inbound_events` (additive), model `WhatsAppInboundEvent`. **Changed**: `integrations-hub.module.ts`, `prisma/schema.prisma`.
+- **Endpoints**: `GET/POST /api/v1/integrations/webhooks/whatsapp` (verify token + HMAC signature, fail-closed, idempotent). Env: `INTELLIX_WEBHOOK_VERIFY_TOKEN`, `INTELLIX_WEBHOOK_SIGNING_SECRET`.
+- **Verification**: unit spec 7/7; `tsc --noEmit` clean (needs `NODE_OPTIONS=--max-old-space-size=8192`).
+- **Not done / blocked**: message→task processor (needs IntellixAPI inbound docs + product decisions, see audit §4–5). Migration must go out via `prisma migrate deploy` only.
+
+## Completed (2026-12-12): Premium UI phase 7 — polish and measure (`DEC-360`)
+
+- **Status**: `IMPLEMENTED`, uncommitted. **Premium UI upgrade (phases 1–7) complete**; report: [docs/audits/PREMIUM_UI_UPGRADE_REPORT.md](../docs/audits/PREMIUM_UI_UPGRADE_REPORT.md).
+- **Web new**: `src/lib/ui/shortcuts.ts`, `src/components/workspace-ui/useShortcuts.ts`, `tests/unit/shortcuts.test.ts`. **Changed**: `src/app/globals.css` (ink tokens, reduced motion), `tailwind.config.js` (`*-ink` colours), `src/lib/ui/status-tokens.ts`, `src/components/workspace-ui/FilterBar.tsx`, `src/components/tasks/{WorkspaceTasksHub,list/TaskListRow,list/QuickAddRow}.tsx`, `src/components/projects/{ProjectCard,hub/ProjectsToolbar}.tsx`, `src/app/projects/page.tsx`, `src/components/ideas/IdeaCard.tsx`, `src/components/departments/DepartmentCard.tsx`, and the task-form imports in `src/app/{calendar,clients,inbox,overdue,templates,today,upcoming}/page.tsx`, `src/components/{dashboards/DashboardQuickActions,ideas/PromoteIdea,ideas/ai/IdeaAiPanel,members/MemberDetailDrawer}.tsx`.
+- **Docs new**: `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md`.
+
+## Completed (2026-12-12): Premium UI phase 6 — Departments (`DEC-359`)
+
+- **Status**: `IMPLEMENTED`, uncommitted.
+- **Web changed**: `src/app/departments/page.tsx`, `src/app/departments/[departmentId]/page.tsx`, `src/components/departments/DepartmentCard.tsx`.
+- **Mobile new**: `src/features/directory/logic.ts`, `tests/unit/departments-premium.test.ts`. **Changed**: `src/api/responses.ts` (`DepartmentTaskStatsSchema`), `src/features/directory/screens/{DirectoryHomeScreen,DetailScreens}.tsx`, `src/features/workspaces/moreHub.ts`, `src/navigation/types.ts`, `src/features/tasks/api/tasks.ts` (`departmentIds`), `src/features/tasks/editor/CreateTaskSheet.tsx` (`defaultDepartmentId`).
+- **Next**: phase 7, polish and measure.
+
+## Completed (2026-12-12): Premium UI phase 5 — Ideas (`DEC-358`)
+
+- **Status**: `IMPLEMENTED`, uncommitted.
+- **Web changed**: `src/app/ideas/page.tsx`, `src/components/ideas/{IdeaCard,IdeaFormModal}.tsx`, `src/components/tasks/composer/ComposerAiBar.tsx` (`transcribeWith`, `hint`, `finishVerb`). **Deleted** (unstaged): `src/components/ideas/ai/AiIdeaComposer.tsx`.
+- **Mobile changed**: `src/features/ideas/logic.ts`.
+- **Next**: phase 6, Departments.
+
+## Completed (2026-12-12): Premium UI phase 4 — Projects (`DEC-357`)
+
+- **Status**: `IMPLEMENTED`, uncommitted.
+- **Web new**: `src/components/projects/hub/{useProjectsHub,ProjectsToolbar,ProjectsGridView,ProjectsArchivedView,ProjectsListView,ProjectsTableView,ProjectsKanbanView,ProjectsTimelineView,ProjectTemplatesPicker,ProjectsPageModals}.tsx`, `hub/constants.ts`. **Changed**: `src/app/projects/page.tsx` (rewritten, 193 lines), `src/app/projects/[projectId]/page.tsx`, `src/components/projects/ProjectCard.tsx`, `src/components/workspace-ui/StatStrip.tsx` (six-across).
+- **Mobile changed**: `src/features/projects/screens/{ProjectDetailScreen,ProjectsHomeScreen}.tsx`.
+- **Next**: phase 5, Ideas.
+
+## Completed (2026-12-11): Premium UI phase 3 — Tasks pages (`DEC-356`)
+
+- **Status**: `IMPLEMENTED`, uncommitted.
+- **Web new**: `src/components/tasks/list/{TaskListRow,QuickAddRow}.tsx`, `src/lib/tasks/due-buckets.ts`, `tests/unit/due-buckets.test.ts`. **Changed**: `src/components/tasks/WorkspaceTasksHub.tsx`, `TaskDetailDrawer.tsx`, `TaskKanbanView.tsx` (`columnTotals`), `TaskCalendarView.tsx` (controlled month), `AdvancedAddTaskModal.tsx` (`defaultTitle`), `src/components/workspace-ui/StatStrip.tsx` (`readOnly`).
+- **Mobile changed**: `src/features/tasks/views/TaskRowItem.tsx` (press-in prefetch).
+- **Next**: phase 4, Projects.
+
+## Completed (2026-12-11): Premium UI phase 2 — one task composer (`DEC-355`)
+
+- **Status**: `IMPLEMENTED`, uncommitted on `feat/mobile-app` (stage only these files and DEC-352's).
+- **Web new**: `src/lib/tasks/draft-to-form.ts`, `src/components/tasks/composer/{ComposerAiBar,AiDraftReviewPanel}.tsx`, `tests/unit/draft-to-form.test.ts`. **Changed**: `src/components/tasks/AdvancedAddTaskModal.tsx` (AI state/fill/undo/review, `aiStart`, `onAiCreated`; nested AI dialog and header button removed), `src/components/tasks/ai/AiTaskCreatorDialog.tsx` (now a deprecated wrapper), `src/components/tasks/WorkspaceTasksHub.tsx`, `src/components/layout/AppShell.tsx`, `src/components/ideas/ai/IdeaAiPanel.tsx`.
+- **Mobile new**: `src/features/tasks/editor/aiFill.ts`, `tests/unit/premium-composer.test.ts`. **Changed**: `src/features/tasks/editor/CreateTaskSheet.tsx`, `src/features/tasks/views/TasksHomeScreen.tsx`, `src/features/ai/screens/AiTaskCreatorScreen.tsx` (prefill), `src/features/ai/types/index.ts` (`DraftProofSchema`), `src/navigation/{types,targetRoutes}.ts`, `src/features/workspaces/{moreHub.ts,screens/MoreHubScreen.tsx}`, `tests/unit/task-workflow-redesign.test.tsx`.
+- **Next**: phase 3, Tasks pages.
+
+## Completed (2026-12-11): Premium UI phase 1 — foundation (`DEC-354`)
+
+- **Status**: `IMPLEMENTED`, uncommitted on `feat/mobile-app` (other sessions' work is also uncommitted: stage only these files).
+- **Web new**: `src/lib/ui/status-tokens.ts`, `src/lib/data/{query-cache.ts,useWorkspaceQuery.ts,reference.ts}`, `src/components/workspace-ui/{index.ts,PageHeader,StatStrip,ViewSwitcher,FilterBar,EntityRow,StatusPill,AvatarStack,DueLabel,ProgressBar,Skeletons}.tsx`, `src/app/{tasks,tasks/[taskId],ideas,projects,projects/[projectId],departments,departments/[departmentId]}/loading.tsx`, `tests/unit/workspace-ui-foundation.test.ts`.
+- **Web changed** (loader swap / import only): `src/components/tasks/WorkspaceTasksHub.tsx`, `src/app/ideas/page.tsx`, `src/app/projects/page.tsx`, `src/app/projects/[projectId]/page.tsx`, `src/app/departments/page.tsx`, `src/app/departments/[departmentId]/page.tsx`; `src/lib/auth/AuthContext.tsx` (clear cache on logout). Several of these files also hold earlier uncommitted work from other sessions.
+- **Mobile new**: `src/design/statusTokens.ts`, `tests/unit/premium-foundation.test.tsx`. **Changed**: `src/api/scoped.ts` (stale-while-revalidate, `prefetchScoped`, test seed seam), `src/features/projects/screens/{ProjectsHomeScreen,ProjectDetailScreen}.tsx` (`projectTagSemantic`).
+- **Verification**: see `.ai/PROGRESS.md` DEC-352.
+- **Next**: phase 2, unified task composer.
+
+## Completed (2026-12-11): Premium UI Upgrade Prompt — Tasks, Ideas, Projects, Departments (web + mobile)
+
+- **Status**: `COMPLETE` (read-only analysis + prompt; `0` application code changes).
+- **Deliverable**: [docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md](../docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md) (Part I: verified current state — split task-creation paths, lossy mobile AI mode, no web query cache, monolith files; Part II: 7-phase execution prompt with unified manual+AI task composer, shared design foundation, per-page specs, performance targets).
+- **Next**: Owner review; execute phase 1 (foundation) when approved.
+
+## Completed (2026-12-11): Notification Command Center (`DEC-351`)
+
+- **Status**: `IMPLEMENTED`, uncommitted on `feat/mobile-app` (mixed with other sessions' work: stage only these files), not deployed.
+- **Backend files**: backend/prisma/schema.prisma, backend/prisma/migrations/20270118000000_notification_command_center/, backend/prisma/rollbacks/20270118000000_notification_command_center.down.sql, backend/src/common/utils/constant-time.util.ts (new), backend/src/modules/integrations-hub/{core/channel-router.registry.ts, messaging/channel-router.service.ts, messaging/whatsapp-cloud.service.ts, controllers/workspace-integrations.controller.ts, dto/hub.dto.ts}, backend/src/modules/notifications/{services/notification-delivery.service.ts, services/notification-provider.service.ts, services/notification-policy.service.ts, services/notification-usage.service.ts, services/notification-webhook.service.ts, services/notification-engine.service.ts, services/notification-recipient.service.ts (resolveWorkspaceAdminUserIds public), services/notification-command-center.service.ts (new), controllers/workspace-notifications.controller.ts, dto/notification-engine.dto.ts, constants/notification-event-registry.ts, notifications.module.ts}, backend/src/modules/saas/{core/central-wallet.service.ts, core/wallets.service.ts, core/metering.service.ts, customer/wallet-alert.service.ts (new), customer/customer.controllers.ts, saas.module.ts}, backend/src/modules/user-context/constants/navigation-registry.constant.ts, backend/test/unit/notification-command-center.spec.ts (new), backend/test/unit/attendance-platform-integration.spec.ts, backend/test/e2e/notification-command-center-postgres.e2e-spec.ts (new), contracts/api/openapi.json
+- **Web files**: web-frontend/src/app/alerts-wallet/{layout,page}.tsx (new), web-frontend/src/components/command-center/* (new: CommandCenter, primitives, OverviewView, WalletView, ChannelsView, TemplatesView, DeliveriesView, AnalyticsView), web-frontend/src/lib/api/command-center.api.ts (new), web-frontend/src/lib/api/integrations.api.ts, web-frontend/src/components/integrations/MessagingPanels.tsx, web-frontend/src/components/settings/WorkspaceNotificationSettings.tsx (optional tabs/initialTab), web-frontend/src/app/settings/notifications/page.tsx, web-frontend/src/lib/navigation/{navigation-registry.ts, navigation-fallback.ts}
+- **Mobile files**: mobile-frontend/src/features/notification-center/* (new: schemas, api, logic, NotificationCommandCenterScreen), mobile-frontend/src/features/workspaces/moreHub.ts, mobile-frontend/src/access/capabilities.ts, mobile-frontend/src/config/api.ts, mobile-frontend/src/navigation/{types.ts, TenantNavigator.tsx}, mobile-frontend/src/api/generated/openapi.ts, mobile-frontend/tests/unit/notification-command-center.test.tsx (new), mobile-frontend/tests/unit/more-hub/more-hub-model.test.ts
+- **Docs**: docs/audits/NOTIFICATION_COMMAND_CENTER_REPORT.md (new), .ai/*, CHANGELOG.md
+- **Verification**: see `.ai/PROGRESS.md` (DEC-351).
+
 ## Completed (2026-12-11): Member lifecycle upgrade (`DEC-350`)
 
 - **Status**: `COMPLETE`, uncommitted, not deployed. Report: [docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md](../docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md).
@@ -8,6 +109,133 @@
 - **Web**: new `src/components/auth/PhoneGateStep.tsx`, `tests/unit/member-lifecycle.test.ts`; changed `src/app/activate/page.tsx`, `src/app/(auth)/login/page.tsx`, `src/components/account/AccessTabs.tsx`, `src/components/layout/AccountCenterModal.tsx`, `src/lib/workspace/{WorkspaceContext.tsx,module-visibility.ts}`, `src/app/workspaces/page.tsx`, `src/components/tasks/WorkspaceTasksHub.tsx`, `src/components/dashboards/DashboardRoleViews.tsx`, `src/lib/api/{workspaces,tasks}.api.ts`.
 - **Mobile**: new `tests/unit/member-lifecycle/member-lifecycle.test.ts`; changed `src/features/auth/accountFlows/{schemas,api,coordinator}.ts`, `src/features/workspaces/{api.ts,screens/WorkspaceSwitcherSheet.tsx}`, `src/features/notifications/{logic.ts,screens/InboxScreen.tsx}`, `src/features/people/screens/PersonAdminPanel.tsx`, `src/config/api.ts`, `tests/unit/part15/accountFlows.test.ts`.
 - **Test DB**: `task_management_memberflow_test` created locally (test rows only); `task_management_test` got the pending `20270117000000_data_retention` migration.
+
+## Completed (2026-12-11): Notification Systems, Alerts & Wallet, and Customer WhatsApp API Audit & Prompt
+
+- **Status**: `COMPLETE` (Read-only cross-stack audit; `0` application code, schema, contract, or database mutations).
+- **Deliverable**: [docs/audits/NOTIFICATION_ALERTS_WALLET_WHATSAPP_AUDIT_AND_UPGRADATION_PROMPT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/NOTIFICATION_ALERTS_WALLET_WHATSAPP_AUDIT_AND_UPGRADATION_PROMPT.md) (Part I: Current Architecture & 4-Page Fragmentation Map; Part II: 13 Verified Bugs/Gaps `4 P0`, `6 P1`, `3 P2` with exact `file:line` evidence; Part III: Unified Admin "Alerts & Wallet + Notification Settings" & Official-vs-BYO WhatsApp Architecture; Part IV: 5-Phase Execution Prompt).
+- **Next**: Owner review and execution of the 5-phase upgradation prompt.
+
+## Completed (2026-12-11): Complete Member Flow Audit & Master Upgradation Prompt
+
+- **Status**: `COMPLETE` (Read-only cross-stack audit & deliverable written; `0` application code, schema, contract, or database mutations).
+- **Deliverable**: [docs/audits/COMPLETE_MEMBER_FLOW_AUDIT_AND_UPGRADATION_PROMPT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/COMPLETE_MEMBER_FLOW_AUDIT_AND_UPGRADATION_PROMPT.md) (Part I: Current Flow Architecture; Part II: 14 Verified Bugs across `P0`/`P1`/`P2` with `file:line` evidence; Part III: Improvements; Part IV: 5-Phase Master Solutions & Upgradation Prompt).
+- **Next**: Owner review and execution of the 5-phase prompt when ready.
+
+## Completed (2026-12-11): Projects, Approvals & Ideas Redesign (`DEC-347`)
+
+- **Status**: `COMPLETE` inside `mobile-frontend/` (`.ai/MOBILE_DESIGN_QA.md` §9: **`94/100`**, `18/20 PASS`, `2 NOT CHECKED — native pending REL-BLK-001`; uncommitted).
+- **Deliverables**:
+  - Added `src/components/RecordCard.tsx`, `ProgressBar compact` (`src/components/charts/ProgressBar.tsx`), and `tests/unit/projects-approvals-ideas-redesign.test.tsx` (`6/6` PASS).
+  - Upgraded `src/features/projects/{schemas.ts,logic.ts,screens/ProjectsHomeScreen.tsx,screens/ProjectDetailScreen.tsx,tabs/OverviewTab.tsx}`, `src/features/approvals/{components/ApprovalRow.tsx,components/ApprovalActionSheet.tsx,screens/ApprovalsInboxScreen.tsx,screens/ApprovalDetailScreen.tsx}`, and `src/features/ideas/{logic.ts,screens/IdeasHomeScreen.tsx,screens/IdeaDetailScreen.tsx,screens/IdeaConvertScreen.tsx}`.
+- **Verification (post-final code edit)**:
+  - `FILES_CHECKED=15`: `HEX_MATCHES=0`, `RN_TEXT_IMPORTS=0`, `TEXT_GLYPH_MATCHES=0`.
+  - `npm run typecheck`: `0` errors; `npx eslint src tests --ext .ts,.tsx --quiet`: `0` errors; `npm run check:api-drift`: `OK`; `npm run check:permissions-drift`: `OK: 306 permission keys match the backend registry.`.
+  - `npx jest --runInBand`: `79/91` suites PASS (`12` env-gated integration suites skipped), `1,280/1,352` tests PASS (`72` skipped) in `26.825s`.
+  - `npx vite build --config vite.web.config.ts`: `2,586` modules, `3.66s` (exit `0`); Metro iOS & Android bundles: both exit `0`.
+- **Preserved**: Backend services, DB schemas, `contracts/api/openapi.json`, `mobile-frontend/package.json`, server-authoritative capability gates, search/filters/creation sheets, 7 project detail tabs, offline confirmation safety, and navigation routes.
+
+## Completed (2026-12-11): Known-issues sweep (`DEC-346`)
+
+- **Status**: `COMPLETE`, uncommitted. See `.ai/KNOWN_ISSUES.md` §97 for the per-item result.
+- **Changed**: `backend/src/modules/saas/core/wallets.service.ts`, `saas/platform/commerce.service.ts`, `saas/billing/billing.service.ts`, `hr/domain/attendance-calculator.ts`, `hr/services/attendance.service.ts`, `backend/package.json` (`rbac:report-member-hrms:prod`), `docs/operations/VPS_DEPLOYMENT.md`, `web-frontend/.../AttendanceAnalyticsWidget.tsx`, `mobile-frontend/src/design/tokens.ts` (`warningOnInverse`), `features/attendance/{api.ts,components/TodayAttendanceCard.tsx}`.
+- **Tests added**: `backend/test/e2e/wallet-holds-postgres.e2e-spec.ts`, cases in `backend/test/unit/hr/attendance-calculator.spec.ts`, `mobile-frontend/tests/unit/design/inverse-surface-contrast.test.ts`, case in `tests/unit/part9/attendance-leave.test.ts`.
+
+## Completed (2026-12-10): Mobile Everyday Task Workflow Redesign (`DEC-345`)
+
+- **Status**: `COMPLETE` inside `mobile-frontend/` (`.ai/MOBILE_DESIGN_QA.md` §8: **`94/100`**, `18/20 PASS`, `2 NOT CHECKED — native pending REL-BLK-001`; uncommitted).
+- **Deliverables**:
+  - Updated `src/design/components/{TextField,Sheet}.tsx`, `src/features/tasks/api/schemas.ts`, `src/features/tasks/workspace/{logic,TaskListView,BoardView}.ts[x]`, `src/features/tasks/views/{TaskRowItem,TasksHomeScreen}.tsx`, `src/features/daily/{logic,screens/MyWorkScreen}.ts[x]`, `src/features/tasks/detail/TaskDetailScreen.tsx`, `src/features/tasks/editor/{CreateTaskSheet,EditTaskSheet}.tsx`, and `src/features/ai/{components/VoiceCaptureBar,components/AiDraftCard,screens/AiTaskCreatorScreen}.tsx`.
+  - Added `tests/unit/task-workflow-redesign.test.tsx` (`8/8` passing end-to-end journey & screen tests) and updated `tests/unit/design/part1-graphite-screens.test.tsx`.
+- **Verification (post-final code edit)**:
+  - `FILES_CHECKED=16`: `HEX_MATCHES=0`, `RN_TEXT_IMPORTS=0`, `TEXT_GLYPH_MATCHES=0`.
+  - `npm run typecheck` (`0` errors), `npx eslint src tests --ext .ts,.tsx --quiet` (`0` errors), `npm run check:api-drift` (`OK`), `npm run check:permissions-drift` (`306/306 OK`), `npx jest --runInBand` (`77/89` suites PASS, `12` env-gated skipped; `1,265/1,337` tests PASS, `72` skipped in `12.709s`), `npx vite build --config vite.web.config.ts` (`2,585` modules, `6.48s`, exit `0`), Metro iOS & Android bundles (`exit 0`).
+- **Preserved**: Backend services, DB schemas, `contracts/api/openapi.json`, `mobile-frontend/package.json`, task capability checks (`useCapability`), saved views, offline draft/outbox queues, selection behavior, and navigation routes.
+
+## Completed (2026-12-10): 12-month data retention with admin export — Part C (`DEC-344`)
+
+- **Status**: `COMPLETE`, uncommitted, worktree `/Users/muzammil/Documents/tms-r2-storage` (branch `feat/r2-storage-retention`), on top of Parts A and B.
+- **Files**: `backend/src/modules/data-retention/*`, migration `backend/prisma/migrations/20270117000000_data_retention` + rollback, `backend/prisma/schema.prisma` (4 additive models), `backend/src/modules/integrations/platform-storage.service.ts` (DATA_EXPORT, `copyIntoExport`, `hashStoredObject`), `backend/src/modules/saas/{saas.module,platform/platform.controller}.ts`, tests `backend/test/unit/data-retention-policy.spec.ts`, `backend/test/e2e/data-retention-postgres.e2e-spec.ts`, web `src/app/settings/data-retention/page.tsx`, `src/lib/api/data-retention.api.ts`, `src/app/settings/page.tsx`, `src/components/admin/pages/overview.tsx`, `contracts/api/openapi.json`, mobile generated types, `docs/operations/DATA_RETENTION.md`.
+- **Verification**: backend `tsc` 0; unit `data-retention-policy` 8/8 (+ Parts A/B 26/26); PG E2E `data-retention-postgres.e2e-spec.ts` 7/7 on own DB `task_management_retention_test` (report counts, tenant 403, export+verify+download, notice period, payroll-month and subtree protection, archive-only completed tasks, monthly totals, legal hold, checksum stop, Export-now rate limit, 90-day notification cleanup); web `tsc` 0; browser check on isolated :4106/:3106 (settings page, Export now + 429, file list, CSV download, Super Admin panel; no new console errors); mobile `check:api-drift` OK; full backend unit suite 89 suites / 969 tests — the one failure (`part08b…location-gates.spec.ts`, relied on the removed disk fallback) fixed by giving it a local storage stand-in and keeping the blocked-extension error first; rerun 17/17.
+
+## Completed (2026-12-10): Offsite backups to R2 — Part B (`DEC-343`)
+
+- **Status**: `COMPLETE`, uncommitted, worktree `/Users/muzammil/Documents/tms-r2-storage` (branch `feat/r2-storage-retention`), on top of Part A.
+- **Files**: `backend/src/modules/backups/{backup-crypto,backup-plan,backup-status,backup-monitor.service,backups.module}.ts`, `backend/src/scripts/{backup-to-r2,backup-restore}.ts`, `backend/src/app.module.ts`, `backend/src/modules/saas/platform/operations.service.ts`, `backend/package.json`, `backend/test/unit/offsite-backups.spec.ts`, `infrastructure/backup/{backup-db.sh,restore-drill.sh,systemd/*}`, `infrastructure/deploy/deploy-backend.sh`, `web-frontend/src/components/admin/pages/overview.tsx`, `docs/operations/BACKUP_AND_RESTORE.md`.
+- **Verification**: backend `tsc` 0; `offsite-backups.spec.ts` 16/16 + `r2-only-storage.spec.ts` 10/10; web `tsc` 0; local end-to-end with a fake S3 server and a scratch database (dropped afterwards): upload + HEAD + manifest, byte-identical decrypt, truncated input refused and recorded FAILED, wrong key refused, drill recorded. Not run: real `pg_dump`/`pg_restore` (not installed locally), real R2, the shell scripts on the VPS.
+
+## Completed (2026-12-10): R2-only storage — Part A of `docs/operations/R2_STORAGE_BACKUP_RETENTION_PROMPT.md` (`DEC-342`)
+
+- **Status**: `COMPLETE`, uncommitted, in worktree `/Users/muzammil/Documents/tms-r2-storage` on branch `feat/r2-storage-retention` (cut from `feat/mobile-app` e6beca3; the main folder was busy with other sessions).
+- **Files**: `backend/src/modules/integrations/{platform-integrations.service,storage-errors,local-to-r2-migration}.ts`, `backend/src/scripts/migrate-local-storage-to-r2.ts`, `backend/src/modules/{tasks/services/tasks.service,projects/services/project-collaboration.service,clients/services/client-portal.service,saas/platform/platform.controller}.ts`, `backend/package.json`, `backend/test/unit/r2-only-storage.spec.ts`, `web-frontend/src/components/admin/pages/integrations.tsx`, `web-frontend/src/lib/admin/integrations.ts`, `contracts/api/openapi.json`, `mobile-frontend/src/api/generated/openapi.ts`.
+- **Verification**: backend `tsc --noEmit` 0 errors; `jest test/unit/r2-only-storage.spec.ts` 10/10; `prompt1-read-access-fallback.spec.ts` 3/3; web `tsc --noEmit` 0 errors; mobile `generate:api` diff = only the new path. Not checked in a browser (Super Admin needs owner login + 2FA); full suites and PG E2E not run.
+- **Not done**: Part B (backups) and Part C (retention) of the same prompt.
+
+## Completed (2026-12-10): Mobile Home Redesign — "What needs my attention today?" (`DEC-341`)
+
+- **Status**: `COMPLETE` inside `mobile-frontend/` (`.ai/MOBILE_DESIGN_QA.md` §7: **`94/100`**, `18/20 PASS`, `2 NOT CHECKED`; uncommitted).
+- **Deliverables**:
+  - Updated `src/components/Panel.tsx` (`quiet`/`flush`), `src/components/charts/HeroMetricCard.tsx`, `src/features/dashboards/components/{HeroProgressRing,HomeWidgets,QuickAccessGrid,HomeDashboard}.tsx`, `src/features/workspaces/screens/WorkspaceHomeScreen.tsx`, `src/features/daily/screens/ActionCenterPanel.tsx`, `src/features/attendance/components/TodayAttendanceCard.tsx`, `src/features/notifications/AnnouncementsCard.tsx`, and `src/features/onboarding/ChecklistCard.tsx`.
+  - Added `tests/unit/home-redesign.test.tsx` (covering default Home, zero/loading/unavailable/stale states, large-text `fontScale=1.5` stacking, overdue accent rules, capability-filtered compact `Needs you`, `TeamWorkloadRows`, custom widgets & `Timeline`, customized order/visibility/reset, and attendance-only workspace) and updated `tests/unit/design/part1-graphite-screens.test.tsx`.
+- **Verification (post-final code edit)**:
+  - `FILES_CHECKED=11`: `HEX_MATCHES=0`, `RN_TEXT_IMPORTS=0`, `TEXT_GLYPH_MATCHES=0`.
+  - `npm run typecheck` (`0` errors), `npx eslint src tests --ext .ts,.tsx --quiet` (`0` errors), `npm run check:api-drift` (`OK`), `npm run check:permissions-drift` (`306/306 OK`), `npx jest --runInBand` (`76/88 suites PASS, 12 env-gated skipped; 1,257/1,329 tests PASS, 72 skipped` in `13.986s`), `npx vite build --config vite.web.config.ts` (`2,585` modules, `12.22s`, exit `0`), Metro iOS & Android release bundles (`exit 0`).
+- **Preserved**: Saved `useDashboardPrefs` order/visibility/reset, `useHomeDashboard` data hooks & cache/realtime subscriptions, workspace capability checks, `TodayAttendanceCard` verification/offline logic, `AnnouncementsCard`/`ChecklistCard` dismiss/hide endpoints, backend, contracts, and `package.json`.
+
+## Completed (2026-12-10): Graphite 2.0 Single-Screen Mobile Login Redesign & UX Consolidation (`DEC-340`)
+
+- **Status**: `COMPLETE` inside `mobile-frontend/` (`.ai/MOBILE_DESIGN_QA.md`: **`96/100`**, `18/20 PASS`, `2 NOT CHECKED — native pending REL-BLK-001`; uncommitted).
+- **Deliverables**:
+  - Single-viewport unified `LoginScreen.tsx` (`MethodPickerScreen.tsx` compatibility re-export) & `navigation/AuthNavigator.tsx` (`maxWidth: 440`, compact `44×44` `AuthBrandHeader`, `<Segmented>` `WhatsApp` | `Password` | `Email Code`, `LoginSkeleton`, `<ScreenState>`, `<Notice tone="danger">`, `registrationEnabled` footer gating).
+  - Shared `AuthVerificationPanels.tsx` (`AuthVerificationSheet` inside `<Sheet tabletCentered maxWidth={440}>` for OTP + `"Edit"` + timers, MFA `totp`/`recovery_code`, Phone Gate, Google Account Link) & upgraded fallback auth screens + `AccountFlowScreen.tsx`.
+  - Fixed `PhoneInput.tsx` (`DEFAULT_PHONE_COUNTRY = 'IN'`, `forwardRef`, error alert parity), `OtpInput.tsx` (`error` danger border + `useReducedMotion()` shake), `TextField.tsx` (alert icon & live hint), `PasswordScreen` (combined Email/Mobile + Password, `48×48` eye toggle, inline `"Forgot password?"`, no italic email), `MfaScreen` alphanumeric `recovery_code` `<TextField>`, display-safe `registrationEnabled` on `AuthCoordinatorState`, and `web-preview/main.tsx` `?theme=` query parameter support.
+  - Tests: `mobile-frontend/tests/unit/auth-login-screen.test.tsx`, extended `auth-coordinator.test.ts` & `otp-input.test.tsx`, updated `part2-graphite-screens.test.tsx`.
+  - Documentation: Audited and published [`docs/product/SCREEN_REFERENCE.md`](../docs/product/SCREEN_REFERENCE.md) covering verified `mobile-frontend` (`15` RootStack states, `5` bottom tabs, `47` `ModuleStack` routes / `126` `<Stack.Screen>` mounts, `DEC-340` `AuthStack`, `12` `AccountStack` routes) and all `116` `web-frontend` Next.js routes (`DEC-337` gated).
+- **Verification (post-final code edit)**:
+  - `npm run typecheck` (`0` errors), `npx eslint src tests --ext .ts,.tsx --quiet` (`0` errors), `npm run check:api-drift` (`OK`), `npm run check:permissions-drift` (`306/306 OK`), `npx jest --runInBand` (`75/87 suites PASS, 12 env-gated skipped; 1,243/1,315 tests PASS, 72 skipped` in `9.046s`; `6/6` targeted Auth/Design suites `73/73 PASS`), `npx vite build --config vite.web.config.ts` (`2,582` modules, `5.51s`, exit `0`), Metro iOS & Android release bundles (`exit 0`).
+  - Live Chromium Web Preview Light & `?theme=dark` across `320×720`, `390×844`, `430×932`, `768×1024`: `0` console/page errors, `0` overflow, `0` rest scroll on `390×844`. Host-verified screenshots: `browser_evidence/97a95bcf-d7ca-494a-86fd-80ca0a1bdc40/final_step_18.png` (Light `390×844`), `final_step_34.png` (Dark `768×1024` OTP `<Sheet>`).
+- **Preserved**: Backend services, DB schemas, `contracts/api/openapi.json`, OTP/auth provider mechanisms, `authCoordinator` private tokens/`_gen`/`submitting`, `sessionEntryPoints.acceptAuthResponse`, fail-closed provider gating, `accountFlowCoordinator` handoffs, and `mobile-frontend/package.json` (`0` new npm packages).
+
+## Completed (2026-12-10): Graphite 2.0 Flagship Mobile UI/UX — Part 2 of 2 (`DEC-339`)
+
+- **Status**: `COMPLETE` inside `mobile-frontend/` (Stages 1–10 verified; physical iOS/Android device QA pending native binaries `REL-BLK-001`). Full Report: [`.ai/GRAPHITE_2_COMPLETION_REPORT.md`](./GRAPHITE_2_COMPLETION_REPORT.md).
+- **Stages Completed**: Stage 1 (Part 1 continuity verify), Stage 2 (Attendance Hero `TodayAttendanceCard` + verification + workforce ops/field/matrix panels, `UIX-028` resolved), Stage 3 (all 18 HRMS screens incl. `HrmsDirectoryScreen` `UIX-027` & SVG `HrmsAnalyticsScreen` + Leave + Location Intel), Stage 4 (Projects & 7 tabs, Approvals, Ideas, Intellix AI), Stage 5 (Analytics, Reports, Workload, Notifications), Stage 6 (Auth `320px` overflow/spacing `AUTH-UI-320` + `OtpInput` + `MfaScreen` `Segmented`, Onboarding, Account/Security, People, Billing), Stage 7 (Shared component convergence — `Notice.tsx`, `CompletionCircle.tsx`, `Button` dark contrast, `DateField`/`Segmented`, `0` deprecated `forms`/`workflow`/`workspace/ui` imports; tablet `sizes.maxContent` across Directory/Invitations/OrgChart/Workspaces), Stages 8–9 (UNSLOP flat surface & hex audit, `48pt` touch target audit, Light/Dark & `part2-graphite-screens.test.tsx`), Stage 10 (Headless Chromium Web Preview QA, static/contract/test/bundle gates, completion report & `.ai/` sync).
+- **Preserved**: Backend services, DB schemas, `contracts/api/openapi.json`, OTP/auth provider mechanisms, 4-layer capability gating (`306` permission keys), workspace epoch isolation, billing rules, offline queue behavior, and fail-closed native guards.
+
+## Completed (2026-12-10): Graphite 2.0 Flagship Mobile UI/UX — Part 1 of 2 (`DEC-338`)
+
+- **Status**: `COMPLETE` inside `mobile-frontend/` (Part 1 scope; ready for Part 2).
+- **Stages Completed**: Stage 1 (Audit), Stage 2 (Graphite 2.0 tokens, typography, SVG icons, shared primitive convergence), Stage 3 (Navigation, header monogram/switcher, module switcher, tab bar polish), Stage 4 (Flagship Home Dashboard, `HeroProgressRing`, chart track/grid tokens, `DashboardScreen`, `MyWorkScreen`, `ActionCenterPanel`), Stage 5 (`TasksHomeScreen`, `TaskRowItem`, `TaskListView`, `BoardView`, `FilterSheet`, `SavedViewsScreens`, `ActivityFeedScreen`, `TaskDetailScreen` independent tab panes, `CreateTaskSheet`/`EditTaskSheet`), Stage 6 (`CommentsTab` pinned composer + voice note playback/transcript + fail-closed recording + threaded replies, `FilesTab`, `SearchScreen`), Stage 7 (Responsive/light-dark verification tests, static/contract checks, Vite & Metro iOS/Android bundles, Part 1 handoff).
+- **Out of Scope / Next**: Part 2 screens (Attendance, HRMS, Leave, Location Intel, Reports/Analytics/Workload, Deep AI Assistant, Directory/People, Ideas, Approvals, Notifications, Account, Billing, Auth).
+
+## Completed (2026-12-10): Members never see HRMS + member RBAC audit (`DEC-337`)
+
+- **Status**: `COMPLETE`, uncommitted, not deployed. Audit + prompt: `docs/audits/MEMBER_DASHBOARD_RBAC_HRMS_AUDIT.md`.
+- **Deliverables (backend)**: `backend/src/modules/rbac/constants/{permissions.constant.ts,team-access.constant.ts}`, `backend/src/modules/user-context/constants/navigation-registry.constant.ts`, `backend/src/modules/notifications/services/notification-recipient.service.ts`, `backend/src/scripts/report-member-hrms-access.ts`, `backend/package.json` (`rbac:report-member-hrms`), `backend/test/unit/member-hrms-hidden.spec.ts`.
+- **Deliverables (web)**: `web-frontend/src/lib/workspace/route-access.ts`, `src/lib/navigation/navigation-fallback.ts`, `src/lib/module/ModuleContext.tsx`, `src/app/dashboard/page.tsx`, `src/app/leave/page.tsx`, `src/app/projects/[projectId]/page.tsx`, `src/components/dashboards/DashboardQuickActions.tsx`, `src/components/attendance/command-center/EmployeeSelfServiceCommandWidget.tsx`, tests `member-hrms-hidden.test.ts` (new), `hrms.test.ts`, `route-access-prompt7.test.ts`.
+- **Deliverables (mobile)**: `mobile-frontend/src/access/capabilities.ts`, tests `member-hrms-hidden.test.ts` (new), `hrms.test.ts`.
+- **Commit note**: `capabilities.ts`, `navigation-registry.constant.ts`, `permissions.constant.ts`, `package.json` and the `.ai/*` files also hold other sessions' uncommitted edits — stage hunks.
+
+## Completed (2026-12-10): Mobile tab bar & More hub redesign, member vs admin parity (`DEC-336`)
+
+- **Status**: `COMPLETE`, uncommitted, not deployed.
+- **Deliverables (mobile)**: `src/access/capabilities.ts` (7 new capabilities, `allowInPersonal`, `excludeForClient`), `src/design/components/Glyph.tsx` (`projects`, `more`), `src/navigation/{types.ts,TenantNavigator.tsx,targetRoutes.ts}`, `src/features/workspaces/{moreHub.ts,screens/MoreHubScreen.tsx,screens/WorkspaceAdminScreens.tsx,screens/WorkspaceHomeScreen.tsx}`, `src/features/dashboards/{useHomeDashboard.ts,useDashboardPrefs.ts,components/HomeDashboard.tsx}`, `src/features/{billing/BillingScreen.tsx,account/screens/AccountHomeScreen.tsx,projects/screens/ProjectsHomeScreen.tsx,daily/screens/ActionCenterPanel.tsx}`, tests `tests/unit/more-hub/{more-hub-model.test.ts,home-and-more-render.test.tsx}`.
+- **Deliverables (backend)**: `user-context/constants/navigation-registry.constant.ts` (`workload` → `workload.read`), `test/unit/navigation-workload-permission.spec.ts`. No DTO/controller change; OpenAPI unchanged.
+- **Verification**: `.ai/PROGRESS.md` top entry and `.ai/MOBILE_DESIGN_QA.md` §5.
+
+## Completed (2026-12-10): Real-backend check of the Antigravity redesign (`DEC-335`)
+
+- **Status**: `COMPLETE`, uncommitted. Checked on `:5174` → test backend `:4310` built from the current tree.
+- **Deliverables**: graphite `HeroMetricCard` default + 3 tokens; Home "Owned or assigned" label (`UIX-024`); preview back arrow (`UIX-025`); test `tests/unit/design/redesign-primitives.test.tsx` (graphite hero).
+- **Verification**: mobile `typecheck` 0 errors; `tests/unit/design` 16/16; screens and a task create checked in the browser with no validation errors. Validation error users see comes from the older live backend (`OPS-PREVIEW-001`).
+
+## Completed (2026-12-10): Mobile UX Redesign, Top-Bar Module Switcher & Payload Validation Fix (`DEC-333`, `DEC-334`)
+
+- **Status**: `COMPLETE` & `VERIFIED` (`backend/`, `web-frontend/`, `mobile-frontend/`). Not committed or deployed (`AGENTS.md` §4).
+- **Deliverables**:
+  - **Validation & DTO Remediation**: `backend/src/modules/{task-settings,workspaces,hr,approvals,projects,teams,reports,dashboards,tasks}/dto/*.ts`, `user-context/controllers/user-context.controller.ts`, `backend/test/unit/dto-validation-whitelist.spec.ts`, `web-frontend/src/lib/api/client.ts`, `web-frontend/src/app/attendance/settings/page.tsx`, `mobile-frontend/src/api/problem-details.ts`, `mobile-frontend/src/features/tasks/{api/schemas.ts,api/tasks.ts,editor/CreateTaskSheet.tsx}`, `mobile-frontend/tests/unit/validation-payloads.test.ts`.
+  - **Top-Bar Module Switcher & Redesign (`mobile-frontend/`)**: `src/navigation/{index.tsx,TenantNavigator.tsx}`, `src/features/workspaces/{types.ts,index.ts,contextStore.ts,screens/WorkspaceHeaderTitle.tsx,screens/WorkspaceHomeScreen.tsx}`, `src/access/capabilities.ts`, `src/api/responses.ts`, `src/design/{tokens,theme,typography}.ts`, `src/design/components/{Screen,Avatar,Text,Glyph,Icon,Sheet,Toast,ScreenState,ListRow,TextField}.tsx`, `src/components/{Panel,Timeline,workflow}.tsx`, `src/components/charts/{HeroMetricCard,SemiGauge,DonutChart,ProgressBar,MetricCard,BarChart,LineChart,index}.ts[x]`, `src/features/dashboards/components/HomeDashboard.tsx`, `src/features/hrms/screens/Hrms*.tsx`, `src/features/reports/screens/ReportsHomeScreen.tsx`, `src/features/tasks/views/{TaskRowItem,TasksHomeScreen}.tsx`, `src/features/{attendance,approvals,ideas,account}/*`, `web-preview/index.html`, plus `tests/unit/{top-bar-module-switcher.test.tsx,design/redesign-primitives.test.tsx}`.
+- **Verification**: `.ai/PROGRESS.md` & `.ai/MOBILE_DESIGN_QA.md` top entries (all backend/web/mobile typechecks, lint, drift checks, tests, Vite/Metro builds, and headless Chromium Light/Dark checks green after final code edit).
 
 ## Completed (2026-12-10): Notifications overhaul, member lifecycle alerts & stabilization (DEC-329..332)
 

@@ -10,6 +10,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
+import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
 import { ApprovalRulesService } from '../../approvals/services/approval-rules.service';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -62,6 +63,7 @@ export class HrmsLeaveService {
     @Optional() private readonly outbox?: OutboxService,
     @Optional() private readonly notifications?: NotificationEngineService,
     @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
+    @Optional() private readonly tenantSecurity?: TenantSecurityService,
   ) {}
 
   /** Idempotently ensures default leave types & baseline workspace policies exist for an organization workspace. */
@@ -371,6 +373,7 @@ export class HrmsLeaveService {
             status: 'APPROVED',
             startDate: { lte: now },
             endDate: { gte: dateKeyToUtcDate(now.toISOString().slice(0, 10)) },
+            ...empFilter,
           },
           include: { employee: { select: { id: true, fullName: true, employeeCode: true, department: { select: { name: true } } } }, leaveTypeConfig: true },
         }),
@@ -379,6 +382,7 @@ export class HrmsLeaveService {
             workspaceId,
             status: 'APPROVED',
             startDate: { gte: dateKeyToUtcDate(now.toISOString().slice(0, 10)), lte: next14 },
+            ...empFilter,
           },
           include: { employee: { select: { id: true, fullName: true, department: { select: { name: true } } } }, leaveTypeConfig: true },
           orderBy: { startDate: 'asc' },
@@ -471,12 +475,19 @@ export class HrmsLeaveService {
       sortOrder: dto.sortOrder ?? 100,
       isActive: dto.isActive ?? true,
     };
-    if (typeId) {
-      const existing = await this.prisma.hrmsLeaveType.findFirst({ where: { id: typeId, workspaceId } });
-      if (!existing) throw new NotFoundException({ code: 'LEAVE_TYPE_NOT_FOUND', message: 'Leave type not found in this workspace.' });
-    }
     const row = typeId
-      ? await this.prisma.hrmsLeaveType.update({ where: { id: typeId }, data })
+      ? this.tenantSecurity
+        ? await this.tenantSecurity.atomicUpdateInWorkspace<any>('hrmsLeaveType', typeId, workspaceId, data, {
+            resourceLabel: 'Leave type',
+            code: 'LEAVE_TYPE_NOT_FOUND',
+          })
+        : await (async () => {
+            const res = await this.prisma.hrmsLeaveType.updateMany({ where: { id: typeId, workspaceId }, data });
+            if (res.count === 0) {
+              throw new NotFoundException({ code: 'LEAVE_TYPE_NOT_FOUND', message: 'Leave type not found in this workspace.' });
+            }
+            return this.prisma.hrmsLeaveType.findFirstOrThrow({ where: { id: typeId, workspaceId } });
+          })()
       : await this.prisma.hrmsLeaveType.create({ data: { workspaceId, ...data } });
 
     await this.audit.log({
@@ -519,6 +530,16 @@ export class HrmsLeaveService {
       [PermissionKey.HRMS_LEAVE_MANAGE, PermissionKey.LEAVE_MANAGE],
       { write: true, feature: 'hrms_leave' },
     );
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'hrmsLeaveType', ids: [dto.leaveTypeId], field: 'leaveTypeId' },
+        { model: 'department', ids: [dto.departmentId], field: 'departmentId' },
+        { model: 'hrmsBranch', ids: [dto.branchId], field: 'branchId' },
+        { model: 'hrmsDesignation', ids: [dto.designationId], field: 'designationId' },
+        { model: 'employee', ids: [dto.employeeId], field: 'employeeId', requireNotDeleted: true },
+        { model: 'approvalWorkflow', ids: [dto.approvalWorkflowId], field: 'approvalWorkflowId' },
+      ]);
+    }
     const data: Prisma.HrmsLeavePolicyUncheckedCreateInput = {
       workspaceId,
       leaveTypeId: dto.leaveTypeId,
@@ -555,7 +576,16 @@ export class HrmsLeaveService {
       effectiveTo: dto.effectiveTo ? new Date(dto.effectiveTo) : null,
     };
     const row = policyId
-      ? await this.prisma.hrmsLeavePolicy.update({ where: { id: policyId }, data })
+      ? this.tenantSecurity
+        ? await this.tenantSecurity.atomicUpdateInWorkspace<any>('hrmsLeavePolicy', policyId, workspaceId, data as unknown as Record<string, unknown>, {
+            resourceLabel: 'Leave policy',
+            code: 'LEAVE_POLICY_NOT_FOUND',
+          })
+        : await (async () => {
+            const existingPol = await this.prisma.hrmsLeavePolicy.findFirst({ where: { id: policyId, workspaceId } });
+            if (!existingPol) throw new NotFoundException({ code: 'LEAVE_POLICY_NOT_FOUND', message: 'Leave policy not found.' });
+            return this.prisma.hrmsLeavePolicy.update({ where: { id: existingPol.id }, data });
+          })()
       : await this.prisma.hrmsLeavePolicy.create({ data });
 
     await this.audit.log({
@@ -591,6 +621,13 @@ export class HrmsLeaveService {
       [PermissionKey.HRMS_LEAVE_MANAGE, PermissionKey.LEAVE_MANAGE],
       { write: true, feature: 'hrms_leave' },
     );
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'hrmsBranch', ids: [dto.branchId], field: 'branchId' },
+        { model: 'department', ids: [dto.departmentId], field: 'departmentId' },
+        { model: 'hrmsLeaveType', ids: dto.leaveTypeIds || [], field: 'leaveTypeIds' },
+      ]);
+    }
     const startDate = new Date(dto.startDate);
     const endDate = new Date(dto.endDate);
     if (endDate < startDate) throw new BadRequestException('Blackout end date cannot precede start date.');
@@ -692,7 +729,7 @@ export class HrmsLeaveService {
   }
 
   async adjustBalance(actorId: string, workspaceId: string, dto: AdjustLeaveBalanceDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_LEAVE_MANAGE, PermissionKey.LEAVE_MANAGE],
@@ -700,6 +737,10 @@ export class HrmsLeaveService {
     );
     const year = dto.year || new Date().getUTCFullYear();
     const emp = await this.resolveEmployeeForLeave(workspaceId, actorId, dto.employeeId);
+    const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+    if (visible !== null && !visible.includes(emp.id)) {
+      throw new ForbiddenException({ code: 'LEAVE_SCOPE_DENIED', message: 'You cannot adjust leave balances outside your authorized scope.' });
+    }
     const lt = await this.prisma.hrmsLeaveType.findFirst({ where: { id: dto.leaveTypeId, workspaceId, deletedAt: null } });
     if (!lt) throw new NotFoundException('Leave type not found.');
 
@@ -741,12 +782,21 @@ export class HrmsLeaveService {
   }
 
   async runAccruals(actorId: string, workspaceId: string, dto: RunAccrualOrCarryForwardDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_LEAVE_MANAGE, PermissionKey.LEAVE_MANAGE],
       { write: true, feature: 'hrms_leave' },
     );
+    if (this.tenantSecurity && dto.employeeId) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: [dto.employeeId], field: 'employeeId', requireNotDeleted: true },
+      ]);
+    }
+    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+    if (dto.employeeId && visibleIds !== null && !visibleIds.includes(dto.employeeId)) {
+      throw new ForbiddenException({ code: 'LEAVE_SCOPE_DENIED', message: 'Target employee is outside your authorized scope.' });
+    }
     await this.ensureDefaultLeaveSetup(workspaceId);
     const now = new Date();
     const year = dto.year || now.getUTCFullYear();
@@ -759,7 +809,7 @@ export class HrmsLeaveService {
           deletedAt: null,
           archivedAt: null,
           status: { in: ['ACTIVE', 'PROBATION', 'CONTRACTUAL', 'INTERNSHIP'] },
-          ...(dto.employeeId ? { id: dto.employeeId } : {}),
+          ...(dto.employeeId ? { id: dto.employeeId } : visibleIds !== null ? { id: { in: visibleIds } } : {}),
         },
       }),
       this.prisma.hrmsLeaveType.findMany({ where: { workspaceId, isActive: true, deletedAt: null } }),
@@ -832,18 +882,31 @@ export class HrmsLeaveService {
   }
 
   async runCarryForwardAndExpiry(actorId: string, workspaceId: string, dto: RunAccrualOrCarryForwardDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_LEAVE_MANAGE, PermissionKey.LEAVE_MANAGE],
       { write: true, feature: 'hrms_leave' },
     );
+    if (this.tenantSecurity && dto.employeeId) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: [dto.employeeId], field: 'employeeId', requireNotDeleted: true },
+      ]);
+    }
+    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+    if (dto.employeeId && visibleIds !== null && !visibleIds.includes(dto.employeeId)) {
+      throw new ForbiddenException({ code: 'LEAVE_SCOPE_DENIED', message: 'Target employee is outside your authorized scope.' });
+    }
     const fromYear = dto.fromYear || new Date().getUTCFullYear() - 1;
     const toYear = dto.toYear || fromYear + 1;
 
     const [balances, policies] = await Promise.all([
       this.prisma.hrmsLeaveBalance.findMany({
-        where: { workspaceId, year: fromYear, ...(dto.employeeId ? { employeeId: dto.employeeId } : {}) },
+        where: {
+          workspaceId,
+          year: fromYear,
+          ...(dto.employeeId ? { employeeId: dto.employeeId } : visibleIds !== null ? { employeeId: { in: visibleIds } } : {}),
+        },
         include: { employee: true, leaveType: true },
       }),
       this.prisma.hrmsLeavePolicy.findMany({ where: { workspaceId, isActive: true, deletedAt: null } }),
@@ -942,12 +1005,21 @@ export class HrmsLeaveService {
     workspaceId: string,
     dto?: { asOfDate?: string; employeeId?: string; dryRun?: boolean },
   ) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_LEAVE_MANAGE, PermissionKey.LEAVE_MANAGE],
       { write: !dto?.dryRun, feature: 'hrms_leave' },
     );
+    if (this.tenantSecurity && dto?.employeeId) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'employee', ids: [dto.employeeId], field: 'employeeId', requireNotDeleted: true },
+      ]);
+    }
+    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+    if (dto?.employeeId && visibleIds !== null && !visibleIds.includes(dto.employeeId)) {
+      throw new ForbiddenException({ code: 'LEAVE_SCOPE_DENIED', message: 'Target employee is outside your authorized scope.' });
+    }
     const asOf = dto?.asOfDate ? dateKeyToUtcDate(dto.asOfDate.slice(0, 10)) : new Date();
     const dryRun = Boolean(dto?.dryRun);
 
@@ -957,7 +1029,7 @@ export class HrmsLeaveService {
         entryType: 'COMP_OFF_CREDIT',
         expiredAt: null,
         expiresAt: { lte: asOf },
-        ...(dto?.employeeId ? { employeeId: dto.employeeId } : {}),
+        ...(dto?.employeeId ? { employeeId: dto.employeeId } : visibleIds !== null ? { employeeId: { in: visibleIds } } : {}),
       },
       include: {
         employee: { select: { id: true, userId: true, employeeCode: true, fullName: true } },
@@ -1093,7 +1165,7 @@ export class HrmsLeaveService {
   }
 
   async encashLeave(actorId: string, workspaceId: string, dto: EncashLeaveDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_LEAVE_MANAGE, PermissionKey.LEAVE_MANAGE],
@@ -1101,6 +1173,15 @@ export class HrmsLeaveService {
     );
     const year = dto.year || new Date().getUTCFullYear();
     const emp = await this.resolveEmployeeForLeave(workspaceId, actorId, dto.employeeId);
+    const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+    if (visible !== null && !visible.includes(emp.id)) {
+      throw new ForbiddenException({ code: 'LEAVE_SCOPE_DENIED', message: 'You cannot encash leave outside your authorized scope.' });
+    }
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'hrmsLeaveType', ids: [dto.leaveTypeId], field: 'leaveTypeId', extraWhere: { deletedAt: null } },
+      ]);
+    }
     const policies = await this.prisma.hrmsLeavePolicy.findMany({ where: { workspaceId, isActive: true, deletedAt: null } });
     const policy = matchLeavePolicy(policies, emp, dto.leaveTypeId);
     if (!policy?.encashmentEnabled) {
@@ -1162,8 +1243,19 @@ export class HrmsLeaveService {
     await this.ensureDefaultLeaveSetup(workspaceId);
 
     const emp = await this.resolveEmployeeForLeave(workspaceId, actorId, dto.employeeId);
-    if (dto.employeeId && emp.userId !== actorId && scope === PermissionScope.OWN) {
-      throw new ForbiddenException('You can only apply leave for your own employee record.');
+    if (dto.employeeId && emp.userId !== actorId) {
+      if (scope === PermissionScope.OWN) {
+        throw new ForbiddenException('You can only apply leave for your own employee record.');
+      }
+      const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
+      if (visibleIds !== null && !visibleIds.includes(emp.id)) {
+        throw new ForbiddenException('You cannot apply leave for an employee outside your authorized scope.');
+      }
+    }
+    if (this.tenantSecurity && dto.documentIds?.length) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'hrmsEmployeeDocument', ids: dto.documentIds, field: 'documentIds' },
+      ]);
     }
 
     const leaveType = await this.prisma.hrmsLeaveType.findFirst({
@@ -2044,7 +2136,7 @@ export class HrmsLeaveService {
   }
 
   async extendLeave(actorId: string, workspaceId: string, leaveId: string, dto: ExtendHrmsLeaveDto) {
-    await this.access.assertAnyAccess(
+    const auth = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_LEAVE_APPLY, PermissionKey.LEAVE_CREATE],
@@ -2055,6 +2147,17 @@ export class HrmsLeaveService {
       include: { employee: { include: { branch: true } } },
     });
     if (!base) throw new NotFoundException('Original leave request not found.');
+    const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
+    if (auth.scope === PermissionScope.OWN) {
+      if (!actorEmp || base.employeeId !== actorEmp.id) {
+        throw new ForbiddenException('You can only extend your own leave request.');
+      }
+    } else {
+      const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visibleIds !== null && !visibleIds.includes(base.employeeId)) {
+        throw new ForbiddenException('You cannot extend a leave request outside your authorized scope.');
+      }
+    }
     if (!['PENDING', 'APPROVED'].includes(base.status)) {
       throw new BadRequestException('Only pending or approved leaves can be extended.');
     }

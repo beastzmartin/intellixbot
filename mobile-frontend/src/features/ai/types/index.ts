@@ -63,6 +63,20 @@ export const DraftFieldValueSchema = z.object({
   value: str,
 });
 
+/**
+ * Completion requirements the AI read from the instruction (server `DraftProof`). Kept so they survive the
+ * round trip back to POST …/tasks/ai/create; before this field existed the schema stripped them.
+ */
+export const DraftProofSchema = z.object({
+  photo: z.boolean().default(false),
+  beforeAfter: z.boolean().default(false),
+  location: z.boolean().default(false),
+  signature: z.boolean().default(false),
+  note: z.boolean().default(false),
+  approval: z.boolean().default(false),
+});
+export type DraftProof = z.infer<typeof DraftProofSchema>;
+
 export const TaskDraftSchema = z.object({
   ref: str,
   title: str,
@@ -86,6 +100,7 @@ export const TaskDraftSchema = z.object({
   dependsOn: z.array(str).default([]),
   recurrence: DraftRecurrenceSchema.nullable().optional(),
   customFieldValues: z.array(DraftFieldValueSchema).default([]),
+  proof: DraftProofSchema.nullable().optional(),
   warnings: z.array(DraftWarningSchema).optional().default([]),
 });
 export type TaskDraft = z.infer<typeof TaskDraftSchema>;

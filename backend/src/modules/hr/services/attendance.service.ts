@@ -99,6 +99,7 @@ export class AttendanceService {
       sessions: Array.isArray(record?.sessions) ? record.sessions : [],
       checkoutDuringBreakPolicy: policy?.checkoutDuringBreakPolicy,
       allowMultipleSessionsPerDay: policy?.allowMultipleSessionsPerDay,
+      now: new Date(),
     });
     return {
       ...record,

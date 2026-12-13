@@ -17,7 +17,7 @@ import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, sizes, spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
 import {
   createHrmsExpenseClaim,
@@ -443,11 +443,16 @@ const styles = StyleSheet.create({
   },
   chips: {gap: spacing.xs},
   claimBlock: {gap: spacing.xs},
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   flex: {flex: 1},
   form: {gap: spacing.md, paddingBottom: spacing.md},
   heroAction: {marginTop: spacing.md},
   loansList: {gap: spacing.xs},
   loansWrap: {marginTop: spacing.md, paddingHorizontal: spacing.md},
-  sheetFooter: {borderTopWidth: 1, paddingTop: spacing.sm},
+  sheetFooter: {borderTopWidth: hairlineWidth, paddingTop: spacing.sm},
 });

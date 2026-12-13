@@ -84,6 +84,11 @@
     --destructive-foreground-rgb: 255 255 255;
     --info: #2563eb;
     --info-rgb: 37 99 235;
+    /* Text shades of the status colours: the fills above are too light for small text (WCAG AA 4.5:1) */
+    --success-ink-rgb: 22 101 52;
+    --warning-ink-rgb: 146 64 14;
+    --destructive-ink-rgb: 185 28 28;
+    --info-ink-rgb: 29 78 216;
     --info-foreground: #ffffff;
     --info-foreground-rgb: 255 255 255;
 
@@ -177,6 +182,10 @@
     --destructive-foreground-rgb: 255 255 255;
     --info: #5eb0ef;
     --info-rgb: 94 176 239;
+    --success-ink-rgb: 76 195 138;
+    --warning-ink-rgb: 229 169 59;
+    --destructive-ink-rgb: 255 123 127;
+    --info-ink-rgb: 94 176 239;
     --info-foreground: #091622;
     --info-foreground-rgb: 9 22 34;
 
@@ -247,6 +256,16 @@ body {
   .animate-spin {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+  }
+  /* Rows completing, progress bars, drawers and hover reveals change at once instead of animating */
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-step-in {
+    animation: none !important;
   }
 }
 

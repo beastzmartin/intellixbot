@@ -23,7 +23,7 @@ import {Segmented} from '../../../design/components/Segmented';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {PhoneInput, type PhoneInputValue} from '../../auth/components/PhoneInput';
 import {useScope} from '../../workspaces';
@@ -222,8 +222,8 @@ export function InviteCreateScreen({navigation}: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  content: {paddingBottom: spacing['3xl']},
-  page: {padding: spacing.xl, gap: spacing.sm},
+  content: {paddingBottom: spacing['3xl'], width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
+  page: {padding: spacing.xl, gap: spacing.sm, width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   pad: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   gap: {marginTop: spacing.md},
 });

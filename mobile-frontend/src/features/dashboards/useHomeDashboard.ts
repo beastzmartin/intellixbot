@@ -59,7 +59,22 @@ const CustomDashboardSchema = z.object({
 type CustomDashboard = {dashboard: Pick<DashboardListItem, 'id' | 'name' | 'widgets'>; query: DashboardQuery};
 
 export interface HomeDashboardData {
-  readonly can: Readonly<Record<'dashboard' | 'tasks' | 'approvals' | 'attendance' | 'checkIn' | 'teamAttendance' | 'workload', boolean>>;
+  readonly can: Readonly<
+    Record<
+      | 'dashboard'
+      | 'personal'
+      | 'tasks'
+      | 'approvals'
+      | 'attendance'
+      | 'checkIn'
+      | 'teamAttendance'
+      | 'workload'
+      | 'hrmsSelfService'
+      | 'hrmsManager'
+      | 'hrmsAdmin',
+      boolean
+    >
+  >;
   readonly personal: CachedQueryState<PersonalAnalytics>;
   readonly summary: CachedQueryState<DashboardSummary>;
   readonly upcoming: CachedQueryState<TaskRow[]>;
@@ -81,11 +96,20 @@ export function useHomeDashboard(scope: ConfirmedScope): HomeDashboardData {
   const canCheckIn = useCapability('attendance.checkIn', scope) === 'allowed';
   const canTeamAttendance = useCapability('attendance.team', scope) === 'allowed';
   const canWorkload = useCapability('workload.read', scope) === 'allowed';
+  // GET /me/analytics is never called for guests or external clients (DEC-336).
+  const canPersonal = useCapability('analytics.personal', scope) === 'allowed';
+  // HRMS hero (DEC-336): self-service for members, Manager hub for approvers, HRMS hub for HR administrators.
+  const canHrmsSelf = useCapability('hrms.selfService', scope) === 'allowed';
+  const canHrmsManager = useCapability('hrms.managerHub', scope) === 'allowed';
+  const canHrmsAnalytics = useCapability('hrms.analytics', scope) === 'allowed';
+  const canHrmsSettings = useCapability('hrms.settings', scope) === 'allowed';
+  const canHrmsPayroll = useCapability('hrms.payroll', scope) === 'allowed';
+  const canHrmsAdmin = canHrmsAnalytics || canHrmsSettings || canHrmsPayroll;
 
   const personal = useCachedScopedQuery({
     scope,
     key: ['home', 'personal'],
-    enabled: true,
+    enabled: canPersonal,
     namespace: 'home.personal.today',
     schema: PersonalAnalyticsSchema,
     load: useCallback((signal: AbortSignal) => fetchPersonalAnalytics(scope, {range: 'TODAY'}, signal), [scope]),
@@ -234,12 +258,16 @@ export function useHomeDashboard(scope: ConfirmedScope): HomeDashboardData {
     () => ({
       can: {
         dashboard: canDashboard,
+        personal: canPersonal,
         tasks: canTasks,
         approvals: canApprovals,
         attendance: canAttendance,
         checkIn: canCheckIn,
         teamAttendance: canTeamAttendance,
         workload: canWorkload,
+        hrmsSelfService: canHrmsSelf,
+        hrmsManager: canHrmsManager,
+        hrmsAdmin: canHrmsAdmin,
       },
       personal,
       summary,
@@ -255,6 +283,10 @@ export function useHomeDashboard(scope: ConfirmedScope): HomeDashboardData {
     }),
     [
       canDashboard,
+      canPersonal,
+      canHrmsSelf,
+      canHrmsManager,
+      canHrmsAdmin,
       canTasks,
       canApprovals,
       canAttendance,

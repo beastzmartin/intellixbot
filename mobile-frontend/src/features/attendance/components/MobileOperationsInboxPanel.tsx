@@ -15,7 +15,7 @@ import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {useDisplayPrefs} from '../../../i18n';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {
@@ -266,7 +266,10 @@ export function MobileOperationsInboxPanel({
                     onPress={() => setEditingMissingId(mp.recordId)}
                     accessibilityRole="button"
                     accessibilityLabel={`Pick custom check-out time for ${mp.fullName}`}
-                    style={[styles.timeOverridePicker, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+                    style={({pressed}) => [
+                      styles.timeOverridePicker,
+                      {backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary},
+                    ]}
                   >
                     <View>
                       <Text variant="caption" color="secondary">Custom check-out override (optional)</Text>
@@ -411,7 +414,7 @@ export function MobileOperationsInboxPanel({
                     hour12: prefs.timeFormat !== '24H',
                   });
                   return (
-                    <View style={[styles.diffCard, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+                    <View style={[styles.diffCard, {backgroundColor: tokens.surfaceSecondary}]}>
                       <Text variant="labelSm" color="secondary">
                         Before vs Requested
                       </Text>
@@ -575,14 +578,13 @@ export function MobileOperationsInboxPanel({
 const styles = StyleSheet.create({
   root: {gap: spacing.sm, paddingHorizontal: spacing.base},
   segZero: {marginHorizontal: 0},
-  banner: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.xs + 2},
+  banner: {borderRadius: radius.md, padding: spacing.sm},
   mpCard: {paddingVertical: spacing.xs, borderBottomWidth: hairlineWidth, gap: spacing.xs},
   row: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
   timeOverrideRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   timeOverridePicker: {
     flex: 1,
-    minHeight: 46,
-    borderWidth: hairlineWidth,
+    minHeight: sizes.control.md,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
@@ -594,7 +596,7 @@ const styles = StyleSheet.create({
   chipScroll: {gap: spacing.xs, paddingBottom: spacing.xs},
   sheetBody: {padding: spacing.base, gap: spacing.sm},
   spaceBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm},
-  diffCard: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: 4},
+  diffCard: {borderRadius: radius.md, padding: spacing.md, gap: 4},
   diffRow: {gap: 2},
   diffPayload: {gap: 4, paddingTop: spacing.xs},
   commentsBox: {gap: spacing.xs},

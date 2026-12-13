@@ -542,7 +542,7 @@ export function TimePickerSheet({
           ))}
         </View>
 
-        <View style={[styles.stepperRow, {backgroundColor: tokens.surfaceElevated, borderColor: tokens.hairline}]}>
+        <View style={[styles.stepperRow, {backgroundColor: tokens.surfaceSecondary}]}>
           <View style={styles.stepperCol}>
             <Text variant="caption" color="secondary">
               Hour

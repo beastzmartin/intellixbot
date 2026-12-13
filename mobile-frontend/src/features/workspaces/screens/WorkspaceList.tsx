@@ -4,7 +4,7 @@ import {SectionList, StyleSheet} from 'react-native';
 import type {ContextWorkspace} from '../../../api/responses';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {Text} from '../../../design/components/Text';
-import {spacing} from '../../../design/theme';
+import {sizes, spacing} from '../../../design/theme';
 import {groupWorkspaces, type ContextSnapshot} from '../types';
 
 function unavailableReason(w: ContextWorkspace): string | null {
@@ -71,4 +71,4 @@ export function WorkspaceList({
   );
 }
 
-const styles = StyleSheet.create({content: {paddingBottom: spacing['2xl']}});
+const styles = StyleSheet.create({content: {paddingBottom: spacing['2xl'], width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'}});

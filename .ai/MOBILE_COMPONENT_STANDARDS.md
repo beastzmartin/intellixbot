@@ -10,41 +10,44 @@ Paths are relative to `mobile-frontend/src/`. "Gap" lists what the current code 
 
 | Contract | Existing component | Status | Gap / note |
 |---|---|---|---|
-| ScreenContainer | none shared; each screen composes `SafeAreaView`/`ScrollView`/`FlatList` itself | `PROPOSED` → `design/components/Screen.tsx` | Centralise safe area, canvas colour, horizontal padding (16/20), `maxContent` centring, `RefreshControl` tint. |
-| ScreenHeader | native-stack header + `features/workspaces/screens/WorkspaceHeaderTitle.tsx` (`WorkspaceHeaderTitle`, `TenantHeaderActions`) | `IMPLEMENTED` (tab roots) | Large in-content title (`titleScreen`) for root screens is `PROPOSED`. |
-| SectionHeader | `design/components/ListRow.tsx` → `SectionHeader` | `IMPLEMENTED` | Must support a trailing "See all" text action. |
-| MetricCard | `components/charts/MetricCard.tsx` → `MetricCard`, `MetricGrid` (`tone: default/danger/success/warning`) | `IMPLEMENTED` | Tabular numerals `PROPOSED`; tone colours the value only when it carries status. |
-| HeroMetricCard | none | `PROPOSED` → `components/charts/HeroMetricCard.tsx` | Graphite (`surfaceInverse`) card, `displayLg` value, one supporting line, optional sparkline. One per screen max. |
-| CompactStatCard | `MetricCard` (compact usage in `MetricGrid`) | `IMPLEMENTED` via `MetricCard` | Do not create a second component; add a `size="compact"` prop if needed. |
-| ProgressRing | `components/charts/DonutChart.tsx` (SVG) | `IMPLEMENTED` (as donut) | Single-value ring mode (value/total, centre label) `PROPOSED` as a `DonutChart` variant, not a new file. |
-| PerformanceGauge | none | `PROPOSED` → `components/charts/SemiGauge.tsx` | SVG semicircle, value + target tick; only for metrics with a defined max (percentages). |
+| ScreenContainer | `design/components/Screen.tsx` (`ScreenContainer`, `Screen`) | `IMPLEMENTED` | Centralises safe area, canvas colour, `maxContent` centring, `KeyboardAvoidingView`, and toast/tab-bar clearance. |
+| ScreenHeader | native-stack header + `features/workspaces/screens/WorkspaceHeaderTitle.tsx` (`TenantRootTopBar`, `WorkspaceHeaderTitle`, `WorkspaceModuleBar`, `TenantHeaderActions`) | `IMPLEMENTED` | Two-row root header (`TenantRootTopBar`) mounts 4-layer gated `WorkspaceModuleBar` directly below Workspace pill; `titleScreen` in Home & Attendance. |
+| SectionHeader | `design/components/ListRow.tsx` → `SectionHeader` | `IMPLEMENTED` | Supports trailing action ("See all" / "Open"). |
+| MetricCard | `components/charts/MetricCard.tsx` → `MetricCard`, `MetricGrid` (`tone: default/danger/success/warning`) | `IMPLEMENTED` | Sans tabular numerals (`tabular-nums`), borderless `surfaceSecondary`, tone colours status value only. |
+| HeroMetricCard | `components/charts/HeroMetricCard.tsx` | `IMPLEMENTED` | Primary brand/graphite hero surface (`radius.xl`), `displayLg` value, supporting line, optional `Sparkline` & CTA. |
+| CompactStatCard | `MetricCard` (compact usage in `MetricGrid`) | `IMPLEMENTED` via `MetricCard` | Do not create a second component. |
+| ProgressRing | `components/charts/DonutChart.tsx` (SVG) | `IMPLEMENTED` | Supports multi-slice donut + single-value ring mode (`value`/`max`/`size`/`label`). |
+| PerformanceGauge | `components/charts/SemiGauge.tsx` | `IMPLEMENTED` | SVG semicircle (`sm`/`md`/`lg`), value + optional target tick; clamped 0–max. |
 | SparklineChart | `components/charts/Sparkline.tsx` | `IMPLEMENTED` | Requires ≥ 2 real points; no axis; accessible summary text. |
-| LineChart / BarChart | `components/charts/LineChart.tsx`, `BarChart.tsx` | `IMPLEMENTED` | Max 3 gridlines; labels `textSecondary`. |
-| SegmentedProgress | `components/charts/ProgressBar.tsx` | `IMPLEMENTED` (single segment, reduced-motion aware) | Multi-segment (stacked status) `PROPOSED` as a `ProgressBar` `segments` prop. |
-| TaskRow | `features/tasks/views/TaskRowItem.tsx` → `TaskRowItem` | `IMPLEMENTED` | Reuse everywhere a task is listed (My Work, dashboard, project lists). No forks. |
-| ProjectCard | `features/projects/screens/ProjectsHomeScreen.tsx` → local `ProjectCard` | `IMPLEMENTED` (local) | Extract to `features/projects/components/ProjectCard.tsx` when a second screen needs it. |
-| TimelineItem | `features/approvals/components/ApprovalStageTimeline.tsx` (approvals only) | `IMPLEMENTED` (feature-local) | Generic `components/Timeline.tsx` `PROPOSED` before reuse in attendance/activity. |
+| LineChart / BarChart | `components/charts/LineChart.tsx`, `BarChart.tsx` | `IMPLEMENTED` | Borderless `surfaceSecondary`, sans `tabular-nums`, labels `textSecondary`. |
+| SegmentedProgress | `components/charts/ProgressBar.tsx` | `IMPLEMENTED` | Supports single progress bar + stacked multi-segment (`segments`) with accessible legend. |
+| RecordCard | `components/RecordCard.tsx` → `RecordCard`, `RecordCardTitle` | `IMPLEMENTED` | Shared outer hairline/surface card frame with isolated sibling `trailing`, `onOverflow` `ActionMenuSheet` trigger, and `footer` action slots (never triggering card `onPress`). |
+| TaskRow | `features/tasks/views/TaskRowItem.tsx` → `TaskRowItem` | `IMPLEMENTED` | Uses `AvatarStack` for multi-assignee rows; canvas row background. |
+| ProjectCard | `features/projects/screens/ProjectsHomeScreen.tsx` → `ProjectCard` | `IMPLEMENTED` (on `RecordCard`) | Composes `RecordCard` with owner/deadline context, compact `ProgressBar`, and explicit unknown-progress empty state. |
+| TimelineItem | `components/Timeline.tsx` + `features/approvals/components/ApprovalStageTimeline.tsx` | `IMPLEMENTED` | Reusable connected timeline rail (`Timeline`) available across Home/Attendance/Approvals. |
 | StatusIndicator | `design/components/StatusTag.tsx` (`info/success/warning/danger/neutral`), `design/components/Badge.tsx` → `StatusDot` | `IMPLEMENTED` | Tag always has text; dot always paired with a label. |
 | CountBadge | `design/components/Badge.tsx` → `CountBadge` | `IMPLEMENTED` | Hide at 0; cap "99+". |
-| AvatarStack | none; two single avatars exist: `features/account/Avatar.tsx` and `features/tasks/workspace/ui.tsx` (`Avatar`) | `PROPOSED` → `design/components/Avatar.tsx` (one avatar + `AvatarStack`) | Duplicate avatar implementations must be merged first (`UIX-015`). |
+| AvatarStack | `design/components/Avatar.tsx` (`Avatar`, `AvatarStack`) | `IMPLEMENTED` | Merged duplicate avatars (`account/Avatar.tsx`, `tasks/workspace/ui.tsx`) (`UIX-015` resolved). |
 | SegmentedControl | `design/components/Segmented.tsx` → `Segmented` | `IMPLEMENTED` | 2–4 options; > 4 use `Chip` row. |
-| FilterChip | `design/components/Chip.tsx` → `Chip`; also `Chips` in `components/forms.tsx` **and** `components/workflow.tsx` | `IMPLEMENTED` (duplicated) | Converge on `Chip`; `Chips` duplicates are tech debt (`UIX-016`). |
+| FilterChip | `design/components/Chip.tsx` → `Chip` | `IMPLEMENTED` | Filter chip primitive. |
 | IconButton | `design/components/IconButton.tsx` | `IMPLEMENTED` | Requires `accessibilityLabel`; 48 target via hitSlop. |
 | PrimaryButton / SecondaryButton | `design/components/Button.tsx` (`primary/secondary/tertiary/ghost/destructive`, sizes `sm/md/lg`, `loading`, `leading`) | `IMPLEMENTED` | Do not create wrapper components; use `variant`. |
 | FloatingActionButton | `design/components/FloatingActionButton.tsx` | `IMPLEMENTED` | One per screen; clears toast (`useToastClearance`). |
-| BottomNavigation | `navigation/TenantNavigator.tsx` (`TENANT_TABS`, `TabIcon`) + `design/components/Glyph.tsx` | `IMPLEMENTED` (brand-soft pill) | Dark pill active state `PROPOSED` (`MOBILE_NAVIGATION_STANDARDS.md`). |
+| BottomNavigation | `navigation/TenantNavigator.tsx` (`TENANT_TABS`, `TabIcon`) + `design/components/Glyph.tsx` | `IMPLEMENTED` | Dark-pill active indicator (`surfaceInverse` + `textInverse`), `dangerFill` badge, auto-hide when ≤ 1 tab. |
 | ActionSheet | `design/components/ActionMenuSheet.tsx` → `ActionMenuSheet`, `ConfirmActionSheet` | `IMPLEMENTED` | All option menus and destructive confirms. No `Alert.alert` menus. |
-| BottomSheet | `design/components/Sheet.tsx` → `Sheet`, `SheetGrabber`, `SheetRow`; legacy `SheetModal` (`components/forms.tsx`), `FormSheet` (`components/workflow.tsx`) | `IMPLEMENTED` | New code uses `Sheet`. |
+| BottomSheet | `design/components/Sheet.tsx` → `Sheet`, `SheetGrabber`, `SheetRow`; `FormSheet` (`components/workflow.tsx`) aligned | `IMPLEMENTED` | `radius['2xl']` top corners, `maxContent` width, `sizes.touch` controls (`UIX-016`). |
 | Disclosure | `design/components/Disclosure.tsx` → `MoreOptionsToggle` | `IMPLEMENTED` | Progressive disclosure of advanced fields. |
-| EmptyState / ErrorState / PermissionState | `design/components/ScreenState.tsx` (`loading/empty/empty-search/denied/offline/error`, `onRetry`) | `IMPLEMENTED` | Add a `module-off` kind `PROPOSED`. |
+| EmptyState / ErrorState / PermissionState | `design/components/ScreenState.tsx` (`loading/empty/empty-search/denied/module-off/offline/error`, `onRetry`) | `IMPLEMENTED` | Includes `module-off` state ("Module turned off"). |
 | SkeletonLoader | `design/components/Skeleton.tsx` → `SkeletonBlock`, `SkeletonList` | `IMPLEMENTED` | Widget-shaped skeletons compose `SkeletonBlock`. |
 | SyncNotice / Offline banner | `components/SyncNotice.tsx`, `screens/OfflineScreen.tsx` | `IMPLEMENTED` | — |
-| Toast | `design/components/Toast.tsx` | `IMPLEMENTED` | Inverse surface `PROPOSED` with token migration. |
+| Toast | `design/components/Toast.tsx` | `IMPLEMENTED` | Uses `tokens.surfaceInverse`. |
 | SearchField | `design/components/SearchField.tsx` | `IMPLEMENTED` | — |
-| FormField | `design/components/TextField.tsx` (`TextField`); legacy `Field` in `components/forms.tsx` and `components/workflow.tsx` | `IMPLEMENTED` (duplicated) | New forms use `TextField` (`UIX-016`). |
-| DateSelector | `design/components/DateTimePickerSheet.tsx` (`CalendarPickerSheet`, `TimePickerSheet`, `InlineCalendarGrid`, `SearchableSelectSheet` options), `components/DateField.tsx` (`DateField`, `TimeField`) | `IMPLEMENTED` | Native picker when available, sheet fallback. |
-| ListRow / ListGroup | `design/components/ListRow.tsx` | `IMPLEMENTED` | Grouped rows on `surfaceSecondary` (`PROPOSED` fill change). |
-| Panel | `components/Panel.tsx` (`Panel`, `InPanelContext`) | `IMPLEMENTED` | Prevents nested card borders; keep using it. |
+| Notice / FlatSection / ChipGroup / ToggleRow / ActionSheetModal | `components/Notice.tsx` | `IMPLEMENTED` | Graphite 2.0 helper module replacing deprecated `components/forms.tsx` and `components/workflow.tsx` callers (`0` remaining callers in `src/` or `tests/`). |
+| CompletionCircle | `design/components/CompletionCircle.tsx` | `IMPLEMENTED` | Task completion checkbox circle (`48pt` vertical touch box + `hitSlop`, `accessibilityRole="checkbox"`, `Icon` check mark). Replaces legacy `tasks/workspace/ui.tsx` import. |
+| FormField | `design/components/TextField.tsx` (`TextField`) | `IMPLEMENTED` | `minWidth: 0` flex containment, borderless `surfaceSecondary`, `48pt` height; deprecated `forms.tsx`/`workflow.tsx` retired. |
+| DateSelector | `design/components/DateTimePickerSheet.tsx`, `components/DateField.tsx` (`DateField`, `TimeField`) | `IMPLEMENTED` | Flat `surfaceSecondary` / dark `surfaceElevated` rows (`48pt` height, error highlight only on validation failure) + sheet pickers. |
+| ListRow / ListGroup | `design/components/ListRow.tsx` | `IMPLEMENTED` | Borderless grouped container on `surfaceSecondary`. |
+| Panel | `components/Panel.tsx` (`Panel`, `InPanelContext`) | `IMPLEMENTED` | Borderless `surfaceSecondary` card; prevents nested borders. |
 | DashboardWidget | `features/dashboards/components/DashboardWidget.tsx` | `IMPLEMENTED` | Renders server dashboard widget types `KPI_CARD`, `BAR_CHART`, `DONUT_CHART`, `APPROVAL_QUEUE`. |
 | PermissionAwareAction | `access/usePermission.ts` (`usePermission`, `useCapability`) + `access/capabilities.ts` (`evaluateCapability`) | `IMPLEMENTED` (hooks) | A wrapper `<PermissionGate capability="…">` is optional `PROPOSED`; it must call `useCapability`, never re-derive permissions. |
 | Text | `design/components/Text.tsx` | `IMPLEMENTED` | Only text component for feature code. |
@@ -54,11 +57,10 @@ Paths are relative to `mobile-frontend/src/`. "Gap" lists what the current code 
 
 Each contract lists: purpose · required props · variants · states · accessibility · do-not. Props shown are the contract; existing components may name them differently, keep their names.
 
-### ScreenContainer (`PROPOSED`)
-- Purpose: the root of every full screen.
-- Props: `scroll: 'none' | 'scroll' | 'list'`, `refreshing?`, `onRefresh?`, `edges?` (safe-area edges), `testID`.
-- Behaviour: canvas background, horizontal padding 16 (< 400 pt) / 20 (≥ 400 pt), `maxContent` centring, bottom padding clears tab bar + FAB + toast.
-- A11y: one `accessibilityRole="header"` title per screen.
+### ScreenContainer (`IMPLEMENTED`)
+- Root of every redesigned full screen (`design/components/Screen.tsx`).
+- Props: `scroll: 'none' | 'scroll'`, `refreshing?`, `onRefresh?`, `edges?` (safe-area edges), `keyboardAvoiding?`, `contentContainerStyle?`, `testID`.
+- Behaviour: canvas background, horizontal padding (`spacing.base`), `sizes.maxContent` centring, bottom padding clears tab bar + FAB + toast.
 - Do not: nest a `ScrollView` inside a `FlatList` (use list header/footer).
 
 ### ScreenHeader
@@ -77,10 +79,9 @@ Each contract lists: purpose · required props · variants · states · accessib
 - Tone colours the **value** only for status metrics (overdue → danger when > 0). Zero is neutral.
 - A11y: one element: "Overdue, 3 tasks". Pressable cards say where they go.
 
-### HeroMetricCard (`PROPOSED`)
-- One per screen. Graphite surface (light scheme) / inverse light surface (dark scheme). Radius 16. Padding 20.
-- Value `displayLg`, label `bodyMd` `#C9CCD2`, optional `Sparkline` in accent `#7B93FF`, optional single action.
-- Only for the screen's primary figure with a verified data source.
+### HeroMetricCard (`IMPLEMENTED`)
+- One per screen (`components/charts/HeroMetricCard.tsx`). Elevated brand/graphite surface, radius `radius.xl`, padding `spacing.lg`.
+- Value `displayLg`, supporting caption, optional `Sparkline` trend, optional single action CTA.
 
 ### ProgressRing / PerformanceGauge
 - Props: `value`, `max`, `label`, `caption?`, `size` (`sm` 48, `md` 72, `lg` 120), `tone`.
@@ -111,22 +112,22 @@ Each contract lists: purpose · required props · variants · states · accessib
 ### StatusIndicator
 - `StatusTag` (text pill on its status surface) or `StatusDot` + text. Map enums to human labels; never show raw enum.
 
-### AvatarStack (`PROPOSED`)
-- Max 3 avatars + "+N". 24 pt avatars, −6 pt overlap, 1.5 pt canvas-coloured ring. A11y label lists count ("Asha, Ravi and 4 others").
+### AvatarStack (`IMPLEMENTED`)
+- Unified `Avatar` and `AvatarStack` in `design/components/Avatar.tsx` (max 3 avatars + "+N", circular canvas ring). A11y label lists names/count.
 
 ### SegmentedControl (`Segmented`)
-- Track `surfaceTertiary`, thumb `surface` with no shadow (or graphite thumb for the primary period switch on dashboards), radius full/8, height 36 + hitSlop.
+- Track `surfaceSecondary`, active thumb `surface` (Light) / `surfaceElevated` (Dark) with `hairlineWidth` subtle border, `radius.md`, `minHeight: 42` item inside `3pt` padding (`48pt` touch target).
 - A11y: `accessibilityRole="tab"` per segment with selected state.
 
 ### FilterChip (`Chip`)
 - Unselected: `surfaceSecondary` fill, `textPrimary`. Selected: `brandSubtle` fill + `brandPrimary` text + check icon (not colour only).
-- Height 32 visual / 48 target. Horizontal scroll row; "Clear" chip at the end when any filter is active.
+- Height 34 visual inside 48pt (`sizes.touch`) target. Horizontal scroll row; "Clear" chip at the end when any filter is active.
 
 ### IconButton
 - 20 pt icon in a 40 pt visual / 48 pt target. `accessibilityLabel` mandatory. Pressed: `surfacePressed` circle.
 
 ### Buttons (`Button`)
-- `primary`: `brandFill` + white. `secondary`: `surfaceSecondary` + `textPrimary`. `tertiary`/`ghost`: text-only brand. `destructive`: `dangerFill` + white.
+- `primary`: `brandFill` + white. `secondary`: `surface` (Light `#FFFFFF`) / `surfaceElevated` (Dark `#24262B` so buttons stay lifted above `#1A1B1F` `surfaceSecondary` panels) + `textPrimary`. `tertiary`/`ghost`: text-only brand. `destructive`: `dangerFill` + white.
 - Heights 36/44/52; full-width in sheets and forms. One primary per view.
 - `loading` disables and keeps width. `disabled` uses `textDisabled` and still meets target size.
 
@@ -138,7 +139,7 @@ Each contract lists: purpose · required props · variants · states · accessib
 - `ConfirmActionSheet` shows a preview (`snapshotDiff.ts`) before HR/legal/destructive mutations.
 
 ### BottomSheet (`Sheet`)
-- Grabber, title, content, sticky action bar. Top radius 20 (`PROPOSED`; 16 today). Max height 90%. Keyboard-aware.
+- Grabber, title, content, sticky action bar. Top radius 20 (`radius['2xl']`). Max height 90%. Keyboard-aware.
 - Closes by drag, scrim tap, explicit Cancel. Focus moves into the sheet on open and back to the trigger on close.
 
 ### EmptyState / ErrorState / Permission state (`ScreenState`)

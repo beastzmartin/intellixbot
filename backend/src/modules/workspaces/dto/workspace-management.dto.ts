@@ -1,4 +1,5 @@
 import {
+  Allow,
   IsString,
   IsOptional,
   IsBoolean,
@@ -97,6 +98,7 @@ export class UpdateWorkspaceSettingsDto {
   // Branding
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   customBranding?: Record<string, unknown>;
 
   // Task Settings
@@ -107,6 +109,7 @@ export class UpdateWorkspaceSettingsDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @Allow()
   defaultTaskStatuses?: unknown;
 
   @ApiPropertyOptional()
@@ -117,6 +120,7 @@ export class UpdateWorkspaceSettingsDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   taskAssignmentRules?: Record<string, unknown>;
 
   @ApiPropertyOptional()
@@ -153,14 +157,17 @@ export class UpdateWorkspaceSettingsDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   attendanceRules?: Record<string, unknown>;
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   leavePolicies?: Record<string, unknown>;
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   employeeOnboardingPrefs?: Record<string, unknown>;
 
   // Notification Settings
@@ -218,10 +225,12 @@ export class UpdateWorkspaceSettingsDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   accessPolicy?: Record<string, unknown>;
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   authPreferences?: Record<string, unknown>;
 
   @ApiPropertyOptional({ type: [String] })
@@ -241,6 +250,7 @@ export class UpdateWorkspaceSettingsDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   integrationConfigs?: Record<string, unknown>;
 }
 

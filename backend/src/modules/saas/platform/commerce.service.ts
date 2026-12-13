@@ -441,7 +441,7 @@ export class CommerceService {
       actorId: admin.userId,
     };
     return this.prisma.$transaction(async (tx) => {
-      const applied = dto.direction === 'CREDIT' ? await this.wallets.credit(workspaceId, entry, tx) : await this.wallets.debit(workspaceId, entry, tx);
+      const applied = dto.direction === 'CREDIT' ? await this.wallets.credit(workspaceId, entry, tx) : await this.wallets.debit(workspaceId, entry, tx, { respectHolds: true });
       if (applied) await this.audit.log(admin, { action: 'wallet.adjusted', targetType: 'wallet', targetId: workspaceId, workspaceId, updated: { kind: dto.kind, direction: dto.direction, amountMinor: dto.amountMinor }, reason: dto.reason }, tx);
       return { applied };
     });

@@ -147,6 +147,37 @@ export interface UserWorkspaceSecurityContext {
   };
   enabledModules: string[];
   memberModuleAccess: Record<string, boolean>;
+  moduleAvailability?: Record<
+    string,
+    {
+      available: boolean;
+      workspaceEnabled: boolean;
+      planEntitled: boolean;
+      seatAssigned: boolean;
+      memberAllowed: boolean;
+      reasonCode: string | null;
+    }
+  >;
+  featureEntitlements?: {
+    planCode: string | null;
+    status: string | null;
+    access: string;
+    features: string[];
+    deniedFeatures: Record<string, string>;
+  };
+  accessRestrictions?: {
+    workspaceStatus: string;
+    subscriptionAccess: string;
+    isPersonal: boolean;
+    isGuest: boolean;
+    isClient: boolean;
+    isArchived: boolean;
+    scopedProjectIds: string[];
+    scopedTaskIds: string[];
+    unmetSignInRequirements: string[];
+    reasonCodes: string[];
+  };
+  capabilityDenialReasons?: Record<string, string>;
   effectivePermissions: string[];
   permissionScopes: Record<string, string>;
   permissionRevision: number;

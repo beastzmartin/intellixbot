@@ -4,7 +4,7 @@ import React from 'react';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { WorkspaceNotificationSettings } from '@/components/settings/WorkspaceNotificationSettings';
 import { NotificationPreferencesTab } from '@/components/account/NotificationPreferencesTab';
-import { Bell, Shield } from 'lucide-react';
+import { Bell, BellRing, Shield } from 'lucide-react';
 import Link from 'next/link';
 
 export default function WorkspaceNotificationsSettingsPage() {
@@ -30,6 +30,14 @@ export default function WorkspaceNotificationsSettingsPage() {
           </p>
         </div>
         <div className="flex gap-2">
+          {canManage && (
+            <Link
+              href="/alerts-wallet"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+            >
+              <BellRing className="h-3.5 w-3.5" aria-hidden /> Notification Command Center
+            </Link>
+          )}
           <Link
             href="/account?tab=notifications"
             className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"

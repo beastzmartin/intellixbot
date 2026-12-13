@@ -270,7 +270,13 @@ export class ModularPortalService {
     if (on) await this.modular.assign(workspaceId, code.toUpperCase(), userIds, userId);
     else await this.modular.unassign(workspaceId, code.toUpperCase(), userIds);
     this.entitlements.invalidate(workspaceId);
-    for (const u of userIds) this.authz.invalidatePermissionCache?.(workspaceId, u);
+    for (const u of userIds) {
+      if (this.authz.invalidateAndNotify) {
+        await this.authz.invalidateAndNotify(workspaceId, u, userId, 'SEAT_ASSIGNMENT_CHANGED', true);
+      } else {
+        this.authz.invalidatePermissionCache?.(workspaceId, u);
+      }
+    }
     return this.seats(userId, workspaceId);
   }
 

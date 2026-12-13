@@ -2,7 +2,7 @@ import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put, Quer
 import { ApiBearerAuth, ApiExcludeEndpoint, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import type { User } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -13,6 +13,7 @@ import { AnnouncementsService } from '../platform/announcements.service';
 import { CustomerDto, TicketReplyDto } from '../platform/platform.dto';
 import { SupportService } from '../platform/support.service';
 import { PortalService } from './portal.service';
+import { WALLET_ALERT_CHANNELS, WALLET_ALERT_RECIPIENT_MODES, WalletAlertService } from './wallet-alert.service';
 
 const trim = () => Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
 type Cycle = 'MONTHLY' | 'QUARTERLY' | 'YEARLY';
@@ -62,12 +63,25 @@ class SpendControlDto {
   @IsOptional() @IsInt() @Min(0) monthlyBudgetMinor?: number | null;
 }
 
+class WalletAlertDto {
+  /** Minor units (paise/cents). null turns the alert off. */
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(0) @Max(1_000_000_000) thresholdMinor?: number | null;
+  @IsOptional() @IsIn([...WALLET_ALERT_RECIPIENT_MODES]) recipientMode?: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(25) @IsUUID('all', { each: true }) recipientUserIds?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(3) @IsIn([...WALLET_ALERT_CHANNELS], { each: true }) channels?: string[];
+}
+
 @ApiTags('Billing & Subscription')
 @Controller('workspaces/:workspaceId/billing')
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth('JWT-Auth')
 export class BillingController {
-  constructor(private readonly portal: PortalService) {}
+  constructor(private readonly portal: PortalService, private readonly walletAlerts: WalletAlertService) {}
+
+  @Get('wallet/alert') @ApiOperation({ summary: 'Low-balance alert for the workspace wallet (compared with the total balance)' })
+  walletAlert(@CurrentUser('id') u: string, @Param('workspaceId') w: string) { return this.walletAlerts.get(u, w); }
+  @Put('wallet/alert') @ApiOperation({ summary: 'Set, change or turn off the low-balance alert (billing.manage)' })
+  setWalletAlert(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: WalletAlertDto) { return this.walletAlerts.update(u, w, d); }
 
   @Get() @ApiOperation({ summary: 'Plan, usage, wallet, and billing overview' })
   overview(@CurrentUser('id') u: string, @Param('workspaceId') w: string) { return this.portal.overview(u, w); }

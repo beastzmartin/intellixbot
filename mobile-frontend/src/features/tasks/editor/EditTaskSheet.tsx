@@ -361,24 +361,14 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
           <Text variant="headingSm" accessibilityRole="header">
             Edit task
           </Text>
-          <Pressable
-            onPress={() => void save()}
-            disabled={!dirty || saving || conflict != null}
-            style={styles.headerBtn}
-            accessibilityRole="button"
-            accessibilityLabel={online ? 'Save changes' : 'Save changes offline'}
-            accessibilityState={{disabled: !dirty || saving || conflict != null, busy: saving}}
-          >
-            <Text variant="labelMd" color={!dirty || conflict != null ? 'disabled' : 'brand'}>
-              {saving ? 'Saving…' : 'Save'}
-            </Text>
-          </Pressable>
+          <View style={styles.headerBtn} />
         </View>
 
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={[styles.body, {paddingBottom: Math.max(insets.bottom, spacing.xl)}]}
+          contentContainerStyle={[styles.body, {paddingBottom: spacing.xl}]}
           keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
         >
           {!online && (
             <Banner tone="warning" text="Offline. Text, status, priority, dates and estimate can be saved and sent later." />
@@ -400,7 +390,10 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
               }}
               onReapply={() => {
                 const freshSnap = snapshotFromDetail(conflict.fresh);
-                rebaseFrom(conflict.fresh, reapplyOnFresh(base, draft, freshSnap));
+                const reapplied = reapplyOnFresh(base, draft, freshSnap);
+                rebaseFrom(conflict.fresh, reapplied);
+                setEstimateText(reapplied.estimatedMinutes != null ? String(reapplied.estimatedMinutes) : '');
+                setStartText(reapplied.startDate?.slice(0, 10) ?? '');
                 setBaseAssignees(assigneeIdsOf(conflict.fresh));
                 setBaseLabels(labelIdsOf(conflict.fresh));
                 setConflict(null);
@@ -426,6 +419,7 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
           )}
 
           <TextField
+            prominent
             label="Title"
             value={draft.title}
             onChangeText={t => set('title', t)}
@@ -481,6 +475,8 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
           )}
 
           <MoreOptionsToggle
+            label="More options"
+            badgeCount={moreSetCount}
             expanded={more}
             onToggle={() => setMore(v => !v)}
             summary={moreSetCount > 0 ? `${moreSetCount} set` : 'Project, list, labels, start date, estimate'}
@@ -523,6 +519,28 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
             </Text>
           ))}
         </ScrollView>
+
+        <View
+          style={[
+            styles.footer,
+            {
+              borderTopColor: tokens.hairline,
+              backgroundColor: tokens.canvas,
+              paddingBottom: Math.max(insets.bottom, spacing.sm),
+            },
+          ]}
+        >
+          <Button
+            label={saving ? 'Saving...' : online ? 'Save changes' : 'Save changes offline'}
+            variant="primary"
+            size="lg"
+            fullWidth
+            loading={saving}
+            disabled={!dirty || saving || conflict != null}
+            onPress={() => void save()}
+            accessibilityLabel={online ? 'Save changes' : 'Save changes offline'}
+          />
+        </View>
       </KeyboardAvoidingView>
 
       {showDeadline && (
@@ -613,11 +631,19 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth},
   headerBtn: {minWidth: 64, minHeight: 44, justifyContent: 'center'},
-  body: {padding: spacing.base, gap: spacing.sm},
+  body: {padding: spacing.base, gap: spacing.sm, width: '100%', maxWidth: 760, alignSelf: 'center'},
   row: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 48, borderBottomWidth: StyleSheet.hairlineWidth},
   rowRight: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
-  banner: {padding: spacing.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth},
-  errorBox: {padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, gap: 4},
-  conflict: {padding: spacing.base, borderRadius: radius.md, borderWidth: 1, gap: spacing.xs},
+  banner: {padding: spacing.md, borderRadius: radius.md},
+  errorBox: {padding: spacing.md, borderRadius: radius.md, gap: 4},
+  conflict: {padding: spacing.base, borderRadius: radius.lg, gap: spacing.xs},
   conflictActions: {flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs, flexWrap: 'wrap'},
+  footer: {
+    paddingHorizontal: spacing.base,
+    paddingTop: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    width: '100%',
+    maxWidth: 760,
+    alignSelf: 'center',
+  },
 });

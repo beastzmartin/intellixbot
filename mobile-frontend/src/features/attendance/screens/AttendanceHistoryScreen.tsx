@@ -22,7 +22,7 @@ import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useDisplayPrefs} from '../../../i18n';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -307,7 +307,12 @@ export function AttendanceHistoryScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   root: {flex: 1},
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   tabPad: {padding: spacing.base, paddingBottom: 0},
   sectionPad: {paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   navRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.sm},

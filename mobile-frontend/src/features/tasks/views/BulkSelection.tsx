@@ -179,7 +179,7 @@ export function BulkActionBar({
       </View>
 
       {summary != null && last != null && (
-        <View style={[styles.result, {borderColor: summary.failed + summary.unknown > 0 ? tokens.semanticWarning : tokens.hairline}]} accessibilityLiveRegion="polite">
+        <View style={[styles.result, {backgroundColor: summary.failed + summary.unknown > 0 ? tokens.semanticWarningSurface : tokens.surfaceSecondary}]} accessibilityLiveRegion="polite">
           <Text variant="bodySm">{describeSummary(last.target.kind, summary)}</Text>
           {failedLines.slice(0, 5).map(([id, o]) => (
             <Text key={id} variant="bodySm" color={o.status === 'failed' ? 'danger' : 'muted'} numberOfLines={2}>
@@ -260,5 +260,5 @@ const styles = StyleSheet.create({
   head: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
   row: {flexDirection: 'row', gap: spacing.xs},
   actions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  result: {borderWidth: 1, borderRadius: radius.md, padding: spacing.sm, gap: 2},
+  result: {borderRadius: radius.md, padding: spacing.sm, gap: 2},
 });

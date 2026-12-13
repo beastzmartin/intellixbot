@@ -133,10 +133,19 @@ describe('HRMS web navigation & module entitlement gating', () => {
       assert.equal(denied.allowed, false);
       assert.equal(denied.reason, 'permission_denied');
 
-      const allowed = evaluateRouteAccess({
+      // DEC-337: the page key alone is not enough; HRMS also needs hrms.view.
+      const pageKeyOnly = evaluateRouteAccess({
         href: r.href,
         workspaceType: 'BUSINESS',
         hasPermission: (k) => k === r.permission,
+        isModuleVisible: () => true,
+      });
+      assert.equal(pageKeyOnly.allowed, false);
+
+      const allowed = evaluateRouteAccess({
+        href: r.href,
+        workspaceType: 'BUSINESS',
+        hasPermission: (k) => k === r.permission || k === 'hrms.view',
         isModuleVisible: () => true,
       });
       assert.equal(allowed.allowed, true);

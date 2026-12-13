@@ -1,5 +1,5 @@
-import React from 'react';
-import {Pressable, StyleSheet, TextInput, View, type TextInputProps} from 'react-native';
+import React, {useState} from 'react';
+import {Platform, Pressable, StyleSheet, TextInput, View, type TextInputProps} from 'react-native';
 
 import {radius, sizes, spacing, useTheme} from '../theme';
 import {typographyScale} from '../typography';
@@ -28,12 +28,24 @@ export function SearchField({
   style?: TextInputProps['style'];
 }): React.JSX.Element {
   const tokens = useTheme();
+  const [focused, setFocused] = useState(false);
   return (
-    <View style={[styles.wrap, {backgroundColor: tokens.surfaceElevated}, style]}>
-      <Icon name="search" color={tokens.textMuted} size={sizes.icon.sm} />
+    <View
+      style={[
+        styles.wrap,
+        {
+          backgroundColor: tokens.surfaceTertiary,
+          borderColor: focused ? tokens.borderFocus : 'transparent',
+        },
+        style,
+      ]}
+    >
+      <Icon name="search" color={focused ? tokens.brandPrimary : tokens.textMuted} size={sizes.icon.sm} />
       <TextInput
         value={value}
         onChangeText={onChangeText}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         placeholder={placeholder}
         placeholderTextColor={tokens.textMuted}
         accessibilityLabel={accessibilityLabel ?? placeholder}
@@ -43,7 +55,11 @@ export function SearchField({
         clearButtonMode="never"
         {...(autoFocus != null ? {autoFocus} : {})}
         {...(onSubmitEditing != null ? {onSubmitEditing} : {})}
-        style={[styles.input, {color: tokens.textPrimary}]}
+        style={[
+          styles.input,
+          Platform.OS === 'web' ? ({outlineStyle: 'none'} as never) : null,
+          {color: tokens.textPrimary},
+        ]}
       />
       {value !== '' && (
         <Pressable onPress={() => onChangeText('')} accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={8} style={styles.clear}>
@@ -57,8 +73,24 @@ export function SearchField({
 }
 
 const styles = StyleSheet.create({
-  wrap: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: sizes.control.md, borderRadius: radius.md, paddingLeft: spacing.md},
-  input: {flex: 1, minHeight: sizes.control.md, fontFamily: typographyScale.bodyLg.fontFamily, fontSize: typographyScale.bodyLg.fontSize, paddingVertical: 0},
+  wrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: sizes.control.md,
+    borderRadius: radius.md,
+    borderWidth: 1.5,
+    paddingLeft: spacing.md,
+    overflow: 'hidden',
+  },
+  input: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: sizes.control.md - 4,
+    fontFamily: typographyScale.bodyLg.fontFamily,
+    fontSize: typographyScale.bodyLg.fontSize,
+    paddingVertical: 0,
+  },
   clear: {width: sizes.touch, height: sizes.touch, alignItems: 'center', justifyContent: 'center'},
   clearDot: {width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center'},
 });

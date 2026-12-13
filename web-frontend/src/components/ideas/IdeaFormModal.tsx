@@ -10,6 +10,10 @@ import { projectsApi } from '@/lib/api/projects.api';
 import { formatBytes, titleCase } from '@/lib/ideas/helpers';
 import { ConversionDraft, ConversionFields, EMPTY_CONVERSION, conversionProblem, toConversionSettings } from './ConversionFields';
 import { RichText, TagInput, VISIBILITY, errorText, fieldClass } from './IdeaShared';
+import { aiIdeasApi, type IdeaAiContext } from '@/lib/api/ai-ideas.api';
+import { clean, composeDescription } from '@/lib/ideas/ai-ideas';
+import { plainExcerpt } from '@/lib/ideas/helpers';
+import { ComposerAiBar, type AiFillNote } from '@/components/tasks/composer/ComposerAiBar';
 
 export interface IdeaFormDefaults {
   title?: string;
@@ -63,6 +67,70 @@ export function IdeaFormModal({ open, onClose, onSaved, workspaceId, meta, idea,
   const [error, setError] = useState('');
   const initial = useRef('');
 
+  // AI inside the form (new ideas only): hidden when the workspace or person has no idea AI
+  const [aiCtx, setAiCtx] = useState<IdeaAiContext | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiNote, setAiNote] = useState<AiFillNote | null>(null);
+  const [aiUndo, setAiUndo] = useState<{ title: string; description: string; category: string; priority: IdeaPriority; tags: string[] } | null>(null);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const aiAvailable = !idea && Boolean(aiCtx?.available && aiCtx.features.structure.available && aiCtx.permissions.create);
+
+  useEffect(() => {
+    if (!open || idea) return;
+    let live = true;
+    setAiCtx(null);
+    aiIdeasApi.context(workspaceId).then((c) => live && setAiCtx(c)).catch(() => live && setAiCtx(null));
+    return () => {
+      live = false;
+    };
+  }, [open, idea, workspaceId]);
+
+  /** "Fill with AI": structures what was typed (or said) into this same form; nothing is saved until Save. */
+  const fillWithAi = async (override?: string) => {
+    const text = (override ?? [title.trim(), plainExcerpt(description)].filter(Boolean).join('\n')).trim();
+    if (!text || aiBusy) return;
+    const max = aiCtx?.limits.maxInputChars;
+    if (max && text.length > max) {
+      setAiError(`That is longer than AI can read at once (${max} characters). Shorten it and try again.`);
+      return;
+    }
+    setAiBusy(true);
+    setAiError(null);
+    try {
+      const r = await aiIdeasApi.structure(workspaceId, { text });
+      const d = r.idea;
+      setAiUndo({ title, description, category, priority, tags });
+      setTitle(d.title.trim().slice(0, 255) || title);
+      setDescription(
+        composeDescription({ ...d, expectedBenefits: clean(d.expectedBenefits), risks: clean(d.risks), nextSteps: clean(d.nextSteps), openQuestions: clean(d.openQuestions) }),
+      );
+      setCategory(d.category || 'GENERAL');
+      setPriority(d.priority);
+      const nextTags = clean(d.tags).slice(0, 20);
+      if (nextTags.length) setTags(nextTags);
+      setAiNote({ summary: 'the title, description, category, priority and tags', warnings: [] });
+      // The word-based duplicate check: no AI call, only ideas this person can see
+      aiIdeasApi
+        .similar(workspaceId, { draft: { title: d.title, description: d.summary } })
+        .then((sim) => {
+          const top = sim.matches.slice(0, 3);
+          if (top.length)
+            setAiNote((n) =>
+              n && {
+                ...n,
+                warnings: top.map((m) => ({ field: 'title', code: 'SIMILAR', severity: 'info' as const, message: `Similar idea already here: "${m.title}"` })),
+              },
+            );
+        })
+        .catch(() => undefined);
+    } catch (err) {
+      setAiError(errorText(err, 'AI could not structure the idea. Your text is still here; try again.'));
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const snapshot = () => JSON.stringify([title, description, tags, assigneeId, departmentId, projectId, visibility, shared, files.length]);
 
   useEffect(() => {
@@ -93,6 +161,10 @@ export function IdeaFormModal({ open, onClose, onSaved, workspaceId, meta, idea,
     setConversion(EMPTY_CONVERSION);
     setFiles([]);
     setError('');
+    setAiError(null);
+    setAiNote(null);
+    setAiUndo(null);
+    setVoiceOpen(false);
     initial.current = JSON.stringify([next.title, next.description, next.tags, next.assigneeId, next.departmentId, next.projectId, next.visibility, next.shared, 0]);
   }, [open, idea?.id]);
 
@@ -175,7 +247,41 @@ export function IdeaFormModal({ open, onClose, onSaved, workspaceId, meta, idea,
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {error && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">{error}</p>}
           <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} maxLength={255} aria-label="Idea title"
-            placeholder="What is the idea?" className="w-full bg-transparent text-xl font-bold placeholder:text-muted-foreground focus:outline-hidden focus-visible:outline-none" />
+            placeholder={aiAvailable ? 'What is the idea? Or describe it roughly' : 'What is the idea?'} className="w-full bg-transparent text-xl font-bold placeholder:text-muted-foreground focus:outline-hidden focus-visible:outline-none" />
+          {aiAvailable && aiCtx && (
+            <ComposerAiBar
+              workspaceId={workspaceId}
+              busy={aiBusy}
+              error={aiError}
+              canFill={Boolean(title.trim() || plainExcerpt(description))}
+              voice={aiCtx.features.voice.available ? { maxSeconds: aiCtx.limits.maxAudioSeconds, maxBytes: aiCtx.limits.maxAudioBytes } : null}
+              voiceOpen={voiceOpen}
+              onToggleVoice={() => setVoiceOpen((v) => !v)}
+              onFill={() => void fillWithAi()}
+              onTranscript={(text) => {
+                setVoiceOpen(false);
+                // Keep what was said in the form, so nothing is lost if the AI call fails
+                setDescription([description.trim(), text.trim()].filter(Boolean).join('\n\n'));
+                void fillWithAi([title.trim(), plainExcerpt(description), text.trim()].filter(Boolean).join('\n'));
+              }}
+              transcribeWith={(blob, name, lang) => aiIdeasApi.transcribe(workspaceId, blob, name, lang)}
+              hint="Write it roughly or say it; AI shapes it into a clear idea. Nothing is shared until you save."
+              finishVerb="save"
+              note={aiNote}
+              onUndo={() => {
+                if (aiUndo) {
+                  setTitle(aiUndo.title);
+                  setDescription(aiUndo.description);
+                  setCategory(aiUndo.category);
+                  setPriority(aiUndo.priority);
+                  setTags(aiUndo.tags);
+                }
+                setAiUndo(null);
+                setAiNote(null);
+              }}
+              onDismissNote={() => setAiNote(null)}
+            />
+          )}
           <RichText value={description} onChange={setDescription} placeholder="Describe the problem, the idea and why it matters" />
 
           <div className="grid gap-3 sm:grid-cols-2">

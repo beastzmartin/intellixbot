@@ -73,6 +73,7 @@ export class CreateEmployeeDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   settings?: Record<string, unknown>;
 }
 
@@ -119,6 +120,7 @@ export class UpdateEmployeeDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   settings?: Record<string, unknown>;
 }
 
@@ -590,6 +592,7 @@ export class BiometricWebhookEventDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   deviceMeta?: Record<string, unknown>;
 }
 
@@ -761,6 +764,7 @@ export class UpdateAttendanceSettingsDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   lateDeduction?: {
     enabled: boolean;
     thresholdMinutes?: number;

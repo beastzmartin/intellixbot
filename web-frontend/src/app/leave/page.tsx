@@ -26,7 +26,8 @@ export default function LeavePage() {
     endDate: new Date().toISOString().split('T')[0],
     reason: '',
   });
-  const hasHrms = Boolean(activeWorkspace?.enabledModules?.includes('hrms'));
+  // DEC-337: the HRMS leave link only for people who can open HRMS (not plain members).
+  const hasHrms = Boolean(activeWorkspace?.enabledModules?.includes('hrms')) && hasPermission('hrms.view');
   const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 

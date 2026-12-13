@@ -14,11 +14,12 @@ import {Linking, StyleSheet, View} from 'react-native';
 
 import type {ApiError} from '../../../api/client';
 import {isStepUpRequired} from '../../../api/problem-details';
-import {Field, ToggleRow} from '../../../components/forms';
+import {ToggleRow} from '../../../components/Notice';
 import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
+import {TextField as Field} from '../../../design/components/TextField';
 import {radius, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {useScreenPrivacy} from '../../../infrastructure/security/screenPrivacy';
@@ -150,7 +151,7 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
           <QrCode value={flow.otpauthUrl} />
           <Button label="Open in authenticator app" variant="secondary" onPress={() => void Linking.openURL(flow.otpauthUrl).catch(() => setError('No authenticator app on this device handles setup links. Enter the key by hand.'))} />
           <Text variant="labelSm">Or enter this key by hand</Text>
-          <Text selectable style={[styles.secret, {borderColor: tokens.borderDefault, color: tokens.textPrimary}]} accessibilityLabel="Setup key">
+          <Text selectable style={[styles.secret, {backgroundColor: tokens.surfaceSecondary, color: tokens.textPrimary}]} accessibilityLabel="Setup key">
             {groupSecret(flow.secret)}
           </Text>
           <Field label="Code from the app" value={code} onChangeText={t => setCode(t.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" />
@@ -209,7 +210,7 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
           <Text variant="bodyMd" color="secondary">
             Each code works once if you lose your authenticator. They are shown only now. Store them somewhere safe.
           </Text>
-          <View style={[styles.codes, {borderColor: tokens.borderDefault}]}>
+          <View style={[styles.codes, {backgroundColor: tokens.surfaceSecondary}]}>
             {flow.codes.map(c => (
               <Text key={c} selectable variant="numericTabular" style={[styles.code, {color: tokens.textPrimary}]}>
                 {c}
@@ -308,8 +309,8 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   cover: {flex: 1, alignItems: 'center', justifyContent: 'center'},
-  secret: {fontFamily: fontFamilies.monoRegular, letterSpacing: 1, padding: spacing.sm, borderWidth: 1, borderRadius: radius.md},
-  codes: {borderWidth: 1, borderRadius: radius.md, padding: spacing.sm, flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
+  secret: {fontFamily: fontFamilies.monoRegular, letterSpacing: 1, padding: spacing.md, borderRadius: radius.md},
+  codes: {borderRadius: radius.md, padding: spacing.md, flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
   code: {fontFamily: fontFamilies.monoRegular, width: '45%'},
   top: {marginTop: spacing.lg},
 });

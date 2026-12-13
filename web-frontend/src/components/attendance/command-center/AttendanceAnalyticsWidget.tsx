@@ -27,7 +27,7 @@ function HorizontalBarList({
   const max = Math.max(1, ...rows.map((r) => r.value));
   return (
     <div className="space-y-2">
-      {rows.map((row) => {
+      {rows.map((row, i) => {
         const pct = Math.min(100, Math.round((row.value / max) * 100));
         const barColor =
           row.tone === 'success'
@@ -38,7 +38,7 @@ function HorizontalBarList({
                 ? 'bg-destructive'
                 : 'bg-primary';
         return (
-          <div key={row.label} className="space-y-1 text-xs">
+          <div key={`${i}:${row.label}`} className="space-y-1 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="text-muted-foreground truncate">{row.label}</span>
               <span className="font-medium text-foreground tabular-nums shrink-0">{row.display ?? row.value}</span>
@@ -72,7 +72,7 @@ function VerticalBarStrip({
   return (
     <div className="overflow-x-auto pb-1">
       <div className="min-w-[320px] flex items-end gap-1.5 h-32 pt-4">
-        {bars.map((b) => {
+        {bars.map((b, i) => {
           const h1 = b.value != null ? Math.max(b.value > 0 ? 6 : 0, Math.round((b.value / maxVal) * 92)) : 0;
           const h2 =
             b.secondaryValue != null
@@ -80,7 +80,8 @@ function VerticalBarStrip({
               : 0;
           return (
             <div
-              key={b.label}
+              // Labels are shortened (MM-DD, first letters) and can repeat; the position is unique (WEB-KEY-001)
+              key={`${i}:${b.label}`}
               title={b.title || `${b.label}: ${b.value ?? 'N/A'}${valueSuffix}`}
               className="flex-1 min-w-[20px] flex flex-col items-center gap-1"
             >

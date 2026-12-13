@@ -16,7 +16,7 @@ import {IconButton} from '../../../design/components/IconButton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {DeadlinePicker} from '../../tasks/deadlines/DeadlinePicker';
 import {OptionPickerSheet} from '../../tasks/pickers/OptionPickerSheet';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -24,11 +24,20 @@ import {regenerateAiTaskDraft, runAiTaskAssist} from '../api/aiApi';
 import {summarizeDraft} from '../generation/taskDraftManager';
 import type {AiTaskContext, DraftPriority, TaskDraft} from '../types';
 
+export interface DraftSaveState {
+  status: 'idle' | 'saving' | 'saved' | 'failed';
+  taskId?: string;
+  message?: string;
+}
+
 interface Props {
   scope: ConfirmedScope;
   draft: TaskDraft;
   instruction: string;
   context: AiTaskContext;
+  saveState?: DraftSaveState | undefined;
+  onRetrySave?: (() => void) | undefined;
+  onOpenCreated?: ((taskId: string) => void) | undefined;
   onChange: (updated: TaskDraft) => void;
   onRemove: () => void;
 }
@@ -40,6 +49,9 @@ export function AiDraftCard({
   draft,
   instruction,
   context,
+  saveState,
+  onRetrySave,
+  onOpenCreated,
   onChange,
   onRemove,
 }: Props): React.JSX.Element {
@@ -155,8 +167,16 @@ export function AiDraftCard({
   );
   const visibleMembers = [...hiddenSelectedMembers, ...quickMembers];
 
+  const borderColor =
+    saveState?.status === 'failed'
+      ? tokens.semanticDanger
+      : saveState?.status === 'saved'
+        ? tokens.semanticSuccess
+        : tokens.hairline;
+  const savedTaskId = saveState?.status === 'saved' ? saveState.taskId : undefined;
+
   return (
-    <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
+    <View style={[styles.card, {backgroundColor: tokens.surface, borderColor}]}>
       <Pressable
         onPress={() => setExpanded(e => !e)}
         accessibilityRole="button"
@@ -176,10 +196,46 @@ export function AiDraftCard({
           </Text>
         </View>
         <View style={styles.headerRight}>
-          {errorCount > 0 && <StatusTag label={`${errorCount} issue(s)`} semantic="danger" />}
+          {saveState?.status === 'saved' && <StatusTag label="Saved" semantic="success" />}
+          {saveState?.status === 'failed' && <StatusTag label="Failed" semantic="danger" />}
+          {saveState?.status === 'saving' && <StatusTag label="Saving" semantic="info" />}
+          {(saveState == null || saveState.status === 'idle') && errorCount > 0 && (
+            <StatusTag label={`${errorCount} issue(s)`} semantic="danger" />
+          )}
+          {(saveState == null || saveState.status === 'idle') && errorCount === 0 && (
+            <StatusTag label="Draft" semantic="neutral" />
+          )}
           <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={tokens.textMuted} />
         </View>
       </Pressable>
+
+      {saveState?.status === 'failed' && (
+        <View style={[styles.statusBanner, {backgroundColor: tokens.semanticDangerSurface}]} accessibilityLiveRegion="polite">
+          <Icon name="alert" size={14} color={tokens.semanticDanger} />
+          <Text variant="bodySm" color="danger" style={styles.flexOne}>
+            {saveState.message ?? 'Could not save this task.'}
+          </Text>
+          {onRetrySave != null && (
+            <Button label="Retry" icon="refresh" size="sm" variant="secondary" onPress={onRetrySave} />
+          )}
+        </View>
+      )}
+
+      {savedTaskId != null && onOpenCreated != null && (
+        <View style={[styles.statusBanner, {backgroundColor: tokens.semanticSuccessSurface}]}>
+          <Icon name="check-circle" size={14} color={tokens.semanticSuccess} />
+          <Text variant="bodySm" color="success" style={styles.flexOne}>
+            Saved to workspace
+          </Text>
+          <Button
+            label="Open task"
+            icon="external-link"
+            size="sm"
+            variant="secondary"
+            onPress={() => onOpenCreated(savedTaskId)}
+          />
+        </View>
+      )}
 
       {draft.warnings.length > 0 && (
         <View style={styles.warningList}>
@@ -198,6 +254,7 @@ export function AiDraftCard({
       {expanded && (
         <View style={styles.body}>
           <TextField
+            prominent
             label="Title"
             value={draft.title}
             onChangeText={val => onChange({...draft, title: val})}
@@ -536,10 +593,18 @@ export function AiDraftCard({
 
 const styles = StyleSheet.create({
   card: {
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
     padding: spacing.base,
     gap: spacing.sm,
+  },
+  statusBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
   },
   headerRow: {
     flexDirection: 'row',
@@ -557,11 +622,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    minHeight: 44,
+    minHeight: sizes.control.md,
     gap: spacing.sm,
   },
   flexOne: {flex: 1},

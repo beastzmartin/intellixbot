@@ -13,23 +13,29 @@
  * Leading zeros are preserved because the value is kept as a string.
  */
 
-import React, {useRef, useCallback} from 'react';
+import React, {useCallback, useEffect, useRef} from 'react';
 import {
-  View,
+  Animated,
+  Platform,
+  StyleSheet,
   TextInput,
   TouchableOpacity,
-  StyleSheet,
+  View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
 
 import {useTheme} from '../../../design/theme';
+import {fontFamilies} from '../../../design/typography';
+import {useReducedMotion} from '../../../design/useReducedMotion';
 
 interface OtpInputProps {
   value: string;
   onChangeValue: (value: string) => void;
   length?: number;
   disabled?: boolean;
+  error?: boolean;
+  shakeKey?: number | string;
   style?: StyleProp<ViewStyle>;
   autoFocus?: boolean;
   testID?: string;
@@ -40,12 +46,42 @@ export function OtpInput({
   onChangeValue,
   length = 6,
   disabled = false,
+  error = false,
+  shakeKey,
   style,
   autoFocus = false,
   testID,
 }: OtpInputProps): React.JSX.Element {
   const tokens = useTheme();
+  const reduced = useReducedMotion();
   const inputRef = useRef<TextInput>(null);
+  const shakeX = useRef(new Animated.Value(0)).current;
+  const prevErrorRef = useRef(false);
+  const prevShakeKeyRef = useRef(shakeKey);
+
+  useEffect(() => {
+    const triggered = (error && !prevErrorRef.current) || (error && shakeKey !== prevShakeKeyRef.current);
+    prevErrorRef.current = error;
+    prevShakeKeyRef.current = shakeKey;
+
+    if (!triggered) {
+      return;
+    }
+    if (reduced) {
+      shakeX.setValue(0);
+      return;
+    }
+    const useNativeDriver = Platform.OS !== 'web';
+    const anim = Animated.sequence([
+      Animated.timing(shakeX, {toValue: -7, duration: 45, useNativeDriver}),
+      Animated.timing(shakeX, {toValue: 7, duration: 45, useNativeDriver}),
+      Animated.timing(shakeX, {toValue: -5, duration: 45, useNativeDriver}),
+      Animated.timing(shakeX, {toValue: 5, duration: 45, useNativeDriver}),
+      Animated.timing(shakeX, {toValue: 0, duration: 45, useNativeDriver}),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [error, shakeKey, reduced, shakeX]);
 
   const handleChange = useCallback(
     (text: string) => {
@@ -58,6 +94,10 @@ export function OtpInput({
   const focusInput = useCallback(() => {
     inputRef.current?.focus();
   }, []);
+
+  const tokenMap = tokens as Record<string, string | undefined>;
+  const boxBackground = tokenMap.surfaceSecondary ?? tokenMap.surface;
+  const errorColor = tokenMap.semanticDanger ?? tokenMap.borderDefault;
 
   return (
     <TouchableOpacity
@@ -85,7 +125,7 @@ export function OtpInput({
       />
 
       {/* Visual box display */}
-      <View style={styles.boxRow} pointerEvents="none">
+      <Animated.View style={[styles.boxRow, {transform: [{translateX: shakeX}]}]} pointerEvents="none">
         {Array.from({length}).map((_, i) => {
           const char = value[i] ?? '';
           const isFilled = i < value.length;
@@ -97,12 +137,14 @@ export function OtpInput({
               style={[
                 styles.box,
                 {
-                  borderColor: isCurrent
-                    ? tokens.borderFocus
-                    : isFilled
-                    ? tokens.brandPrimary
-                    : tokens.borderDefault,
-                  backgroundColor: tokens.surface,
+                  borderColor: error
+                    ? errorColor
+                    : isCurrent
+                      ? tokens.borderFocus
+                      : isFilled
+                        ? tokens.brandPrimary
+                        : tokens.borderDefault,
+                  backgroundColor: boxBackground,
                 },
               ]}
             >
@@ -114,7 +156,7 @@ export function OtpInput({
                     styles.boxChar,
                     {
                       color: tokens.textPrimary,
-                      fontFamily: 'JetBrainsMono-Regular',
+                      fontFamily: fontFamilies.monoRegular,
                     },
                   ]}
                   allowFontScaling={false}
@@ -123,7 +165,7 @@ export function OtpInput({
             </View>
           );
         })}
-      </View>
+      </Animated.View>
     </TouchableOpacity>
   );
 }
@@ -142,11 +184,14 @@ const styles = StyleSheet.create({
   boxRow: {
     flexDirection: 'row',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
+    width: '100%',
   },
   box: {
-    width: 48,
-    height: 56,
+    flex: 1,
+    minWidth: 36,
+    maxWidth: 48,
+    height: 54,
     borderRadius: 10,
     borderWidth: 1.5,
     justifyContent: 'center',

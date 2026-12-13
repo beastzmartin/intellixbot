@@ -6,6 +6,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Optional,
   Param,
   Patch,
   Post,
@@ -23,6 +24,7 @@ import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
 import {
   AcknowledgeDocumentDto,
   ArchiveEmployeeDto,
@@ -124,6 +126,7 @@ export class HrmsController {
     private readonly policies: HrmsPoliciesService,
     private readonly attendancePeriods: HrmsAttendancePeriodService,
     private readonly integration: HrmsWorkforceIntegrationService,
+    @Optional() private readonly tenantSecurity?: TenantSecurityService,
   ) {}
 
   // --- Status & Dashboard ---
@@ -131,6 +134,27 @@ export class HrmsController {
   @Get('status')
   @ApiOperation({ summary: 'Get HRMS subscription, entitlement and seat status for workspace' })
   async status(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertActiveWorkspaceMembership(userId, workspaceId, {
+        disallowClient: true,
+        disallowGuest: true,
+        anyPermissions: [
+          PermissionKey.HRMS_VIEW,
+          PermissionKey.HRMS_PAYSLIPS_SELF_VIEW,
+          PermissionKey.HRMS_EXPENSES_APPLY,
+          PermissionKey.HRMS_HELPDESK_SUBMIT,
+          PermissionKey.HRMS_GRIEVANCES_SUBMIT,
+          PermissionKey.BILLING_VIEW,
+          PermissionKey.WORKSPACE_UPDATE,
+        ],
+      });
+    } else {
+      await this.access.assertAnyAccess(userId, workspaceId, [
+        PermissionKey.HRMS_VIEW,
+        PermissionKey.BILLING_VIEW,
+        PermissionKey.WORKSPACE_UPDATE,
+      ]);
+    }
     return this.access.getSubscriptionState(workspaceId);
   }
 

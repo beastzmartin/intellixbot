@@ -4,7 +4,79 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ---
 
+## [Unreleased] — 2026-12-13 — Enterprise Tenant Security, HRMS IDOR & IAM Standardization (`DEC-363`)
+
+### Security
+- Added global `TenantSecurityService` (`RbacModule`) enforcing active workspace membership, organization isolation, cross-tenant reassignment blocks, foreign/parent FK validation, atomic tenant-scoped updates (`updateMany` / verified lookup), row-level employee scopes, maker-checker rules, administrative audits, and zero-leak errors.
+- Removed public HTTP execution of global reminder processing (`POST /workspaces/:workspaceId/task-settings/reminders/dispatch-due` now executes workspace-scoped only with admin permission + audit; global worker remains internal-only).
+- Hardened `GET /workspaces/:workspaceId/task-settings/effective` & `predefined-filters` (active membership, FK checks, sanitized execution-only view for non-admin employees), `GET /workspaces/:workspaceId/hrms/status` (active membership + HRMS/Billing/Admin read permission, blocking outsiders/guests/clients/plain members), and `POST /workspaces/:workspaceId/attendance/purge-expired-selfies` (`ATTENDANCE_MANAGE` + workspace-scoped punch updates).
+- Eliminated IDOR updates, foreign reference injection, impersonation, self-probation confirmation bypasses, missing row-level scope filters, and non-atomic bulk failures across all 7 HRMS modules (`hrms-assets-helpdesk`, `hrms-learning`, `hrms-onboarding`, `hrms-expenses-benefits`, `hrms-leave`, `hrms-scheduling`, `hrms-shifts-holidays`).
+- Unified `AuthorizationService.can()` onto `resolveEffectivePermissionMatrix()`, aligned `ARCHIVED` & `EXPIRED` & `CLIENT` isolation, restored `canDelegatePermissionScope()` in delegation checks, updated `team-access` `LEAD_ROLES` and `CLIENT` handling, cleared `matrixCache` on entitlement invalidation, ensured synchronous DB `permissionRevision` updates on role/settings/module/seat/project changes, and exposed `accessContract` across `/me/context`, `/me/context/switch-workspace`, Web, and Mobile.
+
+## [Unreleased] — 2026-12-13 — Permanent backend address
+
+### Changed
+- Deployment docs and `deploy-backend.sh` use `https://backend.intellix.bot`; the retired temporary tunnel address is removed.
+
 ## [Unreleased]
+### Added
+- WhatsApp AI Tasks & Ideas Phase 1 foundation (`DEC-362`): default-OFF `WHATSAPP_ASSISTANT_*` config gates, `IntellixService.sendTextMessage()` (isolated from OTP), `WhatsAppCloudService.sendSessionText()` (workspace-pinned), `WhatsAppAssistantPolicyService` (24h customer-service window + 60s safety margin, fail-closed timestamps, zero automatic template fallback), `WhatsAppAssistantReplyService` (`Phase2ReplyTransport` with channel isolation and idempotent reply claims), and contract matrix/handoff (`docs/architecture/WHATSAPP_PHASE1_CONTRACT_MATRIX.md`).
+- Platform WhatsApp inbound webhook (`/integrations/webhooks/whatsapp`) with signature verification and a durable, idempotent event inbox; WhatsApp integration audit doc.
+
+## [Unreleased]
+
+### Changed — Premium UI phase 7: polish (`2026-12-12`, `DEC-360`)
+
+- **Web**: keyboard shortcuts (`/` search, `N` new task, `P` new project, `J`/`K` to move between tasks and Enter to open); "reduce motion" now stops all transitions; status text (green, amber, red, blue) is darker where needed so it is readable in light and dark mode; the task form loads only when opened on every page, so Today, Upcoming, Overdue, Inbox, Calendar, Templates, Clients, Members and the dashboard also ship 13–46 % less JavaScript up front. Full report: `docs/audits/PREMIUM_UI_UPGRADE_REPORT.md`.
+
+### Changed — Premium UI phase 6: Departments (`2026-12-12`, `DEC-359`)
+
+- **Web**: Departments page shows real figures (including people not in any department, which always read 0 before) and calmer cards with completion, open and overdue work, the head and a quick "assign task" button. Dialogs and the task form load only when used: the page ships 49 % less JavaScript up front (265 → 135 kB) and a department's page 58 % less (338 → 143 kB); it also loads faster by fetching people in parallel.
+- **Mobile**: Departments has its own entry in More; department rows show the head and open/overdue work; a department's screen shows its progress and members and has "Assign task".
+
+### Changed — Premium UI phase 5: Ideas (`2026-12-12`, `DEC-358`)
+
+- **Web**: one way to add an idea. "New idea" now has "Fill with AI" and "Speak" inside the form (title, description, category, priority and tags, with Undo, and a note if similar ideas already exist); the separate "Capture with AI" dialog is gone. Shared header and headline figures; idea cards lead with the vote count and keep the rest quiet. The page ships 48 % less JavaScript up front (305 → 159 kB).
+- **Mobile**: review status wording matches the web ("Awaiting review").
+
+### Changed — Premium UI phase 4: Projects (`2026-12-12`, `DEC-357`)
+
+- **Web**: Projects page uses the shared header and headline figures; project cards are calmer and clearer (status, health only when it matters, progress with overdue and approvals, next milestone, due date, people). The 2,000-line page is now a small page plus separate parts; table, board, timeline and dialogs load only when used. A project's page ships 43 % less JavaScript up front (380 → 218 kB); its tabs load when opened.
+- **Mobile**: projects at risk or delayed are tagged in the list and on the project; "Add task" on a project opens New task inside that project.
+
+### Changed — Premium UI phase 3: Tasks pages (`2026-12-11`, `DEC-356`)
+
+- **Web**: Tasks page uses the shared header, headline figures and filter bar. List view groups work into Overdue, Today, Next 7 days, Later and No due date, with cleaner rows (instant complete, counts, due label, people) and an "Add a task" line (Enter to add, Tab for the full form). Calendar now loads the month you are looking at (tasks could be missing before); board loads each column separately. The task form, detail drawer, board and calendar load only when used: `/tasks` ships 35 % less JavaScript up front (351 → 227 kB). The detail drawer shows the task straight away and fills comments/activity after; hovering a row preloads it.
+- **Mobile**: opening a task starts loading it as your finger touches the row.
+
+### Changed — Premium UI phase 2: one way to create tasks, with AI inside (`2026-12-11`, `DEC-355`)
+
+- **Web**: "New task" is the only way in. Type a title or describe the work and press "Fill with AI" (or speak): one task fills the same form (assignees, dates, checklist, subtasks, repeat, tags, custom fields, proof) with an Undo; several tasks are reviewed and created in the same panel. The separate "Create with AI" button and dialogs are gone; ideas turn into tasks through the same form.
+- **Mobile**: the New task sheet has the same "Fill with AI" and "Speak". AI no longer keeps only the first task's title, description, priority and due date: one task fills the whole form, and several tasks (or details the phone form can't hold) open the review screen with nothing lost. Proof-of-completion rules from AI drafts are no longer dropped.
+
+### Added — Premium UI phase 1: shared foundation (`2026-12-11`, `DEC-354`)
+
+- **Web**: shared work-page components (`components/workspace-ui`: page header, clickable stat strip, view switcher, filter bar, entity row, status dot/pill, avatar stack, due label, progress bar, skeletons); one status/priority token map; dependency-free workspace query cache (`useWorkspaceQuery`) with de-duplication, stale-while-revalidate and reset on workspace switch/sign-out; page-shaped loading skeletons for Tasks, Ideas, Projects and Departments routes.
+- **Mobile**: shared status tokens; cached screens show the previous copy instantly and refresh in the background; `prefetchScoped` for opening details faster.
+
+### Added — Premium UI upgrade prompt (`2026-12-11`)
+
+- **Docs**: `docs/audits/PREMIUM_UI_TASKS_IDEAS_PROJECTS_DEPARTMENTS_UPGRADE_PROMPT.md` — analysis and execution prompt for redesigning Tasks, Ideas, Projects and Departments on web and mobile, merging AI and manual task creation into one composer, and loading optimisations. No code changed.
+
+### Added — Notification Command Center (`2026-12-11`, `DEC-351`)
+
+- **Web**: `/alerts-wallet` with Overview, Wallet & Spend, Messaging Channels, Notification Policies, Rules & Automation, Template Studio, Delivery Explorer (server-side filters, detail drawer, safe retry, resolve unknown outcomes) and Usage & Analytics. Legacy routes unchanged.
+- **Mobile**: More → Workspace administration → Alerts & wallet (attention items, wallet, pause/resume, low-balance threshold, sender modes, channel health, recent failures).
+- **API**: overview, sender modes, analytics, delivery detail/resolve, wallet alert, WhatsApp test message; new delivery filters; event `billing.wallet_low_balance`.
+- **Database**: additive migration `20270118000000_notification_command_center` (sender modes, delivery attribution, `wallet_alert_configs`).
+
+### Fixed — Notification billing and safety (`DEC-351`)
+
+- Official (paid) WhatsApp/email messages are authorized against the wallet before they are sent; a failed own channel can no longer fall back to a free official message.
+- Webhook verification and signature checks no longer crash (HTTP 500) on malformed tokens or signatures.
+- Low-balance alerts fire for every wallet debit, once per crossing, and re-arm after a recharge.
+- Turning off the official sender no longer stops workspaces' own WhatsApp/SMTP; the emergency stop still stops everything.
+- Quota warnings and NOTIFY_ADMIN alerts are sent; failover renders the target channel's template; manual retry refuses deliveries that may already have been sent; delivery lists no longer return message bodies.
 
 ### Fixed — Member lifecycle: consent, seats, departure, activation (`2026-12-11`, `DEC-350`)
 
@@ -17,6 +89,133 @@ All notable changes, architectural decisions, and project milestones are recorde
 - **Mobile**: activation behind the phone gate hands off to sign-in instead of failing; Leave workspace in Switch workspace › Manage; invitation notifications open Received invitations; module access lists every module the workspace uses (incl. HRMS, automation, integrations, billing).
 - **Tools**: `npm run members:integrity-audit` (dry run; `-- --apply` releases departed members' seats and repoints stale remembered workspaces).
 - **Contract**: `unassignOpenTasks`, `mineMode=MY_WORK` added; mobile types regenerated. Report: [docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md](docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md).
+
+### Audited — Notification Systems, Alerts & Wallet, and Customer WhatsApp API (`2026-12-11`)
+
+- **Notification, Alerts & Wallet, and Customer WhatsApp API Audit & Master Upgradation Prompt ([docs/audits/NOTIFICATION_ALERTS_WALLET_WHATSAPP_AUDIT_AND_UPGRADATION_PROMPT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/NOTIFICATION_ALERTS_WALLET_WHATSAPP_AUDIT_AND_UPGRADATION_PROMPT.md))**: Read-only cross-stack audit across `backend/`, `web-frontend/`, and `mobile-frontend/` covering Notification Engine, Policy/Rules/Escalations, Integrations Hub BYO WhatsApp Cloud (`WHATSAPP_CLOUD`) vs Official `WHATSAPP_INTELLIX`, Central Wallet & Spend Controls, cataloging 13 verified bugs/gaps (`4 P0`, `6 P1`, `3 P2`) and a 5-phase implementation prompt uniting Alerts, Wallet, WhatsApp channel routing, and Notification Settings. Zero app files or DBs mutated.
+
+### Audited — Complete Member Flow, Lifecycle, RBAC, Seats & Runtime (`2026-12-11`)
+
+- **End-to-End Member Flow Audit & Master Upgradation Prompt ([docs/audits/COMPLETE_MEMBER_FLOW_AUDIT_AND_UPGRADATION_PROMPT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/COMPLETE_MEMBER_FLOW_AUDIT_AND_UPGRADATION_PROMPT.md))**: Read-only cross-stack audit across `backend/`, `web-frontend/`, and `mobile-frontend/` mapping both Member Lifecycle (provisioning, invitations, activation, phone gate, onboarding, `/me/context`, role/module/seat updates, suspend/leave/remove/transfer) and Member Runtime (`MY_WORK`, `/my-tasks`, Attendance/Leave post-`DEC-337`, Notifications/Deep Links), cataloging 14 verified bugs (`4 P0`, `7 P1`, `3 P2`), architectural improvements, and a 5-phase Master Solutions & Upgradation Prompt. No application code or database modified.
+
+### Changed — Projects, Approvals & Ideas Redesign (`DEC-347`, 2026-12-11)
+
+- **Shared Card Primitive (`mobile-frontend/src/components/RecordCard.tsx`, `components/charts/ProgressBar.tsx`)**: Added `RecordCard` / `RecordCardTitle` with outer hairline/surface framing, optional semantic accent stripe, and structurally isolated sibling `trailing`, `onOverflow`, and `footer` slots so tapping secondary actions never triggers card navigation; added `compact` height variant to `ProgressBar`.
+- **Projects (`features/projects/{schemas,logic,screens/ProjectsHomeScreen,screens/ProjectDetailScreen,tabs/OverviewTab}`)**: Answered *"How is this project progressing?"* with 2-line project titles first, owner/deadline context, aligned progress labels and `%` above `ProgressBar compact`, explicit `"Not set"` empty-progress state (`knownProgress`, nullable `progress`), role-gated `'Edit project'` overflow actions, layout-matched loading skeletons, and all 7 retained `ProjectDetailScreen` tabs (`Overview`, `Tasks`, `Discussion`, `Files`, `Milestones`, `People`, `Reports`).
+- **Approvals (`features/approvals/{components/ApprovalRow,components/ApprovalActionSheet,screens/ApprovalsInboxScreen,screens/ApprovalDetailScreen}`)**: Answered *"What decision do I need to make?"* with request title, requester + time, readable `Overdue`/`Escalated`/`Delegated` badges, visibly distinct `Needs review` / `My requests` / `History` descriptors, `outboxQueue`-backed `"Unsent offline: <Decision> (not confirmed)"` pills & detail warnings distinct from `"Server-confirmed decisions"`, isolated overflow `ActionMenuSheet`, and explicit `(required)` reason prompts & confirm validation in `ApprovalActionSheet`.
+- **Ideas (`features/ideas/{logic,screens/IdeasHomeScreen,screens/IdeaDetailScreen,screens/IdeaConvertScreen}`)**: Answered *"What is the idea, and where does it stand?"* with title + excerpt (`excerpt`/`description`), one quiet `Space · Stage` line (`ideaSpaceLabel`, `stageName`), conditional engagement signals (omitted when zero/absent), isolated converted-task destination links in `RecordCard.footer` and `IdeaDetailScreen` (with `linkedTaskId` fallback), `capabilities`-gated overflow actions, and `prominent` title + hairline card border + SVG button icons + keyboard insets in `IdeaConvertScreen`.
+- **Tests & Docs**: Added `mobile-frontend/tests/unit/projects-approvals-ideas-redesign.test.tsx` (`6/6` PASS), updated `.ai/{MOBILE_COMPONENT_STANDARDS,MOBILE_SCREEN_SPECIFICATIONS,MOBILE_DESIGN_QA,DECISIONS,PROGRESS,CURRENT_TASK,HANDOFF}.md`, and verified `79/91` Jest suites (`1,280` tests, `12` env-gated suites skipped), `0` typecheck/lint/drift/static-hygiene errors, Vite build (`2,586` modules), and Metro iOS/Android bundles.
+
+### Fixed — Known-issues sweep (`DEC-346`, 2026-12-11)
+
+- **Wallet holds (AUTO-RT-002)**: usage charges, admin wallet debits and recharge refunds no longer take money reserved by active holds (`backend/src/modules/saas/core/wallets.service.ts`); real-DB test `test/e2e/wallet-holds-postgres.e2e-spec.ts`.
+- **Demo "Checked in" vs break error (UIX-026)**: attendance live state treats an open check-in older than 24 h as a missing punch and keeps session-less check-ins working after a break; mobile Today card follows the server live state.
+- **Dark-mode on-break clock (UIX-028)**: new mobile token `warningOnInverse` for warning text on the graphite hero.
+- **Attendance analytics keys (WEB-KEY-001)**: unique React keys in `AttendanceAnalyticsWidget`.
+- **RBAC-HRMS-002**: `npm run rbac:report-member-hrms:prod` / `docker exec … node dist/scripts/report-member-hrms-access.js`, documented in `docs/operations/VPS_DEPLOYMENT.md`.
+
+### Changed — Mobile Everyday Task Workflow Redesign (`DEC-345`, 2026-12-10)
+
+- **One-Glance Task Rows, View Density & My Work (`mobile-frontend/src/features/tasks/views/{TaskRowItem,TasksHomeScreen}.tsx`, `workspace/{logic,TaskListView,BoardView}.ts[x]`, `api/schemas.ts`, `features/daily/{logic,screens/MyWorkScreen}.ts[x]`)**:
+  - Updated `TaskRowItem` with completion circle vs square selection checkbox + accent rail + `selectionSurface` row background, right-aligned explicit due label (`Overdue · <date>`, inline fallback at `fontScale >= 1.3`), and one concise secondary metadata line (restrained SVG priority + accessible label, project, assignee first name, checklist `done/total` or subtask count).
+  - Exposed `Saved views` (`layers`) and `Select several tasks` (`list-checks`) directly in the `TasksHomeScreen` toolbar alongside an active selection banner; refined `TaskListView` sections (`Overdue`, `Today`, `Upcoming`, `Completed`), roomier `BoardView` cards (`checklistProgress`, assignee, explicit due date, `Move`), and `MyWorkScreen` layout-matched loading skeleton + top `"Next dated"` item (`pickNextDatedItem`).
+- **Task Detail Hierarchy, Manual/Voice/AI Creation & Conflict Resolution (`detail/TaskDetailScreen.tsx`, `editor/{CreateTaskSheet,EditTaskSheet}.tsx`, `features/ai/{components/VoiceCaptureBar,components/AiDraftCard,screens/AiTaskCreatorScreen}.tsx`, `design/components/{TextField,Sheet}.tsx`)**:
+  - Promoted interactive Status/Deadline/Priority pills into `TaskDetailScreen`'s header above the 4 `Segmented` tabs, grouped secondary metadata (`Start date`, `List`, `Creator`, `Owner`, `Estimate`) inside `More details`, added a layout-matched loading skeleton, and ensured scroll clearance above safe-area primary actions (`Complete task`, `Reopen task`, `Unarchive`, `Restore from trash`).
+  - Added `prominent` `TextField`, `automaticallyAdjustKeyboardInsets` on `Sheet`/editors, synchronous `CreateTaskSheet` draft flushing on early dismiss, 409 `onReapply` `estimateText`/`startText` sync behind a sticky safe-area `"Save changes"` footer in `EditTaskSheet`, distinct voice recording/paused/transcribing/retry states in `VoiceCaptureBar`, editable per-card save/failure+Retry state on `AiDraftCard`, and a `beforeRemove` draft-preservation sheet in `AiTaskCreatorScreen`.
+- **Tests & QA**: Added `mobile-frontend/tests/unit/task-workflow-redesign.test.tsx` (`8/8` PASS), updated `tests/unit/design/part1-graphite-screens.test.tsx`, and verified `77/89` active Jest suites (`1,265` tests, `12` env-gated skipped), `0` typecheck/lint/drift/static hygiene errors, Vite build (`2,585` modules), and Metro iOS/Android bundles.
+
+### Changed — Mobile Home Redesign ("What needs my attention today?", `DEC-341`, 2026-12-10)
+
+- **Graphite Hero & Progress Ring (`mobile-frontend/src/components/charts/HeroMetricCard.tsx`, `src/features/dashboards/components/HeroProgressRing.tsx`, `HomeDashboard.tsx`)**: Recomposed the hero around a short metric label (`Open tasks`), tabular value, one explanation line, `loading` skeleton, `fontScale >= 1.3` vertical stacking, and denominator-gated `HeroProgressRing` (omitted when `total <= 0`, showing `"No tasks"` in words; eliminated duplicate `%` badges and duplicate `"Open tasks"` CTAs).
+- **Today at a Glance, Needs You & Supporting Widgets (`src/components/Panel.tsx`, `src/features/dashboards/components/{HomeWidgets,QuickAccessGrid}.tsx`, `src/features/daily/screens/ActionCenterPanel.tsx`, `src/features/attendance/components/TodayAttendanceCard.tsx`, `src/features/notifications/AnnouncementsCard.tsx`, `src/features/onboarding/ChecklistCard.tsx`, `src/features/workspaces/screens/WorkspaceHomeScreen.tsx`)**:
+  - Unified Home surfaces onto quiet hairline-bordered `Panel quiet` cards with consistent `16pt` insets and compact `headingMd` greeting.
+  - Replaced nested metric tiles in `Today at a glance` with one composed `GlanceBody` + `StatStrip` (`Due today`, `Overdue` [danger color + `alert` SVG only when `> 0`], `Completed`) on a shared baseline plus segmented `ProgressBar` written summary and preserved drill-downs.
+  - Upgraded compact `ActionCenterPanel` (`Needs you`) rows with leading module/urgency SVG, title, context, trailing action menu, and unconditional `useCapability` source-module filtering; styled `AnnouncementsCard`, `ChecklistCard`, and `"All tools"` as quiet secondary surfaces while retaining dismiss/hide hooks.
+  - Added layout-matched loading skeleton & error retry to `TodayAttendanceCard`, extracted aligned `TeamWorkloadRows` and compact 2-column `QuickAccessGrid`, and preserved `Timeline`, custom `DashboardWidget`s, and the Customize Home sheet (reorder, visibility, reset).
+- **Tests**: Added `mobile-frontend/tests/unit/home-redesign.test.tsx` and updated `tests/unit/design/part1-graphite-screens.test.tsx` (`76/88` suites passing, `1,257` tests passing, `0` typecheck/eslint errors).
+
+### Added — 12-month data retention with admin exports (`DEC-344`, 2026-12-10, branch `feat/r2-storage-retention`)
+
+- Monthly retention job (report-only by default): attendance, trashed tasks and task activity older than 12 months are exported to workspace owners/admins (CSV + files, verified), e-mailed as a download link and deleted 14 days later; monthly attendance totals are kept; completed tasks are only archived; legal hold; keep-longer overrides; "Export now"; 90-day notification cleanup.
+- New tables (migration `20270117000000_data_retention`), Settings → Data & retention page, Super Admin data retention panel (mode switch, retry), endpoints under `/workspaces/:id/data-retention` and `/platform/data-retention`, runbook `docs/operations/DATA_RETENTION.md`.
+
+### Added — Encrypted offsite database backups to Cloudflare R2 (`DEC-343`, 2026-12-10, branch `feat/r2-storage-retention`)
+
+- `backup-to-r2` / `backup-restore` scripts (AES-256-GCM, manifest, HEAD check, completion marker), `infrastructure/backup/` host scripts and systemd timers (daily 02:30 IST, monthly restore drill), pre-deploy dump copied offsite, hourly `BackupMonitorService` alert e-mails, backup details in Super Admin → Dashboard, runbook `docs/operations/BACKUP_AND_RESTORE.md`, tests `test/unit/offsite-backups.spec.ts`.
+
+### Changed — Uploads go only to Cloudflare R2 once it is the default (`DEC-342`, 2026-12-10, branch `feat/r2-storage-retention`)
+
+- Removed the silent fallback to local disk in `PlatformIntegrationsService.getDefaultStorageProvider()`; uploads now fail with 503 `STORAGE_PROVIDER_UNAVAILABLE` when R2 is unavailable and local uploads are switched off. Setting R2 as default switches local uploads off (audited).
+- Task attachments, project files and client-portal uploads no longer write to `uploads/` directly.
+- Added `npm run storage:migrate-local-to-r2` (dry run / `--apply`), `GET /platform/integrations/storage/status`, a Super Admin storage banner, and `test/unit/r2-only-storage.spec.ts`.
+
+### Added — Implementation prompt for R2-only storage, backups and data retention (2026-12-10)
+
+- Created [`docs/operations/R2_STORAGE_BACKUP_RETENTION_PROMPT.md`](docs/operations/R2_STORAGE_BACKUP_RETENTION_PROMPT.md): agent prompt to make Cloudflare R2 the only upload target (removes the silent `LOCAL_STORAGE` fallback and direct disk writes), add encrypted daily PostgreSQL backups to a separate R2 bucket, and a 12-month retention job that exports each workspace's old data, emails owners/admins a secure link, then deletes it. Includes production sizes measured on 2026-12-10. No code changed.
+
+### Added — Codebase-Verified Screen-by-Screen Reference (`docs/product/SCREEN_REFERENCE.md`, 2026-12-10)
+
+- Created [`docs/product/SCREEN_REFERENCE.md`](docs/product/SCREEN_REFERENCE.md) after full verification against `mobile-frontend/src/` (`15` `RootStack` states, `5` bottom tabs, `47` unique `ModuleStackParamList` routes mounted across `WorkspaceTab` [`48`] and `MoreTab` [`62`] = `126` `<Stack.Screen>` registrations across `74` unique routes, `12` `AccountStack` routes, updated `AuthStack` for `DEC-340` `LoginScreen` + `AuthVerificationSheet` + `AccountFlow`, `OnboardingWizard` in `RootStack`, plus un-truncated mobile tab/toggle labels) and all `116` Next.js App Router pages under `web-frontend/src/app/**/page.tsx` (reconciling `DEC-337` HRMS/`workload.read` gates, `/verify-otp` redirect, `/tasks`, `/projects`, `/departments/[departmentId]`, `/people`, `/reports/analytics`, `/attendance/settings`, `/automations*`, `/settings`, `/workspaces`, `/billing`, `/hrms/**`, `/client-portal`, and `/super-admin` `57` route keys).
+
+### Changed — Graphite 2.0 Single-Screen Mobile Login Redesign & Auth UX Consolidation (`DEC-340`, 2026-12-10)
+
+- **Unified Single-Screen Login (`mobile-frontend/src/features/auth/screens/LoginScreen.tsx`, `MethodPickerScreen.tsx`, `navigation/AuthNavigator.tsx`, `components/AuthBrandHeader.tsx`)**: Replaced multi-screen sign-in hopping with one `390×844` single-viewport Graphite 2.0 `LoginScreen` (`MethodPickerScreen` preserved as re-export compatibility alias, `440pt` column, `16pt`/`20pt` adaptive padding) featuring a compact `44×44` `AuthBrandHeader` lockup, `<Segmented>` method switcher (`WhatsApp` | `Password` | `Email Code`, hidden when ≤ 1 credential method exists), inline validation & `<Notice tone="danger">`, `LoginSkeleton`, `<ScreenState>` provider-error fallback, Google-only primary elevation, and `registrationEnabled`-gated `"Create account"` footer.
+- **In-Place Verification & Auth Input Bug Fixes (`components/{AuthVerificationPanels,PhoneInput,OtpInput}.tsx`, `design/components/{Sheet,TextField}.tsx`, `screens/*`, `accountFlows/AccountFlowScreen.tsx`, `features/auth/{types,coordinator}.ts`)**:
+  - Combined Email/Mobile identifier + Password with a `48×48` Show/Hide password eye toggle, inline `"Forgot password?"`, ephemeral password state cleared on failure/switch/reset/unmount, and removed italic email styling in `PasswordScreen`.
+  - Fixed `MfaScreen` recovery code bug so `recovery_code` renders `<TextField autoCapitalize="characters" autoCorrect={false} placeholder="XXXX-XXXX" />` instead of numeric `<OtpInput>`, while `totp` keeps 6-digit `<OtpInput>`.
+  - Unified `PhoneInput` default country (`DEFAULT_PHONE_COUNTRY = 'IN'`), `forwardRef`, `48pt` height, and `TextField`-matching error border + alert hint; extended `OtpInput` with `error` styling and `useReducedMotion()`-gated horizontal shake; added `"Edit"` destination action preserving entered phone/email alongside live expiry & resend timers inside `<Sheet tabletCentered maxWidth={440}>` (`AuthVerificationSheet`).
+  - Added display-safe `registrationEnabled` boolean in `AuthCoordinatorState` without exposing any private tokens/challenge IDs, added `<Icon name="alert">` hint alert in `TextField`, and added `?theme=light|dark|system` URL override support in `web-preview/main.tsx`.
+- **Tests & QA**: Added `mobile-frontend/tests/unit/auth-login-screen.test.tsx`, extended `auth-coordinator.test.ts` & `otp-input.test.tsx`, updated `part2-graphite-screens.test.tsx`, and scored `96/100` (`18/20` PASS, 2 physical native hardware checks pending `REL-BLK-001`) on `.ai/MOBILE_DESIGN_QA.md` across Light & Dark Chromium previews (`320×720`, `390×844`, `430×932`, `768×1024`).
+
+### Fixed — Default White Theme Preference & Attendance Check-in `allowOffline` Payload Parity (2026-12-10)
+
+- **Appearance & White Default (`mobile-frontend/src/design/theme.ts`, `src/app/App.tsx`, `src/navigation/index.tsx`, `src/features/account/screens/{AccountHomeScreen,PreferencesScreen}.tsx`, `web-preview/{index.html,main.tsx}`)**: Added persisted `ThemePreference` (`'light' | 'dark' | 'system'`) defaulting app startup & Vite Web Preview to Light/White (`#FFFFFF`) with an in-app **Account → Preferences → Appearance** selector and synced HTML root theme / native `StatusBar`.
+- **Attendance DTO Parity (`mobile-frontend/src/features/attendance/{api.ts,useTodayAttendance.ts}`)**: Added `pickPunchRequestBody()` whitelist helper inside `checkIn` / `checkOut` and `useTodayAttendance.act()` so client-only `allowOffline` (passed by `TodayAttendanceCard`) is never sent to NestJS `CheckInDto`/`CheckOutDto` (`ValidationPipe` `forbidNonWhitelisted`), eliminating HTTP `400 "property allowOffline should not exist"`. Added regression test in `tests/unit/validation-payloads.test.ts`.
+
+### Changed — Graphite 2.0 Flagship Mobile UI/UX Part 2 (`DEC-339`, 2026-12-10)
+
+- **Shared Primitives & Complete Legacy UI Kit Retirement (`mobile-frontend/`)**: Elevated Dark-mode `Button variant="secondary"` onto `surfaceElevated` (`#24262B`), created `src/components/Notice.tsx` and `src/design/components/CompletionCircle.tsx` (`48pt` checkbox target), bumped `Segmented` height (`minHeight: 42` inside `3pt` wrap = `48pt`) and `CommentsTab` reaction targets (`48pt`), flattened `DateField`/`TimeField` and `BulkSelection` `result`, and migrated **all** remaining `src/` and `tests/` callers off deprecated `components/forms.tsx`, `components/workflow.tsx`, and `tasks/workspace/ui.tsx`.
+- **Enterprise Modules (`Attendance`, `HRMS`, `Leave`, `Projects`, `Approvals`, `Ideas`, `Intellix AI`, `Reports/Analytics/Workload`, `Notifications`, `Directory/People/Invitations/Workspaces`, `Account/Onboarding/Billing`)**: Upgraded `TodayAttendanceCard` (`hero` Signature Graphite card, `monoMetric` timer, shift progress track, 3-step verification status badge, `UIX-028` resolved) and all Attendance field/crew/ops/matrix panels; eliminated duplicate metrics on `HrmsHomeScreen`, added SVG `BarChart` department breakdown in `HrmsAnalyticsScreen`, flattened & added `sizes.maxContent` (`720pt`) centering across all 18 HRMS screens (`UIX-027` resolved) and Leave/Projects/Approvals/Ideas/AI/Analytics/Reports/Workload/Notifications/People/Directory/Invitations/OrgChart/Workspaces/Account/Billing.
+- **Auth & Responsive Polish (`AUTH-UI-320` resolved)**: Fixed `PhoneInput.tsx` `minWidth: 0` overflow and `OtpInput.tsx` flex digit tiles + `fontFamilies.monoRegular`, switched `MfaScreen.tsx` onto shared `<Segmented>`, normalized `12px` vertical spacing on `MethodPickerScreen`, centered Auth/Onboarding screens (`440pt`), added `tests/unit/design/part2-graphite-screens.test.tsx` (`9/9`), and published `.ai/GRAPHITE_2_COMPLETION_REPORT.md`.
+
+### Changed — Graphite 2.0 Flagship Mobile UI/UX Part 1 (`DEC-338`, 2026-12-10)
+
+- **Design System & Primitives (`mobile-frontend/src/design/*`, `src/components/*`)**: Reconciled Graphite 2.0 light (`#FFFFFF` / `#F5F5F7` / `#FAFAFC`, `#202124`, `#E8E9ED`, `#15803D`, `#B45309`, `#DC2626`, AA-validated `#666B75` & `#C42F3A`) and dark (`#111214` / `#1A1B1F` / `#24262B`, `#F2F3F5`, `#A1A1AA`, `#292B30`) tokens plus `chartTrack`/`chartGrid`/`focusRing`/`selectionSurface`; added `heroMetric` (`32pt`), `monoMetric`, and `monoSm` tabular typography; converged `Segmented`, `Chip`, `Disclosure`, `Badge`, `StatusTag`, `TextField`, `SearchField`, `ScreenState`, `ActionMenuSheet`, `SyncNotice`, and `HeroMetricCard` (`trailing` SVG ring slot); added 8 SVG Lucide icons (`archive`, `bookmark`, `link`, `list-checks`, `message`, `paperclip`, `repeat`, `volume`).
+- **Navigation & Flagship Home**: Upgraded `TenantRootTopBar`, `WorkspaceHeaderTitle` monogram pill, Graphite `surfaceInverse` `WorkspaceModuleBar`, borderless `WorkspaceSwitcherSheet`, and `TenantNavigator` active indicator; upgraded `HomeDashboard` with `HeroProgressRing`, full-width `ProgressBar`, and `codeMedium` metrics, alongside `DashboardScreen`, `MyWorkScreen`, `ActionCenterPanel`, `SearchScreen` (per-entity icons & group chips), `SavedViewsScreens`, and `ActivityFeedScreen`.
+- **Tasks Workspace, Detail & Voice Comments**: Upgraded `TasksHomeScreen` (`Segmented` tabs + toolbar List/Board toggle), `TaskRowItem` (server `_count` counts), borderless `BoardView` cards, searchable `FilterSheet` (`sheets.tsx`), tablet-centered task views, independent scrolling panes in `TaskDetailScreen`, pinned composer + `VoiceNoteBubble` (authenticated Web audio / fail-closed native playback adapter `audioPlayer.ts`, transcript toggle, replies) in `CommentsTab`, and `FilesTab`.
+
+### Changed — Members never see HRMS (2026-12-10, `DEC-337`)
+
+- The "Employee / Member" role no longer includes HRMS permissions; existing workspaces lose them on the next backend start. Members keep Tasks, Attendance check-in and Leave.
+- HRMS (module switcher, sidebar, Home, More, pages, deep links) opens only for people with `hrms.view` (HR, managers, admins, owner, or an explicit grant). Attendance, leave and approval permissions no longer open HRMS screens.
+- HRMS-only notifications go only to people who can open HRMS.
+- Web Workload follows `workload.read`, like the server and mobile.
+- New read-only report `npm run rbac:report-member-hrms` lists roles and overrides that still give members HRMS.
+
+### Changed — Mobile tab bar, More hub and member/admin parity (2026-12-10, `DEC-336`)
+
+- Mobile bottom tabs are now Home, Tasks, Approvals (live "awaiting you" badge), Projects and More. Ideas and Directory moved into More; new `projects` and `more` glyphs (Lucide, stroke 1.75).
+- New searchable More hub: the active module's shortcuts first, then productivity, attendance/leave/field, people & HR, dashboards/reports, Workspace administration (admin capabilities only) and account. The TasksHome `•••` utilities are reachable there too.
+- Read-only admin viewers on existing endpoints: Roles (`GET /workspaces/{id}/roles`), Workspace settings & modules (from `/me/context`), Attendance settings (`GET /workspaces/{id}/attendance/settings`). Edits stay on the web.
+- Home: hero and first section follow the active module; HRMS shows My HR Portal, Manager Hub or HRMS Hub (never Team attendance). The "More workspace tools" list is gone. Guests and external clients no longer call `GET /me/analytics`; Home no longer requests the tracking snapshot on mount.
+- Capabilities `billing.read`, `settings.workspace`, `settings.tasks`, `clients.read`, `audit.read`, `calendar.read`, `analytics.personal`; Billing and Account screens use `billing.read` instead of raw grant checks. Directory is no longer locked behind `employees.view` for members with `team.read` or `hrms.directory.view`.
+- Backend: the server navigation item `workload` requires `workload.read`, the key the workload endpoints assert.
+
+### Fixed
+
+- Mobile Home "Needs you" rows no longer nest the menu button inside the row button (React `validateDOMNesting` warning on web).
+
+### Fixed — Graphite hero, task count labels, preview back arrow (2026-12-10)
+
+- Mobile `HeroMetricCard` defaults to the graphite hero from the design docs (`DEC-335`); Home and HRMS home use it. New tokens `surfaceInverseRaised`, `textInverseSecondary`, `brandOnInverse`.
+- Home "My tasks" figure renamed "Owned or assigned" (it never matched the Tasks tab's assigned-only "My Tasks", `UIX-024`).
+- Web preview: React Navigation back arrow rendered blank; preview-only Vite plugin exports `uri` for library images (`UIX-025`).
+
+### Added & Fixed — Mobile UX Redesign, Top-Bar Module Switcher & Payload Validation Fix (2026-12-10)
+
+- **Validation Payload & Error Clarity (`DEC-334`)**: Added missing `class-validator` decorators across `backend/` DTOs (`task-settings`, `workspaces`, `hr`, `approvals`, `projects`, `teams`, `reports`, `dashboards`, `user-context`, `tasks`), aligned Mobile `fetchTaskDraft`/`saveTaskDraft`/`deleteTaskDraft` & `CreateTaskSheet` auto-save onto `SaveTaskDraftDto` (`{ contextKey, title?, draftData }`), stripped read-only response metadata on Web `/attendance/settings` updates, and formatted server `details[]` field issues inside `ProblemDetails.detail` on Mobile & Web (`VALIDATION_FAILED`).
+- **Mobile Top-Bar Module Switcher (`DEC-333`, `UIX-014`)**: Mounted 4-layer gated `WorkspaceModuleBar` directly below `WorkspaceHeaderTitle` inside `TenantRootTopBar`, enforced `CLIENT` + `navigationItemIds` exclusions, removed the duplicate mid-page bar from `WorkspaceHomeScreen.tsx`, and updated `withMountedScope` (`navigation/index.tsx`) so live active-module switches propagate without tearing down workspace state.
+- **Canonical Graphite Mobile Redesign (`DEC-326`, `DEC-333`)**: Migrated `tokens.ts`, `theme.ts`, and `typography.ts` (`UIX-018`), implemented `ScreenContainer`, unified `Avatar` + `AvatarStack` (`UIX-015`), `HeroMetricCard`, `SemiGauge`, single-value `DonutChart`, segmented `ProgressBar`, `Timeline`, dark-pill `TenantNavigator` tabs with `dangerFill` badges & `Glyph` stroke `1.75` (`UIX-017`), `'module-off'` `ScreenState`, borderless `surfaceSecondary` panels/rows, `FormSheet` alignment (`UIX-016`), and virtualized HRMS/Reports lists (`FlatList`/`SectionList`, `UIX-020`) with zero new npm dependencies.
 
 ### Added & Fixed — Notifications overhaul and member lifecycle alerts (2026-12-10)
 

@@ -143,7 +143,7 @@ export class NotificationRecipientService {
    * Resolves active workspace administrators from owner + ADMIN/OWNER roles + custom roles
    * carrying workspace administration permissions (`settings.update` / `workspace.members.manage_roles`).
    */
-  private async resolveWorkspaceAdminUserIds(workspaceId: string, ownerId?: string | null): Promise<string[]> {
+  async resolveWorkspaceAdminUserIds(workspaceId: string, ownerId?: string | null): Promise<string[]> {
     const ids = new Set<string>();
     if (ownerId) ids.add(ownerId);
     const now = new Date();
@@ -699,6 +699,15 @@ export class NotificationRecipientService {
       access = {};
     }
     if (onForWorkspace.every((m) => access[m] === false)) return { allowed: false, reason: 'HR_MODULE_REVOKED' };
+
+    // DEC-337: HRMS-only notices go to people who can open HRMS (hrms.view). Plain members never see HRMS,
+    // so they do not receive notices that link into it. leave.* / attendance.* keep the module gate only.
+    if (anyOf.length === 1 && anyOf[0] === 'hrms' && this.authz) {
+      const ctx = await this.authz.resolveUserSecurityContext(userId, workspaceId).catch(() => null);
+      if (!ctx || (!ctx.isOwner && !(ctx.effectivePermissions || []).includes(PermissionKey.HRMS_VIEW))) {
+        return { allowed: false, reason: 'HR_HRMS_NOT_GRANTED' };
+      }
+    }
     return { allowed: true };
   }
 

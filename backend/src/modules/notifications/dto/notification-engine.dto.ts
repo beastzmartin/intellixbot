@@ -11,6 +11,7 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -170,6 +171,25 @@ export class DeliveryFilterQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() to?: string;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) pageSize?: number;
+  @ApiPropertyOptional({ enum: ['INTELLIX_OFFICIAL', 'WORKSPACE_OWN'] }) @IsOptional() @IsIn(['INTELLIX_OFFICIAL', 'WORKSPACE_OWN']) actualSender?: string;
+  @ApiPropertyOptional() @IsOptional() @IsIn(['FREE', 'INCLUDED', 'WORKSPACE_OWNED', 'PLATFORM_PROVIDED']) billingMode?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) errorCode?: string;
+  /** Event key prefix such as `task.` or `attendance.` */
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(60) eventPrefix?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) correlationId?: string;
+}
+
+export class SenderModeDto {
+  @ApiProperty({ enum: ['EMAIL', 'WHATSAPP'] }) @IsIn(['EMAIL', 'WHATSAPP']) channel!: 'EMAIL' | 'WHATSAPP';
+  @ApiProperty({ enum: ['INTELLIX_OFFICIAL', 'WORKSPACE_OWN', 'WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK'] })
+  @IsIn(['INTELLIX_OFFICIAL', 'WORKSPACE_OWN', 'WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK'])
+  mode!: 'INTELLIX_OFFICIAL' | 'WORKSPACE_OWN' | 'WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK';
+  /** Required when the mode can use the paid official sender and a price is active. */
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() acknowledgeCharges?: boolean;
+}
+
+export class ResolveUnknownOutcomeDto {
+  @ApiProperty({ enum: ['SENT', 'NOT_SENT'] }) @IsIn(['SENT', 'NOT_SENT']) outcome!: 'SENT' | 'NOT_SENT';
 }
 
 export class BulkRetryDeliveriesDto {

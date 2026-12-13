@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -11,6 +12,7 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
 import {
   StartOnboardingPlanDto,
   SubmitPreJoiningFormDto,
@@ -49,6 +51,7 @@ export class HrmsOnboardingService {
     @Inject(forwardRef(() => ApprovalEngineService))
     private readonly approvalEngine?: ApprovalEngineService,
     @Optional() private readonly notifications?: NotificationEngineService,
+    @Optional() private readonly tenantSecurity?: TenantSecurityService,
   ) {}
 
   async listTemplates(actorId: string, workspaceId: string) {
@@ -78,8 +81,24 @@ export class HrmsOnboardingService {
       isActive: dto.isActive ?? true,
     };
 
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'department', ids: [dto.departmentId], field: 'departmentId' },
+        { model: 'hrmsDesignation', ids: [dto.designationId], field: 'designationId' },
+        { model: 'hrmsBranch', ids: [dto.branchId], field: 'branchId' },
+      ]);
+    }
     const row = dto.id
-      ? await this.prisma.hrmsOnboardingTemplate.update({ where: { id: dto.id }, data })
+      ? this.tenantSecurity
+        ? await this.tenantSecurity.atomicUpdateInWorkspace<any>('hrmsOnboardingTemplate', dto.id, workspaceId, data, {
+            resourceLabel: 'Onboarding template',
+            code: 'ONBOARDING_TEMPLATE_NOT_FOUND',
+          })
+        : await (async () => {
+            const existingTpl = await this.prisma.hrmsOnboardingTemplate.findFirst({ where: { id: dto.id, workspaceId } });
+            if (!existingTpl) throw new NotFoundException({ code: 'ONBOARDING_TEMPLATE_NOT_FOUND', message: 'Onboarding template not found.' });
+            return this.prisma.hrmsOnboardingTemplate.update({ where: { id: existingTpl.id }, data });
+          })()
       : await this.prisma.hrmsOnboardingTemplate.upsert({
           where: { workspaceId_code: { workspaceId, code } },
           create: { workspaceId, code, ...data },
@@ -161,9 +180,16 @@ export class HrmsOnboardingService {
     });
     if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
 
-    let template = dto.templateId
-      ? await this.prisma.hrmsOnboardingTemplate.findFirst({ where: { id: dto.templateId, workspaceId } })
-      : null;
+    let template: any = null;
+    if (dto.templateId) {
+      template = await this.prisma.hrmsOnboardingTemplate.findFirst({ where: { id: dto.templateId, workspaceId } });
+      if (!template) {
+        throw new BadRequestException({
+          code: 'INVALID_WORKSPACE_REFERENCE',
+          message: 'Invalid templateId for this workspace.',
+        });
+      }
+    }
 
     if (!template) {
       const candidates = await this.prisma.hrmsOnboardingTemplate.findMany({
@@ -192,20 +218,66 @@ export class HrmsOnboardingService {
       ? (template.itemsJson as Array<any>)
       : DEFAULT_ONBOARDING_ITEMS;
 
-    const plan = await this.prisma.hrmsOnboardingPlan.create({
-      data: {
-        workspaceId,
-        employeeId: emp.id,
-        templateId: template?.id || null,
-        status: 'IN_PROGRESS',
-        startDate,
-        targetCompletionDate: dto.targetCompletionDate
-          ? new Date(dto.targetCompletionDate)
-          : new Date(startDate.getTime() + 30 * 86_400_000),
-        probationStatus: emp.status === 'PROBATION' ? 'IN_PROBATION' : 'CONFIRMED',
-        probationEndDate,
-        progressPct: 0,
-      },
+    const linkedPolicyIds = Array.from(
+      new Set(templateItems.map((it) => it?.linkedPolicyId).filter((v): v is string => Boolean(v))),
+    );
+    const linkedProgramIds = Array.from(
+      new Set(templateItems.map((it) => it?.linkedTrainingProgramId).filter((v): v is string => Boolean(v))),
+    );
+    if (this.tenantSecurity && (linkedPolicyIds.length > 0 || linkedProgramIds.length > 0)) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'hrmsWorkforcePolicy', ids: linkedPolicyIds, field: 'linkedPolicyId' },
+        { model: 'hrmsTrainingProgram', ids: linkedProgramIds, field: 'linkedTrainingProgramId' },
+      ]);
+    }
+
+    const { plan, createdEntries } = await this.prisma.$transaction(async (tx) => {
+      const createdPlan = await tx.hrmsOnboardingPlan.create({
+        data: {
+          workspaceId,
+          employeeId: emp.id,
+          templateId: template?.id || null,
+          status: 'IN_PROGRESS',
+          startDate,
+          targetCompletionDate: dto.targetCompletionDate
+            ? new Date(dto.targetCompletionDate)
+            : new Date(startDate.getTime() + 30 * 86_400_000),
+          probationStatus: emp.status === 'PROBATION' ? 'IN_PROBATION' : 'CONFIRMED',
+          probationEndDate,
+          progressPct: 0,
+        },
+      });
+
+      const entries: Array<{ obTask: any; item: any; role: string; assignedToUserId: string | null; dueDate: Date }> = [];
+      for (let i = 0; i < templateItems.length; i++) {
+        const item = templateItems[i];
+        const dueDate = new Date(startDate.getTime() + Number(item.dueDaysOffset ?? (i + 1) * 2) * 86_400_000);
+        const role = String(item.assigneeRole || 'HR').toUpperCase();
+        let assignedToUserId: string | null = null;
+        if (role === 'EMPLOYEE') assignedToUserId = emp.userId || null;
+        else if (role === 'MANAGER') assignedToUserId = emp.primaryManagerEmployee?.userId || emp.reportingManagerId || null;
+        else assignedToUserId = actorId;
+
+        const obTask = await tx.hrmsOnboardingTask.create({
+          data: {
+            workspaceId,
+            planId: createdPlan.id,
+            employeeId: emp.id,
+            title: String(item.title),
+            description: item.description ? String(item.description) : null,
+            phase: String(item.phase || 'DAY_ONE').toUpperCase(),
+            assigneeRole: role,
+            assignedToUserId,
+            dueDate,
+            status: 'PENDING',
+            linkedPolicyId: item.linkedPolicyId || null,
+            linkedTrainingProgramId: item.linkedTrainingProgramId || null,
+            sortOrder: i,
+          },
+        });
+        entries.push({ obTask, item, role, assignedToUserId, dueDate });
+      }
+      return { plan: createdPlan, createdEntries: entries };
     });
 
     // Optional Tasks module integration when subscribed (falls back cleanly when unsubscribed)
@@ -226,33 +298,8 @@ export class HrmsOnboardingService {
     }
 
     const createdTasks: any[] = [];
-    for (let i = 0; i < templateItems.length; i++) {
-      const item = templateItems[i];
-      const dueDate = new Date(startDate.getTime() + Number(item.dueDaysOffset ?? (i + 1) * 2) * 86_400_000);
-      const role = String(item.assigneeRole || 'HR').toUpperCase();
-      let assignedToUserId: string | null = null;
-      if (role === 'EMPLOYEE') assignedToUserId = emp.userId || null;
-      else if (role === 'MANAGER') assignedToUserId = emp.primaryManagerEmployee?.userId || emp.reportingManagerId || null;
-      else assignedToUserId = actorId;
-
-      const obTask = await this.prisma.hrmsOnboardingTask.create({
-        data: {
-          workspaceId,
-          planId: plan.id,
-          employeeId: emp.id,
-          title: String(item.title),
-          description: item.description ? String(item.description) : null,
-          phase: String(item.phase || 'DAY_ONE').toUpperCase(),
-          assigneeRole: role,
-          assignedToUserId,
-          dueDate,
-          status: 'PENDING',
-          linkedPolicyId: item.linkedPolicyId || null,
-          linkedTrainingProgramId: item.linkedTrainingProgramId || null,
-          sortOrder: i,
-        },
-      });
-
+    for (const entry of createdEntries) {
+      const { obTask, item, role, assignedToUserId, dueDate } = entry;
       if (canCreateWorkspaceTasks && item.createWorkspaceTask && defaultTaskStatusId) {
         try {
           const tNum = nextTaskNumber++;
@@ -280,8 +327,8 @@ export class HrmsOnboardingService {
               .create({ data: { workspaceId, taskId: task.id, userId: assignedToUserId, assignedBy: actorId } })
               .catch(() => null);
           }
-          await this.prisma.hrmsOnboardingTask.update({
-            where: { id: obTask.id },
+          await this.prisma.hrmsOnboardingTask.updateMany({
+            where: { id: obTask.id, workspaceId },
             data: { linkedTaskId: task.id },
           });
           obTask.linkedTaskId = task.id;
@@ -326,30 +373,57 @@ export class HrmsOnboardingService {
   }
 
   async updateOnboardingTask(actorId: string, workspaceId: string, taskId: string, dto: UpdateOnboardingTaskDto) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_ONBOARDING_VIEW, {
+    const auth = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_ONBOARDING_VIEW, {
       write: true,
       feature: 'hrms_onboarding',
       allowSelfServiceWhenRestricted: true,
     });
+    const canManage = auth.isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_ONBOARDING_MANAGE));
+    const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
     const task = await this.prisma.hrmsOnboardingTask.findFirst({ where: { id: taskId, workspaceId } });
     if (!task) throw new NotFoundException({ code: 'ONBOARDING_TASK_NOT_FOUND', message: 'Onboarding task not found.' });
+    if (!canManage && task.employeeId !== actorEmp?.id && task.assignedToUserId !== actorId) {
+      throw new ForbiddenException({
+        code: 'ONBOARDING_TASK_ACCESS_DENIED',
+        message: 'You cannot update another employee’s onboarding task.',
+      });
+    }
+    if (this.tenantSecurity && dto.linkedDocumentId) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'hrmsEmployeeDocument', ids: [dto.linkedDocumentId], field: 'linkedDocumentId' },
+      ]);
+    }
 
-    const updated = await this.prisma.hrmsOnboardingTask.update({
-      where: { id: task.id },
-      data: {
-        status: dto.status,
-        notes: dto.notes ?? task.notes,
-        linkedDocumentId: dto.linkedDocumentId ?? task.linkedDocumentId,
-        completedAt: dto.status === 'COMPLETED' ? new Date() : null,
-        completedById: dto.status === 'COMPLETED' ? actorId : null,
-      },
-    });
+    const updated = this.tenantSecurity
+      ? await this.tenantSecurity.atomicUpdateInWorkspace<any>(
+          'hrmsOnboardingTask',
+          task.id,
+          workspaceId,
+          {
+            status: dto.status,
+            notes: dto.notes ?? task.notes,
+            linkedDocumentId: dto.linkedDocumentId ?? task.linkedDocumentId,
+            completedAt: dto.status === 'COMPLETED' ? new Date() : null,
+            completedById: dto.status === 'COMPLETED' ? actorId : null,
+          },
+          { resourceLabel: 'Onboarding task', code: 'ONBOARDING_TASK_NOT_FOUND' },
+        )
+      : await this.prisma.hrmsOnboardingTask.update({
+          where: { id: task.id },
+          data: {
+            status: dto.status,
+            notes: dto.notes ?? task.notes,
+            linkedDocumentId: dto.linkedDocumentId ?? task.linkedDocumentId,
+            completedAt: dto.status === 'COMPLETED' ? new Date() : null,
+            completedById: dto.status === 'COMPLETED' ? actorId : null,
+          },
+        });
 
-    const siblings = await this.prisma.hrmsOnboardingTask.findMany({ where: { planId: task.planId } });
+    const siblings = await this.prisma.hrmsOnboardingTask.findMany({ where: { workspaceId, planId: task.planId } });
     const done = siblings.filter((s) => s.status === 'COMPLETED' || s.status === 'SKIPPED').length;
     const progressPct = siblings.length > 0 ? Math.round((done / siblings.length) * 100) : 100;
-    await this.prisma.hrmsOnboardingPlan.update({
-      where: { id: task.planId },
+    await this.prisma.hrmsOnboardingPlan.updateMany({
+      where: { id: task.planId, workspaceId },
       data: {
         progressPct,
         status: progressPct === 100 ? 'COMPLETED' : 'IN_PROGRESS',
@@ -371,24 +445,44 @@ export class HrmsOnboardingService {
   }
 
   async submitPreJoiningForm(actorId: string, workspaceId: string, planId: string, dto: SubmitPreJoiningFormDto) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_ONBOARDING_VIEW, {
+    const auth = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_ONBOARDING_VIEW, {
       write: true,
       feature: 'hrms_onboarding',
       allowSelfServiceWhenRestricted: true,
     });
+    const canManage = auth.isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_ONBOARDING_MANAGE));
+    const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
     const plan = await this.prisma.hrmsOnboardingPlan.findFirst({ where: { id: planId, workspaceId } });
     if (!plan) throw new NotFoundException({ code: 'ONBOARDING_PLAN_NOT_FOUND', message: 'Onboarding plan not found.' });
-    return this.prisma.hrmsOnboardingPlan.update({
-      where: { id: plan.id },
-      data: {
-        preJoiningFormJson: {
-          ...((plan.preJoiningFormJson as Record<string, unknown>) || {}),
-          ...dto.formData,
-          submittedById: actorId,
-          submittedAt: new Date().toISOString(),
-        } as Prisma.InputJsonValue,
-      },
+    if (!canManage && plan.employeeId !== actorEmp?.id) {
+      throw new ForbiddenException({
+        code: 'PRE_JOINING_ACCESS_DENIED',
+        message: 'You cannot submit pre-joining details for another employee.',
+      });
+    }
+    const formPayload = {
+      ...((plan.preJoiningFormJson as Record<string, unknown>) || {}),
+      ...dto.formData,
+      submittedById: actorId,
+      submittedAt: new Date().toISOString(),
+    } as Prisma.InputJsonValue;
+    if (this.tenantSecurity) {
+      return this.tenantSecurity.atomicUpdateInWorkspace<any>(
+        'hrmsOnboardingPlan',
+        plan.id,
+        workspaceId,
+        { preJoiningFormJson: formPayload },
+        { resourceLabel: 'Onboarding plan', code: 'ONBOARDING_PLAN_NOT_FOUND' },
+      );
+    }
+    const updatedPreJoining = await this.prisma.hrmsOnboardingPlan.updateMany({
+      where: { id: plan.id, workspaceId },
+      data: { preJoiningFormJson: formPayload },
     });
+    if (updatedPreJoining.count === 0) {
+      throw new NotFoundException({ code: 'ONBOARDING_PLAN_NOT_FOUND', message: 'Onboarding plan not found.' });
+    }
+    return this.prisma.hrmsOnboardingPlan.findFirstOrThrow({ where: { id: plan.id, workspaceId } });
   }
 
   async submitProbationReview(actorId: string, workspaceId: string, planId: string, dto: SubmitProbationReviewDto) {
@@ -405,10 +499,14 @@ export class HrmsOnboardingService {
     if (!plan) throw new NotFoundException({ code: 'ONBOARDING_PLAN_NOT_FOUND', message: 'Onboarding plan not found.' });
     const canManage =
       auth.isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_ONBOARDING_MANAGE));
+    // Maker-checker invariant: even HR managers cannot review/confirm their own probation
+    if (plan.employee?.userId === actorId && !auth.isOwner) {
+      throw new ForbiddenException({
+        code: 'SELF_PROBATION_REVIEW_FORBIDDEN',
+        message: 'You cannot submit or approve a probation decision for yourself.',
+      });
+    }
     if (!canManage) {
-      if (plan.employee.userId === actorId) {
-        throw new BadRequestException({ code: 'SELF_PROBATION_REVIEW_FORBIDDEN', message: 'You cannot submit a probation decision for yourself.' });
-      }
       const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
       if (visible !== null && !visible.includes(plan.employeeId)) {
         throw new NotFoundException({ code: 'ONBOARDING_PLAN_NOT_FOUND', message: 'Onboarding plan not found in your team scope.' });
@@ -428,13 +526,14 @@ export class HrmsOnboardingService {
 
     const routeForApproval = !canManage || Boolean(dto.submitForApproval);
     if (routeForApproval && this.approvalEngine) {
-      const updated = await this.prisma.hrmsOnboardingPlan.update({
-        where: { id: plan.id },
+      await this.prisma.hrmsOnboardingPlan.updateMany({
+        where: { id: plan.id, workspaceId },
         data: {
           probationStatus: 'PENDING_REVIEW',
           probationReviewJson: reviewPayload as Prisma.InputJsonValue,
         },
       });
+      let updated = await this.prisma.hrmsOnboardingPlan.findFirstOrThrow({ where: { id: plan.id, workspaceId } });
       try {
         const req = await this.approvalEngine.submit(actorId, {
           workspaceId,
@@ -451,10 +550,11 @@ export class HrmsOnboardingService {
           skipReadiness: true,
         });
         if (req?.id) {
-          await this.prisma.hrmsOnboardingPlan.update({
-            where: { id: plan.id },
+          await this.prisma.hrmsOnboardingPlan.updateMany({
+            where: { id: plan.id, workspaceId },
             data: { approvalRequestId: req.id },
           });
+          updated = await this.prisma.hrmsOnboardingPlan.findFirstOrThrow({ where: { id: plan.id, workspaceId } });
         }
       } catch {
         // Direct apply remains available
@@ -485,46 +585,52 @@ export class HrmsOnboardingService {
     const decision = String(reviewPayload.decision || 'CONFIRM');
     const nextProbStatus = decision === 'CONFIRM' ? 'CONFIRMED' : decision === 'EXTEND' ? 'EXTENDED' : 'TERMINATED';
 
-    const updated = await this.prisma.hrmsOnboardingPlan.update({
-      where: { id: plan.id },
-      data: {
-        probationStatus: nextProbStatus,
-        probationEndDate: decision === 'EXTEND' && reviewPayload.extendedUntilDate ? new Date(reviewPayload.extendedUntilDate) : plan.probationEndDate,
-        probationReviewJson: reviewPayload as Prisma.InputJsonValue,
-      },
-    });
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const planRes = await tx.hrmsOnboardingPlan.updateMany({
+        where: { id: plan.id, workspaceId: plan.workspaceId },
+        data: {
+          probationStatus: nextProbStatus,
+          probationEndDate: decision === 'EXTEND' && reviewPayload.extendedUntilDate ? new Date(reviewPayload.extendedUntilDate) : plan.probationEndDate,
+          probationReviewJson: reviewPayload as Prisma.InputJsonValue,
+        },
+      });
+      if (planRes.count === 0) {
+        throw new NotFoundException({ code: 'ONBOARDING_PLAN_NOT_FOUND', message: 'Onboarding plan not found.' });
+      }
 
-    if (decision === 'CONFIRM') {
-      await this.prisma.employee.update({
-        where: { id: plan.employeeId },
-        data: { status: 'ACTIVE', confirmationDate: new Date() },
-      });
-      await this.prisma.hrmsEmploymentHistory.create({
-        data: {
-          workspaceId: plan.workspaceId,
-          employeeId: plan.employeeId,
-          changeType: 'PROBATION_CONFIRMED',
-          effectiveDate: new Date(),
-          reason: reviewPayload.evaluationNotes || 'Probation confirmed',
-          actorId: actorId || undefined,
-        },
-      });
-    } else if (decision === 'EXTEND' && reviewPayload.extendedUntilDate) {
-      await this.prisma.employee.update({
-        where: { id: plan.employeeId },
-        data: { probationEndDate: new Date(reviewPayload.extendedUntilDate) },
-      });
-      await this.prisma.hrmsEmploymentHistory.create({
-        data: {
-          workspaceId: plan.workspaceId,
-          employeeId: plan.employeeId,
-          changeType: 'PROBATION_EXTENDED',
-          effectiveDate: new Date(),
-          reason: reviewPayload.evaluationNotes || 'Probation extended',
-          actorId: actorId || undefined,
-        },
-      });
-    }
+      if (decision === 'CONFIRM') {
+        await tx.employee.updateMany({
+          where: { id: plan.employeeId, workspaceId: plan.workspaceId, deletedAt: null },
+          data: { status: 'ACTIVE', confirmationDate: new Date() },
+        });
+        await tx.hrmsEmploymentHistory.create({
+          data: {
+            workspaceId: plan.workspaceId,
+            employeeId: plan.employeeId,
+            changeType: 'PROBATION_CONFIRMED',
+            effectiveDate: new Date(),
+            reason: reviewPayload.evaluationNotes || 'Probation confirmed',
+            actorId: actorId || undefined,
+          },
+        });
+      } else if (decision === 'EXTEND' && reviewPayload.extendedUntilDate) {
+        await tx.employee.updateMany({
+          where: { id: plan.employeeId, workspaceId: plan.workspaceId, deletedAt: null },
+          data: { probationEndDate: new Date(reviewPayload.extendedUntilDate) },
+        });
+        await tx.hrmsEmploymentHistory.create({
+          data: {
+            workspaceId: plan.workspaceId,
+            employeeId: plan.employeeId,
+            changeType: 'PROBATION_EXTENDED',
+            effectiveDate: new Date(),
+            reason: reviewPayload.evaluationNotes || 'Probation extended',
+            actorId: actorId || undefined,
+          },
+        });
+      }
+      return tx.hrmsOnboardingPlan.findFirstOrThrow({ where: { id: plan.id, workspaceId: plan.workspaceId } });
+    });
 
     await this.audit.log({
       workspaceId: plan.workspaceId,

@@ -86,7 +86,7 @@ export function ArchiveView({scope: propScope}: Props): React.JSX.Element {
         )}
         refreshing={query.refreshing}
         onRefresh={query.refresh}
-        contentContainerStyle={items.length === 0 ? styles.emptyContainer : undefined}
+        contentContainerStyle={items.length === 0 ? styles.emptyContainer : styles.listContent}
         ListEmptyComponent={<ScreenState kind="empty" message="No archived tasks." />}
         style={{backgroundColor: tokens.canvas}}
       />
@@ -97,6 +97,7 @@ export function ArchiveView({scope: propScope}: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  selectRow: {flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: spacing.sm, paddingTop: spacing.xs},
+  selectRow: {flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: spacing.sm, paddingTop: spacing.xs, width: '100%', maxWidth: 760, alignSelf: 'center'},
+  listContent: {width: '100%', maxWidth: 760, alignSelf: 'center', paddingBottom: spacing['2xl']},
   emptyContainer: {flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
 });

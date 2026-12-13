@@ -329,14 +329,17 @@ export class CreateWidgetDto {
 
   @ApiPropertyOptional({ description: 'Query configuration JSON' })
   @IsOptional()
+  @IsObject()
   queryConfig?: Record<string, any>;
 
   @ApiPropertyOptional({ description: 'Display configuration JSON' })
   @IsOptional()
+  @IsObject()
   displayConfig?: Record<string, any>;
 
   @ApiPropertyOptional({ description: 'Layout coordinate config e.g. { x, y, w, h }' })
   @IsOptional()
+  @IsObject()
   layoutConfig?: Record<string, any>;
 
   @ApiPropertyOptional({ description: 'Sort order index', default: 0 })
@@ -353,14 +356,17 @@ export class UpdateWidgetDto {
 
   @ApiPropertyOptional({ description: 'Query configuration' })
   @IsOptional()
+  @IsObject()
   queryConfig?: Record<string, any>;
 
   @ApiPropertyOptional({ description: 'Display configuration' })
   @IsOptional()
+  @IsObject()
   displayConfig?: Record<string, any>;
 
   @ApiPropertyOptional({ description: 'Layout configuration' })
   @IsOptional()
+  @IsObject()
   layoutConfig?: Record<string, any>;
 
   @ApiPropertyOptional({ description: 'Sort order index' })

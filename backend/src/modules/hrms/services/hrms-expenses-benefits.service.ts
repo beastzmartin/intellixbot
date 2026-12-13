@@ -13,6 +13,7 @@ import { PlatformStorageService } from '../../integrations/platform-storage.serv
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
+import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
 import { D, buildLoanSchedule, roundMoney, toMoneyString } from '../domain/payroll-calculator';
 import {
   CreateExpenseClaimDto,
@@ -44,6 +45,7 @@ export class HrmsExpensesBenefitsService {
     @Inject(forwardRef(() => ApprovalEngineService))
     private readonly approvalEngine?: ApprovalEngineService,
     @Optional() private readonly notifications?: NotificationEngineService,
+    @Optional() private readonly tenantSecurity?: TenantSecurityService,
   ) {}
 
   async ensureDefaultExpenseCategories(workspaceId: string) {
@@ -119,7 +121,16 @@ export class HrmsExpensesBenefitsService {
     };
 
     const row = dto.id
-      ? await this.prisma.hrmsExpenseCategory.update({ where: { id: dto.id }, data })
+      ? this.tenantSecurity
+        ? await this.tenantSecurity.atomicUpdateInWorkspace<any>('hrmsExpenseCategory', dto.id, workspaceId, data, {
+            resourceLabel: 'Expense category',
+            code: 'EXPENSE_CATEGORY_NOT_FOUND',
+          })
+        : await (async () => {
+            const existingCat = await this.prisma.hrmsExpenseCategory.findFirst({ where: { id: dto.id, workspaceId } });
+            if (!existingCat) throw new NotFoundException({ code: 'EXPENSE_CATEGORY_NOT_FOUND', message: 'Expense category not found.' });
+            return this.prisma.hrmsExpenseCategory.update({ where: { id: existingCat.id }, data });
+          })()
       : await this.prisma.hrmsExpenseCategory.upsert({
           where: { workspaceId_code: { workspaceId, code } },
           create: { workspaceId, ...data },
@@ -223,8 +234,14 @@ export class HrmsExpensesBenefitsService {
     if (!targetEmpId) {
       throw new BadRequestException({ code: 'EMPLOYEE_PROFILE_REQUIRED', message: 'No employee profile linked to your account.' });
     }
-    if (me && targetEmpId !== me.id && auth.matchedPermission === PermissionKey.HRMS_EXPENSES_APPLY && !auth.isOwner) {
+    if ((!me || targetEmpId !== me.id) && auth.matchedPermission === PermissionKey.HRMS_EXPENSES_APPLY && !auth.isOwner) {
       throw new ForbiddenException({ code: 'EXPENSE_SELF_ONLY', message: 'You can only submit expense claims for yourself.' });
+    }
+    if (!auth.isOwner && (!me || targetEmpId !== me.id)) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null && !visible.includes(targetEmpId)) {
+        throw new ForbiddenException({ code: 'EXPENSE_SCOPE_DENIED', message: 'You cannot submit expense claims outside your authorized scope.' });
+      }
     }
 
     const [employee, category] = await Promise.all([
@@ -473,11 +490,22 @@ export class HrmsExpensesBenefitsService {
     const me = selfOnly ? await this.access.resolveActorEmployee(actorId, workspaceId) : null;
     if (selfOnly && !me) return [];
 
+    const visibleIds = selfOnly
+      ? [me!.id]
+      : await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+    if (visibleIds !== null && visibleIds.length === 0) return [];
+    if (filters?.employeeId && visibleIds !== null && !visibleIds.includes(filters.employeeId)) {
+      return [];
+    }
+
     const rows = await this.prisma.hrmsLoanAdvance.findMany({
       where: {
         workspaceId,
-        ...(selfOnly && me ? { employeeId: me.id } : {}),
-        ...(filters?.employeeId && !selfOnly ? { employeeId: filters.employeeId } : {}),
+        ...(filters?.employeeId
+          ? { employeeId: filters.employeeId }
+          : visibleIds !== null
+            ? { employeeId: { in: visibleIds } }
+            : {}),
         ...(filters?.status && filters.status !== 'ALL' ? { status: filters.status } : {}),
       },
       include: {
@@ -519,8 +547,14 @@ export class HrmsExpensesBenefitsService {
     if (!targetEmpId) {
       throw new BadRequestException({ code: 'EMPLOYEE_PROFILE_REQUIRED', message: 'Employee profile is required.' });
     }
-    if (me && targetEmpId !== me.id && auth.matchedPermission === PermissionKey.HRMS_EXPENSES_APPLY && !auth.isOwner) {
+    if ((!me || targetEmpId !== me.id) && auth.matchedPermission === PermissionKey.HRMS_EXPENSES_APPLY && !auth.isOwner) {
       throw new ForbiddenException({ code: 'LOAN_SELF_ONLY', message: 'You can only request a salary advance or loan for yourself.' });
+    }
+    if (!auth.isOwner && (!me || targetEmpId !== me.id)) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null && !visible.includes(targetEmpId)) {
+        throw new ForbiddenException({ code: 'LOAN_SCOPE_DENIED', message: 'You cannot request a salary advance or loan outside your authorized scope.' });
+      }
     }
 
     const employee = await this.prisma.employee.findFirst({ where: { id: targetEmpId, workspaceId, deletedAt: null } });
@@ -741,17 +775,22 @@ export class HrmsExpensesBenefitsService {
     );
     const selfOnly = auth.matchedPermission === PermissionKey.HRMS_EXPENSES_APPLY;
     const me = selfOnly ? await this.access.resolveActorEmployee(actorId, workspaceId) : null;
+    const visibleIds = selfOnly
+      ? [me?.id || '__none__']
+      : await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
 
     const [plans, enrollments] = await Promise.all([
       this.prisma.hrmsBenefitPlan.findMany({
         where: { workspaceId, deletedAt: null },
         orderBy: { name: 'asc' },
       }),
-      this.prisma.hrmsEmployeeBenefitEnrollment.findMany({
-        where: {
-          workspaceId,
-          ...(selfOnly ? { employeeId: me?.id || '__none__' } : {}),
-        },
+      visibleIds !== null && visibleIds.length === 0
+        ? Promise.resolve([])
+        : this.prisma.hrmsEmployeeBenefitEnrollment.findMany({
+            where: {
+              workspaceId,
+              ...(visibleIds !== null ? { employeeId: { in: visibleIds } } : {}),
+            },
         include: {
           employee: { select: { id: true, employeeCode: true, fullName: true } },
           benefitPlan: { select: { id: true, code: true, name: true, benefitType: true, providerName: true } },
@@ -798,7 +837,16 @@ export class HrmsExpensesBenefitsService {
     };
 
     const row = dto.id
-      ? await this.prisma.hrmsBenefitPlan.update({ where: { id: dto.id }, data })
+      ? this.tenantSecurity
+        ? await this.tenantSecurity.atomicUpdateInWorkspace<any>('hrmsBenefitPlan', dto.id, workspaceId, data, {
+            resourceLabel: 'Benefit plan',
+            code: 'BENEFIT_PLAN_NOT_FOUND',
+          })
+        : await (async () => {
+            const existingPlan = await this.prisma.hrmsBenefitPlan.findFirst({ where: { id: dto.id, workspaceId } });
+            if (!existingPlan) throw new NotFoundException({ code: 'BENEFIT_PLAN_NOT_FOUND', message: 'Benefit plan not found.' });
+            return this.prisma.hrmsBenefitPlan.update({ where: { id: existingPlan.id }, data });
+          })()
       : await this.prisma.hrmsBenefitPlan.upsert({
           where: { workspaceId_code: { workspaceId, code } },
           create: { workspaceId, ...data },
@@ -809,7 +857,7 @@ export class HrmsExpensesBenefitsService {
   }
 
   async enrollEmployeeBenefit(actorId: string, workspaceId: string, dto: EnrollEmployeeBenefitDto) {
-    await this.access.assertPayrollAccess(
+    const auth = await this.access.assertPayrollAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_LOANS_MANAGE, PermissionKey.HRMS_COMPENSATION_MANAGE],
@@ -822,6 +870,15 @@ export class HrmsExpensesBenefitsService {
     ]);
     if (!employee) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
     if (!plan) throw new NotFoundException({ code: 'BENEFIT_PLAN_NOT_FOUND', message: 'Benefit plan not found.' });
+    if (!auth.isOwner && auth.scope !== PermissionScope.ALL) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+      if (visible !== null && !visible.includes(employee.id)) {
+        throw new ForbiddenException({
+          code: 'BENEFIT_SCOPE_DENIED',
+          message: 'You cannot enroll employees outside your authorized scope.',
+        });
+      }
+    }
 
     // Validate eligibility rules if configured
     const rules = (plan.eligibilityRules as Record<string, any> | null) || null;

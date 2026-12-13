@@ -12,7 +12,7 @@ import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
@@ -411,7 +411,12 @@ export function AttendancePolicyScreen({navigation}: Props): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   rowWrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
   topGap: {marginTop: spacing.xs},
   ruleBlock: {gap: 2, paddingVertical: spacing.xs},

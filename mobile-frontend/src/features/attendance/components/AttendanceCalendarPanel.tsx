@@ -16,7 +16,7 @@ import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {useDisplayPrefs} from '../../../i18n';
 import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline/outboxQueue';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -255,25 +255,25 @@ export function AttendanceCalendarPanel({
   const cellStyleFor = (cell: CalendarDayCell): {bg: string; fg: string; border: string} => {
     if (cell.isFuture) {
       return {
-        bg: tokens.canvas,
+        bg: cell.scheduledToWork ? tokens.surface : 'transparent',
         fg: tokens.textMuted,
-        border: cell.scheduledToWork ? tokens.hairline : 'transparent',
+        border: 'transparent',
       };
     }
     const sem = attendanceStatusSemantic(cell.primaryStatus);
     if (sem === 'success') {
-      return {bg: tokens.semanticSuccessSurface, fg: tokens.semanticSuccess, border: tokens.semanticSuccess};
+      return {bg: tokens.semanticSuccessSurface, fg: tokens.semanticSuccess, border: 'transparent'};
     }
     if (sem === 'warning') {
-      return {bg: tokens.semanticWarningSurface, fg: tokens.semanticWarning, border: tokens.semanticWarning};
+      return {bg: tokens.semanticWarningSurface, fg: tokens.semanticWarning, border: 'transparent'};
     }
     if (sem === 'danger') {
-      return {bg: tokens.semanticDangerSurface, fg: tokens.semanticDanger, border: tokens.semanticDanger};
+      return {bg: tokens.semanticDangerSurface, fg: tokens.semanticDanger, border: 'transparent'};
     }
     if (sem === 'info') {
-      return {bg: tokens.semanticInfoSurface, fg: tokens.semanticInfo, border: tokens.semanticInfo};
+      return {bg: tokens.semanticInfoSurface, fg: tokens.semanticInfo, border: 'transparent'};
     }
-    return {bg: tokens.surfaceElevated, fg: tokens.textSecondary, border: tokens.hairline};
+    return {bg: tokens.surfaceTertiary, fg: tokens.textSecondary, border: 'transparent'};
   };
 
   const localDayOffline = useMemo(() => {
@@ -446,12 +446,12 @@ export function AttendanceCalendarPanel({
                     onPress={() => void openCellDetail(cell)}
                     accessibilityRole="button"
                     accessibilityLabel={`${cell.dateKey}, ${cell.isFuture ? 'Upcoming shift' : attendanceStatusLabel(cell.primaryStatus)}`}
-                    style={[
+                    style={({pressed}) => [
                       styles.cell,
                       {
-                        backgroundColor: cStyle.bg,
+                        backgroundColor: pressed ? tokens.surfacePressed : cStyle.bg,
                         borderColor: cell.isToday ? tokens.brandFill : cStyle.border,
-                        borderWidth: cell.isToday ? 2 : 1,
+                        borderWidth: cell.isToday ? 2 : 0,
                         opacity: active ? 1 : 0.25,
                       },
                     ]}
@@ -516,7 +516,10 @@ export function AttendanceCalendarPanel({
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={`${mName} ${jumpYear}`}
-                  style={[styles.monthTile, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+                  style={({pressed}) => [
+                    styles.monthTile,
+                    {backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary},
+                  ]}
                 >
                   <Text variant="labelSm">{mName}</Text>
                 </Pressable>
@@ -556,7 +559,7 @@ export function AttendanceCalendarPanel({
             </View>
 
             {/* Shift, Policy & Payroll Lock Meta */}
-            <View style={[styles.detailCard, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+            <View style={[styles.detailCard, {backgroundColor: tokens.surfaceSecondary}]}>
               <Text variant="labelSm">
                 Shift: {selectedCell.shift.name} ({selectedCell.shift.startTime} – {selectedCell.shift.endTime})
               </Text>
@@ -568,7 +571,7 @@ export function AttendanceCalendarPanel({
             </View>
 
             {/* Hours, Breaks & Punches */}
-            <View style={[styles.detailCard, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+            <View style={[styles.detailCard, {backgroundColor: tokens.surfaceSecondary}]}>
               <Text variant="labelSm">Punches & Working Breakdown</Text>
               <Text variant="numericTabular" color="primary">
                 Check-in:{' '}
@@ -684,7 +687,10 @@ export function AttendanceCalendarPanel({
                     onPress={() => setTimePickerTarget('in')}
                     accessibilityRole="button"
                     accessibilityLabel="Pick requested check-in time"
-                    style={[styles.timePickerRow, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+                    style={({pressed}) => [
+                      styles.timePickerRow,
+                      {backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary},
+                    ]}
                   >
                     <View>
                       <Text variant="caption" color="secondary">Check-in</Text>
@@ -696,7 +702,10 @@ export function AttendanceCalendarPanel({
                     onPress={() => setTimePickerTarget('out')}
                     accessibilityRole="button"
                     accessibilityLabel="Pick requested check-out time"
-                    style={[styles.timePickerRow, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+                    style={({pressed}) => [
+                      styles.timePickerRow,
+                      {backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary},
+                    ]}
                   >
                     <View>
                       <Text variant="caption" color="secondary">Check-out</Text>
@@ -864,20 +873,18 @@ const styles = StyleSheet.create({
   monthTile: {
     width: '30%',
     minHeight: sizes.control.md,
-    borderWidth: hairlineWidth,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
   spaceBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm},
   rowGap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, alignItems: 'center'},
-  detailCard: {borderWidth: hairlineWidth, borderRadius: radius.md, padding: spacing.sm, gap: 4},
+  detailCard: {borderRadius: radius.md, padding: spacing.md, gap: 4},
   timelineWrap: {gap: 2},
   corrForm: {gap: spacing.sm, paddingTop: spacing.xs},
   timePickerRow: {
     flex: 1,
-    minHeight: 48,
-    borderWidth: hairlineWidth,
+    minHeight: sizes.control.md,
     borderRadius: radius.md,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,

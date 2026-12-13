@@ -924,20 +924,21 @@ export class ProjectAccessService {
             addedBy: actorId || null,
           },
         });
-        await this.prisma.projectMemberHistory.create({
-          data: {
-            workspaceId: project.workspaceId,
-            projectId,
-            userId: uid,
-            actorId: actorId || null,
-            action: 'DEPARTMENT_INHERITED',
-            newRole: info.role,
-            source: 'DEPARTMENT',
-            departmentId: info.departmentIds[0],
-          },
-        });
+          await this.prisma.projectMemberHistory.create({
+            data: {
+              workspaceId: project.workspaceId,
+              projectId,
+              userId: uid,
+              actorId: actorId || null,
+              action: 'DEPARTMENT_INHERITED',
+              newRole: info.role,
+              source: 'DEPARTMENT',
+              departmentId: info.departmentIds[0],
+            },
+          });
+          await this.authz?.invalidateAndNotify?.(project.workspaceId, uid, actorId, 'PROJECT_ACCESS_GRANTED', true);
+        }
       }
-    }
   }
 
   /**

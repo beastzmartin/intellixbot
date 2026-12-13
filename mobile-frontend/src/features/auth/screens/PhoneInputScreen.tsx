@@ -1,41 +1,29 @@
 /**
- * Phone number entry for WhatsApp OTP sign-in.
- *
- * Accepts international phone numbers, normalises to E.164 via
- * libphonenumber-js before sending to the backend.
- *
- * The submit button is disabled until libphonenumber-js validates the number,
- * preventing malformed requests.
+ * Standalone phone number entry screen for WhatsApp OTP sign-in (retained with
+ * unified 'IN' default and Graphite 2.0 Notice styling; primary sign-in routes
+ * through unified LoginScreen).
  */
 
 import React, {useState} from 'react';
-import {
-  View,
-  ScrollView,
-  KeyboardAvoidingView,
-  Platform,
-  StyleSheet,
-} from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import {KeyboardAvoidingView, Platform, ScrollView, StyleSheet} from 'react-native';
+import {SafeAreaView} from 'react-native-safe-area-context';
 
+import {Notice} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
 import {Text} from '../../../design/components/Text';
-import {useTheme} from '../../../design/theme';
-import {PhoneInput} from '../components/PhoneInput';
-import type {PhoneInputValue} from '../components/PhoneInput';
+import {spacing, useTheme} from '../../../design/theme';
+import {
+  createEmptyPhoneValue,
+  PhoneInput,
+  type PhoneInputValue,
+} from '../components/PhoneInput';
 import {useAuthFlow} from '../hooks/useAuthFlow';
 
 export function PhoneInputScreen(): React.JSX.Element {
   const tokens = useTheme();
-  const insets = useSafeAreaInsets();
   const {state, actions} = useAuthFlow();
 
-  const [phoneValue, setPhoneValue] = useState<PhoneInputValue>({
-    nationalNumber: '',
-    e164: null,
-    isValid: false,
-    countryCode: 'US',
-  });
+  const [phoneValue, setPhoneValue] = useState<PhoneInputValue>(() => createEmptyPhoneValue());
 
   const handleSubmit = () => {
     if (phoneValue.e164 != null) {
@@ -43,93 +31,72 @@ export function PhoneInputScreen(): React.JSX.Element {
     }
   };
 
-  const isSending =
-    state.phase === 'otp-sending' || state.submitting;
+  const isSending = state.phase === 'otp-sending' || state.submitting;
 
   return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    <SafeAreaView
+      edges={['top', 'bottom', 'left', 'right']}
+      style={[styles.flex, {backgroundColor: tokens.canvas}]}
     >
-      <ScrollView
-        contentContainerStyle={[
-          styles.container,
-          {
-            backgroundColor: tokens.canvas,
-            paddingTop: insets.top + 16,
-            paddingBottom: insets.bottom + 24,
-          },
-        ]}
-        keyboardShouldPersistTaps="handled"
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        {/* Back */}
-        <Button
-          variant="ghost"
-          size="sm"
-          label="Back"
-          icon="arrow-left"
-          onPress={actions.goBack}
-          style={styles.backButton}
-          accessibilityHint="Go back to sign-in method selection"
-        />
+        <ScrollView
+          contentContainerStyle={styles.container}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Button
+            variant="ghost"
+            size="sm"
+            label="Back"
+            icon="arrow-left"
+            onPress={actions.goBack}
+            style={styles.backButton}
+            accessibilityHint="Go back to sign-in method selection"
+          />
 
-        <View style={styles.content}>
-          <Text variant="headingLg" color="primary" style={styles.title}>
+          <Text variant="titleScreen" color="primary" accessibilityRole="header">
             Enter your phone number
-          </Text>
-          <Text variant="bodyMd" color="secondary" style={styles.subtitle}>
-            We'll send a verification code via WhatsApp.
           </Text>
 
           <PhoneInput
+            label="WhatsApp number"
             value={phoneValue}
             onChangeValue={setPhoneValue}
+            hint="We’ll send a 6-digit verification code via WhatsApp."
             disabled={isSending}
             autoFocus
-            style={styles.input}
+            onSubmitEditing={handleSubmit}
           />
 
-          {state.error != null && (
-            <Text
-              variant="caption"
-              color="danger"
-              style={styles.error}
-              accessibilityLiveRegion="polite"
-              accessibilityRole="alert"
-            >
-              {state.error}
-            </Text>
-          )}
+          {state.error != null && <Notice tone="danger" text={state.error} />}
 
           <Button
             variant="primary"
             size="lg"
-            label="Send Code"
+            fullWidth
+            label="Send WhatsApp code"
             onPress={handleSubmit}
             loading={isSending}
             disabled={!phoneValue.isValid || isSending}
-            style={styles.submitButton}
           />
-
-          <Text variant="caption" color="muted" style={styles.disclaimer}>
-            By continuing you agree to receive a WhatsApp message. Standard
-            messaging rates may apply.
-          </Text>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  container: {flexGrow: 1, paddingHorizontal: 24},
-  backButton: {alignSelf: 'flex-start', marginBottom: 8},
-  content: {flex: 1, gap: 16},
-  title: {marginTop: 8},
-  subtitle: {marginBottom: 8},
-  input: {marginVertical: 8},
-  error: {textAlign: 'center'},
-  submitButton: {marginTop: 8},
-  disclaimer: {textAlign: 'center', marginTop: 8},
+  container: {
+    flexGrow: 1,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.base,
+    gap: spacing.base,
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
+  },
+  backButton: {alignSelf: 'flex-start'},
 });

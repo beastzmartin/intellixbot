@@ -15,6 +15,7 @@ import {
   Max,
   ValidateNested,
   IsInt,
+  IsObject,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -567,6 +568,7 @@ export class AssignProjectDepartmentsDto {
 
 export class UpdateMemberCustomPermissionsDto {
   @IsOptional()
+  @IsObject()
   permissions!: Record<string, boolean>;
 }
 
@@ -1006,6 +1008,7 @@ export class ProjectNotificationPreferenceDto {
   frequency?: string;
 
   @IsOptional()
+  @IsObject()
   events?: Record<string, boolean>;
 }
 

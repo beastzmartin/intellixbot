@@ -26,7 +26,7 @@ import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {queryWorkspaceTasks} from '../../tasks/api/collaboration';
 import {sortOrderForMove} from '../../tasks/collab/structureOps';
@@ -433,8 +433,15 @@ function Small({label, a11y, onPress, disabled, danger}: {label: string; a11y?: 
 }
 
 const styles = StyleSheet.create({
-  body: {padding: spacing.base, gap: spacing.xs, paddingBottom: spacing.xl * 2},
-  node: {borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.sm, marginBottom: 4},
+  body: {
+    padding: spacing.base,
+    gap: spacing.xs,
+    paddingBottom: spacing.xl * 2,
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
+  node: {borderBottomWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.sm, marginBottom: 4},
   nodeHead: {flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.xs},
   flex: {flex: 1},
   actions: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 2},

@@ -16,17 +16,19 @@ import {FlatList, RefreshControl, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import type {ScopedWriteResult} from '../../../api/scoped';
-import {Chips, Field, SheetModal} from '../../../components/forms';
 import {SyncNotice} from '../../../components/SyncNotice';
 import {ActionMenuSheet, ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
 import {IconButton} from '../../../design/components/IconButton';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {Sheet} from '../../../design/components/Sheet';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
+import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {TasksStackParamList} from '../../../navigation/types';
@@ -100,6 +102,7 @@ export function SavedViewsScreen({navigation}: NativeStackScreenProps<TasksStack
       <FlatList
         data={views}
         keyExtractor={v => v.id}
+        contentContainerStyle={styles.listContent}
         refreshControl={<RefreshControl refreshing={q.refreshing} onRefresh={q.refresh} />}
         ListHeaderComponent={
           <View>
@@ -215,13 +218,36 @@ function ViewForm({view, busy, onClose, onSave}: {view: SavedView | null; busy: 
   const [name, setName] = useState(view?.name ?? '');
   const [type, setType] = useState<(typeof VIEW_TYPES)[number]>(((VIEW_TYPES as ReadonlyArray<string>).includes(view?.viewType ?? '') ? view?.viewType : 'LIST') as (typeof VIEW_TYPES)[number]);
   return (
-    <SheetModal visible title={view == null ? 'New view' : 'Edit view'} onClose={onClose} actionLabel="Save" busy={busy} onAction={() => name.trim().length >= 1 && onSave(name.trim(), type)}>
-      <Field label="Name" value={name} onChangeText={setName} maxLength={100} />
-      <Chips label="Layout" options={VIEW_TYPES.map(t => ({value: t, label: presetLabel(t)}))} value={type} onChange={setType} />
-      <Text variant="caption" color="muted">
-        Filters are kept from the web editor; on the phone you choose the name and layout.
-      </Text>
-    </SheetModal>
+    <Sheet
+      title={view == null ? 'New view' : 'Edit view'}
+      onClose={onClose}
+      footer={
+        <View style={styles.sheetFooter}>
+          <Button
+            label="Save"
+            size="lg"
+            loading={busy}
+            disabled={busy || name.trim().length < 1}
+            onPress={() => name.trim().length >= 1 && onSave(name.trim(), type)}
+          />
+        </View>
+      }
+    >
+      <View style={styles.pad}>
+        <TextField label="Name" value={name} onChangeText={setName} maxLength={100} />
+        <Text variant="labelSm" color="secondary" style={styles.fieldLabel}>
+          Layout
+        </Text>
+        <View style={styles.chipRow}>
+          {VIEW_TYPES.map(t => (
+            <Chip key={t} label={presetLabel(t)} selected={type === t} onPress={() => setType(t)} />
+          ))}
+        </View>
+        <Text variant="caption" color="muted">
+          Filters are kept from the web editor; on the phone you choose the name and layout.
+        </Text>
+      </View>
+    </Sheet>
   );
 }
 
@@ -305,18 +331,28 @@ export function ViewTasksScreen({route}: NativeStackScreenProps<TasksStackParamL
           <Text variant="caption" color="muted">
             {total} task{total === 1 ? '' : 's'} · sorted by due date
           </Text>
-          <Chips
-            label="Order"
-            options={[{value: 'asc', label: 'Soonest first'}, {value: 'desc', label: 'Latest first'}]}
-            value={direction}
-            disabled={!online}
-            onChange={v => void saveTablePreference(scope, {contextKey, viewMode: 'LIST', sortDirection: v, sortBy: 'dueDate'}).then(() => pref.refresh())}
-          />
+          <View style={styles.chipRow}>
+            {(
+              [
+                {value: 'asc', label: 'Soonest first'},
+                {value: 'desc', label: 'Latest first'},
+              ] as const
+            ).map(opt => (
+              <Chip
+                key={opt.value}
+                label={opt.label}
+                selected={direction === opt.value}
+                disabled={!online}
+                onPress={() => void saveTablePreference(scope, {contextKey, viewMode: 'LIST', sortDirection: opt.value, sortBy: 'dueDate'}).then(() => pref.refresh())}
+              />
+            ))}
+          </View>
         </View>
       }
       ListEmptyComponent={<ScreenState kind="empty" message="No tasks match this view." />}
       onEndReached={() => viewId != null && rows.length < total && void load(offset)}
       onEndReachedThreshold={0.4}
+      contentContainerStyle={styles.listContent}
       renderItem={({item}) => (
         <ListRow
           title={item.title}
@@ -331,7 +367,11 @@ export function ViewTasksScreen({route}: NativeStackScreenProps<TasksStackParamL
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  pad: {paddingHorizontal: spacing.base, paddingVertical: spacing.sm, gap: spacing.xs},
+  pad: {paddingHorizontal: spacing.base, paddingVertical: spacing.sm, gap: spacing.sm},
   row: {flexDirection: 'row', gap: spacing.xs, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   inline: {flexDirection: 'row', alignItems: 'center'},
+  fieldLabel: {marginTop: spacing.xs},
+  chipRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  sheetFooter: {paddingHorizontal: spacing.base, paddingTop: spacing.xs},
+  listContent: {width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center', paddingBottom: spacing['2xl']},
 });

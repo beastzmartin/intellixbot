@@ -14,14 +14,15 @@ import {ScrollView, Share, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
-import {Chips, Field} from '../../../components/forms';
+import {ChipGroup as Chips} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {TextField as Field} from '../../../design/components/TextField';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {getFilePicker} from '../../../infrastructure/files/filePicker';
 import {generateUuidV4} from '../../../infrastructure/offline/outboxQueue';
 import type {DirectoryStackParamList} from '../../../navigation/types';
@@ -404,6 +405,13 @@ function CsvImport(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  body: {padding: spacing.base, gap: spacing.md, paddingBottom: spacing['3xl']},
+  body: {
+    padding: spacing.base,
+    gap: spacing.md,
+    paddingBottom: spacing['3xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   stack: {gap: spacing.md},
 });

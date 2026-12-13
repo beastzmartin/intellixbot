@@ -2,14 +2,14 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
-import {MetricCard, MetricGrid} from '../../../components/charts';
+import {BarChart, MetricCard, MetricGrid} from '../../../components/charts';
 import {Panel} from '../../../components/Panel';
 import {MoreOptionsToggle} from '../../../design/components/Disclosure';
-import {ListRow, SectionHeader} from '../../../design/components/ListRow';
+import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
 import {
   fetchHrmsAnalyticsDashboard,
@@ -144,7 +144,12 @@ export function HrmsAnalyticsScreen(): React.JSX.Element {
           >
             {wf != null && wf.departmentDistribution.length > 0 && (
               <>
-                <SectionHeader title="Headcount by department" />
+                <Panel title="Headcount by department">
+                  <BarChart
+                    title="Department distribution"
+                    data={wf.departmentDistribution.map(d => ({label: d.name, value: d.count}))}
+                  />
+                </Panel>
                 {wf.departmentDistribution.map(dept => (
                   <ListRow
                     key={dept.name}
@@ -181,6 +186,11 @@ export function HrmsAnalyticsScreen(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   pad: {padding: spacing.base},
 });

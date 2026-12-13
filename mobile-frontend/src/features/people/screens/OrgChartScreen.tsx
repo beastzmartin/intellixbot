@@ -17,7 +17,7 @@ import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import type {DirectoryStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {loadDepartmentStats, loadOrgChart} from '../api';
@@ -75,6 +75,7 @@ export function OrgChartScreen({navigation}: Props): React.JSX.Element {
     return (
       <FlatList
         style={{backgroundColor: tokens.canvas}}
+        contentContainerStyle={styles.content}
         data={flat}
         keyExtractor={r => r.id}
         ListHeaderComponent={header}
@@ -87,6 +88,7 @@ export function OrgChartScreen({navigation}: Props): React.JSX.Element {
   return (
     <FlatList
       style={{backgroundColor: tokens.canvas}}
+      contentContainerStyle={styles.content}
       data={rows}
       keyExtractor={r => r.node.id}
       ListHeaderComponent={header}
@@ -123,6 +125,7 @@ export function OrgChartScreen({navigation}: Props): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
+  content: {paddingBottom: spacing['2xl'], width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   header: {padding: spacing.base, gap: spacing.sm},
-  expandAll: {minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start'},
+  expandAll: {minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start'},
 });

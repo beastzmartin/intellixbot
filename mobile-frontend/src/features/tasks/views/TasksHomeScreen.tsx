@@ -4,23 +4,26 @@
  * saved views and AI creation live in the "More" menu.
  */
 
-import {useNavigation} from '@react-navigation/native';
+import {useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {SyncNotice} from '../../../components/SyncNotice';
 import {ActionMenuSheet, type ActionMenuItem} from '../../../design/components/ActionMenuSheet';
+import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
 import {FloatingActionButton} from '../../../design/components/FloatingActionButton';
+import {Icon} from '../../../design/components/Icon';
 import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {SearchField} from '../../../design/components/SearchField';
+import {Segmented} from '../../../design/components/Segmented';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {Toast} from '../../../design/components/Toast';
-import {spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {TasksStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
@@ -82,10 +85,10 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
   const [sheet, setSheet] = useState<'filters' | 'menu' | null>(null);
   const [quick, setQuick] = useState<TaskRow | null>(null);
   const [creating, setCreating] = useState(false);
+  const route = useRoute<RouteProp<TasksStackParamList, 'TasksHome'>>();
 
   const canRead = useCapability('tasks.read') === 'allowed';
   const canCreate = useCapability('tasks.create') === 'allowed';
-  const canAiTasks = useCapability('ai.tasks') === 'allowed';
   const canBulk = useCapability('tasks.bulk') === 'allowed';
   const canReviewQueue = useCapability('checklist.reviewQueue') === 'allowed';
   const canTemplates = useCapability('templates.read') === 'allowed';
@@ -133,6 +136,16 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
     update({tab: value});
   };
 
+  // Old "Create with AI" links arrive with `compose`: open New task, where AI lives, then drop the param.
+  useEffect(() => {
+    if (route.params?.compose === true) {
+      if (canCreate) {
+        setCreating(true);
+      }
+      navigation.setParams({compose: undefined});
+    }
+  }, [route.params?.compose, canCreate, navigation]);
+
   const menuItems = useMemo<ActionMenuItem[]>(() => {
     const items: ActionMenuItem[] = [
       {
@@ -148,9 +161,6 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
     ];
     if (canBulk && layout === 'list') {
       items.push({key: 'bulk', icon: 'check', label: 'Select several tasks', onPress: () => selection.start()});
-    }
-    if (canAiTasks) {
-      items.push({key: 'ai', icon: 'sparkles', label: 'Create with AI or voice', onPress: () => navigation.navigate('AiTaskCreator')});
     }
     if (canInbox) {
       items.push({key: 'inbox', icon: 'inbox', label: 'Inbox', onPress: () => navigation.navigate('TaskInbox')});
@@ -172,73 +182,91 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
     }
     items.push({key: 'refresh', icon: 'refresh', label: 'Refresh tasks', onPress: list.refresh});
     return items;
-  }, [canAiTasks, canArchive, canBulk, canInbox, canReviewQueue, canTemplates, canTrash, canViews, layout, list.refresh, navigation, selection, update]);
+  }, [canArchive, canBulk, canInbox, canReviewQueue, canTemplates, canTrash, canViews, layout, list.refresh, navigation, selection, update]);
 
   return (
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
-      <View style={[styles.header, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}>
-        <View style={styles.tabs} accessibilityRole="tablist">
-          {TABS.map(t => {
-            const on = t.value === tab;
-            return (
-              <Pressable key={t.value} onPress={() => selectTab(t.value)} accessibilityRole="tab" accessibilityState={{selected: on}} style={[styles.tab, {borderBottomColor: on ? tokens.brandFill : 'transparent'}]}>
-                <Text variant={on ? 'labelMd' : 'bodyMd'} color={on ? 'primary' : 'secondary'} numberOfLines={1}>
-                  {t.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        <View style={styles.toolbar}>
-          <View style={styles.summary} accessibilityLiveRegion="polite">
-            {summary != null && (
-              <View style={styles.summaryRow} accessible accessibilityLabel={`${summary.open} open, ${summary.overdue} overdue, ${summary.completed} completed`}>
-                <Text variant="labelSm" style={styles.num}>
-                  {summary.open}
-                  <Text variant="labelSm" color="secondary"> open</Text>
-                </Text>
-                {summary.overdue > 0 && (
-                  <Text variant="labelSm" color="danger" style={styles.num}>
-                    {summary.overdue} overdue
+      <View style={[styles.header, {backgroundColor: tokens.canvas, borderBottomColor: tokens.hairline}]}>
+        <View style={styles.headerInner}>
+          <Segmented options={TABS} value={tab} onChange={selectTab} accessibilityLabel="Task scope" />
+          <View style={styles.toolbar}>
+            <View style={styles.summary} accessibilityLiveRegion="polite">
+              {summary != null && (
+                <View style={styles.summaryRow} accessible accessibilityLabel={`${summary.open} open, ${summary.overdue} overdue, ${summary.completed} completed`}>
+                  <Text variant="labelSm" style={styles.num}>
+                    {summary.open}
+                    <Text variant="labelSm" color="secondary"> open</Text>
                   </Text>
-                )}
-                {layout === 'board' && (
-                  <Text variant="caption" color="brand">
-                    Board
-                  </Text>
-                )}
-              </View>
+                  {summary.overdue > 0 && (
+                    <Text variant="labelSm" color="danger" style={styles.num}>
+                      {summary.overdue} overdue
+                    </Text>
+                  )}
+                </View>
+              )}
+            </View>
+            <IconButton
+              icon={layout === 'list' ? 'board' : 'list'}
+              label={layout === 'list' ? 'Switch to board view' : 'Switch to list view'}
+              onPress={() => {
+                selection.clear();
+                update({layout: layout === 'list' ? 'board' : 'list'});
+              }}
+            />
+            {canViews && (
+              <IconButton
+                icon="layers"
+                label="Saved views"
+                onPress={() => navigation.navigate('SavedViews')}
+              />
             )}
+            {canBulk && layout === 'list' && (
+              <IconButton
+                icon="list-checks"
+                label={selection.active ? 'Done selecting tasks' : 'Select several tasks'}
+                active={selection.active}
+                onPress={() => (selection.active ? selection.clear() : selection.start())}
+              />
+            )}
+            <IconButton
+              icon="search"
+              label={searching ? 'Close search' : 'Search tasks'}
+              active={searching}
+              onPress={() => {
+                setSearching(v => !v);
+                setSearchText('');
+                setSearch('');
+              }}
+            />
+            <IconButton
+              icon="filter"
+              label={chips.length > 0 ? `Filter and sort (${chips.length} active)` : 'Filter and sort'}
+              active={chips.length > 0}
+              badge={chips.length > 0}
+              onPress={() => setSheet('filters')}
+            />
+            <IconButton icon="more" label="View and more task options" onPress={() => setSheet('menu')} />
           </View>
-          <IconButton
-            icon="search"
-            label={searching ? 'Close search' : 'Search tasks'}
-            active={searching}
-            onPress={() => {
-              setSearching(v => !v);
-              setSearchText('');
-              setSearch('');
-            }}
-          />
-          <IconButton
-            icon="filter"
-            label={chips.length > 0 ? `Filter and sort (${chips.length} active)` : 'Filter and sort'}
-            active={chips.length > 0}
-            badge={chips.length > 0}
-            onPress={() => setSheet('filters')}
-          />
-          <IconButton icon="more" label="View and more task options" onPress={() => setSheet('menu')} />
+          {selection.active && (
+            <View style={[styles.selectBanner, {backgroundColor: tokens.selectionSurface, borderColor: tokens.borderDefault}]}>
+              <Icon name="list-checks" size={16} color={tokens.brandPrimary} />
+              <Text variant="labelSm" color="brand" style={styles.flex}>
+                Selection mode · Tap rows to select
+              </Text>
+              <Button label="Done" size="sm" variant="ghost" onPress={() => selection.clear()} />
+            </View>
+          )}
+          {searching && (
+            <SearchField autoFocus value={searchText} onChangeText={setSearchText} placeholder="Search title, ID or label" accessibilityLabel="Search tasks" style={styles.search} />
+          )}
+          {chips.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+              {chips.map(c => (
+                <Chip key={c.key} label={c.label} onRemove={() => update({filters: c.next})} />
+              ))}
+            </ScrollView>
+          )}
         </View>
-        {searching && (
-          <SearchField autoFocus value={searchText} onChangeText={setSearchText} placeholder="Search title, ID or label" accessibilityLabel="Search tasks" style={styles.search} />
-        )}
-        {chips.length > 0 && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-            {chips.map(c => (
-              <Chip key={c.key} label={c.label} onRemove={() => update({filters: c.next})} />
-            ))}
-          </ScrollView>
-        )}
       </View>
 
       {!online && <SyncNotice stale offline syncedAt={null} />}
@@ -315,6 +343,10 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
             list.refresh();
             openTask(taskId);
           }}
+          onReviewAiDrafts={prefill => {
+            setCreating(false);
+            navigation.navigate('AiTaskCreator', {prefill});
+          }}
         />
       )}
     </View>
@@ -324,12 +356,22 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
 const styles = StyleSheet.create({
   flex: {flex: 1},
   header: {borderBottomWidth: StyleSheet.hairlineWidth},
-  tabs: {flexDirection: 'row', paddingHorizontal: spacing.sm},
-  tab: {minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.sm, marginRight: spacing.sm, borderBottomWidth: 2, flexShrink: 1},
+  headerInner: {width: '100%', maxWidth: 760, alignSelf: 'center'},
   toolbar: {flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.base, paddingRight: spacing.xs},
   summary: {flex: 1},
   summaryRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.md},
   num: {fontVariant: ['tabular-nums']},
+  selectBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.base,
+    marginBottom: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.md,
+    borderWidth: hairlineWidth,
+  },
   search: {marginHorizontal: spacing.base, marginBottom: spacing.sm},
   chips: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm, gap: spacing.sm},
 });

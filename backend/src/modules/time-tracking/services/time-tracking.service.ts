@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional, Inject, forwardRef } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional, Inject, forwardRef } from '@nestjs/common';
 import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
@@ -7,6 +7,12 @@ import { AuditService } from '../../audit/audit.service';
 import { TaskConfigurationService } from '../../task-settings/services/task-configuration.service';
 import { TaskSettingsService } from '../../task-settings/services/task-settings.service';
 import { NotificationsService } from '../../notifications/services/notifications.service';
+import { ProjectAccessService } from '../../projects/services/project-access.service';
+import {
+  assertTaskReadable,
+  isTaskEligibleForReadScope,
+  resolveTaskReadContext,
+} from '../../tasks/services/task-read-policy.helper';
 import {
   StartTimerDto,
   StopTimerDto,
@@ -14,11 +20,12 @@ import {
   UpdateTimeEntryDto,
   DecideTimeEntryApprovalDto,
 } from '../dto/time-tracking.dto';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 
 @Injectable()
 export class TimeTrackingService {
   @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
+  @Optional() @Inject(forwardRef(() => ProjectAccessService)) private readonly projectAccess?: ProjectAccessService;
 
   private readonly logger = new Logger(TimeTrackingService.name);
 
@@ -137,20 +144,50 @@ export class TimeTrackingService {
   async startTimer(userId: string, dto: StartTimerDto) {
     const task = await this.prisma.task.findUnique({
       where: { id: dto.taskId },
-      select: { id: true, workspaceId: true, taskKey: true, title: true, deletedAt: true },
+      select: {
+        id: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        taskKey: true,
+        title: true,
+        isArchived: true,
+        deletedAt: true,
+        approvalHold: true,
+      },
     });
 
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
+    if (task.isArchived) {
+      throw new BadRequestException({ code: 'TASK_ARCHIVED', message: 'Cannot track time on an archived task.' });
+    }
 
-    await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_CREATE, {
-      workspaceId: task.workspaceId,
-    });
-
-    await this.approvalGate?.work(userId, task.id);
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TIME_TRACKING_CREATE },
+    );
 
     const policy = await this.getTimePolicy(task.workspaceId);
+    if (policy.timeTrackingEnabled === false) {
+      throw new ForbiddenException({ code: 'TIME_TRACKING_DISABLED', message: 'Time tracking is disabled in this workspace.' });
+    }
+
+    if (task.approvalHold === 'CREATION') {
+      throw new ConflictException({
+        code: 'APPROVAL_PENDING',
+        message: 'Time cannot be tracked until task creation is approved.',
+        checkpoint: 'CREATION',
+      });
+    }
+
+    await this.approvalGate?.work(userId, task.id);
 
     // Single query checks active timers for user while deduplicating same-task starts
     const existingActiveTimer = await this.prisma.timeEntry.findFirst({
@@ -508,26 +545,61 @@ export class TimeTrackingService {
    * Creates a manual time entry (supports optional approval gate when workspace requires approval for manual adjustments).
    */
   async createManualEntry(userId: string, taskId: string, dto: CreateManualTimeEntryDto) {
+    if (!dto.durationSeconds || dto.durationSeconds <= 0) {
+      throw new BadRequestException({ code: 'INVALID_DURATION', message: 'Duration must be greater than zero seconds.' });
+    }
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, deletedAt: true },
+      select: {
+        id: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        isArchived: true,
+        deletedAt: true,
+        approvalHold: true,
+      },
     });
 
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
+    if (task.isArchived) {
+      throw new BadRequestException({ code: 'TASK_ARCHIVED', message: 'Cannot log time on an archived task.' });
+    }
 
-    await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_CREATE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TIME_TRACKING_CREATE },
+    );
 
     const policy = await this.getTimePolicy(task.workspaceId);
+    if (policy.timeTrackingEnabled === false) {
+      throw new ForbiddenException({ code: 'TIME_TRACKING_DISABLED', message: 'Time tracking is disabled in this workspace.' });
+    }
+    if (task.approvalHold === 'CREATION') {
+      throw new ConflictException({
+        code: 'APPROVAL_PENDING',
+        message: 'Time cannot be logged until task creation is approved.',
+        checkpoint: 'CREATION',
+      });
+    }
+    await this.approvalGate?.work(userId, task.id);
+
     const requiresApproval = policy.requireApprovalForManualEdits;
 
     const startedAt = new Date(dto.startedAt);
     const endedAt = dto.endedAt
       ? new Date(dto.endedAt)
       : new Date(startedAt.getTime() + dto.durationSeconds * 1000);
+    if (Number.isNaN(startedAt.getTime()) || Number.isNaN(endedAt.getTime()) || endedAt.getTime() < startedAt.getTime()) {
+      throw new BadRequestException({ code: 'INVALID_TIME_RANGE', message: 'End time must be after start time.' });
+    }
 
     const entry = await this.prisma.timeEntry.create({
       data: {
@@ -553,25 +625,46 @@ export class TimeTrackingService {
    * Edits a time entry while preserving full revision history & optional manager approval gate.
    */
   async updateTimeEntry(userId: string, entryId: string, dto: UpdateTimeEntryDto) {
-    const entry = await this.prisma.timeEntry.findUnique({ where: { id: entryId } });
-    if (!entry || entry.deletedAt) {
+    const entry = await this.prisma.timeEntry.findUnique({
+      where: { id: entryId },
+      include: {
+        task: {
+          select: {
+            id: true,
+            workspaceId: true,
+            projectId: true,
+            parentTaskId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            isArchived: true,
+            deletedAt: true,
+          },
+        },
+      },
+    });
+    if (!entry || entry.deletedAt || !entry.task || entry.task.deletedAt) {
       throw new NotFoundException({ code: 'TIME_ENTRY_NOT_FOUND', message: 'Time entry not found.' });
     }
 
-    if (entry.userId !== userId) {
-      await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_MANAGE, {
-        workspaceId: entry.workspaceId,
-      });
-    } else {
-      await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_CREATE, {
-        workspaceId: entry.workspaceId,
-      });
-    }
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      entry.task,
+      {
+        permission:
+          entry.userId !== userId ? PermissionKey.TIME_TRACKING_MANAGE : PermissionKey.TIME_TRACKING_CREATE,
+      },
+    );
 
     const policy = await this.getTimePolicy(entry.workspaceId);
-    const canApproveDirectly = await this.authz
-      .can(userId, PermissionKey.TIME_TRACKING_APPROVE, { workspaceId: entry.workspaceId })
-      .catch(() => false);
+    const canApproveDirectly =
+      entry.userId !== userId &&
+      Boolean(
+        await this.authz
+          .can?.(userId, PermissionKey.TIME_TRACKING_APPROVE, { workspaceId: entry.workspaceId })
+          .catch(() => false),
+      );
 
     let history: any[] = [];
     if ((entry as any).revisionHistory) {
@@ -621,20 +714,56 @@ export class TimeTrackingService {
     entryId: string,
     dto: DecideTimeEntryApprovalDto,
   ) {
-    const entry = await this.prisma.timeEntry.findUnique({ where: { id: entryId } });
-    if (!entry || entry.deletedAt) {
+    const entry = await this.prisma.timeEntry.findUnique({
+      where: { id: entryId },
+      include: {
+        task: {
+          select: {
+            id: true,
+            workspaceId: true,
+            projectId: true,
+            parentTaskId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            deletedAt: true,
+          },
+        },
+      },
+    });
+    if (!entry || entry.deletedAt || !entry.task || entry.task.deletedAt) {
       throw new NotFoundException({ code: 'TIME_ENTRY_NOT_FOUND', message: 'Time entry not found.' });
     }
 
     const [canApprove, canManage] = await Promise.all([
-      this.authz.can(userId, PermissionKey.TIME_TRACKING_APPROVE, { workspaceId: entry.workspaceId }).catch(() => false),
-      this.authz.can(userId, PermissionKey.TIME_TRACKING_MANAGE, { workspaceId: entry.workspaceId }).catch(() => false),
+      this.authz.can?.(userId, PermissionKey.TIME_TRACKING_APPROVE, { workspaceId: entry.workspaceId }).catch(() => false),
+      this.authz.can?.(userId, PermissionKey.TIME_TRACKING_MANAGE, { workspaceId: entry.workspaceId }).catch(() => false),
     ]);
     if (!canApprove && !canManage) {
       throw new ForbiddenException({
         code: 'TIME_ENTRY_APPROVAL_DENIED',
         message: 'Insufficient permission to approve or reject time logs.',
       });
+    }
+
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      entry.task,
+      { permission: canApprove ? PermissionKey.TIME_TRACKING_APPROVE : PermissionKey.TIME_TRACKING_MANAGE },
+    );
+
+    if (entry.userId === userId) {
+      const policy = await this.getTimePolicy(entry.workspaceId);
+      const ws = await this.prisma.workspace
+        ?.findUnique?.({ where: { id: entry.workspaceId }, select: { ownerId: true } })
+        .catch(() => null);
+      if (policy.requireApprovalForManualEdits && ws?.ownerId !== userId) {
+        throw new ForbiddenException({
+          code: 'TIME_ENTRY_SELF_APPROVAL_DISALLOWED',
+          message: 'You cannot approve or reject your own time log.',
+        });
+      }
     }
 
     const updated = await this.prisma.timeEntry.update({
@@ -656,22 +785,43 @@ export class TimeTrackingService {
   async listTaskTimeEntries(userId: string, taskId: string) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
+      if (devTask.deletedAt) {
+        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+      }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        devTask,
+        { permission: PermissionKey.TIME_TRACKING_READ },
+      );
       return (this.devStore.timeEntries.get(taskId) || []).filter((e) => !e.deletedAt);
     }
 
     try {
       const task = await this.prisma.task.findUnique({
         where: { id: taskId },
-        select: { id: true, workspaceId: true, deletedAt: true },
+        select: {
+          id: true,
+          workspaceId: true,
+          projectId: true,
+          parentTaskId: true,
+          createdBy: true,
+          ownerId: true,
+          departmentId: true,
+          deletedAt: true,
+        },
       });
 
       if (!task || task.deletedAt) {
         throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
       }
 
-      await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_READ, {
-        workspaceId: task.workspaceId,
-      });
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        task,
+        { permission: PermissionKey.TIME_TRACKING_READ },
+      );
 
       return await this.prisma.timeEntry.findMany({
         where: { taskId, deletedAt: null },
@@ -681,7 +831,7 @@ export class TimeTrackingService {
         orderBy: { startedAt: 'desc' },
       });
     } catch (err: any) {
-      if (err instanceof NotFoundException) throw err;
+      if (err instanceof NotFoundException || err instanceof ForbiddenException) throw err;
       if (this.devStore?.isDevModeActive()) return [];
       throw err;
     }
@@ -696,7 +846,15 @@ export class TimeTrackingService {
     query?: { approvalStatus?: string; userId?: string; entryType?: string },
   ) {
     await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_READ, { workspaceId });
-    return this.prisma.timeEntry.findMany({
+    const ctx = await resolveTaskReadContext(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      workspaceId,
+      { permission: PermissionKey.TIME_TRACKING_READ },
+    );
+    if (ctx.readScope === PermissionScope.NO_ACCESS) return [];
+
+    const rows = await this.prisma.timeEntry.findMany({
       where: {
         workspaceId,
         deletedAt: null,
@@ -706,10 +864,37 @@ export class TimeTrackingService {
       },
       include: {
         user: { select: { id: true, displayName: true, avatarUrl: true } },
-        task: { select: { id: true, taskKey: true, title: true, estimatedMinutes: true } },
+        task: {
+          select: {
+            id: true,
+            taskKey: true,
+            title: true,
+            estimatedMinutes: true,
+            projectId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            deletedAt: true,
+            assignments: { select: { userId: true } },
+            watchers: { select: { userId: true } },
+            departments: { select: { departmentId: true } },
+          },
+        },
       },
       orderBy: { startedAt: 'desc' },
       take: 200,
+    });
+
+    return rows.filter((entry) => {
+      if (!entry.task) return entry.userId === userId;
+      return isTaskEligibleForReadScope({
+        task: entry.task,
+        userId,
+        readScope: ctx.readScope,
+        myDeptSet: ctx.myDeptSet,
+        teamReportUserSet: ctx.teamReportUserSet,
+        accessibleProjectSet: ctx.accessibleProjectSet,
+      });
     });
   }
 
@@ -719,17 +904,36 @@ export class TimeTrackingService {
   async deleteTimeEntry(userId: string, entryId: string) {
     const entry = await this.prisma.timeEntry.findUnique({
       where: { id: entryId },
+      include: {
+        task: {
+          select: {
+            id: true,
+            workspaceId: true,
+            projectId: true,
+            parentTaskId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            isArchived: true,
+            deletedAt: true,
+          },
+        },
+      },
     });
 
-    if (!entry || entry.deletedAt) {
+    if (!entry || entry.deletedAt || !entry.task || entry.task.deletedAt) {
       throw new NotFoundException({ code: 'TIME_ENTRY_NOT_FOUND', message: 'Time entry not found.' });
     }
 
-    if (entry.userId !== userId) {
-      await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_MANAGE, {
-        workspaceId: entry.workspaceId,
-      });
-    }
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      entry.task,
+      {
+        permission:
+          entry.userId !== userId ? PermissionKey.TIME_TRACKING_MANAGE : PermissionKey.TIME_TRACKING_CREATE,
+      },
+    );
 
     await this.prisma.timeEntry.update({
       where: { id: entryId },

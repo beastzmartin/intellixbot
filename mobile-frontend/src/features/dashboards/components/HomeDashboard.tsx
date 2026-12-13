@@ -1,16 +1,17 @@
 import React, {useEffect, useState} from 'react';
 import {Pressable, StyleSheet, Switch, View} from 'react-native';
 
-import {MetricCard, MetricGrid, ProgressBar} from '../../../components/charts';
+import {HeroMetricCard} from '../../../components/charts';
 import {formatDayKey, formatWorkspaceHeaderClock, serverDayKey} from '../../../components/dates';
-import {Panel} from '../../../components/Panel';
+import {Panel as BasePanel} from '../../../components/Panel';
 import {SyncNotice, formatSyncedAt} from '../../../components/SyncNotice';
+import {Timeline} from '../../../components/Timeline';
 import {Button} from '../../../design/components/Button';
 import {MoreOptionsToggle} from '../../../design/components/Disclosure';
 import {IconButton} from '../../../design/components/IconButton';
 import {ListRow} from '../../../design/components/ListRow';
 import {Sheet} from '../../../design/components/Sheet';
-import {SkeletonBlock, SkeletonList} from '../../../design/components/Skeleton';
+import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {spacing, useTheme} from '../../../design/theme';
 import {triggerHaptic} from '../../../infrastructure/haptics/hapticsAdapter';
@@ -20,12 +21,15 @@ import {TodayAttendanceCard} from '../../attendance/components/TodayAttendanceCa
 import type {ConfirmedScope} from '../../workspaces/types';
 import {
   DEFAULT_HOME_SECTIONS,
+  effectiveSectionOrder,
   useDashboardPrefs,
   type HomeSectionId,
 } from '../useDashboardPrefs';
 import type {useHomeDashboard} from '../useHomeDashboard';
 
 import {DashboardWidget} from './DashboardWidget';
+import {HeroProgressRing, HeroRingPlaceholder} from './HeroProgressRing';
+import {GlanceBody, StatStrip, StatStripSkeleton, TeamWorkloadRows} from './HomeWidgets';
 
 type Home = ReturnType<typeof useHomeDashboard>;
 
@@ -39,6 +43,10 @@ export interface HomeNavigation {
   openWorkload: () => void;
   openAnalytics: () => void;
   openDashboard?: () => void;
+  /** HRMS hero targets (DEC-336): HRMS hub, Manager hub, My HR portal. */
+  openHrmsHub?: () => void;
+  openManagerHub?: () => void;
+  openHrmsPortal?: () => void;
 }
 
 export function greeting(hour: number): string {
@@ -51,17 +59,9 @@ export function greeting(hour: number): string {
   return 'Good evening';
 }
 
-function MetricGridSkeleton(): React.JSX.Element {
-  return (
-    <View style={styles.skeletonGrid}>
-      {[0, 1, 2, 3].map(i => (
-        <View key={i} style={styles.skeletonCell}>
-          <SkeletonBlock width="55%" height={10} />
-          <SkeletonBlock width="40%" height={22} />
-        </View>
-      ))}
-    </View>
-  );
+/** Every Home block is one quiet, hairline-bordered surface with the same 16pt inset. */
+function Panel(props: Omit<React.ComponentProps<typeof BasePanel>, 'quiet'>): React.JSX.Element {
+  return <BasePanel quiet {...props} />;
 }
 
 /**
@@ -95,14 +95,14 @@ export function HomeDashboard({
 
   const p = home.personal;
   const s = home.summary;
-  const anyStale = p.stale || s.stale || home.upcoming.stale || home.approvals.stale;
-  const oldest = [p, s, home.upcoming, home.approvals]
+  const anyStale =
+    p.stale || s.stale || home.upcoming.stale || home.approvals.stale || home.commandCenterOverview.stale || home.custom.stale;
+  const oldest = [p, s, home.upcoming, home.approvals, home.commandCenterOverview, home.custom]
     .filter(q => q.stale && q.syncedAt != null)
     .map(q => q.syncedAt as number)
     .sort((a, b) => a - b)[0];
   const firstName = displayName?.trim().split(/\s+/)[0] ?? null;
   const team = s.data?.projectWidgets.employeeWorkload ?? [];
-  const teamMax = Math.max(1, ...team.map(x => x.activeTasks));
   const byStatus = home.teamAttendance.data?.byStatus ?? {};
   const custom = home.custom.data;
   const tz = home.policyAllowances.data?.workspaceTimezone ?? home.commandCenterOverview.data?.selfService?.timezone ?? null;
@@ -118,6 +118,128 @@ export function HomeDashboard({
     s.data != null && s.data.projectWidgets.recentProjectActivity.length > 0,
     custom != null && custom.dashboard.widgets.length > 0,
   ].filter(Boolean).length;
+
+  const ccSummary = home.commandCenterOverview.data?.summary;
+  const selfAtt = home.attendance.state;
+  const activeMod = scope.activeModule ?? 'tasks';
+  const sectionOrder = effectiveSectionOrder(dashPrefs.prefs, activeMod);
+  const selfAttValue =
+    selfAtt?.kind === 'checked-in'
+      ? 'Checked in'
+      : selfAtt?.kind === 'checked-out'
+        ? 'Checked out'
+        : selfAtt?.kind === 'not-checked-in'
+          ? 'Not clocked in'
+          : selfAtt?.kind === 'recorded'
+            ? attendanceStatusLabel(selfAtt.record.status)
+            : null;
+
+  const showTasksHero = activeMod !== 'attendance' && activeMod !== 'hrms';
+  const heroLoading = showTasksHero
+    ? p.status === 'loading' && p.data == null
+    : activeMod === 'attendance'
+      ? home.can.teamAttendance
+        ? home.commandCenterOverview.status === 'loading' && ccSummary == null
+        : home.attendance.status === 'loading' && selfAtt == null
+      : false;
+
+  const heroProps = (() => {
+    if (activeMod === 'attendance') {
+      const rate = ccSummary?.attendanceRate;
+      const workingCount = ccSummary?.currentlyWorking;
+      const attValue = home.can.teamAttendance && ccSummary != null ? `${workingCount} working` : selfAttValue;
+      const attSub =
+        home.can.teamAttendance && ccSummary != null
+          ? `${ccSummary.lateArrivals} late · ${ccSummary.approvedLeave} on leave${rate != null ? ` · ${rate}% present` : ''}`
+          : selfAtt != null && selfAtt.kind !== 'not-checked-in'
+            ? `${attendanceStatusLabel(selfAtt.record.status)} today`
+            : home.attendance.status === 'offline'
+              ? 'Offline, and no saved attendance yet'
+              : home.attendance.status === 'error'
+                ? home.attendance.error ?? 'Attendance couldn’t be loaded'
+                : 'Manage your shift and punches';
+      return {
+        label: 'Attendance command center',
+        value: attValue,
+        subtitle: attSub,
+        badge: null,
+        icon: 'clock' as const,
+        action: home.can.attendance
+          ? {label: 'My attendance', onPress: nav.openAttendance}
+          : home.can.teamAttendance
+            ? {label: 'Team view', onPress: nav.openTeamAttendance}
+            : undefined,
+      };
+    }
+    if (activeMod === 'hrms') {
+      // Team figures only for people who may see the team (attendance.team); never a Team attendance link here.
+      const teamFigures = home.can.teamAttendance && ccSummary != null ? ccSummary : null;
+      if (home.can.hrmsAdmin) {
+        return {
+          label: 'HRMS Hub',
+          value: teamFigures != null ? `${teamFigures.currentlyWorking} working` : 'Workforce overview',
+          subtitle:
+            teamFigures != null
+              ? `${teamFigures.approvedLeave} on leave · ${teamFigures.absentEmployees} absent today`
+              : 'People, leave, payroll and HR operations',
+          icon: 'briefcase' as const,
+          action: nav.openHrmsHub != null ? {label: 'Open HRMS hub', onPress: nav.openHrmsHub} : undefined,
+        };
+      }
+      if (home.can.hrmsManager) {
+        return {
+          label: 'Manager Hub',
+          value: teamFigures != null ? `${teamFigures.currentlyWorking} working` : 'Your team',
+          subtitle:
+            teamFigures != null
+              ? `${teamFigures.approvedLeave} on leave · ${teamFigures.absentEmployees} absent today`
+              : 'Leave, workforce and expense approvals',
+          icon: 'users' as const,
+          action: nav.openManagerHub != null ? {label: 'Open manager hub', onPress: nav.openManagerHub} : undefined,
+        };
+      }
+      return {
+        label: 'My HR Portal',
+        value: selfAttValue ?? 'Self-service',
+        subtitle: 'Leave, payslips, documents and requests',
+        icon: 'user' as const,
+        action: home.can.hrmsSelfService && nav.openHrmsPortal != null ? {label: 'Open my HR portal', onPress: nav.openHrmsPortal} : undefined,
+      };
+    }
+    // Tasks: one question, "what is still open?". The explanation line says what the number is out of;
+    // completion lives in the ring and in Today at a glance, so no figure is repeated here.
+    const total = p.data?.totalTasks ?? 0;
+    const open = p.data != null ? Math.max(0, p.data.totalTasks - p.data.completedCount) : 0;
+    const taskFocus = (() => {
+      if (p.data != null) {
+        if (total === 0) {
+          return {value: 'No tasks', subtitle: 'Nothing is assigned to you in this workspace.'};
+        }
+        return {
+          value: String(open),
+          subtitle: open === 0 ? `All ${total} assigned tasks are completed` : `of ${total} assigned to you are still open`,
+        };
+      }
+      if (p.status === 'loading') {
+        return {value: null, subtitle: 'Loading your tasks…'};
+      }
+      if (p.status === 'offline') {
+        return {value: null, subtitle: 'Offline, and no saved task figures yet'};
+      }
+      if (p.status === 'error') {
+        return {value: null, subtitle: p.error ?? 'Your task figures couldn’t be loaded'};
+      }
+      return {value: null, subtitle: 'Open Tasks to see what is assigned to you'};
+    })();
+    return {
+      label: 'Open tasks',
+      value: taskFocus.value,
+      subtitle: taskFocus.subtitle,
+      badge: null,
+      icon: 'check-circle' as const,
+      action: home.can.tasks ? {label: 'View tasks', onPress: nav.openTasks} : undefined,
+    };
+  })();
 
   return (
     <View>
@@ -147,60 +269,42 @@ export function HomeDashboard({
 
       <SyncNotice stale={anyStale} syncedAt={oldest ?? null} offline={!online} />
 
-      {dashPrefs.prefs.order.map(sectionId => {
+      <HeroMetricCard
+        label={heroProps.label}
+        value={heroProps.value}
+        subtitle={heroProps.subtitle}
+        badge={heroProps.badge}
+        icon={heroProps.icon}
+        tone="graphite"
+        loading={heroLoading}
+        trailing={
+          showTasksHero ? (
+            p.data != null ? (
+              <HeroProgressRing done={p.data.completedCount} total={p.data.totalTasks} />
+            ) : p.status === 'loading' ? (
+              <HeroRingPlaceholder />
+            ) : undefined
+          ) : undefined
+        }
+        action={heroProps.action}
+      />
+
+      {sectionOrder.map(sectionId => {
         if (dashPrefs.prefs.hidden.includes(sectionId)) {
           return null;
         }
         if (sectionId === 'glance') {
+          if (!home.can.personal) {
+            return null;
+          }
           return (
-            <Panel key="glance" title="Today at a glance" action={home.can.tasks ? {label: 'My tasks', onPress: nav.openTasks} : undefined}>
-        {p.status === 'loading' ? (
-          <View style={styles.skeletonWrap} accessibilityLabel="Loading today's summary" accessibilityRole="progressbar">
-            <MetricGridSkeleton />
-            <SkeletonBlock width="100%" height={8} />
-          </View>
-        ) : p.data == null ? (
-          <Text variant="bodySm" color="muted">
-            {p.status === 'offline' ? 'Offline, and no saved figures yet.' : p.error ?? 'Your figures couldn’t be loaded.'}
-          </Text>
-        ) : (
-          <>
-            <View style={styles.bleed}>
-              <MetricGrid>
-                <MetricCard label="My tasks" value={p.data.totalTasks} onPress={home.can.tasks ? nav.openTasks : undefined} />
-                <MetricCard label="Completed" value={p.data.completedCount} tone="success" onPress={home.can.tasks ? nav.openTasks : undefined} />
-                <MetricCard label="Due today" value={p.data.dueTodayCount} onPress={home.can.tasks ? nav.openTasks : undefined} />
-                <MetricCard
-                  label="Overdue"
-                  value={p.data.overdueCount}
-                  tone={p.data.overdueCount > 0 ? 'danger' : 'default'}
-                  onPress={home.can.tasks ? nav.openTasks : undefined}
-                />
-              </MetricGrid>
-            </View>
-            <ProgressBar
-              label="Completion progress"
-              value={p.data.completedCount}
-              max={p.data.totalTasks}
-              valueLabel={`${p.data.completionRate}%`}
-            />
-            <View style={[styles.inline, {borderTopColor: tokens.hairline}]}>
-              <Text variant="bodySm" color="secondary">
-                Active projects{' '}
-                <Text variant="bodySm" style={styles.mono}>
-                  {s.data != null ? String(s.data.metrics.activeProjects) : '—'}
-                </Text>
-              </Text>
-              <Text variant="bodySm" color="secondary">
-                Tracked today{' '}
-                <Text variant="bodySm" style={styles.mono}>
-                  {p.data.totalTrackedHours}h
-                </Text>
-              </Text>
-            </View>
-          </>
-        )}
-      </Panel>
+            <Panel key="glance" title="Today at a glance" action={home.can.tasks ? {label: 'See all', onPress: nav.openTasks} : undefined}>
+              <GlanceBody
+                personal={p}
+                activeProjects={s.data != null ? s.data.metrics.activeProjects : null}
+                onOpenTasks={home.can.tasks ? nav.openTasks : undefined}
+              />
+            </Panel>
           );
         }
         if (sectionId === 'attendance') {
@@ -291,63 +395,41 @@ export function HomeDashboard({
                 <Panel title="Pending approvals" action={{label: 'Open', onPress: nav.openApprovals}}>
                   {home.approvals.data == null ? (
                     home.approvals.status === 'loading' ? (
-                      <MetricGridSkeleton />
+                      <StatStripSkeleton count={2} />
                     ) : (
                       <Text variant="bodySm" color="muted">
                         {home.approvals.error ?? 'Couldn’t load approvals.'}
                       </Text>
                     )
                   ) : (
-                    <View style={styles.bleed}>
-                      <MetricGrid>
-                        <MetricCard label="Awaiting you" value={home.approvals.data.metrics.awaitingMyApproval} onPress={nav.openApprovals} />
-                        <MetricCard
-                          label="Overdue"
-                          value={home.approvals.data.metrics.overdueApprovals}
-                          tone={home.approvals.data.metrics.overdueApprovals > 0 ? 'danger' : 'default'}
-                          onPress={nav.openApprovals}
-                        />
-                      </MetricGrid>
-                    </View>
+                    <StatStrip
+                      items={[
+                        {key: 'awaiting', label: 'Awaiting you', value: home.approvals.data.metrics.awaitingMyApproval, onPress: nav.openApprovals},
+                        {key: 'overdue', label: 'Overdue', value: home.approvals.data.metrics.overdueApprovals, tone: 'danger', onPress: nav.openApprovals},
+                      ]}
+                    />
                   )}
                 </Panel>
               )}
 
               {home.can.dashboard && s.data != null && home.can.workload && (
                 <Panel title="Team task summary" action={{label: 'Analytics', onPress: nav.openAnalytics}}>
-                  <Text variant="caption" color="muted">
-                    Tasks you can see in this workspace
+                  <StatStrip
+                    items={[
+                      {key: 'open', label: 'Open', value: s.data.metrics.activeTasks},
+                      {key: 'overdue', label: 'Overdue', value: s.data.metrics.overdueTasks, tone: 'danger'},
+                      {key: 'done', label: 'Completed', value: `${s.data.metrics.completionRate}%`},
+                    ]}
+                  />
+                  <Text variant="caption" color="secondary" style={styles.tabular}>
+                    {s.data.metrics.completedTasks} tasks completed across the workspace
                   </Text>
-                  <View style={styles.bleed}>
-                    <MetricGrid>
-                      <MetricCard label="Open" value={s.data.metrics.activeTasks} />
-                      <MetricCard label="Completed" value={s.data.metrics.completedTasks} tone="success" />
-                      <MetricCard label="Overdue" value={s.data.metrics.overdueTasks} tone={s.data.metrics.overdueTasks > 0 ? 'danger' : 'default'} />
-                      <MetricCard label="Completion rate" value={`${s.data.metrics.completionRate}%`} />
-                    </MetricGrid>
-                  </View>
                 </Panel>
               )}
 
               {home.can.workload && team.length > 0 && (
                 <Panel title="Team workload" action={{label: 'See all', onPress: nav.openWorkload}}>
-                  {[...team]
-                    .sort((a, b) => b.activeTasks - a.activeTasks)
-                    .slice(0, 5)
-                    .map(m => (
-                      <View key={m.userId} style={styles.member}>
-                        <ProgressBar
-                          label={m.displayName}
-                          value={m.activeTasks}
-                          max={teamMax}
-                          valueLabel={`${m.activeTasks} open · ${m.overdueTasks} overdue`}
-                          tone={m.overdueTasks > 0 ? 'warning' : 'brand'}
-                        />
-                      </View>
-                    ))}
-                  <Text variant="caption" color="muted">
-                    Bars compare open tasks across the people listed.
-                  </Text>
+                  <TeamWorkloadRows members={[...team].sort((a, b) => b.activeTasks - a.activeTasks).slice(0, 5)} />
                 </Panel>
               )}
 
@@ -365,43 +447,26 @@ export function HomeDashboard({
                 <Panel title="Team attendance today" action={{label: 'Command Center', onPress: nav.openTeamAttendance}}>
                   {home.commandCenterOverview.data != null ? (
                     <>
-                      <View style={styles.bleed}>
-                        <MetricGrid>
-                          <MetricCard
-                            label="Working"
-                            value={home.commandCenterOverview.data.summary.currentlyWorking}
-                            onPress={nav.openTeamAttendance}
-                          />
-                          <MetricCard
-                            label="On break"
-                            value={home.commandCenterOverview.data.summary.employeesOnBreak}
-                            onPress={nav.openTeamAttendance}
-                          />
-                          <MetricCard
-                            label="Late"
-                            value={home.commandCenterOverview.data.summary.lateArrivals}
-                            tone={home.commandCenterOverview.data.summary.lateArrivals > 0 ? 'warning' : 'default'}
-                            onPress={nav.openTeamAttendance}
-                          />
-                          <MetricCard
-                            label="Remote / WFH"
-                            value={home.commandCenterOverview.data.summary.remoteAndWfhEmployees}
-                            onPress={nav.openTeamAttendance}
-                          />
-                        </MetricGrid>
-                      </View>
-                      <Text variant="caption" color="muted">
-                        Attendance rate:{' '}
+                      <StatStrip
+                        items={[
+                          {key: 'working', label: 'Working', value: home.commandCenterOverview.data.summary.currentlyWorking, onPress: nav.openTeamAttendance},
+                          {key: 'break', label: 'On break', value: home.commandCenterOverview.data.summary.employeesOnBreak, onPress: nav.openTeamAttendance},
+                          {key: 'late', label: 'Late', value: home.commandCenterOverview.data.summary.lateArrivals, tone: 'warning', onPress: nav.openTeamAttendance},
+                          {key: 'remote', label: 'Remote / WFH', value: home.commandCenterOverview.data.summary.remoteAndWfhEmployees, onPress: nav.openTeamAttendance},
+                        ]}
+                      />
+                      <Text variant="caption" color="secondary" style={styles.tabular}>
+                        Attendance rate{' '}
                         {home.commandCenterOverview.data.summary.attendanceRate != null
                           ? `${home.commandCenterOverview.data.summary.attendanceRate}%`
-                          : 'N/A'}{' '}
-                        · Absent: {home.commandCenterOverview.data.summary.absentEmployees} · On leave:{' '}
+                          : 'not available'}{' '}
+                        · Absent {home.commandCenterOverview.data.summary.absentEmployees} · On leave{' '}
                         {home.commandCenterOverview.data.summary.approvedLeave}
                       </Text>
                     </>
                   ) : home.teamAttendance.data == null ? (
                     home.teamAttendance.status === 'loading' ? (
-                      <MetricGridSkeleton />
+                      <StatStripSkeleton count={4} />
                     ) : (
                       <Text variant="bodySm" color="muted">
                         {home.teamAttendance.error ?? 'Couldn’t load team attendance.'}
@@ -409,14 +474,15 @@ export function HomeDashboard({
                     )
                   ) : (
                     <>
-                      <View style={styles.bleed}>
-                        <MetricGrid>
-                          {['PRESENT', 'LATE', 'ON_LEAVE', 'ABSENT'].map(k => (
-                            <MetricCard key={k} label={attendanceStatusLabel(k)} value={byStatus[k] ?? 0} onPress={nav.openTeamAttendance} />
-                          ))}
-                        </MetricGrid>
-                      </View>
-                      <Text variant="caption" color="muted">
+                      <StatStrip
+                        items={['PRESENT', 'LATE', 'ON_LEAVE', 'ABSENT'].map(k => ({
+                          key: k,
+                          label: attendanceStatusLabel(k),
+                          value: byStatus[k] ?? 0,
+                          onPress: nav.openTeamAttendance,
+                        }))}
+                      />
+                      <Text variant="caption" color="secondary">
                         Counts of attendance records for today. People with no record yet are not counted.
                       </Text>
                     </>
@@ -426,16 +492,16 @@ export function HomeDashboard({
 
               {s.data != null && s.data.projectWidgets.recentProjectActivity.length > 0 && (
                 <Panel title="Recent activity">
-                  <View style={styles.bleed}>
-                    {s.data.projectWidgets.recentProjectActivity.slice(0, 6).map(a => (
-                      <ListRow
-                        key={a.id}
-                        title={`${a.actor?.displayName ?? 'Someone'} · ${humanize(a.activityType)}`}
-                        subtitle={a.project?.name ?? null}
-                        meta={formatSyncedAt(new Date(a.createdAt).getTime())}
-                      />
-                    ))}
-                  </View>
+                  <Timeline
+                    items={s.data.projectWidgets.recentProjectActivity.slice(0, 6).map(a => ({
+                      id: a.id,
+                      title: `${a.actor?.displayName ?? 'Someone'} · ${humanize(a.activityType)}`,
+                      subtitle: a.project?.name ?? null,
+                      timestamp: formatSyncedAt(new Date(a.createdAt).getTime()),
+                      actorName: a.actor?.displayName ?? 'Member',
+                      actorAvatarUrl: null,
+                    }))}
+                  />
                 </Panel>
               )}
 
@@ -502,7 +568,7 @@ export function HomeDashboard({
           }
         >
           <View style={styles.sheetPad}>
-            {dashPrefs.prefs.order.map((id: HomeSectionId, idx: number) => {
+            {sectionOrder.map((id: HomeSectionId, idx: number) => {
               const meta = DEFAULT_HOME_SECTIONS.find(s => s.id === id);
               const visible = !dashPrefs.prefs.hidden.includes(id);
               return (
@@ -518,16 +584,16 @@ export function HomeDashboard({
                         disabled={idx === 0}
                         onPress={() => {
                           triggerHaptic('selection');
-                          dashPrefs.moveSection(id, -1);
+                          dashPrefs.moveSection(id, -1, sectionOrder);
                         }}
                       />
                       <IconButton
                         icon="chevron-down"
                         label={`Move ${meta?.label ?? id} down`}
-                        disabled={idx === dashPrefs.prefs.order.length - 1}
+                        disabled={idx === sectionOrder.length - 1}
                         onPress={() => {
                           triggerHaptic('selection');
-                          dashPrefs.moveSection(id, 1);
+                          dashPrefs.moveSection(id, 1, sectionOrder);
                         }}
                       />
                       <Switch
@@ -596,16 +662,11 @@ export function humanize(code: string): string {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  hello: {paddingHorizontal: spacing.base, paddingTop: spacing.base, gap: 2},
+  hello: {paddingHorizontal: spacing.base, paddingTop: spacing.sm, gap: 2},
   helloTop: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
   bleed: {marginHorizontal: -spacing.base},
-  inline: {flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm, paddingTop: spacing.xs, borderTopWidth: 0.5},
-  mono: {fontVariant: ['tabular-nums']},
-  member: {paddingVertical: 2},
-  skeletonWrap: {gap: spacing.md},
-  skeletonGrid: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
-  skeletonCell: {width: '47%', gap: spacing.xs, paddingVertical: spacing.xs},
-  insightsWrap: {paddingHorizontal: spacing.base, paddingTop: spacing.lg},
+  tabular: {fontVariant: ['tabular-nums']},
+  insightsWrap: {paddingHorizontal: spacing.base, paddingTop: spacing.md},
   insightsBody: {marginHorizontal: -spacing.base},
   hiddenHintRow: {
     flexDirection: 'row',

@@ -30,11 +30,14 @@ import { EmptyStatePanel } from '@/components/ui/EmptyIllustration';
 import { Input } from '@/components/ui/Input';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { AddPersonModal } from '@/components/people/AddPersonModal';
-import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
 import { clientsApi, WorkspaceClient } from '@/lib/api/clients.api';
 import { humanize } from '@/lib/tasks/task-format';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
+import dynamic from 'next/dynamic';
+
+// The task form is large; it loads the first time it is opened, not with this page
+const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
 
 const CLIENT_STATUS_BADGE: Record<string, BadgeProps['variant']> = {
   ACTIVE: 'success',

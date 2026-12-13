@@ -13,7 +13,6 @@ import { RouteAccessGate } from './RouteAccessGate';
 import { CommandPalette } from './CommandPalette';
 // Heavy dialogs load only when opened, so every page starts faster.
 const QuickCreateTaskModal = dynamic(() => import('@/components/tasks/QuickCreateTaskModal').then((m) => m.QuickCreateTaskModal), { ssr: false });
-const AiTaskCreatorDialog = dynamic(() => import('@/components/tasks/ai/AiTaskCreatorDialog').then((m) => m.AiTaskCreatorDialog), { ssr: false });
 const AddPersonModal = dynamic(() => import('@/components/people/AddPersonModal').then((m) => m.AddPersonModal), { ssr: false });
 import { PlatformBanners } from '@/components/saas/PlatformBanners';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
@@ -35,7 +34,6 @@ function NavFrame({ children }: { children: React.ReactNode }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
-  const [aiCreateOpen, setAiCreateOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
 
   useEffect(() => {
@@ -133,20 +131,13 @@ function NavFrame({ children }: { children: React.ReactNode }) {
         onOpenAiTask={
           activeWorkspaceId
             ? () => {
+                // One composer for every way in: AI lives inside "New task"
                 setCommandPaletteOpen(false);
-                setAiCreateOpen(true);
+                setQuickCreateOpen(true);
               }
             : undefined
         }
       />
-
-      {aiCreateOpen && (
-      <AiTaskCreatorDialog
-        isOpen={aiCreateOpen}
-        onClose={() => setAiCreateOpen(false)}
-        workspaceId={activeWorkspaceId || undefined}
-      />
-      )}
 
       {quickCreateOpen && (
         <QuickCreateTaskModal

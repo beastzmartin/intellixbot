@@ -9,15 +9,17 @@ import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {FlatList, RefreshControl, Share, StyleSheet, View} from 'react-native';
 
 import {useScopedQuery} from '../../../api/scoped';
-import {Chips, Field, SheetModal} from '../../../components/forms';
 import {SyncNotice} from '../../../components/SyncNotice';
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
+import {Sheet} from '../../../design/components/Sheet';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
 import {Toast} from '../../../design/components/Toast';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useScope} from '../../workspaces';
@@ -106,14 +108,33 @@ export function ActivityFeedScreen(): React.JSX.Element {
           ))}
         </View>
       )}
-      <Field label="Search activity" value={searchText} onChangeText={setSearchText} autoCapitalize="none" />
-      <Chips label="When" options={[{value: '*', label: 'Any time'}, ...DATE_PRESETS]} value={filter.datePreset ?? '*'} onChange={v => setFilter(f => ({...f, datePreset: v === '*' ? null : v}))} />
-      <Chips
-        label="Type"
-        options={ACTIVITY_CATEGORIES.filter(c => c === 'ALL' || (counts.data?.[c] ?? 0) > 0 || c === filter.category).map(c => ({value: c, label: `${label(c)}${counts.data?.[c] != null ? ` (${counts.data[c]})` : ''}`}))}
-        value={filter.category}
-        onChange={c => setFilter(f => ({...f, category: c}))}
-      />
+      <SearchField value={searchText} onChangeText={setSearchText} placeholder="Search activity" accessibilityLabel="Search activity" />
+      <Text variant="labelSm" color="secondary">
+        When
+      </Text>
+      <View style={styles.chipRow}>
+        {[{value: '*', label: 'Any time'}, ...DATE_PRESETS].map(opt => (
+          <Chip
+            key={opt.value}
+            label={opt.label}
+            selected={(filter.datePreset ?? '*') === opt.value}
+            onPress={() => setFilter(f => ({...f, datePreset: opt.value === '*' ? null : opt.value}))}
+          />
+        ))}
+      </View>
+      <Text variant="labelSm" color="secondary">
+        Type
+      </Text>
+      <View style={styles.chipRow}>
+        {ACTIVITY_CATEGORIES.filter(c => c === 'ALL' || (counts.data?.[c] ?? 0) > 0 || c === filter.category).map(c => (
+          <Chip
+            key={c}
+            label={`${label(c)}${counts.data?.[c] != null ? ` (${counts.data[c]})` : ''}`}
+            selected={filter.category === c}
+            onPress={() => setFilter(f => ({...f, category: c}))}
+          />
+        ))}
+      </View>
       <Button label="Export CSV" size="sm" variant="ghost" disabled={!online} onPress={() => void exportCsv()} style={styles.left} />
     </View>
   );
@@ -124,6 +145,7 @@ export function ActivityFeedScreen(): React.JSX.Element {
         data={items}
         keyExtractor={i => i.id}
         ListHeaderComponent={header}
+        contentContainerStyle={styles.listContent}
         ListEmptyComponent={<ScreenState kind="empty" message="No activity matches these filters." />}
         refreshControl={<RefreshControl refreshing={first.refreshing} onRefresh={() => {setMore([]); first.refresh();}} />}
         onEndReached={() => void loadMore()}
@@ -145,7 +167,8 @@ function ActivityDetail({activityId, onClose}: {activityId: string; onClose: () 
   const a = q.data;
   const target = a != null ? activityTarget(a, scope.workspaceId) : null;
   return (
-    <SheetModal visible title="Activity" onClose={onClose}>
+    <Sheet title="Activity" onClose={onClose}>
+      <View style={styles.detailPad}>
       {a == null ? (
         q.status === 'loading' ? (
           <SkeletonList rows={3} leading="none" label="Loading activity details" />
@@ -173,12 +196,16 @@ function ActivityDetail({activityId, onClose}: {activityId: string; onClose: () 
           )}
         </>
       )}
-    </SheetModal>
+      </View>
+    </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
   header: {padding: spacing.base, gap: spacing.sm},
+  chipRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  listContent: {width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center', paddingBottom: spacing['2xl']},
+  detailPad: {paddingHorizontal: spacing.base, paddingBottom: spacing.xl, gap: spacing.sm},
   left: {alignSelf: 'flex-start', margin: spacing.base},
 });

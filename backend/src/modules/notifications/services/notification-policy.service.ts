@@ -5,6 +5,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { channelRouterRegistry } from '../../integrations-hub/core/channel-router.registry';
 import {
   getZonedParts,
   normalizeTimeZone,
@@ -138,6 +139,14 @@ export class NotificationPolicyService implements OnModuleInit {
         configJson: JSON.stringify(DEFAULT_SYSTEM_SETTINGS),
       },
     });
+  }
+
+  /** The workspace's own account (not the official sender) is the first sender for this channel. */
+  private async workspaceOwnChannelCarries(workspaceId: string, channel: 'EMAIL' | 'WHATSAPP'): Promise<boolean> {
+    const router = channelRouterRegistry.router;
+    if (!router?.resolveRoute) return false;
+    const plan = await router.resolveRoute(workspaceId, channel).catch(() => null);
+    return plan?.primary === 'WORKSPACE';
   }
 
   async getSystemSettings(): Promise<NotificationSystemSettings> {
@@ -1333,13 +1342,21 @@ export class NotificationPolicyService implements OnModuleInit {
       }
 
       const pc = platChMap.get(ch);
-      if (!pc || pc.isForcedDisabled) {
+      if (pc?.isForcedDisabled) {
         blockedReasons[ch] = `Platform emergency kill switch active for ${ch}`;
         continue;
       }
-      if (!pc.isEnabled || !pc.isAvailableToWorkspace) {
-        blockedReasons[ch] = `${ch} disabled or restricted at platform level`;
-        continue;
+      if (!pc || !pc.isEnabled || !pc.isAvailableToWorkspace) {
+        // The platform switched its official sender off. A workspace that sends through its own account (and is
+        // allowed to) is not affected (P0-4); the delivery worker then sends without any official fallback.
+        const ownChannelCarries =
+          (ch === 'EMAIL' || ch === 'WHATSAPP') && params.workspaceId
+            ? await this.workspaceOwnChannelCarries(params.workspaceId, ch)
+            : false;
+        if (!ownChannelCarries) {
+          blockedReasons[ch] = !pc ? `Platform emergency kill switch active for ${ch}` : `${ch} disabled or restricted at platform level`;
+          continue;
+        }
       }
 
       const wc = wsChMap.get(ch);

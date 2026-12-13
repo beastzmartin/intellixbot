@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsString, IsNotEmpty, IsOptional, IsIn, IsArray, IsInt, IsBoolean, Min, ValidateNested, IsObject, MaxLength, Max, Matches } from 'class-validator';
+import { Allow, IsString, IsNotEmpty, IsOptional, IsIn, IsArray, IsInt, IsBoolean, Min, ValidateNested, IsObject, MaxLength, Max, Matches } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class ApprovalRuleConditionDto {
@@ -39,6 +39,7 @@ export class ApprovalRuleConditionDto {
 
   @ApiPropertyOptional({ description: 'Comparison value' })
   @IsOptional()
+  @Allow()
   value?: any;
 }
 
@@ -177,14 +178,17 @@ export class CreateApprovalWorkflowDto {
 
   @ApiPropertyOptional({ description: 'Applicable department UUIDs (JSON array string or array)' })
   @IsOptional()
+  @Allow()
   scopeDepartmentIds?: string[] | string;
 
   @ApiPropertyOptional({ description: 'Applicable project UUIDs (JSON array string or array)' })
   @IsOptional()
+  @Allow()
   scopeProjectIds?: string[] | string;
 
   @ApiPropertyOptional({ description: 'Applicable employee UUIDs (JSON array string or array)' })
   @IsOptional()
+  @Allow()
   scopeEmployeeIds?: string[] | string;
 
   @ApiPropertyOptional({ description: 'Rule matching conditions', type: [ApprovalRuleConditionDto] })
@@ -288,18 +292,24 @@ export class UpdateApprovalWorkflowDto {
 
   @ApiPropertyOptional({ description: 'Scope departments' })
   @IsOptional()
+  @Allow()
   scopeDepartmentIds?: string[] | string;
 
   @ApiPropertyOptional({ description: 'Scope projects' })
   @IsOptional()
+  @Allow()
   scopeProjectIds?: string[] | string;
 
   @ApiPropertyOptional({ description: 'Scope employees' })
   @IsOptional()
+  @Allow()
   scopeEmployeeIds?: string[] | string;
 
   @ApiPropertyOptional({ description: 'Matching conditions' })
   @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ApprovalRuleConditionDto)
   conditions?: ApprovalRuleConditionDto[];
 
   @ApiPropertyOptional({ description: 'Trigger status ID' })
@@ -417,10 +427,13 @@ export class CreateApprovalRequestDto {
 
   @ApiPropertyOptional({ description: 'Evidence URLs or screenshot links (array of strings)' })
   @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
   evidenceUrls?: string[];
 
   @ApiPropertyOptional({ description: 'Supporting attachments array' })
   @IsOptional()
+  @IsArray()
   attachments?: any[];
 
   @ApiPropertyOptional({ description: 'Optional due date for review (ISO 8601)' })
@@ -504,10 +517,13 @@ export class ResubmitApprovalRequestDto {
 
   @ApiPropertyOptional({ description: 'Updated evidence URLs' })
   @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
   evidenceUrls?: string[];
 
   @ApiPropertyOptional({ description: 'Updated attachments' })
   @IsOptional()
+  @IsArray()
   attachments?: any[];
 }
 

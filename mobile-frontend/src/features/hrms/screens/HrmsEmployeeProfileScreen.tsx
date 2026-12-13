@@ -13,7 +13,7 @@ import {SkeletonList} from '../../../design/components/Skeleton';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {Toast} from '../../../design/components/Toast';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {
@@ -356,7 +356,12 @@ export function HrmsEmployeeProfileScreen({route}: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   confBox: {gap: spacing.sm},
-  content: {paddingBottom: spacing['2xl']},
+  content: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   flex: {flex: 1},
   moreBody: {gap: spacing.xs},
   moreWrap: {paddingHorizontal: spacing.md, paddingTop: spacing.xs},

@@ -12,7 +12,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ProjectFormModal } from '@/components/projects/ProjectFormModal';
-import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
@@ -25,6 +24,10 @@ import { useAuth } from '@/lib/auth/AuthContext';
 import { humanize, priorityLabel } from '@/lib/tasks/task-format';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
+import dynamic from 'next/dynamic';
+
+// The task form is large; it loads the first time it is opened, not with this page
+const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
 
 const CATEGORIES = [
   { id: 'all', label: 'All' },

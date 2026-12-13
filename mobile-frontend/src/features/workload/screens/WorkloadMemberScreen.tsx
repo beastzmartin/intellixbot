@@ -10,7 +10,7 @@ import {Button} from '../../../design/components/Button';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {AssigneeSheet} from '../../tasks/editor/AssigneeSheet';
 import {useScope} from '../../workspaces';
@@ -60,6 +60,7 @@ export function WorkloadMemberScreen({route, navigation}: Props): React.JSX.Elem
     <>
     <FlatList
       style={{backgroundColor: tokens.canvas}}
+      contentContainerStyle={styles.listContent}
       data={tasks}
       keyExtractor={t => t.id}
       ListHeaderComponent={
@@ -114,4 +115,12 @@ export function WorkloadMemberScreen({route, navigation}: Props): React.JSX.Elem
   );
 }
 
-const styles = StyleSheet.create({head: {paddingHorizontal: spacing.base, paddingTop: spacing.base, paddingBottom: spacing.sm, gap: 2}});
+const styles = StyleSheet.create({
+  listContent: {
+    paddingBottom: spacing['2xl'],
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
+  head: {paddingHorizontal: spacing.base, paddingTop: spacing.base, paddingBottom: spacing.sm, gap: 2},
+});

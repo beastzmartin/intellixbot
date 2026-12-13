@@ -21,7 +21,7 @@ import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
-import {spacing, useTheme} from '../../../design/theme';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedScopedQuery';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useRealtimeEventSubscription} from '../../../infrastructure/realtime';
@@ -395,6 +395,7 @@ export function TeamAttendanceScreen(): React.JSX.Element {
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
       <FlatList
         style={styles.flex}
+        contentContainerStyle={styles.listContent}
         data={
           viewTab !== 'DAILY'
             ? []
@@ -1126,6 +1127,11 @@ export function TeamAttendanceScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
+  listContent: {
+    width: '100%',
+    maxWidth: sizes.maxContent,
+    alignSelf: 'center',
+  },
   viewTabRow: {flexDirection: 'row', gap: spacing.xs, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   matrixWrap: {paddingHorizontal: spacing.base, paddingBottom: spacing.sm},
   calDetailBox: {marginTop: spacing.xs, gap: spacing.xs},

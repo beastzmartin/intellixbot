@@ -19,6 +19,7 @@ import { NotificationDispatchGuardService } from './services/notification-dispat
 import { NotificationWebhookService } from './services/notification-webhook.service';
 import { NotificationDeviceService } from './services/notification-device.service';
 import { NotificationEngineService } from './services/notification-engine.service';
+import { NotificationCommandCenterService } from './services/notification-command-center.service';
 import { NotificationAudienceService } from './services/notification-audience.service';
 import { NotificationsController } from './controllers/notifications.controller';
 import { WorkspaceNotificationsController } from './controllers/workspace-notifications.controller';
@@ -55,8 +56,10 @@ import { NotificationWebhooksController } from './controllers/notification-webho
     NotificationDeviceService,
     NotificationEngineService,
     NotificationAudienceService,
+    NotificationCommandCenterService,
   ],
   exports: [
+    NotificationCommandCenterService,
     NotificationsService,
     NotificationRegistryService,
     NotificationAuditService,

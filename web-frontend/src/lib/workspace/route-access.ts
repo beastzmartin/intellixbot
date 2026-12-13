@@ -76,7 +76,7 @@ const ROUTE_PERMISSIONS: RouteAccessRule[] = [
   { prefix: '/people', permission: 'employees.view', requiredAllPermissions: ['employees.view', 'workspace.members.read'], requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, section: 'Members & Roles' },
   { prefix: '/members', permission: 'employees.view', requiredAllPermissions: ['employees.view', 'workspace.members.read'], requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, section: 'Members & Roles' },
   { prefix: '/departments', permission: 'departments.view', requiredModule: 'departments', excludeInPersonal: true, excludeForGuest: true, section: 'Departments' },
-  { prefix: '/workload', permission: 'workload.view', excludeInPersonal: true, excludeForGuest: true, section: 'Workload' },
+  { prefix: '/workload', permission: 'workload.read', excludeInPersonal: true, excludeForGuest: true, section: 'Workload' },
   { prefix: '/automations/new', permission: 'automation.create', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, section: 'New Automation' },
   { prefix: '/automations', permission: 'automation.read', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, section: 'Automations' },
   { prefix: '/activity', permission: 'activity.view', requiredModule: 'activity', excludeForGuest: true, section: 'Activity' },
@@ -100,6 +100,8 @@ export function getRoutePermission(href?: string | null): RouteAccessRule | null
 export function canOpenRoute(href: string | null | undefined, hasPermission: (key: string) => boolean): boolean {
   const rule = getRoutePermission(href);
   if (!rule) return true;
+  // DEC-337: every HRMS page needs hrms.view first, whatever other HRMS keys the person holds.
+  if (rule.requiredModule === 'hrms' && !hasPermission('hrms.view')) return false;
   if (rule.requiredAllPermissions?.length) {
     return rule.requiredAllPermissions.every((p) => hasPermission(p));
   }
@@ -169,8 +171,13 @@ export function evaluateRouteAccess(params: {
   const excludeForGuest = Boolean(rule?.excludeForGuest || modFallback?.excludeForGuest);
 
   const isPersonal = (params.workspaceType || '').toUpperCase() === 'PERSONAL';
-  const isGuest = (params.memberType || '').toUpperCase() === 'GUEST';
+  const mType = (params.memberType || '').toUpperCase();
+  const isGuest = mType === 'GUEST';
+  const isClient = ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(mType);
 
+  if (isClient && !isClientPortal && path !== '/account' && !path.startsWith('/account/') && path !== '/projects' && !path.startsWith('/projects/') && path !== '/tasks' && !path.startsWith('/tasks/') && path !== '/approvals' && !path.startsWith('/approvals/')) {
+    return { allowed: false, section, reason: 'client_only', redirectTo: '/projects' };
+  }
   if (isPersonal && excludeInPersonal) {
     return { allowed: false, section, reason: 'personal_excluded', redirectTo: '/dashboard' };
   }

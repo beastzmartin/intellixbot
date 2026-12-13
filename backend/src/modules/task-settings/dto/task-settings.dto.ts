@@ -1,11 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  Allow,
   IsArray,
   IsBoolean,
   IsDateString,
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   Matches,
@@ -111,6 +113,7 @@ export class CreateTaskApprovalRuleDto {
 
   @ApiPropertyOptional({ description: 'JSON object or structured condition map' })
   @IsOptional()
+  @IsObject()
   matchConditions?: Record<string, any>;
 
   @ApiPropertyOptional({ enum: ['ON_COMPLETION', 'ON_STATUS_CHANGE', 'MANUAL_SUBMIT'] })
@@ -126,6 +129,7 @@ export class CreateTaskApprovalRuleDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   approverConfig?: Record<string, any>;
 
   @ApiPropertyOptional()
@@ -241,6 +245,7 @@ export class UpdateChecklistPolicyDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @Allow()
   checklistProofCustomSchema?: Record<string, any> | null;
 
   @ApiPropertyOptional()
@@ -394,6 +399,7 @@ export class UpdateWorkloadPolicyDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsObject()
   workloadPriorityWeights?: Record<string, number>;
 
   @ApiPropertyOptional({ enum: ['WARN', 'CONFIRM', 'BLOCK'] })
@@ -548,5 +554,6 @@ export class UpsertScopedConfigOverrideDto {
   scopeId!: string;
 
   @ApiProperty({ description: 'Partial configuration override payload' })
+  @IsObject()
   settings!: Record<string, any>;
 }

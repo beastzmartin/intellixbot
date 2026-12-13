@@ -3,6 +3,8 @@
 import React, {useMemo} from 'react';
 import {StyleSheet, View} from 'react-native';
 
+import {graphiteTokens} from '../../design/tokens';
+
 import {qrMatrix} from './qr';
 
 /** Horizontal runs of dark modules, to keep the view count small. */
@@ -47,6 +49,6 @@ export function QrCode({value, size = 200}: {value: string; size?: number}): Rea
 }
 
 const styles = StyleSheet.create({
-  paper: {backgroundColor: '#ffffff', alignSelf: 'center', borderRadius: 8},
-  dark: {position: 'absolute', backgroundColor: '#000000'},
+  paper: {backgroundColor: graphiteTokens.light.canvas, alignSelf: 'center', borderRadius: 8},
+  dark: {position: 'absolute', backgroundColor: graphiteTokens.light.shadow},
 });

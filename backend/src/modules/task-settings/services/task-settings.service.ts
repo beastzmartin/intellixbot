@@ -3,6 +3,7 @@ import { ApprovalRulesService } from '../../approvals/services/approval-rules.se
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { TaskConfigurationService } from './task-configuration.service';
 import { TaskDeadlineService } from './task-deadline.service';
@@ -39,7 +40,13 @@ export class TaskSettingsService {
     private readonly authz: AuthorizationService,
     private readonly configService: TaskConfigurationService,
     @Optional() private readonly devStore?: DevFallbackStore,
+    @Optional() private readonly tenantSecurity?: TenantSecurityService,
   ) {}
+
+  async getPredefinedFilters(actorId: string, workspaceId: string) {
+    await this.assertWorkspaceMembership(actorId, workspaceId);
+    return PREDEFINED_TASK_FILTER_DEFINITIONS;
+  }
 
   private get deadlines() {
     return new TaskDeadlineService(this.configService);
@@ -47,18 +54,22 @@ export class TaskSettingsService {
 
   private async assertWorkspaceMembership(userId: string, workspaceId: string) {
     try {
+      if (this.tenantSecurity) {
+        await this.tenantSecurity.assertActiveWorkspaceMembership(userId, workspaceId, {
+          disallowClient: true,
+        });
+        return;
+      }
       const member = await this.prisma.workspaceMembership.findUnique({
         where: { workspaceId_userId: { workspaceId, userId } },
-        select: { id: true, status: true },
+        select: { id: true, status: true, memberType: true, expiresAt: true },
       });
-      if (!member || member.status !== 'ACTIVE') {
-        const canRead = await this.authz.can(userId, PermissionKey.WORKSPACE_READ, { workspaceId }).catch(() => false);
-        if (!canRead) {
-          throw new ForbiddenException({
-            code: 'WORKSPACE_ACCESS_DENIED',
-            message: 'Active workspace membership is required to access task settings.',
-          });
-        }
+      const isExpired = Boolean(member?.expiresAt && new Date(member.expiresAt).getTime() <= Date.now());
+      if (!member || member.status !== 'ACTIVE' || isExpired || member.memberType === 'CLIENT') {
+        throw new ForbiddenException({
+          code: 'WORKSPACE_ACCESS_DENIED',
+          message: 'Active workspace membership is required to access task settings.',
+        });
       }
     } catch (err: any) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
@@ -66,6 +77,93 @@ export class TaskSettingsService {
         if (canRead) return;
       }
       throw err;
+    }
+  }
+
+  private async assertActorHasWorkspaceRuleVisibility(
+    userId: string,
+    workspaceId: string,
+    notFoundCode: string,
+    notFoundMessage: string,
+  ) {
+    const member = await this.prisma.workspaceMembership.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId } },
+      select: { status: true, memberType: true, expiresAt: true },
+    });
+    const isExpired = Boolean(member?.expiresAt && new Date(member.expiresAt).getTime() <= Date.now());
+    if (!member || member.status !== 'ACTIVE' || isExpired || member.memberType === 'CLIENT') {
+      throw new NotFoundException({ code: notFoundCode, message: notFoundMessage });
+    }
+  }
+
+  private async assertScopedReferencesBelongToWorkspace(
+    workspaceId: string,
+    refs: {
+      departmentId?: string | null;
+      projectId?: string | null;
+      templateId?: string | null;
+      workflowId?: string | null;
+    },
+  ) {
+    const specs: Array<{ model: string; ids: Array<string | null | undefined>; field: string }> = [
+      { model: 'department', ids: [refs.departmentId], field: 'departmentId' },
+      { model: 'project', ids: [refs.projectId], field: 'projectId' },
+      { model: 'taskTemplate', ids: [refs.templateId], field: 'templateId' },
+      { model: 'approvalWorkflow', ids: [refs.workflowId], field: 'workflowId' },
+    ];
+    if (this.tenantSecurity) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, specs);
+      return;
+    }
+    if (refs.departmentId) {
+      const row = await this.prisma.department.findFirst({ where: { id: refs.departmentId, workspaceId }, select: { id: true } });
+      if (!row) throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'Invalid departmentId for this workspace.' });
+    }
+    if (refs.projectId) {
+      const row = await this.prisma.project.findFirst({ where: { id: refs.projectId, workspaceId }, select: { id: true } });
+      if (!row) throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'Invalid projectId for this workspace.' });
+    }
+    if (refs.templateId) {
+      const row = await (this.prisma as any).taskTemplate.findFirst({ where: { id: refs.templateId, workspaceId }, select: { id: true } });
+      if (!row) throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'Invalid templateId for this workspace.' });
+    }
+    if (refs.workflowId) {
+      const row = await (this.prisma as any).approvalWorkflow.findFirst({ where: { id: refs.workflowId, workspaceId }, select: { id: true } });
+      if (!row) throw new BadRequestException({ code: 'INVALID_WORKSPACE_REFERENCE', message: 'Invalid workflowId for this workspace.' });
+    }
+  }
+
+  private async assertTimeTrackingTargetBelongsToWorkspace(
+    workspaceId: string,
+    applyToType?: string | null,
+    targetId?: string | null,
+  ) {
+    if (!targetId) return;
+    if (applyToType === 'PROJECT') {
+      await this.assertScopedReferencesBelongToWorkspace(workspaceId, { projectId: targetId });
+      return;
+    }
+    if (applyToType === 'DEPARTMENT') {
+      await this.assertScopedReferencesBelongToWorkspace(workspaceId, { departmentId: targetId });
+      return;
+    }
+    if (applyToType === 'EMPLOYEE') {
+      const [member, emp] = await Promise.all([
+        this.prisma.workspaceMembership.findFirst({
+          where: { workspaceId, userId: targetId, status: 'ACTIVE' },
+          select: { id: true },
+        }),
+        this.prisma.employee.findFirst({
+          where: { id: targetId, workspaceId, deletedAt: null },
+          select: { id: true },
+        }),
+      ]);
+      if (!member && !emp) {
+        throw new BadRequestException({
+          code: 'INVALID_WORKSPACE_REFERENCE',
+          message: 'targetId does not belong to an active member or employee in this workspace.',
+        });
+      }
     }
   }
 
@@ -104,6 +202,13 @@ export class TaskSettingsService {
     query?: { departmentId?: string; projectId?: string; templateId?: string },
   ) {
     await this.assertWorkspaceMembership(userId, workspaceId);
+    if (query?.departmentId || query?.projectId || query?.templateId) {
+      await this.assertScopedReferencesBelongToWorkspace(workspaceId, {
+        departmentId: query?.departmentId,
+        projectId: query?.projectId,
+        templateId: query?.templateId,
+      });
+    }
 
     const resolved = await this.configService.resolveEffectiveConfiguration({
       workspaceId,
@@ -396,6 +501,9 @@ export class TaskSettingsService {
       workspaceId,
       PermissionKey.TASK_SETTINGS_APPROVALS_MANAGE,
     );
+    if (dto.workflowId) {
+      await this.assertScopedReferencesBelongToWorkspace(workspaceId, { workflowId: dto.workflowId });
+    }
 
     const existingCount = await (this.prisma as any).taskApprovalRule.count({
       where: { workspaceId },
@@ -444,38 +552,54 @@ export class TaskSettingsService {
     if (!existing) {
       throw new NotFoundException({ code: 'APPROVAL_RULE_NOT_FOUND', message: 'Approval rule not found.' });
     }
+    await this.assertActorHasWorkspaceRuleVisibility(
+      userId,
+      existing.workspaceId,
+      'APPROVAL_RULE_NOT_FOUND',
+      'Approval rule not found.',
+    );
     await this.assertSettingsManagePermission(
       userId,
       existing.workspaceId,
       PermissionKey.TASK_SETTINGS_APPROVALS_MANAGE,
     );
+    if (dto.workflowId) {
+      await this.assertScopedReferencesBelongToWorkspace(existing.workspaceId, { workflowId: dto.workflowId });
+    }
 
-    const updated = await (this.prisma as any).taskApprovalRule.update({
-      where: { id: ruleId },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-        ...(dto.description !== undefined ? { description: dto.description } : {}),
-        ...(dto.priorityOrder !== undefined ? { priorityOrder: dto.priorityOrder } : {}),
-        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
-        ...(dto.isArchived !== undefined ? { isArchived: dto.isArchived } : {}),
-        ...(dto.workflowId !== undefined ? { workflowId: dto.workflowId } : {}),
-        ...(dto.matchConditions !== undefined
-          ? { matchConditions: JSON.stringify(dto.matchConditions) }
-          : {}),
-        ...(dto.triggerMode !== undefined ? { triggerMode: dto.triggerMode } : {}),
-        ...(dto.triggerStatusIds !== undefined
-          ? { triggerStatusIds: JSON.stringify(dto.triggerStatusIds) }
-          : {}),
-        ...(dto.approverConfig !== undefined
-          ? { approverConfig: JSON.stringify(dto.approverConfig) }
-          : {}),
-        ...(dto.autoCompleteOnApprove !== undefined
-          ? { autoCompleteOnApprove: dto.autoCompleteOnApprove }
-          : {}),
-        ...(dto.fallbackBehavior !== undefined
-          ? { fallbackBehavior: dto.fallbackBehavior }
-          : {}),
-      },
+    const updateData = {
+      ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+      ...(dto.description !== undefined ? { description: dto.description } : {}),
+      ...(dto.priorityOrder !== undefined ? { priorityOrder: dto.priorityOrder } : {}),
+      ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+      ...(dto.isArchived !== undefined ? { isArchived: dto.isArchived } : {}),
+      ...(dto.workflowId !== undefined ? { workflowId: dto.workflowId } : {}),
+      ...(dto.matchConditions !== undefined
+        ? { matchConditions: JSON.stringify(dto.matchConditions) }
+        : {}),
+      ...(dto.triggerMode !== undefined ? { triggerMode: dto.triggerMode } : {}),
+      ...(dto.triggerStatusIds !== undefined
+        ? { triggerStatusIds: JSON.stringify(dto.triggerStatusIds) }
+        : {}),
+      ...(dto.approverConfig !== undefined
+        ? { approverConfig: JSON.stringify(dto.approverConfig) }
+        : {}),
+      ...(dto.autoCompleteOnApprove !== undefined
+        ? { autoCompleteOnApprove: dto.autoCompleteOnApprove }
+        : {}),
+      ...(dto.fallbackBehavior !== undefined
+        ? { fallbackBehavior: dto.fallbackBehavior }
+        : {}),
+    };
+    const res = await (this.prisma as any).taskApprovalRule.updateMany({
+      where: { id: ruleId, workspaceId: existing.workspaceId },
+      data: updateData,
+    });
+    if (res.count === 0) {
+      throw new NotFoundException({ code: 'APPROVAL_RULE_NOT_FOUND', message: 'Approval rule not found.' });
+    }
+    const updated = await (this.prisma as any).taskApprovalRule.findFirstOrThrow({
+      where: { id: ruleId, workspaceId: existing.workspaceId },
     });
 
     await this.configService.logSettingsAudit({
@@ -521,15 +645,27 @@ export class TaskSettingsService {
     if (!existing) {
       throw new NotFoundException({ code: 'APPROVAL_RULE_NOT_FOUND', message: 'Approval rule not found.' });
     }
+    await this.assertActorHasWorkspaceRuleVisibility(
+      userId,
+      existing.workspaceId,
+      'APPROVAL_RULE_NOT_FOUND',
+      'Approval rule not found.',
+    );
     await this.assertSettingsManagePermission(
       userId,
       existing.workspaceId,
       PermissionKey.TASK_SETTINGS_APPROVALS_MANAGE,
     );
 
-    const archived = await (this.prisma as any).taskApprovalRule.update({
-      where: { id: ruleId },
+    const res = await (this.prisma as any).taskApprovalRule.updateMany({
+      where: { id: ruleId, workspaceId: existing.workspaceId },
       data: { isActive: false, isArchived: true },
+    });
+    if (res.count === 0) {
+      throw new NotFoundException({ code: 'APPROVAL_RULE_NOT_FOUND', message: 'Approval rule not found.' });
+    }
+    const archived = await (this.prisma as any).taskApprovalRule.findFirstOrThrow({
+      where: { id: ruleId, workspaceId: existing.workspaceId },
     });
 
     await this.configService.logSettingsAudit({
@@ -1046,6 +1182,13 @@ export class TaskSettingsService {
     q: { date: string; time?: string; projectId?: string; departmentId?: string; templateId?: string },
   ) {
     await this.assertWorkspaceMembership(userId, workspaceId);
+    if (q.projectId || q.departmentId || q.templateId) {
+      await this.assertScopedReferencesBelongToWorkspace(workspaceId, {
+        projectId: q.projectId,
+        departmentId: q.departmentId,
+        templateId: q.templateId,
+      });
+    }
     return this.deadlines.resolve({
       workspaceId,
       creatorId: userId,
@@ -1271,6 +1414,7 @@ export class TaskSettingsService {
       workspaceId,
       PermissionKey.TASK_SETTINGS_TIME_TRACKING_MANAGE,
     );
+    await this.assertTimeTrackingTargetBelongsToWorkspace(workspaceId, dto.applyToType, dto.targetId);
 
     if (
       dto.durationMode === 'FIXED_PERIOD' &&
@@ -1327,36 +1471,54 @@ export class TaskSettingsService {
     if (!existing) {
       throw new NotFoundException({ code: 'TRACKING_RULE_NOT_FOUND', message: 'Time tracking rule not found.' });
     }
+    await this.assertActorHasWorkspaceRuleVisibility(
+      userId,
+      existing.workspaceId,
+      'TRACKING_RULE_NOT_FOUND',
+      'Time tracking rule not found.',
+    );
     await this.assertSettingsManagePermission(
       userId,
       existing.workspaceId,
       PermissionKey.TASK_SETTINGS_TIME_TRACKING_MANAGE,
     );
+    const effectiveApplyType = dto.applyToType ?? existing.applyToType;
+    const effectiveTargetId = dto.targetId !== undefined ? dto.targetId : existing.targetId;
+    if (dto.applyToType !== undefined || dto.targetId !== undefined) {
+      await this.assertTimeTrackingTargetBelongsToWorkspace(existing.workspaceId, effectiveApplyType, effectiveTargetId);
+    }
 
-    const updated = await (this.prisma as any).taskTimeTrackingRule.update({
-      where: { id: ruleId },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-        ...(dto.applyToType !== undefined ? { applyToType: dto.applyToType } : {}),
-        ...(dto.targetId !== undefined ? { targetId: dto.targetId } : {}),
-        ...(dto.targetValue !== undefined ? { targetValue: dto.targetValue } : {}),
-        ...(dto.targetLabel !== undefined ? { targetLabel: dto.targetLabel } : {}),
-        ...(dto.effectiveFrom !== undefined
-          ? { effectiveFrom: dto.effectiveFrom ? new Date(dto.effectiveFrom) : null }
-          : {}),
-        ...(dto.durationMode !== undefined ? { durationMode: dto.durationMode } : {}),
-        ...(dto.effectiveUntil !== undefined
-          ? { effectiveUntil: dto.effectiveUntil ? new Date(dto.effectiveUntil) : null }
-          : {}),
-        ...(dto.overrideStatus || dto.status
-          ? { status: dto.overrideStatus || dto.status }
-          : {}),
-        ...(dto.autoStartOnStatus !== undefined ? { autoStartOnStatus: dto.autoStartOnStatus } : {}),
-        ...(dto.autoStopOnExit !== undefined ? { autoStopOnExit: dto.autoStopOnExit } : {}),
-        ...(dto.priorityOrder !== undefined ? { priorityOrder: dto.priorityOrder } : {}),
-        ...(dto.isBillableDefault !== undefined ? { isBillableDefault: dto.isBillableDefault } : {}),
-        ...(dto.allowManualOverride !== undefined ? { allowManualOverride: dto.allowManualOverride } : {}),
-      },
+    const updateData = {
+      ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+      ...(dto.applyToType !== undefined ? { applyToType: dto.applyToType } : {}),
+      ...(dto.targetId !== undefined ? { targetId: dto.targetId } : {}),
+      ...(dto.targetValue !== undefined ? { targetValue: dto.targetValue } : {}),
+      ...(dto.targetLabel !== undefined ? { targetLabel: dto.targetLabel } : {}),
+      ...(dto.effectiveFrom !== undefined
+        ? { effectiveFrom: dto.effectiveFrom ? new Date(dto.effectiveFrom) : null }
+        : {}),
+      ...(dto.durationMode !== undefined ? { durationMode: dto.durationMode } : {}),
+      ...(dto.effectiveUntil !== undefined
+        ? { effectiveUntil: dto.effectiveUntil ? new Date(dto.effectiveUntil) : null }
+        : {}),
+      ...(dto.overrideStatus || dto.status
+        ? { status: dto.overrideStatus || dto.status }
+        : {}),
+      ...(dto.autoStartOnStatus !== undefined ? { autoStartOnStatus: dto.autoStartOnStatus } : {}),
+      ...(dto.autoStopOnExit !== undefined ? { autoStopOnExit: dto.autoStopOnExit } : {}),
+      ...(dto.priorityOrder !== undefined ? { priorityOrder: dto.priorityOrder } : {}),
+      ...(dto.isBillableDefault !== undefined ? { isBillableDefault: dto.isBillableDefault } : {}),
+      ...(dto.allowManualOverride !== undefined ? { allowManualOverride: dto.allowManualOverride } : {}),
+    };
+    const res = await (this.prisma as any).taskTimeTrackingRule.updateMany({
+      where: { id: ruleId, workspaceId: existing.workspaceId },
+      data: updateData,
+    });
+    if (res.count === 0) {
+      throw new NotFoundException({ code: 'TRACKING_RULE_NOT_FOUND', message: 'Time tracking rule not found.' });
+    }
+    const updated = await (this.prisma as any).taskTimeTrackingRule.findFirstOrThrow({
+      where: { id: ruleId, workspaceId: existing.workspaceId },
     });
 
     await this.configService.logSettingsAudit({
@@ -1378,13 +1540,21 @@ export class TaskSettingsService {
     if (!existing) {
       throw new NotFoundException({ code: 'TRACKING_RULE_NOT_FOUND', message: 'Time tracking rule not found.' });
     }
+    await this.assertActorHasWorkspaceRuleVisibility(
+      userId,
+      existing.workspaceId,
+      'TRACKING_RULE_NOT_FOUND',
+      'Time tracking rule not found.',
+    );
     await this.assertSettingsManagePermission(
       userId,
       existing.workspaceId,
       PermissionKey.TASK_SETTINGS_TIME_TRACKING_MANAGE,
     );
 
-    await (this.prisma as any).taskTimeTrackingRule.delete({ where: { id: ruleId } });
+    await (this.prisma as any).taskTimeTrackingRule.deleteMany({
+      where: { id: ruleId, workspaceId: existing.workspaceId },
+    });
     await this.configService.logSettingsAudit({
       workspaceId: existing.workspaceId,
       actorId: userId,
@@ -1490,6 +1660,19 @@ export class TaskSettingsService {
     dto: UpsertScopedConfigOverrideDto,
   ) {
     await this.assertSettingsManagePermission(userId, workspaceId, PermissionKey.SETTINGS_UPDATE);
+    const scopeUpper = String(dto.scopeType || '').toUpperCase();
+    if (scopeUpper === 'DEPARTMENT') {
+      await this.assertScopedReferencesBelongToWorkspace(workspaceId, { departmentId: dto.scopeId });
+    } else if (scopeUpper === 'PROJECT') {
+      await this.assertScopedReferencesBelongToWorkspace(workspaceId, { projectId: dto.scopeId });
+    } else if (scopeUpper === 'TEMPLATE') {
+      await this.assertScopedReferencesBelongToWorkspace(workspaceId, { templateId: dto.scopeId });
+    } else {
+      throw new BadRequestException({
+        code: 'INVALID_OVERRIDE_SCOPE',
+        message: 'scopeType must be DEPARTMENT, PROJECT, or TEMPLATE.',
+      });
+    }
 
     const { effective: wsEffective } = await this.configService.resolveEffectiveConfiguration({
       workspaceId,

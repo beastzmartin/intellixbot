@@ -6,11 +6,12 @@
  */
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {FlatList, Pressable, RefreshControl, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
-import {MAX_COLUMN, Notice, TextAction} from '../../../components/workflow';
+import {Notice, TextAction} from '../../../components/Notice';
+import {ActionMenuSheet, type ActionMenuItem} from '../../../design/components/ActionMenuSheet';
 import {Button} from '../../../design/components/Button';
 import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
@@ -18,7 +19,7 @@ import {SearchField} from '../../../design/components/SearchField';
 import {Segmented} from '../../../design/components/Segmented';
 import {SkeletonList} from '../../../design/components/Skeleton';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, sizes, spacing, useTheme} from '../../../design/theme';
 import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline';
 import type {ApprovalsStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
@@ -53,8 +54,19 @@ export function ApprovalsInboxScreen({navigation}: Props): React.JSX.Element {
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<InboxFilters>(NO_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [menuItem, setMenuItem] = useState<ApprovalInboxItem | null>(null);
   const {canRead, dashboard, list, cached} = useApprovalInbox(scope, view, search, filters);
   const unsent = useUnsentDecisions(scope.accountId, scope.workspaceId);
+  const unsentByApprovalId = useMemo(() => {
+    const map = new Map<string, OutboxMutation>();
+    for (const m of unsent) {
+      const id = (m.payload as {approvalId?: unknown})?.approvalId;
+      if (typeof id === 'string') {
+        map.set(id, m);
+      }
+    }
+    return map;
+  }, [unsent]);
 
   useEffect(() => {
     const t = setTimeout(() => setSearch(text), 300);
@@ -65,6 +77,39 @@ export function ApprovalsInboxScreen({navigation}: Props): React.JSX.Element {
     (item: ApprovalInboxItem) => navigation.navigate('ApprovalDetail', {approvalId: item.id, workspaceId: scope.workspaceId}),
     [navigation, scope.workspaceId],
   );
+
+  const menuItems = useMemo<ActionMenuItem[]>(() => {
+    if (menuItem == null) {
+      return [];
+    }
+    const items: ActionMenuItem[] = [
+      {
+        key: 'review',
+        icon: 'shield',
+        label: menuItem.canDecide ? 'Review & decide' : 'Open request',
+        onPress: () => open(menuItem),
+      },
+    ];
+    if (menuItem.task != null) {
+      const taskId = menuItem.task.id;
+      items.push({
+        key: 'open-task',
+        icon: 'external-link',
+        label: 'Open linked task',
+        onPress: () => navigation.navigate('TaskDetail', {taskId, workspaceId: scope.workspaceId}),
+      });
+    }
+    const pending = unsentByApprovalId.get(menuItem.id);
+    if (pending != null) {
+      items.push({
+        key: 'dismiss-offline',
+        icon: 'trash',
+        label: 'Dismiss unsent offline note',
+        onPress: () => void dismissQueuedDecision(pending.localMutationId),
+      });
+    }
+    return items;
+  }, [menuItem, navigation, open, scope.workspaceId, unsentByApprovalId]);
 
   if (!canRead) {
     return (
@@ -84,11 +129,19 @@ export function ApprovalsInboxScreen({navigation}: Props): React.JSX.Element {
     value: v.key,
     label: v.key === 'AWAITING_MY_APPROVAL' && metrics != null && metrics.awaitingMyApproval > 0 ? `${v.label} ${metrics.awaitingMyApproval}` : v.label,
   }));
+  const viewDescriptor =
+    extraView != null
+      ? extraView.label
+      : view === 'AWAITING_MY_APPROVAL'
+        ? 'Waiting on your decision'
+        : view === 'SUBMITTED_BY_ME'
+          ? 'Submitted by you'
+          : 'Past & resolved';
 
   return (
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
       <View style={styles.column}>
-        <View style={[styles.header, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}>
+        <View style={[styles.header, {backgroundColor: tokens.canvas, borderBottomColor: tokens.hairline}]}>
           <Segmented options={segments} value={view} onChange={setView} />
           <View style={styles.searchRow}>
             <SearchField
@@ -103,9 +156,9 @@ export function ApprovalsInboxScreen({navigation}: Props): React.JSX.Element {
           <View style={styles.summary}>
             <Text variant="bodySm" color="secondary" style={styles.flex}>
               {[
-                extraView?.label,
+                viewDescriptor,
                 list.total != null ? `${list.total} ${list.total === 1 ? 'request' : 'requests'}` : null,
-                view === 'AWAITING_MY_APPROVAL' && metrics != null && metrics.overdueApprovals > 0 ? `${metrics.overdueApprovals} overdue in total` : null,
+                view === 'AWAITING_MY_APPROVAL' && metrics != null && metrics.overdueApprovals > 0 ? `${metrics.overdueApprovals} overdue` : null,
               ]
                 .filter(Boolean)
                 .join(' · ')}
@@ -127,7 +180,7 @@ export function ApprovalsInboxScreen({navigation}: Props): React.JSX.Element {
           {canHrmsApprovals && (
             <View style={styles.hrmsHint}>
               <Text variant="caption" color="muted">
-                Leave and shift approvals live in HRMS → HR Approvals.
+                Leave and shift approvals live in HRMS / HR Approvals.
               </Text>
             </View>
           )}
@@ -149,7 +202,17 @@ export function ApprovalsInboxScreen({navigation}: Props): React.JSX.Element {
           <FlatList
             data={items}
             keyExtractor={i => i.id}
-            renderItem={({item}) => <ApprovalRow item={item} onPress={open} />}
+            contentContainerStyle={styles.listContent}
+            renderItem={({item}) => (
+              <ApprovalRow
+                item={item}
+                activeView={view}
+                isDelegated={view === 'DELEGATED' || item.displayStatus === 'DELEGATED'}
+                pendingOffline={unsentByApprovalId.get(item.id)}
+                onPress={open}
+                onOverflow={setMenuItem}
+              />
+            )}
             refreshControl={
               <RefreshControl
                 refreshing={list.refreshing}
@@ -205,16 +268,24 @@ export function ApprovalsInboxScreen({navigation}: Props): React.JSX.Element {
           onClose={() => setFiltersOpen(false)}
         />
       )}
+
+      <ActionMenuSheet
+        visible={menuItem != null}
+        title={menuItem != null ? (menuItem.task?.title ?? menuItem.title ?? 'Approval actions') : 'Approval actions'}
+        items={menuItems}
+        onClose={() => setMenuItem(null)}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: {flex: 1},
-  column: {flex: 1, width: '100%', maxWidth: MAX_COLUMN, alignSelf: 'center'},
+  column: {flex: 1, width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
   header: {borderBottomWidth: hairlineWidth},
   searchRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingLeft: spacing.base, paddingRight: spacing.xs},
   summary: {flexDirection: 'row', alignItems: 'center', minHeight: 36, paddingHorizontal: spacing.base},
   hrmsHint: {paddingHorizontal: spacing.base, paddingBottom: spacing.xs},
+  listContent: {paddingHorizontal: spacing.base, paddingTop: spacing.sm, paddingBottom: spacing.xl, gap: spacing.sm},
   more: {minHeight: 48, alignItems: 'center', justifyContent: 'center'},
 });

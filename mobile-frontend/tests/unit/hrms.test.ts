@@ -313,11 +313,12 @@ describe('Mobile HRMS capabilities, paths & schemas', () => {
 
   it('validates Attendance 3.0 Part 03 scheduling schemas, paths and manager capability gating', () => {
     const emptyOrg = new Map();
-    const empScope = makeScope({grants: new Set(['hrms.shifts.view', 'hrms.workforce.request'])});
+    // DEC-337: every HRMS capability also needs hrms.view.
+    const empScope = makeScope({grants: new Set(['hrms.view', 'hrms.shifts.view', 'hrms.workforce.request'])});
     expect(evaluateCapability('hrms.shifts', empScope, emptyOrg)).toBe('allowed');
     expect(evaluateCapability('hrms.shiftsManage', empScope, emptyOrg)).toBe('denied');
 
-    const mgrScope = makeScope({grants: new Set(['hrms.shifts.view', 'hrms.shifts.manage'])});
+    const mgrScope = makeScope({grants: new Set(['hrms.view', 'hrms.shifts.view', 'hrms.shifts.manage'])});
     expect(evaluateCapability('hrms.shiftsManage', mgrScope, emptyOrg)).toBe('allowed');
 
     expect(apiPaths.workspaceHrmsRosterAcknowledge('ws-1')).toBe('/workspaces/ws-1/hrms/roster/acknowledge');

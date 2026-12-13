@@ -35,9 +35,12 @@ AND server navigation includes the matching item id // when /me/context.navigati
 | Home tab | none (always in a confirmed scope) | — | `dashboard` |
 | Tasks tab | `tasks.read` | `tasks` | `tasks` / `my-tasks` |
 | Approvals tab | `approvals.read` | `approvals` | `approvals` |
-| Ideas tab | `ideas.read` | `ideas` | `ideas` |
-| Directory tab | `directory.people` / `directory.departments` / `directory.teams` | `employees` / `departments` | `people` / `departments` |
-| Projects (Home stack) | projects capability | `projects` | `projects` |
+| Projects tab (DEC-336) | `projects.read` | `projects` | `projects` |
+| More tab (DEC-336) | none (always) | — | — |
+| Ideas (More stack) | `ideas.read` | `ideas` | `ideas` |
+| Directory (More stack) | `directory.people` / `directory.departments` / `directory.teams` (offered unless refused), else `hrms.directory` → HRMS directory | `employees` / `departments` / `hrms` | `people` / `departments` / `hrms-directory` |
+| Workspace administration (More) | `invitations.create`, `people.add`, `invitations.sent`, `roles.read`, `settings.workspace`, `attendance.manage`, `billing.read` | — | `settings` / `billing` / `attendance-settings` |
+| Workload (Home/More stack) | `workload.read` (server nav uses the same key since DEC-336) | — | `workload` |
 | Attendance (Home stack) | attendance capability | `attendance` | `attendance-home` |
 | Leave (Home stack) | leave capability | `leave` | `attendance-leave` |
 | HRMS (Home stack) | HRMS capability | `hrms` | `hrms-me` / `hrms-dashboard` |
@@ -48,8 +51,9 @@ Gaps today (tracked in `.ai/KNOWN_ISSUES.md` `UIX-014`): tabs check capability o
 
 ## 2. Bottom navigation
 
-### 2.1 Today (`IMPLEMENTED`, `navigation/TenantNavigator.tsx`)
-- 5 tabs from `TENANT_TABS`: Home, Tasks, Approvals, Ideas, Directory. Account lives in the header avatar.
+### 2.1 Today (`IMPLEMENTED`, `navigation/TenantNavigator.tsx`, DEC-336)
+- 5 tabs from `TENANT_TABS`: Home, Tasks, Approvals, Projects, More (Home and More always; the others by capability). Ideas and Directory live in the More stack. Account lives in the header avatar.
+- Glyphs: `workspace`, `tasks`, `approvals`, `projects` (FolderKanban), `more` (Ellipsis); Lucide, stroke 1.75.
 - Filtered by `isTabAvailable()` (`navigation/registry.ts`) against `evaluateCapability`.
 - Active: `brandSubtle` pill (68 × 32, radius 16) behind a 22 pt Lucide `Glyph` tinted `brandPrimary`; inactive `textSecondary`; label `caption` 11 below icon.
 - Bar: `surface`, top hairline, height 60 + bottom inset, hidden with keyboard.
@@ -66,7 +70,7 @@ Gaps today (tracked in `.ai/KNOWN_ISSUES.md` `UIX-014`): tabs check capability o
 | Badge | `CountBadge`: `statusDanger` fill for "needs action" counts, white text, positioned top-right of the icon; never a dot without a count. |
 | Motion | Pill cross-fades/slides within `motion.base` 200 ms; none under reduced motion. Light haptic on tab change is **not** used (rule: no haptics on navigation). |
 | Count | 3–5 tabs. If capabilities leave 1 tab, hide the bar entirely; 2 tabs still show the bar. |
-| Order | Fixed: Home, Tasks, Approvals, Ideas, Directory. A hidden tab collapses; others keep order. |
+| Order | Fixed: Home, Tasks, Approvals, Projects, More (DEC-336). A hidden tab collapses; others keep order. |
 | A11y | `tabBarAccessibilityLabel` = title (+ badge text). Selected state announced by the navigator. Target ≥ 48. |
 
 The accent blue is **not** used for the active tab in the target; graphite is the active state, blue stays for in-content interaction.
@@ -84,7 +88,9 @@ Only destinations used daily by most roles. Attendance as a tab is allowed (`Gly
 
 - One native stack per tab (`IMPLEMENTED`). Typed params in `navigation/types.ts`. New screens register in the owning tab's stack and in `types.ts`.
 - Cross-tab opens use `rootNavigation.navigate('Tenant', {screen, params})` or `openTarget` (`navigation/openTarget.ts`) for notification/deep-link targets.
-- Modules without a tab (Projects, Attendance, Leave, HRMS, Reports, Workload, Analytics, AI, Activity, Billing, Notifications settings, Account) live in the Home stack or Account stack, reached from Home quick access, header actions or rows.
+- Module screens without a tab (Attendance, Leave, HRMS, Reports, Workload, Analytics, AI, Activity, Search, My Work, Dashboard, Inbox, Invitations, …) are declared once in `moduleScreens()` and mounted in both the Home and More stacks (`ModuleStackParamList`), so opening one from More keeps the More tab active (DEC-336).
+- More stack adds: `MoreHub` (root), Ideas screens, Directory screens, `WorkspaceRoles`, `WorkspaceModules`, `AttendanceSettingsSummary`, `Billing`. Projects tab stack: `ProjectsHome`, `ProjectDetail`, `TaskDetail`.
+- Every deep-link/notification target resolves through `navigation/targetRoutes.ts` (`routeForTarget`, `requiredCapabilityForTarget`); `tests/unit/more-hub/more-hub-model.test.ts` checks each target kind against the registered screens.
 - Sheets for create/edit/pick flows; full screens for content with its own navigation.
 
 ## 5. Workspace switching

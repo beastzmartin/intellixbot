@@ -17,6 +17,7 @@ export interface TaskReadPolicyDeps {
   };
   projectAccess?: {
     assertProjectAction?: (userId: string, projectId: string, action: any) => Promise<any>;
+    evaluateProjectAccess?: (userId: string, projectId: string) => Promise<any>;
     getAccessibleProjectIds?: (userId: string, workspaceId: string, options?: { includeArchived?: boolean }) => Promise<string[]>;
   };
   devStore?: DevFallbackStore;

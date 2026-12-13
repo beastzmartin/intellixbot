@@ -26,12 +26,15 @@ import {
 import { Button } from '@/components/ui/Button';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useAuth } from '@/lib/auth/AuthContext';
-import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
 import { ProjectFormModal } from '@/components/projects/ProjectFormModal';
 import { AddPersonModal } from '@/components/people/AddPersonModal';
 import { CreateDepartmentModal } from '@/components/departments/DepartmentModals';
 import { apiClient } from '@/lib/api/client';
 import { hrApi } from '@/lib/api/hr.api';
+import dynamic from 'next/dynamic';
+
+// The task form is large; it loads the first time it is opened, not with this page
+const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
 
 interface QuickActionDef {
   id: string;
@@ -59,7 +62,7 @@ const ACTION_DEFINITIONS: Record<string, QuickActionDef> = {
   manage_departments: { id: 'manage_departments', label: 'Departments', icon: Building2, requiredPerm: 'departments.view', requiredModule: 'departments', href: '/departments' },
   manage_roles: { id: 'manage_roles', label: 'Roles', icon: Shield, requiredPerm: 'workspace.roles.read', href: '/people?tab=roles' },
   manage_projects: { id: 'manage_projects', label: 'Projects', icon: FolderPlus, requiredPerm: 'project.read', requiredModule: 'projects', href: '/projects' },
-  view_workload: { id: 'view_workload', label: 'Workload', icon: BarChart3, requiredPerm: 'workload.view', href: '/workload' },
+  view_workload: { id: 'view_workload', label: 'Workload', icon: BarChart3, requiredPerm: 'workload.read', href: '/workload' },
   view_checklists: { id: 'view_checklists', label: 'Proof queue', icon: CheckCircle2, requiredModule: 'checklists', href: '/checklists' },
   open_my_tasks: { id: 'open_my_tasks', label: 'My tasks', icon: CheckSquare, requiredModule: 'tasks', href: '/my-tasks' },
   open_checklists: { id: 'open_checklists', label: 'Checklists', icon: CheckCircle2, requiredModule: 'checklists', href: '/checklists' },

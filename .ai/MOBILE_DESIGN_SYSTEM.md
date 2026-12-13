@@ -42,9 +42,9 @@ Never describe a `PROPOSED` item as done in reports, PR text or `.ai/` memory.
 
 | Concern | File | Status |
 |---|---|---|
-| Colour tokens (light + dark) | `mobile-frontend/src/design/tokens.ts` (`graphiteTokens`) | `IMPLEMENTED` (Graphite v2 values; migration to §3 values is `PROPOSED`) |
-| Theme hook, spacing, radius, sizes, motion, shadow | `mobile-frontend/src/design/theme.ts` | `IMPLEMENTED` |
-| Type scale + font families | `mobile-frontend/src/design/typography.ts` | `IMPLEMENTED` (fonts not bundled, see §4.1) |
+| Colour tokens (light + dark) | `mobile-frontend/src/design/tokens.ts` (`graphiteTokens`) | `IMPLEMENTED` (Graphite 2.0 tokens & WCAG AA adjustments, `DEC-338`/`DEC-339`) |
+| Theme hook, spacing, radius, sizes, motion, shadow | `mobile-frontend/src/design/theme.ts` | `IMPLEMENTED` (`sizes.touch = 48`, `sizes.control.md = 48`, `radius['2xl'] = 20`, `spacing['2.5xl'] = 40`, `motion.chart = 400`) |
+| Type scale + font families | `mobile-frontend/src/design/typography.ts` | `IMPLEMENTED` (scale incl. `titleScreen`, `heroMetric`, `monoMetric`, `monoSm`; `.ttf` bundling stays `PROPOSED`, `FONTS-001`) |
 | Reduced motion hook | `mobile-frontend/src/design/useReducedMotion.ts` | `IMPLEMENTED` |
 
 Rules:
@@ -205,7 +205,7 @@ Rules:
 | `lg` | 20 | `IMPLEMENTED` |
 | `xl` | 24 | `IMPLEMENTED` |
 | `2xl` | 32 | `IMPLEMENTED` |
-| `2.5xl` (new) | 40 | `PROPOSED` |
+| `2.5xl` | 40 | `IMPLEMENTED` |
 | `3xl` | 48 | `IMPLEMENTED` |
 
 Layout rules:
@@ -222,7 +222,7 @@ Layout rules:
 | Controls (buttons, inputs, chips, segmented thumb) | 8 | `radius.md` | `IMPLEMENTED` |
 | Rows groups, list panels, standard widgets | 12 | `radius.lg` | `IMPLEMENTED` |
 | Hero widgets, large cards | 16 | `radius.xl` | `IMPLEMENTED` |
-| Bottom sheets (top corners), modal cards | 20 | `radius['2xl']` (new) | `PROPOSED` (sheets use 16 today) |
+| Bottom sheets (top corners), modal cards | 20 | `radius['2xl']` | `IMPLEMENTED` |
 | Pills (nav active pill, filter chips, avatar, segmented track ends) | 9999 | `radius.full` | `IMPLEMENTED` |
 
 Never mix two radii on one nesting level. A child inside a rounded container uses a radius ≤ parent radius − parent padding (or 0).
@@ -236,8 +236,8 @@ Never mix two radii on one nesting level. A child inside a rounded container use
 
 ## 8. Sizes
 
-`sizes` in `theme.ts` (`IMPLEMENTED`): touch 44, controls 36/44/52, icon 16/20/24, avatar 20–56, FAB 56, tab bar 60, maxContent 720.
-Targets per accessibility doc: tap target ≥ **48 dp on Android, 44 pt on iOS**. Since one code path serves both, interactive targets are **48** with `hitSlop` where the visual is smaller (`PROPOSED`: raise `sizes.touch` to 48; the 36 control height stays visual with hitSlop).
+`sizes` in `theme.ts` (`IMPLEMENTED`): `touch: 48`, controls `36/48/52`, `icon: 16/20/24`, avatar `20–56`, FAB `56`, tab bar `60`, `maxContent: 720`.
+Targets per accessibility doc: tap target ≥ **48 dp on Android, 44 pt on iOS**. Shared interactive targets enforce `sizes.touch` (`48pt`) directly or via `hitSlop`. (`IMPLEMENTED` in `theme.ts`, `Button`, `Chip`, `Segmented`, `CompletionCircle`, `DateField`, `TimeField`, `IconButton`).
 
 ## 9. Motion tokens
 
@@ -247,19 +247,18 @@ Targets per accessibility doc: tap target ≥ **48 dp on Android, 44 pt on iOS**
 | Component change (chip select, segmented thumb, expand) | 150–220 ms | `motion.base` 200 | `IMPLEMENTED` |
 | Sheet in/out | 220–300 ms | `motion.slow` 280 | `IMPLEMENTED` |
 | Screen transition | 220–320 ms | native stack default | `IMPLEMENTED` (platform) |
-| Chart/gauge draw-in | 300–500 ms | none | `PROPOSED`: add `motion.chart` 400 |
+| Chart/gauge draw-in | 300–500 ms | `motion.chart` 400 | `IMPLEMENTED` |
 | Skeleton pulse | 900 ms one way | `motion.pulse` | `IMPLEMENTED` |
 
 Easing: standard ease-out for enter, ease-in for exit. No spring overshoot on data. When `useReducedMotion()` is true the animation is **skipped**, not shortened (`IMPLEMENTED` rule in `theme.ts`).
 
-## 10. Proposed code migration (not done)
+## 10. Graphite 2.0 code migration status (`DEC-338`, `DEC-339`)
 
-Ordered, each a separate scoped change with tests and a web-preview check:
-1. Token values in `tokens.ts` per §3 + new keys (`surfaceSecondary`, `surfaceTertiary`, `surfaceInverse`, `textTertiary`, `textPlaceholder`, `brandSubtlest`, `status*`). Keep old keys as aliases.
-2. `Panel.tsx` and widget containers move to `surfaceSecondary` fill, no border.
-3. `titleScreen` variant, tabular `fontVariant` on metric text, `radius['2xl']`, `spacing['2.5xl']`, `motion.chart`, `sizes.touch` 48.
-4. Bundle IBM Plex Sans / JetBrains Mono font files.
-5. Bottom tab dark pill (see `MOBILE_NAVIGATION_STANDARDS.md`).
+1. Token values in `tokens.ts` (`surfaceSecondary`, `surfaceTertiary`, `surfaceElevated`, `surfaceInverse`, `textSecondary: #666B75` light / `#A1A1AA` dark, `semanticDanger: #C42F3A` light, `chartTrack`, `chartGrid`, `chartNeutral`, `focusRing`, `selectionSurface`): `IMPLEMENTED`.
+2. `Panel.tsx` and widget/form containers flattened onto `surfaceSecondary`/`surfaceElevated` without border clutter: `IMPLEMENTED`.
+3. `titleScreen` / `heroMetric` / `monoMetric` / `monoSm` tabular numerals, `radius['2xl']` (20), `spacing['2.5xl']` (40), `motion.chart` (400), `sizes.touch` (48), `sizes.control.md` (48): `IMPLEMENTED`.
+4. Bundle IBM Plex Sans / JetBrains Mono `.ttf` font files under `assets/fonts/`: `PROPOSED` (`FONTS-001` — system/web fallback active).
+5. Bottom tab dark pill (`TenantNavigator`), Top-bar module switcher (`TenantRootTopBar`), shared `Notice.tsx` / `CompletionCircle.tsx`, and retirement of `components/forms.tsx` / `components/workflow.tsx` / `workspace/ui.tsx` callers: `IMPLEMENTED`.
 
 Dependencies: none new. All of the above use packages already in `mobile-frontend/package.json`.
 

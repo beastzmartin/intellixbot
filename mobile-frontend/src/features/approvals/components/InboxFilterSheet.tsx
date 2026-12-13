@@ -1,12 +1,13 @@
 /** View, sort and server-side filters of the approval inbox. */
 
 import React, {useCallback, useState} from 'react';
-import {View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
 
 import {useScopedQuery} from '../../../api/scoped';
-import {Chips, FormSheet, TextAction} from '../../../components/workflow';
+import {ChipGroup as Chips, TextAction} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
-import {spacing} from '../../../design/theme';
+import {Sheet} from '../../../design/components/Sheet';
+import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
 import {fetchWorkspaceProjects} from '../../ideas/api/ideasApi';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {MAIN_VIEWS, NO_FILTERS, SORTS, type InboxFilters, type ViewDef} from '../logic';
@@ -27,6 +28,7 @@ export function InboxFilterSheet({scope, view, extraViews, filters, onApply, onC
   onApply: (view: string, filters: InboxFilters) => void;
   onClose: () => void;
 }): React.JSX.Element {
+  const tokens = useTheme();
   const [nextView, setNextView] = useState(view);
   const [f, setF] = useState(filters);
   const [pickingPerson, setPickingPerson] = useState(false);
@@ -39,33 +41,49 @@ export function InboxFilterSheet({scope, view, extraViews, filters, onApply, onC
   });
 
   return (
-    <FormSheet title="Filter and sort" onClose={onClose} footer={<Button label="Show results" size="lg" onPress={() => onApply(nextView, f)} />}>
-      <Chips label="View" value={nextView} onChange={setNextView} options={[...MAIN_VIEWS, ...extraViews].map(v => ({value: v.key, label: v.label}))} />
-      <Chips label="Sort" value={f.sort} onChange={v => set('sort', v)} options={SORTS.map(s => ({value: s.value as string, label: s.label}))} />
-      <Chips label="Priority" value={f.priority} onChange={v => set('priority', v)} options={PRIORITIES} />
-      <Chips label="Status" value={f.status} onChange={v => set('status', v)} options={STATUSES} />
-      <Chips label="Submitted" value={f.within} onChange={v => set('within', v)} options={WITHIN} />
-      {projects.data != null && projects.data.length > 0 && (
-        <Chips
-          label="Project"
-          value={f.projectId}
-          onChange={id => setF(prev => ({...prev, projectId: id, projectName: projects.data?.find(p => p.id === id)?.name ?? ''}))}
-          options={[{value: '', label: 'Any'}, ...projects.data.map(p => ({value: p.id, label: p.name}))]}
-        />
-      )}
-      <View style={{gap: spacing.xs}}>
-        {pickingPerson ? (
-          <PersonPicker
-            scope={scope}
-            label="Requester or assignee"
-            selected={f.employeeId === '' ? null : {id: f.employeeId, name: f.employeeName}}
-            onSelect={p => setF(prev => ({...prev, employeeId: p?.id ?? '', employeeName: p?.name ?? ''}))}
+    <Sheet
+      title="Filter and sort"
+      onClose={onClose}
+      footer={
+        <View style={[styles.footer, {borderTopColor: tokens.hairline}]}>
+          <Button label="Show results" size="lg" onPress={() => onApply(nextView, f)} />
+        </View>
+      }
+    >
+      <View style={styles.body}>
+        <Chips label="View" value={nextView} onChange={setNextView} options={[...MAIN_VIEWS, ...extraViews].map(v => ({value: v.key, label: v.label}))} />
+        <Chips label="Sort" value={f.sort} onChange={v => set('sort', v)} options={SORTS.map(s => ({value: s.value as string, label: s.label}))} />
+        <Chips label="Priority" value={f.priority} onChange={v => set('priority', v)} options={PRIORITIES} />
+        <Chips label="Status" value={f.status} onChange={v => set('status', v)} options={STATUSES} />
+        <Chips label="Submitted" value={f.within} onChange={v => set('within', v)} options={WITHIN} />
+        {projects.data != null && projects.data.length > 0 && (
+          <Chips
+            label="Project"
+            value={f.projectId}
+            onChange={id => setF(prev => ({...prev, projectId: id, projectName: projects.data?.find(p => p.id === id)?.name ?? ''}))}
+            options={[{value: '', label: 'Any'}, ...projects.data.map(p => ({value: p.id, label: p.name}))]}
           />
-        ) : (
-          <TextAction label={f.employeeId === '' ? 'Filter by person' : `Person: ${f.employeeName}`} onPress={() => setPickingPerson(true)} />
         )}
+        <View style={styles.personWrap}>
+          {pickingPerson ? (
+            <PersonPicker
+              scope={scope}
+              label="Requester or assignee"
+              selected={f.employeeId === '' ? null : {id: f.employeeId, name: f.employeeName}}
+              onSelect={p => setF(prev => ({...prev, employeeId: p?.id ?? '', employeeName: p?.name ?? ''}))}
+            />
+          ) : (
+            <TextAction label={f.employeeId === '' ? 'Filter by person' : `Person: ${f.employeeName}`} onPress={() => setPickingPerson(true)} />
+          )}
+        </View>
+        <TextAction label="Clear all filters" onPress={() => setF(NO_FILTERS)} />
       </View>
-      <TextAction label="Clear all filters" onPress={() => setF(NO_FILTERS)} />
-    </FormSheet>
+    </Sheet>
   );
 }
+
+const styles = StyleSheet.create({
+  body: {paddingHorizontal: spacing.base, paddingBottom: spacing.md, gap: spacing.md},
+  personWrap: {gap: spacing.xs},
+  footer: {borderTopWidth: hairlineWidth, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
+});

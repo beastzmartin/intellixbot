@@ -66,6 +66,21 @@ describe('AuthCoordinator', () => {
     const s = authCoordinator.getState();
     expect(s.phase).toBe('method-picker');
     expect(s.providers?.filter(p => p.enabled).map(p => p.id)).toEqual(['whatsapp_otp', 'google']);
+    expect(s.registrationEnabled).toBe(true);
+  });
+
+  it('tracks disabled registration when server sets registration or registrationEnabled false', async () => {
+    m.fetchProviders.mockResolvedValueOnce(
+      ok({password: true, whatsappOtp: true, emailOtp: false, google: false, registration: false}),
+    );
+    await authCoordinator.loadProviders();
+    expect(authCoordinator.getState().registrationEnabled).toBe(false);
+
+    m.fetchProviders.mockResolvedValueOnce(
+      ok({password: true, whatsappOtp: true, emailOtp: false, google: false, registration: true, registrationEnabled: false}),
+    );
+    await authCoordinator.loadProviders();
+    expect(authCoordinator.getState().registrationEnabled).toBe(false);
   });
 
   it('hides every method when provider discovery fails', async () => {

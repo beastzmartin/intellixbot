@@ -1,7 +1,12 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma, Wallet } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { deterministicUuid } from '../../events/deterministic-id';
+import { OutboxService } from '../../events/services/outbox.service';
 import { PlatformSettingsService } from './platform-settings.service';
+
+/** Producer tag of low-balance `billing.alert` events raised by wallet changes (consumed by WalletAlertService). */
+export const WALLET_ALERT_PRODUCER = 'saas.wallet';
 
 export type WalletKind = 'CASH' | 'PREPAID' | 'PROMO';
 export const WALLET_KINDS: WalletKind[] = ['CASH', 'PREPAID', 'PROMO'];
@@ -17,12 +22,24 @@ export interface WalletEntry {
   actorId?: string | null;
 }
 
+export interface DebitOptions {
+  /**
+   * Refuse a debit that would leave less than the active holds (central wallet reservations) cover. Use for every
+   * debit that is not the settlement of a hold itself (admin adjustments, refunds); `commit` settles its own hold
+   * and must not set this.
+   */
+  respectHolds?: boolean;
+}
+
 /** The only code that changes a wallet. Every change is one ledger row and one balance update. */
 @Injectable()
 export class WalletsService {
+  private readonly logger = new Logger(WalletsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: PlatformSettingsService,
+    @Optional() private readonly outbox?: OutboxService,
   ) {}
 
   async list(workspaceId: string): Promise<Wallet[]> {
@@ -56,8 +73,22 @@ export class WalletsService {
     return this.apply(workspaceId, entry, 'CREDIT', tx);
   }
 
-  debit(workspaceId: string, entry: WalletEntry, tx?: Tx): Promise<boolean> {
-    return this.apply(workspaceId, entry, 'DEBIT', tx);
+  debit(
+    workspaceId: string,
+    entry: WalletEntry,
+    tx?: Tx,
+    opts: DebitOptions = {},
+  ): Promise<boolean> {
+    return this.apply(workspaceId, entry, 'DEBIT', tx, opts);
+  }
+
+  /** Sum of the workspace's active holds. Call only while every wallet of the workspace is locked (`lockAll`). */
+  private async heldMinor(tx: Tx, workspaceId: string, now = new Date()): Promise<number> {
+    const held = await tx.walletHold.aggregate({
+      where: { workspaceId, status: 'HELD', expiresAt: { gt: now } },
+      _sum: { amountMinor: true },
+    });
+    return held._sum.amountMinor || 0;
   }
 
   private async apply(
@@ -65,6 +96,7 @@ export class WalletsService {
     e: WalletEntry,
     direction: 'CREDIT' | 'DEBIT',
     outer?: Tx,
+    opts: DebitOptions = {},
   ): Promise<boolean> {
     if (!Number.isInteger(e.amountMinor) || e.amountMinor <= 0) {
       throw new BadRequestException({
@@ -73,7 +105,12 @@ export class WalletsService {
       });
     }
     const run = async (tx: Tx): Promise<boolean> => {
-      const wallet = await this.open(tx, workspaceId, e.kind);
+      const checkHolds = direction === 'DEBIT' && opts.respectHolds === true;
+      // Holds count against every wallet kind, so all of them are locked (same order as reserve/commit)
+      const all = checkHolds ? await this.lockAll(tx, workspaceId) : null;
+      const wallet = all
+        ? all.find((w) => w.kind === e.kind)!
+        : await this.open(tx, workspaceId, e.kind);
       if (await tx.walletTransaction.findUnique({ where: { reference: e.reference } }))
         return false;
       const balance =
@@ -83,6 +120,18 @@ export class WalletsService {
           code: 'INSUFFICIENT_BALANCE',
           message: 'The wallet does not hold enough for this.',
         });
+      }
+      if (all) {
+        const totalAfter = all.reduce((n, w) => n + w.balanceMinor, 0) - e.amountMinor;
+        const held = await this.heldMinor(tx, workspaceId);
+        if (totalAfter < held) {
+          throw new BadRequestException({
+            code: 'FUNDS_HELD',
+            message:
+              'Part of this balance is reserved for work in progress. Wait for it to finish or lower the amount.',
+            heldMinor: held,
+          });
+        }
       }
       await tx.wallet.update({
         where: { id: wallet.id },
@@ -110,12 +159,74 @@ export class WalletsService {
           data: { walletBalanceCents: balance, walletCurrency: wallet.currency },
         });
       }
+      await this.checkLowBalance(tx, workspaceId, wallet, balance, direction);
       return true;
     };
     return outer ? run(outer) : this.prisma.$transaction(run);
   }
 
-  /** Spends promotional credits first, then prepaid, then money. All or nothing. */
+  /**
+   * Low-balance detection, in the same transaction as the balance change, so every debit path (central-wallet
+   * commits, metering charges, admin adjustments) is covered (P0-3, DEC-351). Exactly one alert per crossing:
+   * the conditional update on `alerted_at` lets one transaction win; the `billing.alert` event is written to the
+   * outbox in that same transaction and its id comes from the crossing, so a replay is the same event.
+   *
+   * Recovery: the alert re-arms when the total balance rises above the threshold again (a recharge or credit).
+   * The workspace threshold (customer-managed, total of all wallet kinds) replaces the older per-wallet-kind
+   * threshold (Super Admin) for that workspace; without a workspace threshold the per-kind one still works.
+   */
+  private async checkLowBalance(tx: Tx, workspaceId: string, wallet: Wallet, balanceAfter: number, direction: 'CREDIT' | 'DEBIT') {
+    const now = new Date();
+    const cfg = await tx.walletAlertConfig.findUnique({ where: { workspaceId } });
+    if (cfg && cfg.thresholdMinor !== null) {
+      const agg = await tx.wallet.aggregate({ where: { workspaceId }, _sum: { balanceMinor: true } });
+      const total = agg._sum.balanceMinor || 0;
+      if (direction === 'DEBIT' && total <= cfg.thresholdMinor) {
+        const won = await tx.walletAlertConfig.updateMany({
+          where: { id: cfg.id, alertedAt: null },
+          data: { alertedAt: now, lastAlertAt: now, lastAlertBalanceMinor: total, alertCount: { increment: 1 } },
+        });
+        if (won.count === 1) await this.emitLowBalance(tx, workspaceId, `ws:${cfg.id}:${now.getTime()}`, 'TOTAL_BALANCE');
+      } else if (total > cfg.thresholdMinor && cfg.alertedAt) {
+        await tx.walletAlertConfig.updateMany({ where: { id: cfg.id, alertedAt: { not: null } }, data: { alertedAt: null } });
+      }
+      return;
+    }
+    if (direction !== 'DEBIT' || wallet.alertMinor === null || balanceAfter > wallet.alertMinor || wallet.alertedAt) return;
+    const won = await tx.wallet.updateMany({ where: { id: wallet.id, alertedAt: null }, data: { alertedAt: now } });
+    if (won.count === 1) await this.emitLowBalance(tx, workspaceId, `kind:${wallet.id}:${now.getTime()}`, 'WALLET_KIND', wallet.kind);
+  }
+
+  private async emitLowBalance(tx: Tx, workspaceId: string, crossingKey: string, basis: 'TOTAL_BALANCE' | 'WALLET_KIND', kind?: string) {
+    if (!this.outbox) {
+      this.logger.warn(`Low-balance alert for ${workspaceId} not queued: no outbox.`);
+      return;
+    }
+    // A signal only (no amounts, no spending authority); the consumer reads balances itself
+    await this.outbox.recordEvent(
+      {
+        eventId: deterministicUuid(`billing.alert:low:${crossingKey}`),
+        eventType: 'billing.alert',
+        workspaceId,
+        actorId: null,
+        resourceType: 'workspace',
+        resourceId: workspaceId,
+        data: {
+          _producer: WALLET_ALERT_PRODUCER,
+          alertType: 'LOW_BALANCE',
+          title: 'Wallet balance is low',
+          basis,
+          ...(kind ? { walletKind: kind } : {}),
+        },
+      },
+      tx,
+    );
+  }
+
+  /**
+   * Spends promotional credits first, then prepaid, then money. All or nothing. Money that active holds reserve is
+   * not spendable here (AUTO-RT-002): a charge never takes what a hold already counted on.
+   */
   async charge(
     workspaceId: string,
     amountMinor: number,
@@ -123,15 +234,13 @@ export class WalletsService {
     reference: string,
   ): Promise<'CHARGED' | 'DUPLICATE' | 'INSUFFICIENT'> {
     return this.prisma.$transaction(async (tx) => {
-      const wallets: Wallet[] = [];
-      for (const kind of ['PROMO', 'PREPAID', 'CASH'] as WalletKind[]) {
-        wallets.push(await this.open(tx, workspaceId, kind));
-      }
+      const wallets: Wallet[] = await this.lockAll(tx, workspaceId);
       const seen = await tx.walletTransaction.findFirst({
         where: { reference: { in: wallets.map((w) => `${reference}:${w.kind}`) } },
       });
       if (seen) return 'DUPLICATE';
-      if (wallets.reduce((n, w) => n + w.balanceMinor, 0) < amountMinor) return 'INSUFFICIENT';
+      const balance = wallets.reduce((n, w) => n + w.balanceMinor, 0);
+      if (balance - (await this.heldMinor(tx, workspaceId)) < amountMinor) return 'INSUFFICIENT';
       let left = amountMinor;
       for (const w of wallets) {
         const take = Math.min(left, w.balanceMinor);

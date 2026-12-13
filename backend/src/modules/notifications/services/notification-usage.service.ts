@@ -18,6 +18,10 @@ export interface QuotaCheckResult {
   monthlyUsed: number;
   monthlyLimit: number | null;
   warningTriggeredPct?: number;
+  /** Counters were incremented for this send; release them with `releaseQuota` if nothing goes out. */
+  reserved?: boolean;
+  /** First refusal of this period: the one caller that should tell the admins (NOTIFY_ADMIN). */
+  exhaustionAlertDue?: boolean;
 }
 
 @Injectable()
@@ -84,6 +88,7 @@ export class NotificationUsageService {
     warningThresholdPct?: number;
     exhaustedAction?: 'BLOCK' | 'FALLBACK_IN_APP' | 'NOTIFY_ADMIN';
     bypassQuota?: boolean;
+    now?: Date;
   }): Promise<QuotaCheckResult> {
     if (params.channel === 'IN_APP' || params.bypassQuota || !params.workspaceId) {
       return {
@@ -95,7 +100,7 @@ export class NotificationUsageService {
       };
     }
 
-    const { dayKey, monthKey } = this.periodKeys();
+    const { dayKey, monthKey } = this.periodKeys(params.now);
     const scopeKey = params.workspaceId;
     const warningPct = params.warningThresholdPct ?? 80;
     const exhaustedAction = params.exhaustedAction || 'BLOCK';
@@ -178,8 +183,12 @@ export class NotificationUsageService {
                 },
               },
             });
+            const dueDay = curDay
+              ? (await tx.notificationUsage.updateMany({ where: { id: curDay.id, alerted100At: null }, data: { alerted100At: new Date() } })).count === 1
+              : false;
             return {
               allowed: false,
+              exhaustionAlertDue: dueDay,
               reason: 'DAILY_LIMIT_EXCEEDED' as const,
               exhaustedAction,
               dailyUsed: curDay?.sentCount || params.dailyLimit,
@@ -245,8 +254,12 @@ export class NotificationUsageService {
                 },
               },
             });
+            const dueMonth = curMonth
+              ? (await tx.notificationUsage.updateMany({ where: { id: curMonth.id, alerted100At: null }, data: { alerted100At: new Date() } })).count === 1
+              : false;
             return {
               allowed: false,
+              exhaustionAlertDue: dueMonth,
               reason: 'MONTHLY_LIMIT_EXCEEDED' as const,
               exhaustedAction,
               dailyUsed: curDay?.sentCount || 0,
@@ -306,6 +319,7 @@ export class NotificationUsageService {
 
         return {
           allowed: true,
+          reserved: true,
           dailyUsed: dayRow?.sentCount || 0,
           dailyLimit: params.dailyLimit,
           monthlyUsed: monthRow?.sentCount || 0,
@@ -323,6 +337,22 @@ export class NotificationUsageService {
         monthlyLimit: params.monthlyLimit,
       };
     }
+  }
+
+  /**
+   * Gives back the quota one send reserved when nothing went out (billing refused it, the provider rejected it, or
+   * it will be retried and reserve again). Never goes below zero. `reservedAt` picks the periods it was taken from.
+   */
+  async releaseQuota(workspaceId: string, channel: string, reservedAt: Date): Promise<void> {
+    if (channel === 'IN_APP') return;
+    const { dayKey, monthKey } = this.periodKeys(reservedAt);
+    await this.prisma.$executeRaw`
+      UPDATE notification_usage
+      SET sent_count = GREATEST(0, sent_count - 1), updated_at = now()
+      WHERE scope_key = ${workspaceId}
+        AND channel = ${channel}
+        AND ((period_type = 'DAILY' AND period_key = ${dayKey}) OR (period_type = 'MONTHLY' AND period_key = ${monthKey}))
+    `;
   }
 
   async recordOutcomeCounter(
