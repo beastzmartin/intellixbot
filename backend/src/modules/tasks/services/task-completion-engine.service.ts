@@ -143,13 +143,13 @@ export class TaskCompletionEngineService {
     userId: string,
     taskId: string,
     targetDoneStatusId: string,
-  ): Promise<{ deferred: boolean; completedTask?: any; previousCategory?: string }> {
+  ): Promise<{ deferred: boolean; completedTask?: any; previousCategory: string }> {
     const task = await tx.task.findUnique({
       where: { id: taskId },
       include: { status: true },
     });
     if (!task || task.status?.category === 'DONE') {
-      return { deferred: false, completedTask: task, previousCategory: task?.status?.category };
+      return { deferred: false, completedTask: task, previousCategory: task?.status?.category || 'DONE' };
     }
 
     const prevCategory = task.status?.category || 'NOT_STARTED';
