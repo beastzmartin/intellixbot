@@ -1,3 +1,14 @@
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant open to all workspaces, Billing tab)
+
+- **Access**: at 15:43 UTC, on the owner's word, the server got `WHATSAPP_ASSISTANT_ENABLED`, `_PLATFORM_TEXT_ENABLED`, `_DRAFTING_ENABLED` = true and `_PILOT_WORKSPACE_IDS=*` (older `backend.env` kept in `/opt/intellixbot/backups/`). Each workspace still switches it on itself and accepts costs. Voice and workspace numbers stay off on the server. Emergency stop: Super Admin, Pause everywhere.
+- **Web live**: `c203229` in `beastzmartin/web-frontend`: Billing, WhatsApp assistant tab (`/billing?tab=whatsapp`).
+- **Backend**: `4af5fd3` adds the `billing` part of the settings answer. Check `DEPLOYED_COMMIT` on the server: until it is deployed the tab shows the price as "Not set", also when one is set. No migration.
+- **Price**: `whatsapp_messages` is 0 and inactive, so nothing is charged. The owner sets it in Super Admin; it also applies to other metered WhatsApp messages.
+- **Not checked**: the tab in a signed-in browser (owner asked to skip), and a real WhatsApp conversation.
+- **Webhook**: the newest message (15:26 UTC) came only through the keyed address.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant phase 4: backend and web live)
 
 - **Live backend**: `25b9b7f` from `feat/whatsapp-assistant-phase4`; backup `pre-deploy-20261213T151527Z.sql.gz`, migration `20270122000000` applied, health 200. All assistant switches off.
