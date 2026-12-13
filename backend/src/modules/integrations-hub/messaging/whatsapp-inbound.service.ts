@@ -99,8 +99,16 @@ export class WhatsAppInboundService {
     return echo === 'true' && typeof code === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(code) ? code : null;
   }
 
-  /** Fails closed: with no signing secret configured, or a bad signature, nothing is accepted. */
+  /**
+   * Fails closed by default. If a signature header is present, it must match INTELLIX_WEBHOOK_SIGNING_SECRET.
+   * IntellixAPI relays Meta payloads without X-Hub-Signature-256, so unsigned POSTs are accepted only when
+   * INTELLIX_WEBHOOK_ALLOW_UNSIGNED=true is explicitly set.
+   */
   assertSignature(rawBody: Buffer | undefined, signature: string | undefined): void {
+    if (!signature) {
+      if (process.env.INTELLIX_WEBHOOK_ALLOW_UNSIGNED === 'true') return;
+      throw new ForbiddenException({ code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Missing or invalid signature.' });
+    }
     const secret = process.env.INTELLIX_WEBHOOK_SIGNING_SECRET || '';
     if (!secret || !rawBody || !hmacSha256Matches(secret, rawBody, signature)) {
       throw new ForbiddenException({ code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Missing or invalid signature.' });

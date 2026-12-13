@@ -44,6 +44,7 @@ describe('WhatsAppInboundService', () => {
   afterEach(() => {
     delete process.env.INTELLIX_WEBHOOK_SIGNING_SECRET;
     delete process.env.INTELLIX_WEBHOOK_VERIFY_TOKEN;
+    delete process.env.INTELLIX_WEBHOOK_ALLOW_UNSIGNED;
     create.mockClear();
   });
 
@@ -70,6 +71,10 @@ describe('WhatsAppInboundService', () => {
     await expect(svc.receive(body, sign('other'), payload)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(svc.receive(body, undefined, payload)).rejects.toBeInstanceOf(ForbiddenException);
     expect(create).not.toHaveBeenCalled();
+  });
+  it('allows unsigned POSTs only when INTELLIX_WEBHOOK_ALLOW_UNSIGNED=true', async () => {
+    process.env.INTELLIX_WEBHOOK_ALLOW_UNSIGNED = 'true';
+    await expect(svc.receive(body, undefined, payload)).resolves.toEqual({ stored: 3, duplicates: 0 });
   });
   it('stores events for a valid signature, ignoring duplicates', async () => {
     process.env.INTELLIX_WEBHOOK_SIGNING_SECRET = 's';
