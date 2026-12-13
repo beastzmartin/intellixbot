@@ -5,6 +5,7 @@ import { ActionDialog, Check, Choice, Drawer, Field, LoadState, PageHeader, Pane
 import { useAdminAccess } from '@/components/admin/AdminShell';
 import { BrandMark, StatusLamp, when } from '@/components/integrations/kit';
 import { Button } from '@/components/ui/Button';
+import { apiDownloadBlob } from '@/lib/api/client';
 import type { Health, ProviderKey } from '@/lib/api/integrations.api';
 import { cn } from '@/lib/utils';
 
@@ -449,6 +450,27 @@ function JobsTab({ canRetry }: { canRetry: boolean }) {
   );
 }
 
+function MediaCell({ mediaId, messageType }: { mediaId: string; messageType?: string | null }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    setBusy(true);
+    try {
+      const { blob } = await apiDownloadBlob(`/platform/integrations-hub/whatsapp-inbound/media/${mediaId}`);
+      setSrc(URL.createObjectURL(blob));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (src && messageType === 'audio') return <audio controls autoPlay className="h-8 max-w-[220px]" src={src} />;
+  if (src) return <a className="text-xs text-primary underline" href={src} download={`whatsapp-${mediaId}`}>Download</a>;
+  return (
+    <Button size="sm" variant="ghost" disabled={busy} onClick={() => void load()}>
+      {busy ? 'Loading…' : messageType === 'audio' ? 'Play audio' : `Load ${messageType || 'media'}`}
+    </Button>
+  );
+}
+
 function WhatsAppWebhookTab() {
   const { data, error, loading, reload } = useAdmin<{
     webhookUrl: string;
@@ -483,7 +505,17 @@ function WhatsAppWebhookTab() {
                 { key: 'createdAt', name: 'Received', render: (r) => new Date(r.createdAt).toLocaleString() },
                 { key: 'kind', name: 'Kind', render: (r) => (r.kind === 'STATUS' ? `Receipt: ${r.status}` : `Message (${r.messageType || '?'})`) },
                 { key: 'from', name: 'Phone', render: (r) => <span className="font-mono text-xs">{r.from || '—'}</span> },
-                { key: 'text', name: 'Text', render: (r) => <span className="line-clamp-2 text-xs">{r.text || '—'}</span> },
+                {
+                  key: 'text',
+                  name: 'Text / Media',
+                  render: (r) => (
+                    <div className="space-y-1">
+                      {r.text && <span className="line-clamp-2 block text-xs">{r.text}</span>}
+                      {r.mediaId && <MediaCell mediaId={r.mediaId} messageType={r.messageType} />}
+                      {!r.text && !r.mediaId && <span className="text-xs text-muted-foreground">—</span>}
+                    </div>
+                  ),
+                },
                 { key: 'processStatus', name: 'State', render: (r) => r.processStatus },
               ]}
             />

@@ -90,8 +90,25 @@ export class WhatsAppInboundService {
     throw new ForbiddenException({ code: 'WEBHOOK_VERIFY_FAILED', message: 'Verification token does not match.' });
   }
 
-  /** Fails closed: with no signing secret configured, or a bad signature, nothing is accepted. */
+  /**
+   * IntellixAPI confirms a new webhook URL by calling GET ?echo=true&challange=<code> and expecting the code back.
+   * It carries no secret, so it only reflects a short alphanumeric code as plain text; anything else is ignored
+   * and the Meta handshake applies.
+   */
+  echoChallenge(echo?: string, code?: string): string | null {
+    return echo === 'true' && typeof code === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(code) ? code : null;
+  }
+
+  /**
+   * Fails closed by default. If a signature header is present, it must match INTELLIX_WEBHOOK_SIGNING_SECRET.
+   * IntellixAPI relays Meta payloads without X-Hub-Signature-256, so unsigned POSTs are accepted only when
+   * INTELLIX_WEBHOOK_ALLOW_UNSIGNED=true is explicitly set.
+   */
   assertSignature(rawBody: Buffer | undefined, signature: string | undefined): void {
+    if (!signature) {
+      if (process.env.INTELLIX_WEBHOOK_ALLOW_UNSIGNED === 'true') return;
+      throw new ForbiddenException({ code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Missing or invalid signature.' });
+    }
     const secret = process.env.INTELLIX_WEBHOOK_SIGNING_SECRET || '';
     if (!secret || !rawBody || !hmacSha256Matches(secret, rawBody, signature)) {
       throw new ForbiddenException({ code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Missing or invalid signature.' });
@@ -128,12 +145,39 @@ export class WhatsAppInboundService {
         from: maskDigits(e.fromPhone),
         messageType: e.messageType,
         text: e.text ? e.text.slice(0, 200) : null,
+        mediaId: e.mediaId,
         status: e.status,
         processStatus: e.processStatus,
         providerTime: e.providerTime,
         createdAt: e.createdAt,
       })),
     };
+  }
+
+  /** Proxies a WhatsApp media item from IntellixAPI so admins can play/download it in the test tab. */
+  async fetchMedia(mediaId: string): Promise<{ buffer: Buffer; contentType: string }> {
+    const cleanId = String(mediaId || '').replace(/[^A-Za-z0-9_-]/g, '');
+    if (!cleanId) throw new ForbiddenException({ code: 'INVALID_MEDIA_ID', message: 'Invalid media ID.' });
+    const token = process.env.INTELLIX_ACCESS_TOKEN || '';
+    const base = (process.env.INTELLIX_API_URL || 'https://crmapi.intellixapi.com/api/meta').replace(/\/+$/, '');
+    const ver = process.env.INTELLIX_API_VERSION || 'v19.0';
+    if (!token) throw new ForbiddenException({ code: 'INTELLIX_ACCESS_TOKEN_MISSING', message: 'INTELLIX_ACCESS_TOKEN is not configured.' });
+
+    const metaRes = await fetch(`${base}/${ver}/${cleanId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!metaRes.ok) throw new ForbiddenException({ code: 'MEDIA_LOOKUP_FAILED', message: `Media lookup failed (${metaRes.status}).` });
+    const meta: any = await metaRes.json();
+    if (!meta?.url) throw new ForbiddenException({ code: 'MEDIA_URL_MISSING', message: 'Media URL not returned by provider.' });
+
+    const binRes = await fetch(meta.url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!binRes.ok) throw new ForbiddenException({ code: 'MEDIA_DOWNLOAD_FAILED', message: `Media download failed (${binRes.status}).` });
+    const contentType = binRes.headers.get('content-type') || meta.mime_type || 'application/octet-stream';
+    return { buffer: Buffer.from(await binRes.arrayBuffer()), contentType };
   }
 }
 
