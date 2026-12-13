@@ -1,8 +1,8 @@
-# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant phase 4: backend live, web not yet)
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant phase 4: backend and web live)
 
 - **Live backend**: `25b9b7f` from `feat/whatsapp-assistant-phase4`; backup `pre-deploy-20261213T151527Z.sql.gz`, migration `20270122000000` applied, health 200. All assistant switches off.
 - **Webhook**: the keyed address received its first real message at 14:52 UTC (`URL_KEY`). The old address is still registered in IntellixAPI as well (3 `UNSIGNED` messages at 14:53). While both exist, a message whose old copy arrives first is ignored: the old entry must be deleted there.
-- **Web not released**: merged, tested and built on `chore/next16-cloudflare` (`421a36a`), but dash.intellix.bot is served from another Cloudflare account. `cf:deploy` from this Mac created a stray Worker `web-frontend` in the account wrangler is logged in to (2026-12-13 15:19 UTC). It is not attached to the site; delete it once the owner agrees.
+- **Web live**: `da10aa6` in `beastzmartin/web-frontend` (synced from `chore/next16-cloudflare@421a36a`). A push to that repository's `main` is built and published by Cloudflare in about two minutes. This is the only way to release the web app: `cf:deploy` from the dev Mac goes to another account and left a stray Worker `web-frontend` there on 2026-12-13 (unused; delete once the owner agrees).
 - **Not merged**: `main` has none of the four phases. Do not deploy the backend from `main`.
 
 ---

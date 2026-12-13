@@ -4,8 +4,8 @@
 
 ## WhatsApp assistant phase 4 (`DEC-365`) — next
 
-1. Owner: approve the deploy of `feat/whatsapp-assistant-phase4` (pushed 2026-12-13).
-2. Release the web app after the backend: the settings page needs the new endpoints.
+1. Done 2026-12-13: backend and web released.
+2. Owner: delete the old webhook entry in IntellixAPI; name the pilot workspace. Then merge the four phases into `main`.
 3. Check the real price of WhatsApp service messages and set the `whatsapp_messages` rate.
 4. Decide when data retention moves from REPORT to APPLY; until then message text is counted, not removed.
 5. Pilot in the order of `docs/architecture/WHATSAPP_PHASE4_CONTROLS.md` section 7.
