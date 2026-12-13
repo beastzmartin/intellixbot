@@ -153,12 +153,6 @@ export class WhatsAppInboundService {
       })),
     };
   }
-}
-
-/** 919876543210 → +91••••••3210: admins can tell senders apart without seeing full numbers. */
-export function maskDigits(d: string | null): string | null {
-  if (!d) return null;
-  return d.length <= 4 ? '••••' : `${d.slice(0, 2)}${'•'.repeat(Math.max(2, d.length - 6))}${d.slice(-4)}`;
 
   /** Proxies a WhatsApp media item from IntellixAPI so admins can play/download it in the test tab. */
   async fetchMedia(mediaId: string): Promise<{ buffer: Buffer; contentType: string }> {
@@ -185,4 +179,10 @@ export function maskDigits(d: string | null): string | null {
     const contentType = binRes.headers.get('content-type') || meta.mime_type || 'application/octet-stream';
     return { buffer: Buffer.from(await binRes.arrayBuffer()), contentType };
   }
+}
+
+/** 919876543210 → +91••••••3210: admins can tell senders apart without seeing full numbers. */
+export function maskDigits(d: string | null): string | null {
+  if (!d) return null;
+  return d.length <= 4 ? '••••' : `${d.slice(0, 2)}${'•'.repeat(Math.max(2, d.length - 6))}${d.slice(-4)}`;
 }
