@@ -1,4 +1,5 @@
-import { Body, Get, Param, ParseUUIDPipe, Post, Put, Query, Controller } from '@nestjs/common';
+import { Body, Get, Param, ParseUUIDPipe, Post, Put, Query, Controller, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Admin, AdminContext, Can, PlatformController } from '../../saas/platform/platform-admin.guard';
 import { PlatformConnectionsQueryDto, PolicyUpdateDto, ReasonDto } from '../dto/hub.dto';
@@ -19,6 +20,16 @@ export class PlatformHubController {
   @ApiOperation({ summary: 'Platform WhatsApp webhook URL, setup state and recent inbound events (test view)' })
   whatsappInboundOverview() {
     return this.whatsappInbound.adminOverview();
+  }
+
+  @Get('whatsapp-inbound/media/:mediaId')
+  @Can('integrations.read')
+  @ApiOperation({ summary: 'Stream a WhatsApp inbound media file (audio/image/doc) for admin testing' })
+  async whatsappInboundMedia(@Param('mediaId') mediaId: string, @Res() res: Response) {
+    const { buffer, contentType } = await this.whatsappInbound.fetchMedia(mediaId);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(buffer);
   }
 
   @Get('overview')

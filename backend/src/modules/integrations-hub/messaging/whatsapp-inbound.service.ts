@@ -145,6 +145,7 @@ export class WhatsAppInboundService {
         from: maskDigits(e.fromPhone),
         messageType: e.messageType,
         text: e.text ? e.text.slice(0, 200) : null,
+        mediaId: e.mediaId,
         status: e.status,
         processStatus: e.processStatus,
         providerTime: e.providerTime,
@@ -158,4 +159,30 @@ export class WhatsAppInboundService {
 export function maskDigits(d: string | null): string | null {
   if (!d) return null;
   return d.length <= 4 ? '••••' : `${d.slice(0, 2)}${'•'.repeat(Math.max(2, d.length - 6))}${d.slice(-4)}`;
+
+  /** Proxies a WhatsApp media item from IntellixAPI so admins can play/download it in the test tab. */
+  async fetchMedia(mediaId: string): Promise<{ buffer: Buffer; contentType: string }> {
+    const cleanId = String(mediaId || '').replace(/[^A-Za-z0-9_-]/g, '');
+    if (!cleanId) throw new ForbiddenException({ code: 'INVALID_MEDIA_ID', message: 'Invalid media ID.' });
+    const token = process.env.INTELLIX_ACCESS_TOKEN || '';
+    const base = (process.env.INTELLIX_API_URL || 'https://crmapi.intellixapi.com/api/meta').replace(/\/+$/, '');
+    const ver = process.env.INTELLIX_API_VERSION || 'v19.0';
+    if (!token) throw new ForbiddenException({ code: 'INTELLIX_ACCESS_TOKEN_MISSING', message: 'INTELLIX_ACCESS_TOKEN is not configured.' });
+
+    const metaRes = await fetch(`${base}/${ver}/${cleanId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!metaRes.ok) throw new ForbiddenException({ code: 'MEDIA_LOOKUP_FAILED', message: `Media lookup failed (${metaRes.status}).` });
+    const meta: any = await metaRes.json();
+    if (!meta?.url) throw new ForbiddenException({ code: 'MEDIA_URL_MISSING', message: 'Media URL not returned by provider.' });
+
+    const binRes = await fetch(meta.url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!binRes.ok) throw new ForbiddenException({ code: 'MEDIA_DOWNLOAD_FAILED', message: `Media download failed (${binRes.status}).` });
+    const contentType = binRes.headers.get('content-type') || meta.mime_type || 'application/octet-stream';
+    return { buffer: Buffer.from(await binRes.arrayBuffer()), contentType };
+  }
 }

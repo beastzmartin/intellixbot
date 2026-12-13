@@ -5,6 +5,7 @@ import { ActionDialog, Check, Choice, Drawer, Field, LoadState, PageHeader, Pane
 import { useAdminAccess } from '@/components/admin/AdminShell';
 import { BrandMark, StatusLamp, when } from '@/components/integrations/kit';
 import { Button } from '@/components/ui/Button';
+import { apiUrl } from '@/lib/api/client';
 import type { Health, ProviderKey } from '@/lib/api/integrations.api';
 import { cn } from '@/lib/utils';
 
@@ -483,7 +484,24 @@ function WhatsAppWebhookTab() {
                 { key: 'createdAt', name: 'Received', render: (r) => new Date(r.createdAt).toLocaleString() },
                 { key: 'kind', name: 'Kind', render: (r) => (r.kind === 'STATUS' ? `Receipt: ${r.status}` : `Message (${r.messageType || '?'})`) },
                 { key: 'from', name: 'Phone', render: (r) => <span className="font-mono text-xs">{r.from || '—'}</span> },
-                { key: 'text', name: 'Text', render: (r) => <span className="line-clamp-2 text-xs">{r.text || '—'}</span> },
+                {
+                  key: 'text',
+                  name: 'Text / Media',
+                  render: (r) => (
+                    <div className="space-y-1">
+                      {r.text && <span className="line-clamp-2 block text-xs">{r.text}</span>}
+                      {r.mediaId && r.messageType === 'audio' && (
+                        <audio controls preload="none" className="h-8 max-w-[220px]" src={apiUrl(`/platform/integrations-hub/whatsapp-inbound/media/${r.mediaId}`)} />
+                      )}
+                      {r.mediaId && r.messageType !== 'audio' && (
+                        <a className="text-xs text-primary underline" href={apiUrl(`/platform/integrations-hub/whatsapp-inbound/media/${r.mediaId}`)} target="_blank" rel="noreferrer">
+                          Media ({r.messageType || 'file'})
+                        </a>
+                      )}
+                      {!r.text && !r.mediaId && <span className="text-xs text-muted-foreground">—</span>}
+                    </div>
+                  ),
+                },
                 { key: 'processStatus', name: 'State', render: (r) => r.processStatus },
               ]}
             />
