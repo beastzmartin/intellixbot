@@ -39,6 +39,7 @@
   ],
   "exclude": [
     "node_modules",
-    "tests"
+    "tests",
+    "open-next.config.ts"
   ]
 }
