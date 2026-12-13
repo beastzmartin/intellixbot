@@ -1,8 +1,8 @@
 name = "web-frontend"
+main = ".open-next/worker.js"
 compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
 
-# Assets are produced by the OpenNext build into .open-next/assets
 [assets]
 directory = ".open-next/assets"
 binding = "ASSETS"
