@@ -97,6 +97,45 @@ export const CompletionBlockerSchema = z.object({
 });
 export type CompletionBlocker = z.infer<typeof CompletionBlockerSchema>;
 
+/**
+ * The task's evidence rules v2 (backend tasks/domain/evidence-rules.ts), as readiness reports them. What to
+ * capture, never captured values. The site's geofence coordinates are dropped here: only whether a geofence
+ * applies and its radius reach the app.
+ */
+export const EvidenceRulesSchema = z.object({
+  location: z
+    .object({
+      required: z.boolean(),
+      geofence: z.object({radiusMeters: z.number()}).passthrough().nullable().optional(),
+      maxAccuracyMeters: nnum,
+    })
+    .transform(l => ({required: l.required, geofenceRadiusMeters: l.geofence?.radiusMeters ?? null, maxAccuracyMeters: l.maxAccuracyMeters ?? null}))
+    .nullable()
+    .optional(),
+  photoSlots: z
+    .array(z.object({key: str, label: str, required: z.boolean(), minCount: z.number(), liveCaptureOnly: z.boolean(), selfie: z.boolean().optional()}))
+    .optional()
+    .default([]),
+  signature: z.object({required: z.boolean(), label: str}).nullable().optional(),
+  formFields: z
+    .array(
+      z.object({
+        key: str,
+        label: str,
+        type: z.enum(['text', 'number', 'boolean', 'select', 'date']),
+        required: z.boolean(),
+        options: z.array(str).optional(),
+        min: z.number().optional(),
+        max: z.number().optional(),
+      }),
+    )
+    .optional()
+    .default([]),
+  maxCaptureAgeMinutes: nnum,
+  requireApproval: z.boolean().optional().default(false),
+});
+export type EvidenceRulesView = z.infer<typeof EvidenceRulesSchema>;
+
 export const CompletionReadinessSchema = z.object({
   taskId: str,
   canComplete: z.boolean(),
@@ -114,6 +153,22 @@ export const CompletionReadinessSchema = z.object({
     approvalStatus: str,
     clientApprovalStatus: str,
   }),
+  // Completion Engine 2.0 contract (additive: older servers omit it)
+  completionCycle: z.number().optional(),
+  isCompleted: z.boolean().optional(),
+  readiness: z.object({state: str, totalRequirements: z.number(), satisfiedRequirements: z.number()}).optional(),
+  requirements: z.array(z.object({key: str, status: str})).optional(),
+  proof: z
+    .object({
+      required: z.boolean(),
+      verificationMode: str,
+      status: str,
+      version: z.number().nullable(),
+      evidenceRules: EvidenceRulesSchema.nullable().optional(),
+    })
+    .optional(),
+  approval: z.object({required: z.boolean(), status: str}).optional(),
+  nextAction: z.object({type: str, allowed: z.boolean()}).optional(),
 });
 export type CompletionReadiness = z.infer<typeof CompletionReadinessSchema>;
 

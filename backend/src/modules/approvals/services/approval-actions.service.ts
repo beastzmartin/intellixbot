@@ -7,7 +7,7 @@ import { LabelsService } from '../../labels/services/labels.service';
 import { ProjectCollaborationService } from '../../projects/services/project-collaboration.service';
 import { TaskCompletionEngineService } from '../../tasks/services/task-completion-engine.service';
 import { TasksService } from '../../tasks/services/tasks.service';
-import { applying, json } from './approval-support';
+import { applying, conflict, json } from './approval-support';
 
 const MAX_ATTEMPTS = 6;
 
@@ -86,6 +86,7 @@ export class ApprovalActionsService {
         const now = await this.prisma.approvalRequest.findUnique({ where: { id: request.id }, select: { status: true, invalidatedAt: true } });
         if (now?.status !== 'APPROVED' || now.invalidatedAt) return { skipped: 'The approval is no longer valid.' };
         await run(() => this.completion.completeTaskAuthoritatively(actor, taskId!, { skipPermissionCheck: true, targetDoneStatusId: c.statusId || undefined, source: 'APPROVAL_FINAL' }));
+        await this.assertCompleted(taskId!, request.id);
         return { completed: true };
       }
       case 'APPLY_CHANGE':
@@ -108,6 +109,7 @@ export class ApprovalActionsService {
         // Completing has its own gates
         if (s.category === 'DONE') {
           await run(() => this.completion.completeTaskAuthoritatively(actor, taskId!, { skipPermissionCheck: true, targetDoneStatusId: s.id, source: 'APPROVAL_FINAL' }));
+          await this.assertCompleted(taskId!, request.id);
           return { statusId: s.id };
         }
         if (task!.status.category === 'DONE') return { skipped: 'The task is completed.' };
@@ -182,6 +184,16 @@ export class ApprovalActionsService {
 
   private fill(text: string, request: ApprovalRequest, task: any) {
     return text.replace(/\{\{(\w+)\}\}/g, (_, k) => ({ task_title: task?.title, task_key: task?.taskKey, attempt: String(request.submissionVersion), request: request.title })[k as string] ?? '');
+  }
+
+  /** An approved completion is recorded as done only when the task really is: anything else stays retryable. */
+  private async assertCompleted(taskId: string, requestId: string) {
+    // An automatic approval runs inside the completion that asked for it; that completion writes DONE on return
+    if (this.completion.isCompletingInThisChain(taskId)) return;
+    const t = await this.prisma.task.findUnique({ where: { id: taskId }, select: { completedAt: true, status: { select: { category: true } } } });
+    if (t?.status?.category !== 'DONE' || !t.completedAt) {
+      throw conflict('APPROVAL_EXECUTION_BLOCKED', `The approved completion of request ${requestId} did not complete the task.`);
+    }
   }
 
   private async setStatus(request: ApprovalRequest, s: { id: string; name: string; category: string }, actor: string) {

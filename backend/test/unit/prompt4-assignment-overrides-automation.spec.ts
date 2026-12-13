@@ -1,3 +1,4 @@
+import { applying } from '../../src/modules/approvals/services/approval-support';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { DevFallbackStore, DEV_ADMIN_USER_ID, DEV_WORKSPACE_ID } from '../../src/core/database/dev-fallback.store';
 import { PermissionKey, PermissionScope } from '../../src/modules/rbac/constants/permissions.constant';
@@ -343,11 +344,20 @@ describe('Prompt 4 Unit Tests: Unified Assignment, Project 12-Action Ceilings, B
 
       // Admin/reviewer with skipPermissionCheck finishes task cleanly even if tasksService.getTask would forbid
       store.tasks.get(selfTask.id).projectId = 'dev_proj_priv';
+      // The flag alone is not a privilege: outside the execution of an approved request it is ignored
       await expect(
         engine.completeTaskAuthoritatively(mgrId, selfTask.id, {
           skipPermissionCheck: true,
           source: 'APPROVAL_FINAL',
         }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        applying.run({ taskId: selfTask.id, checkpoint: 'COMPLETION', requestId: 'req-approved' }, () =>
+          engine.completeTaskAuthoritatively(mgrId, selfTask.id, {
+            skipPermissionCheck: true,
+            source: 'APPROVAL_FINAL',
+          }),
+        ),
       ).resolves.toMatchObject({ status: expect.objectContaining({ category: 'DONE' }) });
     });
 

@@ -12,7 +12,7 @@
  * Online only. After every write the caller re-reads readiness.
  */
 
-import React, {useCallback, useState} from 'react';
+import React, {useCallback, useRef, useState} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
@@ -24,13 +24,15 @@ import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {radius, spacing, useTheme} from '../../../design/theme';
 import {getFilePicker} from '../../../infrastructure/files/filePicker';
+import {getLocationAdapter, newClientEventId} from '../../../infrastructure/location/locationAdapter';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {fetchAttachments, uploadTaskAttachment} from '../api/collaboration';
 import type {TaskAttachment} from '../api/collabSchemas';
 import {fetchCompletionProofs, reviewCompletionProof, submitCompletionProof, type ProofAttachmentInput} from '../api/unit11';
-import type {CompletionProof} from '../api/unit11Schemas';
+import type {CompletionProof, EvidenceRulesView} from '../api/unit11Schemas';
 import {checkProof, describeRequirement, mediaTypeFor, proofStatusLabel, type ProofRequirement} from '../collab/completionRules';
+import {checkEvidenceDraft, emptyEvidenceDraft, evidencePayload, slotAttachments, slotCandidates, toggleSlotFile, type EvidenceDraft} from '../collab/evidenceDraft';
 import {formatBytes, validateUpload} from '../collab/uploadRules';
 
 interface Props {
@@ -38,10 +40,15 @@ interface Props {
   taskId: string;
   /** Present when the readiness answer asks for proof; absent when only reviewing. */
   requirement: ProofRequirement | null;
+  /** The task's evidence rules v2 from readiness; null when the task has none. */
+  evidenceRules?: EvidenceRulesView | null;
   onChanged: () => void;
 }
 
-export function ProofPanel({scope, taskId, requirement, onChanged}: Props): React.JSX.Element {
+/** Answers that mean the proof or task changed meanwhile: re-read instead of guessing. */
+const STALE = ['PROOF_VERSION_CONFLICT', 'PROOF_ALREADY_REVIEWED', 'TASK_ALREADY_COMPLETED', 'COMPLETION_CYCLE_CHANGED', 'IDEMPOTENCY_KEY_REUSED'];
+
+export function ProofPanel({scope, taskId, requirement, evidenceRules = null, onChanged}: Props): React.JSX.Element {
   const tokens = useTheme();
   const online = useIsOnline();
   const canSubmit = useCapability('tasks.proof.submit', scope) === 'allowed';
@@ -52,6 +59,10 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reviewNote, setReviewNote] = useState('');
+  const [evidence, setEvidence] = useState<EvidenceDraft>(emptyEvidenceDraft);
+  const [locationNote, setLocationNote] = useState<string | null>(null);
+  // One key per submission: a retry after a dropped connection stores the proof once
+  const submitKey = useRef<string | null>(null);
 
   const proofs = useScopedQuery<CompletionProof[]>({
     scope,
@@ -66,6 +77,8 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
     load: useCallback((signal: AbortSignal) => fetchAttachments(scope, taskId, signal), [scope, taskId]),
   });
 
+  const latest = (proofs.data ?? [])[0];
+
   const after = useCallback(() => {
     invalidateScoped(['task-proofs', taskId], scope);
     invalidateScoped(['task-detail', taskId], scope);
@@ -73,8 +86,9 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
     onChanged();
   }, [scope, taskId, proofs, onChanged]);
 
+  const inSlots = new Set(Object.values(evidence.slots).flat());
   const chosen: ProofAttachmentInput[] = (files.data ?? [])
-    .filter(a => picked.includes(a.id))
+    .filter(a => picked.includes(a.id) && !inSlots.has(a.id))
     .map(a => ({attachmentId: a.id, originalFileName: a.originalFileName, mimeType: a.mimeType, sizeBytes: a.sizeBytes, mediaType: mediaTypeFor(a.mimeType)}));
 
   const submit = async (): Promise<void> => {
@@ -82,29 +96,45 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
       return;
     }
     const sub = {notes, externalUrl: link, attachments: chosen};
-    const problem = checkProof(requirement, sub);
+    const slotFiles = evidenceRules != null ? slotAttachments(evidence, files.data ?? []) : [];
+    const evidenceBody = evidenceRules != null ? evidencePayload(evidenceRules, evidence) : undefined;
+    // Structured evidence that meets the rules is proof on its own, as on the server
+    const problem =
+      (evidenceRules != null ? checkEvidenceDraft(evidenceRules, evidence, files.data ?? []) : null) ??
+      (evidenceBody != null || slotFiles.length > 0 ? null : checkProof(requirement, sub));
     if (problem != null) {
       setError(problem);
       return;
     }
     setBusy('submit');
     setError(null);
+    submitKey.current ??= newClientEventId();
+    const attachments = [...chosen, ...slotFiles];
     try {
       const {result, stillCurrent} = await submitCompletionProof(scope, taskId, {
         ...(notes.trim() !== '' ? {notes: notes.trim()} : {}),
         ...(link.trim() !== '' ? {externalUrl: link.trim()} : {}),
-        ...(chosen.length > 0 ? {attachments: chosen} : {}),
+        ...(attachments.length > 0 ? {attachments} : {}),
+        ...(evidenceBody != null ? {evidence: evidenceBody} : {}),
+        idempotencyKey: submitKey.current,
       });
       if (!stillCurrent) {
         return;
       }
       if (result.ok) {
+        submitKey.current = null;
         setNotes('');
         setLink('');
         setPicked([]);
+        setEvidence(emptyEvidenceDraft());
+        setLocationNote(null);
         after();
       } else {
         setError(result.problem.fieldIssues?.[0]?.message ?? result.problem.detail ?? 'The proof was not accepted.');
+        if (STALE.includes(result.problem.code ?? '')) {
+          submitKey.current = null;
+          after();
+        }
       }
     } finally {
       setBusy(null);
@@ -149,6 +179,8 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
       try {
         const {result, stillCurrent} = await reviewCompletionProof(scope, taskId, {
           decision,
+          // The proof on screen; a newer one answers PROOF_VERSION_CONFLICT and the re-read shows it
+          ...(latest != null ? {proofId: latest.id} : {}),
           ...(reviewNote.trim() !== '' ? (decision === 'REJECT' ? {rejectionReason: reviewNote.trim()} : {comment: reviewNote.trim()}) : {}),
         });
         if (!stillCurrent) {
@@ -167,7 +199,27 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
     })();
   };
 
-  const latest = (proofs.data ?? [])[0];
+  const captureLocation = async (): Promise<void> => {
+    const adapter = getLocationAdapter();
+    setBusy('location');
+    setLocationNote(null);
+    try {
+      const c = await adapter.captureOnce(20_000);
+      if (c.kind === 'reading') {
+        setEvidence(d => ({...d, location: {latitude: c.latitude, longitude: c.longitude, accuracyMeters: c.accuracyMeters, capturedAt: c.capturedAt}}));
+        setLocationNote(`Location captured (accuracy about ${Math.round(c.accuracyMeters)} m).`);
+      } else if (c.kind === 'denied') {
+        setLocationNote('Location permission is off for this app. Turn it on in Settings and try again.');
+      } else if (c.kind === 'services_off') {
+        setLocationNote('Location services are off on this device.');
+      } else {
+        setLocationNote(c.reason);
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const reviewable = latest != null && (latest.status === 'SUBMITTED' || latest.status === 'PENDING_REVIEW');
 
   return (
@@ -245,6 +297,19 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
               Uploading from this device is not available in this build; a note or link, or a file already on the task, still works.
             </Text>
           )}
+          {evidenceRules != null && (
+            <EvidenceSection
+              rules={evidenceRules}
+              draft={evidence}
+              onDraft={setEvidence}
+              images={slotCandidates(files.data ?? [])}
+              locationAvailable={getLocationAdapter().isAvailable()}
+              locationBusy={busy === 'location'}
+              locationNote={locationNote}
+              onCaptureLocation={() => void captureLocation()}
+              disabled={busy != null}
+            />
+          )}
           {error != null && (
             <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
               {error}
@@ -319,7 +384,130 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
   );
 }
 
+interface EvidenceSectionProps {
+  rules: EvidenceRulesView;
+  draft: EvidenceDraft;
+  onDraft: (d: EvidenceDraft) => void;
+  images: ReadonlyArray<{id: string; originalFileName: string}>;
+  locationAvailable: boolean;
+  locationBusy: boolean;
+  locationNote: string | null;
+  onCaptureLocation: () => void;
+  disabled: boolean;
+}
+
+/** GPS, form answers and photo slots of evidence rules v2. Values stay on the device until Submit. */
+function EvidenceSection({rules, draft, onDraft, images, locationAvailable, locationBusy, locationNote, onCaptureLocation, disabled}: EvidenceSectionProps): React.JSX.Element {
+  const tokens = useTheme();
+  const setAnswer = (key: string, value: string | boolean): void => onDraft({...draft, answers: {...draft.answers, [key]: value}});
+  const Check = ({on, label, onPress}: {on: boolean; label: string; onPress: () => void}): React.JSX.Element => (
+    <Pressable onPress={onPress} accessibilityRole="checkbox" accessibilityState={{checked: on}} accessibilityLabel={label} style={styles.fileRow}>
+      <View style={[styles.check, {borderColor: on ? tokens.brandFill : tokens.borderDefault, backgroundColor: on ? tokens.brandFill : 'transparent'}]}>
+        {on && <Icon name="check" color={tokens.textOnBrand} size={12} />}
+      </View>
+      <Text style={styles.flex} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+  return (
+    <View style={styles.evidence}>
+      <Text variant="labelSm" color="secondary">
+        Required evidence
+      </Text>
+      {rules.location != null && (
+        <View style={styles.evidenceItem}>
+          <Text variant="bodySm">
+            Your location{rules.location.required ? '' : ' (optional)'}
+            {rules.location.geofenceRadiusMeters != null ? ` — must be within ${rules.location.geofenceRadiusMeters} m of the site` : ''}
+          </Text>
+          <Button
+            label={draft.location != null ? 'Capture again' : 'Capture location'}
+            variant="secondary"
+            size="sm"
+            loading={locationBusy}
+            disabled={!locationAvailable || disabled}
+            onPress={onCaptureLocation}
+          />
+          {!locationAvailable && (
+            <Text variant="bodySm" color="muted">
+              Location is not available in this build.
+            </Text>
+          )}
+          {locationNote != null && (
+            <Text variant="bodySm" color={draft.location != null ? 'secondary' : 'danger'} accessibilityLiveRegion="polite">
+              {locationNote}
+            </Text>
+          )}
+        </View>
+      )}
+      {rules.formFields.map(f => {
+        const label = `${f.label}${f.required ? '' : ' (optional)'}`;
+        if (f.type === 'boolean') {
+          return <Check key={f.key} on={draft.answers[f.key] === true} label={label} onPress={() => setAnswer(f.key, draft.answers[f.key] !== true)} />;
+        }
+        if (f.type === 'select') {
+          return (
+            <View key={f.key} style={styles.evidenceItem}>
+              <Text variant="bodySm">{label}</Text>
+              <View style={styles.actions}>
+                {(f.options ?? []).map(o => (
+                  <Button key={o} label={o} size="sm" variant={draft.answers[f.key] === o ? 'primary' : 'ghost'} onPress={() => setAnswer(f.key, o)} />
+                ))}
+              </View>
+            </View>
+          );
+        }
+        return (
+          <TextField
+            key={f.key}
+            value={typeof draft.answers[f.key] === 'string' ? (draft.answers[f.key] as string) : ''}
+            onChangeText={v => setAnswer(f.key, v)}
+            placeholder={f.type === 'date' ? `${label} (YYYY-MM-DD)` : label}
+            keyboardType={f.type === 'number' ? 'decimal-pad' : 'default'}
+            maxLength={2000}
+            accessibilityLabel={f.label}
+          />
+        );
+      })}
+      {rules.photoSlots.map(slot => (
+        <View key={slot.key} style={styles.evidenceItem}>
+          <Text variant="bodySm">
+            {slot.label}
+            {slot.required ? ` — ${slot.minCount} photo${slot.minCount === 1 ? '' : 's'}` : ' (optional)'}
+          </Text>
+          {slot.liveCaptureOnly ? (
+            <Text variant="bodySm" color="muted">
+              Must be taken with the camera, which this app version cannot do yet. Use the web app for this proof.
+            </Text>
+          ) : images.length === 0 ? (
+            <Text variant="bodySm" color="muted">
+              No photos on this task yet. Add them in the Files tab.
+            </Text>
+          ) : (
+            images.map(img => (
+              <Check
+                key={`${slot.key}-${img.id}`}
+                on={(draft.slots[slot.key] ?? []).includes(img.id)}
+                label={img.originalFileName}
+                onPress={() => onDraft(toggleSlotFile(draft, slot.key, img.id))}
+              />
+            ))
+          )}
+        </View>
+      ))}
+      {rules.signature?.required === true && (
+        <Text variant="bodySm" color="muted">
+          {rules.signature.label} is signed on the web app; this app version has no signature pad yet.
+        </Text>
+      )}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  evidence: {gap: spacing.xs, marginTop: spacing.xs},
+  evidenceItem: {gap: 4},
   wrap: {gap: spacing.sm},
   card: {padding: spacing.base, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, gap: spacing.xs},
   fileRow: {flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.sm},

@@ -204,7 +204,13 @@ export function CompletionSheet({scope, taskId, hasProofRule, hasLocationRule, o
             )}
 
           {(proofStep != null || hasProofRule) && (
-            <ProofPanel scope={scope} taskId={taskId} requirement={proofStep != null ? proofRequirementFrom(proofStep.blocker) : null} onChanged={reread} />
+            <ProofPanel
+              scope={scope}
+              taskId={taskId}
+              requirement={proofStep != null ? proofRequirementFrom(proofStep.blocker) : null}
+              evidenceRules={data?.proof?.evidenceRules ?? null}
+              onChanged={reread}
+            />
           )}
           {(locStep != null || hasLocationRule) && (
             <LocationPanel

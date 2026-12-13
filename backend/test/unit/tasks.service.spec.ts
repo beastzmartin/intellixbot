@@ -224,15 +224,29 @@ describe('TasksService Unit Tests', () => {
         category: 'ACTIVE',
       });
 
-      (prisma.task.update as jest.Mock).mockResolvedValue({
+      // Reopening needs a completed task and writes conditionally (one reopen wins, the cycle advances)
+      (prisma.task.findUnique as jest.Mock).mockResolvedValue({
+        id: 'task_1',
+        workspaceId: 'ws_1',
+        parentTaskId: null,
+        completionCycle: 1,
+        status: { category: 'DONE' },
+      });
+      (prisma.task.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
+      (prisma.task as any).findUniqueOrThrow = jest.fn().mockResolvedValue({
         id: 'task_1',
         statusId: 'status_todo',
         completedAt: null,
+        completionCycle: 2,
         version: 3,
       });
 
       const reopened = await service.reopenTask('user_1', 'task_1');
       expect(reopened.completedAt).toBeNull();
+      expect((prisma.task.updateMany as jest.Mock).mock.calls.at(-1)[0]).toMatchObject({
+        where: { id: 'task_1', completionCycle: 1, status: { category: 'DONE' } },
+        data: { completionCycle: { increment: 1 }, completedAt: null },
+      });
     });
   });
 });

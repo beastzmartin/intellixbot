@@ -1,7 +1,7 @@
 import { Inject, Injectable, forwardRef } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { Checkpoint } from '../engine/definition';
-import { ApprovalContextService } from './approval-context.service';
+import { ApprovalContextService, Db } from './approval-context.service';
 import { ApprovalEngineService } from './approval-engine.service';
 import { ApprovalRulesService, Selection } from './approval-rules.service';
 import { ACTIVE_REQUEST, applying, conflict } from './approval-support';
@@ -30,15 +30,21 @@ export class ApprovalGateService {
     return Boolean(a && (a.taskId === id || a.entityId === id) && a.checkpoint === checkpoint);
   }
 
-  /** Whether this task may be completed, and what is missing if not. */
-  async completion(taskId: string) {
-    const settings = await this.prisma.task.findUnique({ where: { id: taskId }, select: { workspaceId: true } });
+  /**
+   * Whether this task may be completed, and what is missing if not.
+   * Read-only by default: an approval whose work drifted is reported as CHANGES_REQUESTED but only invalidated when
+   * `persist` is set, which only the completion itself does. Showing readiness must never change approvals.
+   */
+  async completion(taskId: string, opts: { persist?: boolean; db?: Db } = {}) {
+    // A transaction client sees the caller's uncommitted edits of the task
+    const db = opts.db || this.prisma;
+    const settings = await db.task.findUnique({ where: { id: taskId }, select: { workspaceId: true } });
     if (!settings) return { required: false, satisfied: true, status: 'NONE', request: null, ruleName: null, hold: null, method: null as string | null };
-    const st = await this.context.settings(settings.workspaceId);
-    const ctx = await this.context.load(taskId, this.prisma, st.materialFields);
+    const st = await this.context.settings(settings.workspaceId, db);
+    const ctx = await this.context.load(taskId, db, st.materialFields);
     if (!ctx) return { required: false, satisfied: true, status: 'NONE', request: null, ruleName: null, hold: null, method: null as string | null };
-    const s = await this.engine.completionState(ctx);
-    if (s.changed.length && s.request) await this.engine.invalidate(s.request.id, s.changed, null);
+    const s = await this.engine.completionState(ctx, db);
+    if (opts.persist && s.changed.length && s.request) await this.engine.invalidate(s.request.id, s.changed, null);
     const status = s.changed.length ? 'CHANGES_REQUESTED' : s.request && !s.satisfied ? s.request.status : s.satisfied && s.required ? 'APPROVED' : 'NONE';
     return {
       required: s.required,
