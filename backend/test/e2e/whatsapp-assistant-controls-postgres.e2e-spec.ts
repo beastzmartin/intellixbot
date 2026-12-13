@@ -536,6 +536,18 @@ jest.setTimeout(180_000);
       expect(await say(TIM, 'task fix it')).toContain('Review task');
     });
 
+    it('"*" opens it to every workspace, and each one still has to switch it on itself', async () => {
+      pilot = ['*'];
+      expect([w.acme, w.beta, crypto.randomUUID()].map((id) => policy.inRollout(id))).toEqual([
+        true,
+        true,
+        true,
+      ]);
+      await settingsRow({ enabled: false });
+      expect((await (await settings()).view(u.ana, w.acme)).status.assistant).toBe('DISABLED');
+      expect(await say(TIM, 'task fix it')).not.toContain('Review task');
+    });
+
     it('checks input and permissions over HTTP too', async () => {
       const r = await request(app.getHttpServer())
         .patch(`/api/v1/workspaces/${w.acme}/integrations/whatsapp-assistant`)
@@ -679,6 +691,19 @@ jest.setTimeout(180_000);
         amountMinor: null,
       });
       expect(await balance()).toBe(20);
+    });
+
+    it('tells Billing the price and who pays the next reply, and never calls a missing price free', async () => {
+      const billing = async () => (await (await settings()).view(u.ana, w.acme)).billing;
+      expect(await billing()).toEqual({ price: null, nextReply: 'NO_PRICE', walletCovers: true });
+      await rate(50);
+      await fund(49);
+      const price = { amountMinor: 50, unitSize: 1, currency: 'INR' };
+      expect(await billing()).toEqual({ price, nextReply: 'WALLET', walletCovers: false });
+      await fund(50);
+      expect(await billing()).toEqual({ price, nextReply: 'WALLET', walletCovers: true });
+      // Looking at the page reserves and charges nothing
+      expect([await balance(), await prisma.walletHold.count()]).toEqual([50, 0]);
     });
 
     it('with an empty wallet no AI is bought and nothing is sent; a confirmed draft is still created', async () => {

@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import type { WhatsAppAssistantSettings } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { CentralWalletService } from '../../saas/core/central-wallet.service';
 import { PlatformActor, PlatformAuditService } from '../../saas/core/platform-audit.service';
 import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { HubCoreService } from '../core/hub-core.service';
@@ -48,6 +49,7 @@ export class WhatsAppAssistantSettingsService {
     private readonly core: HubCoreService,
     private readonly platform: PlatformSettingsService,
     private readonly platformAudit: PlatformAuditService,
+    private readonly wallet: CentralWalletService,
   ) {}
 
   /** The platform's emergency stop. Read at most every 10 seconds per server (PlatformSettingsService). */
@@ -68,12 +70,13 @@ export class WhatsAppAssistantSettingsService {
 
   async view(actorId: string, workspaceId: string) {
     await this.core.assert(actorId, workspaceId, 'integrations.read');
-    const [row, canManage, paused, connection, usage] = await Promise.all([
+    const [row, canManage, paused, connection, usage, billing] = await Promise.all([
       this.forWorkspace(workspaceId),
       this.core.can(actorId, workspaceId, 'integrations.manage'),
       this.paused(),
       this.connection(workspaceId),
       this.usage(workspaceId),
+      this.billing(workspaceId),
     ]);
     const s = row ?? { ...ASSISTANT_DEFAULTS, costsAcceptedAt: null };
     const flags = this.policy.getFlags();
@@ -149,6 +152,7 @@ export class WhatsAppAssistantSettingsService {
       ownNumberConnected: Boolean(connection),
       ownNumber: connection?.externalAccount ?? null,
       usage,
+      billing,
     };
   }
 
@@ -259,6 +263,33 @@ export class WhatsAppAssistantSettingsService {
     } catch {
       return {};
     }
+  }
+
+  /**
+   * What the next reply from the platform's number costs. A price that is not set is null, never "free".
+   * The balance itself belongs to the wallet page; here only whether it covers one reply.
+   */
+  private async billing(workspaceId: string) {
+    const [rate, quote] = await Promise.all([
+      this.prisma.usageRate.findUnique({ where: { metric: 'whatsapp_messages' } }),
+      this.wallet.quote(workspaceId, 'whatsapp_messages', 1),
+    ]);
+    const priced = Boolean(rate?.isActive && rate.amountMinor > 0);
+    return {
+      price:
+        rate && priced
+          ? { amountMinor: rate.amountMinor, unitSize: rate.unitSize, currency: rate.currency }
+          : null,
+      nextReply:
+        quote.kind === 'INCLUDED'
+          ? ('INCLUDED' as const)
+          : quote.kind === 'CHARGEABLE'
+            ? ('WALLET' as const)
+            : ('NO_PRICE' as const),
+      walletCovers:
+        quote.kind !== 'CHARGEABLE' ||
+        (await this.wallet.available(workspaceId)) >= quote.amountMinor,
+    };
   }
 
   private async usage(workspaceId: string) {

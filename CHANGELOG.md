@@ -27,6 +27,11 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added — WhatsApp assistant in Billing (`2026-12-13`)
+
+- **Web**: Billing has a "WhatsApp assistant" tab with the switch, price per reply, who pays the next reply, replies and cost this month. Costs must be accepted before switching on.
+- **Backend**: `GET /workspaces/:id/integrations/whatsapp-assistant` also returns `billing` (price, next reply, wallet covers it). A price that is not set is `null`, never free. No migration.
+
 ### Added — WhatsApp assistant phase 4 (`2026-12-13`, `DEC-365`)
 
 - **Web**: WhatsApp Assistant settings page under Integrations; health and "Pause everywhere" for platform staff in Super Admin.

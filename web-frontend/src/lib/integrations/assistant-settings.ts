@@ -1,4 +1,4 @@
-import type { AssistantChange, AssistantCost, AssistantSettings, AssistantStatus } from '../api/integrations.api';
+import type { AssistantBilling, AssistantChange, AssistantCost, AssistantSettings, AssistantStatus } from '../api/integrations.api';
 
 /** What the form holds. Limits stay text while typing, so an empty box is not silently a zero. */
 export interface AssistantForm {
@@ -100,4 +100,29 @@ export function costText(cost: AssistantCost[], locale?: string): string {
   const unknown = cost.filter((c) => c.priceStatus !== 'CONFIGURED').reduce((n, c) => n + c.messages, 0);
   const rest = unknown ? `${unknown} ${unknown === 1 ? 'reply' : 'replies'} without a known price` : '';
   return [known.join(' + '), rest].filter(Boolean).join(', plus ');
+}
+
+/** The price of a reply from the Intellix.Bot number. "Not set" is said as it is, never as "free". */
+export function priceText(b: AssistantBilling | undefined, locale?: string): string {
+  if (!b?.price) return 'Not set';
+  const { amountMinor, unitSize, currency } = b.price;
+  const amount = new Intl.NumberFormat(locale, { style: 'currency', currency }).format(amountMinor / 100);
+  return unitSize === 1 ? `${amount} per reply` : `${amount} per ${unitSize.toLocaleString(locale)} replies`;
+}
+
+/** How the next reply is paid for. */
+export function paymentText(b: AssistantBilling | undefined): string {
+  if (b?.nextReply === 'INCLUDED') return 'Included in your plan';
+  if (b?.nextReply === 'WALLET') return b.walletCovers ? 'From your wallet' : 'Wallet balance too low';
+  return 'Nothing is charged until a price is set';
+}
+
+/** Switching on from Billing: the Intellix.Bot number, and whatever is already chosen. Costs must be accepted first. */
+export function switchOnChange(s: AssistantSettings): AssistantChange {
+  return {
+    enabled: true,
+    ...(s.platformNumber || s.workspaceNumber ? {} : { platformNumber: true }),
+    ...(s.tasks || s.ideas ? {} : { tasks: true }),
+    ...(s.messageCostsAccepted ? {} : { acceptMessageCosts: true }),
+  };
 }

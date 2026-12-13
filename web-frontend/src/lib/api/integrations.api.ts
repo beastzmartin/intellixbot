@@ -178,6 +178,13 @@ export interface AssistantCost {
   amountMinor: number | null;
 }
 
+export interface AssistantBilling {
+  /** Null while the platform has not set a price. */
+  price: { amountMinor: number; unitSize: number; currency: string } | null;
+  nextReply: 'INCLUDED' | 'WALLET' | 'NO_PRICE';
+  walletCovers: boolean;
+}
+
 export interface AssistantView {
   canManage: boolean;
   settings: AssistantSettings;
@@ -189,6 +196,8 @@ export interface AssistantView {
     today: { requests: number; voiceNotes: number };
     thisMonth: { replies: number; tasksCreated: number; ideasCreated: number; cost: AssistantCost[] };
   };
+  /** Replies from the platform's number. Missing on a server older than this page. */
+  billing?: AssistantBilling;
 }
 
 export type AssistantChange = Partial<Omit<AssistantSettings, 'messageCostsAccepted'>> & { acceptMessageCosts?: boolean };
