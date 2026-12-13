@@ -2,6 +2,16 @@
 
 0. Merge `feat/whatsapp-assistant` (live backend `eacdc24`) into `main` and `feat/mobile-app`.
 
+## WhatsApp assistant phase 4 (`DEC-365`) — next
+
+1. Owner: approve the deploy of `feat/whatsapp-assistant-phase4` (pushed 2026-12-13).
+2. Release the web app after the backend: the settings page needs the new endpoints.
+3. Check the real price of WhatsApp service messages and set the `whatsapp_messages` rate.
+4. Decide when data retention moves from REPORT to APPLY; until then message text is counted, not removed.
+5. Pilot in the order of `docs/architecture/WHATSAPP_PHASE4_CONTROLS.md` section 7.
+6. Remove the un-keyed webhook address once IntellixAPI uses the keyed one; patches for both versions are listed in the phase 4 document, section 11.
+7. Fix the template check for WhatsApp invitations (KNOWN_ISSUES WA-6).
+
 ## Webhook URL key and permanent backend address (2026-12-13) — next
 
 1. Owner: register the keyed webhook URL on `https://backend.intellix.bot` in IntellixAPI, then confirm a message is stored with authenticity `URL_KEY` (WA-KEY-01).

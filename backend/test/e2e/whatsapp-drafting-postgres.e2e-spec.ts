@@ -207,6 +207,7 @@ jest.setTimeout(180_000);
       WHATSAPP_ASSISTANT_PLATFORM_TEXT_ENABLED: 'true',
       WHATSAPP_ASSISTANT_WORKSPACE_TEXT_ENABLED: 'true',
       WHATSAPP_ASSISTANT_DRAFTING_ENABLED: 'true',
+      WHATSAPP_ASSISTANT_MESSAGES_PER_MINUTE: '20',
       WHATSAPP_ASSISTANT_PLATFORM_VOICE_ENABLED: 'true',
     });
     const load = async (p: string, n: string): Promise<any> =>
@@ -229,7 +230,13 @@ jest.setTimeout(180_000);
     (await load(`${m}/whatsapp-session.service`, 'WhatsAppSessionService')).redis = redis;
     (await load(`${m}/whatsapp-assistant-reply.service`, 'WhatsAppAssistantReplyService')).redis =
       redis;
-    jobs = await load('integrations-hub/core/hub-jobs.service', 'HubJobsService');
+    const queue = await load('integrations-hub/core/hub-jobs.service', 'HubJobsService');
+    // Conversations run in the worker's own pool; "drained" means the queue and the pool are both empty
+    jobs = {
+      drain: async () => {
+        while ((await queue.drain()) > 0) await worker.idle();
+      },
+    };
     creator = await load('tasks/ai/ai-task-creator.service', 'AiTaskCreatorService');
     ideas = await load('ideas/services/ideas.service', 'IdeasService');
     authz = await load('rbac/services/authorization.service', 'AuthorizationService');
@@ -316,6 +323,21 @@ jest.setTimeout(180_000);
       if (id === u.tim && perm === 'idea.create') return false;
       return real(id, perm, ctx);
     });
+    for (const workspaceId of Object.values(w)) {
+      await prisma.whatsAppAssistantSettings.create({
+        data: {
+          workspaceId,
+          enabled: true,
+          platformNumber: true,
+          workspaceNumber: true,
+          tasks: true,
+          ideas: true,
+          voice: true,
+          costsAcceptedAt: new Date(),
+          costsAcceptedBy: u.ana,
+        },
+      });
+    }
     connectionId = crypto.randomUUID();
     await prisma.integrationConnection.create({
       data: {
@@ -361,6 +383,8 @@ jest.setTimeout(180_000);
     await prisma.whatsAppAssistantAction.deleteMany();
     await prisma.whatsAppInboundEvent.deleteMany();
     await prisma.integrationJob.deleteMany();
+    await prisma.whatsAppAssistantSend.deleteMany();
+    await prisma.whatsAppAssistantUsage.deleteMany();
     await prisma.workspaceIdea.deleteMany();
     await prisma.task.deleteMany();
   });

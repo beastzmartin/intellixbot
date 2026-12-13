@@ -38,6 +38,8 @@ const PLAIN: Record<PlainCommand, string[]> = {
     '🙏',
   ],
 };
+export const STOP_WORDS: readonly string[] = PLAIN.STOP;
+
 const COMMANDS = new Map(
   (Object.entries(PLAIN) as Array<[PlainCommand, string[]]>).flatMap(([type, words]) =>
     words.map((w) => [w, type] as const),
@@ -147,6 +149,10 @@ export const REPLIES = {
     hint === 'TASK'
       ? 'What is the task? Send it as: task Call the client tomorrow at 4 pm'
       : 'What is the idea? Send it as: idea Weekly demo day',
+  dailyLimit: (voice: boolean, limit: number) =>
+    `You have reached today's limit of ${limit} ${voice ? 'voice notes' : 'requests'}. You can continue tomorrow, or use the app now.`,
+  workspaceLimit:
+    "Your workspace has reached today's limit for the WhatsApp assistant. Please use the app, or try again tomorrow.",
   voiceOff: 'Voice notes are not available here yet. Please type your message.',
   voiceExpired: 'I could not open that voice note any more. Please record it again.',
   voiceTooLong: (seconds: number) =>

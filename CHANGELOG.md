@@ -21,6 +21,12 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added — WhatsApp assistant phase 4 (`2026-12-13`, `DEC-365`)
+
+- **Web**: WhatsApp Assistant settings page under Integrations; health and "Pause everywhere" for platform staff in Super Admin.
+- **Backend**: workspace settings for the WhatsApp assistant, daily and monthly limits, cost record per reply, removal of message text after at most 90 days, platform pause without restart, health figures. Additive migration `20270122000000_whatsapp_assistant_controls`.
+- **Fixed**: assistant replies on the platform number were charged only after sending and went out with an empty wallet.
+
 ### Added — WhatsApp assistant phase 3 (`2026-12-13`, `DEC-364`)
 
 - **Backend**: create tasks and ideas from WhatsApp by text or voice. The person reviews one draft and nothing is created until they confirm it; drafts can be changed, cancelled, resumed and expire after 15 minutes. Off by default. Additive migration `20270121000000_whatsapp_assistant_actions`.

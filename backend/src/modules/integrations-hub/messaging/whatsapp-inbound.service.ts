@@ -3,6 +3,8 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { HubJobsService } from '../core/hub-jobs.service';
 import { API_PUBLIC_URL } from '../core/hub-util';
 import { ConversationKey, conversationId, enqueueConversation } from './whatsapp-conversation';
+import { DeliveryReceipt, WhatsAppAssistantBillingService } from './whatsapp-assistant-billing.service';
+import { WhatsAppAssistantSettingsService } from './whatsapp-assistant-settings.service';
 import { WhatsAppAssistantPolicyService } from './whatsapp-assistant-policy.service';
 import { InboundAuthenticity } from './whatsapp-assistant.types';
 import { hmacSha256Matches, secretsMatch } from '../../../common/utils/constant-time.util';
@@ -84,6 +86,25 @@ export function parseWhatsAppWebhook(payload: any, opts: { wabaId?: string | nul
   return out;
 }
 
+/** Delivery state and, where Meta includes it, whether the message is billable. */
+export function parseDeliveryReceipts(payload: any): DeliveryReceipt[] {
+  const out: DeliveryReceipt[] = [];
+  for (const entry of Array.isArray(payload?.entry) ? payload.entry : []) {
+    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+      for (const s of Array.isArray(change?.value?.statuses) ? change.value.statuses : []) {
+        if (!s?.id || typeof s.status !== 'string' || out.length >= MAX_EVENTS_PER_REQUEST) continue;
+        out.push({
+          providerMessageId: String(s.id),
+          status: s.status,
+          billable: typeof s.pricing?.billable === 'boolean' ? s.pricing.billable : null,
+          category: typeof s.pricing?.category === 'string' ? s.pricing.category.slice(0, 40) : null,
+        });
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Receiver for the platform WhatsApp number (IntellixAPI / Meta Cloud API). It authenticates the request,
  * stores each event once, queues the conversation for WhatsAppInboundWorkerService and returns. No media, AI
@@ -97,6 +118,8 @@ export class WhatsAppInboundService {
     private readonly prisma: PrismaService,
     @Optional() private readonly jobs?: HubJobsService,
     @Optional() private readonly policy?: WhatsAppAssistantPolicyService,
+    @Optional() private readonly settings?: WhatsAppAssistantSettingsService,
+    @Optional() private readonly billing?: WhatsAppAssistantBillingService,
   ) {}
 
   /** Meta's GET handshake. Returns the challenge only when the shared verify token matches. */
@@ -157,6 +180,8 @@ export class WhatsAppInboundService {
     } else {
       authenticity = this.assertSignature(rawBody, signature);
     }
+    // An unsigned request may not change what a message cost
+    if (authenticity !== 'UNSIGNED') await this.receipts(payload, null);
     return this.store(parseWhatsAppWebhook(payload), authenticity, null);
   }
 
@@ -171,13 +196,21 @@ export class WhatsAppInboundService {
     payload: unknown,
   ): Promise<{ stored: number; duplicates: number }> {
     const phoneNumberId = String(config.phoneNumberId || '');
-    if (!connection.workspaceId || !phoneNumberId || !this.policy?.workspaceEnabled(connection.workspaceId)) {
+    await this.receipts(payload, connection.id);
+    if (!connection.workspaceId || !phoneNumberId || !(await this.settings?.workspaceNumberOn(connection.workspaceId))) {
       return { stored: 0, duplicates: 0 };
     }
     const events = parseWhatsAppWebhook(payload, { wabaId: config.wabaId ? String(config.wabaId) : null })
       .filter((e) => e.kind === 'MESSAGE' && e.phoneNumberId === phoneNumberId)
       .map((e) => ({ ...e, providerEventId: `ws:${connection.id}:${e.providerEventId}` }));
     return this.store(events, 'SIGNED', { connectionId: connection.id, workspaceId: connection.workspaceId });
+  }
+
+  /** The ledger is bookkeeping: trouble there must not make the provider send the whole webhook again. */
+  private async receipts(payload: unknown, connectionId: string | null): Promise<void> {
+    await this.billing
+      ?.applyReceipts(parseDeliveryReceipts(payload), connectionId)
+      .catch((err) => this.logger.warn(`Delivery receipts were not recorded: ${err?.message}`));
   }
 
   private async store(
@@ -240,8 +273,10 @@ export class WhatsAppInboundService {
         kind: e.kind,
         from: maskDigits(e.fromPhone),
         messageType: e.messageType,
-        text: e.text ? e.text.slice(0, 200) : null,
-        mediaId: e.mediaId,
+        // What a known person wrote is theirs and their workspace's; staff see that there was text, not the text
+        text: e.userId ? null : e.text ? e.text.slice(0, 200) : null,
+        redacted: Boolean(e.userId && (e.text || e.mediaId)),
+        mediaId: e.userId ? null : e.mediaId,
         status: e.status,
         processStatus: e.processStatus,
         processNote: e.processNote,

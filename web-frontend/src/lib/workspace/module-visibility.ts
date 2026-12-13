@@ -85,6 +85,7 @@ export const ROUTE_TO_MODULE: Array<{ prefix: string; module: WorkspaceModuleKey
   { prefix: '/checklists', module: 'checklists' },
   { prefix: '/projects', module: 'projects' },
   { prefix: '/integrations/settings', module: 'integrations' },
+  { prefix: '/integrations/whatsapp-assistant', module: 'integrations' },
 ];
 
 export function isWorkspaceModuleVisible(params: {

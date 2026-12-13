@@ -244,17 +244,14 @@ describe('media downloads', () => {
   });
 });
 
-it('no workspace takes part unless it is listed, and nothing runs while the assistant is off', () => {
-  const on = new WhatsAppAssistantPolicyService(
-    config({ 'intellix.assistant.pilotWorkspaceIds': ['ws-1'] }),
-  );
-  expect([on.workspaceEnabled('WS-1'), on.workspaceEnabled('ws-2')]).toEqual([true, false]);
-  expect(new WhatsAppAssistantPolicyService(config()).workspaceEnabled('ws-1')).toBe(false);
-  const off = new WhatsAppAssistantPolicyService(
-    config({
-      'intellix.assistant.enabled': false,
-      'intellix.assistant.pilotWorkspaceIds': ['ws-1'],
-    }),
-  );
-  expect([off.workspaceEnabled('ws-1'), off.voiceEnabled('PLATFORM')]).toEqual([false, false]);
+it('no workspace is in the rollout unless it is listed, and nothing runs while the assistant is off', () => {
+  const rollout = (ids: string[]) =>
+    new WhatsAppAssistantPolicyService(config({ 'intellix.assistant.pilotWorkspaceIds': ids }));
+  expect([rollout(['ws-1']).inRollout('WS-1'), rollout(['ws-1']).inRollout('ws-2')]).toEqual([
+    true,
+    false,
+  ]);
+  expect([rollout([]).inRollout('ws-1'), rollout(['*']).inRollout('ws-9')]).toEqual([false, true]);
+  const off = new WhatsAppAssistantPolicyService(config({ 'intellix.assistant.enabled': false }));
+  expect([off.voiceEnabled('PLATFORM'), off.draftingEnabled()]).toEqual([false, false]);
 });

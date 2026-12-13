@@ -2,7 +2,9 @@ import { Body, Get, Param, ParseUUIDPipe, Post, Put, Query, Controller, Res } fr
 import type { Response } from 'express';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Admin, AdminContext, Can, PlatformController } from '../../saas/platform/platform-admin.guard';
-import { PlatformConnectionsQueryDto, PolicyUpdateDto, ReasonDto } from '../dto/hub.dto';
+import { AssistantPauseDto, PlatformConnectionsQueryDto, PolicyUpdateDto, ReasonDto } from '../dto/hub.dto';
+import { WhatsAppAssistantMonitorService } from '../messaging/whatsapp-assistant-monitor.service';
+import { WhatsAppAssistantSettingsService } from '../messaging/whatsapp-assistant-settings.service';
 import { WhatsAppInboundService } from '../messaging/whatsapp-inbound.service';
 import { HubPlatformService } from '../platform/hub-platform.service';
 
@@ -13,7 +15,23 @@ export class PlatformHubController {
   constructor(
     private readonly hub: HubPlatformService,
     private readonly whatsappInbound: WhatsAppInboundService,
+    private readonly assistantMonitor: WhatsAppAssistantMonitorService,
+    private readonly assistantSettings: WhatsAppAssistantSettingsService,
   ) {}
+
+  @Get('whatsapp-assistant')
+  @Can('integrations.read')
+  @ApiOperation({ summary: 'WhatsApp assistant health, queue, drafts, replies and cost (no message content)' })
+  assistantOverview(@Query('days') days?: string) {
+    return this.assistantMonitor.overview(Math.min(90, Math.max(1, Number(days) || 7)));
+  }
+
+  @Put('whatsapp-assistant/pause')
+  @Can('integrations.manage')
+  @ApiOperation({ summary: 'Stop or resume the WhatsApp assistant everywhere, without a restart' })
+  assistantPause(@Admin() a: AdminContext, @Body() dto: AssistantPauseDto) {
+    return this.assistantSettings.setPaused(a, dto.paused, dto.reason);
+  }
 
   @Get('whatsapp-inbound')
   @Can('integrations.read')

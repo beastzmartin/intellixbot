@@ -252,6 +252,7 @@ export const ACTION_LABEL: Record<string, string> = {
   CONFIG_UPDATED: 'Settings changed',
   TESTED: 'Connection test',
   TEST_EMAIL: 'Test email',
+  ASSISTANT_SETTINGS: 'WhatsApp assistant',
   ENABLED: 'Resumed',
   DISABLED: 'Paused',
   DISCONNECTED: 'Disconnected',

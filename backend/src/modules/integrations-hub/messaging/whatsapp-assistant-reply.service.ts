@@ -20,6 +20,7 @@ import {
   Phase2ReplyTransport,
   TRUSTED_AUTHENTICITY,
 } from './whatsapp-assistant.types';
+import { WhatsAppAssistantBillingService } from './whatsapp-assistant-billing.service';
 import { WhatsAppCloudService } from './whatsapp-cloud.service';
 
 const WINDOW_TTL_SECONDS = 48 * 3600;
@@ -52,6 +53,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     @Optional() private readonly phoneService?: PhoneService,
     @Optional() private readonly redis?: RedisService,
     @Optional() private readonly messageLog?: MessageLogService,
+    @Optional() private readonly billing?: WhatsAppAssistantBillingService,
   ) {}
 
   async recordTrustedInboundTimestamp(
@@ -257,6 +259,34 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       };
     }
 
+    // 5. Reserve the monthly limit and the money before anything leaves
+    const reserved = await this.billing
+      ?.reserve({
+        logicalKey: intent.logicalReplyKey,
+        channel: intent.channel,
+        workspaceId:
+          intent.channel.kind === 'WORKSPACE'
+            ? intent.channel.workspaceId
+            : (intent.workspaceId ?? null),
+        userId: intent.userId ?? null,
+      })
+      .catch(async (err) => {
+        await this.releaseReplyClaim(intent.logicalReplyKey);
+        throw err;
+      });
+    if (reserved && !reserved.ok) {
+      if (!reserved.duplicate) await this.releaseReplyClaim(intent.logicalReplyKey);
+      return {
+        sent: false,
+        status: reserved.duplicate ? 'DUPLICATE_SUPPRESSED' : 'SUPPRESSED',
+        dispatchDecision: reserved.duplicate ? recheckPolicy.decision : 'SUPPRESS_BUDGET',
+        logicalReplyKey: intent.logicalReplyKey,
+        errorCode: reserved.code,
+        errorMessage: 'The reply was not authorized.',
+        templateCount: 0,
+      };
+    }
+
     // Interactive is disabled until verified; Phase 1 sends one text reply and never both.
     let outcome: AssistantSendOutcome;
 
@@ -278,6 +308,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
           errorCode: res.errorCode,
           errorMessage: res.errorMessage,
           workspaceId: intent.workspaceId ?? null,
+          settled: Boolean(reserved),
         })
         .catch(() => undefined);
 
@@ -319,7 +350,9 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       );
     }
 
-    // 5. Persist claim outcome: ACCEPTED and UNKNOWN lock against duplicate sends; definitive REJECTED/SUPPRESSED releases.
+    if (reserved?.ok) await this.billing!.settle(reserved.send, outcome);
+
+    // 6. Persist claim outcome: ACCEPTED and UNKNOWN lock against duplicate sends; definitive REJECTED/SUPPRESSED releases.
     if (outcome.status === 'ACCEPTED') {
       await this.finalizeReplyClaim(intent.logicalReplyKey, {
         status: 'ACCEPTED',

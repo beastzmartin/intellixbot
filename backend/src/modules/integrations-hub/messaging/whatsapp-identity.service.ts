@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import type { WhatsAppAssistantSettings } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
-import { AssistantCapabilities } from './whatsapp-assistant.types';
+import { AssistantCapabilities, AssistantChannelContext } from './whatsapp-assistant.types';
 import { WhatsAppAssistantPolicyService } from './whatsapp-assistant-policy.service';
 
 export type SenderResolution =
@@ -21,6 +22,7 @@ export interface EligibleWorkspace {
   id: string;
   name: string;
   capabilities: AssistantCapabilities;
+  settings: WhatsAppAssistantSettings;
 }
 
 /** More than this does not fit a readable WhatsApp list. */
@@ -56,35 +58,56 @@ export class WhatsAppIdentityService {
   }
 
   /**
-   * Workspaces where the assistant is on and this person may create tasks or ideas. Permissions go through
+   * Workspaces that switched the assistant on for this kind of number, and where this person may create something
+   * the workspace allows. Read fresh every time, so a change applies to the next message. Permissions go through
    * AuthorizationService, so roles, overrides, plan, module switches and sign-in policy all apply.
    */
-  async eligibleWorkspaces(userId: string, onlyWorkspaceId?: string): Promise<EligibleWorkspace[]> {
-    const pilot = this.policy.pilotWorkspaceIds();
-    const ids = onlyWorkspaceId
-      ? pilot.filter((id) => id === onlyWorkspaceId.toLowerCase())
-      : pilot;
-    if (!ids.length) return [];
+  async eligibleWorkspaces(
+    userId: string,
+    channel: AssistantChannelContext['kind'],
+    onlyWorkspaceId?: string,
+  ): Promise<EligibleWorkspace[]> {
+    if (onlyWorkspaceId && !this.policy.inRollout(onlyWorkspaceId)) return [];
+    const rollout = this.policy.pilotWorkspaceIds();
+    if (!rollout.length) return [];
+    const ids = onlyWorkspaceId ? [onlyWorkspaceId] : rollout.includes('*') ? null : rollout;
     const memberships = await this.prisma.workspaceMembership.findMany({
       where: {
         userId,
-        workspaceId: { in: ids },
+        ...(ids ? { workspaceId: { in: ids } } : {}),
         status: 'ACTIVE',
         OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-        workspace: { status: 'ACTIVE' },
+        workspace: {
+          status: 'ACTIVE',
+          whatsappAssistantSettings: {
+            is: {
+              enabled: true,
+              ...(channel === 'PLATFORM' ? { platformNumber: true } : { workspaceNumber: true }),
+            },
+          },
+        },
       },
-      select: { workspace: { select: { id: true, name: true } } },
+      select: {
+        workspace: { select: { id: true, name: true, whatsappAssistantSettings: true } },
+      },
       orderBy: { workspace: { name: 'asc' } },
       take: MAX_LISTED_WORKSPACES,
     });
     const out: EligibleWorkspace[] = [];
     for (const { workspace } of memberships) {
+      const settings = workspace.whatsappAssistantSettings;
+      if (!settings) continue;
       const [createTask, createIdea] = await Promise.all([
-        this.authz.can(userId, 'task.create', { workspaceId: workspace.id }),
-        this.authz.can(userId, 'idea.create', { workspaceId: workspace.id }),
+        settings.tasks && this.authz.can(userId, 'task.create', { workspaceId: workspace.id }),
+        settings.ideas && this.authz.can(userId, 'idea.create', { workspaceId: workspace.id }),
       ]);
       if (createTask || createIdea)
-        out.push({ ...workspace, capabilities: { createTask, createIdea } });
+        out.push({
+          id: workspace.id,
+          name: workspace.name,
+          capabilities: { createTask, createIdea },
+          settings,
+        });
     }
     return out;
   }

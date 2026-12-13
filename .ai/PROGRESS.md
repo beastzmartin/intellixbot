@@ -1,5 +1,13 @@
 # Project Milestone Progress & Verification Record
 
+## WhatsApp assistant phase 4 (`DEC-365`, 2026-12-13)
+
+- **Done**: workspace settings with reasons, personal and workspace limits, cost ledger with reserve and settle, 90-day text removal, pause without restart, monitoring, own worker pool.
+- **Verification**: `tsc` clean; unit **1118/1118**; PostgreSQL e2e: controls **25/25**, drafting 36/36, worker 28/28, data retention 7/7. `integrations-hub.e2e` 22/26, the same 4 as before. Mobile API types match the contract.
+- **Web**: settings page and Super Admin tab, checked in a browser (light, dark, phone width, refused and accepted changes, pause); web `tsc` clean, unit 280/280.
+- **Load** (development Mac, stand-ins): 30 people at once, all answered in 10.7 s, webhook p95 61 ms.
+- **Not verified**: live WhatsApp, AI provider, Redis, real prices, OTP under load.
+
 ## Released (2026-12-13): WhatsApp assistant backend (`eacdc24`), flags off. See `.ai/HANDOFF.md`.
 
 ## Completed (2026-12-13): Webhook URL key and permanent backend address

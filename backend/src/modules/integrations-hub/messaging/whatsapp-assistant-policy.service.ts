@@ -78,9 +78,25 @@ export class WhatsAppAssistantPolicyService {
     };
   }
 
-  /** Phase 2 gate: is the assistant on, and is this workspace part of the pilot? An empty list means nobody. */
-  workspaceEnabled(workspaceId: string): boolean {
-    return this.getFlags().enabled && this.pilotWorkspaceIds().includes(workspaceId.toLowerCase());
+  /** May this workspace's administrators switch the assistant on? An empty list means nobody, "*" everybody. */
+  inRollout(workspaceId: string): boolean {
+    const list = this.pilotWorkspaceIds();
+    return list.includes('*') || list.includes(workspaceId.toLowerCase());
+  }
+
+  /** Conversations one server handles at the same time. */
+  concurrency(): number {
+    return Math.max(
+      1,
+      Number(this.configService.get<number>('intellix.assistant.concurrency', 4)) || 4,
+    );
+  }
+
+  messagesPerMinute(): number {
+    return Math.max(
+      1,
+      Number(this.configService.get<number>('intellix.assistant.messagesPerMinute', 10)) || 10,
+    );
   }
 
   pilotWorkspaceIds(): string[] {

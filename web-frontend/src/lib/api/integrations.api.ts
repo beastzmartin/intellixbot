@@ -154,6 +154,45 @@ export interface McpToken {
   mine?: boolean;
 }
 
+export type AssistantStatus = 'ENABLED' | 'DISABLED' | 'PLATFORM_DISABLED' | 'PAUSED' | 'NOT_IN_ROLLOUT' | 'PROVIDER_UNVERIFIED' | 'NO_CONNECTION' | 'NOT_IN_PLAN';
+
+export interface AssistantSettings {
+  enabled: boolean;
+  platformNumber: boolean;
+  workspaceNumber: boolean;
+  tasks: boolean;
+  ideas: boolean;
+  voice: boolean;
+  textPerUserPerDay: number;
+  voicePerUserPerDay: number;
+  requestsPerDay: number;
+  repliesPerMonth: number;
+  retentionDays: number;
+  messageCostsAccepted: boolean;
+}
+
+export interface AssistantCost {
+  priceStatus: 'CONFIGURED' | 'UNKNOWN';
+  currency: string | null;
+  messages: number;
+  amountMinor: number | null;
+}
+
+export interface AssistantView {
+  canManage: boolean;
+  settings: AssistantSettings;
+  status: Record<'assistant' | 'platformNumber' | 'workspaceNumber' | 'tasks' | 'ideas' | 'platformVoice' | 'workspaceVoice', AssistantStatus>;
+  ownNumberConnected: boolean;
+  /** Display name or number of the workspace's own connected number. */
+  ownNumber: string | null;
+  usage: {
+    today: { requests: number; voiceNotes: number };
+    thisMonth: { replies: number; tasksCreated: number; ideasCreated: number; cost: AssistantCost[] };
+  };
+}
+
+export type AssistantChange = Partial<Omit<AssistantSettings, 'messageCostsAccepted'>> & { acceptMessageCosts?: boolean };
+
 export interface TestResult {
   ok: boolean;
   message: string;
@@ -190,6 +229,9 @@ export const integrationsApi = {
   /** One approved template from the workspace's own number. Never uses the official sender. */
   testWhatsApp: (w: string, id: string, body: { to: string; eventKey?: string; templateName?: string; language?: string }) =>
     send<{ ok: boolean; status: 'ACCEPTED' | 'FAILED'; message: string; errorCode: string | null; template: { name: string; language: string } }>('POST', `${ws(w)}/whatsapp/${id}/test-message`, body),
+
+  assistant: (w: string) => apiClient<AssistantView>(`${ws(w)}/whatsapp-assistant`),
+  updateAssistant: (w: string, body: AssistantChange) => send<AssistantView>('PATCH', `${ws(w)}/whatsapp-assistant`, body),
 
   messages: (w: string, o: { channel?: string; status?: string; page?: number } = {}) => apiClient<Paged<MessageLog> & { last30Days: Record<string, number> }>(`${ws(w)}/messages${q(o)}`),
   retryMessage: (w: string, id: string) => send<unknown>('POST', `${ws(w)}/messages/${id}/retry`),

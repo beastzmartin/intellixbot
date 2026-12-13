@@ -1,5 +1,14 @@
 # Active Task Specification
 
+## Completed (2026-12-13): WhatsApp assistant phase 4, controls and operations (`DEC-365`)
+
+- **Status**: `IMPLEMENTED`, pushed on `feat/whatsapp-assistant-phase4` (on top of the deployed `eacdc24`). Not deployed, not merged.
+- **Backend new** (`integrations-hub/messaging/`): `whatsapp-assistant-{settings,quota,billing,retention,monitor}.service.ts`; migration `20270122000000_whatsapp_assistant_controls` (additive) with rollback; `test/e2e/whatsapp-assistant-controls-postgres.e2e-spec.ts`.
+- **Backend changed**: the other assistant services, `whatsapp-inbound.service.ts`, hub controllers, DTO and module, `data-retention.service.ts`, `message-log.service.ts` (`settled`), `platform-settings.service.ts` (pause), config, `.env.example`, `schema.prisma`.
+- **Web new**: `src/app/integrations/whatsapp-assistant/page.tsx`, `src/lib/integrations/assistant-settings.ts`, `tests/unit/assistant-settings.test.ts`. **Web changed**: `components/admin/pages/integrations-hub.tsx` (WhatsApp assistant tab), `lib/api/integrations.api.ts`, navigation and route access; backend navigation registry.
+- **Contract**: `contracts/api/openapi.json` (new endpoints only) and `mobile-frontend/src/api/generated/openapi.ts`.
+- **Next**: owner approval to deploy (backend first, then web); pilot.
+
 ## Released (2026-12-13): WhatsApp assistant backend, phases 1–3 (`eacdc24`)
 
 - **Status**: `DEPLOYED (backend)`, flags off, webhook key set on the server. Unit 1118/1118, `tsc` clean. Live IntellixAPI delivery to the keyed address not tested yet.

@@ -361,6 +361,18 @@ export class EnvironmentVariables {
   WHATSAPP_ASSISTANT_MEDIA_HOSTS?: string;
 
   @IsInt()
+  @Min(1)
+  @Max(32)
+  @IsOptional()
+  WHATSAPP_ASSISTANT_CONCURRENCY: number = 4;
+
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  @IsOptional()
+  WHATSAPP_ASSISTANT_MESSAGES_PER_MINUTE: number = 10;
+
+  @IsInt()
   @Min(5)
   @Max(600)
   @IsOptional()

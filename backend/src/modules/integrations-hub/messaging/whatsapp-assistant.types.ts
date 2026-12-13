@@ -123,6 +123,8 @@ export interface AssistantReplyDraft {
   purpose: AssistantReplyPurpose;
   text: string;
   interactive?: AssistantInteractivePayload;
+  /** The workspace this answer is about, and that pays for it, when it is not the current one. */
+  workspaceId?: string;
 }
 
 /** `delegate`: the message turned out to ask for something the conversation answers itself. */

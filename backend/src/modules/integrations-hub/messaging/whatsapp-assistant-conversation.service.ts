@@ -15,6 +15,9 @@ import {
   WHATSAPP_ASSISTANT_INPUT_HANDLER,
 } from './whatsapp-assistant.types';
 import { WhatsAppAssistantPolicyService } from './whatsapp-assistant-policy.service';
+import { WhatsAppAssistantBillingService } from './whatsapp-assistant-billing.service';
+import { WhatsAppAssistantDraftingService } from './whatsapp-assistant-drafting.service';
+import { WhatsAppAssistantQuotaService } from './whatsapp-assistant-quota.service';
 import { EligibleWorkspace, WhatsAppIdentityService } from './whatsapp-identity.service';
 import { MediaError, WhatsAppMediaService } from './whatsapp-media.service';
 import { WhatsAppSessionService, WorkspaceSelection } from './whatsapp-session.service';
@@ -73,6 +76,9 @@ export class WhatsAppAssistantConversationService {
     private readonly sessions: WhatsAppSessionService,
     private readonly media: WhatsAppMediaService,
     private readonly policy: WhatsAppAssistantPolicyService,
+    private readonly quota: WhatsAppAssistantQuotaService,
+    private readonly billing: WhatsAppAssistantBillingService,
+    private readonly drafts: WhatsAppAssistantDraftingService,
     @Optional()
     @Inject(WHATSAPP_ASSISTANT_INPUT_HANDLER)
     private readonly handler?: AssistantInputHandler,
@@ -98,6 +104,7 @@ export class WhatsAppAssistantConversationService {
     if (typed?.type === 'STOP' || typed?.type === 'START') {
       if (channel.kind === 'PLATFORM')
         await this.identity.setPlatformConsent(userId, typed.type === 'STOP');
+      if (typed.type === 'STOP') await this.drafts.withdrawAll(userId, channel);
       // No goodbye message: after STOP nothing more is sent
       return {
         status: 'PROCESSED',
@@ -115,7 +122,7 @@ export class WhatsAppAssistantConversationService {
       return { status: 'IGNORED', note: `NO_REPLY_${gate.reasonCode}` };
     }
 
-    const eligible = await this.identity.eligibleWorkspaces(userId, pinned);
+    const eligible = await this.identity.eligibleWorkspaces(userId, channel.kind, pinned);
     if (!eligible.length) {
       // On the platform number (which also sends OTPs) answer only people who clearly addressed the assistant.
       // On a workspace number stay silent: this person may simply be writing to that business.
@@ -356,6 +363,8 @@ export class WhatsAppAssistantConversationService {
   ): Promise<EventOutcome> {
     const voice = this.isVoice(event);
     let text = event.text ?? '';
+    const refusal = await this.refuseAiWork(event, channel, userId, workspace, voice);
+    if (refusal) return refusal;
     if (voice) {
       const heard = await this.transcript(event, channel, userId, workspace);
       if (typeof heard !== 'string') return heard;
@@ -411,7 +420,43 @@ export class WhatsAppAssistantConversationService {
         ? this.myTasks(userId, workspace)
         : this.done('HELP', workspace, say('HELP', REPLIES.help(workspace.name)));
     }
-    return this.done('HANDED_OFF', workspace, result);
+    return {
+      ...this.done('HANDED_OFF', workspace, result),
+      workspaceId: result?.workspaceId ?? workspace.id,
+    };
+  }
+
+  /**
+   * Limits and money, checked before anything that costs something. Commands, answers and task lists are free of both.
+   * A limit is explained once a day; after that the assistant stays silent rather than paying for the same sentence.
+   */
+  private async refuseAiWork(
+    event: WhatsAppInboundEvent,
+    channel: AssistantChannelContext,
+    userId: string,
+    workspace: EligibleWorkspace,
+    voice: boolean,
+  ): Promise<EventOutcome | null> {
+    const type = voice ? 'CONTENT' : routeMessage(event.text).type;
+    if (type !== 'CONTENT' && type !== 'EDIT') return null;
+    if (
+      voice
+        ? !this.policy.voiceEnabled(channel.kind) || !workspace.settings.voice
+        : !this.drafting()
+    )
+      return null;
+    const blocked = await this.billing.replyBlocked(workspace.id, channel.kind);
+    if (blocked) return this.done(`NO_REPLY_${blocked}`, workspace, null);
+    const over = await this.quota.admitRequest(event, userId, workspace.settings, voice);
+    if (!over) return null;
+    const text =
+      over.code === 'WORKSPACE_LIMIT'
+        ? REPLIES.workspaceLimit
+        : REPLIES.dailyLimit(
+            voice,
+            voice ? workspace.settings.voicePerUserPerDay : workspace.settings.textPerUserPerDay,
+          );
+    return this.done(`LIMIT_${over.code}`, workspace, over.tell ? say('ERROR', text) : null);
   }
 
   private async transcript(
@@ -423,7 +468,8 @@ export class WhatsAppAssistantConversationService {
     if (event.normalizedText) return event.normalizedText;
     const no = (note: string, text: string): EventOutcome =>
       this.done(note, workspace, say('ERROR', text));
-    if (!this.policy.voiceEnabled(channel.kind)) return no('VOICE_DISABLED', REPLIES.voiceOff);
+    if (!this.policy.voiceEnabled(channel.kind) || !workspace.settings.voice)
+      return no('VOICE_DISABLED', REPLIES.voiceOff);
     if (!event.mediaId) return no('VOICE_NO_MEDIA', REPLIES.voiceUnreadable);
 
     // Plan, budget, role and workspace switches are checked before anything is downloaded

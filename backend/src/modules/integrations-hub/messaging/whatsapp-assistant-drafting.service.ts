@@ -104,6 +104,21 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
   }
 
   async handle(input: AssistantInput): Promise<AssistantHandlerResult> {
+    const result = await this.respond(input);
+    if (!result || 'delegate' in result) return result;
+    // A draft belongs to its own workspace, also when the person has switched to another since
+    const about = await this.prisma.whatsAppAssistantAction.findFirst({
+      where: {
+        userId: input.actorUserId,
+        channelKey: channelKey(input.channel),
+        OR: [{ lastEventId: input.eventId }, ...(input.code ? [{ code: input.code }] : [])],
+      },
+      select: { workspaceId: true },
+    });
+    return about ? { ...result, workspaceId: about.workspaceId } : result;
+  }
+
+  private async respond(input: AssistantInput): Promise<AssistantHandlerResult> {
     // The worker may run a message again after a crash. Whatever it already did is reported, not repeated: a second
     // look at "1 = Rahul Sharma" must not be read as "1 = create".
     const done = await this.prisma.whatsAppAssistantAction.findFirst({
@@ -658,7 +673,15 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
 
   /** The draft's own workspace, if this person may still use the assistant there. */
   private async workspaceOf(a: WhatsAppAssistantAction) {
-    return (await this.identity.eligibleWorkspaces(a.userId, a.workspaceId))[0] ?? null;
+    return (
+      (
+        await this.identity.eligibleWorkspaces(
+          a.userId,
+          a.channelKey.startsWith('platform:') ? 'PLATFORM' : 'WORKSPACE',
+          a.workspaceId,
+        )
+      )[0] ?? null
+    );
   }
 
   private async lost(
@@ -863,6 +886,14 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
       if (refusal !== null) return say('ERROR', DRAFT_REPLIES.failed(refusal));
       throw err;
     }
+  }
+
+  /** After STOP: whatever was waiting for an answer is withdrawn. */
+  async withdrawAll(userId: string, channel: AssistantChannelContext): Promise<void> {
+    await this.prisma.whatsAppAssistantAction.updateMany({
+      where: { userId, channelKey: channelKey(channel), state: { in: OPEN } },
+      data: { state: 'CANCELLED' },
+    });
   }
 
   /** Called by the worker's sweep: closes old drafts and settles executions a crash left open. Sends nothing. */

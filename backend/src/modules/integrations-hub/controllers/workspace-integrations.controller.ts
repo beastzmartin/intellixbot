@@ -8,6 +8,7 @@ import { HubActor } from '../core/hub-util';
 import {
   WhatsAppTestMessageDto,
   ActivityQueryDto,
+  AssistantSettingsDto,
   CapabilityUpdateDto,
   CreateMcpTokenDto,
   DecideExecutionDto,
@@ -24,6 +25,7 @@ import {
 import { McpConnectionsService } from '../mcp/mcp-connections.service';
 import { McpServerService } from '../mcp/mcp-server.service';
 import { ChannelRouterService } from '../messaging/channel-router.service';
+import { WhatsAppAssistantSettingsService } from '../messaging/whatsapp-assistant-settings.service';
 import { WhatsAppCloudService } from '../messaging/whatsapp-cloud.service';
 import { WorkspaceSmtpService } from '../messaging/workspace-smtp.service';
 
@@ -43,6 +45,7 @@ export class WorkspaceIntegrationsController {
     private readonly router: ChannelRouterService,
     private readonly mcp: McpConnectionsService,
     private readonly mcpServer: McpServerService,
+    private readonly assistant: WhatsAppAssistantSettingsService,
   ) {}
 
   // ---- hub ------------------------------------------------------------------------------------------------
@@ -114,6 +117,20 @@ export class WorkspaceIntegrationsController {
   @Post('smtp/:id/test-email')
   testEmail(@CurrentUser() user: any, @Req() req: any, @Param('workspaceId', ParseUUIDPipe) ws: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TestEmailDto) {
     return this.smtp.sendTest(actorOf(user, req), ws, id, dto.to);
+  }
+
+  // ---- WhatsApp assistant -----------------------------------------------------------------------------------
+
+  @Get('whatsapp-assistant')
+  @ApiOperation({ summary: 'WhatsApp assistant: settings, effective status with reasons, and usage' })
+  assistantView(@CurrentUser('id') userId: string, @Param('workspaceId', ParseUUIDPipe) ws: string) {
+    return this.assistant.view(userId, ws);
+  }
+
+  @Patch('whatsapp-assistant')
+  @ApiOperation({ summary: 'Change WhatsApp assistant settings (administrators only)' })
+  assistantUpdate(@CurrentUser() user: any, @Req() req: any, @Param('workspaceId', ParseUUIDPipe) ws: string, @Body() dto: AssistantSettingsDto) {
+    return this.assistant.update(actorOf(user, req), ws, dto);
   }
 
   // ---- WhatsApp -------------------------------------------------------------------------------------------

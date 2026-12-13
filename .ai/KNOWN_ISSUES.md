@@ -1,3 +1,12 @@
+## 112. WhatsApp assistant phase 4 (`2026-12-13`, `DEC-365`)
+
+- **WA-3**, **WA-4**, **WA-9**: `RESOLVED` (retention; own worker pool).
+- **WA-10**: retention removes nothing while the platform is in REPORT mode.
+- **WA-11**: `RESOLVED` for web; the mobile app has no settings page.
+- **WA-6**, cause found: `WhatsAppCloudService.providedParamCount` counts the values of the notification template (2), but `sendWorkspaceInvitation` sends 4, so a 3 or 4 variable template cannot be mapped to invitations. Live bug.
+- **WA-12**: the price of service messages is not verified; without a rate it is shown as unknown.
+- **WA-13**: no separate spending cap in money for the assistant; it shares the notification wallet controls.
+
 ## 111. Webhook URL key and permanent backend address (`2026-12-13`)
 
 - **WA-KEY-01**: the webhook URL key is an owner-supplied value (owner decision 2026-12-13). Register the keyed address in IntellixAPI; the un-keyed address keeps working until then.

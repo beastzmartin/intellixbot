@@ -1,3 +1,11 @@
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant phase 4, `DEC-365`)
+
+- **State**: phases 1 to 3 are deployed (`eacdc24`, all switches off). Phase 4 is pushed on `feat/whatsapp-assistant-phase4`, not deployed. Read `docs/architecture/WHATSAPP_PHASE4_CONTROLS.md`.
+- **Migration** waiting: `20270122000000_whatsapp_assistant_controls` (additive).
+- **Change in meaning**: `WHATSAPP_ASSISTANT_PILOT_WORKSPACE_IDS` now only allows a workspace to switch the assistant on; the workspace must still do it.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant backend deployed)
 
 - **Live**: backend `eacdc24` from `feat/whatsapp-assistant`. Migrations `20270120000000` and `20270121000000` applied after a database backup. All `WHATSAPP_ASSISTANT_*` flags off.

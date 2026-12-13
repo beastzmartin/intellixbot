@@ -9,7 +9,7 @@ import {
   EventOutcome,
   WhatsAppAssistantConversationService,
 } from './whatsapp-assistant-conversation.service';
-import { REPLIES } from './whatsapp-assistant-router';
+import { REPLIES, routeMessage, STOP_WORDS } from './whatsapp-assistant-router';
 import {
   AssistantChannelContext,
   AssistantReplyPurpose,
@@ -20,6 +20,7 @@ import {
 import { WhatsAppAssistantPolicyService } from './whatsapp-assistant-policy.service';
 import { WhatsAppAssistantReplyService } from './whatsapp-assistant-reply.service';
 import { WhatsAppAssistantDraftingService } from './whatsapp-assistant-drafting.service';
+import { WhatsAppAssistantSettingsService } from './whatsapp-assistant-settings.service';
 import { WhatsAppIdentityService } from './whatsapp-identity.service';
 
 export const EVENT_LEASE_MS = 5 * 60_000;
@@ -28,8 +29,9 @@ export const MAX_EVENT_ATTEMPTS = 4;
 export const MAX_EVENT_AGE_MS = 60 * 60_000;
 const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 const MAX_EVENTS_PER_RUN = 20;
-const MAX_MESSAGES_PER_MINUTE = 20;
 const SWEEP_EVERY_MS = 60_000;
+/** Conversations that may wait in memory for a free slot on this server. */
+const MAX_WAITING = 100;
 
 export function eventRetryDelayMs(attempt: number): number {
   // 10 s, 30 s, 90 s with up to 20 % jitter: someone is waiting for an answer
@@ -52,6 +54,9 @@ type Claim =
 export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WhatsAppInboundWorkerService.name);
   private timer: NodeJS.Timeout | null = null;
+  private readonly running = new Set<Promise<unknown>>();
+  private readonly line: ConversationKey[] = [];
+  private stopping = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -62,11 +67,12 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
     private readonly conversation: WhatsAppAssistantConversationService,
     private readonly replies: WhatsAppAssistantReplyService,
     private readonly drafting: WhatsAppAssistantDraftingService,
+    private readonly settings: WhatsAppAssistantSettingsService,
   ) {}
 
   onModuleInit() {
-    this.jobs.register(WHATSAPP_INBOUND_JOB, (_job, p) =>
-      this.processConversation({
+    this.jobs.register(WHATSAPP_INBOUND_JOB, async (_job, p) =>
+      this.start({
         connectionId: typeof p.connectionId === 'string' ? p.connectionId : null,
         phoneNumberId: String(p.phoneNumberId || ''),
         fromPhone: String(p.fromPhone || ''),
@@ -82,14 +88,51 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
     this.timer.unref?.();
   }
 
-  onModuleDestroy() {
+  async onModuleDestroy() {
+    this.stopping = true;
     if (this.timer) clearInterval(this.timer);
+    await Promise.race([this.idle(), new Promise((r) => setTimeout(r, 10_000).unref())]);
+  }
+
+  /**
+   * Hands a conversation to this server's own small pool and returns at once, so a slow voice note holds up neither
+   * the other integration jobs nor other people. A short line waits in memory for the next free slot; beyond that
+   * the conversation goes back to the queue. The database, not the job, remembers the work: if this process stops,
+   * the sweep finds the messages again.
+   */
+  private async start(key: ConversationKey): Promise<{ started: boolean }> {
+    if (this.running.size < this.policy.concurrency()) {
+      this.run(key);
+      return { started: true };
+    }
+    if (this.line.length < MAX_WAITING) this.line.push(key);
+    else await enqueueConversation(this.jobs, key, 2_000);
+    return { started: false };
+  }
+
+  private run(key: ConversationKey): void {
+    const work: Promise<unknown> = this.processConversation(key)
+      .catch((err) =>
+        this.logger.warn(`WhatsApp conversation: ${err?.message}; the sweep will retry it`),
+      )
+      .finally(() => {
+        this.running.delete(work);
+        const next = this.stopping ? undefined : this.line.shift();
+        if (next) this.run(next);
+      });
+    this.running.add(work);
+  }
+
+  /** Resolves when nothing is running or waiting here (shutdown and tests). */
+  async idle(): Promise<void> {
+    while (this.running.size) await Promise.allSettled([...this.running]);
   }
 
   /** Handles every due message of one conversation, oldest first. */
   async processConversation(key: ConversationKey): Promise<{ handled: number; busy?: boolean }> {
     if (!this.policy.getFlags().enabled || !key.phoneNumberId || !key.fromPhone)
       return { handled: 0 };
+    if (await this.settings.paused()) return { handled: 0 };
     let handled = 0;
     for (; handled < MAX_EVENTS_PER_RUN; handled++) {
       const claim = await this.claimNext(key);
@@ -247,7 +290,9 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
     const sentAt = event.providerTime?.getTime();
     if (!sentAt || sentAt > Date.now() + MAX_CLOCK_SKEW_MS)
       return { ok: false, note: 'INVALID_TIMESTAMP' };
-    if (sentAt < Date.now() - MAX_EVENT_AGE_MS) return { ok: false, note: 'STALE' };
+    // A STOP counts however late it is read: after a pause or an outage the wish is still the same
+    if (sentAt < Date.now() - MAX_EVENT_AGE_MS && routeMessage(event.text).type !== 'STOP')
+      return { ok: false, note: 'STALE' };
     const channel = await this.channelOf(event);
     if (!channel) return { ok: false, note: 'UNKNOWN_RECEIVER' };
     const sender = await this.identity.resolveSender(event.fromPhone || '');
@@ -262,7 +307,7 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
         processedAt: { gte: new Date(Date.now() - 60_000) },
       },
     });
-    if (recent >= MAX_MESSAGES_PER_MINUTE) return { ok: false, note: 'RATE_LIMITED' };
+    if (recent >= this.policy.messagesPerMinute()) return { ok: false, note: 'RATE_LIMITED' };
     return { ok: true, channel, userId: sender.userId };
   }
 
@@ -310,6 +355,13 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
   ): Promise<void> {
     const e = await this.prisma.whatsAppInboundEvent.findUnique({ where: { id: eventId } });
     if (!e?.replyText || e.replyStatus !== 'PENDING' || !e.fromPhone) return;
+    if (await this.settings.paused()) {
+      await this.prisma.whatsAppInboundEvent.updateMany({
+        where: { id: e.id, replyStatus: 'PENDING' },
+        data: { replyStatus: 'SUPPRESSED:PAUSED' },
+      });
+      return;
+    }
     const out = await this.replies.sendReply({
       logicalReplyKey: `${e.id}:reply`,
       channel,
@@ -332,13 +384,25 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
   /** Recovers from crashes: lost jobs, abandoned claims and replies that were saved but not sent. */
   async sweep(now = new Date()): Promise<{ queued: number; expired: number; replies: number }> {
     if (!this.policy.getFlags().enabled) return { queued: 0, expired: 0, replies: 0 };
+    if (await this.settings.paused()) return { queued: 0, expired: 0, replies: 0 };
     const ago = (ms: number) => new Date(now.getTime() - ms);
     // Also closes what was stored while the assistant was off, so switching it on answers nothing old
+    const stops = await this.prisma.whatsAppInboundEvent.findMany({
+      where: {
+        kind: 'MESSAGE',
+        processStatus: 'RECEIVED',
+        authenticity: { in: [...TRUSTED_AUTHENTICITY] },
+        OR: STOP_WORDS.map((word) => ({ text: { equals: word, mode: 'insensitive' as const } })),
+      },
+      select: { id: true },
+      take: 500,
+    });
     const { count: expired } = await this.prisma.whatsAppInboundEvent.updateMany({
       where: {
         kind: 'MESSAGE',
         processStatus: 'RECEIVED',
         createdAt: { lt: ago(MAX_EVENT_AGE_MS) },
+        id: { notIn: stops.map((x) => x.id) },
       },
       data: {
         processStatus: 'IGNORED',

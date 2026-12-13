@@ -44,8 +44,11 @@ export const intellixConfig = registerAs('intellix', () => ({
     draftingEnabled: process.env.WHATSAPP_ASSISTANT_DRAFTING_ENABLED === 'true',
     platformVoiceEnabled: process.env.WHATSAPP_ASSISTANT_PLATFORM_VOICE_ENABLED === 'true',
     workspaceVoiceEnabled: process.env.WHATSAPP_ASSISTANT_WORKSPACE_VOICE_ENABLED === 'true',
-    /** Workspaces taking part in the pilot. Empty = none (fail closed), until phase 4 adds a workspace setting. */
+    /** Rollout: workspaces whose administrators may switch the assistant on. Empty = none, * = every workspace. */
     pilotWorkspaceIds: list(process.env.WHATSAPP_ASSISTANT_PILOT_WORKSPACE_IDS),
+    /** Conversations handled at the same time by one server, apart from the other integration jobs. */
+    concurrency: parseInt(process.env.WHATSAPP_ASSISTANT_CONCURRENCY || '4', 10),
+    messagesPerMinute: parseInt(process.env.WHATSAPP_ASSISTANT_MESSAGES_PER_MINUTE || '10', 10),
     maxAudioSeconds: parseInt(process.env.WHATSAPP_ASSISTANT_MAX_AUDIO_SECONDS || '120', 10),
     maxAudioBytes: parseInt(process.env.WHATSAPP_ASSISTANT_MAX_AUDIO_BYTES || '2097152', 10),
     /** Extra hosts the provider may serve media from. Access tokens are never sent anywhere else. */
