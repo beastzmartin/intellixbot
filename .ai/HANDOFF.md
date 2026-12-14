@@ -1,3 +1,9 @@
+# AI Agent Handoff Brief — 2026-12-14 (Web mirror: `beastzmartin/web-frontend`)
+
+- **Owner rule**: web changes are also pushed to `beastzmartin/web-frontend`. Its `main` is the live site; see `AGENTS.md` section 4.
+- **State**: monorepo `517e9e4` web code is on its `main` (`579e27c`) and live on dash.intellix.bot since 2026-12-14 19:36 IST, at the owner's request, ahead of the backend. Roll back web: redeploy `ab38179`. Web tests 319/319 and the Next 16 production build pass.
+- **Urgent, broken live until deployed**: the backend from `39bca8a` (with its migration `20270124000000`). The older backend returns 400 for `idempotencyKey` on task duplicate and `submissionCount` on client approval decisions. `fix/bugs-and-misc-improvements` is 4 commits ahead of `origin/main`.
+
 # AI Agent Handoff Brief — 2026-12-14 (WhatsApp assistant: tap-through flow, `DEC-370`)
 
 - **State**: 3.0 (`DEC-368`) and the no-pricing change are live since 2026-12-14 (`e080c9d`, backend and web). `DEC-370` is a backend-only change on `main` with no migration; the commit on the server is in `DEPLOYED_COMMIT`. Read `docs/architecture/WHATSAPP_WORKSPACE_3.md`.
@@ -5,6 +11,12 @@
 - **Not confirmed**: buttons on a real phone. Voice is still off.
 
 # AI Agent Handoff Brief — 2026-12-14 (`DEC-368` Personal Workspace/Team Access + `DEC-369` Mobile Native Platform Readiness)
+
+## Backend release — 2026-12-14
+
+- Live: `release/backend-2026-12-14` at `d13dc00` (main `102163f` + code from `517e9e4`), with migration `20270124000000`. Data counts unchanged; no stored value changed by the migration. Read `DEPLOYED_COMMIT` and merge it before the next deploy.
+- The GitHub repository is **public**. This branch contains `audits/` and the open-findings notes, so it was not pushed; the release branch holds code only. Do not push this branch until the owner decides (make the repository private, or leave the reports out).
+- Web redesign is in the release branch but not live.
 
 ## Tasks page and sidebar redesign — 2026-12-14
 
