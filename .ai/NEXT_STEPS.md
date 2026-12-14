@@ -183,6 +183,15 @@
 1. Commit, push and deploy the backend (`AGENTS.md` §4): only then does the live app stop returning "Request payload validation failed" (`OPS-PREVIEW-001`).
 2. Owner: one server definition of "my tasks" for the dashboard and the Tasks tab (`UIX-024`).
 3. Demo generator: open attendance session for "checked in" demo rows (`UIX-026`).
+1. Signed-in browser check of `/alerts-wallet` (all views; a billing-less admin; a logs-less admin).
+2. In a test workspace: one official and one own-account send per channel, and a fallback with an empty wallet (must not send officially).
+3. Commit the mobile Alerts & wallet screen together with the More hub (DEC-336) from the main checkout.
+4. Optional: Meta Embedded Signup (NCC-L1), stored policy decision per delivery (NCC-L3).
+## Web on Cloudflare Workers follow-ups (2026-12-11)
+
+1. Done 2026-12-13: `chore/next16-cloudflare` merged into `main`. Feature branches still on Next 14 must merge `main` before their web code is released.
+2. **Owner**: in Cloudflare Workers Builds set root `web-frontend`, build `npm run cf:build`, deploy `npx wrangler deploy`, and the build variables (CF-003).
+3. **Owner**: add the Worker origin to backend `CORS_ALLOWED_ORIGINS` on the VPS (CF-002), then sign in end to end on the Worker URL before moving DNS off Vercel.
 
 ## Mobile UX Redesign, Top-Bar Module Switcher & Validation Fixes Follow-Ups (2026-12-10)
 

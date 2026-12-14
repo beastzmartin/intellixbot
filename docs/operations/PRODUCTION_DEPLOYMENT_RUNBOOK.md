@@ -6,7 +6,7 @@
 
 ## 1. Architecture & Process Topology
 
-- **`web-frontend/` (`Next.js 14` SSR + static client)**: Served via `npm run start` (`next start`) behind an HTTPS terminating reverse proxy. Uses bundled local fonts (`web-frontend/src/app/fonts/`) — zero build-time Google Fonts network dependency.
+- **`web-frontend/` (`Next.js 16` SSR + static client)**: Served on Cloudflare Workers via OpenNext (see `CLOUDFLARE_WORKERS_DEPLOYMENT.md`) or via `npm run start` (`next start`) behind an HTTPS terminating reverse proxy. Uses bundled local fonts (`web-frontend/src/app/fonts/`) — zero build-time Google Fonts network dependency.
 - **`backend/` (`NestJS 10` REST + Socket.IO + Workers + Schedulers)**: Executed via `node dist/main` (`npm run start:prod`). Contains:
   - HTTP REST + WebSocket (`/realtime`) API under `/api/v1`
   - Integrated PostgreSQL-backed **Report Center Worker** (`REPORT_WORKER_ENABLED`, atomic `FOR UPDATE` lease fencing)

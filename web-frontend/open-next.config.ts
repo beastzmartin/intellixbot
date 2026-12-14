@@ -1,26 +1,14 @@
-const config = {
-  default: {
-    override: {
-      wrapper: "cloudflare-node",
-      converter: "edge",
-      proxyExternalRequest: "fetch",
-      incrementalCache: "dummy",
-      tagCache: "dummy",
-      queue: "dummy",
-    },
-  },
-  edgeExternals: ["node:crypto"],
-  middleware: {
-    external: true,
-    override: {
-      wrapper: "cloudflare-edge",
-      converter: "edge",
-      proxyExternalRequest: "fetch",
-      incrementalCache: "dummy",
-      tagCache: "dummy",
-      queue: "dummy",
-    },
-  },
-};
+// OpenNext adapter config for Cloudflare Workers (https://opennext.js.org/cloudflare).
+// The app has no ISR/revalidation, so prerendered pages are served read-only from
+// Workers static assets: no R2 bucket or KV namespace is needed.
+import { defineCloudflareConfig } from '@opennextjs/cloudflare';
+import staticAssetsIncrementalCache from '@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache';
 
-export default config;
+export default {
+  ...defineCloudflareConfig({
+    incrementalCache: staticAssetsIncrementalCache,
+    enableCacheInterception: true,
+  }),
+  // `npm run build` runs OpenNext on Cloudflare (scripts/build.mjs); call Next directly to avoid a loop.
+  buildCommand: 'npx next build',
+};

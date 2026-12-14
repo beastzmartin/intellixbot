@@ -65,6 +65,12 @@
 - **State**: phases 1 and 2 are in worktree `/Users/muzammil/Documents/tms-whatsapp-assistant` (`feat/whatsapp-assistant`), uncommitted, not deployed, all flags off. Read `docs/architecture/WHATSAPP_PHASE2_INBOUND_WORKER.md` first. The phase 1 copy in the main checkout is outdated (it sends to wrong numbers): do not commit that one.
 - **Run the e2e suite**: `TEST_DATABASE_URL=<local>/task_management_whatsapp_test npx jest -i --config test/jest-e2e.json whatsapp-inbound-worker --forceExit` with `NODE_OPTIONS=--max-old-space-size=4096`. It truncates that database.
 - **Blocked on the owner**: push/deploy approval, keyed webhook registration, pilot workspace.
+# AI Agent Handoff Brief — 2026-12-13 (Next 16 + Cloudflare config merged into `main`)
+
+- **State**: `main` now contains `chore/next16-cloudflare` (DEC-353: Next 16.5, React 19, OpenNext config). Web typecheck, 276/276 web tests and the OpenNext build pass. Backend unchanged.
+- **Why**: Cloudflare builds failed with "No `open-next.config.ts` file was found" when they used Next 14 web code from `main`.
+- **Mirror**: `beastzmartin/web-frontend` holds a copy of `web-frontend/`; its `e5f5994` is the code served on dash.intellix.bot (checked 2026-12-13).
+- **Open**: the Worker `web-frontend` is no longer in the Cloudflare account wrangler uses on the dev Mac (code 10007). Find its account before running `cf:deploy`, or a second, unattached Worker is created.
 
 ---
 
@@ -450,6 +456,14 @@
 ---
 
 # AI Agent Handoff Brief — 2026-12-10 (Notifications overhaul & member lifecycle alerts)
+
+# AI Agent Handoff Brief — 2026-12-11 (Web on Cloudflare Workers, Next.js 16.5.1)
+
+- **Branch** `chore/next16-cloudflare` in worktree `/Users/muzammil/Documents/tms-next-cloudflare` (from `main@ec37419`), own `web-frontend/node_modules`. Not merged, not deployed.
+- Next 14.2.35 -> 16.5.1, React 18 -> 19.3, OpenNext Cloudflare 1.20.20 + Wrangler 4.173.1 (DEC-353). Guide: `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
+- Before cut-over: backend CORS origin (CF-002) and Workers Builds build variables (CF-003). Run `npm ci` in any checkout that takes this branch.
+
+---
 
 - **Uncommitted** on `feat/mobile-app`. Report: `docs/audits/NOTIFICATIONS_MEMBER_LIFECYCLE_REPORT.md`. Decisions DEC-329..332; issues section 91 of `.ai/KNOWN_ISSUES.md`.
 - **No new migrations.** New env (optional): `NOTIFICATION_WORKLOAD_THRESHOLD` (default 25), `EVIDENCE_RETENTION_MODE=apply` (default report-only).

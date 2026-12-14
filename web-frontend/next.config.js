@@ -10,6 +10,10 @@ const apiProxyTarget = (process.env.API_PROXY_TARGET || '').replace(/\/+$/, '');
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // The landing page is gone; old links to it open the login page
+  async redirects() {
+    return [{ source: '/home', destination: '/login', permanent: false }];
+  },
   ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   ...(apiProxyTarget
     ? {

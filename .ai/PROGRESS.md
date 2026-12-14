@@ -234,6 +234,16 @@
 
 - **Status**: `COMPLETE`, uncommitted, not deployed. Fixed AUTO-RT-002, UIX-026, UIX-028 (on-break clock), WEB-KEY-001; production command + docs for RBAC-HRMS-002; verified EVD-003, DEPT-004, N5A-004, SEC-AI-001, MOB-TSC-337, UIX-027, AUTO-UI-003 already fixed; AUTO-002/003/005 closed (engine removed).
 - **Verified**: backend `tsc` 0 errors except 2 in another session's `data-retention-postgres.e2e-spec.ts` (stale Prisma client); backend unit 20 suites / 180 tests (hr, attendance, billing, ai-billing, part08b) + `ai-control-center.spec.ts` 20/20; `wallet-holds-postgres.e2e-spec.ts` 3/3 on `task_management_walletholds_test`; web `tsc` 0, `next build` exit 0; mobile `typecheck` 0, jest `part9` + `design` 11 suites / 136 tests. Not checked: live dark-mode preview, live browser for WEB-KEY-001.
+- **Status**: backend + web committed from worktree `/Users/muzammil/Documents/tms-notification-center` (branch `feat/notification-command-center`, built on origin `fea96ce`). Report: [docs/audits/NOTIFICATION_COMMAND_CENTER_REPORT.md](../docs/audits/NOTIFICATION_COMMAND_CENTER_REPORT.md). 12 of 13 audit findings fixed, P2-3 partial (no Meta Embedded Signup); 8 extra defects fixed (NCC-X1..X8).
+- **Mobile**: the Alerts & wallet screen (More → Workspace administration) is built and tested in the main checkout but NOT in this commit: the More hub it plugs into (`moreHub.ts`, DEC-336) is still uncommitted work of another session. Ship them together.
+- **Verified on the commit contents**: migration chain rehearsed with `prisma migrate deploy` on a fresh `task_management_ncc_rehearsal_test` (all migrations incl. `20270118000000_task_completion_cycle` then `20270119000000_notification_command_center`); backend `tsc --noEmit`, unit suite, `nest build`, PostgreSQL e2e `notification-command-center-postgres` (8/8); web `tsc --noEmit` and `next build`. Exact counts in the commit message / HANDOFF.
+- **Not done**: signed-in browser walkthrough; any live chargeable send.
+## Web on Cloudflare Workers: Next.js 16.5.1 + OpenNext (2026-12-11)
+
+- **Root redirect (owner request)**: `/` -> `/login` (signed out) or `/dashboard` (signed in), client-side because the refresh cookie is scoped to `/api/v1/auth/refresh`; landing moved to `/home`. Verified signed-out path on local Worker; signed-in path uses the same `useAuth` check the old landing page used.
+
+- **Status**: `COMPLETE` & `VERIFIED` locally on branch `chore/next16-cloudflare` (worktree `/Users/muzammil/Documents/tms-next-cloudflare`), not merged or deployed. DEC-353, issues section 99, guide `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
+- **Verification**: `npm run typecheck` 0 errors; `npm test` 245/245; `next build` 111/111 pages; `npm run cf:build` OK; `wrangler deploy --dry-run` 2.53 MiB gzip; `wrangler dev` smoke test: static pages cache HIT, dynamic routes 200, 404 page, `/api/v1/health` proxied to the VPS, login page hydrates with no client errors.
 
 ## Mobile Everyday Task Workflow Redesign (`DEC-345`, 2026-12-10)
 

@@ -214,6 +214,31 @@
 - **UIX-028 (`RESOLVED` — §94/§97; was OPEN, deferred by the DEC-337 session for the same reason)**: `TodayAttendanceCard` in dark mode: the live clock text is nearly invisible and Check out / Start break buttons stay white.
 - **UIX-029 (`INFO`)**: web preview logs one `findDOMNode is deprecated` warning during sign-in / choose-workspace (library, no stack); not on Home, More or the admin viewers.
 - **TESTDB-QA-001 (`INFO`)**: for the screenshots, `task_management_redesign_test` was changed: Puja Das and Manas Dutta got fictitious `@example.com` emails, `+91900000033x` phones and a test password; Manas Dutta moved to Workspace Admin. Details in the side-session notes file `dec336-test-accounts.md` (outside the repo). No other database touched.
+## 99. Web on Cloudflare Workers (2026-12-11)
+
+- **CF-001 (`RESOLVED`)**: Cloudflare build failed because OpenNext rejected Next.js 14.2.35; web is now on Next 16.5.1 (DEC-353).
+- **CF-002 (`RESOLVED`)**: the Worker will serve `https://dash.intellix.bot`, which is already in backend `CORS_ALLOWED_ORIGINS` (verified live). Other origins still get HTTP 500 from the backend's CORS callback (should be 403; backend follow-up).
+- **CF-007 (`RESOLVED`)**: deploy failed with code 10143: dashboard Worker is `web-frontend`, config said `intellixbot-web`, so the `WORKER_SELF_REFERENCE` binding pointed at a missing Worker. Renamed to `web-frontend` and removed the unused binding.
+- **CF-006 (`RESOLVED`)**: Workers Builds deploy failed with `Could not find compiled Open Next config` because the build command ran plain `next build`; `npm run build` now runs OpenNext when `WORKERS_CI=1`.
+- **CF-003 (`OPEN`, owner)**: `API_PROXY_TARGET`, `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` are build-time; they must be set as Workers Builds *build* variables, and the dashboard Worker name must equal `web-frontend`.
+- **CF-004 (`INFO`)**: Worker upload is 2.53 MiB gzip, close to the 3 MiB Workers Free limit; a Paid plan (10 MiB) gives headroom.
+- **CF-005 (`INFO`)**: `npm audit --omit=dev` no longer flags `next`; remaining: `socket.io-client`/`ws` (pre-existing) and build-time `terser` via `@opennextjs/aws`.
+
+## 98. Completion & Approval Engine 2.0 (2026-12-11, `DEC-347..350`)
+
+## Notification Command Center (`2026-12-11`, `DEC-353`)
+
+- **NOTIF-P0-1..P0-4, P1-1..P1-5, P2-1, P2-2**: `RESOLVED`. **P1-6 (mobile)**: built, waiting for the uncommitted More hub (DEC-336). **P2-3**: partial (`NCC-L1` no Meta Embedded Signup).
+- **NCC-X1..X8**: `RESOLVED` (webhook crash paths, unsafe manual retry, bodies in delivery lists, unreturned included allowance, routing-error fallback, `settledMinor`).
+- **NCC-L2..L5**: quota counters not split official vs own; per-delivery policy decision not stored; selected wallet-alert recipients API-only; reused settings editor styling.
+- **NCC-V1**: no signed-in browser walkthrough or live chargeable send yet.
+
+- **CMP-001..011 (`RESOLVED`)**: findings F1–F13 of `docs/audits/COMPLETION_ENGINE_2_REMEDIATION_REPORT.md` (Evidence V2 dropped, readiness leak and side effect, proof review overwrite, proof submit scope, reopen of open tasks and proof reuse, false success under concurrency, unvalidated DONE status, general permission bypass flag, approved completion marked done when it was not).
+- **CMP-012 (`RESOLVED`)**: an edit that also completes is now one transaction (DEC-352); move/label changes must be saved separately (`COMPLETE_SEPARATELY`).
+- **CMP-013 (`DECIDED`)**: workspace owners keep the ability to review their own proof (DEC-351).
+- **CMP-015 (`OPEN`, blocked on approval)**: mobile cannot fill live-camera photo slots or signatures (no camera module, DEC-132; no approved library to save a drawing); the app points to the web app for those.
+- **CMP-014 (`INFO`)**: readiness counts required custom fields only while some are missing.
+- **TEST-003 (`OPEN`, pre-existing)**: `approvals.e2e-spec.ts` "holds starting… assignments" gets 403 instead of 409 on assignment, and `part08b-http.e2e-spec.ts` fails; both fail the same on unchanged `ec37419`.
 
 ## 91. Notifications overhaul & member lifecycle alerts (2026-12-10)
 

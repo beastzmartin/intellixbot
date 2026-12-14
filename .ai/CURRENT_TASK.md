@@ -173,6 +173,13 @@
 - **Verification**: see `.ai/PROGRESS.md` (DEC-351).
 
 ## Completed (2026-12-11): Member lifecycle upgrade (`DEC-350`)
+## Completed (2026-12-11): Cloudflare Workers deployment fix: Next.js 14.2.35 -> 16.5.1 with OpenNext (DEC-353)
+
+- **Status**: `COMPLETE` & `VERIFIED` locally; branch `chore/next16-cloudflare`, deployed to Worker `web-frontend`.
+- **Deliverables**: `web-frontend/package.json` + lockfile (next 16.5.1, react/react-dom 19.3.1, @types/react 19, @opennextjs/cloudflare 1.20.20, wrangler 4.173.1), `wrangler.jsonc`, `open-next.config.ts`, `public/_headers`, `.gitignore`, `tsconfig.json`/`next-env.d.ts` (Next 16 regenerated), `src/app/ideas/page.tsx` (React 19 `useRef` typing), `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
+- **Verification**: `.ai/PROGRESS.md` top entry.
+
+## Completed (2026-12-11): Completion & Approval Engine 2.0 remediation (DEC-347..350)
 
 - **Status**: `COMPLETE`, uncommitted, not deployed. Report: [docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md](../docs/audits/MEMBER_LIFECYCLE_UPGRADE_REPORT.md).
 - **Backend**: new `src/modules/workspaces/services/seat-capacity.helper.ts`, `src/modules/tasks/domain/my-work-scope.ts`, `src/scripts/member-integrity-audit.ts`, `test/e2e/member-lifecycle-postgres.e2e-spec.ts`; changed `invitations/services/invitations.service.ts`, `people/services/account-provisioning.service.ts`, `workspaces/services/{workspaces.service,membership-lifecycle.helper}.ts`, `workspaces/dto/workspace-management.dto.ts`, `dashboards/services/dashboard-statistics.service.ts`, `tasks/{services/tasks.service,dto/task.dto}.ts`, `package.json` (2 scripts), `test/e2e/tasks-postgres.e2e-spec.ts`, `test/integration/workspaces.service.spec.ts`.

@@ -9,6 +9,12 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ### Changed
 - Deployment docs and `deploy-backend.sh` use `https://backend.intellix.bot`; the retired temporary tunnel address is removed.
+## [Unreleased] — 2026-12-13 — Next 16 and Cloudflare config on main
+
+### Fixed
+- Cloudflare builds from `main` no longer fail with a missing `open-next.config.ts`: the Next 16 / OpenNext branch (DEC-353) is merged into `main`.
+
+---
 
 ## [Unreleased] — 2026-12-11 — Mobile Graphite 2.0, More hub and Alerts & wallet
 
@@ -311,6 +317,31 @@ All notable changes, architectural decisions, and project milestones are recorde
 - **Validation Payload & Error Clarity (`DEC-334`)**: Added missing `class-validator` decorators across `backend/` DTOs (`task-settings`, `workspaces`, `hr`, `approvals`, `projects`, `teams`, `reports`, `dashboards`, `user-context`, `tasks`), aligned Mobile `fetchTaskDraft`/`saveTaskDraft`/`deleteTaskDraft` & `CreateTaskSheet` auto-save onto `SaveTaskDraftDto` (`{ contextKey, title?, draftData }`), stripped read-only response metadata on Web `/attendance/settings` updates, and formatted server `details[]` field issues inside `ProblemDetails.detail` on Mobile & Web (`VALIDATION_FAILED`).
 - **Mobile Top-Bar Module Switcher (`DEC-333`, `UIX-014`)**: Mounted 4-layer gated `WorkspaceModuleBar` directly below `WorkspaceHeaderTitle` inside `TenantRootTopBar`, enforced `CLIENT` + `navigationItemIds` exclusions, removed the duplicate mid-page bar from `WorkspaceHomeScreen.tsx`, and updated `withMountedScope` (`navigation/index.tsx`) so live active-module switches propagate without tearing down workspace state.
 - **Canonical Graphite Mobile Redesign (`DEC-326`, `DEC-333`)**: Migrated `tokens.ts`, `theme.ts`, and `typography.ts` (`UIX-018`), implemented `ScreenContainer`, unified `Avatar` + `AvatarStack` (`UIX-015`), `HeroMetricCard`, `SemiGauge`, single-value `DonutChart`, segmented `ProgressBar`, `Timeline`, dark-pill `TenantNavigator` tabs with `dangerFill` badges & `Glyph` stroke `1.75` (`UIX-017`), `'module-off'` `ScreenState`, borderless `surfaceSecondary` panels/rows, `FormSheet` alignment (`UIX-016`), and virtualized HRMS/Reports lists (`FlatList`/`SectionList`, `UIX-020`) with zero new npm dependencies.
+- Quota warnings and NOTIFY_ADMIN alerts are sent; failover renders the target channel's template; manual retry refuses deliveries that may already have gone out; delivery lists no longer return message bodies.
+### Changed — Site root opens sign-in (2026-12-11)
+
+- `/` now sends visitors to `/login` and signed-in users to `/dashboard`; the product overview moved from `/` to `/home`, and the public header logo links to `/home`.
+
+### Changed — Web frontend deployable to Cloudflare Workers (2026-12-11)
+
+- Upgraded `web-frontend` to Next.js 16.5.1 and React 19.3 (from 14.2.35 / 18.3) so `@opennextjs/cloudflare` accepts it (DEC-353).
+- Added `wrangler.jsonc`, `open-next.config.ts` (static-assets cache), `public/_headers`, and `cf:build` / `cf:preview` / `cf:deploy` / `cf:upload` / `cf:typegen` scripts; `typecheck` now runs `next typegen` first.
+- Removed the `lint` script: `next lint` no longer exists in Next 16 and the project had no ESLint config.
+- Fixed React 19 `useRef` typing in `src/app/ideas/page.tsx`.
+- Added `docs/operations/CLOUDFLARE_WORKERS_DEPLOYMENT.md`.
+
+### Fixed & Security — Completion & Approval Engine 2.0 (2026-12-11)
+
+- Fixed: Evidence V2 (GPS, signature, form values) sent with completion proof was dropped before validation; it is now validated and stored.
+- Security: completion readiness requires read access to the task, never changes approvals and no longer returns raw proof (notes, files, GPS, signature) or names of prerequisites the caller cannot see.
+- Fixed: proof decisions are recorded once and cannot be overwritten; proof can only be submitted by people who may edit the task, while it is open.
+- Added: completion cycles — a reopen starts a new cycle that needs fresh proof and a fresh client approval; history is kept. Reopening an open task is refused.
+- Fixed: concurrent completions, reviews, proof submissions and reopens resolve to exactly one outcome with truthful answers (409 `COMPLETION_IN_PROGRESS`, `PROOF_ALREADY_REVIEWED`, `PROOF_VERSION_CONFLICT`, `TASK_NOT_COMPLETED`, `COMPLETION_CYCLE_CHANGED`).
+- Fixed: a completion status must be a DONE status of the task's own workspace at the moment of completion; approved completions that do not complete the task are no longer recorded as done.
+- Added: optional `idempotencyKey`, `expectedProofVersion`, `completionCycle` on proof submission and `proofId` on review; readiness contract fields (`readiness`, `requirements`, `proof.verificationMode`, `nextAction`); read-only `report-completion-integrity.ts`.
+- Migration: `20270118000000_task_completion_cycle` (additive).
+- Fixed: an edit that also completes the task is saved and completed in one transaction; when completion is refused nothing of the edit is kept. Moves and label changes are saved separately (`COMPLETE_SEPARATELY`).
+- Added (mobile): evidence capture in the proof panel — GPS reading, form answers, photo slots from the task's photos; live-camera slots and signatures point to the web app.
 
 ### Added & Fixed — Notifications overhaul and member lifecycle alerts (2026-12-10)
 
