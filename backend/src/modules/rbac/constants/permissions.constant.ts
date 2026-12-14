@@ -740,7 +740,7 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   def(PermissionKey.ORG_HIERARCHY_MANAGE, 'Manage Organizational Hierarchy', 'Set department positions and reporting lines', 'DEPARTMENT', 'Departments', 'Manage'),
 
   // Personal Billing
-  def(PermissionKey.PERSONAL_BILLING_MANAGE, 'Manage Personal Subscription', 'View personal plan limits, AI credits and personal preferences in a personal workspace', 'PERSONAL', 'Billing', 'Manage'),
+  def(PermissionKey.PERSONAL_BILLING_MANAGE, 'Manage Personal Subscription', 'View personal plan limits, AI credits and personal preferences in a personal workspace', 'BILLING', 'Billing', 'Manage'),
 
   // Billing
   def(PermissionKey.BILLING_VIEW, 'View Billing', 'View workspace plan, limits, usage, and invoices', 'BILLING', 'Billing', 'View'),
