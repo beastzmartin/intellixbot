@@ -1,5 +1,11 @@
 ## 118. Mobile Native Platform Readiness & Build Limits (`2026-12-14`, `DEC-369`)
 
+## Targeted project audit (2026-12-14): AUD-01–10
+
+Report: `docs/audits/PROJECT_ISSUE_AUDIT_2026_12_14.md`. Open source findings: AUD-01 duplicate-task destination list lacks workspace/project validation (HIGH); AUD-02 duplicate-task creation/assignment approval bypass (HIGH); AUD-03 linked HRMS financial workflow bypass (HIGH, reconfirmed); AUD-04 global throttle defaults to 60 milliseconds (HIGH); AUD-05 conflicting financial decisions lack atomic pending-state claim (HIGH); AUD-06 workflow submission errors silently swallowed (MEDIUM); AUD-07 Redis stops reconnecting after three retries in production too (MEDIUM, reconfirmed); AUD-08 task commit precedes mandatory creation hold/submission (MEDIUM, reconfirmed); AUD-09 checked-in CI lacks database E2E/frontend gates (MEDIUM); AUD-10 foundational phase/client descriptions and required error format disagree with implementation (LOW).
+
+Environment: installed web Next 14.2.35 / React 18.3.1 disagree with declared Next 16 / React 19; web typecheck fails at `next typegen`. Full backend typecheck not completed. Broad backend test attempt encountered local SMTP listener EPERM; do not label that a product SMTP failure. No live exploit/database race was performed.
+
 - **MOB-HOST-NATIVE-TOOLCHAIN**: Host environment lacks `kotlinc`, `pod` (CocoaPods), `~/Library/Android/sdk` (Android SDK), and generated `ios/*.xcodeproj` (prebuild pending); consequently Android Kotlin/Gradle APK compilation, iOS Xcode archive builds, and physical-device verification (live Camera2 selfie shutter, hardware GPS/mock toggles, foreground background-location notification, live speech recognizer, QuickLook/FileProvider viewer, APNs delivery, OS URL scheme dispatch) could not run on this machine (iOS Swift files passed `swiftc -parse`).
 - **MOB-PROPOSED-QR-ANDROID**: Android embedded QR camera decoding (`AtmpQrScannerModule`) fails closed with `MISSING_PROPOSED_SDK` pending owner approval to add `com.google.mlkit:barcode-scanning` and `androidx.camera:camera-*` (iOS `AtmpQrScanner` works natively via built-in `AVFoundation`).
 - **MOB-PROPOSED-PUSH-FCM**: Firebase Cloud Messaging (`@react-native-firebase/app`, `@react-native-firebase/messaging`, `@react-native-firebase/installations`, `google-services.json`, `GoogleService-Info.plist`) remains `PROPOSED`; OS notification permissions and iOS APNs hooks are ready, while live notifications continue via WebSocket & In-App Inbox.
@@ -729,3 +735,21 @@
 - **RET-004**: Exports are built in the backend process memory-light (streamed CSV), but file copies are read whole into memory one at a time; very large attachments (>100 MB) in trashed tasks will be slow.
 - **RET-005**: In apply mode, completed tasks are archived before the export runs, so an `EXPORT_FAILED` run still shows them archived (archiving is not destructive).
 
+
+## Phoenix remediation follow-ups (2026-12-14)
+- PHX-011: global Google Maps daily counter is shared across tenants (`location-google.service.ts` `assertUnderLimit`). Blocked on schema and plan allowance.
+- PHX-004 semantics kept as-is: per-person "logged minutes" sums every time entry on each assigned task, not only the person's own entries. Dates are echoed but not applied to the task set. Owner to decide.
+- PHX-003: department counters aggregate in memory over all visible department tasks; large departments need a set-based query.
+- PHX-009: reviewer-approved time entries cannot be corrected anywhere in the product; no correction/reopen workflow is defined.
+- PHX-039: share-link audit metadata still records the raw share token (`reports.service.ts` shareReport audit call).
+- PHX-006 dev-store paths (`createTaskInDevStore`, dev updates) do not call `assertTaskReferencesInWorkspace`.
+
+## Phoenix section 05 follow-ups (2026-12-14)
+- Throttle counters live in process memory, so each API instance counts separately.
+- Changing a project's owner leaves the former owner's ProjectMember row with role OWNER (`projects.service.ts` updateProject).
+- Mobile Google sign-in is blocked: the pinned SDK cannot send a nonce.
+- With Redis down, each permission check costs one small PostgreSQL query.
+
+## Phoenix section 06 (2026-12-14)
+
+- `TASK-CREATE-AFTER-COMMIT`: checklists, dependencies, repeat rules and reminders sent with a new task are saved after its commit. The hold is already in place, but a crash in between leaves them out, and a retry with the same key returns the task as it is.

@@ -1,5 +1,19 @@
 # Project Milestone Progress & Verification Record
 
+## Completed (2026-12-14): Tasks page and sidebar redesign
+
+- **Status**: `IMPLEMENTED`, uncommitted on `fix/bugs-and-misc-improvements`, not deployed. Web only; no API, schema or dependency change. Details in `CHANGELOG.md`.
+- **Files** (`web-frontend/`): `src/components/tasks/{TaskKpiCards (new),WorkspaceTasksHub,TaskTableView,TaskMoreActionsMenu}.tsx`, `src/components/layout/{Sidebar,ModuleSwitcher,WorkspaceSwitcher,MobileNav,Header}.tsx`, `src/app/globals.css`, `tailwind.config.js`.
+- **Verification**: web tests 319/319; no type errors in `src/`. Signed-in browser check on the test database: light, dark, phone width, collapsed sidebar, all four views, KPI filter, selection, row menu flip and Esc. Run on the installed Next 14, not the declared Next 16; no production build.
+- **Font**: Inter replaces IBM Plex Sans across the web app (owner approved 2026-12-14), `src/app/fonts/inter-latin-wght-normal.woff2`, set in `src/app/layout.tsx`. Mobile still uses its own fonts.
+
+## Completed (2026-12-14): Targeted project issue audit
+
+- Audit scope completed (100%); implementation/release completion percentages unchanged. Report: `docs/audits/PROJECT_ISSUE_AUDIT_2026_12_14.md`.
+- Ten findings AUD-01–10: five HIGH, four MEDIUM, one LOW. Highest priority: duplicate-task destination isolation and approval gates; linked financial workflow bypass and concurrent decisions; global rate-limit units.
+- Verification: backend targeted units 3/3 suites, 38/38; web tests 317/317 (70 suites); mobile API drift and 320-key permission drift passed. Full backend typecheck interrupted without result; broad backend unit tests blocked on SMTP local listener EPERM. Local web typecheck fails because installed Next 14 differs from declared Next 16.
+- Documentation/memory only; no application fixes, deployments, migrations or dependency changes.
+
 ## Completed (2026-12-14): Mobile Native Platform Readiness & Feature Parity (`DEC-369`)
 
 - **Status**: `IMPLEMENTED`, uncommitted on `fix/bugs-and-misc-improvements`, not deployed. Report: [docs/architecture/MOBILE_NATIVE_PLATFORM_READINESS_REPORT.md](../docs/architecture/MOBILE_NATIVE_PLATFORM_READINESS_REPORT.md).
@@ -1596,3 +1610,19 @@
 ## HRMS Part 05 — Self-Service, Admin, Analytics, Automation (2026-12-05)
 - Status: COMPLETE. Backend tsc 0 errors; HRMS unit suites pass; PG16 E2E 4/4; web 0 semantic errors, 206/206 tests; mobile tsc 0, drift clean, HRMS Jest 6/6.
 - Report: docs/product/HRMS_ECOSYSTEM_IMPLEMENTATION_REPORT.md
+
+## Phoenix authorization remediation (2026-12-14, base d7f9897, uncommitted)
+- Implemented: PHX-001 (+PHX-020 gate on duplicate), PHX-002, PHX-003, PHX-004, PHX-005, PHX-008, PHX-009, PHX-010, PHX-039 (legacy ReportsService path). Partial: PHX-006, PHX-007. Not started: PHX-011 (needs schema change and plan-allowance decision).
+- Verification: `tsc --noEmit` 0 errors; full backend unit suite 106 suites / 1242 tests passing; new `test/unit/phoenix-authz-policy.spec.ts` 25 tests (23 fail on HEAD).
+- Not verified: PostgreSQL E2E, HTTP, real-DB concurrency, Report Center shares, provider quota.
+
+## Phoenix section 05 (2026-12-14, base d7f9897, uncommitted)
+- PHX-012 to PHX-019 implemented. Unit/integration 1284 passing; real PostgreSQL 220 passing. See `docs/audits/PHOENIX_05_AUTH_RBAC_RESULTS.md`.
+- Corrected two faults from the previous Phoenix batch: the time-entry lock froze unreviewed entries, and the attachment search rule never applied.
+
+## Completed (2026-12-14): Phoenix section 06 — tasks, evidence and approvals
+
+- **Status**: `IMPLEMENTED`, uncommitted on `fix/bugs-and-misc-improvements`, not deployed. Report with transition table: `docs/audits/PHOENIX_06_TASK_LIFECYCLE_RESULTS.md`.
+- PHX-020, 021, 022, 023 done; PHX-006 and PHX-009 extended; PHX-001, 002, 010, 019 regression tests run again.
+- Verification: new PostgreSQL test 16/16 (original commit 1/16); unit and integration 1,288/1,288; approvals 54/54; 26 other database suites 306/306; web 319/319. `part08a-http` and `part08b-http` fail on the original commit too.
+- Owner decisions built the same day: client requests are held for approval; every asked client must approve. Verified: lifecycle test 18/18, unit and integration 1,294/1,294, 16 database suites 282/282. Not checked in a browser or on a phone.

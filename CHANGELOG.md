@@ -2,6 +2,103 @@
 
 All notable changes, architectural decisions, and project milestones are recorded in this document in accordance with [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — Tasks page and sidebar redesign (2026-12-14)
+
+Web only. Routes, API contracts, filters, sorting, column resize/reorder and permissions are unchanged. Uncommitted, not deployed.
+
+### Changed
+- **Sidebar**: navy surface in light and dark themes (`.sidebar-midnight` tokens in `globals.css`), gradient active item, coloured icons, uppercase group headers, counter pills, Owner pill and a profile card that opens `/account`. The phone drawer matches. "Add person" reads "Add member".
+- **Header** (all signed-in pages): workspace tile and breadcrumb replace the app name, workspace status pill, outlined My work, gradient New task.
+- **Tasks page**: tinted KPI cards (`TaskKpiCards.tsx`; the curves are ornament, not data), indigo tab underline, colour-coded status pills.
+- **Table**: pill status and priority, tagged project and department, name tooltips on assignees, a dashed "+" that opens the task editor when unassigned, indigo checkboxes, larger rows. The actions column is pinned to the right edge.
+
+- **Font**: the web app uses Inter (self-hosted variable file, SIL OFL 1.1) instead of IBM Plex Sans; the unused Plex files are removed. Numbers and IDs stay in JetBrains Mono. The mobile app is unchanged.
+
+### Added
+- Purple dot on Inbox when a task was added there since the person last opened the Inbox page (remembered per workspace on the device).
+
+### Fixed
+- Esc in the row menu no longer also closes the task drawer behind it, and the menu shows inside native modals.
+
+## [Unreleased] — Task row "more actions" menu clipping fix (2026-12-14)
+
+### Fixed
+- The 3-dot menu on task rows (tasks list, table, kanban and task detail) was cut off by the list's `overflow-hidden` container, especially for rows near the bottom of the screen. The menu now renders in a portal with fixed positioning, opens upward when there is no room below, stays within the viewport and follows the trigger on scroll or resize. Web only; no API or migration change.
+- The open `⋮` trigger shows a selected background. The menu has a 1px border, a layered shadow, 12px corners and a short fade-in. Esc closes it and returns focus to the trigger. Primary actions are grouped above a divider; the destructive "Move to Trash" action is muted red.
+
+## [Unreleased] — Phoenix section 06: tasks, evidence and approvals (2026-12-14)
+
+Details and the transition table: `docs/audits/PHOENIX_06_TASK_LIFECYCLE_RESULTS.md`. No migration.
+
+### Fixed
+- A task, its subtasks and the approval that holds it are saved together, for new tasks, subtasks, copies and tasks that come with a project. Nothing can be started, finished or timed while it is held, subtasks included (PHX-020).
+- Copying a task keeps its subtasks, checklists, proof, evidence, location and client sign-off rules, never the proof itself. Copying a task with several proof types no longer fails with a server error.
+- Sending the same create or copy again returns the first task. Deliveries at the same moment no longer fail with a server error.
+- People hear about a held task when it is approved, not before, and once.
+- An assignee can no longer switch off stored proof, evidence, location or client sign-off rules (`403 COMPLETION_RULES_LOCKED`) (PHX-021).
+- A client request and a checklist submission are decided once per review cycle (PHX-022).
+- Checklist proof comes from the person the item belongs to; a lead's review list shows their own people and is no longer cut off early (PHX-023).
+- Task details list only the time entries the reader may see (PHX-009). Owner, checklist people, requesting client and staged files must belong to the workspace (PHX-006).
+
+### Changed
+- A request a client sends through the portal waits for approval when new tasks need one.
+- Work is signed off when every client who was asked approved it. "All project clients" asks each of them; one rejection is no longer hidden by a later approval.
+
+### Added
+- `idempotencyKey` on `POST /tasks/:id/duplicate`, `submissionCount` on the client decision, `actionCapabilities.canChangeCompletionRules`. Web and mobile send the first, the web client portal the second.
+
+## [Unreleased] — Phoenix section 05: sign-in, roles and membership (2026-12-14)
+
+Details, role matrix and deployment checks: `docs/audits/PHOENIX_05_AUTH_RBAC_RESULTS.md`. Uncommitted, not deployed.
+
+### Fixed
+- **PHX-012** The request limit window is one minute, not 60 ms. Signed-in traffic is counted per verified session.
+- **PHX-013** One delegation rule for grants, clones, resets, assignments, invitation edits and lifted denials, in workspaces and organizations. System role keys are reserved.
+- **PHX-014** External clients are restricted everywhere, and can open the files shared with them (the access query named a missing column and failed silently in the file route, search and activity feed).
+- **PHX-015** Reactivation, extending expired access, organization reactivation, account creation and invitations decide the seat inside the write.
+- **PHX-016** Cached rights are checked against PostgreSQL revisions when Redis is down. Organization role edits and invitation acceptance invalidate before answering. Open links never change an active member.
+- **PHX-017** One resend sends one code. Native Google sign-in needs a server-issued single-use challenge (`POST /auth/google/native/start`).
+- **PHX-018** `NODE_ENV` is required. Development behaviour needs an explicit `development` or `test`.
+- **PHX-019** Project lists, detail and batch checks share one rule. Creating a project gives no lasting access.
+
+### Verification
+- Unit and integration: 114 suites, 1284 tests. Real PostgreSQL: 20 suites, 220 tests. Types clean.
+
+---
+
+## [Unreleased] — Phoenix authorization remediation (2026-12-14)
+
+Base commit `d7f9897`. Backend only. Nothing committed, deployed or migrated.
+
+### Fixed
+- **PHX-001 / PHX-020** `duplicateTask`: the destination list is resolved inside the source workspace, must be active, and must pass createTask's project checks. The copy's project comes from the list. Project-bound fields reset on a project change. A shared-lock re-read runs in the same transaction as the insert. The creation/assignment approval gate runs before the copy is published, and the copy is withdrawn if the gate fails.
+- **PHX-002** `assertTaskReadable`: a subtask's parent project is resolved from storage (workspace-scoped) whenever the caller did not supply a loaded parent. Missing or unreadable parent context fails closed.
+- **PHX-003 / PHX-004** Department task and report views and the workload aggregation share one read predicate (TASK_READ scope, project boundary, projectless policy) applied before any count or sum. Workload requires project access and fails closed without it.
+- **PHX-005** HR and HRMS employee document writes (upload, new version, delete) check the employee visibility decision before any storage write. Upload and delete audit after success with identifiers only. Storage: metadata-first delete; uploaded object withdrawn if the metadata write fails.
+- **PHX-006** (partial) `assertTaskReferencesInWorkspace` checks taskGroup, milestone, approval workflow, labels, watchers and visible clients set-wise in createTask and updateTask. The default approval workflow is checked in the approval policy.
+- **PHX-007** (partial) Projectless task lists are visible to their creator, or to workspace-wide task scope. Project attachments: the first version used a query Prisma rejects and never applied; corrected in the section 05 entry.
+- **PHX-008** Activity CSV: explicit column allowlist, every cell through `sanitizeCsvCell`, contact details redacted in CSV and JSON, `charset=utf-8` content type.
+- **PHX-009** Time entries: listing and workspace totals respect TIME_TRACKING_READ scope (OWN, TEAM, DEPARTMENT, ALL). Entries a reviewer approved are locked against edit and delete through conditional writes; entries that never needed review stay editable (the first version locked those too). Decisions apply only to pending entries.
+- **PHX-010** Personal template deletion requires creator ownership. The write is conditional on tenant, scope and creator.
+- **PHX-039** Legacy shared-report links resolve only for a currently SHARED report. Refusals are neutral. Disabling a link revokes its token.
+
+### Not done
+- **PHX-011** Per-workspace Maps quota: needs a schema change (workspace key on `location_provider_usage`) and a per-plan allowance decision from the owner.
+- Report Center share/PDF paths, cached variants, and the PHX-006 dev-store paths: not reviewed or changed.
+
+### Verification
+- `tsc --noEmit`: 0 errors. Full backend unit suite: 106 suites, 1242 tests, all pass.
+- New `backend/test/unit/phoenix-authz-policy.spec.ts`: 25 tests on synthetic fixtures and doubles. Against a HEAD copy (with the new resolver import and its call removed, since that helper does not exist at HEAD), 23 of 25 fail, which shows they detect the defects.
+- Not run: PostgreSQL E2E, HTTP tests, concurrency on a real database, provider calls.
+
+---
+
+## [Unreleased] — Project issue audit (2026-12-14)
+
+### Added
+- Targeted project audit (`docs/audits/PROJECT_ISSUE_AUDIT_2026_12_14.md`) with ten prioritized findings, source references, verification evidence and remediation order; synchronized AI memory.
+- Verification recorded: backend targeted 38/38; web 317/317; mobile contract/permission drift passed. Full-check and environment limits documented. No runtime code, dependencies, migrations or deployments changed.
+
 ---
 
 ## [Unreleased] — 2026-12-14 — Mobile Native Platform Readiness & Feature Parity (`DEC-369`)

@@ -1,5 +1,16 @@
 # AI Agent Handoff Brief — 2026-12-14 (`DEC-368` Personal Workspace/Team Access + `DEC-369` Mobile Native Platform Readiness)
 
+## Tasks page and sidebar redesign — 2026-12-14
+
+- Uncommitted, web only; see `CHANGELOG.md`. The sidebar is navy in both themes: wrap anything new inside it with `dark sidebar-midnight` tokens, not light ones. Status tones for other modules still come from `lib/ui/status-tokens.ts`.
+
+## Latest audit handoff — 2026-12-14
+
+- Reviewed `d7f9897`, branch `fix/bugs-and-misc-improvements`. Report: `docs/audits/PROJECT_ISSUE_AUDIT_2026_12_14.md`. Application code unchanged; no commit/deploy performed by this audit.
+- Ten open source findings AUD-01–10; start with duplication destination validation/approval enforcement and financial workflow/concurrency issues.
+- Verification completed: backend targeted units 38/38, web 317/317, mobile API drift and 320 permission keys pass. Probes use mocked persistence for duplication and installed throttler storage for 60 ms TTL. No database writes.
+- Full backend typecheck interrupted without result. Broad backend unit run interrupted after SMTP capture listener EPERM. Local web typecheck blocked by installed Next 14 versus declared Next 16. No PostgreSQL E2E or native hardware checks. Distinguish these limits from confirmed source defects.
+
 - **Branch**: `fix/bugs-and-misc-improvements` (merged `origin/main` `e080c9d` preserving WhatsApp 3.0 + `777a090` + Track A + Track B).
 - **Track A (`DEC-368`)**: Personal billing (`personal.billing.manage` + `/billing/personal` + `ALWAYS_ALLOWED_MODULES` fix in `AuthorizationService.isModuleAllowedForActor` while keeping `ORGANIZATIONAL_ONLY_MODULES` denied in `PERSONAL`), `/me/analytics` Personal vs Org separation, `PRIVATE` Personal vs `WORKSPACE` Shared dashboards, 4-mode non-impersonating Team Access Role/Custom-Role/Tier/Member preview (`GET /team-access/roles`, `GET /team-access/preview`), and read-only `PUBLIC` project enforcement (`PermissionScope.ALL` `PROJECT_UPDATE`) + `POST /projects/:projectId/membership-request` (also fixed `PermissionScope` import in `project-access.service.ts` and `Notification` schema fields in `project-collaboration.service.ts`). Verified: Backend units (`8/8` suites, `62/62`), Backend PG16 E2E `billing-permissions-postgres` (`6/6`) + `personal-team-access-postgres` (`5/5`), Web `npm test` (`69/69` suites, `319/319`), Web `tsc --noEmit` (`0` errors in `src/`/`tests/`).
 - **Track B (`DEC-369`)**: Added pure-OS Android Kotlin package (`mobile-frontend/android/.../nativeplugins/`, registered in `MainApplication.kt`, manifest permissions + `FileProvider` + `atmp://`/`https://app.atmp.io` intent filters), pure-OS iOS Swift module templates (`ios/AtmpNative/` + `plugins/withAtmpNative.js` incl. `withAppDelegate` APNs `AtmpApnsTokenReceived` forwarding + `app.json`), JS fail-closed error classification (`nativeErrors.ts`, `audioRecorder.ts`, `attendanceCaptureAdapter.ts`, `filePicker.ts`, `turboModule.ts`), live transcription (`speechRecognizer.ts` + `VoiceCaptureBar.tsx` + `CommentsTab.tsx`), Bearer-auth document viewing (`documentViewer.ts` + `FilesTab.tsx` + `ReportDetailScreen.tsx`), disclosure+Always gated background tracking (`TrackingEngine`, `useLocationTracking.ts`, `MyTrackingScreen.tsx`), captive-portal-safe connectivity (`connectivityState.ts` across `useConnectivity.ts`, `syncEngine.ts`, `useLocationTracking.ts`), hardware Keychain check (`CredentialVault.getVaultSecurityStatus`), explicit deep-link failure alerts, and `src/access/featureParityRegistry.ts`. Verified post-final edit: `swiftc -parse ios/AtmpNative/*.swift` (`exit 0`), `node -c plugins/withAtmpNative.js` (`exit 0`), `npm run check:permissions-drift` (`320` keys OK), Mobile `tsc --noEmit` (`0` errors), ESLint `--quiet` on the 12 modified TypeScript files (`0` errors), `vite build --config vite.web.config.ts` (`✓ 2604 modules`, `3.77s`), Mobile `jest tests/unit --maxWorkers=2` (`88/88` suites, `1,361/1,361` PASS).
@@ -1887,3 +1898,19 @@ All six steps done and verified (see report). Test DB: task_management_hrms_test
 
 ## Latest (2026-12-12): WhatsApp inbound webhook
 Receiver stored events in `whatsapp_inbound_events`; no task creation yet. Next: get IntellixAPI inbound docs/secrets, then build the processor per docs/architecture/WHATSAPP_INTEGRATION_AUDIT.md §4.
+
+## Handoff — Phoenix authorization remediation (2026-12-14)
+- Base `d7f9897`. Working tree has uncommitted backend changes (16 modified, 2 new: `task-reference-policy.helper.ts`, `phoenix-authz-policy.spec.ts`). Nothing committed, pushed, migrated or deployed.
+- Re-run: `cd backend && npx tsc --noEmit -p tsconfig.json` and `NODE_OPTIONS=--max-old-space-size=4096 npx jest --runInBand test/unit`.
+- Start with `.ai/NEXT_STEPS.md` (owner decisions first). PHX-011 is blocked; PHX-006 and PHX-007 are partial.
+
+## Handoff — Phoenix section 05 (2026-12-14)
+- Uncommitted on top of the previous Phoenix batch. Read `docs/audits/PHOENIX_05_AUTH_RBAC_RESULTS.md` first.
+- A PostgreSQL server runs on this Mac at 127.0.0.1:5432. Test real queries on a separate `*_test` database; mocks hid two faults in the last batch.
+
+## Completed (2026-12-14): Phoenix section 06 — tasks, evidence and approvals
+
+- **Status**: `IMPLEMENTED`, uncommitted on `fix/bugs-and-misc-improvements`, not deployed. Report with transition table: `docs/audits/PHOENIX_06_TASK_LIFECYCLE_RESULTS.md`.
+- PHX-020, 021, 022, 023 done; PHX-006 and PHX-009 extended; PHX-001, 002, 010, 019 regression tests run again.
+- Verification: new PostgreSQL test 16/16 (original commit 1/16); unit and integration 1,288/1,288; approvals 54/54; 26 other database suites 306/306; web 319/319. `part08a-http` and `part08b-http` fail on the original commit too.
+- Owner decisions built the same day: client requests are held for approval; every asked client must approve. Verified: lifecycle test 18/18, unit and integration 1,294/1,294, 16 database suites 282/282. Not checked in a browser or on a phone.

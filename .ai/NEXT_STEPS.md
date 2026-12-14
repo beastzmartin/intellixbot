@@ -1,5 +1,23 @@
 # Prioritized Next Steps Queue
 
+## Tasks page and sidebar redesign (2026-12-14)
+
+1. Owner review, then commit separately from the Phoenix work in the same folder.
+
+## Phoenix remediation: after section 06 (2026-12-14)
+
+1. Review and commit sections 04–06 (uncommitted; the folder also holds another session's PHX-028/035 work, commit that separately).
+2. Check in a browser: the client portal request and the sign-off list with two clients.
+3. Prompt 07 of 66. AUD-01, 02, 04 and 08 below are done by sections 04–06.
+
+## Audit remediation priorities (2026-12-14)
+
+1. AUD-01/02: validate duplicate-task destinations and enforce creation/assignment approvals, with PostgreSQL negative tests.
+2. AUD-03/05/06: enforce linked financial workflows, atomically claim pending decisions, surface/recover workflow submission failures.
+3. AUD-04/07: normalize throttle TTL units and production Redis reconnection; verify deployment configuration without exposing secrets.
+4. AUD-08/09: make creation holds durable and expand CI to database E2E, migration and frontend/drift checks.
+5. Restore matching local web dependencies, complete full backend typechecking, reconcile AUD-10 governance/error-contract inconsistencies. See `docs/audits/PROJECT_ISSUE_AUDIT_2026_12_14.md`. No fixes applied during audit.
+
 ## Mobile Native Builds, Physical Device QA & `PROPOSED` SDK Decisions (`2026-12-14`, `DEC-369` `IMPLEMENTED`, uncommitted)
 
 1. **Owner Approval (`PROPOSED` Native Dependencies)**: Approve/decline adding `com.google.mlkit:barcode-scanning` + `androidx.camera:camera-*` (Android QR camera view), `@react-native-firebase/app` + `@react-native-firebase/messaging` + Firebase config files (FCM push tokens), and `react-native-maps` (`NATIVE_CONFIG.md`) before EAS production binary builds.
@@ -822,3 +840,16 @@
 
 ## Automation Studio release follow-ups (2026-12-07)
 - Ready-to-paste prompts for REL-BLK-001 (native builds), REL-BLK-002 (Playwright/Detox) and REL-OPEN-001 (SLO targets) are in `docs/operations/AUTOMATION_RELEASE_FOLLOWUP_PROMPTS.md`. Each starts with an owner decision; run A → B → C.
+
+## Phoenix remediation next steps (2026-12-14)
+1. Owner decisions: PHX-011 per-plan Maps allowance; time-entry correction workflow; PHX-004 per-person hours definition.
+2. Add PostgreSQL E2E/HTTP tests for PHX-001 (cross-workspace list, private project, archived list), PHX-009 (approve vs edit race) and PHX-039 (revoke/visibility change).
+3. Extend PHX-006 to dev-store writes and add the parameterized relation inventory test.
+4. Review Report Center shares, PDF/download, and cached responses for PHX-039.
+5. Read-only count of pre-existing cross-scope task rows created by duplicate (task.taskListId vs project_id mismatch); propose reconciliation for review. Not run.
+
+## Phoenix section 05 next steps (2026-12-14)
+1. Owner: review the role decisions and run the two read-only counts in `docs/audits/PHOENIX_05_AUTH_RBAC_RESULTS.md` before deploying.
+2. After release, watch 429 responses on anonymous `/auth/*` routes.
+3. Run the two-instance check against a real Redis on staging.
+4. Prompt 06 of 66.

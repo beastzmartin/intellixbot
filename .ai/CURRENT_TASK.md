@@ -1,5 +1,19 @@
 # Active Task Specification
 
+## Completed (2026-12-14): Tasks page and sidebar redesign
+
+- **Status**: `IMPLEMENTED`, uncommitted on `fix/bugs-and-misc-improvements`, not deployed. Web only; no API, schema or dependency change. Details in `CHANGELOG.md`.
+- **Files** (`web-frontend/`): `src/components/tasks/{TaskKpiCards (new),WorkspaceTasksHub,TaskTableView,TaskMoreActionsMenu}.tsx`, `src/components/layout/{Sidebar,ModuleSwitcher,WorkspaceSwitcher,MobileNav,Header}.tsx`, `src/app/globals.css`, `tailwind.config.js`.
+- **Verification**: web tests 319/319; no type errors in `src/`. Signed-in browser check on the test database: light, dark, phone width, collapsed sidebar, all four views, KPI filter, selection, row menu flip and Esc. Run on the installed Next 14, not the declared Next 16; no production build.
+- **Font**: Inter replaces IBM Plex Sans across the web app (owner approved 2026-12-14), `src/app/fonts/inter-latin-wght-normal.woff2`, set in `src/app/layout.tsx`. Mobile still uses its own fonts.
+
+## Completed (2026-12-14): Find project issues
+
+- Status: AUDIT COMPLETE, remediation not performed. Reviewed revision `d7f9897`.
+- Deliverable: `docs/audits/PROJECT_ISSUE_AUDIT_2026_12_14.md`, containing AUD-01–10, source references, reproduction evidence, repair priorities and verification limits.
+- Direct-method probe confirmed duplicate-task foreign list input reaches persistence without destination lookup and without approval-gate calls. Installed throttler probe confirmed 60 ms default window.
+- Checks: targeted backend 38/38; web 317/317; mobile API and permission drift pass. No database E2E, production inspection, native binary QA or completed full backend typecheck.
+
 ## Completed (2026-12-14): Mobile Native Platform Readiness & Feature Parity (`DEC-369`)
 
 - **Status**: `IMPLEMENTED`, uncommitted on `fix/bugs-and-misc-improvements`, not deployed. Report: [docs/architecture/MOBILE_NATIVE_PLATFORM_READINESS_REPORT.md](../docs/architecture/MOBILE_NATIVE_PLATFORM_READINESS_REPORT.md).
@@ -1812,3 +1826,19 @@
 
 ## HRMS Part 05 — DONE (2026-12-05)
 Deliverables: ESS `/hrms/me`, Manager hub `/hrms/team`, `/hrms/analytics`, upgraded `/hrms/settings`, automation service, mobile screens, migration 20261231000000. Verification in docs/product/HRMS_ECOSYSTEM_IMPLEMENTATION_REPORT.md.
+
+## Phoenix authorization remediation — status (2026-12-14)
+- Done (code + unit verification): PHX-001, PHX-002, PHX-003, PHX-004, PHX-005, PHX-008, PHX-009, PHX-010, PHX-020 (duplicate gate), PHX-039 (legacy path).
+- Partial: PHX-006 (createTask/updateTask Prisma paths and default workflow; dev-store paths and a parameterized repo inventory test are missing), PHX-007 (task-list and project-attachment rules; no unit test yet; cache review missing).
+- Blocked: PHX-011 (needs `location_provider_usage` workspace key migration and owner-approved per-plan allowance).
+- Decision needed: time-entry correction workflow does not exist; approved entries are currently locked, not corrected.
+
+## Phoenix section 05 — status (2026-12-14)
+- Implemented and tested on PostgreSQL: PHX-012 to PHX-019. Awaiting owner review of role decisions. Not committed or deployed.
+
+## Completed (2026-12-14): Phoenix section 06 — tasks, evidence and approvals
+
+- **Status**: `IMPLEMENTED`, uncommitted on `fix/bugs-and-misc-improvements`, not deployed. Report with transition table: `docs/audits/PHOENIX_06_TASK_LIFECYCLE_RESULTS.md`.
+- PHX-020, 021, 022, 023 done; PHX-006 and PHX-009 extended; PHX-001, 002, 010, 019 regression tests run again.
+- Verification: new PostgreSQL test 16/16 (original commit 1/16); unit and integration 1,288/1,288; approvals 54/54; 26 other database suites 306/306; web 319/319. `part08a-http` and `part08b-http` fail on the original commit too.
+- Owner decisions built the same day: client requests are held for approval; every asked client must approve. Verified: lifecycle test 18/18, unit and integration 1,294/1,294, 16 database suites 282/282. Not checked in a browser or on a phone.
