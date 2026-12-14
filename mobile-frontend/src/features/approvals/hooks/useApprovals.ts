@@ -92,8 +92,8 @@ export function useApprovalInbox(scope: ConfirmedScope, view: string, search: st
   return {canRead, dashboard, list, cached};
 }
 
-export function useApprovalDetail(scope: ConfirmedScope, approvalId: string) {
-  const canRead = useCapability('approvals.read', scope) === 'allowed';
+export function useApprovalDetail(scope: ConfirmedScope, approvalId: string, enabled = true) {
+  const canRead = useCapability('approvals.read', scope) === 'allowed' && enabled;
   const [cached, setCached] = useState<ApprovalDetails | null>(null);
 
   const query = useScopedQuery({
@@ -113,8 +113,10 @@ export function useApprovalDetail(scope: ConfirmedScope, approvalId: string) {
   });
 
   useEffect(() => {
-    if (query.status !== 'offline' || query.data != null) {
-      setCached(null);
+    if (!canRead || query.status !== 'offline' || query.data != null) {
+      if (query.status === 'denied' || !canRead) {
+        setCached(null);
+      }
       return;
     }
     let live = true;
@@ -126,7 +128,7 @@ export function useApprovalDetail(scope: ConfirmedScope, approvalId: string) {
     return () => {
       live = false;
     };
-  }, [scope, approvalId, query.status, query.data]);
+  }, [scope, approvalId, canRead, query.status, query.data]);
 
   const {refresh} = query;
   useApprovalsChanged(refresh);
@@ -152,7 +154,7 @@ export function useApprovalDetail(scope: ConfirmedScope, approvalId: string) {
   return {
     canRead,
     query,
-    detail: query.data ?? last.current ?? cached,
-    isFromCache: query.data == null && last.current == null && cached != null,
+    detail: canRead && query.status !== 'denied' ? query.data ?? last.current ?? cached : null,
+    isFromCache: canRead && query.status !== 'denied' && query.data == null && last.current == null && cached != null,
   };
 }

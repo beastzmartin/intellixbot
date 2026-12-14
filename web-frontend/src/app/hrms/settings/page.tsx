@@ -17,6 +17,7 @@ import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { hrmsApi, type HrmsOrgStructure, type HrmsSubscriptionState } from '@/lib/api/hrms.api';
 import { hrmsPart05Api } from '@/lib/api/hrms-part05.api';
 import { DOC_CATEGORY_LABELS, HrmsAccessBanner, HrmsPageHeader } from '@/components/hrms/HrmsShell';
+import { MyWorkplaceAdminConfigCard } from '@/components/workplace/MyWorkplaceAdminConfigCard';
 import { LifecycleStatusBadge } from '@/components/hrms/LifecycleSubNav';
 import { cn } from '@/lib/utils';
 
@@ -542,49 +543,54 @@ export default function HrmsSettingsPage() {
               )}
             </form>
           ) : tab === 'features' && settings ? (
-            <form onSubmit={handleSaveGeneral} className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4 text-xs">
-                <div className="flex items-center gap-2 text-muted-foreground">
-                  <SlidersHorizontal className="h-4 w-4" />
-                  <span>
-                    Workspace HR admins can disable subscribed HRMS capabilities for their organization, but cannot enable modules restricted by Super Admin plan entitlements.
-                  </span>
+            <div className="space-y-6">
+              <form onSubmit={handleSaveGeneral} className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4 text-xs">
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <SlidersHorizontal className="h-4 w-4" />
+                    <span>
+                      Workspace HR admins can disable subscribed HRMS capabilities for their organization, but cannot enable modules restricted by Super Admin plan entitlements.
+                    </span>
+                  </div>
+                  {canManage && (
+                    <button type="submit" disabled={busy} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground">
+                      <Save className="h-3.5 w-3.5" /> Save toggles
+                    </button>
+                  )}
                 </div>
-                {canManage && (
-                  <button type="submit" disabled={busy} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground">
-                    <Save className="h-3.5 w-3.5" /> Save toggles
-                  </button>
-                )}
-              </div>
 
-              <div className="grid gap-3 md:grid-cols-2">
-                {WORKSPACE_TOGGLE_CATALOG.map((item) => {
-                  const superAdminEntitled = Boolean((subState?.features as any)?.[item.entitlementKey]);
-                  const wsEnabled = settings.workspaceFeatureToggles?.[item.key] !== false;
-                  return (
-                    <div key={item.key} className="flex items-start justify-between gap-4 rounded-xl border border-border bg-surface p-4">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-medium text-foreground">{item.label}</p>
-                          <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-medium', superAdminEntitled ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-muted text-muted-foreground')}>
-                            {superAdminEntitled ? 'Entitled by plan' : 'Locked by Super Admin'}
-                          </span>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {WORKSPACE_TOGGLE_CATALOG.map((item) => {
+                    const superAdminEntitled = Boolean((subState?.features as any)?.[item.entitlementKey]);
+                    const wsEnabled = settings.workspaceFeatureToggles?.[item.key] !== false;
+                    return (
+                      <div key={item.key} className="flex items-start justify-between gap-4 rounded-xl border border-border bg-surface p-4">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <p className="text-sm font-medium text-foreground">{item.label}</p>
+                            <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-medium', superAdminEntitled ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-muted text-muted-foreground')}>
+                              {superAdminEntitled ? 'Entitled by plan' : 'Locked by Super Admin'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-muted-foreground">{item.desc}</p>
                         </div>
-                        <p className="text-xs text-muted-foreground">{item.desc}</p>
+                        <input
+                          type="checkbox"
+                          aria-label={`Toggle ${item.label}`}
+                          disabled={!canManage || !superAdminEntitled}
+                          checked={superAdminEntitled && wsEnabled}
+                          onChange={() => toggleWorkspaceFeature(item.key)}
+                          className="mt-1 h-4 w-4"
+                        />
                       </div>
-                      <input
-                        type="checkbox"
-                        aria-label={`Toggle ${item.label}`}
-                        disabled={!canManage || !superAdminEntitled}
-                        checked={superAdminEntitled && wsEnabled}
-                        onChange={() => toggleWorkspaceFeature(item.key)}
-                        className="mt-1 h-4 w-4"
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </form>
+                    );
+                  })}
+                </div>
+              </form>
+              {activeWorkspaceId && canManage && (
+                <MyWorkplaceAdminConfigCard workspaceId={activeWorkspaceId} />
+              )}
+            </div>
           ) : tab === 'fields' ? (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
               <section className="rounded-xl border border-border bg-surface p-5 space-y-4">

@@ -130,6 +130,8 @@ export type ModuleStackParamList = {
   HrmsSelfService: undefined;
   HrmsManagerHub: undefined;
   HrmsAnalytics: undefined;
+  // My Workplace (Employee Self-Service)
+  MyWorkplace: {section?: string | undefined; workspaceId?: string | undefined} | undefined;
 };
 
 export type WorkspaceStackParamList = {WorkspaceHome: undefined} & ModuleStackParamList;

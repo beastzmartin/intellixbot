@@ -69,7 +69,7 @@ export function ChecklistItemPanel({
   const subs = useScopedQuery<ChecklistSubmission[]>({
     scope,
     key: ['checklist-submissions', item.id],
-    enabled: true,
+    enabled: canReview || canProof || canEdit,
     load: useCallback((signal: AbortSignal) => fetchChecklistSubmissions(scope, item.id, signal), [scope, item.id]),
   });
 
@@ -208,7 +208,7 @@ export function ChecklistItemPanel({
             onPress={() => void run('arch', () => checklistItemAction(scope, item.id, item.isArchived === true ? 'restore' : 'archive'))}
           />
         )}
-        {canEdit && (
+        {canEdit && (item.isRequired === false || canConfigure) && (
           <Button
             label="Delete"
             variant="ghost"

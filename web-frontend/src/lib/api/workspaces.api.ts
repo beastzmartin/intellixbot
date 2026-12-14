@@ -179,7 +179,13 @@ export interface UserWorkspaceSecurityContext {
   };
   capabilityDenialReasons?: Record<string, string>;
   effectivePermissions: string[];
+  workplacePermissions?: string[];
   permissionScopes: Record<string, string>;
+  myWorkplace?: {
+    available: boolean;
+    features: Record<string, boolean>;
+  } | null;
+  myWorkplaceConfig?: Record<string, any> | null;
   permissionRevision: number;
 }
 
@@ -354,6 +360,8 @@ export interface UserContextSnapshot {
     groups: NavigationGroupOutput[];
     attendanceAvailable: boolean;
     hrmsAvailable?: boolean;
+    workplaceAvailable?: boolean;
+    workplaceFeatures?: Record<string, boolean>;
   } | null;
   organizations: any[];
   workspaces: Workspace[];

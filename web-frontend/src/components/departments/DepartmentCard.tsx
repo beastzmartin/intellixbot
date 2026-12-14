@@ -26,6 +26,11 @@ import { Avatar } from '@/components/ui/Avatar';
 interface DepartmentCardProps {
   department: Department;
   viewMode: 'grid' | 'list';
+  canEdit?: boolean;
+  canManageMembers?: boolean;
+  canChangeHead?: boolean;
+  canArchive?: boolean;
+  canDelete?: boolean;
   onEdit: (dept: Department) => void;
   onManageMembers: (dept: Department) => void;
   onChangeHead: (dept: Department) => void;
@@ -44,6 +49,11 @@ const STATUS_BADGE_VARIANT: Record<string, BadgeProps['variant']> = {
 export function DepartmentCard({
   department,
   viewMode,
+  canEdit = false,
+  canManageMembers = false,
+  canChangeHead = false,
+  canArchive = false,
+  canDelete = false,
   onEdit,
   onManageMembers,
   onChangeHead,
@@ -121,42 +131,48 @@ export function DepartmentCard({
             <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
             <span>View department</span>
           </Link>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenuOpen(false);
-              onEdit(department);
-            }}
-            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-foreground transition-colors hover:bg-surface-hover"
-          >
-            <Edit className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-            <span>Edit department</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenuOpen(false);
-              onManageMembers(department);
-            }}
-            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-foreground transition-colors hover:bg-surface-hover"
-          >
-            <UserPlus className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-            <span>Manage members</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenuOpen(false);
-              onChangeHead(department);
-            }}
-            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-foreground transition-colors hover:bg-surface-hover"
-          >
-            <UserCheck className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-            <span>Change department head</span>
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onEdit(department);
+              }}
+              className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-foreground transition-colors hover:bg-surface-hover"
+            >
+              <Edit className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+              <span>Edit department</span>
+            </button>
+          )}
+          {canManageMembers && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onManageMembers(department);
+              }}
+              className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-foreground transition-colors hover:bg-surface-hover"
+            >
+              <UserPlus className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+              <span>Manage members</span>
+            </button>
+          )}
+          {canChangeHead && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onChangeHead(department);
+              }}
+              className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-foreground transition-colors hover:bg-surface-hover"
+            >
+              <UserCheck className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+              <span>Change department head</span>
+            </button>
+          )}
           <Link
             href={`/departments/${id}?tab=tasks`}
             role="menuitem"
@@ -166,31 +182,35 @@ export function DepartmentCard({
             <ListTodo className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
             <span>View assigned tasks</span>
           </Link>
-          <div className="my-1 border-t border-border-subtle" />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenuOpen(false);
-              onArchive(department);
-            }}
-            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-warning transition-colors hover:bg-warning/10"
-          >
-            <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{status === 'ARCHIVED' ? 'Restore department' : 'Archive department'}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenuOpen(false);
-              onDelete(department);
-            }}
-            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Delete department</span>
-          </button>
+          {(canArchive || canDelete) && <div className="my-1 border-t border-border-subtle" />}
+          {canArchive && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onArchive(department);
+              }}
+              className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-warning transition-colors hover:bg-warning/10"
+            >
+              <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{status === 'ARCHIVED' ? 'Restore department' : 'Archive department'}</span>
+            </button>
+          )}
+          {canDelete && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onDelete(department);
+              }}
+              className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Delete department</span>
+            </button>
+          )}
         </div>
       )}
     </div>

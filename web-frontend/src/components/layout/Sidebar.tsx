@@ -26,6 +26,8 @@ import {
 } from '@/lib/navigation/navigation-registry';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 import { useLocationNavVisible } from '@/lib/location-intel/useLocationNav';
+import { evaluateRouteAccess } from '@/lib/workspace/route-access';
+import type { WorkspaceModuleKey } from '@/lib/workspace/module-visibility';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -55,10 +57,14 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
     securityContext,
     dashboardContext,
     workspaceEpoch,
+    workplaceAvailable,
     hasPermission,
+    hasWorkplacePermission,
     isModuleEnabled,
     isExternalClientOnly,
+    hasResolvedContext,
     isLoading,
+    isSwitching,
   } = useWorkspace();
   const { activeModule, attendanceAvailable, hrmsAvailable } = useModule();
   const locationNavVisible = useLocationNavVisible(
@@ -71,31 +77,15 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
 
   const loadCounts = useCallback(async () => {
     if (!activeWorkspaceId || isExternalClientOnly) return;
-    const isPersonalWs = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
-    const isGuestMember =
-      (activePermissionMatrix?.memberType || '').toUpperCase() === 'GUEST' ||
-      (activePermissionMatrix?.role?.key || '').toUpperCase() === 'GUEST';
-    const canFetchTasks = isModuleEnabled('tasks') && hasPermission('task.read');
-    const canFetchProjects = isModuleEnabled('projects') && (hasPermission('project.read') || hasPermission('projects.view'));
-    const canFetchApprovals =
-      !isPersonalWs &&
-      !isGuestMember &&
-      isModuleEnabled('approvals') &&
-      hasPermission('approval.read');
-
     const [notifRes, todayRes, upcomingRes, projectsRes, approvalsRes] =
       await Promise.allSettled([
         notificationsApi.getUnreadCount(activeWorkspaceId),
-        canFetchTasks && !isGuestMember
-          ? tasksApi.getMyTasks('today', activeWorkspaceId)
-          : Promise.resolve([]),
-        canFetchTasks && !isGuestMember
-          ? tasksApi.getMyTasks('upcoming', activeWorkspaceId)
-          : Promise.resolve([]),
-        canFetchProjects
+        tasksApi.getMyTasks('today', activeWorkspaceId),
+        tasksApi.getMyTasks('upcoming', activeWorkspaceId),
+        hasPermission('project.read')
           ? projectsApi.getProjects(activeWorkspaceId)
           : Promise.resolve([]),
-        canFetchApprovals
+        !((activeWorkspace?.type || '').toUpperCase() === 'PERSONAL')
           ? approvalsApi.getDashboardSummary(activeWorkspaceId)
           : Promise.resolve(null),
       ]);
@@ -117,7 +107,7 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
       next['/approvals'] = approvalsRes.value.metrics.awaitingMyApproval;
     }
     setNavCounts(next);
-  }, [activeWorkspaceId, isExternalClientOnly, activeWorkspace?.type, activePermissionMatrix?.memberType, activePermissionMatrix?.role?.key, hasPermission, isModuleEnabled]);
+  }, [activeWorkspaceId, isExternalClientOnly, activeWorkspace?.type, hasPermission]);
 
   useEffect(() => {
     setNavCounts({});
@@ -152,30 +142,40 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
   );
 
   const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
+  const contextSettled =
+    hasResolvedContext &&
+    !isLoading &&
+    !isSwitching &&
+    (Boolean(activeWorkspace) || isExternalClientOnly);
 
   const canInviteInActive =
+    contextSettled &&
     !isExternalClientOnly &&
     Boolean(activeWorkspace) &&
     !isPersonal &&
     (activeWorkspace?.isOwner || hasPermission('invitation.create'));
 
   const visibleGroups = useMemo(() => {
+    if (!contextSettled) return [];
+
     const groups =
       navigationGroups && navigationGroups.length > 0
         ? navigationGroups
         : resolveFallbackNavigationGroups({
-            workspaceType: activeWorkspace?.type,
-            isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
-            isExternalClientOnly,
-            memberType: activePermissionMatrix?.memberType,
-            enabledModules:
-              activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
-            memberModuleAccess:
-              activeWorkspace?.memberModuleAccess ||
-              activePermissionMatrix?.memberModuleAccess ||
-              null,
-            hasPermission,
-          });
+          workspaceType: activeWorkspace?.type,
+          isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
+          isExternalClientOnly,
+          memberType: activePermissionMatrix?.memberType,
+          enabledModules:
+            activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
+          memberModuleAccess:
+            activeWorkspace?.memberModuleAccess ||
+            activePermissionMatrix?.memberModuleAccess ||
+            null,
+          workplaceAvailable,
+          hasPermission,
+          hasWorkplacePermission,
+        });
 
     const targetModGroup =
       activeModule === 'hrms' && hrmsAvailable
@@ -186,19 +186,40 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
     return groups
       .map((g) => ({
         ...g,
-        items: g.items.filter(
-          (i) =>
-            (i.moduleGroup === targetModGroup || i.moduleGroup === 'client') &&
-            (i.id !== 'location-intelligence' || locationNavVisible),
-        ),
+        items: g.items.filter((i) => {
+          if (i.moduleGroup !== targetModGroup && i.moduleGroup !== 'client') return false;
+          if (i.id === 'location-intelligence' && !locationNavVisible) return false;
+          if (isPersonal && i.excludeInPersonal) return false;
+          const isGuestMember = (activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key || '').toUpperCase() === 'GUEST';
+          if (isGuestMember && i.excludeForGuest) return false;
+          if (i.requiredModule && !isModuleEnabled(i.requiredModule as WorkspaceModuleKey)) return false;
+          return evaluateRouteAccess({
+            href: i.href,
+            workspaceType: activeWorkspace?.type,
+            memberType: activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key,
+            isExternalClientOnly,
+            isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
+            enabledModules: activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
+            memberModuleAccess: activeWorkspace?.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
+            workplaceAvailable,
+            hasPermission,
+            hasWorkplacePermission,
+            isModuleVisible: (m) => isModuleEnabled(m as WorkspaceModuleKey),
+          }).allowed;
+        }),
       }))
       .filter((g) => g.items.length > 0);
   }, [
+    contextSettled,
     navigationGroups,
     activeWorkspace,
     activePermissionMatrix,
     isExternalClientOnly,
+    isPersonal,
+    workplaceAvailable,
     hasPermission,
+    hasWorkplacePermission,
+    isModuleEnabled,
     activeModule,
     attendanceAvailable,
     hrmsAvailable,
@@ -350,7 +371,7 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
         aria-label="Workspace navigation"
         className={cn('flex-1 overflow-y-auto py-3', collapsed ? 'px-2' : 'px-2')}
       >
-        {isLoading && visibleGroups.length === 0 ? (
+        {(!contextSettled || (isLoading && visibleGroups.length === 0)) ? (
           <div className="space-y-2 px-2">
             {[1, 2, 3, 4, 5].map((i) => (
               <div key={i} className="h-8 rounded-lg bg-muted/60 animate-pulse" />

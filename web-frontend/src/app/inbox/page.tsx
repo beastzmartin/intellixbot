@@ -15,7 +15,8 @@ import dynamic from 'next/dynamic';
 const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
 
 export default function InboxPage() {
-  const { activeWorkspace: workspace, activeWorkspaceId, workspaceEpoch } = useWorkspace();
+  const { activeWorkspace: workspace, activeWorkspaceId, workspaceEpoch, hasResolvedContext, isModuleEnabled, hasPermission } = useWorkspace();
+  const canCreateTask = hasResolvedContext && isModuleEnabled('tasks') && hasPermission('task.create');
   const [inboxList, setInboxList] = useState<{ id: string; name: string } | null>(null);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -129,28 +130,32 @@ export default function InboxPage() {
           ) : null}
         </div>
 
-        <Button size="sm" onClick={() => setAddTaskOpen(true)} className="gap-1.5 text-xs font-semibold shrink-0">
-          <Plus className="w-4 h-4" />
-          <span>Add Structured Task</span>
-        </Button>
+        {canCreateTask && (
+          <Button size="sm" onClick={() => setAddTaskOpen(true)} className="gap-1.5 text-xs font-semibold shrink-0">
+            <Plus className="w-4 h-4" />
+            <span>Add Structured Task</span>
+          </Button>
+        )}
       </div>
 
       {/* Fast Quick Capture Input */}
-      <form onSubmit={handleQuickAdd} className="relative">
-        <input
-          type="text"
-          value={newTaskTitle}
-          onChange={(e) => setNewTaskTitle(e.target.value)}
-          placeholder="+ Quick capture task into inbox (press Enter to save)..."
-          disabled={isCreating}
-          className="w-full h-11 rounded-xl border border-border bg-card px-4 text-sm font-medium text-foreground placeholder:text-muted-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
-        />
-        <div className="absolute right-2 top-2">
-          <Button type="submit" size="sm" className="h-7 text-xs px-3" disabled={!newTaskTitle.trim() || isCreating}>
-            Capture
-          </Button>
-        </div>
-      </form>
+      {canCreateTask && (
+        <form onSubmit={handleQuickAdd} className="relative">
+          <input
+            type="text"
+            value={newTaskTitle}
+            onChange={(e) => setNewTaskTitle(e.target.value)}
+            placeholder="+ Quick capture task into inbox (press Enter to save)..."
+            disabled={isCreating}
+            className="w-full h-11 rounded-xl border border-border bg-card px-4 text-sm font-medium text-foreground placeholder:text-muted-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+          />
+          <div className="absolute right-2 top-2">
+            <Button type="submit" size="sm" className="h-7 text-xs px-3" disabled={!newTaskTitle.trim() || isCreating}>
+              Capture
+            </Button>
+          </div>
+        </form>
+      )}
 
       {/* Task Stream */}
       <div className="space-y-2">

@@ -62,14 +62,20 @@ export function DirectoryHomeScreen({navigation, route}: Props): React.JSX.Eleme
   const canOrgChart = useCapability('hierarchy.read') === 'allowed';
   const orgInvites = useCapability('invitations.organization');
 
-  // Teams are offered while unresolved (settled by the read itself) and hidden once denied.
+  // Directory tabs render individually strictly from resolved `'allowed'` capabilities.
+  // An unresolved organization check never unlocks Teams, and Teams access never unlocks People or Departments.
+  const canPeople = people === 'allowed';
+  const canDepartments = departments === 'allowed';
+  const canTeams = teams === 'allowed' && scope.organizationId != null;
+  const canOrgInvites = scope.organizationId != null && orgInvites === 'allowed';
+
   const segments = useMemo(() => {
     const out: {value: Segment; label: string}[] = [];
-    if (people === 'allowed') {out.push({value: 'people', label: 'People'});}
-    if (departments === 'allowed') {out.push({value: 'departments', label: 'Departments'});}
-    if (teams !== 'denied' && scope.organizationId != null) {out.push({value: 'teams', label: 'Teams'});}
+    if (canPeople) {out.push({value: 'people', label: 'People'});}
+    if (canDepartments) {out.push({value: 'departments', label: 'Departments'});}
+    if (canTeams) {out.push({value: 'teams', label: 'Teams'});}
     return out;
-  }, [people, departments, teams, scope.organizationId]);
+  }, [canPeople, canDepartments, canTeams]);
 
   const wanted = route?.params?.segment;
   const [segment, setSegment] = useState<Segment | null>(
@@ -88,36 +94,47 @@ export function DirectoryHomeScreen({navigation, route}: Props): React.JSX.Eleme
   const peopleList = useScopedPagedList<PersonRow>({
     scope,
     key: ['people', query],
-    enabled: segment === 'people' && people === 'allowed',
+    enabled: segment === 'people' && canPeople,
     pageSize: PEOPLE_PAGE_SIZE,
     loadPage: (page, signal) => loadPeoplePage(scope, query, page, signal),
   });
   const departmentList = useScopedPagedList<DepartmentCard>({
     scope,
     key: ['departments', query],
-    enabled: segment === 'departments' && departments === 'allowed',
+    enabled: segment === 'departments' && canDepartments,
     pageSize: DEPARTMENTS_PAGE_SIZE,
     loadPage: (page, signal) => loadDepartmentsPage(scope, query, page, signal),
   });
   const teamList = useScopedQuery<Team[]>({
     scope,
     key: ['teams'],
-    enabled: segment === 'teams' && teams !== 'denied' && scope.organizationId != null,
+    enabled: segment === 'teams' && canTeams,
     load: signal => loadTeams(scope, signal),
   });
 
-  if (segment == null) {
-    return <ScreenState kind="denied" message="No directory is available to you in this workspace." />;
+  if (segments.length === 0 || segment == null) {
+    const blockedByUnresolvedTeams =
+      !canPeople && !canDepartments && scope.organizationId != null && teams === 'unresolved';
+    return (
+      <ScreenState
+        kind="denied"
+        message={
+          blockedByUnresolvedTeams
+            ? 'Directory access has not been confirmed for this organization yet.'
+            : 'No directory is available to you in this workspace.'
+        }
+      />
+    );
   }
 
   const searchable = segment !== 'teams';
   const header = (
     <View style={{backgroundColor: tokens.canvas}}>
-      {(canAdd || canOrgChart || (scope.organizationId != null && orgInvites !== 'denied' && canAdd)) && (
+      {(canAdd || canOrgChart || (canOrgInvites && canAdd)) && (
         <View style={styles.adminRow}>
           {canAdd && <Button label="Add people" size="sm" onPress={() => navigation.navigate('AddPeople')} />}
           {canOrgChart && <Button label="Org chart" size="sm" variant="secondary" onPress={() => navigation.navigate('OrgChart')} />}
-          {canAdd && scope.organizationId != null && orgInvites !== 'denied' && <Button label="Organization invitations" size="sm" variant="ghost" onPress={() => navigation.navigate('OrganizationInvitations')} />}
+          {canAdd && canOrgInvites && <Button label="Organization invitations" size="sm" variant="ghost" onPress={() => navigation.navigate('OrganizationInvitations')} />}
         </View>
       )}
       {segments.length > 1 && (

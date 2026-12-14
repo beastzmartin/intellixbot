@@ -10,6 +10,7 @@ import { AuthorizationService, UserWorkspaceSecurityContext } from '../../rbac/s
 import { resolveDefaultWorkspaceModules, ALL_WORKSPACE_MODULES } from '../../rbac/constants/permissions.constant';
 import { resolveDashboardsForContext, ResolvedDashboardContext } from '../../dashboards/constants/dashboard-registry.constant';
 import { resolveAuthorizedNavigation } from '../constants/navigation-registry.constant';
+import { MY_WORKPLACE_FEATURE_KEYS } from '../../rbac/constants/my-workplace.constant';
 import { AuthService } from '../../auth/services/auth.service';
 import { isDatabaseConnectionError, isLocalDevEnvironment } from '../../auth/auth.constants';
 import { PolicyRequirement } from '../../auth/services/workspace-auth-policy.service';
@@ -146,15 +147,47 @@ export class UserContextService {
 
     const navigation = resolveAuthorizedNavigation({
       workspaceType: secCtx.workspaceType,
+      workspaceStatus: secCtx.workspaceStatus,
+      subscriptionAccess: secCtx.featureEntitlements?.access || 'FULL',
       isOwner: secCtx.isOwner,
       memberType: secCtx.memberType,
       roleKey: secCtx.role?.key || null,
       enabledModules: secCtx.enabledModules,
       memberModuleAccess: secCtx.memberModuleAccess,
       effectivePermissions: secCtx.effectivePermissions,
+      workplacePermissions: secCtx.workplacePermissions,
+      entitledFeatures: secCtx.featureEntitlements?.features || null,
+      myWorkplaceConfig: secCtx.myWorkplaceConfig || null,
+      hrmsWorkspaceToggles: secCtx.myWorkplace?.hrmsWorkspaceToggles || null,
     });
 
     return { securityContext: secCtx, dashboardContext, navigation };
+  }
+
+  private buildAccessContract(resolvedBundle: { securityContext: any; navigation: any }) {
+    const sc = resolvedBundle.securityContext;
+    if (!sc) return null;
+    return {
+      permissionRevision: sc.permissionRevision,
+      effectivePermissions: sc.effectivePermissions,
+      workplacePermissions: sc.workplacePermissions || sc.effectivePermissions,
+      permissionScopes: sc.permissionScopes,
+      moduleAvailability: sc.moduleAvailability || {},
+      featureEntitlements: sc.featureEntitlements || null,
+      accessRestrictions: sc.accessRestrictions || null,
+      capabilityDenialReasons: sc.capabilityDenialReasons || {},
+      myWorkplace: sc.myWorkplace || {
+        available: Boolean(resolvedBundle.navigation?.workplaceAvailable),
+        features:
+          resolvedBundle.navigation?.workplaceFeatures ||
+          Object.fromEntries(MY_WORKPLACE_FEATURE_KEYS.map((k) => [k, false])),
+      },
+      myWorkplaceConfig: sc.myWorkplaceConfig || null,
+      role: sc.role,
+      isOwner: sc.isOwner,
+      memberType: sc.memberType,
+      navigation: resolvedBundle.navigation,
+    };
   }
 
   /**
@@ -430,21 +463,7 @@ export class UserContextService {
         activePermissions,
         activePermissionMatrix,
         securityContext: resolvedBundle.securityContext,
-        accessContract: resolvedBundle.securityContext
-          ? {
-              permissionRevision: resolvedBundle.securityContext.permissionRevision,
-              effectivePermissions: resolvedBundle.securityContext.effectivePermissions,
-              permissionScopes: resolvedBundle.securityContext.permissionScopes,
-              moduleAvailability: resolvedBundle.securityContext.moduleAvailability || {},
-              featureEntitlements: resolvedBundle.securityContext.featureEntitlements || null,
-              accessRestrictions: resolvedBundle.securityContext.accessRestrictions || null,
-              capabilityDenialReasons: resolvedBundle.securityContext.capabilityDenialReasons || {},
-              role: resolvedBundle.securityContext.role,
-              isOwner: resolvedBundle.securityContext.isOwner,
-              memberType: resolvedBundle.securityContext.memberType,
-              navigation: resolvedBundle.navigation,
-            }
-          : null,
+        accessContract: this.buildAccessContract(resolvedBundle),
         dashboardContext: resolvedBundle.dashboardContext,
         navigation: resolvedBundle.navigation,
         organizations: organizations.map((org) => ({
@@ -1020,21 +1039,7 @@ export class UserContextService {
       effectivePermissions,
       permissionMatrix,
       securityContext: resolvedBundle.securityContext,
-      accessContract: resolvedBundle.securityContext
-        ? {
-            permissionRevision: resolvedBundle.securityContext.permissionRevision,
-            effectivePermissions: resolvedBundle.securityContext.effectivePermissions,
-            permissionScopes: resolvedBundle.securityContext.permissionScopes,
-            moduleAvailability: resolvedBundle.securityContext.moduleAvailability || {},
-            featureEntitlements: resolvedBundle.securityContext.featureEntitlements || null,
-            accessRestrictions: resolvedBundle.securityContext.accessRestrictions || null,
-            capabilityDenialReasons: resolvedBundle.securityContext.capabilityDenialReasons || {},
-            role: resolvedBundle.securityContext.role,
-            isOwner: resolvedBundle.securityContext.isOwner,
-            memberType: resolvedBundle.securityContext.memberType,
-            navigation: resolvedBundle.navigation,
-          }
-        : null,
+      accessContract: this.buildAccessContract(resolvedBundle),
       dashboardContext: resolvedBundle.dashboardContext,
       navigation: resolvedBundle.navigation,
     };

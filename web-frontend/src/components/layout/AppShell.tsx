@@ -29,12 +29,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 }
 
 function NavFrame({ children }: { children: React.ReactNode }) {
-  const { activeWorkspaceId, isSwitching, refreshContext } = useWorkspace();
+  const {
+    activeWorkspace,
+    activeWorkspaceId,
+    isExternalClientOnly,
+    hasResolvedContext,
+    isLoading,
+    isSwitching,
+    hasPermission,
+    isModuleEnabled,
+    refreshContext,
+  } = useWorkspace();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+
+  const contextSettled =
+    hasResolvedContext &&
+    !isLoading &&
+    !isSwitching &&
+    (Boolean(activeWorkspace) || isExternalClientOnly);
+  const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
+  const canQuickCreateTask =
+    contextSettled &&
+    !isExternalClientOnly &&
+    Boolean(activeWorkspaceId) &&
+    isModuleEnabled('tasks') &&
+    hasPermission('task.create');
+  const canUseAiTask = canQuickCreateTask && hasPermission('ai.use');
+  const canInvite =
+    contextSettled &&
+    !isExternalClientOnly &&
+    Boolean(activeWorkspace) &&
+    !isPersonal &&
+    Boolean(activeWorkspace?.isOwner || hasPermission('invitation.create'));
 
   useEffect(() => {
     try {
@@ -65,7 +95,7 @@ function NavFrame({ children }: { children: React.ReactNode }) {
       }
     };
     const handleOpenInvite = () => {
-      setInviteOpen(true);
+      if (canInvite) setInviteOpen(true);
     };
     window.addEventListener('keydown', handleKey);
     window.addEventListener('workspace:open-invite', handleOpenInvite);
@@ -73,7 +103,7 @@ function NavFrame({ children }: { children: React.ReactNode }) {
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('workspace:open-invite', handleOpenInvite);
     };
-  }, []);
+  }, [canInvite]);
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col md:flex-row">
@@ -102,7 +132,9 @@ function NavFrame({ children }: { children: React.ReactNode }) {
           onToggleSidebar={toggleCollapsed}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-          onOpenQuickCreate={() => setQuickCreateOpen(true)}
+          onOpenQuickCreate={() => {
+            if (canQuickCreateTask) setQuickCreateOpen(true);
+          }}
         />
         <PlatformBanners />
         <main
@@ -126,10 +158,10 @@ function NavFrame({ children }: { children: React.ReactNode }) {
         onClose={() => setCommandPaletteOpen(false)}
         onOpenQuickTask={() => {
           setCommandPaletteOpen(false);
-          setQuickCreateOpen(true);
+          if (canQuickCreateTask) setQuickCreateOpen(true);
         }}
         onOpenAiTask={
-          activeWorkspaceId
+          canUseAiTask
             ? () => {
                 // One composer for every way in: AI lives inside "New task"
                 setCommandPaletteOpen(false);
@@ -139,7 +171,7 @@ function NavFrame({ children }: { children: React.ReactNode }) {
         }
       />
 
-      {quickCreateOpen && (
+      {canQuickCreateTask && quickCreateOpen && (
         <QuickCreateTaskModal
           isOpen={quickCreateOpen}
           onClose={() => setQuickCreateOpen(false)}
@@ -147,7 +179,7 @@ function NavFrame({ children }: { children: React.ReactNode }) {
         />
       )}
 
-      {activeWorkspaceId && inviteOpen && (
+      {canInvite && activeWorkspaceId && inviteOpen && (
         <AddPersonModal
           isOpen={inviteOpen}
           onClose={() => setInviteOpen(false)}

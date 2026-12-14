@@ -37,7 +37,7 @@ export interface MoreItem {
   readonly destination: MoreDestination;
 }
 
-export type MoreGroupId = 'tasks' | 'productivity' | 'attendance' | 'people' | 'insights' | 'admin' | 'account';
+export type MoreGroupId = 'tasks' | 'productivity' | 'workplace' | 'attendance' | 'people' | 'insights' | 'admin' | 'account';
 
 export interface MoreGroup {
   readonly id: MoreGroupId;
@@ -97,27 +97,94 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
   add('productivity', anyOk('ai.use', 'ai.read'), {key: 'ai', title: 'AI assistant', subtitle: 'Drafting help and usage', icon: 'sparkles', destination: {kind: 'more', screen: 'AiAssistant'}});
   add('productivity', ok('activity.feed'), {key: 'activity', title: 'Activity feed', subtitle: 'What changed, with filters and export', icon: 'activity', destination: {kind: 'more', screen: 'ActivityFeed'}});
 
+  // ---------------------------------------------------------------- My Workplace (Employee Self-Service — never requires hrms.view)
+  add('workplace', ok('workplace.home'), {
+    key: 'my-workplace',
+    title: 'My Workplace',
+    subtitle: 'Profile, attendance, leave, payslips, requests & helpdesk',
+    icon: 'briefcase',
+    keywords: ['self service', 'my workplace', 'employee', 'requests'],
+    destination: {kind: 'more', screen: 'MyWorkplace'},
+  });
+  add('workplace', ok('workplace.requests'), {
+    key: 'my-workplace-requests',
+    title: 'My requests & approvals',
+    subtitle: 'Leave, regularization, WFH, OT, expenses & ticket status',
+    icon: 'list-checks',
+    keywords: ['requests', 'approvals', 'wfh', 'regularization'],
+    destination: {kind: 'more', screen: 'MyWorkplace', params: {section: 'requests'}},
+  });
+  add('workplace', ok('workplace.payslips'), {
+    key: 'my-workplace-payslips',
+    title: 'My payslips & tax',
+    subtitle: 'Published pay statements and declarations',
+    icon: 'file-text',
+    keywords: ['payslips', 'salary', 'tax'],
+    destination: {kind: 'more', screen: 'MyWorkplace', params: {section: 'payslips'}},
+  });
+  add('workplace', ok('workplace.policies'), {
+    key: 'my-workplace-policies',
+    title: 'Company policies',
+    subtitle: 'Handbooks and acknowledgments',
+    icon: 'shield',
+    keywords: ['policies', 'handbook'],
+    destination: {kind: 'more', screen: 'MyWorkplace', params: {section: 'policies'}},
+  });
+  add('workplace', anyOk('workplace.helpdesk', 'workplace.grievances'), {
+    key: 'my-workplace-support',
+    title: 'Helpdesk & grievances',
+    subtitle: 'Support tickets and confidential reporting',
+    icon: 'info',
+    keywords: ['helpdesk', 'ticket', 'grievance'],
+    destination: {kind: 'more', screen: 'MyWorkplace', params: {section: ok('workplace.helpdesk') ? 'helpdesk' : 'grievances'}},
+  });
+
   // ---------------------------------------------------------------- Attendance, leave & field
   add('attendance', ok('attendance.view'), {key: 'attendance', title: 'My attendance', subtitle: 'Check in, breaks and today’s shift', icon: 'clock', keywords: ['punch', 'check in'], destination: {kind: 'more', screen: 'Attendance'}});
   add('attendance', ok('attendance.view'), {key: 'attendance-calendar', title: 'Attendance calendar', subtitle: 'Days, punches and corrections', icon: 'calendar', destination: {kind: 'more', screen: 'AttendanceHistory'}});
   add('attendance', ok('attendance.view'), {key: 'attendance-requests', title: 'Attendance requests', subtitle: 'Corrections, overtime and remote work', icon: 'file-text', destination: {kind: 'more', screen: 'AttendanceRequests'}});
-  add('attendance', ok('attendance.team'), {key: 'team-attendance', title: 'Team attendance', subtitle: 'Command center, crew and field roll call', icon: 'users', destination: {kind: 'more', screen: 'TeamAttendance'}});
+  add('attendance', anyOk('attendance.ops', 'attendance.field', 'attendance.team'), {key: 'team-attendance', title: 'Team attendance', subtitle: 'Command center, crew and field roll call', icon: 'users', destination: {kind: 'more', screen: 'TeamAttendance'}});
   add('attendance', ok('leave.view'), {key: 'leave', title: 'My leave', subtitle: 'Balances and requests', icon: 'calendar', destination: {kind: 'more', screen: 'Leave'}});
-  add('attendance', anyOk('leave.approve', 'leave.reject'), {key: 'leave-approvals', title: 'Leave approvals', subtitle: 'Review pending leave requests', icon: 'check', destination: {kind: 'more', screen: 'LeaveApprovals'}});
+  add('attendance', ok('leave.decide') || anyOk('leave.approve', 'leave.reject'), {key: 'leave-approvals', title: 'Leave approvals', subtitle: 'Review pending leave requests', icon: 'check', destination: {kind: 'more', screen: 'LeaveApprovals'}});
   add('attendance', ok('hrms.shifts'), {key: 'shifts', title: 'Shifts & schedules', subtitle: 'Roster, open shifts and holidays', icon: 'calendar', keywords: ['roster'], destination: {kind: 'more', screen: 'HrmsShifts'}});
   add('attendance', ok('locationIntel.self'), {key: 'my-tracking', title: 'My location tracking', subtitle: 'Status, policy and recorded visits', icon: 'pin', destination: {kind: 'more', screen: 'MyTracking'}});
   add('attendance', ok('locationIntel.live'), {key: 'team-location', title: 'Team locations', subtitle: 'Live status across field members', icon: 'compass', destination: {kind: 'more', screen: 'TeamLocation'}});
 
   // ---------------------------------------------------------------- People & HR: self-service, directory, manager/HR ops
-  // Directory: people/departments need employees.view or departments.view; Teams are organization-scoped
-  // (team.read), settled by the read itself, so an unresolved answer still offers the entry. A member with
-  // only hrms.directory.view gets the HRMS directory instead of a locked page.
-  const directoryAvailable =
-    anyOk('directory.people', 'directory.departments') || (ctx.hasOrganization && ctx.can('directory.teams') !== 'denied');
+  // Directory sections are evaluated strictly (`=== 'allowed'`); unresolved organization
+  // grants never unlock Teams, and Teams access never unlocks People or Departments.
+  const canPeople = ok('directory.people');
+  const canDepartments = ok('directory.departments');
+  const canTeams = ctx.hasOrganization && ok('directory.teams');
+  const directoryAvailable = canPeople || canDepartments || canTeams;
   if (directoryAvailable) {
-    add('people', true, {key: 'directory', title: 'Directory', subtitle: 'People, departments and teams', icon: 'users', keywords: ['team', 'people', 'colleagues'], destination: {kind: 'more', screen: 'DirectoryHome'}});
-    // Departments get their own way in: teams, heads, open and overdue work, and assigning a task to a team
-    add('people', ok('directory.departments'), {key: 'departments', title: 'Departments', subtitle: 'Teams, heads and their open work', icon: 'building', keywords: ['department', 'team', 'workload'], destination: {kind: 'more', screen: 'DirectoryHome', params: {segment: 'departments'}}});
+    const allowedLabels = [
+      ...(canPeople ? ['People'] : []),
+      ...(canDepartments ? ['departments'] : []),
+      ...(canTeams ? ['teams'] : []),
+    ];
+    const [firstLabel = '', secondLabel = ''] = allowedLabels;
+    const capFirst = firstLabel === '' ? '' : `${firstLabel.charAt(0).toUpperCase()}${firstLabel.slice(1)}`;
+    const subtitle = allowedLabels.length === 1
+      ? capFirst
+      : allowedLabels.length === 2
+        ? `${capFirst} and ${secondLabel}`
+        : 'People, departments and teams';
+    const defaultSegment = canPeople ? 'people' : canDepartments ? 'departments' : 'teams';
+    add('people', true, {
+      key: 'directory',
+      title: 'Directory',
+      subtitle,
+      icon: 'users',
+      keywords: [
+        ...(canPeople ? ['people', 'colleagues'] : []),
+        ...(canDepartments ? ['departments'] : []),
+        ...(canTeams ? ['team', 'teams'] : []),
+      ],
+      destination: {kind: 'more', screen: 'DirectoryHome', params: {segment: defaultSegment}},
+    });
+    // Departments get their own way in: heads, open and overdue work, and assigning a task
+    add('people', canDepartments, {key: 'departments', title: 'Departments', subtitle: 'Departments, heads and their open work', icon: 'building', keywords: ['department', 'workload'], destination: {kind: 'more', screen: 'DirectoryHome', params: {segment: 'departments'}}});
   } else {
     add('people', ok('hrms.directory'), {key: 'directory', title: 'Directory', subtitle: 'Find colleagues and their roles', icon: 'users', keywords: ['team', 'people', 'colleagues'], destination: {kind: 'more', screen: 'HrmsDirectory'}});
   }
@@ -183,6 +250,7 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
   const titles: Record<MoreGroupId, string> = {
     tasks: 'Task tools',
     productivity: 'Productivity',
+    workplace: 'My Workplace',
     attendance: 'Attendance, leave & field',
     people: 'People & HR',
     insights: 'Dashboards & reports',
@@ -190,7 +258,7 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
     account: 'Account & notifications',
   };
   const first = MODULE_GROUP[ctx.activeModule];
-  const order: MoreGroupId[] = [first, ...(['productivity', 'tasks', 'attendance', 'people', 'insights', 'admin', 'account'] as const).filter(g => g !== first)];
+  const order: MoreGroupId[] = [first, ...(['productivity', 'workplace', 'tasks', 'attendance', 'people', 'insights', 'admin', 'account'] as const).filter(g => g !== first)];
   return order
     .map(id => ({
       id,

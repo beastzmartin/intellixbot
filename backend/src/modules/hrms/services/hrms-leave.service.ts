@@ -1233,17 +1233,31 @@ export class HrmsLeaveService {
 
   // ======================== LEAVE REQUESTS & LIFECYCLE ========================
 
-  async applyLeave(actorId: string, workspaceId: string, dto: ApplyHrmsLeaveDto) {
-    const { scope } = await this.access.assertAnyAccess(
-      actorId,
-      workspaceId,
-      [PermissionKey.HRMS_LEAVE_APPLY, PermissionKey.LEAVE_CREATE],
-      { write: true, feature: 'hrms_leave' },
-    );
+  async applyLeave(
+    actorId: string,
+    workspaceId: string,
+    dto: ApplyHrmsLeaveDto,
+    internalOpts?: { workplaceSelfService?: boolean },
+  ) {
+    const auth = internalOpts?.workplaceSelfService
+      ? await this.access
+          .assertWorkplaceSelfServiceAccess(actorId, workspaceId, 'leave', {
+            write: true,
+            requiredAnyPermissions: [PermissionKey.HRMS_LEAVE_APPLY, PermissionKey.LEAVE_CREATE],
+          })
+          .then((res) => ({ scope: PermissionScope.OWN, isOwner: res.isOwner }))
+      : await this.access.assertAnyAccess(
+          actorId,
+          workspaceId,
+          [PermissionKey.HRMS_LEAVE_APPLY, PermissionKey.LEAVE_CREATE],
+          { write: true, feature: 'hrms_leave' },
+        );
+    const { scope } = auth;
     await this.ensureDefaultLeaveSetup(workspaceId);
 
-    const emp = await this.resolveEmployeeForLeave(workspaceId, actorId, dto.employeeId);
-    if (dto.employeeId && emp.userId !== actorId) {
+    const effectiveDto = internalOpts?.workplaceSelfService ? { ...dto, employeeId: undefined } : dto;
+    const emp = await this.resolveEmployeeForLeave(workspaceId, actorId, effectiveDto.employeeId);
+    if (effectiveDto.employeeId && emp.userId !== actorId) {
       if (scope === PermissionScope.OWN) {
         throw new ForbiddenException('You can only apply leave for your own employee record.');
       }
@@ -2111,19 +2125,44 @@ export class HrmsLeaveService {
     return this.reconcileApprovedLeave(leave.id, decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', actorId, comment);
   }
 
-  async cancelLeave(actorId: string, workspaceId: string, leaveId: string, reason?: string) {
-    const { scope } = await this.access.assertAnyAccess(
-      actorId,
-      workspaceId,
-      [PermissionKey.HRMS_LEAVE_APPLY, PermissionKey.LEAVE_EDIT, PermissionKey.HRMS_LEAVE_MANAGE],
-      { write: true, feature: 'hrms_leave' },
-    );
+  async cancelLeave(
+    actorId: string,
+    workspaceId: string,
+    leaveId: string,
+    reason?: string,
+    internalOpts?: { workplaceSelfService?: boolean },
+  ) {
+    const { scope } = internalOpts?.workplaceSelfService
+      ? await this.access
+          .assertWorkplaceSelfServiceAccess(actorId, workspaceId, 'leave', {
+            write: true,
+            requiredAnyPermissions: [
+              PermissionKey.HRMS_LEAVE_APPLY,
+              PermissionKey.LEAVE_CREATE,
+              PermissionKey.LEAVE_EDIT,
+              PermissionKey.HRMS_LEAVE_MANAGE,
+            ],
+          })
+          .then(() => ({ scope: PermissionScope.OWN }))
+      : await this.access.assertAnyAccess(
+          actorId,
+          workspaceId,
+          [PermissionKey.HRMS_LEAVE_APPLY, PermissionKey.LEAVE_EDIT, PermissionKey.HRMS_LEAVE_MANAGE],
+          { write: true, feature: 'hrms_leave' },
+        );
     const leave = await this.prisma.leaveRequest.findFirst({ where: { id: leaveId, workspaceId } });
     if (!leave) throw new NotFoundException('Leave request not found.');
 
-    const visibleEmpIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
-    if (leave.userId !== actorId && visibleEmpIds !== null && !visibleEmpIds.includes(leave.employeeId)) {
-      throw new ForbiddenException('You cannot cancel this leave request.');
+    if (internalOpts?.workplaceSelfService) {
+      const me = await this.access.resolveActorEmployee(actorId, workspaceId);
+      if (leave.userId !== actorId && (!me || leave.employeeId !== me.id)) {
+        throw new ForbiddenException('You cannot cancel this leave request.');
+      }
+    } else {
+      const visibleEmpIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
+      if (leave.userId !== actorId && visibleEmpIds !== null && !visibleEmpIds.includes(leave.employeeId)) {
+        throw new ForbiddenException('You cannot cancel this leave request.');
+      }
     }
     if (!['PENDING', 'APPROVED'].includes(leave.status)) {
       throw new BadRequestException(`Cannot cancel a ${leave.status} leave request.`);

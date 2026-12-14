@@ -43,13 +43,21 @@ export type DeepLinkTarget =
   | {
       readonly kind: 'leave_home';
       readonly workspaceId?: string | undefined;
-      readonly tab?: 'approvals' | 'conflicts' | 'comp_off' | undefined;
+      readonly tab?: 'approvals' | 'reject' | 'conflicts' | 'comp_off' | undefined;
     }
   | {
       readonly kind: 'hrms_home';
       readonly workspaceId?: string | undefined;
       readonly tab?: 'shifts' | 'leave' | 'policies' | 'payslips' | 'self_service' | 'manager_hub' | undefined;
     }
+  | {readonly kind: 'hrms_directory'; readonly workspaceId?: string | undefined}
+  | {readonly kind: 'hrms_employee'; readonly workspaceId?: string | undefined; readonly employeeId: string; readonly name?: string | undefined}
+  | {
+      readonly kind: 'directory';
+      readonly workspaceId?: string | undefined;
+      readonly segment?: 'people' | 'departments' | 'teams' | undefined;
+    }
+  | {readonly kind: 'directory_person'; readonly workspaceId?: string | undefined; readonly memberId: string; readonly name?: string | undefined}
   | {readonly kind: 'tracking_self'; readonly workspaceId?: string | undefined}
   | {readonly kind: 'tracking_team'; readonly workspaceId?: string | undefined}
   | {readonly kind: 'reports_home'; readonly workspaceId?: string | undefined}
@@ -59,7 +67,8 @@ export type DeepLinkTarget =
   | {readonly kind: 'search'; readonly workspaceId?: string | undefined; readonly q?: string | undefined}
   | {readonly kind: 'my_work'; readonly workspaceId?: string | undefined}
   | {readonly kind: 'dashboard'; readonly workspaceId?: string | undefined}
-  | {readonly kind: 'activity'; readonly workspaceId?: string | undefined};
+  | {readonly kind: 'activity'; readonly workspaceId?: string | undefined}
+  | {readonly kind: 'my_workplace'; readonly workspaceId?: string | undefined; readonly section?: string | undefined};
 
 const ALLOWED_SCHEMES = new Set(['atmp:', 'https:', 'http:']);
 const ALLOWED_HOSTS = new Set([
@@ -81,8 +90,13 @@ const ALLOWED_HOSTS = new Set([
   'notifications',
   'search',
   'my-work',
+  'my-workplace',
   'dashboard',
   'activity',
+  'directory',
+  'people',
+  'departments',
+  'teams',
 ]);
 
 function parseSectionSegments(
@@ -109,9 +123,16 @@ function parseSectionSegments(
     if (section === 'activity') {
       return {kind: 'activity', workspaceId};
     }
+    if (section === 'my-workplace') {
+      return {kind: 'my_workplace', workspaceId};
+    }
   }
   const entityId = segments[1] != null ? decodeURIComponent(segments[1]) : null;
   const sub = segments[2];
+
+  if (section === 'my-workplace') {
+    return entityId != null ? {kind: 'my_workplace', workspaceId, section: entityId} : {kind: 'my_workplace', workspaceId};
+  }
 
   if (section === 'approvals') {
     if (entityId != null) {
@@ -192,7 +213,7 @@ function parseSectionSegments(
     return {kind: 'attendance_home', workspaceId};
   }
   if (section === 'leave') {
-    if (entityId === 'approvals' || entityId === 'conflicts' || entityId === 'comp_off') {
+    if (entityId === 'approvals' || entityId === 'reject' || entityId === 'conflicts' || entityId === 'comp_off') {
       return {kind: 'leave_home', workspaceId, tab: entityId};
     }
     if (entityId === 'comp-off') {
@@ -200,7 +221,34 @@ function parseSectionSegments(
     }
     return {kind: 'leave_home', workspaceId};
   }
+  if (section === 'directory') {
+    if (entityId === 'people' && sub != null) {
+      return {kind: 'directory_person', workspaceId, memberId: decodeURIComponent(sub)};
+    }
+    if (entityId === 'people' || entityId === 'departments' || entityId === 'teams') {
+      return {kind: 'directory', workspaceId, segment: entityId};
+    }
+    return {kind: 'directory', workspaceId};
+  }
+  if (section === 'people') {
+    if (entityId != null) {
+      return {kind: 'directory_person', workspaceId, memberId: entityId};
+    }
+    return {kind: 'directory', workspaceId, segment: 'people'};
+  }
+  if (section === 'departments') {
+    return {kind: 'directory', workspaceId, segment: 'departments'};
+  }
+  if (section === 'teams') {
+    return {kind: 'directory', workspaceId, segment: 'teams'};
+  }
   if (section === 'hrms') {
+    if (entityId === 'directory') {
+      return {kind: 'hrms_directory', workspaceId};
+    }
+    if (entityId === 'employees' && sub != null) {
+      return {kind: 'hrms_employee', workspaceId, employeeId: decodeURIComponent(sub)};
+    }
     if (entityId === 'shifts') {
       return {kind: 'hrms_home', workspaceId, tab: 'shifts'};
     }
@@ -272,15 +320,24 @@ export function parseDeepLink(rawUrl: string): DeepLinkTarget | null {
     return null;
   }
 
+  const queryWorkspaceIdRaw = new URLSearchParams(query).get('workspaceId');
+  const queryWorkspaceId =
+    queryWorkspaceIdRaw != null && queryWorkspaceIdRaw.trim() !== ''
+      ? queryWorkspaceIdRaw.trim()
+      : undefined;
+
   if (pathSegments[0] === 'workspaces') {
     if (pathSegments[1] == null) {
       return null;
     }
     const workspaceId = decodeURIComponent(pathSegments[1]);
+    if (queryWorkspaceId != null && queryWorkspaceId !== workspaceId) {
+      return null;
+    }
     return parseSectionSegments(pathSegments.slice(2), workspaceId, query);
   }
 
-  return parseSectionSegments(pathSegments, undefined, query);
+  return parseSectionSegments(pathSegments, queryWorkspaceId, query);
 }
 
 export function isDeepLinkInScope(target: DeepLinkTarget, activeWorkspaceId: string): boolean {

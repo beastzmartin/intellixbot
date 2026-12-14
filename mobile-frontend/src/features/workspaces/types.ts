@@ -24,6 +24,7 @@ export interface ConfirmedScope {
   readonly roleName: string | null;
   /** Effective workspace grants, exactly as the server returned them. */
   readonly grants: ReadonlySet<string>;
+  readonly workplaceGrants?: ReadonlySet<string> | null;
   readonly enabledModules?: ReadonlyArray<string> | null;
   readonly memberModuleAccess?: Readonly<Record<string, boolean>> | null;
   readonly permissionRevision?: number | null | undefined;
@@ -32,6 +33,8 @@ export interface ConfirmedScope {
   readonly capabilityDenialReasons?: Readonly<Record<string, string>> | null | undefined;
   readonly navigationAttendanceAvailable?: boolean | null;
   readonly navigationHrmsAvailable?: boolean | null;
+  readonly navigationWorkplaceAvailable?: boolean | null;
+  readonly navigationWorkplaceFeatures?: Readonly<Record<string, boolean>> | null;
   readonly navigationItemIds?: ReadonlySet<string> | null;
   readonly activeModule?: AppModule;
   readonly confirmedAt: number;
@@ -49,6 +52,8 @@ export interface ContextSnapshot {
   readonly accessContract?: AccessContract | null | undefined;
   readonly navigationAttendanceAvailable?: boolean | null;
   readonly navigationHrmsAvailable?: boolean | null;
+  readonly navigationWorkplaceAvailable?: boolean | null;
+  readonly navigationWorkplaceFeatures?: Readonly<Record<string, boolean>> | null;
   readonly navigationItemIds?: ReadonlyArray<string> | null;
   readonly workspaces: ReadonlyArray<ContextWorkspace>;
   readonly organizations: ReadonlyArray<ContextOrganization>;

@@ -14,6 +14,7 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
+import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped} from '../../../api/scoped';
 import {SyncNotice} from '../../../components/SyncNotice';
 import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
@@ -31,8 +32,8 @@ import {activeMentionQuery, encodeMentions, filterCandidates, insertMention, ren
 import {usePickerContext} from '../../tasks/pickers/TaskPickerFields';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {deleteProjectComment, editProjectComment, fetchProjectComments, markProjectCommentsRead, pinProjectComment, postProjectComment, reactProjectComment} from '../api';
-import {mergeComments} from '../logic';
-import {ProjectCommentsSchema, type ProjectComment, type ProjectDetail} from '../schemas';
+import {canProject, mergeComments} from '../logic';
+import {ProjectCommentsSchema, type ProjectComment, type ProjectDetail, type ProjectPermissions} from '../schemas';
 
 const REACTIONS = [
   {emoji: '👍', name: 'thumbs up'},
@@ -40,9 +41,29 @@ const REACTIONS = [
   {emoji: '👀', name: 'looking'},
 ];
 
-export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: ConfirmedScope; project: ProjectDetail; refreshTick: number; onRead: () => void}): React.JSX.Element {
+export function DiscussionTab({
+  scope,
+  project,
+  perms,
+  refreshTick,
+  onRead,
+}: {
+  scope: ConfirmedScope;
+  project: ProjectDetail;
+  perms?: ProjectPermissions | undefined;
+  refreshTick: number;
+  onRead: () => void;
+}): React.JSX.Element {
   const tokens = useTheme();
   const online = useIsOnline();
+  const canCommentCap = useCapability('projects.comment', scope) === 'allowed';
+  const canModerateCap = useCapability('projects.comment.moderate', scope);
+  const canUpdateProjectCap = useCapability('projects.update', scope);
+  const canReadDiscussion = perms == null || perms.view === true;
+  const canComment = canCommentCap && canReadDiscussion;
+  const canModerate =
+    canProject(canModerateCap, perms, 'edit_project') ||
+    canProject(canUpdateProjectCap, perms, 'edit_project');
   const [items, setItems] = useState<ProjectComment[]>([]);
   const [text, setText] = useState('');
   const [cursor, setCursor] = useState(0);
@@ -186,7 +207,9 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
           const cur = counts.get(r.emoji) ?? {n: 0, mine: false};
           counts.set(r.emoji, {n: cur.n + 1, mine: cur.mine || r.userId === scope.accountId});
         }
-        const own = c.authorId === scope.accountId;
+        const own = scope.accountId !== '' && c.authorId === scope.accountId;
+        const canEditThis = canModerate || (own && canComment);
+        const canDeleteThis = canModerate || (own && canComment);
         return (
           <View key={c.id} style={[styles.card, {borderColor: c.isUnread === true ? tokens.brandFill : tokens.hairline, backgroundColor: tokens.surface}]}>
             <View style={styles.row}>
@@ -237,9 +260,9 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
                   </Pressable>
                 );
               })}
-              <Button label={c.isPinned ? 'Unpin' : 'Pin'} variant="ghost" size="sm" disabled={!online || busy != null} onPress={() => void act('pin', () => pinProjectComment(scope, project.id, c.id))} />
-              {own && <Button label="Edit" variant="ghost" size="sm" disabled={!online} onPress={() => setEditing({id: c.id, text: c.content})} />}
-              {own && <Button label="Delete" variant="ghost" size="sm" disabled={!online} onPress={() => setConfirmDeleteId(c.id)} />}
+              {canModerate && <Button label={c.isPinned ? 'Unpin' : 'Pin'} variant="ghost" size="sm" disabled={!online || busy != null} onPress={() => void act('pin', () => pinProjectComment(scope, project.id, c.id))} />}
+              {canEditThis && <Button label="Edit" variant="ghost" size="sm" disabled={!online} onPress={() => setEditing({id: c.id, text: c.content})} />}
+              {canDeleteThis && <Button label="Delete" variant="ghost" size="sm" disabled={!online} onPress={() => setConfirmDeleteId(c.id)} />}
             </View>
           </View>
         );
@@ -253,7 +276,7 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
           {(m.status === 'failed' || m.status === 'conflict') && <Button label="Discard" variant="ghost" size="sm" onPress={() => void outboxQueue.remove(m.localMutationId)} />}
         </View>
       ))}
-      {suggestions.length > 0 && (
+      {canComment && suggestions.length > 0 && (
         <View style={[styles.card, {borderColor: tokens.hairline}]} accessibilityRole="menu">
           {suggestions.map(s => (
             <Pressable key={s.userId} accessibilityRole="menuitem" style={styles.row} onPress={() => {
@@ -267,17 +290,25 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
           ))}
         </View>
       )}
-      <TextField
-        value={text}
-        onChangeText={setText}
-        onSelectionChange={e => setCursor(e.nativeEvent.selection.end)}
-        placeholder={online ? 'Write to the project. Type @ to mention someone.' : 'Offline: your message will be sent later.'}
-        multiline
-        numberOfLines={3}
-        maxLength={8000}
-        accessibilityLabel="Project message"
-      />
-      <Button label={online ? 'Post' : 'Queue message'} loading={busy === 'send'} disabled={text.trim() === ''} onPress={() => void send()} />
+      {canComment ? (
+        <>
+          <TextField
+            value={text}
+            onChangeText={setText}
+            onSelectionChange={e => setCursor(e.nativeEvent.selection.end)}
+            placeholder={online ? 'Write to the project. Type @ to mention someone.' : 'Offline: your message will be sent later.'}
+            multiline
+            numberOfLines={3}
+            maxLength={8000}
+            accessibilityLabel="Project message"
+          />
+          <Button label={online ? 'Post' : 'Queue message'} loading={busy === 'send'} disabled={text.trim() === ''} onPress={() => void send()} />
+        </>
+      ) : (
+        <Text variant="bodySm" color="muted">
+          You don’t have permission to comment in this project.
+        </Text>
+      )}
     </ScrollView>
 
     <ConfirmActionSheet

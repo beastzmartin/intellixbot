@@ -16,6 +16,7 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
+import {useCapability} from '../../../access/usePermission';
 import {BarChart, LineChart, MetricCard, MetricGrid, ProgressBar} from '../../../components/charts';
 import {InPanelContext} from '../../../components/Panel';
 import {SyncNotice} from '../../../components/SyncNotice';
@@ -44,14 +45,16 @@ export function DashboardScreen(): React.JSX.Element {
   const tokens = useTheme();
   const scope = useScope();
   const online = useIsOnline();
-  const resolve = useCachedScopedQuery({scope, key: ['dash-resolve'], enabled: true, namespace: 'dash-resolve', schema: ResolveSchema, load: useCallback((s: AbortSignal) => resolveDashboard(scope, s), [scope])});
+  const canDashboard = useCapability('dashboard.read', scope) === 'allowed';
+  const canCustom = useCapability('dashboard.custom', scope) === 'allowed';
+  const resolve = useCachedScopedQuery({scope, key: ['dash-resolve'], enabled: canCustom, namespace: 'dash-resolve', schema: ResolveSchema, load: useCallback((s: AbortSignal) => resolveDashboard(scope, s), [scope])});
   const [perspective, setPerspective] = useState<string | null>(null);
   useEffect(() => {
-    if (perspective == null && resolve.data != null) {
+    if (canCustom && perspective == null && resolve.data != null) {
       setPerspective(resolve.data.activeDashboard);
     }
-  }, [resolve.data, perspective]);
-  const ready = perspective != null;
+  }, [canCustom, resolve.data, perspective]);
+  const ready = canCustom && perspective != null;
   const layout = useCachedScopedQuery({scope, key: ['dash-layout', perspective], enabled: ready, namespace: `dash-layout:${perspective ?? ''}`, schema: LayoutSchema, load: useCallback((s: AbortSignal) => loadLayout(scope, perspective, s), [scope, perspective])});
   const overview = useCachedScopedQuery({scope, key: ['dash-overview', perspective], enabled: ready, namespace: `dash-overview:${perspective ?? ''}`, schema: OverviewSchema, load: useCallback((s: AbortSignal) => loadOverview(scope, perspective, s), [scope, perspective])});
   const [draft, setDraft] = useState<LayoutSlot[] | null>(null);
@@ -68,6 +71,24 @@ export function DashboardScreen(): React.JSX.Element {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
+  if (!canCustom && !canDashboard) {
+    return (
+      <ScreenState
+        kind="denied"
+        message="Dashboards aren’t available for your role in this workspace."
+      />
+    );
+  }
+  if (!canCustom) {
+    return (
+      <ScrollView style={{backgroundColor: tokens.canvas}} contentContainerStyle={styles.body}>
+        <ActionCenterPanel scope={scope} />
+        <Text variant="bodySm" color="muted">
+          Custom dashboards require dashboard view permission in this workspace.
+        </Text>
+      </ScrollView>
+    );
+  }
   if (resolve.data == null) {
     if (resolve.status === 'loading') {
       return (

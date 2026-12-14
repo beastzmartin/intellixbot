@@ -25,6 +25,7 @@ interface ModuleContextType {
 const ModuleContext = createContext<ModuleContextType | undefined>(undefined);
 
 const TASKS_PATH_PREFIXES = [
+  '/my-workplace',
   '/dashboard',
   '/my-tasks',
   '/ideas',

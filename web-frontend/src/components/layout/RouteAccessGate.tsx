@@ -16,7 +16,9 @@ export function RouteAccessGate({ children }: { children: React.ReactNode }) {
     activeWorkspace,
     activePermissionMatrix,
     isExternalClientOnly,
+    workplaceAvailable,
     hasPermission,
+    hasWorkplacePermission,
     isModuleEnabled,
     hasResolvedContext,
     isLoading,
@@ -24,8 +26,9 @@ export function RouteAccessGate({ children }: { children: React.ReactNode }) {
   } = useWorkspace();
   const rule = getRoutePermission(pathname);
   const requiredModule = getRequiredModuleForRoute(pathname);
+  const isAccountRoute = Boolean(rule?.accountLevel);
   const isProtectedTenantRoute = Boolean(
-    rule || requiredModule || pathname?.startsWith('/client-portal'),
+    (!isAccountRoute && (rule || requiredModule)) || pathname?.startsWith('/client-portal'),
   );
 
   // Hold rendering protected tenant routes until the active workspace context settles
@@ -41,7 +44,12 @@ export function RouteAccessGate({ children }: { children: React.ReactNode }) {
     workspaceType: activeWorkspace?.type,
     memberType: activePermissionMatrix?.memberType,
     isExternalClientOnly,
+    isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
+    enabledModules: activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
+    memberModuleAccess: activeWorkspace?.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
+    workplaceAvailable,
     hasPermission,
+    hasWorkplacePermission,
     isModuleVisible: (moduleKey) => isModuleEnabled(moduleKey as WorkspaceModuleKey),
   });
 

@@ -125,6 +125,13 @@ export async function replayTaskComment(scope: ConfirmedScope, mutation: OutboxM
   if (mutation.kind !== 'task.comment') {
     return {outcome: 'failed', message: 'Not a queued comment.'};
   }
+  if (
+    mutation.accountId !== scope.accountId ||
+    mutation.workspaceId !== scope.workspaceId ||
+    mutation.organizationId !== scope.organizationId
+  ) {
+    return {outcome: 'retry_later', message: 'Queued comment belongs to another workspace.'};
+  }
   const {taskId, content, parentCommentId} = mutation.payload;
   const existing = await fetchComments(scope, taskId, undefined);
   if (existing == null) {
@@ -148,6 +155,13 @@ export async function replayTaskComment(scope: ConfirmedScope, mutation: OutboxM
 export async function replayTaskPatch(scope: ConfirmedScope, mutation: OutboxMutation): Promise<SyncHandlerOutcome> {
   if (mutation.kind !== 'task.patch') {
     return {outcome: 'failed', message: 'Not a queued edit.'};
+  }
+  if (
+    mutation.accountId !== scope.accountId ||
+    mutation.workspaceId !== scope.workspaceId ||
+    mutation.organizationId !== scope.organizationId
+  ) {
+    return {outcome: 'retry_later', message: 'Queued edit belongs to another workspace.'};
   }
   const {taskId, expectedVersion, patch} = mutation.payload;
   const fresh = await fetchTaskDetail(scope, taskId, new AbortController().signal);

@@ -784,4 +784,53 @@ export const apiPaths = {
   workspaceHrmsCompOffLedger: (w: string): string => `/workspaces/${enc(w)}/hrms/leave/comp-off/ledger`,
   workspaceHrmsAnalyticsUtilization: (w: string): string => `/workspaces/${enc(w)}/hrms/analytics/attendance-utilization`,
   workspaceHrmsPayrollReadiness: (w: string): string => `/workspaces/${enc(w)}/hrms/payroll/readiness`,
+  // ---- My Workplace (Employee Self-Service)
+  workspaceMyWorkplaceOverview: (w: string): string => `/workspaces/${enc(w)}/my-workplace/overview`,
+  workspaceMyWorkplaceConfig: (w: string): string => `/workspaces/${enc(w)}/my-workplace/config`,
+  workspaceMyWorkplaceProfile: (w: string): string => `/workspaces/${enc(w)}/my-workplace/profile`,
+  workspaceMyWorkplaceProfileCorrections: (w: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/profile/correction-requests`,
+  workspaceMyWorkplaceAttendance: (w: string): string => `/workspaces/${enc(w)}/my-workplace/attendance`,
+  workspaceMyWorkplaceAttendanceCorrections: (w: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/attendance/corrections`,
+  workspaceMyWorkplaceShifts: (w: string): string => `/workspaces/${enc(w)}/my-workplace/shifts`,
+  workspaceMyWorkplaceHolidays: (w: string): string => `/workspaces/${enc(w)}/my-workplace/holidays`,
+  workspaceMyWorkplaceLeave: (w: string): string => `/workspaces/${enc(w)}/my-workplace/leave`,
+  workspaceMyWorkplaceLeaveCancel: (w: string, leaveId: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/leave/${enc(leaveId)}/cancel`,
+  workspaceMyWorkplacePayslips: (w: string): string => `/workspaces/${enc(w)}/my-workplace/payslips`,
+  workspaceMyWorkplacePayslipDetail: (w: string, payslipId: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/payslips/${enc(payslipId)}`,
+  workspaceMyWorkplacePayslipPdf: (w: string, payslipId: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/payslips/${enc(payslipId)}/pdf`,
+  workspaceMyWorkplaceTaxDeclarations: (w: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/tax-declarations`,
+  workspaceMyWorkplaceExpenses: (w: string): string => `/workspaces/${enc(w)}/my-workplace/expenses`,
+  workspaceMyWorkplaceAssets: (w: string): string => `/workspaces/${enc(w)}/my-workplace/assets`,
+  workspaceMyWorkplaceAssetAck: (w: string, assignmentId: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/assets/${enc(assignmentId)}/acknowledge`,
+  workspaceMyWorkplaceDocuments: (w: string): string => `/workspaces/${enc(w)}/my-workplace/documents`,
+  workspaceMyWorkplaceDocumentAck: (w: string, documentId: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/documents/${enc(documentId)}/acknowledge`,
+  workspaceMyWorkplacePolicies: (w: string): string => `/workspaces/${enc(w)}/my-workplace/policies`,
+  workspaceMyWorkplacePolicyAck: (w: string, policyId: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/policies/${enc(policyId)}/acknowledge`,
+  workspaceMyWorkplaceHelpdesk: (w: string): string => `/workspaces/${enc(w)}/my-workplace/helpdesk`,
+  workspaceMyWorkplaceHelpdeskReply: (w: string, ticketId: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/helpdesk/${enc(ticketId)}/reply`,
+  workspaceMyWorkplaceGrievances: (w: string): string => `/workspaces/${enc(w)}/my-workplace/grievances`,
+  workspaceMyWorkplaceOnboarding: (w: string): string => `/workspaces/${enc(w)}/my-workplace/onboarding`,
+  workspaceMyWorkplaceOnboardingTaskComplete: (w: string, taskId: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/onboarding/tasks/${enc(taskId)}/complete`,
+  workspaceMyWorkplaceTraining: (w: string): string => `/workspaces/${enc(w)}/my-workplace/training`,
+  workspaceMyWorkplaceTrainingProgress: (w: string, enrollmentId: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/training/enrollments/${enc(enrollmentId)}/progress`,
+  workspaceMyWorkplaceTrainingSkills: (w: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/training/skills`,
+  workspaceMyWorkplaceRequests: (w: string): string => `/workspaces/${enc(w)}/my-workplace/requests`,
+  workspaceMyWorkplaceWorkforceRequest: (w: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/requests/workforce`,
+  workspaceMyWorkplaceWorkforceWithdraw: (w: string, requestId: string): string =>
+    `/workspaces/${enc(w)}/my-workplace/requests/workforce/${enc(requestId)}/withdraw`,
+  workspaceMyWorkplaceReports: (w: string): string => `/workspaces/${enc(w)}/my-workplace/reports`,
 } as const;

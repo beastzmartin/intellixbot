@@ -77,7 +77,8 @@ export function StructureTab({
   const canListUpdate = canProject(useCapability('taskLists.update', scope), perms, 'create_edit_tasks');
   const canListDelete = canProject(useCapability('taskLists.delete', scope), perms, 'create_edit_tasks');
   const canGroups = useCapability('projects.update', scope) === 'allowed' && perms?.manage_groups === true;
-  const canTasks = perms?.create_edit_tasks === true;
+  const canCreateTaskWs = useCapability('tasks.create', scope) === 'allowed';
+  const canTasks = canCreateTaskWs && perms?.create_edit_tasks === true;
   const [busy, setBusy] = useState<string | null>(null);
   const [naming, setNaming] = useState<{kind: 'folder' | 'list' | 'group' | 'renameFolder' | 'renameList'; parentId: string | null; id?: string; text: string} | null>(null);
   const [moving, setMoving] = useState<Moving | null>(null);

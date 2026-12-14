@@ -18,6 +18,30 @@ export interface TargetRoute {
   readonly params?: Readonly<Record<string, unknown>>;
 }
 
+export function requiredCapabilitiesForTarget(target: DeepLinkTarget): ReadonlyArray<CapabilityId> {
+  switch (target.kind) {
+    case 'directory':
+      if (target.segment === 'people') {return ['directory.people'];}
+      if (target.segment === 'departments') {return ['directory.departments'];}
+      if (target.segment === 'teams') {return ['directory.teams'];}
+      return ['directory.people', 'directory.departments', 'directory.teams'];
+    case 'attendance_home':
+      if (target.tab === 'field') {return ['attendance.field'];}
+      if (target.tab === 'approvals') {return ['attendance.ops'];}
+      if (target.tab === 'team' || target.tab === 'crew') {return ['attendance.team'];}
+      return ['attendance.view'];
+    case 'leave_home':
+      if (target.tab === 'approvals') {return ['leave.decide'];}
+      if (target.tab === 'reject') {return ['leave.reject'];}
+      if (target.tab === 'comp_off' || target.tab === 'conflicts') {return ['hrms.leave'];}
+      return ['leave.view'];
+    default: {
+      const single = requiredCapabilityForTarget(target);
+      return single != null ? [single] : [];
+    }
+  }
+}
+
 export function requiredCapabilityForTarget(target: DeepLinkTarget): CapabilityId | null {
   switch (target.kind) {
     case 'approvals_home':
@@ -42,9 +66,14 @@ export function requiredCapabilityForTarget(target: DeepLinkTarget): CapabilityI
     case 'workload_home':
       return 'workload.read';
     case 'attendance_home':
-      return target.tab === 'team' || target.tab === 'approvals' || target.tab === 'crew' ? 'attendance.team' : 'attendance.view';
+      if (target.tab === 'field') {return 'attendance.field';}
+      if (target.tab === 'approvals') {return 'attendance.ops';}
+      return target.tab === 'team' || target.tab === 'crew' ? 'attendance.team' : 'attendance.view';
     case 'leave_home':
-      return target.tab === 'approvals' ? 'leave.approve' : 'leave.view';
+      if (target.tab === 'approvals') {return 'leave.decide';}
+      if (target.tab === 'reject') {return 'leave.reject';}
+      if (target.tab === 'comp_off' || target.tab === 'conflicts') {return 'hrms.leave';}
+      return 'leave.view';
     case 'hrms_home':
       return target.tab === 'shifts'
         ? 'hrms.shifts'
@@ -54,7 +83,64 @@ export function requiredCapabilityForTarget(target: DeepLinkTarget): CapabilityI
             ? 'hrms.policies'
             : target.tab === 'payslips'
               ? 'hrms.payslipsSelf'
-              : 'hrms.view';
+              : target.tab === 'manager_hub'
+                ? 'hrms.managerHub'
+                : target.tab === 'self_service'
+                  ? 'hrms.selfService'
+                  : 'hrms.view';
+    case 'hrms_directory':
+    case 'hrms_employee':
+      return 'hrms.directory';
+    case 'my_workplace': {
+      switch (target.section) {
+        case 'profile':
+          return 'workplace.profile';
+        case 'attendance':
+          return 'workplace.attendance';
+        case 'shifts':
+          return 'workplace.shifts';
+        case 'leave':
+          return 'workplace.leave';
+        case 'holidays':
+          return 'workplace.holidays';
+        case 'payslips':
+          return 'workplace.payslips';
+        case 'expenses':
+          return 'workplace.expenses';
+        case 'assets':
+          return 'workplace.assets';
+        case 'documents':
+          return 'workplace.documents';
+        case 'policies':
+          return 'workplace.policies';
+        case 'helpdesk':
+          return 'workplace.helpdesk';
+        case 'grievances':
+          return 'workplace.grievances';
+        case 'onboarding':
+          return 'workplace.onboarding';
+        case 'training':
+          return 'workplace.training';
+        case 'requests':
+          return 'workplace.requests';
+        case 'reports':
+          return 'workplace.reports';
+        default:
+          return 'workplace.home';
+      }
+    }
+    case 'directory':
+      return target.segment === 'departments'
+        ? 'directory.departments'
+        : target.segment === 'teams'
+          ? 'directory.teams'
+          : 'directory.people';
+    case 'directory_person':
+      return 'directory.people';
+    case 'search':
+      return 'search.read';
+    case 'dashboard':
+      return 'dashboard.read';
     case 'tracking_self':
       return 'locationIntel.self';
     case 'tracking_team':
@@ -135,9 +221,40 @@ export function routeForTarget(target: DeepLinkTarget, workspaceId: string): Tar
       }
       return home('Attendance');
     case 'leave_home':
-      return home(target.tab === 'approvals' ? 'LeaveApprovals' : target.tab === 'comp_off' || target.tab === 'conflicts' ? 'HrmsLeave' : 'Leave');
+      return home(
+        target.tab === 'approvals' || target.tab === 'reject'
+          ? 'LeaveApprovals'
+          : target.tab === 'comp_off' || target.tab === 'conflicts'
+            ? 'HrmsLeave'
+            : 'Leave',
+      );
     case 'hrms_home':
       return home(target.tab != null ? HRMS_SCREENS[target.tab] : 'HrmsHome');
+    case 'hrms_directory':
+      return home('HrmsDirectory');
+    case 'hrms_employee':
+      return home('HrmsEmployeeProfile', {
+        employeeId: target.employeeId,
+        workspaceId: ws,
+        name: target.name ?? 'Employee profile',
+      });
+    case 'my_workplace':
+      return home('MyWorkplace', {
+        workspaceId: ws,
+        ...(target.section != null ? {section: target.section} : {}),
+      });
+    case 'directory':
+      return {
+        tab: 'MoreTab',
+        screen: 'DirectoryHome',
+        ...(target.segment != null ? {params: {segment: target.segment}} : {}),
+      };
+    case 'directory_person':
+      return {
+        tab: 'MoreTab',
+        screen: 'PersonDetail',
+        params: {memberId: target.memberId, workspaceId: ws, name: target.name ?? 'Person profile'},
+      };
     case 'tracking_self':
       return home('MyTracking');
     case 'tracking_team':

@@ -44,6 +44,14 @@ import {
   resolveDefaultWorkspaceModules,
   ALL_WORKSPACE_MODULES,
 } from '../constants/permissions.constant';
+import {
+  DEFAULT_MY_WORKPLACE_CONFIG,
+  HRMS_SELF_SERVICE_PERMISSION_KEYS,
+  MyWorkplaceFeatureKey,
+  MyWorkplaceWorkspaceConfig,
+  parseMyWorkplaceConfig,
+  resolveMyWorkplaceFeatures,
+} from '../constants/my-workplace.constant';
 
 export interface AuthorizationContext {
   organizationId?: string;
@@ -70,6 +78,8 @@ export interface EffectivePermissionMatrix {
   permissionRevision?: number;
   role: { id: string; key: string; name: string; isSystemRole: boolean } | null;
   permissions: Record<string, EffectivePermissionEntry>;
+  selfServicePermissions?: Record<string, EffectivePermissionEntry>;
+  myWorkplaceConfig?: MyWorkplaceWorkspaceConfig;
 }
 
 export interface ModuleAvailabilityEntry {
@@ -132,7 +142,14 @@ export interface UserWorkspaceSecurityContext {
   };
   capabilityDenialReasons?: Record<string, string>;
   effectivePermissions: string[];
+  workplacePermissions?: string[];
   permissionScopes: Record<string, string>;
+  myWorkplaceConfig?: MyWorkplaceWorkspaceConfig;
+  myWorkplace?: {
+    available: boolean;
+    features: Record<MyWorkplaceFeatureKey, boolean>;
+    hrmsWorkspaceToggles?: Record<string, boolean> | null;
+  };
   permissionRevision: number;
   permissionMatrix: EffectivePermissionMatrix;
 }
@@ -267,9 +284,24 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
         permissions[key] = { granted: false, scope: PermissionScope.NO_ACCESS, source: 'MODULE_DISABLED' };
       }
     }
+    const selfServicePermissions = matrix.selfServicePermissions ? { ...matrix.selfServicePermissions } : undefined;
+    if (selfServicePermissions) {
+      for (const [key, entry] of Object.entries(selfServicePermissions)) {
+        const planHrmsRequired =
+          HRMS_SELF_SERVICE_PERMISSION_KEYS.has(key) && key !== PermissionKey.WORKPLACE_HOLIDAYS_VIEW;
+        const allowed =
+          entry.granted &&
+          this.entitlements!.allowsPermission(e, key, actorId) &&
+          (!planHrmsRequired || e.modules.has('hrms'));
+        if (!allowed) {
+          selfServicePermissions[key] = { granted: false, scope: PermissionScope.NO_ACCESS, source: 'MODULE_DISABLED' };
+        }
+      }
+    }
     return {
       ...matrix,
       permissions,
+      ...(selfServicePermissions ? { selfServicePermissions } : {}),
       enabledModules: matrix.enabledModules?.filter(
         (m) =>
           ALWAYS_ALLOWED_MODULES.includes(m) ||
@@ -900,6 +932,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
             ? { id: 'system_owner', key: SystemRoleKey.OWNER, name: 'Workspace Owner', isSystemRole: true }
             : null,
         permissions,
+        myWorkplaceConfig: parseMyWorkplaceConfig(workspace.workspaceSettings?.accessPolicy),
       };
     }
 
@@ -929,6 +962,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
           }
           : { id: 'system_owner', key: SystemRoleKey.OWNER, name: 'Workspace Owner', isSystemRole: true },
         permissions,
+        myWorkplaceConfig: parseMyWorkplaceConfig(workspace.workspaceSettings?.accessPolicy),
       };
       this.matrixCache.set(cacheKey, {
         expiresAt: Date.now() + 15_000,
@@ -1093,6 +1127,11 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
       PermissionKey.NOTIFICATIONS_VIEW,
     ]);
 
+    const isGuestMember =
+      String((membership as any)?.memberType || '').toUpperCase() === 'GUEST' ||
+      String(membership?.role?.key || '').toUpperCase() === 'GUEST';
+    const selfServicePermissions: Record<string, EffectivePermissionEntry> = {};
+
     for (const key of Object.keys(permissions)) {
       if (isClientMember && !CLIENT_PORTAL_SAFE_KEYS.has(key)) {
         permissions[key] = {
@@ -1101,6 +1140,22 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
           source: 'OVERRIDE_DENY',
         };
         continue;
+      }
+      if (isGuestMember && key.startsWith('workplace.')) {
+        permissions[key] = {
+          granted: false,
+          scope: PermissionScope.NO_ACCESS,
+          source: 'OVERRIDE_DENY',
+        };
+        continue;
+      }
+      if (
+        permissions[key].granted &&
+        !isGuestMember &&
+        HRMS_SELF_SERVICE_PERMISSION_KEYS.has(key) &&
+        this.isModuleAllowedForActor(key, workspace, null, true)
+      ) {
+        selfServicePermissions[key] = { ...permissions[key] };
       }
       if (permissions[key].granted && !this.isModuleAllowedForActor(key, workspace, membership, false)) {
         permissions[key] = {
@@ -1132,6 +1187,8 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
         }
         : null,
       permissions,
+      selfServicePermissions,
+      myWorkplaceConfig: parseMyWorkplaceConfig(workspace.workspaceSettings?.accessPolicy),
     };
 
     this.matrixCache.set(cacheKey, {
@@ -1426,11 +1483,16 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
   ): Promise<UserWorkspaceSecurityContext> {
     const ctx = await this.computeUserSecurityContext(actorId, workspaceId);
     if (!(await this.isLockedBySignInPolicy(actorId, workspaceId, ctx.permissionMatrix))) return ctx;
+    const emptyFeatures = Object.fromEntries(
+      Object.keys(DEFAULT_MY_WORKPLACE_CONFIG.features).map((k) => [k, false]),
+    ) as Record<MyWorkplaceFeatureKey, boolean>;
     return {
       ...ctx,
       effectivePermissions: [],
+      workplacePermissions: [],
       permissionScopes: {},
-      permissionMatrix: { ...ctx.permissionMatrix, permissions: {} },
+      myWorkplace: { available: false, features: emptyFeatures },
+      permissionMatrix: { ...ctx.permissionMatrix, permissions: {}, selfServicePermissions: {} },
     };
   }
 
@@ -1856,7 +1918,56 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
       },
       capabilityDenialReasons,
       effectivePermissions,
+      workplacePermissions: Array.from(
+        new Set([
+          ...effectivePermissions,
+          ...Object.entries(matrix.selfServicePermissions || {})
+            .filter(([, entry]) => entry?.granted)
+            .map(([k]) => k),
+        ]),
+      ),
       permissionScopes,
+      myWorkplaceConfig: matrix.myWorkplaceConfig || DEFAULT_MY_WORKPLACE_CONFIG,
+      myWorkplace: await (async () => {
+        const workplacePerms = Array.from(
+          new Set([
+            ...effectivePermissions,
+            ...Object.entries(matrix.selfServicePermissions || {})
+              .filter(([, entry]) => entry?.granted)
+              .map(([k]) => k),
+          ]),
+        );
+        const hrmsToggleRow =
+          typeof (this.prisma as any).hrmsWorkspaceSettings?.findUnique === 'function'
+            ? await (this.prisma as any).hrmsWorkspaceSettings
+                .findUnique({
+                  where: { workspaceId },
+                  select: { workspaceFeatureToggles: true },
+                })
+                .catch(() => null)
+            : null;
+        const hrmsWorkspaceToggles = (hrmsToggleRow?.workspaceFeatureToggles as Record<string, boolean> | null) || null;
+        const cfg = matrix.myWorkplaceConfig || DEFAULT_MY_WORKPLACE_CONFIG;
+        const res = resolveMyWorkplaceFeatures({
+          workspaceType: matrix.workspaceType || workspaceRow?.type || workspaceRow?.workspaceType || 'TEAM',
+          workspaceStatus: wsStatus,
+          subscriptionAccess: entitlementState?.access || 'FULL',
+          isOwner: Boolean(matrix.isOwner),
+          memberType,
+          enabledModules: matrix.enabledModules || [],
+          memberModuleAccess,
+          effectivePermissions,
+          workplacePermissions: workplacePerms,
+          entitledFeatures: entitlementState ? Array.from(entitlementState.modules) : enabledModulesList,
+          config: cfg,
+          hrmsWorkspaceToggles,
+        });
+        return {
+          available: res.workplaceAvailable,
+          features: res.features,
+          hrmsWorkspaceToggles,
+        };
+      })(),
       permissionRevision,
       permissionMatrix: {
         ...matrix,

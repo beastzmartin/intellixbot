@@ -66,6 +66,8 @@ function makeScope(over: Partial<ConfirmedScope> = {}): ConfirmedScope {
       'task.read',
       'task.create',
       'task.update',
+      'comment.create',
+      'attachment.create',
       'attendance.view',
     ]),
     enabledModules: ['tasks', 'attendance', 'projects'],
@@ -92,6 +94,7 @@ function makeHomeData(): HomeDashboardData {
   return {
     can: {
       dashboard: true,
+      customDashboard: false,
       personal: true,
       tasks: true,
       approvals: true,

@@ -16,6 +16,7 @@ import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {ScrollView, SectionList, StyleSheet, View} from 'react-native';
 
+import {useCapability} from '../../../access/usePermission';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
 import type {IconName} from '../../../design/components/Icon';
@@ -52,6 +53,7 @@ export function SearchScreen({route}: Props): React.JSX.Element {
   const tokens = useTheme();
   const scope = useScope();
   const shell = useShellState();
+  const canSearch = useCapability('search.read', scope) === 'allowed';
   const [text, setText] = useState(route.params?.q ?? '');
   const [groupFilter, setGroupFilter] = useState<SearchGroup | 'all'>('all');
   const [state, setState] = useState<{query: string; status: SearchStatus; data: SearchResults | null; message: string | null}>({query: '', status: 'idle', data: null, message: null});
@@ -59,6 +61,11 @@ export function SearchScreen({route}: Props): React.JSX.Element {
   const runner = useRef<SearchRunner<SearchResults> | null>(null);
 
   useEffect(() => {
+    if (!canSearch) {
+      runner.current?.dispose();
+      runner.current = null;
+      return;
+    }
     const r = new SearchRunner<SearchResults>(
       async (q, signal) => {
         const res = await searchWorkspace(scope, q, signal);
@@ -71,15 +78,22 @@ export function SearchScreen({route}: Props): React.JSX.Element {
     );
     runner.current = r;
     return () => r.dispose();
-  }, [scope]);
+  }, [canSearch, scope]);
 
   useEffect(() => {
+    if (!canSearch) {
+      setRecents([]);
+      return;
+    }
     void recent.list(scope.accountId, scope.workspaceId).then(setRecents);
-  }, [scope.accountId, scope.workspaceId]);
+  }, [canSearch, scope.accountId, scope.workspaceId]);
 
   useEffect(() => {
+    if (!canSearch) {
+      return;
+    }
     runner.current?.update(text);
-  }, [text]);
+  }, [canSearch, text]);
 
   const sections = useMemo(() => {
     if (state.data == null) {
@@ -114,6 +128,10 @@ export function SearchScreen({route}: Props): React.JSX.Element {
   };
 
   const totalCount = sections.reduce((n, s) => n + s.data.length, 0);
+
+  if (!canSearch) {
+    return <ScreenState kind="denied" message="Search is not available for your role in this workspace." />;
+  }
 
   return (
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>

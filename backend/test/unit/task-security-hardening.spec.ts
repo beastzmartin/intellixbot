@@ -264,6 +264,7 @@ describe('Task Security Hardening Unit Tests', () => {
 
       const prisma: any = {
         task: { findUnique: jest.fn().mockResolvedValue(taskPriv), update: jest.fn().mockResolvedValue({}) },
+        taskActivity: { create: jest.fn().mockResolvedValue({}) },
         checklistItem: {
           findUnique: jest.fn().mockResolvedValue(itemAssignedToOther),
           update: jest.fn().mockResolvedValue({ ...itemAssignedToOther, isCompleted: true }),

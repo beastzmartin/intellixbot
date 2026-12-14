@@ -488,9 +488,10 @@ export function useProjectsHub() {
     targetStatus: string,
     confirmIncompleteTasks = false,
   ) => {
-    const canEdit = project.currentUserPermissions
-      ? Boolean(project.currentUserPermissions.edit_project ?? project.currentUserPermissions.canEditProject)
-      : true;
+    const canEdit = Boolean(
+      project.currentUserPermissions?.edit_project ??
+        project.currentUserPermissions?.canEditProject,
+    );
     if (!canEdit) {
       notify('error', 'You do not have permission to change this project status.');
       return;

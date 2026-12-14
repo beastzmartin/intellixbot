@@ -81,7 +81,9 @@ export function useTaskCompletionAction(options: UseTaskCompletionActionOptions 
         code === 'TASK_COMPLETION_BLOCKED' ||
         code === 'APPROVAL_SUBMISSION_REQUIRED' ||
         code === 'APPROVAL_SUBMITTED' ||
-        code === 'APPROVAL_PENDING'
+        code === 'APPROVAL_PENDING' ||
+        code === 'TASK_APPROVAL_PENDING' ||
+        code === 'CHECKLIST_APPROVAL_PENDING'
       ) {
         setGateState({
           task,

@@ -5,10 +5,24 @@
  * sub-pages from mounting or fetching unauthorized data on direct links or
  * workspace switches.
  */
+import { resolveFallbackWebMyWorkplaceFeatures } from './my-workplace-access.ts';
+
+export type RouteResourceScope =
+  | 'ACCOUNT'
+  | 'WORKSPACE'
+  | 'DEPARTMENT'
+  | 'TEAM'
+  | 'PROJECT'
+  | 'OWN'
+  | 'CLIENT_PROJECTS'
+  | 'SHARED_GUEST';
+
 export interface RouteAccessRule {
   prefix: string;
   permission: string;
   section: string;
+  scope?: RouteResourceScope;
+  accountLevel?: boolean;
   requiredAllPermissions?: string[];
   orPermission?: string;
   orPermissions?: string[];
@@ -19,16 +33,17 @@ export interface RouteAccessRule {
 
 const ROUTE_PERMISSIONS: RouteAccessRule[] = [
   // Specific nested routes first (longest-prefix specificity)
-  { prefix: '/attendance/calendar', permission: 'attendance.view', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, section: 'Attendance Calendar & Matrix' },
-  { prefix: '/attendance/field', permission: 'attendance.view', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, section: 'Field Workforce & Locations' },
-  { prefix: '/attendance/operations', permission: 'attendance.view', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, section: 'Attendance Operations & Approval Center' },
-  { prefix: '/attendance/leave', permission: 'leave.view', requiredModule: 'leave', excludeInPersonal: true, excludeForGuest: true, section: 'Leave Management' },
-  { prefix: '/attendance/devices', permission: 'attendance.manage', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, section: 'Attendance Devices' },
-  { prefix: '/attendance/settings', permission: 'attendance.manage', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, section: 'Attendance Settings' },
-  { prefix: '/attendance/employees', permission: 'employees.view', requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, section: 'Employees' },
-  { prefix: '/attendance/reports', permission: 'reports.view', orPermission: 'attendance.view', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, section: 'HR Reports' },
-  { prefix: '/attendance', permission: 'attendance.view', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, section: 'Attendance' },
-  { prefix: '/leave', permission: 'leave.view', requiredModule: 'leave', excludeInPersonal: true, excludeForGuest: true, section: 'Leave Management' },
+  { prefix: '/attendance/calendar', permission: 'attendance.view', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Attendance Calendar & Matrix' },
+  { prefix: '/attendance/field', permission: 'attendance.approve', orPermissions: ['attendance.edit', 'attendance.manage', 'location_intel.live_view', 'location_intel.places_manage'], requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, scope: 'TEAM', section: 'Field Workforce & Locations' },
+  { prefix: '/attendance/operations', permission: 'attendance.approve', orPermissions: ['attendance.edit', 'attendance.manage'], requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, scope: 'TEAM', section: 'Attendance Operations & Approval Center' },
+  { prefix: '/attendance/leave', permission: 'leave.view', requiredModule: 'leave', excludeInPersonal: true, excludeForGuest: true, scope: 'OWN', section: 'Leave Management' },
+  { prefix: '/attendance/devices', permission: 'attendance.manage', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Attendance Devices' },
+  { prefix: '/attendance/settings', permission: 'attendance.manage', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Attendance Settings' },
+  { prefix: '/attendance/employees', permission: 'employees.view', requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Employees' },
+  { prefix: '/attendance/reports', permission: 'reports.view', requiredAllPermissions: ['reports.view', 'attendance.view'], requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'HR Reports' },
+  { prefix: '/attendance', permission: 'attendance.view', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, scope: 'OWN', section: 'Attendance' },
+  { prefix: '/leave', permission: 'leave.view', requiredModule: 'leave', excludeInPersonal: true, excludeForGuest: true, scope: 'OWN', section: 'Leave Management' },
+  { prefix: '/my-workplace', permission: 'workplace.profile.view', excludeInPersonal: true, excludeForGuest: true, scope: 'OWN', section: 'My Workplace' },
   { prefix: '/hrms/me', permission: 'hrms.view', requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, section: 'My HR Portal' },
   { prefix: '/hrms/team', permission: 'hrms.leave.approve', orPermissions: ['hrms.workforce.approve', 'hrms.expenses.approve'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, section: 'Manager Hub' },
   { prefix: '/hrms/analytics', permission: 'hrms.analytics.view', requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, section: 'HR Analytics' },
@@ -64,31 +79,46 @@ const ROUTE_PERMISSIONS: RouteAccessRule[] = [
     excludeForGuest: true,
     section: 'Location Intelligence',
   },
-  { prefix: '/reports/analytics', permission: 'reports.view', requiredModule: 'reports', excludeForGuest: true, section: 'Live analytics' },
-  { prefix: '/reports', permission: 'reports.view', orPermission: 'reports.view_own', requiredModule: 'reports', excludeForGuest: true, section: 'Reports & Analytics' },
-  { prefix: '/analytics', permission: 'analytics.read', requiredModule: 'reports', excludeForGuest: true, section: 'Analytics' },
-  { prefix: '/approvals', permission: 'approval.read', requiredModule: 'approvals', excludeInPersonal: true, excludeForGuest: true, section: 'Approvals' },
-  { prefix: '/ideas', permission: 'idea.read', requiredModule: 'ideas', excludeForGuest: true, section: 'Ideas' },
-  { prefix: '/clients', permission: 'clients.read', requiredModule: 'clients', excludeInPersonal: true, excludeForGuest: true, section: 'Clients' },
-  { prefix: '/checklists', permission: 'task.read', requiredModule: 'checklists', excludeForGuest: true, section: 'Checklists' },
-  { prefix: '/tasks', permission: 'task.read', requiredModule: 'tasks', section: 'Tasks' },
-  { prefix: '/templates', permission: 'task.read', requiredModule: 'templates', excludeForGuest: true, section: 'Templates' },
-  { prefix: '/people', permission: 'employees.view', requiredAllPermissions: ['employees.view', 'workspace.members.read'], requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, section: 'Members & Roles' },
-  { prefix: '/members', permission: 'employees.view', requiredAllPermissions: ['employees.view', 'workspace.members.read'], requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, section: 'Members & Roles' },
-  { prefix: '/departments', permission: 'departments.view', requiredModule: 'departments', excludeInPersonal: true, excludeForGuest: true, section: 'Departments' },
-  { prefix: '/workload', permission: 'workload.read', excludeInPersonal: true, excludeForGuest: true, section: 'Workload' },
-  { prefix: '/automations/new', permission: 'automation.create', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, section: 'New Automation' },
-  { prefix: '/automations', permission: 'automation.read', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, section: 'Automations' },
-  { prefix: '/activity', permission: 'activity.view', requiredModule: 'activity', excludeForGuest: true, section: 'Activity' },
-  { prefix: '/archive', permission: 'archive.view', requiredModule: 'tasks', excludeForGuest: true, section: 'Archive' },
-  { prefix: '/trash', permission: 'trash.view', requiredModule: 'tasks', excludeForGuest: true, section: 'Trash' },
-  { prefix: '/integrations/settings', permission: 'integrations.manage', requiredModule: 'integrations', excludeInPersonal: true, excludeForGuest: true, section: 'Integration Settings' },
-  { prefix: '/settings/tasks', permission: 'settings.update', orPermission: 'task.create', requiredModule: 'tasks', excludeForGuest: true, section: 'Tasks Settings' },
-  { prefix: '/settings/notifications', permission: 'workspace.read', section: 'Notification Settings' },
-  { prefix: '/settings/locations', permission: 'workspace.read', excludeForGuest: true, section: 'Saved Locations' },
-  { prefix: '/settings', permission: 'settings.update', orPermission: 'workspace.update', excludeForGuest: true, section: 'Workspace Settings' },
-  { prefix: '/billing', permission: 'billing.view', excludeInPersonal: true, excludeForGuest: true, section: 'Billing' },
-  { prefix: '/workspaces', permission: 'workspaces.view', excludeForGuest: true, section: 'Workspaces' },
+  { prefix: '/reports/analytics', permission: 'reports.view', requiredModule: 'reports', excludeForGuest: true, scope: 'WORKSPACE', section: 'Live analytics' },
+  { prefix: '/reports', permission: 'reports.view', orPermission: 'reports.view_own', requiredModule: 'reports', excludeForGuest: true, scope: 'WORKSPACE', section: 'Reports & Analytics' },
+  { prefix: '/analytics', permission: 'analytics.read', requiredModule: 'reports', excludeForGuest: true, scope: 'WORKSPACE', section: 'Analytics' },
+  { prefix: '/approvals', permission: 'approval.read', requiredModule: 'approvals', excludeInPersonal: true, excludeForGuest: true, scope: 'TEAM', section: 'Approvals' },
+  { prefix: '/ideas', permission: 'idea.read', requiredModule: 'ideas', excludeForGuest: true, scope: 'OWN', section: 'Ideas' },
+  { prefix: '/clients', permission: 'clients.read', requiredModule: 'clients', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Clients' },
+  { prefix: '/checklists', permission: 'task.read', requiredModule: 'checklists', excludeForGuest: true, scope: 'WORKSPACE', section: 'Checklists' },
+  { prefix: '/my-tasks', permission: 'task.read', requiredModule: 'tasks', scope: 'OWN', section: 'My Tasks' },
+  { prefix: '/today', permission: 'task.read', requiredModule: 'tasks', excludeForGuest: true, scope: 'OWN', section: 'Today' },
+  { prefix: '/upcoming', permission: 'task.read', requiredModule: 'tasks', excludeForGuest: true, scope: 'OWN', section: 'Upcoming' },
+  { prefix: '/overdue', permission: 'task.read', requiredModule: 'tasks', excludeForGuest: true, scope: 'OWN', section: 'Overdue' },
+  { prefix: '/inbox', permission: 'task.read', requiredModule: 'tasks', excludeForGuest: true, scope: 'OWN', section: 'Inbox' },
+  { prefix: '/tasks', permission: 'task.read', requiredModule: 'tasks', scope: 'WORKSPACE', section: 'Tasks' },
+  { prefix: '/projects', permission: 'project.read', requiredModule: 'projects', scope: 'PROJECT', section: 'Projects' },
+  { prefix: '/calendar', permission: 'calendar.view', orPermission: 'task.read', requiredModule: 'calendar', excludeForGuest: true, scope: 'WORKSPACE', section: 'Calendar' },
+  { prefix: '/templates', permission: 'task.read', requiredModule: 'templates', excludeForGuest: true, scope: 'WORKSPACE', section: 'Templates' },
+  { prefix: '/people', permission: 'employees.view', requiredAllPermissions: ['employees.view', 'workspace.members.read'], requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Members & Roles' },
+  { prefix: '/members', permission: 'employees.view', requiredAllPermissions: ['employees.view', 'workspace.members.read'], requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Members & Roles' },
+  { prefix: '/departments', permission: 'departments.view', requiredModule: 'departments', excludeInPersonal: true, excludeForGuest: true, scope: 'DEPARTMENT', section: 'Departments' },
+  { prefix: '/workload', permission: 'workload.read', excludeInPersonal: true, excludeForGuest: true, scope: 'TEAM', section: 'Workload' },
+  { prefix: '/automations/new', permission: 'automation.create', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'New Automation' },
+  { prefix: '/automations', permission: 'automation.read', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Automations' },
+  { prefix: '/activity', permission: 'activity.view', requiredModule: 'activity', excludeForGuest: true, scope: 'WORKSPACE', section: 'Activity' },
+  { prefix: '/archive', permission: 'archive.view', requiredModule: 'tasks', excludeForGuest: true, scope: 'WORKSPACE', section: 'Archive' },
+  { prefix: '/trash', permission: 'trash.view', requiredModule: 'tasks', excludeForGuest: true, scope: 'WORKSPACE', section: 'Trash' },
+  { prefix: '/dashboards', permission: 'dashboard.view', orPermission: 'dashboard.manage', excludeForGuest: true, scope: 'WORKSPACE', section: 'Custom Dashboards' },
+  { prefix: '/dashboard', permission: 'dashboard.view', orPermission: 'workspace.read', scope: 'WORKSPACE', section: 'Dashboard' },
+  { prefix: '/alerts-wallet', permission: 'notifications.manage', orPermissions: ['notifications.logs.view', 'billing.view', 'integrations.read'], excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Notification Command Center' },
+  { prefix: '/integrations/settings', permission: 'integrations.manage', requiredModule: 'integrations', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Integration Settings' },
+  { prefix: '/integrations', permission: 'integrations.read', orPermission: 'integrations.manage', requiredModule: 'integrations', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Integrations' },
+  { prefix: '/settings/tasks', permission: 'settings.update', orPermissions: ['workspace.update', 'task_settings.reminders.manage', 'task_settings.approvals.manage', 'task_settings.checklists.manage', 'task_settings.filters.manage', 'task_settings.workload.manage', 'task_settings.time_tracking.manage', 'task_settings.fields.manage'], requiredModule: 'tasks', excludeForGuest: true, scope: 'WORKSPACE', section: 'Tasks Settings' },
+  { prefix: '/settings/notifications', permission: 'workspace.read', scope: 'WORKSPACE', section: 'Notification Settings' },
+  { prefix: '/settings/locations', permission: 'workspace.read', excludeForGuest: true, scope: 'WORKSPACE', section: 'Saved Locations' },
+  { prefix: '/settings', permission: 'settings.update', orPermission: 'workspace.update', excludeForGuest: true, scope: 'WORKSPACE', section: 'Workspace Settings' },
+  { prefix: '/billing', permission: 'billing.view', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Billing' },
+  { prefix: '/workspaces', permission: 'workspaces.view', excludeForGuest: true, scope: 'WORKSPACE', section: 'Workspaces' },
+  // Account-level routes: retain legitimate signed-in account access without workspace admin privileges
+  { prefix: '/notifications', permission: 'notifications.view', orPermissions: ['notifications.manage', 'workspace.read'], accountLevel: true, scope: 'ACCOUNT', section: 'Notifications' },
+  { prefix: '/support', permission: 'workspace.read', orPermission: 'settings.security', accountLevel: true, scope: 'ACCOUNT', section: 'Support' },
+  { prefix: '/affiliate', permission: 'workspace.read', accountLevel: true, excludeForGuest: true, scope: 'ACCOUNT', section: 'Affiliate Program' },
 ];
 
 export function getRoutePermission(href?: string | null): RouteAccessRule | null {
@@ -100,6 +130,10 @@ export function getRoutePermission(href?: string | null): RouteAccessRule | null
 export function canOpenRoute(href: string | null | undefined, hasPermission: (key: string) => boolean): boolean {
   const rule = getRoutePermission(href);
   if (!rule) return true;
+  if (rule.accountLevel) return true;
+  if (rule.prefix === '/my-workplace') {
+    return resolveFallbackWebMyWorkplaceFeatures({ hasPermission }).workplaceAvailable;
+  }
   // DEC-337: every HRMS page needs hrms.view first, whatever other HRMS keys the person holds.
   if (rule.requiredModule === 'hrms' && !hasPermission('hrms.view')) return false;
   if (rule.requiredAllPermissions?.length) {
@@ -114,6 +148,7 @@ export function canOpenRoute(href: string | null | undefined, hasPermission: (ke
 export interface RouteAccessDecision {
   allowed: boolean;
   section: string;
+  scope?: RouteResourceScope;
   reason?:
     | 'client_only'
     | 'external_client_blocked'
@@ -124,71 +159,94 @@ export interface RouteAccessDecision {
   redirectTo: string;
 }
 
-const ROUTE_MODULE_FALLBACK: Array<{ prefix: string; module: string; section: string; excludeInPersonal?: boolean; excludeForGuest?: boolean }> = [
-  { prefix: '/projects', module: 'projects', section: 'Projects' },
-  { prefix: '/calendar', module: 'calendar', section: 'Calendar', excludeForGuest: true },
-  { prefix: '/my-tasks', module: 'tasks', section: 'My Tasks' },
-  { prefix: '/today', module: 'tasks', section: 'Today', excludeForGuest: true },
-  { prefix: '/upcoming', module: 'tasks', section: 'Upcoming', excludeForGuest: true },
-  { prefix: '/overdue', module: 'tasks', section: 'Overdue', excludeForGuest: true },
-  { prefix: '/inbox', module: 'tasks', section: 'Inbox', excludeForGuest: true },
-  { prefix: '/integrations', module: 'integrations', section: 'Integrations', excludeForGuest: true },
-];
-
 export function evaluateRouteAccess(params: {
   href?: string | null;
   workspaceType?: string | null;
   memberType?: string | null;
   isExternalClientOnly?: boolean;
+  isOwner?: boolean;
+  enabledModules?: readonly string[] | null;
+  memberModuleAccess?: Record<string, boolean> | null;
+  workplaceAvailable?: boolean;
   hasPermission: (key: string) => boolean;
+  hasWorkplacePermission?: (key: string) => boolean;
   isModuleVisible?: (moduleKey: string) => boolean;
 }): RouteAccessDecision {
   const path = (params.href || '').split('?')[0];
   const isClientPortal = path === '/client-portal' || path.startsWith('/client-portal/');
-
-  if (params.isExternalClientOnly) {
-    if (isClientPortal || path === '/account' || path.startsWith('/account/')) {
-      return { allowed: true, section: 'Client Portal', redirectTo: '/client-portal' };
-    }
-    return {
-      allowed: false,
-      section: getRoutePermission(path)?.section || 'Workspace',
-      reason: 'external_client_blocked',
-      redirectTo: '/client-portal',
-    };
-  }
-  if (isClientPortal) {
-    return { allowed: false, section: 'Client Portal', reason: 'client_only', redirectTo: '/dashboard' };
-  }
-
+  const isAccountPortal = path === '/account' || path.startsWith('/account/');
   const rule = getRoutePermission(path);
-  const modFallback = !rule
-    ? ROUTE_MODULE_FALLBACK.find((r) => path === r.prefix || path.startsWith(`${r.prefix}/`))
-    : null;
-  const section = rule?.section || modFallback?.section || 'this page';
-  const requiredModule = rule?.requiredModule || modFallback?.module;
-  const excludeInPersonal = Boolean(rule?.excludeInPersonal || modFallback?.excludeInPersonal);
-  const excludeForGuest = Boolean(rule?.excludeForGuest || modFallback?.excludeForGuest);
+  const section = rule?.section || 'this page';
+  const scope = rule?.scope;
+  const requiredModule = rule?.requiredModule;
+  const excludeInPersonal = Boolean(rule?.excludeInPersonal);
+  const excludeForGuest = Boolean(rule?.excludeForGuest);
 
   const isPersonal = (params.workspaceType || '').toUpperCase() === 'PERSONAL';
   const mType = (params.memberType || '').toUpperCase();
   const isGuest = mType === 'GUEST';
   const isClient = ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(mType);
 
-  if (isClient && !isClientPortal && path !== '/account' && !path.startsWith('/account/') && path !== '/projects' && !path.startsWith('/projects/') && path !== '/tasks' && !path.startsWith('/tasks/') && path !== '/approvals' && !path.startsWith('/approvals/')) {
-    return { allowed: false, section, reason: 'client_only', redirectTo: '/projects' };
+  if (params.isExternalClientOnly) {
+    const allowedAccountRoute = Boolean(rule?.accountLevel && !excludeForGuest);
+    if (isClientPortal || isAccountPortal || allowedAccountRoute) {
+      return { allowed: true, section: isClientPortal ? 'Client Portal' : section, scope: scope || 'CLIENT_PROJECTS', redirectTo: '/client-portal' };
+    }
+    return {
+      allowed: false,
+      section: rule?.section || 'Workspace',
+      scope,
+      reason: 'external_client_blocked',
+      redirectTo: '/client-portal',
+    };
+  }
+  if (isClientPortal) {
+    return { allowed: false, section: 'Client Portal', scope: 'CLIENT_PROJECTS', reason: 'client_only', redirectTo: '/dashboard' };
+  }
+
+  if (rule?.accountLevel) {
+    if (isGuest && excludeForGuest) {
+      return { allowed: false, section, scope, reason: 'guest_excluded', redirectTo: '/dashboard' };
+    }
+    if (isClient && excludeForGuest) {
+      return { allowed: false, section, scope, reason: 'client_only', redirectTo: '/projects' };
+    }
+    return { allowed: true, section, scope, redirectTo: '/dashboard' };
+  }
+
+  if (isClient && !isClientPortal && !isAccountPortal && path !== '/projects' && !path.startsWith('/projects/') && path !== '/tasks' && !path.startsWith('/tasks/') && path !== '/approvals' && !path.startsWith('/approvals/')) {
+    return { allowed: false, section, scope, reason: 'client_only', redirectTo: '/projects' };
   }
   if (isPersonal && excludeInPersonal) {
-    return { allowed: false, section, reason: 'personal_excluded', redirectTo: '/dashboard' };
+    return { allowed: false, section, scope, reason: 'personal_excluded', redirectTo: '/dashboard' };
   }
   if (isGuest && excludeForGuest) {
-    return { allowed: false, section, reason: 'guest_excluded', redirectTo: '/dashboard' };
+    return { allowed: false, section, scope, reason: 'guest_excluded', redirectTo: '/dashboard' };
+  }
+  if (rule?.prefix === '/my-workplace') {
+    const allowedWorkplace =
+      typeof params.workplaceAvailable === 'boolean'
+        ? params.workplaceAvailable
+        : resolveFallbackWebMyWorkplaceFeatures({
+            workspaceType: params.workspaceType,
+            memberType: params.memberType,
+            isExternalClientOnly: params.isExternalClientOnly,
+            isOwner: params.isOwner,
+            enabledModules: params.enabledModules,
+            memberModuleAccess: params.memberModuleAccess,
+            hasPermission: params.hasWorkplacePermission || params.hasPermission,
+            isModuleVisible: params.isModuleVisible,
+          }).workplaceAvailable;
+    if (!allowedWorkplace) {
+      return { allowed: false, section, scope, reason: 'permission_denied', redirectTo: '/dashboard' };
+    }
+    return { allowed: true, section, scope, redirectTo: '/dashboard' };
   }
   if (requiredModule && params.isModuleVisible && !params.isModuleVisible(requiredModule)) {
-    return { allowed: false, section, reason: 'module_disabled', redirectTo: '/dashboard' };
+    return { allowed: false, section, scope, reason: 'module_disabled', redirectTo: '/dashboard' };
   }
   if (!canOpenRoute(path, params.hasPermission)) {
-    return { allowed: false, section, reason: 'permission_denied', redirectTo: '/dashboard' };
+    return { allowed: false, section, scope, reason: 'permission_denied', redirectTo: '/dashboard' };
   }
-  return { allowed: true, section, redirectTo: '/dashboard' };
+  return { allowed: true, section, scope, redirectTo: '/dashboard' };
 }

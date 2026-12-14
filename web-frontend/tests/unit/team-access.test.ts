@@ -13,9 +13,10 @@ describe('Team access in the web app', () => {
       assert.equal(canOpenRoute(`${path}?tab=roles`, () => false), false, path);
       assert.equal(canOpenRoute(path, () => true), true, path);
     }
-    for (const path of ['/dashboard', '/projects/1', '/my-tasks', '/reportsx']) {
-      assert.equal(getRoutePermission(path), null, path);
-    }
+    assert.ok(getRoutePermission('/dashboard'));
+    assert.equal(getRoutePermission('/projects/1')?.permission, 'project.read');
+    assert.equal(getRoutePermission('/my-tasks')?.permission, 'task.read');
+    assert.equal(getRoutePermission('/reportsx'), null, '/reportsx');
   });
 
   it('leaves restricted pages out of a member menu and keeps projects', () => {

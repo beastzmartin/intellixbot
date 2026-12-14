@@ -19,7 +19,8 @@ import dynamic from 'next/dynamic';
 const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
 
 export default function UpcomingPage() {
-  const { activeWorkspace: workspace, activeWorkspaceId, workspaceEpoch } = useWorkspace();
+  const { activeWorkspace: workspace, activeWorkspaceId, workspaceEpoch, hasResolvedContext, isModuleEnabled, hasPermission } = useWorkspace();
+  const canCreateTask = hasResolvedContext && isModuleEnabled('tasks') && hasPermission('task.create');
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -127,10 +128,12 @@ export default function UpcomingPage() {
           </p>
         </div>
 
-        <Button size="sm" onClick={() => setAddTaskOpen(true)} className="self-start sm:self-auto">
-          <Plus className="h-4 w-4" strokeWidth={1.5} />
-          <span>Schedule task</span>
-        </Button>
+        {canCreateTask && (
+          <Button size="sm" onClick={() => setAddTaskOpen(true)} className="self-start sm:self-auto">
+            <Plus className="h-4 w-4" strokeWidth={1.5} />
+            <span>Schedule task</span>
+          </Button>
+        )}
       </header>
 
       {error && (
@@ -158,10 +161,12 @@ export default function UpcomingPage() {
           title="No upcoming tasks scheduled"
           description="Tasks scheduled for tomorrow, this week, or later will appear here"
           action={
-            <Button size="sm" variant="outline" onClick={() => setAddTaskOpen(true)}>
-              <Plus className="h-4 w-4" strokeWidth={1.5} />
-              Schedule a task
-            </Button>
+            canCreateTask ? (
+              <Button size="sm" variant="outline" onClick={() => setAddTaskOpen(true)}>
+                <Plus className="h-4 w-4" strokeWidth={1.5} />
+                Schedule a task
+              </Button>
+            ) : undefined
           }
         />
       ) : (

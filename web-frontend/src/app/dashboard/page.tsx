@@ -6,12 +6,15 @@ import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   Calendar,
+  FolderKanban,
+  Layers,
   LayoutGrid,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Shield,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth/AuthContext';
@@ -42,8 +45,6 @@ import {
   DashboardUnavailableBanner,
 } from '@/components/dashboards/DashboardWidgetShell';
 import { TaskDetailDrawer } from '@/components/tasks/TaskDetailDrawer';
-import { GettingStarted } from '@/components/onboarding/GettingStarted';
-import { AssetImage } from '@/components/ui/AssetImage';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 
 export default function DashboardPage() {
@@ -86,6 +87,7 @@ export default function DashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [checklistDismissed, setChecklistDismissed] = useState(false);
 
   const reqSeqRef = useRef(0);
   const activePerspective = dashboardContext?.activeDashboard || 'MY_WORK';
@@ -95,6 +97,23 @@ export default function DashboardPage() {
       router.replace('/client-portal');
     }
   }, [isExternalClientOnly, router]);
+
+  useEffect(() => {
+    if (!activeWorkspaceId || typeof window === 'undefined') {
+      setChecklistDismissed(false);
+      return;
+    }
+    setChecklistDismissed(
+      localStorage.getItem(`ws_checklist_dismissed:${activeWorkspaceId}`) === '1',
+    );
+  }, [activeWorkspaceId]);
+
+  const dismissChecklist = () => {
+    setChecklistDismissed(true);
+    if (activeWorkspaceId && typeof window !== 'undefined') {
+      localStorage.setItem(`ws_checklist_dismissed:${activeWorkspaceId}`, '1');
+    }
+  };
 
   // Validate deep-link ?view= against server-resolved eligible perspectives
   useEffect(() => {
@@ -195,6 +214,10 @@ export default function DashboardPage() {
         setOverview(data);
       } catch (err: any) {
         if (seq !== reqSeqRef.current) return;
+        if (err?.status === 403 || err?.statusCode === 403 || err?.code === 'DASHBOARD_PERSPECTIVE_FORBIDDEN') {
+          setOverview(null);
+          void refreshContext();
+        }
         setError(err?.message || 'Unable to load authorized dashboard data.');
       } finally {
         if (seq === reqSeqRef.current) {
@@ -232,14 +255,10 @@ export default function DashboardPage() {
       void loadDashboardData(true);
     };
     window.addEventListener('task:created', handleMutation);
-    window.addEventListener('task:updated', handleMutation);
-    window.addEventListener('task:deleted', handleMutation);
     window.addEventListener('atmp:permissions-changed', handlePermChange);
     window.addEventListener('atmp:realtime-reconnected', handleReconnect);
     return () => {
       window.removeEventListener('task:created', handleMutation);
-      window.removeEventListener('task:updated', handleMutation);
-      window.removeEventListener('task:deleted', handleMutation);
       window.removeEventListener('atmp:permissions-changed', handlePermChange);
       window.removeEventListener('atmp:realtime-reconnected', handleReconnect);
     };
@@ -443,15 +462,21 @@ export default function DashboardPage() {
   );
 
   const quickActionIds = overview?.definition?.quickActions || [];
-  // Module on for the workspace and not switched off for this member (memberModuleAccess), plus attendance.create.
   const canCheckInOut = Boolean(
     securityContext?.enabledModules?.includes('attendance') &&
-    (securityContext?.isOwner || securityContext?.memberModuleAccess?.attendance !== false) &&
     (securityContext?.isOwner || securityContext?.effectivePermissions?.includes('attendance.create')),
   );
   const myAtt = overview?.sections?.myAttendance || {};
   const availableWidgetsList =
     resolvedLayout?.availableWidgets || overview?.authorizedWidgets || [];
+
+  const isBrandNewOwner =
+    activeWorkspace?.isOwner &&
+    activePerspective === 'OWNER_OVERVIEW' &&
+    overview &&
+    (overview.summary?.totalTasks ?? 0) === 0 &&
+    (overview.summary?.totalProjects ?? 0) === 0 &&
+    !checklistDismissed;
 
   const configDescriptor = configTarget
     ? availableWidgetsList.find((w) => w.id === configTarget.widgetId) || null
@@ -469,7 +494,7 @@ export default function DashboardPage() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start sm:items-center gap-3.5 min-w-0">
             {overview?.workspaceMeta?.logoUrl ? (
-              <AssetImage
+              <img
                 src={overview.workspaceMeta.logoUrl}
                 alt={activeWorkspace?.name || 'Workspace logo'}
                 className="w-9 h-9 rounded-lg object-cover border border-border shrink-0"
@@ -485,10 +510,9 @@ export default function DashboardPage() {
                 <h1 className="text-xl font-medium text-foreground tracking-tight truncate">
                   {perspectiveLabel}
                 </h1>
-                {securityContext?.designation &&
-                  securityContext.designation !== overview?.context?.role?.name && (
-                    <Badge variant="default">{securityContext.designation}</Badge>
-                  )}
+                {securityContext?.designation && (
+                  <Badge variant="default">{securityContext.designation}</Badge>
+                )}
                 {overview?.context?.role && (
                   <Badge variant="secondary" className="gap-1">
                     <Shield className="h-3 w-3" strokeWidth={1.5} />
@@ -612,13 +636,12 @@ export default function DashboardPage() {
       {/* Layout Notices / Reconciliation / Optimistic Conflict Errors */}
       {layoutNotice && (
         <div
-          className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center justify-between gap-3 ${
-            layoutNotice.type === 'error'
-              ? 'border-destructive/30 bg-destructive/10 text-destructive'
-              : layoutNotice.type === 'warning'
-                ? 'border-warning/30 bg-warning/10 text-warning'
-                : 'border-border bg-surface text-foreground'
-          }`}
+          className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center justify-between gap-3 ${layoutNotice.type === 'error'
+            ? 'border-destructive/30 bg-destructive/10 text-destructive'
+            : layoutNotice.type === 'warning'
+              ? 'border-warning/30 bg-warning/10 text-warning'
+              : 'border-border bg-surface text-foreground'
+            }`}
         >
           <span>{layoutNotice.text}</span>
           <button
@@ -631,8 +654,6 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {activeWorkspaceId && !editMode && <GettingStarted workspaceId={activeWorkspaceId} />}
-
       {/* Global Permission-Scoped Filter Bar */}
       <DashboardFilterBar
         filters={filters}
@@ -644,6 +665,40 @@ export default function DashboardPage() {
         onSaveWithLayout={() => void handleSaveFilters()}
         isSavingFilters={savingLayout}
       />
+
+      {/* Onboarding Checklist for Newly Created Empty Workspaces */}
+      {isBrandNewOwner && (
+        <Card>
+          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-primary-ink" strokeWidth={1.5} />
+                <p className="text-sm font-medium text-foreground">
+                  Setup checklist for {activeWorkspace?.name}
+                </p>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Invite teammates, create your first project, and configure modules to start tracking execution.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Link href="/projects">
+                <Button size="sm" variant="primary" className="gap-1.5 text-xs">
+                  <FolderKanban className="h-3.5 w-3.5" strokeWidth={1.5} /> First project
+                </Button>
+              </Link>
+              <Link href="/people">
+                <Button size="sm" variant="outline" className="gap-1.5 text-xs">
+                  <UserPlus className="h-3.5 w-3.5" strokeWidth={1.5} /> Add person
+                </Button>
+              </Link>
+              <Button size="sm" variant="ghost" onClick={dismissChecklist} className="text-xs">
+                Dismiss
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Error State (Explicit Retry — Never Faked Empty State) */}
       {error && (

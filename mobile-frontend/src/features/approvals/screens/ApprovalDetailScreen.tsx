@@ -9,6 +9,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Image, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
+import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
 import {FlatSection as Section, Notice, TextAction} from '../../../components/Notice';
 import {Button} from '../../../design/components/Button';
@@ -134,10 +135,19 @@ function Link({url}: {url: string}): React.JSX.Element | null {
 export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Element {
   const {approvalId, workspaceId} = route.params;
   const scope = useScope();
+  const sameScope = workspaceId === scope.workspaceId;
+  const canReadTasks = useCapability('tasks.read', scope);
+  const canDecideCap = useCapability('approvals.decide', scope);
+  const canDelegateCap = useCapability('approvals.delegate', scope);
+  const canReassignCap = useCapability('approvals.reassign', scope);
+  const canEscalateCap = useCapability('approvals.escalate', scope);
+  const canOverrideCap = useCapability('approvals.override', scope);
+  const canCancelCap = useCapability('approvals.cancel', scope);
+  const canManageCap = useCapability('approvals.manage', scope);
   const tokens = useTheme();
   const insets = useSafeAreaInsets();
-  const {canRead, query, detail, isFromCache} = useApprovalDetail(scope, approvalId);
-  const lookups = useChangeLookups(detail);
+  const {canRead, query, detail, isFromCache} = useApprovalDetail(scope, approvalId, sameScope);
+  const lookups = useChangeLookups(sameScope ? detail : null);
 
   const [action, setAction] = useState<ActionDef | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -199,6 +209,9 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
   };
 
   const frame = (child: React.ReactNode) => <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>{child}</View>;
+  if (!sameScope) {
+    return frame(<ScreenState kind="denied" message="This approval request belongs to another workspace." />);
+  }
   if (!canRead) {
     return frame(<ScreenState kind="denied" message="You do not have permission to view approvals here." />);
   }
@@ -223,7 +236,37 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
   const task = detail.task;
   const change = proposedChange(detail, lookups);
   const stale = isFromCache || query.data == null || query.error != null;
-  const actions = stale ? {primary: [], more: []} : availableActions(detail);
+  const allowActionKey = (key: ActionDef['key']): boolean => {
+    switch (key) {
+      case 'approve':
+      case 'reject':
+      case 'requestChanges':
+      case 'requestProof':
+        return canDecideCap === 'allowed';
+      case 'delegate':
+        return canDelegateCap === 'allowed';
+      case 'reassign':
+        return canReassignCap === 'allowed';
+      case 'escalate':
+        return canEscalateCap === 'allowed';
+      case 'override':
+        return canOverrideCap === 'allowed';
+      case 'cancel':
+        return canCancelCap === 'allowed';
+      case 'retryActions':
+        return canManageCap === 'allowed';
+      case 'retryBlocked':
+        return canManageCap === 'allowed' || canReassignCap === 'allowed';
+      case 'resubmit':
+      case 'withdraw':
+        return true;
+    }
+  };
+  const rawActions = stale ? {primary: [], more: []} : availableActions(detail);
+  const actions = {
+    primary: rawActions.primary.filter(a => allowActionKey(a.key)),
+    more: rawActions.more.filter(a => allowActionKey(a.key)),
+  };
   const checklistItems = task?.checklists.flatMap(c => c.items) ?? [];
   const requester = detail.requester.displayName ?? 'Member';
   const isOverdue = deadline?.late === true || detail.displayStatus === 'OVERDUE';
@@ -355,22 +398,36 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
 
           {task != null && (
             <Section title="Linked task">
-              <Pressable
-                onPress={() => navigation.navigate('TaskDetail', {taskId: task.id, workspaceId: scope.workspaceId})}
-                accessibilityRole="button"
-                accessibilityLabel={`Open task ${task.title}`}
-                style={styles.link}
-              >
-                <Text variant="bodyMd" color="brand">
-                  {task.taskKey ? `${task.taskKey} · ` : ''}
-                  {task.title}
-                </Text>
-                {task.status?.name != null && (
-                  <Text variant="bodySm" color="secondary">
-                    Task status: {task.status.name}
+              {canReadTasks === 'allowed' ? (
+                <Pressable
+                  onPress={() => navigation.navigate('TaskDetail', {taskId: task.id, workspaceId: scope.workspaceId})}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open task ${task.title}`}
+                  style={styles.link}
+                >
+                  <Text variant="bodyMd" color="brand">
+                    {task.taskKey ? `${task.taskKey} · ` : ''}
+                    {task.title}
                   </Text>
-                )}
-              </Pressable>
+                  {task.status?.name != null && (
+                    <Text variant="bodySm" color="secondary">
+                      Task status: {task.status.name}
+                    </Text>
+                  )}
+                </Pressable>
+              ) : (
+                <View style={styles.link}>
+                  <Text variant="bodyMd" color="secondary">
+                    {task.taskKey ? `${task.taskKey} · ` : ''}
+                    {task.title}
+                  </Text>
+                  <Text variant="caption" color="muted">
+                    {canReadTasks === 'unresolved'
+                      ? 'Verifying task access…'
+                      : 'Linked task details are hidden by your workspace permissions.'}
+                  </Text>
+                </View>
+              )}
             </Section>
           )}
 

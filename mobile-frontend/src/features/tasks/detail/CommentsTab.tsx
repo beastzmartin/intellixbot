@@ -84,11 +84,11 @@ interface Props {
   /** Names of people typing, from comment.typing.changed (self excluded by the caller). */
   typingNames: ReadonlyArray<string>;
   actionCapabilities?: {
-    canComment?: boolean;
-    canDeleteOwnComment?: boolean;
-    canModerateComments?: boolean;
-    canUploadAttachment?: boolean;
-  } | null;
+    canComment?: boolean | undefined;
+    canDeleteOwnComment?: boolean | undefined;
+    canModerateComments?: boolean | undefined;
+    canUploadAttachment?: boolean | undefined;
+  } | null | undefined;
 }
 
 export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabilities}: Props): React.JSX.Element {
@@ -97,12 +97,13 @@ export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabi
   const online = useIsOnline();
   const canRead = useCapability('tasks.discuss.read', scope) === 'allowed';
   const canCommentWs = useCapability('tasks.comment', scope) === 'allowed';
+  const canDeleteOwnWs = useCapability('tasks.comment.deleteOwn', scope) === 'allowed';
   const canModerateWs = useCapability('tasks.comment.moderate', scope) === 'allowed';
   const canAttachWs = useCapability('tasks.attach', scope) === 'allowed';
-  const canComment = canCommentWs && (actionCapabilities?.canComment ?? true);
-  const canDeleteOwnComment = (canCommentWs || canModerateWs) && (actionCapabilities?.canDeleteOwnComment ?? true);
-  const canModerateComments = canModerateWs && (actionCapabilities?.canModerateComments ?? true);
-  const canAttach = canAttachWs && (actionCapabilities?.canUploadAttachment ?? true);
+  const canComment = canCommentWs && (actionCapabilities == null || actionCapabilities.canComment === true);
+  const canDeleteOwnComment = canDeleteOwnWs && (actionCapabilities == null || actionCapabilities.canDeleteOwnComment === true);
+  const canModerateComments = canModerateWs && (actionCapabilities == null || actionCapabilities.canModerateComments === true);
+  const canAttach = canAttachWs && (actionCapabilities == null || actionCapabilities.canUploadAttachment === true);
   const [text, setText] = useState('');
   const [cursor, setCursor] = useState(0);
   const [chosen, setChosen] = useState<ChosenMention[]>([]);
@@ -461,14 +462,14 @@ export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabi
               names={names}
               me={scope.accountId}
               canComment={canComment}
-              canDelete={canModerateComments || (item.authorId === scope.accountId && canDeleteOwnComment)}
+              canDelete={canModerateComments || (scope.accountId !== '' && item.authorId === scope.accountId && canDeleteOwnComment)}
               canModerateDelete={canModerateComments}
               canDeleteOwn={canDeleteOwnComment}
               busy={busyComment === item.id}
               surfaceColor={cardSurface}
               onReply={() => setReplyingTo({id: item.id, author: item.author?.displayName ?? 'Member'})}
               onReact={emoji => void react(item.id, emoji)}
-              onDelete={() => setConfirmDeleteId(item.id)}
+              onDelete={targetId => setConfirmDeleteId(targetId)}
             />
           )}
           ListFooterComponent={
@@ -674,7 +675,7 @@ function CommentItem({
   surfaceColor: string;
   onReply?: (() => void) | undefined;
   onReact: (emoji: string) => void;
-  onDelete: () => void;
+  onDelete: (commentId: string) => void;
   nested?: boolean;
 }): React.JSX.Element {
   const tokens = useTheme();
@@ -761,7 +762,7 @@ function CommentItem({
           </Pressable>
         )}
         {canDelete && (
-          <Pressable onPress={onDelete} disabled={busy} accessibilityRole="button" accessibilityLabel={`Delete comment by ${author}`} style={styles.reaction}>
+          <Pressable onPress={() => onDelete(comment.id)} disabled={busy} accessibilityRole="button" accessibilityLabel={`Delete comment by ${author}`} style={styles.reaction}>
             <Text variant="caption" color="danger">
               Delete
             </Text>
@@ -778,7 +779,7 @@ function CommentItem({
               names={names}
               me={me}
               canComment={false}
-              canDelete={canModerateDelete || (rep.authorId === me && canDeleteOwn)}
+              canDelete={canModerateDelete || (me !== '' && rep.authorId === me && canDeleteOwn)}
               canModerateDelete={canModerateDelete}
               canDeleteOwn={canDeleteOwn}
               busy={busy}

@@ -1344,17 +1344,30 @@ export class HrmsShiftsHolidaysService {
 
   // ======================== WORKFORCE REQUESTS (SWAP / REPLACEMENT / OPEN CLAIM / OVERTIME / WFH / REGULARIZATION) ========================
 
-  async createWorkforceRequest(actorId: string, workspaceId: string, dto: CreateWorkforceRequestDto) {
-    const { scope, isOwner } = await this.access.assertAnyAccess(
-      actorId,
-      workspaceId,
-      [PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY, PermissionKey.ATTENDANCE_CREATE],
-      { write: true, feature: 'hrms_shifts', allowSelfServiceWhenRestricted: true },
-    );
+  async createWorkforceRequest(
+    actorId: string,
+    workspaceId: string,
+    dto: CreateWorkforceRequestDto,
+    internalOpts?: { workplaceSelfService?: boolean },
+  ) {
+    const { scope, isOwner } = internalOpts?.workplaceSelfService
+      ? await this.access
+          .assertWorkplaceSelfServiceAccess(actorId, workspaceId, 'requests', {
+            write: true,
+            requiredAnyPermissions: [PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY, PermissionKey.ATTENDANCE_CREATE],
+          })
+          .then((res) => ({ scope: PermissionScope.OWN, isOwner: res.isOwner }))
+      : await this.access.assertAnyAccess(
+          actorId,
+          workspaceId,
+          [PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY, PermissionKey.ATTENDANCE_CREATE],
+          { write: true, feature: 'hrms_shifts', allowSelfServiceWhenRestricted: true },
+        );
 
-    const emp = dto.employeeId
+    const targetDto = internalOpts?.workplaceSelfService ? { ...dto, employeeId: undefined } : dto;
+    const emp = targetDto.employeeId
       ? await this.prisma.employee.findFirst({
-          where: { id: dto.employeeId, workspaceId, deletedAt: null },
+          where: { id: targetDto.employeeId, workspaceId, deletedAt: null },
           include: { department: true },
         })
       : await this.prisma.employee.findFirst({
@@ -1362,7 +1375,7 @@ export class HrmsShiftsHolidaysService {
           include: { department: true },
         });
     if (!emp) throw new BadRequestException('Employee record required to submit a workforce request.');
-    if (dto.employeeId && emp.userId !== actorId) {
+    if (targetDto.employeeId && emp.userId !== actorId) {
       if (scope === PermissionScope.OWN) {
         throw new ForbiddenException('You can only submit requests for your own employee record.');
       }
@@ -1752,20 +1765,39 @@ export class HrmsShiftsHolidaysService {
     return updated;
   }
 
-  async withdrawWorkforceRequest(actorId: string, workspaceId: string, requestId: string, reason?: string) {
-    await this.access.assertAnyAccess(
-      actorId,
-      workspaceId,
-      [PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY, PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_CREATE],
-      { write: true, feature: 'hrms_shifts' },
-    );
+  async withdrawWorkforceRequest(
+    actorId: string,
+    workspaceId: string,
+    requestId: string,
+    reason?: string,
+    internalOpts?: { workplaceSelfService?: boolean },
+  ) {
+    if (internalOpts?.workplaceSelfService) {
+      await this.access.assertWorkplaceSelfServiceAccess(actorId, workspaceId, 'requests', {
+        write: true,
+        requiredAnyPermissions: [
+          PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY,
+          PermissionKey.ATTENDANCE_CREATE,
+          PermissionKey.HRMS_SHIFTS_MANAGE,
+        ],
+      });
+    } else {
+      await this.access.assertAnyAccess(
+        actorId,
+        workspaceId,
+        [PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY, PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_CREATE],
+        { write: true, feature: 'hrms_shifts' },
+      );
+    }
     const req = await this.prisma.hrmsWorkforceRequest.findFirst({ where: { id: requestId, workspaceId } });
     if (!req) throw new NotFoundException('Workforce request not found.');
     if (req.status !== 'PENDING') {
       throw new BadRequestException(`Only PENDING requests can be withdrawn (current status: ${req.status}).`);
     }
     const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
-    const canManage = await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_SHIFTS_MANAGE);
+    const canManage = internalOpts?.workplaceSelfService
+      ? false
+      : await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_SHIFTS_MANAGE);
     if (req.userId !== actorId && actorEmp?.id !== req.employeeId && !canManage) {
       throw new ForbiddenException('You can only withdraw your own workforce requests.');
     }

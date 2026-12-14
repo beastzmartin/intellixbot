@@ -101,6 +101,7 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   const scope = useScope();
   const [acting, setActing] = useState<string | null>(null);
 
+  const canRead = useCapability('tasks.read');
   const canComplete = useCapability('tasks.complete');
   const canReopen = useCapability('tasks.reopen');
   const canArchive = useCapability('tasks.archive');
@@ -113,11 +114,14 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   const canLabel = useCapability('labels.attach');
   const canManageLabels = useCapability('labels.manage');
 
+  const sameScope = scope != null && route.params.workspaceId === scope.workspaceId;
+  const canReadTask = canRead === 'allowed';
+
   const taskQuery = useScopedQuery({
     scope: scope as NonNullable<typeof scope>, // `enabled` is false whenever scope is null
     key: ['task-detail', taskId],
-    // A link for another workspace never reads here (repo unit 10 per-route check).
-    enabled: scope != null && route.params.workspaceId === scope.workspaceId,
+    // A link for another workspace or without tasks.read never reads here.
+    enabled: sameScope && canReadTask,
     load: useCallback(
       (signal: AbortSignal) => (scope != null ? fetchTaskDetail(scope, taskId, signal) : Promise.resolve(null)),
       [scope, taskId],
@@ -128,7 +132,12 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
     if (taskQuery.data != null) {
       const trashed = taskQuery.data.deletedAt != null;
       const archived = taskQuery.data.isArchived === true;
-      const canEditHeader = canUpdate === 'allowed' && (taskQuery.data.actionCapabilities?.canUpdate ?? true) && !trashed && !archived;
+      const caps = taskQuery.data.actionCapabilities;
+      const canEditHeader =
+        canUpdate === 'allowed' &&
+        !trashed &&
+        !archived &&
+        (caps != null ? caps.canUpdate === true : true);
       const headerButtons = (): React.JSX.Element => (
         <View style={styles.headerActions}>
           {canEditHeader && (
@@ -263,6 +272,21 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
     );
   }
 
+  if (scope != null && !sameScope) {
+    return <ScreenState kind="denied" message="This task belongs to another workspace." />;
+  }
+  if (scope != null && !canReadTask) {
+    return (
+      <ScreenState
+        kind="denied"
+        message={
+          canRead === 'unresolved'
+            ? 'Task access has not been confirmed for this workspace yet.'
+            : 'You do not have permission to view this task.'
+        }
+      />
+    );
+  }
   if (scope == null || taskQuery.status === 'loading') {
     return (
       <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
@@ -303,14 +327,17 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   const projectId = task.projectId ?? task.project?.id ?? null;
   const done = isClosed(task);
   const caps = task.actionCapabilities;
-  const editable = canUpdate === 'allowed' && (caps?.canUpdate ?? true) && !isTrashed && !isArchived;
-  const allowComplete = canComplete === 'allowed' && (caps?.canComplete ?? true);
-  const allowReopen = canReopen === 'allowed' && (caps?.canReopen ?? true);
-  const allowArchive = canArchive === 'allowed' && (caps?.canArchive ?? true);
-  const allowRestore = canRestore === 'allowed' && (caps?.canRestore ?? true);
-  const allowTrash = canTrash === 'allowed' && (caps?.canDelete ?? true);
-  const allowDuplicate = canDuplicate === 'allowed' && (caps?.canDuplicate ?? true);
-  const allowAssign = canAssign === 'allowed' && (caps?.canAssign ?? true);
+  const activeTask = !isTrashed && !isArchived;
+  const capAllows = (flag: boolean | undefined, fallback: boolean): boolean =>
+    caps != null ? flag === true : fallback;
+  const editable = canUpdate === 'allowed' && activeTask && capAllows(caps?.canUpdate, true);
+  const allowComplete = canComplete === 'allowed' && activeTask && !isCompleted && capAllows(caps?.canComplete, true);
+  const allowReopen = canReopen === 'allowed' && activeTask && isCompleted && capAllows(caps?.canReopen, true);
+  const allowArchive = canArchive === 'allowed' && activeTask && capAllows(caps?.canArchive, true);
+  const allowRestore = canRestore === 'allowed' && (isArchived || isTrashed) && capAllows(caps?.canRestore, true);
+  const allowTrash = canTrash === 'allowed' && !isTrashed && capAllows(caps?.canDelete, true);
+  const allowDuplicate = canDuplicate === 'allowed' && !isTrashed && capAllows(caps?.canDuplicate, true);
+  const allowAssign = canAssign === 'allowed' && activeTask && capAllows(caps?.canAssign, true);
   const due = dueLabel(task);
   const assignees = task.assignments ?? [];
 
@@ -377,10 +404,10 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   if (!isTrashed && allowDuplicate) {
     menuItems.push({key: 'duplicate', icon: 'copy', label: 'Duplicate', onPress: () => void duplicate()});
   }
-  if (!isTrashed && canStructure === 'allowed' && (caps?.canUpdate ?? true)) {
+  if (canStructure === 'allowed' && activeTask && capAllows(caps?.canUpdate, true)) {
     menuItems.push({key: 'reparent', icon: 'layers', label: 'Move under another task', onPress: () => setReparenting(true)});
   }
-  if (!isTrashed && canStructure === 'allowed' && (caps?.canUpdate ?? true) && task.parentTaskId != null) {
+  if (canStructure === 'allowed' && activeTask && capAllows(caps?.canUpdate, true) && task.parentTaskId != null) {
     menuItems.push({
       key: 'promote',
       icon: 'external-link',

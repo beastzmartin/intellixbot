@@ -44,7 +44,19 @@ function OAuthResult() {
   );
 }
 
-function Row({ c, onOpen, onAction, busy }: { c: Connection; onOpen: () => void; onAction: (kind: 'test' | 'toggle') => void; busy: string | null }) {
+function Row({
+  c,
+  canConfigure,
+  onOpen,
+  onAction,
+  busy,
+}: {
+  c: Connection;
+  canConfigure: boolean;
+  onOpen: () => void;
+  onAction: (kind: 'test' | 'toggle') => void;
+  busy: string | null;
+}) {
   return (
     <tr className="border-b border-border last:border-0">
       <td className="py-3 pl-4 pr-3">
@@ -70,14 +82,18 @@ function Row({ c, onOpen, onAction, busy }: { c: Connection; onOpen: () => void;
       </td>
       <td className="py-3 pl-3 pr-4 text-right">
         <div className="flex justify-end gap-1">
-          <Button size="sm" variant="ghost" loading={busy === `test:${c.id}`} onClick={() => onAction('test')}>
-            Test
-          </Button>
-          <Button size="sm" variant="ghost" loading={busy === `toggle:${c.id}`} onClick={() => onAction('toggle')}>
-            {c.isEnabled ? 'Pause' : 'Resume'}
-          </Button>
+          {canConfigure && (
+            <>
+              <Button size="sm" variant="ghost" loading={busy === `test:${c.id}`} onClick={() => onAction('test')}>
+                Test
+              </Button>
+              <Button size="sm" variant="ghost" loading={busy === `toggle:${c.id}`} onClick={() => onAction('toggle')}>
+                {c.isEnabled ? 'Pause' : 'Resume'}
+              </Button>
+            </>
+          )}
           <Button size="sm" variant="outline" onClick={onOpen}>
-            Manage
+            {canConfigure ? 'Manage' : 'Details'}
           </Button>
         </div>
       </td>
@@ -178,9 +194,20 @@ function ConnectedList() {
               </tr>
             </thead>
             <tbody>
-              {connections.map((c) => (
-                <Row key={c.id} c={c} busy={busy} onAction={(k) => void act(c, k)} onOpen={() => setOpen({ provider: c.providerKey, connectionId: c.id })} />
-              ))}
+              {connections.map((c) => {
+                const catalogItem = catalog?.find((item) => item.key === c.providerKey);
+                const canConfigure = c.scope === 'PERSONAL' ? true : Boolean(catalogItem?.canConfigure);
+                return (
+                  <Row
+                    key={c.id}
+                    c={c}
+                    canConfigure={canConfigure}
+                    busy={busy}
+                    onAction={(k) => void act(c, k)}
+                    onOpen={() => setOpen({ provider: c.providerKey, connectionId: c.id })}
+                  />
+                );
+              })}
             </tbody>
           </table>
         </div>

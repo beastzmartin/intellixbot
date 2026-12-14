@@ -33,7 +33,7 @@ const REACTION_EMOJIS = ['👍', '❤️', '🎉', '👀', '🚀'];
 
 export function ProjectCommentsTab({
   projectId,
-  canComment = true,
+  canComment = false,
   canModerate = false,
   onCountChanged,
 }: ProjectCommentsTabProps) {

@@ -84,7 +84,16 @@ export const ROUTE_TO_MODULE: Array<{ prefix: string; module: WorkspaceModuleKey
   { prefix: '/templates', module: 'templates' },
   { prefix: '/checklists', module: 'checklists' },
   { prefix: '/projects', module: 'projects' },
-  { prefix: '/integrations/settings', module: 'integrations' },
+  { prefix: '/my-tasks', module: 'tasks' },
+  { prefix: '/today', module: 'tasks' },
+  { prefix: '/upcoming', module: 'tasks' },
+  { prefix: '/overdue', module: 'tasks' },
+  { prefix: '/inbox', module: 'tasks' },
+  { prefix: '/archive', module: 'tasks' },
+  { prefix: '/trash', module: 'tasks' },
+  { prefix: '/settings/tasks', module: 'tasks' },
+  { prefix: '/tasks', module: 'tasks' },
+  { prefix: '/integrations', module: 'integrations' },
 ];
 
 export function isWorkspaceModuleVisible(params: {

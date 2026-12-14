@@ -265,7 +265,7 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
             <Text variant="codeRegular" style={styles.entryDuration}>
               {entry.durationSeconds != null ? formatDuration(entry.durationSeconds) : '—'}
             </Text>
-            {(canManageOthers === 'allowed' || entry.userId === scope.accountId) && (
+            {(canManageOthers === 'allowed' || (canTrack === 'allowed' && scope.accountId !== '' && entry.userId === scope.accountId)) && (
               <Pressable
                 onPress={() => setConfirmDeleteId(entry.id)}
                 disabled={acting != null}

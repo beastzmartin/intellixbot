@@ -123,6 +123,36 @@ export class HrmsPayrollPdfService {
       throw new ForbiddenException({ code: 'PAYSLIP_ACCESS_DENIED', message: 'You are not authorized to download this payslip.' });
     }
 
+    return this.renderPayslipPdfFromRecord(actorId, workspaceId, payslip, reqMeta);
+  }
+
+  /** Renders a verified own published payslip PDF for My Workplace self-service after caller authorization. */
+  async generateSelfPayslipPdfForEmployee(
+    actorId: string,
+    workspaceId: string,
+    employeeId: string,
+    payslipId: string,
+    reqMeta?: { ipAddress?: string | null; userAgent?: string | null },
+  ): Promise<{ filename: string; buffer: Buffer }> {
+    const payslip = await this.prisma.hrmsPayslip.findFirst({
+      where: { id: payslipId, workspaceId, employeeId, isPublished: true },
+      include: { employee: { select: { id: true, userId: true, employeeCode: true, fullName: true } } },
+    });
+    if (!payslip) {
+      throw new NotFoundException({
+        code: 'PAYSLIP_NOT_FOUND',
+        message: 'Published payslip not found for your employee profile.',
+      });
+    }
+    return this.renderPayslipPdfFromRecord(actorId, workspaceId, payslip, reqMeta);
+  }
+
+  private async renderPayslipPdfFromRecord(
+    actorId: string,
+    workspaceId: string,
+    payslip: any,
+    reqMeta?: { ipAddress?: string | null; userAgent?: string | null },
+  ): Promise<{ filename: string; buffer: Buffer }> {
     const snap = this.runs.openPayrollJson<any>(workspaceId, 'payslip', payslip.id, payslip.snapshotEncrypted);
     if (!snap) throw new NotFoundException({ code: 'PAYSLIP_SNAPSHOT_UNAVAILABLE', message: 'Payslip snapshot could not be opened.' });
 

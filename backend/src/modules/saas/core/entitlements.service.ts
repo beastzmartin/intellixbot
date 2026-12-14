@@ -194,6 +194,24 @@ function featureFor(permission: string): string | null {
   if (permission === 'hrms.automation.manage') {
     return 'hrms_automation';
   }
+  if (permission === 'workplace.profile.view' || permission === 'workplace.profile.edit') {
+    return 'hrms_directory';
+  }
+  if (permission === 'workplace.shifts.view') {
+    return 'hrms_shifts';
+  }
+  if (permission === 'workplace.documents.view') {
+    return 'hrms_documents';
+  }
+  if (permission === 'workplace.assets.view') {
+    return 'hrms_assets';
+  }
+  if (permission === 'workplace.onboarding.view') {
+    return 'hrms_onboarding';
+  }
+  if (permission === 'workplace.learning.view') {
+    return 'hrms_learning';
+  }
   return null;
 }
 

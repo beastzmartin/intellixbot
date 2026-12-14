@@ -7,6 +7,7 @@ import { HrmsLifecycleController } from './controllers/hrms-lifecycle.controller
 import { HrmsPayrollController } from './controllers/hrms-payroll.controller';
 import { HrmsPortalAdminController } from './controllers/hrms-portal-admin.controller';
 import { HrmsPublicCareersController } from './controllers/hrms-public-careers.controller';
+import { MyWorkplaceController } from './controllers/my-workplace.controller';
 import { HrmsAccessService } from './services/hrms-access.service';
 import { HrmsAnalyticsService } from './services/hrms-analytics.service';
 import { HrmsAssetsHelpdeskService } from './services/hrms-assets-helpdesk.service';
@@ -34,6 +35,7 @@ import { HrmsShiftsHolidaysService } from './services/hrms-shifts-holidays.servi
 import { HrmsStatutoryService } from './services/hrms-statutory.service';
 import { HrmsWorkforceCoordinatorService } from './services/hrms-workforce-coordinator.service';
 import { HrmsWorkforceIntegrationService } from './services/hrms-workforce-integration.service';
+import { MyWorkplaceService } from './services/my-workplace.service';
 
 @Module({
   imports: [AuthModule, HrModule, forwardRef(() => ApprovalsModule)],
@@ -43,6 +45,7 @@ import { HrmsWorkforceIntegrationService } from './services/hrms-workforce-integ
     HrmsLifecycleController,
     HrmsPortalAdminController,
     HrmsPublicCareersController,
+    MyWorkplaceController,
   ],
   providers: [
     HrmsAccessService,
@@ -72,6 +75,7 @@ import { HrmsWorkforceIntegrationService } from './services/hrms-workforce-integ
     HrmsSchedulingService,
     HrmsWorkforceCoordinatorService,
     HrmsWorkforceIntegrationService,
+    MyWorkplaceService,
   ],
   exports: [
     HrmsAccessService,
@@ -100,6 +104,7 @@ import { HrmsWorkforceIntegrationService } from './services/hrms-workforce-integ
     HrmsAutomationService,
     HrmsAttendancePeriodService,
     HrmsWorkforceIntegrationService,
+    MyWorkplaceService,
   ],
 })
 export class HrmsModule {}

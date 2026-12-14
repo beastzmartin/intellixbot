@@ -244,14 +244,26 @@ export function TeamDetailScreen({route}: NativeStackScreenProps<DirectoryStackP
   const scope = useScope();
   const capability = useCapability('directory.teams');
   const sameScope = route.params.organizationId === scope.organizationId;
+  const allowed = capability === 'allowed';
   const q = useScopedQuery({
     scope,
     key: ['team', route.params.teamId],
-    enabled: capability !== 'denied' && sameScope,
+    enabled: allowed && sameScope,
     load: signal => loadTeam(scope, route.params.teamId, signal),
   });
   if (!sameScope) {return <NotInThisWorkspace />;}
-  if (capability === 'denied') {return <ScreenState kind="denied" />;}
+  if (!allowed) {
+    return (
+      <ScreenState
+        kind="denied"
+        message={
+          capability === 'unresolved'
+            ? 'Team access has not been confirmed for this organization yet.'
+            : null
+        }
+      />
+    );
+  }
   if (q.data == null) {
     return <ScreenState kind={q.status === 'ready' || q.status === 'disabled' ? 'error' : q.status} message={q.error} onRetry={q.refresh} />;
   }

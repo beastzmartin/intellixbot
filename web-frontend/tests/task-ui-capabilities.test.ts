@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const WEB_ROOT = path.resolve(__dirname, '..');
+const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('TaskDetailDrawer opens real TaskProofModal on Submit Proof instead of governance notice stub', () => {
   const drawer = fs.readFileSync(path.join(WEB_ROOT, 'src/components/tasks/TaskDetailDrawer.tsx'), 'utf8');

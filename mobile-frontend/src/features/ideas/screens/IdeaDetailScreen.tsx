@@ -89,11 +89,12 @@ function EditCommentSheet({initial, busy, onClose, onSave}: {initial: string; bu
 export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element {
   const {ideaId, workspaceId} = route.params;
   const scope = useScope();
+  const sameScope = workspaceId === scope.workspaceId;
   const tokens = useTheme();
   const insets = useSafeAreaInsets();
   const canUseAi = useCapability('ai.ideas', scope) === 'allowed';
   const {canRead, query, comments, idea, isFromCache} = useIdeaDetail(scope, ideaId);
-  const enabled = canRead && idea != null;
+  const enabled = sameScope && canRead && idea != null;
 
   const [tab, setTab] = useState<'COMMENT' | 'SUGGESTION'>('COMMENT');
   const [sheet, setSheet] = useState<SheetState>(null);
@@ -150,6 +151,9 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
   }, [workspaceId, scope.workspaceId, navigation]);
 
   const frame = (child: React.ReactNode) => <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>{child}</View>;
+  if (!sameScope) {
+    return frame(<ScreenState kind="denied" message="This idea belongs to another workspace." />);
+  }
   if (!canRead) {
     return frame(<ScreenState kind="denied" message="You do not have access to ideas here." />);
   }

@@ -69,12 +69,14 @@ function availabilitySemantic(state: string): StatusSemantic {
 export function MobileTeamFieldBoardPanel({
   scope,
   online,
+  canView = true,
   canApprove,
   dayKey,
   onRefreshed,
 }: {
   scope: ConfirmedScope;
   online: boolean;
+  canView?: boolean;
   canApprove: boolean;
   dayKey: string;
   onRefreshed: () => void;
@@ -92,14 +94,14 @@ export function MobileTeamFieldBoardPanel({
   const boardQ = useScopedQuery({
     scope,
     key: ['attendance', 'team-field-board', dayKey],
-    enabled: online,
+    enabled: online && canView,
     load: useCallback((signal: AbortSignal) => fetchFieldBoardMobile(scope, {date: dayKey}, signal), [scope, dayKey]),
   });
 
   const authsQ = useScopedQuery({
     scope,
     key: ['attendance', 'team-field-pending-auths'],
-    enabled: online,
+    enabled: online && canView,
     load: useCallback((signal: AbortSignal) => fetchFieldAuthorizationsMobile(scope, {status: 'PENDING_APPROVAL'}, signal), [scope]),
   });
 

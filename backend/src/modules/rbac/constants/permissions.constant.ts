@@ -418,6 +418,16 @@ export enum PermissionKey {
   HRMS_ANALYTICS_VIEW = 'hrms.analytics.view',
   HRMS_ANALYTICS_EXPORT = 'hrms.analytics.export',
   HRMS_AUTOMATION_MANAGE = 'hrms.automation.manage',
+
+  // My Workplace (Employee Self-Service — governed independently of administrative HRMS access)
+  WORKPLACE_PROFILE_VIEW = 'workplace.profile.view',
+  WORKPLACE_PROFILE_EDIT = 'workplace.profile.edit',
+  WORKPLACE_SHIFTS_VIEW = 'workplace.shifts.view',
+  WORKPLACE_HOLIDAYS_VIEW = 'workplace.holidays.view',
+  WORKPLACE_ASSETS_VIEW = 'workplace.assets.view',
+  WORKPLACE_DOCUMENTS_VIEW = 'workplace.documents.view',
+  WORKPLACE_ONBOARDING_VIEW = 'workplace.onboarding.view',
+  WORKPLACE_LEARNING_VIEW = 'workplace.learning.view',
 }
 
 export type PermissionCategory =
@@ -457,7 +467,8 @@ export type PermissionCategory =
   | 'INTEGRATIONS'
   | 'AI'
   | 'LOCATION'
-  | 'HRMS';
+  | 'HRMS'
+  | 'WORKPLACE';
 
 export interface PermissionDefinition {
   key: PermissionKey;
@@ -841,6 +852,16 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   def(PermissionKey.HRMS_ANALYTICS_VIEW, 'View HR Analytics & Workforce Insights', 'View scoped workforce headcount, turnover, leave, recruitment, learning, and HR analytics dashboards', 'HRMS', 'HRMS', 'Analytics View'),
   def(PermissionKey.HRMS_ANALYTICS_EXPORT, 'Export HR Reports (PDF/CSV/XLSX)', 'Run custom HR report builder queries and download branded PDF, CSV, or Excel exports within scope', 'HRMS', 'HRMS', 'Analytics Export'),
   def(PermissionKey.HRMS_AUTOMATION_MANAGE, 'Manage HR Automation & Notification Sweeps', 'Configure HR lifecycle reminder rules, trigger manual sweeps, inspect delivery logs, and retry failed notifications', 'HRMS', 'HRMS', 'Automation Manage'),
+
+  // My Workplace (Employee Self-Service)
+  def(PermissionKey.WORKPLACE_PROFILE_VIEW, 'View Own Employee Profile', 'Self-service access to own non-confidential employee profile and employment summary', 'WORKPLACE', 'My Workplace', 'Profile View'),
+  def(PermissionKey.WORKPLACE_PROFILE_EDIT, 'Update Own Permitted Profile & Requests', 'Edit allowed personal/emergency contact fields and submit profile correction requests', 'WORKPLACE', 'My Workplace', 'Profile Edit'),
+  def(PermissionKey.WORKPLACE_SHIFTS_VIEW, 'View Own Shifts & Work Schedule', 'Self-service view of own assigned shifts and personal schedule without team roster access', 'WORKPLACE', 'My Workplace', 'Shifts View'),
+  def(PermissionKey.WORKPLACE_HOLIDAYS_VIEW, 'View Company Holidays', 'View published company and regional holiday calendars applicable to self', 'WORKPLACE', 'My Workplace', 'Holidays View'),
+  def(PermissionKey.WORKPLACE_ASSETS_VIEW, 'View Own Assigned Assets', 'View and acknowledge company equipment and assets assigned to self', 'WORKPLACE', 'My Workplace', 'Assets View'),
+  def(PermissionKey.WORKPLACE_DOCUMENTS_VIEW, 'View Own Employee Documents', 'View, download, and acknowledge own non-confidential employment documents', 'WORKPLACE', 'My Workplace', 'Documents View'),
+  def(PermissionKey.WORKPLACE_ONBOARDING_VIEW, 'View & Complete Own Onboarding', 'View own onboarding plan and complete assigned employee onboarding tasks', 'WORKPLACE', 'My Workplace', 'Onboarding View'),
+  def(PermissionKey.WORKPLACE_LEARNING_VIEW, 'View Own Training & Skills', 'View own training enrollments, progress, and personal skill profile', 'WORKPLACE', 'My Workplace', 'Learning View'),
 ];
 
 /**
@@ -2059,6 +2080,7 @@ export function getDefaultRolePermissionScope(
   permissionKey: PermissionKey | string,
 ): PermissionScope {
   if (
+    permissionKey.startsWith('workplace.') ||
     permissionKey === PermissionKey.HRMS_PAYSLIPS_SELF_VIEW ||
     permissionKey === PermissionKey.HRMS_EXPENSES_APPLY ||
     permissionKey === PermissionKey.HRMS_HELPDESK_SUBMIT ||

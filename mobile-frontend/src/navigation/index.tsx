@@ -72,18 +72,18 @@ function withMountedScope(Component: React.ComponentType): React.ComponentType {
   function Scoped(): React.JSX.Element | null {
     const shell = useShellState();
     const [mounted] = useState(shell.phase === 'ready' ? shell.scope : null);
-    if (mounted == null) {
+    if (
+      mounted == null ||
+      shell.phase !== 'ready' ||
+      shell.scope.epoch !== mounted.epoch ||
+      shell.scope.accountId !== mounted.accountId ||
+      shell.scope.workspaceId !== mounted.workspaceId
+    ) {
+      // Never render protected content from a previous workspace or revoked scope during transitions.
       return null;
     }
-    const currentValue =
-      shell.phase === 'ready' &&
-      shell.scope.epoch === mounted.epoch &&
-      shell.scope.accountId === mounted.accountId &&
-      shell.scope.workspaceId === mounted.workspaceId
-        ? shell.scope
-        : mounted;
     return (
-      <ScopeContext.Provider value={currentValue}>
+      <ScopeContext.Provider value={shell.scope}>
         <Component />
       </ScopeContext.Provider>
     );

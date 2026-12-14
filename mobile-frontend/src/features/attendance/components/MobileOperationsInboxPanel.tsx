@@ -34,6 +34,7 @@ export interface MobileOperationsInboxPanelProps {
   scope: ConfirmedScope;
   online: boolean;
   canApprove: boolean;
+  canEdit?: boolean;
   items: ReadonlyArray<MobileUnifiedApprovalItem>;
   missingPunches: MobileMissingPunchQueue['items'];
   tab: 'PENDING' | 'MISSING' | 'HISTORY';
@@ -45,6 +46,7 @@ export function MobileOperationsInboxPanel({
   scope,
   online,
   canApprove,
+  canEdit = false,
   items,
   missingPunches,
   tab,
@@ -165,11 +167,13 @@ export function MobileOperationsInboxPanel({
     }
   };
 
+  const canResolveMissing = canApprove || canEdit;
+
   const handleMissingResolve = async (
     mp: MobileMissingPunchQueue['items'][number],
     action: 'APPLY_FIX' | 'REQUEST_CLARIFICATION' | 'SUBMIT_REGULARIZATION',
   ): Promise<void> => {
-    if (!online || busy) {
+    if (!online || busy || !canResolveMissing) {
       return;
     }
     setBusy(true);
@@ -261,63 +265,65 @@ export function MobileOperationsInboxPanel({
                       : ''}
                   </Text>
                 )}
-                <View style={styles.timeOverrideRow}>
-                  <Pressable
-                    onPress={() => setEditingMissingId(mp.recordId)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Pick custom check-out time for ${mp.fullName}`}
-                    style={({pressed}) => [
-                      styles.timeOverridePicker,
-                      {backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary},
-                    ]}
-                  >
-                    <View>
-                      <Text variant="caption" color="secondary">Custom check-out override (optional)</Text>
-                      <Text variant="numericTabular">
-                        {missingTimes[mp.recordId] ? missingTimes[mp.recordId] : 'Use suggested time'}
-                      </Text>
+                {canResolveMissing && (
+                  <>
+                    <View style={styles.timeOverrideRow}>
+                      <Pressable
+                        onPress={() => setEditingMissingId(mp.recordId)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Pick custom check-out time for ${mp.fullName}`}
+                        style={({pressed}) => [
+                          styles.timeOverridePicker,
+                          {backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary},
+                        ]}
+                      >
+                        <View>
+                          <Text variant="caption" color="secondary">Custom check-out override (optional)</Text>
+                          <Text variant="numericTabular">
+                            {missingTimes[mp.recordId] ? missingTimes[mp.recordId] : 'Use suggested time'}
+                          </Text>
+                        </View>
+                        <Icon name="clock" size={16} color={tokens.textMuted} />
+                      </Pressable>
+                      {missingTimes[mp.recordId] != null && missingTimes[mp.recordId] !== '' && (
+                        <Button
+                          label="Clear"
+                          size="sm"
+                          variant="ghost"
+                          onPress={() =>
+                            setMissingTimes(prev => {
+                              const next = {...prev};
+                              delete next[mp.recordId];
+                              return next;
+                            })
+                          }
+                        />
+                      )}
                     </View>
-                    <Icon name="clock" size={16} color={tokens.textMuted} />
-                  </Pressable>
-                  {missingTimes[mp.recordId] != null && missingTimes[mp.recordId] !== '' && (
-                    <Button
-                      label="Clear"
-                      size="sm"
-                      variant="ghost"
-                      onPress={() =>
-                        setMissingTimes(prev => {
-                          const next = {...prev};
-                          delete next[mp.recordId];
-                          return next;
-                        })
-                      }
-                    />
-                  )}
-                </View>
-                <View style={styles.row}>
-                  {canApprove && (
-                    <Button
-                      label="Apply fix"
-                      size="sm"
-                      disabled={!online || busy}
-                      onPress={() => void handleMissingResolve(mp, 'APPLY_FIX')}
-                    />
-                  )}
-                  <Button
-                    label="Ask clarification"
-                    size="sm"
-                    variant="secondary"
-                    disabled={!online || busy}
-                    onPress={() => void handleMissingResolve(mp, 'REQUEST_CLARIFICATION')}
-                  />
-                  <Button
-                    label="Regularize"
-                    size="sm"
-                    variant="ghost"
-                    disabled={!online || busy}
-                    onPress={() => void handleMissingResolve(mp, 'SUBMIT_REGULARIZATION')}
-                  />
-                </View>
+                    <View style={styles.row}>
+                      <Button
+                        label="Apply fix"
+                        size="sm"
+                        disabled={!online || busy}
+                        onPress={() => void handleMissingResolve(mp, 'APPLY_FIX')}
+                      />
+                      <Button
+                        label="Ask clarification"
+                        size="sm"
+                        variant="secondary"
+                        disabled={!online || busy}
+                        onPress={() => void handleMissingResolve(mp, 'REQUEST_CLARIFICATION')}
+                      />
+                      <Button
+                        label="Regularize"
+                        size="sm"
+                        variant="ghost"
+                        disabled={!online || busy}
+                        onPress={() => void handleMissingResolve(mp, 'SUBMIT_REGULARIZATION')}
+                      />
+                    </View>
+                  </>
+                )}
               </View>
             ))
           )}
@@ -509,7 +515,13 @@ export function MobileOperationsInboxPanel({
               </View>
             )}
 
-            {canApprove && tab !== 'HISTORY' && !detail?.actionsAllowed?.selfApprovalBlocked && (
+            {canApprove &&
+              tab !== 'HISTORY' &&
+              detail?.actionsAllowed?.selfApprovalBlocked !== true &&
+              (detail?.actionsAllowed == null ||
+                detail.actionsAllowed.canApprove !== false ||
+                detail.actionsAllowed.canReject !== false ||
+                detail.actionsAllowed.canRequestChanges !== false) && (
               <>
                 <TextField
                   label="Decision comment"
@@ -518,35 +530,43 @@ export function MobileOperationsInboxPanel({
                   placeholder="Approval or rejection remarks..."
                 />
                 <View style={styles.modalBtns}>
-                  <Button
-                    label="Approve"
-                    size="sm"
-                    variant="primary"
-                    loading={busy}
-                    disabled={!online || busy}
-                    onPress={() => void handleDecision('APPROVE')}
-                  />
-                  <Button
-                    label="Request proof"
-                    size="sm"
-                    variant="secondary"
-                    disabled={!online || busy}
-                    onPress={() => void handleDecision('REQUEST_PROOF')}
-                  />
-                  <Button
-                    label="Ask changes"
-                    size="sm"
-                    variant="secondary"
-                    disabled={!online || busy}
-                    onPress={() => void handleDecision('REQUEST_CHANGES')}
-                  />
-                  <Button
-                    label="Reject"
-                    size="sm"
-                    variant="destructive"
-                    disabled={!online || busy}
-                    onPress={() => void handleDecision('REJECT')}
-                  />
+                  {detail?.actionsAllowed?.canApprove !== false && (
+                    <Button
+                      label="Approve"
+                      size="sm"
+                      variant="primary"
+                      loading={busy}
+                      disabled={!online || busy}
+                      onPress={() => void handleDecision('APPROVE')}
+                    />
+                  )}
+                  {detail?.actionsAllowed?.canRequestChanges !== false && (
+                    <>
+                      <Button
+                        label="Request proof"
+                        size="sm"
+                        variant="secondary"
+                        disabled={!online || busy}
+                        onPress={() => void handleDecision('REQUEST_PROOF')}
+                      />
+                      <Button
+                        label="Ask changes"
+                        size="sm"
+                        variant="secondary"
+                        disabled={!online || busy}
+                        onPress={() => void handleDecision('REQUEST_CHANGES')}
+                      />
+                    </>
+                  )}
+                  {detail?.actionsAllowed?.canReject !== false && (
+                    <Button
+                      label="Reject"
+                      size="sm"
+                      variant="destructive"
+                      disabled={!online || busy}
+                      onPress={() => void handleDecision('REJECT')}
+                    />
+                  )}
                 </View>
               </>
             )}

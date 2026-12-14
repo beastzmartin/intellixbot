@@ -489,6 +489,37 @@ export class HrmsSelfServiceService {
         }
       : null;
 
+    const canAny = async (keys: PermissionKey[]) => {
+      if (isOwner) return true;
+      for (const k of keys) {
+        if (await this.access.hasPermission(actorId, workspaceId, k)) return true;
+      }
+      return false;
+    };
+    const [
+      canCompView,
+      canPayslipsView,
+      canExpensesView,
+      canHelpdeskView,
+      canAssetsView,
+      canDocsView,
+      canPoliciesView,
+      canOnboardingView,
+      canLearningView,
+      canPerfView,
+    ] = await Promise.all([
+      canAny([PermissionKey.HRMS_COMPENSATION_VIEW]),
+      canAny([PermissionKey.HRMS_PAYSLIPS_SELF_VIEW, PermissionKey.HRMS_PAYROLL_VIEW]),
+      canAny([PermissionKey.HRMS_EXPENSES_APPLY]),
+      canAny([PermissionKey.HRMS_HELPDESK_SUBMIT, PermissionKey.HRMS_HELPDESK_MANAGE]),
+      canAny([PermissionKey.WORKPLACE_ASSETS_VIEW, PermissionKey.HRMS_ASSETS_VIEW]),
+      canAny([PermissionKey.WORKPLACE_DOCUMENTS_VIEW, PermissionKey.HRMS_DOCUMENTS_VIEW]),
+      canAny([PermissionKey.HRMS_POLICIES_VIEW]),
+      canAny([PermissionKey.WORKPLACE_ONBOARDING_VIEW, PermissionKey.HRMS_ONBOARDING_VIEW]),
+      canAny([PermissionKey.WORKPLACE_LEARNING_VIEW, PermissionKey.HRMS_LEARNING_VIEW]),
+      canAny([PermissionKey.HRMS_PERFORMANCE_VIEW]),
+    ]);
+
     return {
       subscription: state,
       fiscalYear,
@@ -576,21 +607,25 @@ export class HrmsSelfServiceService {
       recentAttendance,
       recentPunchEvents,
       currentPeriodStatus: currentPeriodStatus || null,
-      compensationSummary,
-      payslips,
-      taxDeclarations,
-      expenses,
-      tickets: tickets.map((t) => ({
-        ...t,
-        messagesJson: Array.isArray(t.messagesJson) ? (t.messagesJson as any[]).filter((m) => !m.isInternalNote) : [],
-      })),
-      assignedAssets,
-      documents,
-      pendingPolicies,
-      onboardingPlans,
-      goals,
-      reviews,
-      enrollments,
+      compensationSummary: canCompView || (revealSalary && canPayslipsView) ? compensationSummary : null,
+      payslips: canPayslipsView ? payslips : [],
+      taxDeclarations: canPayslipsView ? taxDeclarations : [],
+      expenses: canExpensesView ? expenses : [],
+      tickets: canHelpdeskView
+        ? tickets.map((t) => ({
+            ...t,
+            messagesJson: Array.isArray(t.messagesJson) ? (t.messagesJson as any[]).filter((m) => !m.isInternalNote) : [],
+          }))
+        : [],
+      assignedAssets: canAssetsView ? assignedAssets : [],
+      documents: canDocsView
+        ? documents.filter((d: any) => !d.isConfidential && d.visibility === 'EMPLOYEE_AND_HR')
+        : [],
+      pendingPolicies: canPoliciesView ? pendingPolicies : [],
+      onboardingPlans: canOnboardingView ? onboardingPlans : [],
+      goals: canPerfView ? goals : [],
+      reviews: canPerfView ? reviews : [],
+      enrollments: canLearningView ? enrollments : [],
       correctionRequests: correctionRequests.map((c) => ({
         id: c.id,
         requestNumber: c.requestNumber,

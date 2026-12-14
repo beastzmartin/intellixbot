@@ -156,11 +156,15 @@ describe('More hub: member persona', () => {
     expect(dir?.destination).toEqual({kind: 'more', screen: 'HrmsDirectory'});
   });
 
-  it('reaches Directory (Teams) with team.read even when the organization answer is not settled yet', () => {
+  it('keeps Directory hidden until organization Teams read access is explicitly allowed', () => {
     const teamsOnly = scope({grants: new Set(['workspace.read', 'task.read']), enabledModules: ['tasks']});
-    const dir = hub(teamsOnly).find(g => g.id === 'people')?.items.find(i => i.key === 'directory');
-    expect(dir?.destination).toEqual({kind: 'more', screen: 'DirectoryHome'});
-    // Once the server refused the Teams read, Directory is not offered any more.
+    // Fail-closed: unresolved organization answer never grants Directory access.
+    expect(hub(teamsOnly).find(g => g.id === 'people')?.items.some(i => i.key === 'directory') ?? false).toBe(false);
+    // Explicitly allowed Teams access exposes Directory targeting the teams tab only.
+    const allowedTeams = new Map([[organizationAnswerKey('acc_1', 'org_1', 'directory.teams'), 'allowed' as const]]);
+    const dir = hub(teamsOnly, 'tasks', allowedTeams).find(g => g.id === 'people')?.items.find(i => i.key === 'directory');
+    expect(dir?.destination).toEqual({kind: 'more', screen: 'DirectoryHome', params: {segment: 'teams'}});
+    // Once the server refused the Teams read, Directory is hidden again.
     const refused = new Map([[organizationAnswerKey('acc_1', 'org_1', 'directory.teams'), 'denied' as const]]);
     expect(hub(teamsOnly, 'tasks', refused).find(g => g.id === 'people')?.items.some(i => i.key === 'directory') ?? false).toBe(false);
   });
@@ -200,7 +204,11 @@ describe('More hub: admin persona', () => {
 
   it('uses the full Directory and the insights group', () => {
     const groups = hub(admin);
-    expect(groups.find(g => g.id === 'people')?.items.find(i => i.key === 'directory')?.destination).toEqual({kind: 'more', screen: 'DirectoryHome'});
+    expect(groups.find(g => g.id === 'people')?.items.find(i => i.key === 'directory')?.destination).toEqual({
+      kind: 'more',
+      screen: 'DirectoryHome',
+      params: {segment: 'people'},
+    });
     expect(keysOf(groups, 'insights')).toEqual(expect.arrayContaining(['analytics', 'workload', 'reports', 'hr-analytics']));
   });
 

@@ -30,6 +30,13 @@ export async function replayLocationReading(scope: ConfirmedScope, mutation: Out
   if (mutation.kind !== 'location.reading') {
     return {outcome: 'failed', message: 'Not a queued location reading.'};
   }
+  if (
+    mutation.accountId !== scope.accountId ||
+    mutation.workspaceId !== scope.workspaceId ||
+    mutation.organizationId !== scope.organizationId
+  ) {
+    return {outcome: 'retry_later', message: 'Queued location reading belongs to another workspace.'};
+  }
   const {taskId, phase, checkpointId, ...reading} = mutation.payload;
   const sent = await submitLocationReading(scope, taskId, phase, {...reading, queuedOffline: true}, checkpointId);
   invalidateScoped(['task-location', taskId], scope);

@@ -43,9 +43,8 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
   const canIdeas = useCapability('ideas.read', scope) === 'allowed';
   const canDirPeople = useCapability('directory.people', scope) === 'allowed';
   const canDirDepts = useCapability('directory.departments', scope) === 'allowed';
-  const dirTeams = useCapability('directory.teams', scope);
-  // Teams are organization-scoped and settled by the read itself, so "unresolved" still offers Directory.
-  const canDirectory = canDirPeople || canDirDepts || (scope.organizationId != null && dirTeams !== 'denied');
+  const canDirTeams = useCapability('directory.teams', scope) === 'allowed';
+  const canDirectory = canDirPeople || canDirDepts || (scope.organizationId != null && canDirTeams);
   const canProjects = useCapability('projects.read', scope) === 'allowed';
   const canApprovals = useCapability('approvals.read', scope) === 'allowed';
   const canAttendance = useCapability('attendance.view', scope) === 'allowed';
@@ -53,6 +52,9 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
   const canLeave = useCapability('leave.view', scope) === 'allowed';
   const canLeaveApprove = useCapability('leave.approve', scope) === 'allowed';
   const canLeaveReject = useCapability('leave.reject', scope) === 'allowed';
+  const canLeaveDecide = useCapability('leave.decide', scope) === 'allowed' || canLeaveApprove || canLeaveReject;
+  const canAttendanceField = useCapability('attendance.field', scope) === 'allowed';
+  const canAttendanceOps = useCapability('attendance.ops', scope) === 'allowed';
   const canHrms = useCapability('hrms.view', scope) === 'allowed';
   const canHrmsDirectory = useCapability('hrms.directory', scope) === 'allowed';
   const canHrmsOrg = useCapability('hrms.org', scope) === 'allowed';
@@ -60,6 +62,7 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
   const canHrmsLeave = useCapability('hrms.leave', scope) === 'allowed';
   const canHrmsShifts = useCapability('hrms.shifts', scope) === 'allowed';
   const canHrmsPayslips = useCapability('hrms.payslipsSelf', scope) === 'allowed';
+  const canWorkplace = useCapability('workplace.home', scope) === 'allowed';
   const canDashboard = useCapability('dashboard.read', scope) === 'allowed';
 
   const displayName = state.phase === 'ready' ? state.snapshot.displayName : null;
@@ -89,7 +92,8 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
   const openMore = (): void => rootNavigation.navigate('Tenant', {screen: 'MoreTab', params: {screen: 'MoreHub'}});
   const openDirectory = (): void => {
     if (canDirectory) {
-      rootNavigation.navigate('Tenant', {screen: 'MoreTab', params: {screen: 'DirectoryHome'}});
+      const segment = canDirPeople ? 'people' : canDirDepts ? 'departments' : 'teams';
+      rootNavigation.navigate('Tenant', {screen: 'MoreTab', params: {screen: 'DirectoryHome', params: {segment}}});
     } else {
       navigation.navigate('HrmsDirectory');
     }
@@ -119,13 +123,21 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
     if (canAttendance) {
       quickTiles.push({key: 'attendance', label: 'Daily log', icon: 'clock', onPress: nav.openAttendance});
     }
-    if (canTeamAttendance) {
-      quickTiles.push({key: 'team-attendance', label: 'Team ops', icon: 'users', onPress: nav.openTeamAttendance});
+    if (canTeamAttendance || canAttendanceOps || canAttendanceField) {
+      quickTiles.push({
+        key: 'team-attendance',
+        label: canTeamAttendance || canAttendanceOps ? 'Team ops' : 'Field ops',
+        icon: 'users',
+        onPress: () =>
+          navigation.navigate('TeamAttendance', {
+            initialTab: canTeamAttendance || canAttendanceOps ? 'DAILY' : 'FIELD',
+          }),
+      });
     }
     if (canLeave || canHrmsLeave) {
       quickTiles.push({key: 'leave', label: 'Leave', icon: 'calendar', onPress: () => navigation.navigate(canHrmsLeave ? 'HrmsLeave' : 'Leave')});
     }
-    if (canLeaveApprove || canLeaveReject) {
+    if (canLeaveDecide) {
       quickTiles.push({key: 'leave-approvals', label: 'Approvals', icon: 'check', onPress: () => navigation.navigate('LeaveApprovals')});
     }
     if (canHrmsShifts) {
@@ -134,7 +146,23 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
     if (canTasks) {
       quickTiles.push({key: 'tasks', label: 'Tasks', icon: 'check-circle', onPress: nav.openTasks});
     }
+    if (canWorkplace) {
+      quickTiles.push({
+        key: 'my-workplace',
+        label: 'My Workplace',
+        icon: 'briefcase',
+        onPress: () => navigation.navigate('MyWorkplace'),
+      });
+    }
   } else if (activeModule === 'hrms') {
+    if (canWorkplace) {
+      quickTiles.push({
+        key: 'my-workplace',
+        label: 'My Workplace',
+        icon: 'briefcase',
+        onPress: () => navigation.navigate('MyWorkplace'),
+      });
+    }
     if (home.can.hrmsSelfService) {
       quickTiles.push({key: 'hr-portal', label: 'My HR portal', icon: 'user', onPress: () => navigation.navigate('HrmsSelfService')});
     }
@@ -171,16 +199,33 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
     if (canApprovals) {
       quickTiles.push({key: 'approvals', label: 'Approvals', icon: 'check', onPress: nav.openApprovals});
     }
+    if (canWorkplace) {
+      quickTiles.push({
+        key: 'my-workplace',
+        label: 'My Workplace',
+        icon: 'briefcase',
+        onPress: () => navigation.navigate('MyWorkplace'),
+      });
+    }
     if (showHrms || canLeave) {
       quickTiles.push({
         key: 'hrms',
         label: showHrms ? 'Leave & HRMS' : 'Leave',
-        icon: 'briefcase',
+        icon: canWorkplace ? 'users' : 'briefcase',
         onPress: () => navigation.navigate(showHrms ? hrmsLandingScreen : 'Leave'),
       });
     }
-    if (canAttendance || canTeamAttendance) {
-      quickTiles.push({key: 'attendance', label: 'Attendance', icon: 'clock', onPress: canAttendance ? nav.openAttendance : nav.openTeamAttendance});
+    if (canAttendance || canTeamAttendance || canAttendanceField) {
+      quickTiles.push({
+        key: 'attendance',
+        label: 'Attendance',
+        icon: 'clock',
+        onPress: canAttendance
+          ? nav.openAttendance
+          : canTeamAttendance
+            ? nav.openTeamAttendance
+            : () => navigation.navigate('TeamAttendance', {initialTab: 'FIELD'}),
+      });
     }
     if (canIdeas) {
       quickTiles.push({

@@ -62,6 +62,7 @@ export interface HomeDashboardData {
   readonly can: Readonly<
     Record<
       | 'dashboard'
+      | 'customDashboard'
       | 'personal'
       | 'tasks'
       | 'approvals'
@@ -90,6 +91,7 @@ export interface HomeDashboardData {
 
 export function useHomeDashboard(scope: ConfirmedScope): HomeDashboardData {
   const canDashboard = useCapability('dashboard.read', scope) === 'allowed';
+  const canCustomDashboard = useCapability('dashboard.custom', scope) === 'allowed';
   const canTasks = useCapability('tasks.read', scope) === 'allowed';
   const canApprovals = useCapability('approvals.read', scope) === 'allowed';
   const canAttendance = useCapability('attendance.view', scope) === 'allowed';
@@ -190,7 +192,7 @@ export function useHomeDashboard(scope: ConfirmedScope): HomeDashboardData {
   const custom = useCachedScopedQuery<CustomDashboard | null>({
     scope,
     key: ['home', 'custom-dashboard'],
-    enabled: canDashboard,
+    enabled: canCustomDashboard,
     namespace: 'home.customDashboard',
     schema: CustomDashboardSchema.nullable(),
     load: useCallback(
@@ -258,6 +260,7 @@ export function useHomeDashboard(scope: ConfirmedScope): HomeDashboardData {
     () => ({
       can: {
         dashboard: canDashboard,
+        customDashboard: canCustomDashboard,
         personal: canPersonal,
         tasks: canTasks,
         approvals: canApprovals,
@@ -283,6 +286,7 @@ export function useHomeDashboard(scope: ConfirmedScope): HomeDashboardData {
     }),
     [
       canDashboard,
+      canCustomDashboard,
       canPersonal,
       canHrmsSelf,
       canHrmsManager,

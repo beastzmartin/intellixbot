@@ -558,12 +558,12 @@ describe('Tenant Security, HRMS IDOR & Authoritative IAM (PostgreSQL E2E)', () =
     expect([400, 403, 404]).toContain(rotIdor.status);
     expect((await fx.prisma.hrmsRotationPattern.findUnique({ where: { id: rotA.id } }))?.name).toBe('Org A Rotation');
 
-    // 2f. Learning: upsertTrainingProgram cross-tenant IDOR + foreign linkedSkillIds + zero notifications on denial
+    // 2f. Learning: upsertTrainingProgram cross-tenant IDOR + foreign linkedSkillIds + zero notifications/audits on denial
     const skillB = await fx.prisma.hrmsSkill.create({
       data: { workspaceId: fx.wsB1Id, name: 'Org B Secret Skill', code: 'ORGB_SKILL_' + Date.now() },
     });
     const notifBefore = await fx.prisma.notification.count();
-    const hrmsAuditBefore = await fx.prisma.hrmsAuditLog.count();
+    let auditCheckpoint = await fx.prisma.hrmsAuditLog.count();
 
     const progIdor = await fx.call(fx.actors.orgBOwner.token, 'post', `/workspaces/${fx.wsB1Id}/hrms/lifecycle/learning/programs`, {
       id: prog.id,
@@ -579,6 +579,7 @@ describe('Tenant Security, HRMS IDOR & Authoritative IAM (PostgreSQL E2E)', () =
       linkedSkillIds: [skillB.id],
     });
     expect(badProgFk.status).toBe(400);
+    expect(await fx.prisma.hrmsAuditLog.count()).toBe(auditCheckpoint);
 
     // 2g. Assets: colleague & null-employee actor cannot acknowledge another employee's assignment
     const assetSecA = await fx.ok(hrManagerUser.token, 'post', `/workspaces/${fx.wsA1Id}/hrms/lifecycle/assets`, {
@@ -591,6 +592,7 @@ describe('Tenant Security, HRMS IDOR & Authoritative IAM (PostgreSQL E2E)', () =
     });
     const asgId = assignedA.assignment?.id;
     expect(asgId).toBeDefined();
+    auditCheckpoint = await fx.prisma.hrmsAuditLog.count();
 
     const ackWrongEmp = await fx.call(
       fx.actors.level4Employee.token,
@@ -605,14 +607,16 @@ describe('Tenant Security, HRMS IDOR & Authoritative IAM (PostgreSQL E2E)', () =
     );
     expect([403, 404]).toContain(ackCrossOrg.status);
     expect((await fx.prisma.hrmsAssetAssignment.findUnique({ where: { id: asgId } }))?.acknowledgedAt).toBeNull();
+    expect(await fx.prisma.hrmsAuditLog.count()).toBe(auditCheckpoint);
 
     // 2h. Expenses, Loans & Benefits: benefit plan IDOR + self-only loan denial (zero loan & audit mutations)
-    const bpA = await fx.ok(hrManagerUser.token, 'post', `/workspaces/${fx.wsA1Id}/hrms/benefits/plans`, {
+    const bpA = await fx.ok(fx.actors.orgAOwner.token, 'post', `/workspaces/${fx.wsA1Id}/hrms/payroll/benefits/plans`, {
       code: 'MED_SEC_A',
       name: 'Org A Health Plan',
       benefitType: 'HEALTH_INSURANCE',
     });
-    const bpIdor = await fx.call(fx.actors.orgBOwner.token, 'post', `/workspaces/${fx.wsB1Id}/hrms/benefits/plans`, {
+    auditCheckpoint = await fx.prisma.hrmsAuditLog.count();
+    const bpIdor = await fx.call(fx.actors.orgBOwner.token, 'post', `/workspaces/${fx.wsB1Id}/hrms/payroll/benefits/plans`, {
       id: bpA.id,
       code: 'MED_SEC_A',
       name: 'Hijacked Plan',
@@ -621,7 +625,7 @@ describe('Tenant Security, HRMS IDOR & Authoritative IAM (PostgreSQL E2E)', () =
     expect((await fx.prisma.hrmsBenefitPlan.findUnique({ where: { id: bpA.id } }))?.name).toBe('Org A Health Plan');
 
     const loansBefore = await fx.prisma.hrmsLoanAdvance.count({ where: { workspaceId: fx.wsA1Id } });
-    const badLoan = await fx.call(fx.actors.level4Employee.token, 'post', `/workspaces/${fx.wsA1Id}/hrms/loans`, {
+    const badLoan = await fx.call(fx.actors.level4Employee.token, 'post', `/workspaces/${fx.wsA1Id}/hrms/payroll/loans`, {
       employeeId: empA2Id,
       loanType: 'SALARY_ADVANCE',
       title: 'Unauthorized Impersonated Loan',
@@ -631,6 +635,7 @@ describe('Tenant Security, HRMS IDOR & Authoritative IAM (PostgreSQL E2E)', () =
     });
     expect(badLoan.status).toBe(403);
     expect(await fx.prisma.hrmsLoanAdvance.count({ where: { workspaceId: fx.wsA1Id } })).toBe(loansBefore);
+    expect(await fx.prisma.hrmsAuditLog.count()).toBe(auditCheckpoint);
 
     // 2i. Onboarding: foreign templateId rejected (never falls back to default templates)
     const tmplB = await fx.ok(fx.actors.orgBOwner.token, 'post', `/workspaces/${fx.wsB1Id}/hrms/lifecycle/onboarding/templates`, {
@@ -638,6 +643,7 @@ describe('Tenant Security, HRMS IDOR & Authoritative IAM (PostgreSQL E2E)', () =
       name: 'Org B Secret Template',
       itemsJson: [{ title: 'Org B Task', phase: 'DAY_ONE', assigneeRole: 'HR', dueDaysOffset: 1 }],
     });
+    auditCheckpoint = await fx.prisma.hrmsAuditLog.count();
     const plansBefore = await fx.prisma.hrmsOnboardingPlan.count({ where: { workspaceId: fx.wsA1Id } });
     const badOnb = await fx.call(hrManagerUser.token, 'post', `/workspaces/${fx.wsA1Id}/hrms/lifecycle/onboarding/plans`, {
       employeeId: empA1Id,
@@ -675,7 +681,7 @@ describe('Tenant Security, HRMS IDOR & Authoritative IAM (PostgreSQL E2E)', () =
 
     // Ensure denied HRMS attempts emitted zero notifications or audit logs
     expect(await fx.prisma.notification.count()).toBe(notifBefore);
-    expect(await fx.prisma.hrmsAuditLog.count()).toBe(hrmsAuditBefore);
+    expect(await fx.prisma.hrmsAuditLog.count()).toBe(auditCheckpoint);
 
     // 2k. Task Settings: foreign override FK rejection + zero-oracle 404 on cross-tenant approval-rules/:ruleId
     const projB = await fx.prisma.project.create({

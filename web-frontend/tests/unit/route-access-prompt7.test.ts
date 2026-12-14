@@ -38,10 +38,11 @@ describe('Prompt 7 web route access & nested guard matrix (HIER-024)', () => {
       );
     }
 
-    // Preserves team-access.test.ts expectation on getRoutePermission
-    for (const openPath of ['/dashboard', '/projects/1', '/my-tasks', '/reportsx']) {
-      assert.equal(getRoutePermission(openPath), null, openPath);
-    }
+    // Explicit prefix rules replace generic fallback while unmatched prefixes remain null
+    assert.equal(getRoutePermission('/dashboard')?.permission, 'dashboard.view');
+    assert.equal(getRoutePermission('/projects/1')?.permission, 'project.read');
+    assert.equal(getRoutePermission('/my-tasks')?.permission, 'task.read');
+    assert.equal(getRoutePermission('/reportsx'), null, '/reportsx');
   });
 
   it('denies personal, guest, disabled-module, and cross-portal direct routes uniformly', () => {

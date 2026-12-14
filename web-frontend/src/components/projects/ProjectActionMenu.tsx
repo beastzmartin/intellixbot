@@ -24,6 +24,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Project, projectsApi } from '@/lib/api/projects.api';
+import { resolveProjectActionPermissions } from '@/lib/workspace/project-permissions';
 import { KANBAN_STATUS_COLUMNS, getStatusMeta } from '@/components/projects/ProjectEmblem';
 import {
   ArchiveProjectModal,
@@ -61,7 +62,7 @@ const VISIBILITY_OPTIONS: Array<{
 
 export function ProjectActionMenu({
   project,
-  canCreateProject = true,
+  canCreateProject = false,
   onEdit,
   onManageMembers,
   onManageDepartments,
@@ -107,30 +108,16 @@ export function ProjectActionMenu({
     setMounted(true);
   }, []);
 
-  const perms = project.currentUserPermissions;
-  const isOwner = project.currentUserRole === 'OWNER';
-  const canEdit = perms ? Boolean(perms.edit_project ?? perms.canEditProject) : true;
-  const canManageMembers = perms
-    ? Boolean(perms.manage_members ?? perms.canManageMembers ?? canEdit)
-    : true;
-  const canManageDepartments = perms
-    ? Boolean(perms.manage_members ?? perms.canManageDepartments ?? canEdit)
-    : true;
-  const canChangeOwner = perms
-    ? Boolean(perms.manage_settings ?? perms.canManageAccess ?? isOwner)
-    : true;
-  const canManageAccess = perms
-    ? Boolean(perms.manage_settings ?? perms.canManageAccess ?? canEdit)
-    : true;
-  const canExport = perms
-    ? Boolean(perms.view_reports ?? perms.canExportReports ?? true)
-    : true;
-  const canArchive = perms
-    ? Boolean(perms.archive_project ?? perms.canArchiveProject ?? canEdit)
-    : true;
-  const canDelete = perms
-    ? Boolean(perms.delete_project ?? perms.canDeleteProject)
-    : true;
+  const {
+    canEdit,
+    canManageMembers,
+    canManageDepartments,
+    canChangeOwner,
+    canManageAccess,
+    canExport,
+    canArchive,
+    canDelete,
+  } = resolveProjectActionPermissions(project);
 
   const currentVisibility =
     project.visibility === 'WORKSPACE' ? 'PUBLIC' : (project.visibility || 'PUBLIC');

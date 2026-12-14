@@ -160,6 +160,8 @@ const NavMetaSchema = z
   .object({
     attendanceAvailable: z.boolean().optional(),
     hrmsAvailable: z.boolean().optional(),
+    workplaceAvailable: z.boolean().optional(),
+    workplaceFeatures: z.record(z.string(), z.boolean()).optional(),
     items: z.array(z.object({id: str})).optional(),
     groups: z
       .array(z.object({key: str, items: z.array(z.object({id: str}))}))
@@ -224,8 +226,16 @@ export const ModuleAvailabilitySchema = z.object({
 export const AccessContractSchema = z.object({
   permissionRevision: z.number(),
   effectivePermissions: z.array(str),
+  workplacePermissions: z.array(str).optional(),
   permissionScopes: z.record(z.string(), str).optional(),
   moduleAvailability: z.record(z.string(), ModuleAvailabilitySchema).optional(),
+  myWorkplace: z
+    .object({
+      available: z.boolean(),
+      features: z.record(z.string(), z.boolean()),
+    })
+    .nullable()
+    .optional(),
   accessRestrictions: z
     .object({
       workspaceStatus: str.optional(),

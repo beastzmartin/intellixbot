@@ -32,6 +32,7 @@ import { NotificationPreferencesTab } from '@/components/account/NotificationPre
 import { WORKSPACE_MODULE_CATALOG } from '@/lib/workspace/module-visibility';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { AiUsageBilling } from '@/components/settings/AiUsageBilling';
+import { MyWorkplaceAdminConfigCard } from '@/components/workplace/MyWorkplaceAdminConfigCard';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { AccountSettingsLink, WorkspaceSignInPolicy } from '@/components/settings/WorkspaceSignInPolicy';
 import { PersonalAccountSecurityPanel } from '@/components/account/PersonalAccountSecurityPanel';
@@ -649,6 +650,10 @@ export default function SettingsPage() {
               </Link>
             </CardContent>
           </Card>
+
+          {activeWorkspaceId && !isPersonalWorkspace && (
+            <MyWorkplaceAdminConfigCard workspaceId={activeWorkspaceId} />
+          )}
         </div>
       )}
 
@@ -779,6 +784,10 @@ export default function SettingsPage() {
               )}
             </CardContent>
           </Card>
+
+          {activeWorkspaceId && !isPersonalWorkspace && (
+            <MyWorkplaceAdminConfigCard workspaceId={activeWorkspaceId} />
+          )}
         </div>
       )}
 

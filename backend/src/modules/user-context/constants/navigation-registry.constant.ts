@@ -1,5 +1,12 @@
+import {
+  MyWorkplaceFeatureKey,
+  MyWorkplaceWorkspaceConfig,
+  resolveMyWorkplaceFeatures,
+} from '../../rbac/constants/my-workplace.constant';
+
 export type NavigationGroupKey =
   | 'overview'
+  | 'workplace'
   | 'work'
   | 'team'
   | 'operations'
@@ -39,6 +46,7 @@ export interface NavigationGroupOutput {
 export const NAVIGATION_GROUP_LABELS: Record<NavigationGroupKey, string> = {
   personal: 'Personal Space',
   overview: 'Overview',
+  workplace: 'Self-Service',
   work: 'Work Management',
   team: 'Team Management',
   operations: 'Business Operations',
@@ -51,6 +59,18 @@ export const NAVIGATION_GROUP_LABELS: Record<NavigationGroupKey, string> = {
 };
 
 export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
+  // Employee Self-Service Workspace (decoupled from administrative HRMS visibility)
+  {
+    id: 'my-workplace',
+    label: 'My Workplace',
+    href: '/my-workplace',
+    icon: 'UserCheck',
+    group: 'workplace',
+    moduleGroup: 'tasks',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 35,
+  },
   // Client Portal exclusive
   {
     id: 'client-portal',
@@ -71,7 +91,19 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'LayoutDashboard',
     group: 'overview',
     moduleGroup: 'tasks',
+    requiredAnyPermissions: ['dashboard.view', 'workspace.read'],
     order: 10,
+  },
+  {
+    id: 'dashboards',
+    label: 'Custom Dashboards',
+    href: '/dashboards',
+    icon: 'LayoutGrid',
+    group: 'overview',
+    moduleGroup: 'tasks',
+    excludeForGuest: true,
+    requiredAnyPermissions: ['dashboard.view', 'dashboard.manage'],
+    order: 15,
   },
   {
     id: 'inbox',
@@ -82,6 +114,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     moduleGroup: 'tasks',
     requiredModule: 'tasks',
     excludeForGuest: true,
+    requiredPermissions: ['task.read'],
     order: 20,
     badgeSource: 'inbox',
   },
@@ -117,7 +150,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     group: 'work',
     moduleGroup: 'tasks',
     requiredModule: 'tasks',
-    requiredAnyPermissions: ['task.read', 'workspace.read'],
+    requiredAnyPermissions: ['task.read'],
     order: 48,
   },
   {
@@ -128,6 +161,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     group: 'work',
     moduleGroup: 'tasks',
     requiredModule: 'tasks',
+    requiredPermissions: ['task.read'],
     order: 50,
     badgeSource: 'myTasks',
   },
@@ -140,6 +174,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     moduleGroup: 'tasks',
     requiredModule: 'tasks',
     excludeForGuest: true,
+    requiredPermissions: ['task.read'],
     order: 55,
     badgeSource: 'today',
   },
@@ -152,6 +187,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     moduleGroup: 'tasks',
     requiredModule: 'tasks',
     excludeForGuest: true,
+    requiredPermissions: ['task.read'],
     order: 60,
     badgeSource: 'upcoming',
   },
@@ -176,6 +212,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     moduleGroup: 'tasks',
     requiredModule: 'calendar',
     excludeForGuest: true,
+    requiredAnyPermissions: ['calendar.view', 'task.read'],
     order: 80,
   },
   {
@@ -187,6 +224,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     moduleGroup: 'tasks',
     requiredModule: 'ideas',
     excludeForGuest: true,
+    requiredPermissions: ['idea.read'],
     order: 90,
   },
   {
@@ -198,6 +236,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     moduleGroup: 'tasks',
     requiredModule: 'checklists',
     excludeForGuest: true,
+    requiredPermissions: ['task.read'],
     order: 100,
   },
   {
@@ -210,6 +249,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     requiredModule: 'approvals',
     excludeInPersonal: true,
     excludeForGuest: true,
+    requiredPermissions: ['approval.read'],
     order: 110,
     badgeSource: 'approvals',
   },
@@ -220,7 +260,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'LayoutTemplate',
     group: 'work',
     moduleGroup: 'tasks',
-    requiredModule: 'tasks',
+    requiredModule: 'templates',
     excludeForGuest: true,
     requiredPermissions: ['task.create'],
     order: 115,
@@ -340,7 +380,10 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'Plug',
     group: 'integrations',
     moduleGroup: 'tasks',
+    requiredModule: 'integrations',
+    excludeInPersonal: true,
     excludeForGuest: true,
+    requiredAnyPermissions: ['integrations.read', 'integrations.manage'],
     order: 185,
   },
   {
@@ -350,7 +393,10 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'Link2',
     group: 'integrations',
     moduleGroup: 'tasks',
+    requiredModule: 'integrations',
+    excludeInPersonal: true,
     excludeForGuest: true,
+    requiredAnyPermissions: ['integrations.read', 'integrations.manage'],
     order: 186,
   },
   {
@@ -360,7 +406,10 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'ScrollText',
     group: 'integrations',
     moduleGroup: 'tasks',
+    requiredModule: 'integrations',
+    excludeInPersonal: true,
     excludeForGuest: true,
+    requiredAnyPermissions: ['integrations.read', 'integrations.manage'],
     order: 187,
   },
   {
@@ -454,7 +503,17 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     moduleGroup: 'tasks',
     requiredModule: 'tasks',
     excludeForGuest: true,
-    requiredAnyPermissions: ['settings.update', 'workspace.update'],
+    requiredAnyPermissions: [
+      'settings.update',
+      'workspace.update',
+      'task_settings.reminders.manage',
+      'task_settings.approvals.manage',
+      'task_settings.checklists.manage',
+      'task_settings.filters.manage',
+      'task_settings.workload.manage',
+      'task_settings.time_tracking.manage',
+      'task_settings.fields.manage',
+    ],
     order: 210,
   },
 
@@ -518,7 +577,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'ClipboardCheck',
     group: 'attendance',
     moduleGroup: 'attendance',
-    requiredPermissions: ['attendance.view'],
+    requiredAnyPermissions: ['attendance.approve', 'attendance.edit', 'attendance.manage'],
     requiredModule: 'attendance',
     excludeInPersonal: true,
     excludeForGuest: true,
@@ -531,7 +590,13 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'MapPin',
     group: 'attendance',
     moduleGroup: 'attendance',
-    requiredPermissions: ['attendance.view'],
+    requiredAnyPermissions: [
+      'attendance.approve',
+      'attendance.edit',
+      'attendance.manage',
+      'location_intel.live_view',
+      'location_intel.places_manage',
+    ],
     requiredModule: 'attendance',
     excludeInPersonal: true,
     excludeForGuest: true,
@@ -894,6 +959,8 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
 
 export function resolveAuthorizedNavigation(params: {
   workspaceType: string;
+  workspaceStatus?: string;
+  subscriptionAccess?: string;
   isOwner: boolean;
   isExternalClientOnly?: boolean;
   memberType?: string;
@@ -901,11 +968,17 @@ export function resolveAuthorizedNavigation(params: {
   enabledModules: string[];
   memberModuleAccess?: Record<string, boolean>;
   effectivePermissions: string[];
+  workplacePermissions?: string[];
+  entitledFeatures?: string[] | null;
+  myWorkplaceConfig?: MyWorkplaceWorkspaceConfig | null;
+  hrmsWorkspaceToggles?: Record<string, boolean> | null;
 }): {
   items: NavigationRegistryItem[];
   groups: NavigationGroupOutput[];
   attendanceAvailable: boolean;
   hrmsAvailable: boolean;
+  workplaceAvailable: boolean;
+  workplaceFeatures: Record<MyWorkplaceFeatureKey, boolean>;
 } {
   const wsType = (params.workspaceType || '').toUpperCase();
   const isPersonal = wsType === 'PERSONAL';
@@ -914,6 +987,22 @@ export function resolveAuthorizedNavigation(params: {
     (params.roleKey || '').toUpperCase() === 'GUEST';
   const permSet = new Set(params.effectivePermissions || []);
   const enabledMods = new Set((params.enabledModules || []).map((m) => m.toLowerCase()));
+
+  const workplaceRes = resolveMyWorkplaceFeatures({
+    workspaceType: params.workspaceType,
+    workspaceStatus: params.workspaceStatus,
+    subscriptionAccess: params.subscriptionAccess,
+    isOwner: params.isOwner,
+    isExternalClientOnly: params.isExternalClientOnly,
+    memberType: params.memberType,
+    enabledModules: params.enabledModules,
+    memberModuleAccess: params.memberModuleAccess,
+    effectivePermissions: params.effectivePermissions,
+    workplacePermissions: params.workplacePermissions,
+    entitledFeatures: params.entitledFeatures,
+    config: params.myWorkplaceConfig,
+    hrmsWorkspaceToggles: params.hrmsWorkspaceToggles,
+  });
 
   const isModAllowed = (mod?: string): boolean => {
     if (!mod) return true;
@@ -928,6 +1017,7 @@ export function resolveAuthorizedNavigation(params: {
       return Boolean(item.clientOnly);
     }
     if (item.clientOnly) return false;
+    if (item.id === 'my-workplace') return workplaceRes.workplaceAvailable;
     if (isPersonal && item.excludeInPersonal) return false;
     if (isGuest && item.excludeForGuest) return false;
     if (item.ownerOnly && !params.isOwner) return false;
@@ -966,6 +1056,7 @@ export function resolveAuthorizedNavigation(params: {
     'personal',
     'guest',
     'overview',
+    'workplace',
     'work',
     'team',
     'operations',
@@ -1006,5 +1097,12 @@ export function resolveAuthorizedNavigation(params: {
     (params.isOwner || permSet.has('hrms.view')) &&
     items.some((i) => i.moduleGroup === 'hrms');
 
-  return { items, groups, attendanceAvailable, hrmsAvailable };
+  return {
+    items,
+    groups,
+    attendanceAvailable,
+    hrmsAvailable,
+    workplaceAvailable: workplaceRes.workplaceAvailable,
+    workplaceFeatures: workplaceRes.features,
+  };
 }

@@ -16,9 +16,12 @@ import dynamic from 'next/dynamic';
 const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
 
 export default function OverduePage() {
-  const { activeWorkspace: workspace, activeWorkspaceId, workspaceEpoch } = useWorkspace();
+  const { activeWorkspace: workspace, activeWorkspaceId, workspaceEpoch, hasResolvedContext, isModuleEnabled, hasPermission } = useWorkspace();
+  const canCreateTask = hasResolvedContext && isModuleEnabled('tasks') && hasPermission('task.create');
+  const canUpdateTask = hasResolvedContext && isModuleEnabled('tasks') && hasPermission('task.update');
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [addTaskOpen, setAddTaskOpen] = useState(false);
 
@@ -79,13 +82,15 @@ export default function OverduePage() {
 
   const handleRescheduleToday = async (e: React.MouseEvent, taskId: string) => {
     e.stopPropagation();
+    if (!canUpdateTask) return;
     try {
+      setActionError(null);
       // Today in the workspace; the task keeps its time of day
       const today = formatDateInTimezone(new Date(), workspace?.timezone || 'UTC');
       await tasksApi.updateTask(taskId, { dueDate: today });
       fetchTasks();
-    } catch {
-      // error
+    } catch (err: any) {
+      setActionError(err?.message || 'Unable to reschedule task.');
     }
   };
 
@@ -102,11 +107,19 @@ export default function OverduePage() {
             Tasks past their scheduled deadline. Triage, reschedule, or complete them to get back on track.
           </p>
         </div>
-        <Button size="sm" onClick={() => setAddTaskOpen(true)} className="gap-1.5 text-xs font-semibold shrink-0">
-          <Plus className="w-4 h-4" />
-          <span>Add Task</span>
-        </Button>
+        {canCreateTask && (
+          <Button size="sm" onClick={() => setAddTaskOpen(true)} className="gap-1.5 text-xs font-semibold shrink-0">
+            <Plus className="w-4 h-4" />
+            <span>Add Task</span>
+          </Button>
+        )}
       </div>
+
+      {actionError && (
+        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          {actionError}
+        </p>
+      )}
 
       {isLoading ? (
         <div className="p-8 text-center text-xs text-muted-foreground">Checking overdue items...</div>
@@ -165,14 +178,16 @@ export default function OverduePage() {
                       <Clock className="w-3 h-3" />
                       {daysOverdue}d overdue
                     </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={(e) => handleRescheduleToday(e, task.id)}
-                      className="h-7 text-xs px-2 text-primary border-primary/20 hover:bg-primary/10"
-                    >
-                      Due Today
-                    </Button>
+                    {canUpdateTask && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={(e) => handleRescheduleToday(e, task.id)}
+                        className="h-7 text-xs px-2 text-primary border-primary/20 hover:bg-primary/10"
+                      >
+                        Due Today
+                      </Button>
+                    )}
                     <Badge variant="outline" className="text-[10px] px-2 py-0.5 uppercase">
                       {task.priority}
                     </Badge>

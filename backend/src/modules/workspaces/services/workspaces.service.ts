@@ -1598,20 +1598,25 @@ export class WorkspacesService {
     }
   }
 
-  /** Team access is changed only through its own endpoint, so a settings save never resets it. */
+  /** Team access and My Workplace config have their own endpoints, so a settings save never resets them unless explicitly passed. */
   private async mergeAccessPolicy(workspaceId: string, next: Record<string, unknown>): Promise<string> {
     const row = await this.prisma.workspaceSettings.findUnique({
       where: { workspaceId },
       select: { accessPolicy: true },
     });
-    let teamAccess: unknown;
+    let existing: Record<string, unknown> = {};
     try {
-      teamAccess = JSON.parse(row?.accessPolicy || '{}')?.teamAccess;
+      existing = (JSON.parse(row?.accessPolicy || '{}') || {}) as Record<string, unknown>;
     } catch {
-      teamAccess = undefined;
+      existing = {};
     }
     const { teamAccess: _ignored, ...rest } = next || {};
-    return JSON.stringify(teamAccess ? { ...rest, teamAccess } : rest);
+    const merged: Record<string, unknown> = {
+      ...(existing.myWorkplace !== undefined ? { myWorkplace: existing.myWorkplace } : {}),
+      ...rest,
+      ...(existing.teamAccess !== undefined ? { teamAccess: existing.teamAccess } : {}),
+    };
+    return JSON.stringify(merged);
   }
 
   async updateWorkspaceSettings(

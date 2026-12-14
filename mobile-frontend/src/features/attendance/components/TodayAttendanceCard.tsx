@@ -144,7 +144,7 @@ export function TodayAttendanceCard({
       checkOutVerificationCombinations:
         policyHints?.checkOutVerificationCombinations ?? p?.checkOutVerificationCombinations,
       allowedWorkModes: policyHints?.allowedWorkModes ?? p?.allowedWorkModes,
-      allowOfflineCheckIn: policyHints?.allowOfflineCheckIn ?? p?.allowOfflineCheckIn ?? true,
+      allowOfflineCheckIn: policyHints?.allowOfflineCheckIn ?? p?.allowOfflineCheckIn ?? false,
       offlineMaxAgeHours: policyHints?.offlineMaxAgeHours ?? p?.offlineMaxAgeHours ?? 24,
     };
   }, [policyHints, policyAllowances]);
@@ -262,7 +262,10 @@ export function TodayAttendanceCard({
         selfieStatus: selfiePermState,
         selfieUploaded: selfieAssetId != null || (fallbackConfirmed && fallbackReason.trim().length >= 5),
         qrScanned: qrToken.trim().length > 0,
-        deviceTrusted: deviceTrusted ?? true,
+        deviceTrusted:
+          resolvedPolicy.deviceTrustMode == null || resolvedPolicy.deviceTrustMode === 'OFF'
+            ? true
+            : deviceTrusted === true,
         networkAllowed: true,
       }),
     [
@@ -551,9 +554,10 @@ export function TodayAttendanceCard({
                 <View style={styles.rowWrap}>
                   {item.status !== 'expired' && (
                     <Button
-                      label="Retry sync"
+                      label={online ? 'Retry sync' : 'Offline · Waiting to sync'}
                       size="sm"
                       variant="secondary"
+                      disabled={!online}
                       onPress={() => void today.retryOfflinePunch(item.localMutationId)}
                     />
                   )}
@@ -773,7 +777,12 @@ export function TodayAttendanceCard({
         variant="secondary"
         size="lg"
         loading={today.busy === 'out'}
-        disabled={today.busy != null || gpsBusy || selfieBusy}
+        disabled={
+          today.busy != null ||
+          gpsBusy ||
+          selfieBusy ||
+          (resolvedPolicy.checkOutVerificationPolicy !== 'NONE' && !verificationEval.canInitiatePunch)
+        }
         onPress={() => void performPunch('out')}
       />
     ) : null;

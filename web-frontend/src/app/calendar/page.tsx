@@ -42,7 +42,8 @@ function getPriorityTone(priority?: string): string {
 }
 
 export default function CalendarPage() {
-  const { activeWorkspace, activeWorkspaceId, workspaceEpoch } = useWorkspace();
+  const { activeWorkspace, activeWorkspaceId, workspaceEpoch, hasResolvedContext, isModuleEnabled, hasPermission } = useWorkspace();
+  const canCreateTask = hasResolvedContext && isModuleEnabled('tasks') && hasPermission('task.create');
 
   const [cursorDate, setCursorDate] = useState(() => {
     const now = new Date();
@@ -187,16 +188,18 @@ export default function CalendarPage() {
             </button>
           </div>
 
-          <Button
-            size="sm"
-            onClick={() => {
-              setSelectedDateStr(todayKey);
-              setAddModalOpen(true);
-            }}
-          >
-            <Plus className="h-4 w-4" strokeWidth={1.5} />
-            <span>New task</span>
-          </Button>
+          {canCreateTask && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setSelectedDateStr(todayKey);
+                setAddModalOpen(true);
+              }}
+            >
+              <Plus className="h-4 w-4" strokeWidth={1.5} />
+              <span>New task</span>
+            </Button>
+          )}
         </div>
       </header>
 
@@ -281,18 +284,20 @@ export default function CalendarPage() {
                           >
                             {cellDate.getDate()}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedDateStr(key);
-                              setAddModalOpen(true);
-                            }}
-                            aria-label={`Add task due ${key}`}
-                            className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
-                            title={`Add task due ${key}`}
-                          >
-                            <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
-                          </button>
+                          {canCreateTask && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedDateStr(key);
+                                setAddModalOpen(true);
+                              }}
+                              aria-label={`Add task due ${key}`}
+                              className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
+                              title={`Add task due ${key}`}
+                            >
+                              <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            </button>
+                          )}
                         </div>
 
                         <div className="mt-1 space-y-1">

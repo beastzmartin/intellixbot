@@ -29,8 +29,15 @@ const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAd
 const AddPersonModal = dynamic(() => import('@/components/people/AddPersonModal').then((m) => m.AddPersonModal), { ssr: false });
 
 export default function DepartmentsPage() {
-  const { activeWorkspaceId, workspaceEpoch, hasPermission } = useWorkspace();
-  const canAddPerson = hasPermission('invitation.create');
+  const { activeWorkspaceId, workspaceEpoch, hasPermission, isModuleEnabled, hasResolvedContext } =
+    useWorkspace();
+  const canAddPerson = hasResolvedContext && hasPermission('invitation.create');
+  const canCreateDepartment = hasResolvedContext && hasPermission('departments.create');
+  const canUpdateDepartment = hasResolvedContext && hasPermission('departments.update');
+  const canManageMembers = hasResolvedContext && hasPermission('departments.manage_members');
+  const canDeleteDepartment = hasResolvedContext && hasPermission('departments.delete');
+  const canCreateTask =
+    hasResolvedContext && isModuleEnabled('tasks') && hasPermission('task.create');
   const [departments, setDepartments] = useState<Department[]>([]);
   const [workspaceMembers, setWorkspaceMembers] = useState<WorkspaceMember[]>([]);
   const [loading, setLoading] = useState(true);
@@ -172,14 +179,18 @@ export default function DepartmentsPage() {
                 Add person
               </Button>
             )}
-            <Button type="button" variant="outline" size="sm" onClick={() => { setTaskDeptId(null); setCreateTaskOpen(true); }}>
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Add task
-            </Button>
-            <Button type="button" onClick={() => setIsCreateOpen(true)} className="gap-1.5">
-              <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-              New department
-            </Button>
+            {canCreateTask && (
+              <Button type="button" variant="outline" size="sm" onClick={() => { setTaskDeptId(null); setCreateTaskOpen(true); }}>
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Add task
+              </Button>
+            )}
+            {canCreateDepartment && (
+              <Button type="button" onClick={() => setIsCreateOpen(true)} className="gap-1.5">
+                <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                New department
+              </Button>
+            )}
           </>
         }
       />
@@ -274,15 +285,24 @@ export default function DepartmentsPage() {
               key={dept.id}
               department={dept}
               viewMode={viewMode}
+              canEdit={canUpdateDepartment}
+              canManageMembers={canManageMembers}
+              canChangeHead={canUpdateDepartment}
+              canArchive={canUpdateDepartment}
+              canDelete={canDeleteDepartment}
               onEdit={setEditingDept}
               onManageMembers={setAddingMemberDept}
               onChangeHead={setChangingHeadDept}
               onArchive={handleArchive}
               onDelete={setDeletingDept}
-              onAssignTask={(d) => {
-                setTaskDeptId(d.id);
-                setCreateTaskOpen(true);
-              }}
+              onAssignTask={
+                canCreateTask
+                  ? (d) => {
+                      setTaskDeptId(d.id);
+                      setCreateTaskOpen(true);
+                    }
+                  : undefined
+              }
             />
           ))}
         </div>
@@ -293,19 +313,23 @@ export default function DepartmentsPage() {
           description={
             search || statusFilter !== 'ALL'
               ? 'No departments match your current search or status filter.'
-              : 'Create your first department to organize members and assign work by team.'
+              : canCreateDepartment
+                ? 'Create your first department to organize members and assign work by team.'
+                : 'No departments are visible for your role yet.'
           }
           action={
-            <Button type="button" size="sm" onClick={() => setIsCreateOpen(true)}>
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Create department
-            </Button>
+            canCreateDepartment ? (
+              <Button type="button" size="sm" onClick={() => setIsCreateOpen(true)}>
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Create department
+              </Button>
+            ) : undefined
           }
         />
       )}
 
       {/* Modals */}
-      {isCreateOpen && (
+      {canCreateDepartment && isCreateOpen && (
         <CreateDepartmentModal
           isOpen
           onClose={() => setIsCreateOpen(false)}

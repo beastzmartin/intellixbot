@@ -35,7 +35,24 @@ interface WorkspaceCapability {
   readonly excludeForClient?: boolean;
   readonly module?: string;
   readonly anyModule?: ReadonlyArray<string>;
-  readonly navGroup?: 'attendance' | 'hrms';
+  readonly navGroup?: 'attendance' | 'hrms' | 'workplace';
+  readonly workplaceFeature?:
+    | 'profile'
+    | 'attendance'
+    | 'shifts'
+    | 'leave'
+    | 'holidays'
+    | 'payslips'
+    | 'expenses'
+    | 'assets'
+    | 'documents'
+    | 'policies'
+    | 'helpdesk'
+    | 'grievances'
+    | 'onboarding'
+    | 'training'
+    | 'requests'
+    | 'reports';
   /**
    * Personal workspaces have no paid subscription to protect: the owner always
    * sees its (free) plan. Applied after the guest/client exclusions.
@@ -160,12 +177,16 @@ export const CAPABILITIES = {
   'tasks.bulk': {scope: 'workspace', all: ['task.update'], module: 'tasks', source: 'tasks.service.ts bulkOperations()'},
   /** Read comments, react, watch yourself, read attachments and activity: task.read (+ project view). */
   'tasks.discuss.read': {scope: 'workspace', all: ['task.read'], module: 'tasks', source: 'tasks.service.ts getTaskComments(), toggleCommentReaction(), getTaskActivity(); task-relations addWatcher(self)'},
-  /** Post / delete own comments: tasks.service.ts createTaskComment(), deleteTaskComment() (comment.create + project edit). */
-  'tasks.comment': {scope: 'workspace', all: [], any: ['comment.create', 'comment.delete'], module: 'tasks', source: 'tasks.service.ts createTaskComment(), deleteTaskComment()'},
+  /** Post comments: tasks.service.ts createTaskComment() (comment.create). */
+  'tasks.comment': {scope: 'workspace', all: ['comment.create'], module: 'tasks', source: 'tasks.service.ts createTaskComment()'},
+  /** Delete own comments: tasks.service.ts deleteTaskComment() (comment.create | comment.delete). */
+  'tasks.comment.deleteOwn': {scope: 'workspace', all: [], any: ['comment.create', 'comment.delete'], module: 'tasks', source: 'tasks.service.ts deleteTaskComment(own)'},
   /** Moderate / delete any user's comment: tasks.service.ts deleteTaskComment() (comment.delete). */
   'tasks.comment.moderate': {scope: 'workspace', all: ['comment.delete'], module: 'tasks', source: 'tasks.service.ts deleteTaskComment()'},
-  /** Upload / link / remove own attachments: tasks.service.ts createTaskAttachment(), deleteTaskAttachment() (attachment.create). */
-  'tasks.attach': {scope: 'workspace', all: [], any: ['attachment.create', 'attachment.delete'], module: 'tasks', source: 'tasks.service.ts createTaskAttachment(), uploadTaskAttachmentBinary(), deleteTaskAttachment()'},
+  /** Upload / link attachments: tasks.service.ts createTaskAttachment() (attachment.create). */
+  'tasks.attach': {scope: 'workspace', all: ['attachment.create'], module: 'tasks', source: 'tasks.service.ts createTaskAttachment(), uploadTaskAttachmentBinary()'},
+  /** Remove own attachments: tasks.service.ts deleteTaskAttachment() (attachment.create | attachment.delete). */
+  'tasks.attach.deleteOwn': {scope: 'workspace', all: [], any: ['attachment.create', 'attachment.delete'], module: 'tasks', source: 'tasks.service.ts deleteTaskAttachment(own)'},
   /** Moderate / delete any user's attachment: tasks.service.ts deleteTaskAttachment() (attachment.delete). */
   'tasks.attach.moderate': {scope: 'workspace', all: ['attachment.delete'], module: 'tasks', source: 'tasks.service.ts deleteTaskAttachment()'},
   /** Add or remove someone else as a watcher, or replace the list: task-relations setWatchers()/addWatcher(other) (task.update). */
@@ -239,6 +260,8 @@ export const CAPABILITIES = {
   'projects.delete': {scope: 'workspace', all: ['project.delete'], module: 'projects', excludeForGuest: true, source: 'projects.service.ts deleteProject()'},
   'projects.export': {scope: 'workspace', all: ['project.export'], module: 'projects', excludeForGuest: true, source: 'projects.service.ts exportProjectData()'},
   'projects.activity': {scope: 'workspace', all: ['activity.view'], module: 'projects', excludeForGuest: true, source: 'project-collaboration.service.ts listActivity()'},
+  'projects.comment': {scope: 'workspace', all: ['project.read', 'comment.create'], module: 'projects', source: 'project-collaboration.service.ts addProjectComment()'},
+  'projects.comment.moderate': {scope: 'workspace', all: ['project.update'], any: ['comment.delete'], module: 'projects', excludeForGuest: true, source: 'project-collaboration.service.ts deleteProjectComment(), togglePinProjectComment()'},
   'folders.read': {scope: 'workspace', all: ['folder.read'], module: 'projects', source: 'folders.service.ts listFolders(), getFolder()'},
   'folders.create': {scope: 'workspace', all: ['folder.create'], module: 'projects', excludeForGuest: true, source: 'folders.service.ts createFolder()'},
   'folders.update': {scope: 'workspace', all: ['folder.update'], module: 'projects', excludeForGuest: true, source: 'folders.service.ts updateFolder(), moveFolder()'},
@@ -279,8 +302,25 @@ export const CAPABILITIES = {
   'ai.ideas': {scope: 'workspace', all: ['ai.use', 'idea.read'], module: 'ai', excludeForGuest: true, source: 'idea-ai.service.ts context() + engine'},
 
   // ---------------------------------------------------------------- Part 9: Dashboard & analytics
-  /** dashboard-summary and custom dashboards assert workspace.read (productivity-views, dashboards.service listDashboards()). */
-  'dashboard.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views getDashboardSummary(); dashboards.service listDashboards()'},
+  /** dashboard-summary and action center assert workspace.read (productivity-views getDashboardSummary()). */
+  'dashboard.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views getDashboardSummary()'},
+  /** Custom dashboards & widget layouts assert dashboard.view or dashboard.manage and exclude guests/clients. */
+  'dashboard.custom': {
+    scope: 'workspace',
+    all: [],
+    any: ['dashboard.view', 'dashboard.manage'],
+    excludeForGuest: true,
+    excludeForClient: true,
+    source: 'dashboards.service.ts assertCanReadDashboards()',
+  },
+  /** Manage & customize shared workspace dashboards: dashboards.service.ts DASHBOARD_MANAGE. */
+  'dashboard.manage': {
+    scope: 'workspace',
+    all: ['dashboard.manage'],
+    excludeForGuest: true,
+    excludeForClient: true,
+    source: 'dashboards.service.ts DASHBOARD_MANAGE',
+  },
   /** Project / department / organization analytics assert analytics.read (analytics.service.ts). Personal analytics needs only a session. */
   'analytics.read': {scope: 'workspace', all: ['analytics.read'], excludeForGuest: true, source: 'analytics.service.ts getProjectAnalytics(), getOperationalInsights()'},
   /**
@@ -381,6 +421,35 @@ export const CAPABILITIES = {
     navGroup: 'attendance',
     source: 'attendance.service.ts listAttendance() scoped by getEffectiveScope()',
   },
+  'attendance.edit': {
+    scope: 'workspace',
+    all: ['attendance.view', 'attendance.edit'],
+    module: 'attendance',
+    notInPersonal: true,
+    excludeForGuest: true,
+    navGroup: 'attendance',
+    source: 'attendance-operations.service.ts resolveMissingPunch()',
+  },
+  'attendance.ops': {
+    scope: 'workspace',
+    all: ['attendance.view'],
+    any: ['attendance.approve', 'attendance.edit', 'attendance.manage'],
+    module: 'attendance',
+    notInPersonal: true,
+    excludeForGuest: true,
+    navGroup: 'attendance',
+    source: 'attendance-operations.service.ts getOperationsOverview(), decideUnifiedApproval()',
+  },
+  'attendance.field': {
+    scope: 'workspace',
+    all: ['attendance.view'],
+    any: ['attendance.approve', 'attendance.edit', 'attendance.manage', 'location_intel.live_view', 'location_intel.places_manage'],
+    module: 'attendance',
+    notInPersonal: true,
+    excludeForGuest: true,
+    navGroup: 'attendance',
+    source: 'field-workforce.service.ts getAvailabilityBoard(), listAuthorizations()',
+  },
   'attendance.approve': {
     scope: 'workspace',
     all: ['attendance.view', 'attendance.approve'],
@@ -425,6 +494,7 @@ export const CAPABILITIES = {
   'leave.create': {scope: 'workspace', all: ['leave.create'], module: 'leave', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'leave.service.ts createLeaveRequest()'},
   'leave.approve': {scope: 'workspace', all: ['leave.view', 'leave.approve'], module: 'leave', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'leave.service.ts approveLeaveRequest()'},
   'leave.reject': {scope: 'workspace', all: ['leave.view', 'leave.reject'], module: 'leave', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'leave.service.ts rejectLeaveRequest()'},
+  'leave.decide': {scope: 'workspace', all: ['leave.view'], any: ['leave.approve', 'leave.reject'], module: 'leave', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'leave.service.ts approveLeaveRequest(), rejectLeaveRequest()'},
 
   // ---------------------------------------------------------------- Part 9: Report Center
   /** report-scope.service.ts actor(): any of these opens the Report Center (else 403 REPORT_ACCESS_DENIED). */
@@ -468,7 +538,7 @@ export const CAPABILITIES = {
 
   // ---------------------------------------------------------------- Part 4 (repo units 13–14)
   // Notifications, announcements, My Work and the workspace list are the signed-in account's own data (no grant).
-  'search.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views.service.ts searchWorkspace()'},
+  'search.read': {scope: 'workspace', all: ['workspace.read'], excludeForClient: true, source: 'productivity-views.service.ts searchWorkspace()'},
   'views.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views.service.ts listSavedViews(), getViewTasks()'},
   'views.manage': {scope: 'workspace', all: ['workspace.read', 'view.manage'], excludeForGuest: true, source: 'productivity-views.service.ts createSavedView(), updateSavedView(), deleteSavedView(), reorderSavedViews()'},
   'activity.feed': {scope: 'workspace', all: ['activity.view'], module: 'activity', excludeForGuest: true, source: 'activity-feed.service.ts getWorkspaceActivity(), getCategoryCounts(), exportActivity()'},
@@ -504,6 +574,266 @@ export const CAPABILITIES = {
   'hrms.selfService': {scope: 'workspace', all: ['hrms.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-self-service.service.ts getEmployeePortalSummary()'},
   'hrms.managerHub': {scope: 'workspace', all: [], any: ['hrms.leave.approve', 'hrms.workforce.approve', 'hrms.expenses.approve'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-self-service.service.ts getManagerHubSummary()'},
   'hrms.analytics': {scope: 'workspace', all: ['hrms.analytics.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-analytics.service.ts getAnalyticsDashboard()'},
+
+  // ---- My Workplace (Employee Self-Service — strictly decoupled from hrms.view / memberModuleAccess.hrms)
+  'workplace.home': {
+    scope: 'workspace',
+    all: [],
+    any: [
+      'workplace.profile.view',
+      'workplace.profile.edit',
+      'attendance.view',
+      'attendance.create',
+      'workplace.shifts.view',
+      'hrms.shifts.view',
+      'hrms.leave.view',
+      'hrms.leave.apply',
+      'leave.view',
+      'leave.create',
+      'workplace.holidays.view',
+      'hrms.payslips.self',
+      'hrms.payroll.view',
+      'hrms.expenses.apply',
+      'workplace.assets.view',
+      'hrms.assets.view',
+      'workplace.documents.view',
+      'hrms.documents.view',
+      'hrms.policies.view',
+      'hrms.helpdesk.submit',
+      'hrms.helpdesk.manage',
+      'hrms.grievances.submit',
+      'workplace.onboarding.view',
+      'hrms.onboarding.view',
+      'workplace.learning.view',
+      'hrms.learning.view',
+      'approval.read',
+      'approval.submit',
+      'hrms.workforce.request',
+      'reports.view_own',
+      'reports.view',
+    ],
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    source: 'my-workplace.controller.ts getSummary()',
+  },
+  'workplace.profile': {
+    scope: 'workspace',
+    all: [],
+    any: ['workplace.profile.view', 'workplace.profile.edit', 'hrms.view'],
+    module: 'hrms',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'profile',
+    source: 'my-workplace.controller.ts getProfile()',
+  },
+  'workplace.profileEdit': {
+    scope: 'workspace',
+    all: ['workplace.profile.edit'],
+    module: 'hrms',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'profile',
+    source: 'my-workplace.controller.ts updateSelfProfile()',
+  },
+  'workplace.attendance': {
+    scope: 'workspace',
+    all: [],
+    any: ['attendance.view', 'attendance.create'],
+    module: 'attendance',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'attendance',
+    source: 'my-workplace.controller.ts getAttendance()',
+  },
+  'workplace.shifts': {
+    scope: 'workspace',
+    all: [],
+    any: ['workplace.shifts.view', 'hrms.shifts.view'],
+    module: 'hrms',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'shifts',
+    source: 'my-workplace.controller.ts getShifts()',
+  },
+  'workplace.leave': {
+    scope: 'workspace',
+    all: [],
+    any: ['hrms.leave.view', 'hrms.leave.apply', 'leave.view', 'leave.create'],
+    anyModule: ['hrms', 'leave'],
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'leave',
+    source: 'my-workplace.controller.ts getLeave()',
+  },
+  'workplace.holidays': {
+    scope: 'workspace',
+    all: [],
+    any: ['workplace.holidays.view', 'workplace.shifts.view', 'hrms.shifts.view', 'hrms.leave.view', 'leave.view'],
+    anyModule: ['hrms', 'leave', 'attendance'],
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'holidays',
+    source: 'my-workplace.controller.ts getHolidays()',
+  },
+  'workplace.payslips': {
+    scope: 'workspace',
+    all: [],
+    any: ['hrms.payslips.self', 'hrms.payroll.view'],
+    module: 'hrms',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'payslips',
+    source: 'my-workplace.controller.ts getPayslips()',
+  },
+  'workplace.expenses': {
+    scope: 'workspace',
+    all: [],
+    any: ['hrms.expenses.apply'],
+    module: 'hrms',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'expenses',
+    source: 'my-workplace.controller.ts getExpenses()',
+  },
+  'workplace.assets': {
+    scope: 'workspace',
+    all: [],
+    any: ['workplace.assets.view', 'hrms.assets.view'],
+    module: 'hrms',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'assets',
+    source: 'my-workplace.controller.ts getAssets()',
+  },
+  'workplace.documents': {
+    scope: 'workspace',
+    all: [],
+    any: ['workplace.documents.view', 'hrms.documents.view'],
+    module: 'hrms',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'documents',
+    source: 'my-workplace.controller.ts getDocuments()',
+  },
+  'workplace.policies': {
+    scope: 'workspace',
+    all: [],
+    any: ['hrms.policies.view'],
+    module: 'hrms',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'policies',
+    source: 'my-workplace.controller.ts getPolicies()',
+  },
+  'workplace.helpdesk': {
+    scope: 'workspace',
+    all: [],
+    any: ['hrms.helpdesk.submit', 'hrms.helpdesk.manage'],
+    module: 'hrms',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'helpdesk',
+    source: 'my-workplace.controller.ts getHelpdesk()',
+  },
+  'workplace.grievances': {
+    scope: 'workspace',
+    all: [],
+    any: ['hrms.grievances.submit'],
+    module: 'hrms',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'grievances',
+    source: 'my-workplace.controller.ts getGrievances()',
+  },
+  'workplace.onboarding': {
+    scope: 'workspace',
+    all: [],
+    any: ['workplace.onboarding.view', 'hrms.onboarding.view'],
+    module: 'hrms',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'onboarding',
+    source: 'my-workplace.controller.ts getOnboarding()',
+  },
+  'workplace.training': {
+    scope: 'workspace',
+    all: [],
+    any: ['workplace.learning.view', 'hrms.learning.view'],
+    module: 'hrms',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'training',
+    source: 'my-workplace.controller.ts getTraining()',
+  },
+  'workplace.requests': {
+    scope: 'workspace',
+    all: [],
+    any: [
+      'approval.read',
+      'approval.submit',
+      'hrms.workforce.request',
+      'hrms.leave.view',
+      'hrms.leave.apply',
+      'leave.view',
+      'leave.create',
+      'attendance.create',
+      'attendance.view',
+      'hrms.expenses.apply',
+      'hrms.helpdesk.submit',
+      'workplace.profile.edit',
+    ],
+    anyModule: ['approvals', 'attendance', 'leave', 'hrms'],
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'requests',
+    source: 'my-workplace.controller.ts getRequests()',
+  },
+  'workplace.reports': {
+    scope: 'workspace',
+    all: [],
+    any: ['reports.view_own', 'reports.view'],
+    module: 'reports',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    navGroup: 'workplace',
+    workplaceFeature: 'reports',
+    source: 'my-workplace.controller.ts getReports()',
+  },
 } as const satisfies Record<string, Capability>;
 
 export type CapabilityId = keyof typeof CAPABILITIES;
@@ -535,10 +865,13 @@ export function evaluateCapability(
   }
   if (
     isClient &&
-    ((cap.scope === 'workspace' && (cap.navGroup === 'attendance' || cap.navGroup === 'hrms')) ||
+    ((cap.scope === 'workspace' &&
+      (cap.navGroup === 'attendance' || cap.navGroup === 'hrms' || cap.navGroup === 'workplace')) ||
       id.startsWith('directory.') ||
       id.startsWith('people.') ||
-      id.startsWith('hierarchy.'))
+      id.startsWith('hierarchy.') ||
+      id.startsWith('teams.') ||
+      id.startsWith('invitations.'))
   ) {
     return 'denied';
   }
@@ -558,6 +891,52 @@ export function evaluateCapability(
     // DEC-337 (mirrors the server): nothing in HRMS opens without hrms.view, so plain members never see it.
     if (cap.navGroup === 'hrms' && !scope.isOwner && !scope.grants.has('hrms.view')) {
       return 'denied';
+    }
+    if (cap.navGroup === 'workplace') {
+      if (scope.navigationWorkplaceAvailable === false) {
+        return 'denied';
+      }
+      if (scope.navigationWorkplaceFeatures != null) {
+        if (cap.workplaceFeature != null) {
+          return scope.navigationWorkplaceFeatures[cap.workplaceFeature] === true ? 'allowed' : 'denied';
+        }
+        if (id === 'workplace.home') {
+          if (scope.navigationWorkplaceAvailable === true) {
+            return 'allowed';
+          }
+          return Object.values(scope.navigationWorkplaceFeatures).some(Boolean) ? 'allowed' : 'denied';
+        }
+      }
+      const workplaceGrants = scope.workplaceGrants ?? scope.grants;
+      if (cap.module != null || cap.anyModule != null) {
+        const requiredMods = cap.anyModule ?? (cap.module != null ? [cap.module] : []);
+        if (scope.moduleAvailability != null) {
+          const anyAvail = requiredMods.some(m => scope.moduleAvailability?.[m]?.available !== false);
+          if (!anyAvail) {
+            return 'denied';
+          }
+        }
+        const enabledModules = scope.enabledModules;
+        const memberModuleAccess = scope.memberModuleAccess;
+        if (enabledModules != null) {
+          // Self-service ignores memberModuleAccess.hrms so restricted HRMS sidebar does not hide authorized self-service.
+          const eligibleMods = requiredMods.filter(
+            m =>
+              enabledModules.includes(m) &&
+              (m === 'hrms' || scope.isOwner || memberModuleAccess == null || memberModuleAccess[m] !== false),
+          );
+          if (eligibleMods.length === 0) {
+            return 'denied';
+          }
+        } else if (!scope.isOwner && memberModuleAccess != null) {
+          const eligibleMods = requiredMods.filter(m => m === 'hrms' || memberModuleAccess[m] !== false);
+          if (eligibleMods.length === 0) {
+            return 'denied';
+          }
+        }
+      }
+      const anyOk = cap.any == null || cap.any.some(k => workplaceGrants.has(k));
+      return anyOk && cap.all.every(k => workplaceGrants.has(k)) ? 'allowed' : 'denied';
     }
     if (cap.module != null || cap.anyModule != null) {
       const requiredMods = cap.anyModule ?? (cap.module != null ? [cap.module] : []);

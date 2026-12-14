@@ -22,6 +22,7 @@ export interface Dashboard {
   ownerId: string;
   name: string;
   description?: string | null;
+  scopeType?: 'PERSONAL' | 'WORKSPACE' | 'PROJECT' | 'DEPARTMENT';
   isDefault: boolean;
   visibility: 'PRIVATE' | 'WORKSPACE';
   widgets: DashboardWidget[];
@@ -32,6 +33,7 @@ export interface Dashboard {
 export interface CreateDashboardDto {
   name: string;
   description?: string;
+  scopeType?: 'PERSONAL' | 'WORKSPACE' | 'PROJECT' | 'DEPARTMENT';
   visibility?: 'PRIVATE' | 'WORKSPACE';
   isDefault?: boolean;
 }

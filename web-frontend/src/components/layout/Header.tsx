@@ -63,11 +63,32 @@ export function Header({
   const {
     activeWorkspace,
     activeWorkspaceId,
+    activePermissionMatrix,
     navigationItems,
     canUseWorkspaces,
     isExternalClientOnly,
+    hasResolvedContext,
+    isLoading,
+    isSwitching,
+    hasPermission,
+    isModuleEnabled,
     pendingInvitations,
   } = useWorkspace();
+
+  const contextSettled =
+    hasResolvedContext &&
+    !isLoading &&
+    !isSwitching &&
+    (Boolean(activeWorkspace) || isExternalClientOnly);
+  const isGuestMember =
+    (activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key || '').toUpperCase() ===
+    'GUEST';
+  const canQuickCreateTask =
+    contextSettled &&
+    !isExternalClientOnly &&
+    Boolean(activeWorkspaceId) &&
+    isModuleEnabled('tasks') &&
+    hasPermission('task.create');
   const { resolvedTheme, setTheme } = useTheme();
 
   const [appName, setAppName] = useState(DEFAULT_APP_NAME);
@@ -195,7 +216,7 @@ export function Header({
           </Tooltip>
 
           <Link
-            href="/dashboard"
+            href={isExternalClientOnly ? '/client-portal' : '/dashboard'}
             aria-label={`${appName} home`}
             className="group flex shrink-0 items-center gap-2 rounded-lg py-1 pl-0.5 pr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
@@ -254,7 +275,7 @@ export function Header({
             </kbd>
           </button>
 
-          {!isExternalClientOnly && canUseWorkspaces && (
+          {contextSettled && !isExternalClientOnly && canUseWorkspaces && !isGuestMember && (
             <Tooltip label="Cross-workspace tasks" side="bottom">
               <button
                 type="button"
@@ -274,7 +295,7 @@ export function Header({
             </Tooltip>
           )}
 
-          {!isExternalClientOnly && (
+          {canQuickCreateTask && (
             <button
               type="button"
               onClick={onOpenQuickCreate}

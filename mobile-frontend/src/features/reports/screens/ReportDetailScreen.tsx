@@ -48,12 +48,13 @@ export function ReportDetailScreen({route}: Props): React.JSX.Element {
   const online = useIsOnline();
   const {reportId, workspaceId} = route.params;
   const sameScope = workspaceId === scope.workspaceId;
+  const canAccess = useCapability('reports.access') === 'allowed';
   const canAiUse = useCapability('ai.use') === 'allowed';
 
   const report = useScopedQuery({
     scope,
     key: ['reports', 'detail', reportId],
-    enabled: sameScope,
+    enabled: sameScope && canAccess,
     load: useCallback((signal: AbortSignal) => fetchReport(scope, reportId, signal), [scope, reportId]),
   });
   const status = report.data?.status ?? null;
@@ -114,6 +115,9 @@ export function ReportDetailScreen({route}: Props): React.JSX.Element {
 
   if (!sameScope) {
     return <ScreenState kind="denied" message="This report belongs to another workspace." />;
+  }
+  if (!canAccess) {
+    return <ScreenState kind="denied" message="You don’t have permission to view reports in this workspace." />;
   }
   if (report.data == null) {
     return report.status === 'loading' ? (

@@ -422,7 +422,7 @@ export function ManageProjectDepartmentsModal({
   project,
   workspaceId,
   workspaceDepartments: providedDepartments,
-  canManage = true,
+  canManage = false,
   onUpdated,
 }: ManageProjectDepartmentsModalProps) {
   const [assigned, setAssigned] = useState<ProjectDepartmentLink[]>([]);

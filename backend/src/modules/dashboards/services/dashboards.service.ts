@@ -63,8 +63,73 @@ export class DashboardsService {
     );
   }
 
+  private isSharedDashboardTarget(visibility?: string | null, scopeType?: string | null, isDefault?: boolean): boolean {
+    const vis = (visibility || 'WORKSPACE').toUpperCase();
+    const scope = (scopeType || 'WORKSPACE').toUpperCase();
+    return vis !== 'PRIVATE' || scope !== 'PERSONAL' || Boolean(isDefault);
+  }
+
+  private async assertCanReadDashboards(userId: string, workspaceId: string) {
+    const canManage = await this.authz.can(userId, PermissionKey.DASHBOARD_MANAGE, { workspaceId });
+    if (!canManage) {
+      await this.authz.assertPermission(userId, PermissionKey.DASHBOARD_VIEW, { workspaceId });
+    }
+    const secCtx = await this.authz.resolveUserSecurityContext(userId, workspaceId);
+    if (
+      secCtx.guestAccess?.isGuest ||
+      secCtx.accessRestrictions?.isClient ||
+      ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(String(secCtx.memberType || '').toUpperCase())
+    ) {
+      throw new ForbiddenException({
+        code: 'DASHBOARD_FORBIDDEN',
+        message: 'Custom dashboards are not available for guest or external client accounts.',
+      });
+    }
+    return { secCtx, canManage };
+  }
+
+  private async assertCanMutateDashboard(
+    userId: string,
+    dashboard: { workspaceId: string; ownerId: string; visibility: string; scopeType?: string | null },
+    nextDto?: { visibility?: string; isDefault?: boolean },
+  ) {
+    const currentIsShared = (dashboard.visibility || 'WORKSPACE').toUpperCase() !== 'PRIVATE';
+    const nextIsShared =
+      (nextDto?.visibility && nextDto.visibility.toUpperCase() !== 'PRIVATE') ||
+      Boolean(nextDto?.isDefault);
+
+    if (currentIsShared || nextIsShared) {
+      await this.authz.assertPermission(userId, PermissionKey.DASHBOARD_MANAGE, {
+        workspaceId: dashboard.workspaceId,
+      });
+      return;
+    }
+
+    // Personal (PRIVATE) dashboard: strictly owner-only within active membership + dashboard read/manage
+    await this.assertCanReadDashboards(userId, dashboard.workspaceId);
+    if (dashboard.ownerId !== userId) {
+      throw new ForbiddenException({
+        code: 'DASHBOARD_PRIVATE',
+        message: 'Only the owner of a personal dashboard can modify it.',
+      });
+    }
+  }
+
   async createDashboard(userId: string, workspaceId: string, dto: CreateDashboardDto) {
-    await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, { workspaceId });
+    const requestedVisibility = (dto.visibility || 'WORKSPACE').toUpperCase();
+    const requestedScopeType =
+      dto.scopeType || (requestedVisibility === 'PRIVATE' ? 'PERSONAL' : 'WORKSPACE');
+    const isSharedTarget = this.isSharedDashboardTarget(
+      requestedVisibility,
+      requestedScopeType,
+      dto.isDefault,
+    );
+
+    if (isSharedTarget) {
+      await this.authz.assertPermission(userId, PermissionKey.DASHBOARD_MANAGE, { workspaceId });
+    } else {
+      await this.assertCanReadDashboards(userId, workspaceId);
+    }
 
     return this.prisma.dashboard.create({
       data: {
@@ -72,16 +137,16 @@ export class DashboardsService {
         ownerId: userId,
         name: dto.name,
         description: dto.description || null,
-        scopeType: dto.scopeType || 'WORKSPACE',
+        scopeType: requestedScopeType,
         scopeId: dto.scopeId || null,
-        visibility: dto.visibility || 'WORKSPACE',
-        isDefault: dto.isDefault || false,
+        visibility: requestedVisibility,
+        isDefault: isSharedTarget ? Boolean(dto.isDefault) : false,
       },
     });
   }
 
   async listDashboards(userId: string, workspaceId: string) {
-    await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, { workspaceId });
+    await this.assertCanReadDashboards(userId, workspaceId);
 
     return this.prisma.dashboard.findMany({
       where: {
@@ -109,9 +174,7 @@ export class DashboardsService {
       throw new NotFoundException({ code: 'DASHBOARD_NOT_FOUND', message: 'Dashboard not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, {
-      workspaceId: dashboard.workspaceId,
-    });
+    await this.assertCanReadDashboards(userId, dashboard.workspaceId);
 
     if (dashboard.visibility === 'PRIVATE' && dashboard.ownerId !== userId) {
       throw new ForbiddenException({ code: 'DASHBOARD_PRIVATE', message: 'Private dashboard.' });
@@ -132,18 +195,23 @@ export class DashboardsService {
     const dashboard = await this.prisma.dashboard.findUnique({ where: { id: dashboardId } });
     if (!dashboard) throw new NotFoundException({ code: 'DASHBOARD_NOT_FOUND', message: 'Dashboard not found.' });
 
-    if (dashboard.ownerId !== userId) {
-      await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_UPDATE, {
-        workspaceId: dashboard.workspaceId,
-      });
-    }
+    await this.assertCanMutateDashboard(userId, dashboard, {
+      visibility: dto.visibility,
+      isDefault: dto.isDefault,
+    });
 
+    const nextVisibility = dto.visibility ? dto.visibility.toUpperCase() : dashboard.visibility;
     return this.prisma.dashboard.update({
       where: { id: dashboardId },
       data: {
         name: dto.name,
         description: dto.description,
-        visibility: dto.visibility,
+        visibility: nextVisibility,
+        scopeType: dto.visibility
+          ? nextVisibility === 'PRIVATE'
+            ? 'PERSONAL'
+            : 'WORKSPACE'
+          : undefined,
         isDefault: dto.isDefault,
       },
     });
@@ -153,11 +221,7 @@ export class DashboardsService {
     const dashboard = await this.prisma.dashboard.findUnique({ where: { id: dashboardId } });
     if (!dashboard) throw new NotFoundException({ code: 'DASHBOARD_NOT_FOUND', message: 'Dashboard not found.' });
 
-    if (dashboard.ownerId !== userId) {
-      await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_UPDATE, {
-        workspaceId: dashboard.workspaceId,
-      });
-    }
+    await this.assertCanMutateDashboard(userId, dashboard);
 
     await this.prisma.dashboard.delete({ where: { id: dashboardId } });
     return { success: true, message: 'Dashboard deleted.' };
@@ -166,11 +230,7 @@ export class DashboardsService {
   async addWidget(userId: string, dashboardId: string, dto: CreateWidgetDto) {
     const dashboard = await this.prisma.dashboard.findUnique({ where: { id: dashboardId } });
     if (!dashboard) throw new NotFoundException({ code: 'DASHBOARD_NOT_FOUND', message: 'Dashboard not found.' });
-    if (dashboard.ownerId !== userId) {
-      await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_UPDATE, {
-        workspaceId: dashboard.workspaceId,
-      });
-    }
+    await this.assertCanMutateDashboard(userId, dashboard);
 
     return this.prisma.dashboardWidget.create({
       data: {
@@ -192,11 +252,7 @@ export class DashboardsService {
       include: { dashboard: true },
     });
     if (!widget) throw new NotFoundException({ code: 'WIDGET_NOT_FOUND', message: 'Widget not found.' });
-    if (widget.dashboard.ownerId !== userId) {
-      await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_UPDATE, {
-        workspaceId: widget.dashboard.workspaceId,
-      });
-    }
+    await this.assertCanMutateDashboard(userId, widget.dashboard);
 
     return this.prisma.dashboardWidget.update({
       where: { id: widgetId },
@@ -216,11 +272,7 @@ export class DashboardsService {
       include: { dashboard: true },
     });
     if (!widget) throw new NotFoundException({ code: 'WIDGET_NOT_FOUND', message: 'Widget not found.' });
-    if (widget.dashboard.ownerId !== userId) {
-      await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_UPDATE, {
-        workspaceId: widget.dashboard.workspaceId,
-      });
-    }
+    await this.assertCanMutateDashboard(userId, widget.dashboard);
 
     await this.prisma.dashboardWidget.delete({ where: { id: widgetId } });
     return { success: true, message: 'Widget removed.' };

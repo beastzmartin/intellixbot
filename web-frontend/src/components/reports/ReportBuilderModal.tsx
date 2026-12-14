@@ -80,7 +80,7 @@ export function ReportBuilderModal({
   initialReport,
   initialFilters,
   metadata,
-  canSaveWorkspace = true,
+  canSaveWorkspace = false,
   onGenerateReport,
   onSaveReport,
 }: ReportBuilderModalProps) {
@@ -307,11 +307,10 @@ export function ReportBuilderModal({
                 key={dp.id}
                 type="button"
                 onClick={() => setDatePreset(dp.id)}
-                className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
-                  datePreset === dp.id
-                    ? 'bg-primary text-primary-foreground border-primary'
-                    : 'bg-card border-border text-muted-foreground hover:text-foreground'
-                }`}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${datePreset === dp.id
+                  ? 'bg-primary text-primary-foreground border-primary'
+                  : 'bg-card border-border text-muted-foreground hover:text-foreground'
+                  }`}
               >
                 {dp.label}
               </button>
@@ -434,11 +433,10 @@ export function ReportBuilderModal({
                   key={p}
                   type="button"
                   onClick={() => toggleItem(priorities, setPriorities, p)}
-                  className={`px-2 py-0.5 rounded-md border text-[11px] font-medium cursor-pointer ${
-                    priorities.includes(p)
-                      ? 'bg-primary text-primary-foreground border-primary'
-                      : 'bg-card border-border text-muted-foreground'
-                  }`}
+                  className={`px-2 py-0.5 rounded-md border text-[11px] font-medium cursor-pointer ${priorities.includes(p)
+                    ? 'bg-primary text-primary-foreground border-primary'
+                    : 'bg-card border-border text-muted-foreground'
+                    }`}
                 >
                   {p}
                 </button>
@@ -455,11 +453,10 @@ export function ReportBuilderModal({
                     key={tag.id}
                     type="button"
                     onClick={() => toggleItem(tagIds, setTagIds, tag.id)}
-                    className={`px-2 py-0.5 rounded-md border text-[11px] font-medium cursor-pointer ${
-                      tagIds.includes(tag.id)
-                        ? 'bg-primary text-primary-foreground border-primary'
-                        : 'bg-card border-border text-muted-foreground'
-                    }`}
+                    className={`px-2 py-0.5 rounded-md border text-[11px] font-medium cursor-pointer ${tagIds.includes(tag.id)
+                      ? 'bg-primary text-primary-foreground border-primary'
+                      : 'bg-card border-border text-muted-foreground'
+                      }`}
                   >
                     #{tag.name}
                   </button>
@@ -476,11 +473,10 @@ export function ReportBuilderModal({
                   key={ap}
                   type="button"
                   onClick={() => toggleItem(approvalStatuses, setApprovalStatuses, ap)}
-                  className={`px-2 py-0.5 rounded-md border text-[11px] font-medium cursor-pointer ${
-                    approvalStatuses.includes(ap)
-                      ? 'bg-primary text-primary-foreground border-primary'
-                      : 'bg-card border-border text-muted-foreground'
-                  }`}
+                  className={`px-2 py-0.5 rounded-md border text-[11px] font-medium cursor-pointer ${approvalStatuses.includes(ap)
+                    ? 'bg-primary text-primary-foreground border-primary'
+                    : 'bg-card border-border text-muted-foreground'
+                    }`}
                 >
                   {ap.replace(/_/g, ' ')}
                 </button>

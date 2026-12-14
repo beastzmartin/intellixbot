@@ -127,11 +127,13 @@ describe('repo unit 10 contract bindings', () => {
     }
   });
 
-  it('maps capabilities to the keys the backend asserts (not the unused comment./attachment. keys)', () => {
+  it('maps capabilities to the comment/attachment keys the backend actually asserts', () => {
     expect(CAPABILITIES['tasks.assign'].all).toEqual(['task.assign']);
     expect(CAPABILITIES['tasks.move'].all).toEqual(['task.move']);
-    expect(CAPABILITIES['tasks.comment'].all).toEqual(['task.update']);
-    expect(CAPABILITIES['tasks.attach'].all).toEqual(['task.update']);
+    expect(CAPABILITIES['tasks.comment'].all).toEqual(['comment.create']);
+    expect(CAPABILITIES['tasks.attach'].all).toEqual(['attachment.create']);
+    expect(CAPABILITIES['tasks.comment.moderate'].all).toEqual(['comment.delete']);
+    expect(CAPABILITIES['tasks.attach.moderate'].all).toEqual(['attachment.delete']);
     expect(CAPABILITIES['tasks.discuss.read'].all).toEqual(['task.read']);
     expect(CAPABILITIES['labels.manage'].all).toEqual(['workspace.update']);
   });

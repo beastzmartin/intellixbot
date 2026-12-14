@@ -1,7 +1,13 @@
 import { ForbiddenException, Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
-import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { AuthorizationService, UserWorkspaceSecurityContext } from '../../rbac/services/authorization.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
+import {
+  MyWorkplaceFeatureKey,
+  MyWorkplaceWorkspaceConfig,
+  parseMyWorkplaceConfig,
+  resolveMyWorkplaceFeatures,
+} from '../../rbac/constants/my-workplace.constant';
 import { EntitlementsService, WorkspaceEntitlements } from '../../saas/core/entitlements.service';
 import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { LIVE_ITEM } from '../../saas/modular/modular-subscription.service';
@@ -571,6 +577,146 @@ export class HrmsAccessService {
         feature: featureKey,
       });
     }
+  }
+
+  /**
+   * Resolves & authorizes a single My Workplace employee self-service feature independently
+   * of administrative HRMS visibility (`hrms.view` or `memberModuleAccess.hrms`).
+   * Enforces active org membership, non-guest/non-client isolation, workspace module/SaaS entitlement,
+   * workspace admin config toggles, and granular self-service permission + override checks.
+   */
+  async assertWorkplaceSelfServiceAccess(
+    actorId: string,
+    workspaceId: string,
+    featureKey: MyWorkplaceFeatureKey | null,
+    options?: {
+      write?: boolean;
+      requiredAnyPermissions?: readonly PermissionKey[];
+    },
+  ): Promise<{
+    secCtx: UserWorkspaceSecurityContext;
+    workplaceAvailable: boolean;
+    features: Record<MyWorkplaceFeatureKey, boolean>;
+    config: MyWorkplaceWorkspaceConfig;
+    permSet: Set<string>;
+    isOwner: boolean;
+    roleKey: string | null;
+  }> {
+    const secCtx = await this.authz.resolveUserSecurityContext(actorId, workspaceId);
+    const wsStatus = String(secCtx.workspaceStatus || '').toUpperCase();
+    const wsType = String(secCtx.workspaceType || '').toUpperCase();
+    const mType = String(secCtx.memberType || '').toUpperCase();
+    const roleKey = secCtx.role?.key || null;
+
+    if (wsStatus === 'NOT_FOUND' || wsStatus === 'DELETED') {
+      throw new ForbiddenException({
+        code: 'WORKSPACE_ACCESS_DENIED',
+        message: 'Workspace not found or inaccessible.',
+      });
+    }
+    if (wsStatus === 'FORBIDDEN' || (!secCtx.isOwner && secCtx.membershipStatus !== 'ACTIVE')) {
+      throw new ForbiddenException({
+        code: 'WORKSPACE_MEMBERSHIP_REQUIRED',
+        message: 'Active workspace membership is required to access My Workplace.',
+      });
+    }
+    if (wsType === 'PERSONAL') {
+      throw new ForbiddenException({
+        code: 'MY_WORKPLACE_PERSONAL_EXCLUDED',
+        message: 'My Workplace self-service is available only in organization and team workspaces.',
+      });
+    }
+    if (mType === 'GUEST' || roleKey?.toUpperCase() === 'GUEST' || ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(mType)) {
+      throw new ForbiddenException({
+        code: 'MY_WORKPLACE_MEMBER_EXCLUDED',
+        message: 'My Workplace is restricted to internal workspace members.',
+      });
+    }
+    if (wsStatus === 'SUSPENDED' || (options?.write && wsStatus === 'ARCHIVED')) {
+      throw new ForbiddenException({
+        code: 'WORKSPACE_READ_ONLY',
+        message: 'Workspace is not active for this My Workplace operation.',
+      });
+    }
+
+    const subAccess = String(secCtx.featureEntitlements?.access || 'FULL').toUpperCase();
+    if (subAccess === 'BLOCKED' || (options?.write && subAccess === 'READ_ONLY')) {
+      throw new ForbiddenException({
+        code: 'SUBSCRIPTION_ACCESS_RESTRICTED',
+        message: 'Subscription status restricts this My Workplace operation.',
+      });
+    }
+
+    const [wsSettings, hrmsSettings] = await Promise.all([
+      typeof (this.prisma as any).workspaceSettings?.findUnique === 'function'
+        ? (this.prisma as any).workspaceSettings
+            .findUnique({ where: { workspaceId }, select: { accessPolicy: true } })
+            .catch(() => null)
+        : null,
+      typeof (this.prisma as any).hrmsWorkspaceSettings?.findUnique === 'function'
+        ? (this.prisma as any).hrmsWorkspaceSettings
+            .findUnique({ where: { workspaceId }, select: { workspaceFeatureToggles: true } })
+            .catch(() => null)
+        : null,
+    ]);
+
+    const config = parseMyWorkplaceConfig(wsSettings?.accessPolicy || secCtx.myWorkplaceConfig);
+    const hrmsToggles = (hrmsSettings?.workspaceFeatureToggles as Record<string, boolean> | null) || null;
+    const permSet = new Set<string>([
+      ...(secCtx.effectivePermissions || []),
+      ...(secCtx.workplacePermissions || []),
+    ]);
+
+    const resolved = resolveMyWorkplaceFeatures({
+      workspaceType: wsType,
+      workspaceStatus: wsStatus,
+      subscriptionAccess: subAccess,
+      isOwner: secCtx.isOwner,
+      memberType: mType,
+      enabledModules: secCtx.enabledModules,
+      memberModuleAccess: secCtx.memberModuleAccess,
+      effectivePermissions: secCtx.effectivePermissions,
+      workplacePermissions: secCtx.workplacePermissions,
+      entitledFeatures: secCtx.featureEntitlements?.features || secCtx.enabledModules,
+      config,
+      hrmsWorkspaceToggles: hrmsToggles,
+    });
+
+    if (!resolved.workplaceAvailable) {
+      throw new ForbiddenException({
+        code: 'MY_WORKPLACE_UNAVAILABLE',
+        message: 'No My Workplace self-service features are authorized or enabled for your account in this workspace.',
+      });
+    }
+
+    if (featureKey && !resolved.features[featureKey]) {
+      throw new ForbiddenException({
+        code: 'MY_WORKPLACE_FEATURE_DENIED',
+        feature: featureKey,
+        message: `Access to "${featureKey}" in My Workplace is not enabled or authorized for your account.`,
+      });
+    }
+
+    if (options?.requiredAnyPermissions?.length && !secCtx.isOwner) {
+      const ok = options.requiredAnyPermissions.some((p) => permSet.has(p));
+      if (!ok) {
+        throw new ForbiddenException({
+          code: 'MY_WORKPLACE_PERMISSION_DENIED',
+          feature: featureKey || undefined,
+          message: 'You lack the required self-service permission to perform this action.',
+        });
+      }
+    }
+
+    return {
+      secCtx,
+      workplaceAvailable: resolved.workplaceAvailable,
+      features: resolved.features,
+      config,
+      permSet,
+      isOwner: secCtx.isOwner,
+      roleKey,
+    };
   }
 
   /**

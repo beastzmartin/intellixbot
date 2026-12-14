@@ -67,6 +67,8 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
   const {projectId} = route.params;
   const sameScope = route.params.workspaceId === scope.workspaceId;
   const canRead = useCapability('projects.read', scope) === 'allowed';
+  const canCreateTask = useCapability('tasks.create', scope) === 'allowed';
+  const canActivity = useCapability('projects.activity', scope) === 'allowed';
   const [tab, setTab] = useState<ProjectTab>(route.params.tab ?? 'overview');
   const [commentsTick, setCommentsTick] = useState(0);
   const [addingTask, setAddingTask] = useState(false);
@@ -159,7 +161,14 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
     return <ScreenState kind={q.status === 'offline' ? 'offline' : 'error'} message={q.error} onRetry={reread} />;
   }
   const perms = project.currentUserPermissions;
-  const canAddTask = perms?.create_edit_tasks === true;
+  const canAddTask = canCreateTask && perms?.create_edit_tasks === true;
+  const visibleTabs = TABS.filter(t => {
+    if (t.value === 'activity') {
+      return perms?.view_reports === true || canActivity;
+    }
+    return true;
+  });
+  const activeTab = visibleTabs.some(t => t.value === tab) ? tab : 'overview';
   // Only health that needs a look (or good news) earns a tag; "in progress" is already implied
   const health = project.status === 'COMPLETED' ? null : projectHealthToken(project.progressStatus);
   const pct = knownProgress(project.progress);
@@ -241,8 +250,8 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
           contentContainerStyle={styles.tabs}
           style={styles.tabScroll}
         >
-          {TABS.map(t => {
-            const active = tab === t.value;
+          {visibleTabs.map(t => {
+            const active = activeTab === t.value;
             const unread = t.value === 'discussion' ? (project.counts?.unreadComments ?? 0) : 0;
             const pillLabel = unread > 0 ? `${t.label} (${unread})` : t.label;
             return (
@@ -268,13 +277,13 @@ export function ProjectDetailScreen({route, navigation}: Props): React.JSX.Eleme
           })}
         </ScrollView>
       </View>
-      {tab === 'overview' && <OverviewTab scope={scope} project={project} onChanged={reread} onGone={() => navigation.goBack()} onOpenProject={id => navigation.push('ProjectDetail', {projectId: id, workspaceId: scope.workspaceId})} />}
-      {tab === 'tasks' && <StructureTab scope={scope} project={project} perms={perms} onOpenTask={taskId => navigation.navigate('TaskDetail', {taskId, workspaceId: scope.workspaceId})} />}
-      {tab === 'milestones' && <MilestonesTab scope={scope} project={project} perms={perms} />}
-      {tab === 'people' && <PeopleTab scope={scope} project={project} perms={perms} onAccessChanged={reread} />}
-      {tab === 'files' && <FilesTab scope={scope} project={project} perms={perms} />}
-      {tab === 'discussion' && <DiscussionTab scope={scope} project={project} refreshTick={commentsTick} onRead={reread} />}
-      {tab === 'activity' && <ActivityReportsTab scope={scope} project={project} perms={perms} />}
+      {activeTab === 'overview' && <OverviewTab scope={scope} project={project} onChanged={reread} onGone={() => navigation.goBack()} onOpenProject={id => navigation.push('ProjectDetail', {projectId: id, workspaceId: scope.workspaceId})} />}
+      {activeTab === 'tasks' && <StructureTab scope={scope} project={project} perms={perms} onOpenTask={taskId => navigation.navigate('TaskDetail', {taskId, workspaceId: scope.workspaceId})} />}
+      {activeTab === 'milestones' && <MilestonesTab scope={scope} project={project} perms={perms} />}
+      {activeTab === 'people' && <PeopleTab scope={scope} project={project} perms={perms} onAccessChanged={reread} />}
+      {activeTab === 'files' && <FilesTab scope={scope} project={project} perms={perms} />}
+      {activeTab === 'discussion' && <DiscussionTab scope={scope} project={project} perms={perms} refreshTick={commentsTick} onRead={reread} />}
+      {activeTab === 'activity' && <ActivityReportsTab scope={scope} project={project} perms={perms} />}
       {addingTask && (
         <CreateTaskSheet
           scope={scope}

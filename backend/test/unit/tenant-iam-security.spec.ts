@@ -489,7 +489,7 @@ describe('Enterprise Tenant Security & Authoritative IAM Unit Suite', () => {
 
     it('blocks HrmsExpensesBenefitsService.createLoanOrAdvance impersonation when actor lacks employee profile', async () => {
       const access: any = {
-        assertAnyAccess: jest.fn().mockResolvedValue({
+        assertPayrollAccess: jest.fn().mockResolvedValue({
           isOwner: false,
           matchedPermission: PermissionKey.HRMS_EXPENSES_APPLY,
           scope: PermissionScope.OWN,

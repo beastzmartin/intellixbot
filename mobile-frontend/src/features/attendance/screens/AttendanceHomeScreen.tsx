@@ -88,6 +88,7 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
   const [deviceNotice, setDeviceNotice] = useState<string | null>(null);
   const [appealDraft, setAppealDraft] = useState<Record<string, string>>({});
   const [appealBusyId, setAppealBusyId] = useState<string | null>(null);
+  const [appealNotice, setAppealNotice] = useState<{text: string; tone: 'success' | 'danger'} | null>(null);
   const [clockTick, setClockTick] = useState(() => Date.now());
   const [statsExpanded, setStatsExpanded] = useState(false);
   const [privacySheetOpen, setPrivacySheetOpen] = useState(false);
@@ -446,7 +447,7 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
               settingsQ.data?.checkOutVerificationCombinations,
             allowedWorkModes: eff?.allowedWorkModes ?? settingsQ.data?.allowedWorkModes,
             allowOfflineCheckIn:
-              offlineFeature.enabled && (eff?.allowOfflineCheckIn ?? settingsQ.data?.allowOfflineCheckIn ?? true),
+              offlineFeature.enabled && (eff?.allowOfflineCheckIn ?? settingsQ.data?.allowOfflineCheckIn ?? false),
             offlineMaxAgeHours:
               eff?.offlineMaxAgeHours ?? settingsQ.data?.offlineMaxAgeHours ?? 24,
           }}
@@ -729,16 +730,35 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
                     onPress={async () => {
                       const reason = (appealDraft[rev.id] ?? '').trim();
                       setAppealBusyId(rev.id);
+                      setAppealNotice(null);
                       try {
                         const res = await appealVerificationReview(scope, rev.id, reason);
                         if (res.result.ok) {
+                          setAppealDraft(prev => ({...prev, [rev.id]: ''}));
+                          setAppealNotice({
+                            text: 'Appeal submitted for HR verification.',
+                            tone: 'success',
+                          });
                           myReviewsQ.refresh();
+                        } else {
+                          setAppealNotice({
+                            text: res.result.problem.detail ?? 'Could not submit verification appeal.',
+                            tone: 'danger',
+                          });
                         }
                       } finally {
                         setAppealBusyId(null);
                       }
                     }}
                   />
+                  {appealNotice != null && (
+                    <Text
+                      variant="caption"
+                      color={appealNotice.tone === 'success' ? 'success' : 'danger'}
+                    >
+                      {appealNotice.text}
+                    </Text>
+                  )}
                 </View>
               )}
             </View>

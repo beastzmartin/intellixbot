@@ -2,10 +2,32 @@
 
 0. Merge `feat/whatsapp-assistant` (live backend `eacdc24`) into `main` and `feat/mobile-app`.
 
+## My Workplace — Employee Self-Service (`2026-12-14`, `DEC-367` `IMPLEMENTED`, uncommitted)
+
+1. **Owner Product Decision**: Confirm whether to add baseline self-service permissions (`workplace.*`, `hrms.policies.view`, `hrms.helpdesk.submit`, `hrms.grievances.submit`, `hrms.workforce.request`, and optionally `hrms.payslips.self` / `hrms.expenses.apply`) to `PROJECT_MANAGER` and/or `MEMBER` system role templates in `backend/src/modules/rbac/constants/permissions.constant.ts` (`docs/security/MY_WORKPLACE_SELF_SERVICE_REPORT.md` §4).
+2. Run `cd backend && npm run openapi:export` and `cd mobile-frontend && npm run generate:api` before staging/committing so generated API contracts include `/workspaces/:workspaceId/my-workplace/*` and `accessContract.myWorkplace`.
+3. Perform signed-in Web (`/my-workplace`, Workspace Settings `Modules`, HRMS Settings `Features`) and Mobile (`More` -> `My Workplace`, deep link `atmp://my-workplace`) walkthroughs across `PROJECT_MANAGER`, permitted `MEMBER`, plain `MEMBER`, `HR_ADMIN`, `GUEST`, and `EXTERNAL_CLIENT` accounts.
+
+## Enterprise Mobile Authorization, Deep Linking, Offline & Navigation (`2026-12-13`, `DEC-366` `IMPLEMENTED`, uncommitted)
+
+1. When staging commits on `feat/mobile-app`, run `git rm --cached mobile-frontend/node_modules` to drop the legacy tracked symlink (`mode 120000`) cleanly, then stage `DEC-366` files (`docs/security/MOBILE_RBAC_NAVIGATION_AUDIT_REPORT.md`).
+2. Perform a signed-in walkthrough on a test workspace once native binaries (`REL-BLK-001`) are available (verifying live deep links, Directory tab isolation, workspace switch outbox safety, and Offline check-in/check-out policies across Employee, Manager, HR, Guest, and External Client roles).
+
+## Enterprise Web Authorization, Navigation & UX (`2026-12-13`, `DEC-365` `IMPLEMENTED`, uncommitted)
+
+1. Perform a live multi-role signed-in walkthrough (`Owner`, `Manager`, `HR`, `Employee`, `Guest`, `External Client`) in the web browser verifying sidebar navigation, `⌘K` Command Palette, `/dashboards` Personal vs Shared separation, and 403 recovery on live role changes ([docs/security/WEB_RBAC_NAVIGATION_AUDIT_REPORT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/security/WEB_RBAC_NAVIGATION_AUDIT_REPORT.md)).
+2. Review, stage, and commit `DEC-365` Web + Backend changes cleanly once detached `REBASE_HEAD` and earlier security work are reconciled.
+
+## Task Management Security Hardening & UI Capabilities (`2026-12-13`, `DEC-364` `IMPLEMENTED`, uncommitted)
+
+1. Repair the circular `mobile-frontend/node_modules` symlink (`npm ci` in `mobile-frontend`) and run `npm run typecheck`, `npm run check:api-drift`, and Jest on mobile task tests.
+2. Optionally add a dedicated HTTP E2E test for `ProjectCollaborationService.downloadFile` `taskAttachment` visibility blocking on `PRIVATE`/`RESTRICTED` projects.
+3. Export updated OpenAPI schema (`cd backend && npm run openapi:export` + `cd mobile-frontend && npm run generate:api`) when committing `DEC-363` + `DEC-364` changes.
+
 ## Enterprise Tenant Security & IAM Hardening (`2026-12-13`, `DEC-363` `IMPLEMENTED`, uncommitted)
 
-1. Review [docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md) and commit/push `DEC-363` security hardening changes cleanly per `AGENTS.md`.
-2. Apply pending Prisma migrations cleanly to `_test` databases and update `backend/test/e2e/module-switch-rbac-security-postgres.e2e-spec.ts:202` `MEMBER` `/hrms/me/portal` expectation to align with `DEC-337` (`403`), then re-run `attendance-v3-part04-postgres`, `tasks-postgres`, `team-access`, and `module-switch-rbac-security-postgres`.
+1. Reconcile the detached git rebase (`REBASE_HEAD`) and duplicate `20270118000000_notification_command_center` / `20270119000000_notification_command_center` migration before staging/committing `DEC-363` security hardening changes ([docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md)).
+2. Run full `cd backend && NODE_OPTIONS=--max-old-space-size=6144 npm run typecheck` on a higher-memory build machine and update `backend/test/e2e/module-switch-rbac-security-postgres.e2e-spec.ts:202` `MEMBER` `/hrms/me/portal` expectation to align with `DEC-337` (`403`).
 3. Run `cd backend && npm run openapi:export` and `cd mobile-frontend && npm run generate:api` if OpenAPI schema consumers need the extended `accessContract` / security fields exported.
 
 ## Webhook URL key and permanent backend address (2026-12-13) — next

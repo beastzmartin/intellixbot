@@ -49,8 +49,15 @@ export default function DepartmentDetailPage() {
   const router = useRouter();
   const params = useParams();
   const departmentId = String(params?.departmentId || '');
-  const { activeWorkspaceId, workspaceEpoch, hasPermission } = useWorkspace();
-  const canAddPerson = hasPermission('invitation.create');
+  const { activeWorkspaceId, workspaceEpoch, hasPermission, isModuleEnabled, hasResolvedContext } =
+    useWorkspace();
+  const canAddPerson = hasResolvedContext && hasPermission('invitation.create');
+  const canManageMembers = hasResolvedContext && hasPermission('departments.manage_members');
+  const canUpdateDepartment = hasResolvedContext && hasPermission('departments.update');
+  const canCreateTask =
+    hasResolvedContext && isModuleEnabled('tasks') && hasPermission('task.create');
+  const canViewActivity = hasResolvedContext && hasPermission('activity.view');
+  const canViewReports = hasResolvedContext && hasPermission('reports.view');
 
   const [activeTab, setActiveTab] = useState<TabType>('overview');
   const [dept, setDept] = useState<Department | null>(null);
@@ -304,20 +311,24 @@ export default function DepartmentDetailPage() {
             <span>Add Person</span>
           </button>
           )}
-          <button
-            onClick={() => setIsAddMemberOpen(true)}
-            className="inline-flex items-center space-x-1.5 px-3.5 py-2 border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-semibold transition-colors"
-          >
-            <Users className="w-4 h-4" />
-            <span>Add Member</span>
-          </button>
-          <button
-            onClick={() => setIsCreateTaskOpen(true)}
-            className="inline-flex items-center space-x-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-xs transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create Task</span>
-          </button>
+          {canManageMembers && (
+            <button
+              onClick={() => setIsAddMemberOpen(true)}
+              className="inline-flex items-center space-x-1.5 px-3.5 py-2 border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-semibold transition-colors"
+            >
+              <Users className="w-4 h-4" />
+              <span>Add Member</span>
+            </button>
+          )}
+          {canCreateTask && (
+            <button
+              onClick={() => setIsCreateTaskOpen(true)}
+              className="inline-flex items-center space-x-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-xs transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create Task</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -328,9 +339,9 @@ export default function DepartmentDetailPage() {
             { id: 'overview', label: 'Overview', icon: Info },
             { id: 'members', label: `Members (${members.length})`, icon: Users },
             { id: 'tasks', label: `Tasks (${tasks.length})`, icon: ListTodo },
-            { id: 'activity', label: 'Activity', icon: History },
-            { id: 'reports', label: 'Reports', icon: BarChart3 },
-            { id: 'settings', label: 'Settings', icon: Settings },
+            ...(canViewActivity ? [{ id: 'activity', label: 'Activity', icon: History }] : []),
+            ...(canViewReports ? [{ id: 'reports', label: 'Reports', icon: BarChart3 }] : []),
+            ...(canUpdateDepartment ? [{ id: 'settings', label: 'Settings', icon: Settings }] : []),
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -437,12 +448,14 @@ export default function DepartmentDetailPage() {
                 <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
                   Department Head
                 </h4>
-                <button
-                  onClick={() => setIsChangeHeadOpen(true)}
-                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
-                >
-                  Change
-                </button>
+                {canUpdateDepartment && (
+                  <button
+                    onClick={() => setIsChangeHeadOpen(true)}
+                    className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
+                  >
+                    Change
+                  </button>
+                )}
               </div>
               <div className="flex items-center space-x-3 p-3 bg-slate-50 rounded-xl border border-slate-100">
                 <div className="w-10 h-10 rounded-full bg-indigo-600 text-white flex items-center justify-center font-bold text-sm">
@@ -547,22 +560,28 @@ export default function DepartmentDetailPage() {
                         {member.joinedAt ? new Date(member.joinedAt).toLocaleDateString() : '-'}
                       </td>
                       <td className="px-6 py-4 text-right space-x-2">
-                        <select
-                          value={member.departmentRole}
-                          onChange={(e) => handleChangeRole(member.userId, e.target.value as DepartmentRole)}
-                          className="px-2 py-1 text-xs border border-slate-200 rounded-lg text-slate-600 bg-white"
-                        >
-                          <option value="MEMBER">Member</option>
-                          <option value="MANAGER">Manager</option>
-                          <option value="HEAD">Head</option>
-                        </select>
-                        <button
-                          onClick={() => handleRemoveMember(member.userId)}
-                          className="p-1 hover:text-rose-600 rounded-lg text-slate-400"
-                          title="Remove from department"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {canManageMembers ? (
+                          <>
+                            <select
+                              value={member.departmentRole}
+                              onChange={(e) => handleChangeRole(member.userId, e.target.value as DepartmentRole)}
+                              className="px-2 py-1 text-xs border border-slate-200 rounded-lg text-slate-600 bg-white"
+                            >
+                              <option value="MEMBER">Member</option>
+                              <option value="MANAGER">Manager</option>
+                              <option value="HEAD">Head</option>
+                            </select>
+                            <button
+                              onClick={() => handleRemoveMember(member.userId)}
+                              className="p-1 hover:text-rose-600 rounded-lg text-slate-400"
+                              title="Remove from department"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-xs text-slate-400">Read only</span>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -606,13 +625,15 @@ export default function DepartmentDetailPage() {
               </select>
             </div>
 
-            <button
-              onClick={() => setIsCreateTaskOpen(true)}
-              className="inline-flex items-center space-x-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-xs shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create Task</span>
-            </button>
+            {canCreateTask && (
+              <button
+                onClick={() => setIsCreateTaskOpen(true)}
+                className="inline-flex items-center space-x-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-xs shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create Task</span>
+              </button>
+            )}
           </div>
 
           <div className="divide-y divide-slate-100">
@@ -769,7 +790,7 @@ export default function DepartmentDetailPage() {
       )}
 
       {/* Tab 6: Settings */}
-      {activeTab === 'settings' && (
+      {activeTab === 'settings' && canUpdateDepartment && (
         <div className="space-y-6">
           <DepartmentStructure departmentId={dept.id} workspaceId={activeWorkspaceId || dept.workspaceId} />
           <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">

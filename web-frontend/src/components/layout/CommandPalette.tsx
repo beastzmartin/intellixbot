@@ -13,6 +13,7 @@ import {
   Moon,
   Sun,
   LayoutDashboard,
+  UserCheck,
   FolderKanban,
   Inbox,
   CalendarRange,
@@ -27,10 +28,27 @@ import {
   Globe,
   Lightbulb,
   Wand2,
+  Plug,
+  SlidersHorizontal,
+  Bell,
+  BellRing,
+  BarChart3,
+  FileCheck2,
+  CreditCard,
+  CalendarDays,
+  LayoutGrid,
+  LifeBuoy,
+  MapPin,
+  ClipboardCheck,
 } from 'lucide-react';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { apiClient } from '@/lib/api/client';
+import { evaluateRouteAccess } from '@/lib/workspace/route-access';
+import {
+  filterAuthorizedCommandDescriptors,
+  type CommandItemId,
+} from '@/lib/navigation/command-palette';
 import type { WorkspaceModuleKey } from '@/lib/workspace/module-visibility';
 
 interface CommandPaletteProps {
@@ -47,9 +65,50 @@ interface CommandItem {
   icon: React.ComponentType<{ className?: string; strokeWidth?: string | number }>;
   action?: () => void;
   path?: string;
-  module?: WorkspaceModuleKey;
-  permission?: string;
-  hideInPersonal?: boolean;
+}
+
+const COMMAND_ICONS: Record<CommandItemId, React.ComponentType<{ className?: string; strokeWidth?: string | number }>> = {
+  'new-task': Plus,
+  'new-task-ai': Wand2,
+  'toggle-theme': Sun,
+  'nav-client-portal': Globe,
+  'nav-my-workplace': UserCheck,
+  'nav-dashboard': LayoutDashboard,
+  'nav-dashboards': LayoutGrid,
+  'nav-tasks': CheckSquare,
+  'nav-inbox': Inbox,
+  'nav-today': Sun,
+  'nav-upcoming': CalendarRange,
+  'nav-overdue': AlertTriangle,
+  'nav-projects': FolderKanban,
+  'nav-calendar': CalendarDays,
+  'nav-clients': Briefcase,
+  'nav-depts': Building2,
+  'nav-templates': LayoutTemplate,
+  'nav-people': Users,
+  'nav-approvals': FileCheck2,
+  'nav-reports': BarChart3,
+  'nav-alerts-wallet': BellRing,
+  'nav-integrations': Plug,
+  'nav-integrations-settings': SlidersHorizontal,
+  'nav-attendance': Clock,
+  'nav-attendance-ops': ClipboardCheck,
+  'nav-attendance-field': MapPin,
+  'nav-attendance-reports': BarChart3,
+  'nav-leave': CalendarOff,
+  'nav-workspaces': Layers,
+  'nav-archive': Archive,
+  'nav-trash': Trash2,
+  'nav-settings-tasks': SlidersHorizontal,
+  'nav-settings': Settings,
+  'nav-billing': CreditCard,
+  'nav-notifications': Bell,
+  'nav-support': LifeBuoy,
+  'nav-affiliate': SparklesIconFallback,
+};
+
+function SparklesIconFallback(props: { className?: string; strokeWidth?: string | number }) {
+  return <Globe {...props} />;
 }
 
 interface CommandGroup {
@@ -70,13 +129,29 @@ interface SearchResults {
 export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask }: CommandPaletteProps) {
   const router = useRouter();
   const { setTheme, resolvedTheme } = useTheme();
-  const { activeWorkspace, activeWorkspaceId, isModuleEnabled, hasPermission, isExternalClientOnly } =
-    useWorkspace();
+  const {
+    activeWorkspace,
+    activeWorkspaceId,
+    activePermissionMatrix,
+    hasResolvedContext,
+    isLoading,
+    isSwitching,
+    isModuleEnabled,
+    workplaceAvailable,
+    hasPermission,
+    hasWorkplacePermission,
+    isExternalClientOnly,
+  } = useWorkspace();
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
   const [searching, setSearching] = useState(false);
 
-  const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
+  const contextSettled =
+    hasResolvedContext &&
+    !isLoading &&
+    !isSwitching &&
+    (Boolean(activeWorkspaceId) || isExternalClientOnly);
+  const memberType = activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key || null;
 
   useEffect(() => {
     if (!isOpen) {
@@ -87,7 +162,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen || !activeWorkspaceId || query.trim().length < 2) {
+    if (!isOpen || !contextSettled || isExternalClientOnly || !activeWorkspaceId || query.trim().length < 2) {
       setSearchResults(null);
       setSearching(false);
       return;
@@ -126,80 +201,81 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
 
   if (!isOpen) return null;
 
-  const actions: CommandGroup[] = [
-    {
-      group: 'Quick actions',
-      items: [
-        {
-          id: 'new-task',
-          label: 'Create new task',
-          icon: Plus,
-          action: () => {
-            onClose();
-            onOpenQuickTask();
-          },
-        },
-        ...(onOpenAiTask
-          ? [
-              {
-                id: 'new-task-ai',
-                label: 'Create tasks with AI',
-                icon: Wand2,
-                action: () => {
-                  onClose();
-                  onOpenAiTask();
-                },
-              },
-            ]
-          : []),
-        {
-          id: 'toggle-theme',
-          label: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`,
-          icon: resolvedTheme === 'dark' ? Sun : Moon,
-          action: () => {
-            setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
-            onClose();
-          },
-        },
-      ],
-    },
-    {
-      group: 'Navigation',
-      items: [
-        { id: 'nav-dashboard', label: 'Dashboard', icon: LayoutDashboard, path: '/dashboard' },
-        { id: 'nav-tasks', label: 'My tasks', icon: CheckSquare, path: '/my-tasks', module: 'tasks' },
-        { id: 'nav-inbox', label: 'Inbox', icon: Inbox, path: '/inbox', module: 'tasks' },
-        { id: 'nav-today', label: 'Today', icon: Sun, path: '/today', module: 'tasks' },
-        { id: 'nav-upcoming', label: 'Upcoming', icon: CalendarRange, path: '/upcoming', module: 'tasks' },
-        { id: 'nav-overdue', label: 'Overdue tasks', icon: AlertTriangle, path: '/overdue', module: 'tasks' },
-        { id: 'nav-projects', label: 'Projects', icon: FolderKanban, path: '/projects', module: 'projects', permission: 'project.read' },
-        { id: 'nav-clients', label: 'Clients', icon: Briefcase, path: '/clients', module: 'clients', permission: 'clients.read', hideInPersonal: true },
-        { id: 'nav-client-portal', label: 'Client portal', icon: Globe, path: '/client-portal' },
-        { id: 'nav-depts', label: 'Departments', icon: Building2, path: '/departments', module: 'departments', permission: 'departments.view', hideInPersonal: true },
-        { id: 'nav-templates', label: 'Templates', icon: LayoutTemplate, path: '/templates', module: 'tasks' },
-        { id: 'nav-people', label: 'Members & roles', icon: Users, path: '/people', permission: 'workspace.members.read', hideInPersonal: true },
-        { id: 'nav-attendance', label: 'Attendance', icon: Clock, path: '/attendance', module: 'attendance', hideInPersonal: true },
-        { id: 'nav-leave', label: 'Leave management', icon: CalendarOff, path: '/leave', module: 'attendance', hideInPersonal: true },
-        { id: 'nav-workspaces', label: 'Workspaces', icon: Layers, path: '/workspaces' },
-        { id: 'nav-archive', label: 'Archive', icon: Archive, path: '/archive', module: 'tasks' },
-        { id: 'nav-trash', label: 'Trash', icon: Trash2, path: '/trash', module: 'tasks' },
-        { id: 'nav-settings', label: 'Workspace settings', icon: Settings, path: '/settings' },
-      ],
-    },
-  ];
+  const canOpenPath = (href: string) =>
+    contextSettled &&
+    evaluateRouteAccess({
+      href,
+      workspaceType: activeWorkspace?.type,
+      memberType,
+      isExternalClientOnly,
+      hasPermission,
+      isModuleVisible: (m) => isModuleEnabled(m as WorkspaceModuleKey),
+    }).allowed;
 
-  const filtered = actions
-    .map((g) => ({
-      ...g,
-      items: g.items.filter((i) => {
-        if (isExternalClientOnly && i.path && i.path !== '/client-portal') return false;
-        if (i.hideInPersonal && isPersonal) return false;
-        if (i.module && !isModuleEnabled(i.module)) return false;
-        if (i.permission && !hasPermission(i.permission)) return false;
-        return i.label.toLowerCase().includes(query.toLowerCase());
-      }),
-    }))
-    .filter((g) => g.items.length > 0);
+  const authorizedDescriptors = filterAuthorizedCommandDescriptors({
+    query,
+    hasResolvedContext: contextSettled,
+    hasActiveWorkspace: Boolean(activeWorkspaceId),
+    workspaceType: activeWorkspace?.type,
+    memberType,
+    isExternalClientOnly,
+    isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
+    enabledModules: activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
+    memberModuleAccess: activeWorkspace?.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
+    workplaceAvailable,
+    canOpenAiTask: Boolean(onOpenAiTask),
+    hasPermission,
+    hasWorkplacePermission,
+    isModuleEnabled: (m) => isModuleEnabled(m as WorkspaceModuleKey),
+  });
+
+  const actionsByGroup = new Map<string, CommandItem[]>();
+  for (const desc of authorizedDescriptors) {
+    const bucket = actionsByGroup.get(desc.group) || [];
+    if (desc.id === 'new-task') {
+      bucket.push({
+        id: desc.id,
+        label: desc.label,
+        icon: Plus,
+        action: () => {
+          onClose();
+          onOpenQuickTask();
+        },
+      });
+    } else if (desc.id === 'new-task-ai' && onOpenAiTask) {
+      bucket.push({
+        id: desc.id,
+        label: desc.label,
+        icon: Wand2,
+        action: () => {
+          onClose();
+          onOpenAiTask();
+        },
+      });
+    } else if (desc.id === 'toggle-theme') {
+      bucket.push({
+        id: desc.id,
+        label: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`,
+        icon: resolvedTheme === 'dark' ? Sun : Moon,
+        action: () => {
+          setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
+          onClose();
+        },
+      });
+    } else if (desc.path) {
+      bucket.push({
+        id: desc.id,
+        label: desc.label,
+        icon: COMMAND_ICONS[desc.id] || LayoutDashboard,
+        path: desc.path,
+      });
+    }
+    actionsByGroup.set(desc.group, bucket);
+  }
+
+  const filtered: CommandGroup[] = Array.from(actionsByGroup.entries())
+    .filter(([, items]) => items.length > 0)
+    .map(([group, items]) => ({ group, items }));
 
   return (
     <div
@@ -244,7 +320,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
               </div>
               {searchResults && (
                 <>
-                  {(searchResults.tasks || []).map((t) => (
+                  {canOpenPath('/tasks') && (searchResults.tasks || []).map((t) => (
                     <button
                       key={`t-${t.id}`}
                       type="button"
@@ -261,7 +337,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
                       <span className="truncate flex-1 font-medium">{t.title}</span>
                     </button>
                   ))}
-                  {(searchResults.projects || []).map((p) => (
+                  {canOpenPath('/projects') && (searchResults.projects || []).map((p) => (
                     <button
                       key={`p-${p.id}`}
                       type="button"
@@ -276,7 +352,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
                       <span className="text-xs text-muted-foreground">Project</span>
                     </button>
                   ))}
-                  {(searchResults.ideas || []).map((idea) => (
+                  {canOpenPath('/ideas') && (searchResults.ideas || []).map((idea) => (
                     <button
                       key={`i-${idea.id}`}
                       type="button"
@@ -291,7 +367,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
                       <span className="text-xs text-muted-foreground">Idea</span>
                     </button>
                   ))}
-                  {(searchResults.employees || []).map((emp) => (
+                  {canOpenPath('/people') && (searchResults.employees || []).map((emp) => (
                     <button
                       key={`e-${emp.id}`}
                       type="button"
@@ -306,7 +382,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
                       <span className="text-xs text-muted-foreground">{emp.designation || 'Employee'}</span>
                     </button>
                   ))}
-                  {(searchResults.departments || []).map((dept) => (
+                  {canOpenPath('/departments') && (searchResults.departments || []).map((dept) => (
                     <button
                       key={`d-${dept.id}`}
                       type="button"
@@ -321,7 +397,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
                       <span className="text-xs text-muted-foreground">Department</span>
                     </button>
                   ))}
-                  {(searchResults.clients || []).map((c) => (
+                  {canOpenPath('/clients') && (searchResults.clients || []).map((c) => (
                     <button
                       key={`c-${c.id}`}
                       type="button"

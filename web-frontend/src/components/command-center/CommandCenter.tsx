@@ -32,7 +32,7 @@ const VIEWS: Array<{ id: ViewId; label: string }> = [
  * view permissions; each view loads its own detail. All money comes from the server in minor units.
  */
 export function CommandCenter() {
-  const { activeWorkspaceId, hasPermission } = useWorkspace();
+  const { activeWorkspaceId, hasPermission, hasResolvedContext, isLoading, isSwitching } = useWorkspace();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -43,8 +43,17 @@ export function CommandCenter() {
   const [busy, setBusy] = useState(false);
   const loadSeq = useRef(0);
 
+  // Client-side gate aligned with /alerts-wallet route-access & backend overview guard
+  const canSee =
+    hasPermission('notifications.manage') ||
+    hasPermission('notifications.logs.view') ||
+    hasPermission('billing.view') ||
+    hasPermission('integrations.read');
+
+  const contextSettled = hasResolvedContext && !isLoading && !isSwitching && Boolean(activeWorkspaceId);
+
   const load = useCallback(async () => {
-    if (!activeWorkspaceId) return;
+    if (!contextSettled || !canSee || !activeWorkspaceId) return;
     const seq = ++loadSeq.current;
     setBusy(true);
     try {
@@ -58,12 +67,14 @@ export function CommandCenter() {
     } finally {
       if (seq === loadSeq.current) setBusy(false);
     }
-  }, [activeWorkspaceId]);
+  }, [activeWorkspaceId, contextSettled, canSee]);
 
   useEffect(() => {
     setOverview(null);
-    void load();
-  }, [load]);
+    if (contextSettled && canSee) {
+      void load();
+    }
+  }, [load, contextSettled, canSee]);
 
   const go = useCallback(
     (next: ViewId, query?: Record<string, string>) => {
@@ -73,16 +84,16 @@ export function CommandCenter() {
     [router, pathname],
   );
 
-  // Client-side hint only; the server decides every section and every action
-  const canSee =
-    hasPermission('notifications.manage') ||
-    hasPermission('notifications.view') ||
-    hasPermission('notifications.logs.view') ||
-    hasPermission('billing.view') ||
-    hasPermission('integrations.read');
-
-  if (!activeWorkspaceId) {
+  if (!contextSettled || !activeWorkspaceId) {
     return <div className="mx-auto max-w-7xl p-6"><LoadingBlock rows={2} /></div>;
+  }
+
+  if (!canSee) {
+    return (
+      <div className="mx-auto max-w-4xl p-6">
+        <Restricted what="the Notification Command Center" />
+      </div>
+    );
   }
 
   const access = overview?.access;

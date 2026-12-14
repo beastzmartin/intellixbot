@@ -93,8 +93,19 @@ describe('offline location replay', () => {
   const mutation = {
     kind: 'location.reading',
     localMutationId: 'm',
+    accountId: 'a',
+    workspaceId: 'w',
+    organizationId: null,
     payload: {taskId: 't1', phase: 'CHECK_IN', clientEventId: 'mob_abcdefgh', latitude: 1, longitude: 2, accuracyMeters: 5, capturedAt: '2026-12-04T09:00:00Z', deviceSource: 'MOBILE'},
   } as never;
+
+  it('refuses replay when queued item belongs to another workspace or account without hitting the API', async () => {
+    (submitLocationReading as jest.Mock).mockClear();
+    const foreign = {...(mutation as object), workspaceId: 'other_ws'} as never;
+    const res = await replayLocationReading(scope, foreign);
+    expect(res.outcome).toBe('retry_later');
+    expect(submitLocationReading).not.toHaveBeenCalled();
+  });
 
   it('sends once as queuedOffline with the original event id', async () => {
     (submitLocationReading as jest.Mock).mockResolvedValue({stillCurrent: true, result: {ok: true, data: {status: 'PENDING_REVIEW'}}});

@@ -36,6 +36,7 @@ export type KindSyncExecutor = (scope: ConfirmedScope, mutation: OutboxMutation)
 
 export type ScopeRevalidator = (scope: ConfirmedScope) => Promise<boolean>;
 export type MutationCapabilityChecker = (kind: OutboxMutationKind, scope: ConfirmedScope) => boolean;
+export type ScopeCurrentChecker = (scope: ConfirmedScope) => boolean;
 
 type SyncListener = (summary: {syncing: boolean; lastRunAt: number | null}) => void;
 
@@ -44,7 +45,9 @@ class OfflineSyncEngineImpl {
   private readonly kindExecutors = new Map<OutboxMutationKind, KindSyncExecutor>();
   private revalidator: ScopeRevalidator | null = null;
   private capabilityChecker: MutationCapabilityChecker | null = null;
+  private scopeChecker: ScopeCurrentChecker | null = null;
   private inFlight: Promise<void> | null = null;
+  private inFlightEpoch: number | null = null;
   private unsubscribeNetInfo: (() => void) | null = null;
   private syncing = false;
   private lastRunAt: number | null = null;
@@ -54,10 +57,12 @@ class OfflineSyncEngineImpl {
     executor: ApprovalSyncExecutor;
     revalidator: ScopeRevalidator;
     canExecuteKind?: MutationCapabilityChecker;
+    isScopeCurrent?: ScopeCurrentChecker;
   }): void {
     this.executor = config.executor;
     this.revalidator = config.revalidator;
     this.capabilityChecker = config.canExecuteKind ?? null;
+    this.scopeChecker = config.isScopeCurrent ?? null;
   }
 
   /** Registers the executor for one non-approval kind. Revalidation still comes from `configure`. */
@@ -106,24 +111,52 @@ class OfflineSyncEngineImpl {
     }
   }
 
+  private scopeMatches(scope: ConfirmedScope): boolean {
+    return this.scopeChecker == null || this.scopeChecker(scope);
+  }
+
   async flushScope(scope: ConfirmedScope): Promise<void> {
-    if (this.inFlight != null) {
+    if (this.inFlight != null && this.inFlightEpoch === scope.epoch) {
       return this.inFlight;
     }
-    this.inFlight = this.runFlush(scope).finally(() => {
-      this.inFlight = null;
+    const previous = this.inFlight;
+    this.inFlightEpoch = scope.epoch;
+    const next = (async () => {
+      if (previous != null) {
+        await previous.catch(() => undefined);
+      }
+      if (!this.scopeMatches(scope)) {
+        return;
+      }
+      await this.runFlush(scope);
+    })().finally(() => {
+      if (this.inFlight === next) {
+        this.inFlight = null;
+        this.inFlightEpoch = null;
+      }
     });
-    return this.inFlight;
+    this.inFlight = next;
+    return next;
   }
 
   private async runFlush(scope: ConfirmedScope): Promise<void> {
-    if (this.revalidator == null) {
+    if (this.revalidator == null || !this.scopeMatches(scope)) {
       return;
     }
     await outboxQueue.ensureLoaded();
+    if (!this.scopeMatches(scope)) {
+      return;
+    }
     const pending = outboxQueue
       .getForScope(scope)
-      .filter(item => item.status === 'queued' && this.executorFor(item.kind) != null);
+      .filter(
+        item =>
+          item.status === 'queued' &&
+          item.accountId === scope.accountId &&
+          item.workspaceId === scope.workspaceId &&
+          item.organizationId === scope.organizationId &&
+          this.executorFor(item.kind) != null,
+      );
 
     if (pending.length === 0) {
       return;
@@ -134,11 +167,21 @@ class OfflineSyncEngineImpl {
 
     try {
       const stillValid = await this.revalidator(scope);
-      if (!stillValid) {
+      if (!stillValid || !this.scopeMatches(scope)) {
         return;
       }
 
       for (const item of pending) {
+        if (!this.scopeMatches(scope)) {
+          break;
+        }
+        if (
+          item.accountId !== scope.accountId ||
+          item.workspaceId !== scope.workspaceId ||
+          item.organizationId !== scope.organizationId
+        ) {
+          continue;
+        }
         if (this.capabilityChecker != null && !this.capabilityChecker(item.kind, scope)) {
           await outboxQueue.updateStatus(item.localMutationId, 'failed', {
             conflictCode: 'PERMISSION_REVOKED',
@@ -171,6 +214,9 @@ class OfflineSyncEngineImpl {
             });
           }
           await outboxQueue.remove(item.localMutationId);
+          if (!this.scopeMatches(scope)) {
+            break;
+          }
         } else if (result.outcome === 'expired') {
           await outboxQueue.updateStatus(item.localMutationId, 'expired', {
             conflictCode: result.code ?? 'OFFLINE_EVENT_EXPIRED',

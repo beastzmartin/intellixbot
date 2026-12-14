@@ -299,29 +299,49 @@ function evaluateSingleMethod(
   }
 
   if (method === 'TRUSTED_DEVICE') {
-    const satisfied = policy.deviceTrusted !== false || !required;
+    const trustedExplicit = policy.deviceTrusted === true;
+    const pendingTrust = policy.deviceTrusted == null;
+    const satisfied = !required || trustedExplicit;
     return {
       method,
       label: METHOD_LABELS[method],
       required,
       satisfied,
       hardwareBlocked: required && !satisfied,
-      statusLabel: satisfied ? 'Trusted device' : 'Approval pending',
-      detail: satisfied ? 'Device registration active.' : 'Device trust approval is pending.',
+      statusLabel: satisfied
+        ? 'Trusted device'
+        : pendingTrust
+          ? 'Device verification pending'
+          : 'Untrusted device',
+      detail: satisfied
+        ? 'Device registration active.'
+        : pendingTrust
+          ? 'Device trust status could not be confirmed yet or approval is pending.'
+          : 'This device is not authorized for verified punches.',
       fixAction: 'NONE',
     };
   }
 
   // NETWORK
-  const satisfied = policy.networkAllowed !== false || !required;
+  const networkExplicit = policy.networkAllowed === true;
+  const networkPending = policy.networkAllowed == null;
+  const satisfied = !required || networkExplicit;
   return {
     method,
     label: METHOD_LABELS[method],
     required,
     satisfied,
     hardwareBlocked: required && !satisfied,
-    statusLabel: satisfied ? 'Network OK' : 'Restricted network',
-    detail: satisfied ? 'Network check passed.' : 'Connect to an authorized office network.',
+    statusLabel: satisfied
+      ? 'Network OK'
+      : networkPending
+        ? 'Network unverified'
+        : 'Restricted network',
+    detail: satisfied
+      ? 'Network check passed.'
+      : networkPending
+        ? 'Could not confirm whether your current network matches attendance policy.'
+        : 'Connect to an authorized office network.',
     fixAction: 'NONE',
   };
 }

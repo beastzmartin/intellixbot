@@ -7,6 +7,7 @@ import { StatusPill } from '@/components/workspace-ui/StatusPill';
 import { DetailPageSkeleton, ListSkeleton } from '@/components/workspace-ui/Skeletons';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { resolveProjectActionPermissions } from '@/lib/workspace/project-permissions';
 import {
   ChevronRight,
   FolderKanban,
@@ -377,10 +378,17 @@ export default function ProjectDetailPage() {
     });
   }, [tasks, searchQuery, activeFilters, taskQuickFilter]);
 
-  const perms = project?.currentUserPermissions || {};
-  const canEditProject = perms.edit_project !== false;
-  const canManageMembers = perms.manage_members !== false;
+  const projPerms = resolveProjectActionPermissions(project);
+  const canEditProject = projPerms.canEdit;
+  const canManageMembers = projPerms.canManageMembers;
   const canManageClients = hasPermission('project.manage_clients');
+  const canManageSettings = projPerms.canManageSettings;
+  const canCreateEditTasks = projPerms.canCreateEditTasks;
+  const canAssignTasks = projPerms.canAssignTasks;
+  const canManageGroups = projPerms.canManageGroups;
+  const canCommentProject = projPerms.canComment;
+  const canManageFiles = projPerms.canManageFiles;
+  const canManageMilestones = projPerms.canManageMilestones;
   const progressPercent = Math.round(project?.progress ?? 0);
 
   if (isLoading && !project) {
@@ -412,7 +420,7 @@ export default function ProjectDetailPage() {
     ...(hasPermission('activity.view')
       ? [{ id: 'activity' as const, label: 'Activity', icon: Activity }]
       : []),
-    ...(perms.manage_settings !== false
+    ...(canManageSettings
       ? [{ id: 'settings' as const, label: 'Settings', icon: Settings }]
       : []),
   ];
@@ -433,7 +441,7 @@ export default function ProjectDetailPage() {
         </nav>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {perms.create_edit_tasks !== false && (
+          {canCreateEditTasks && (
             <Button
               size="sm"
               onClick={() => {
@@ -864,7 +872,7 @@ export default function ProjectDetailPage() {
                 setShowCreateTaskModal(true);
               }}
               onRefresh={fetchProjectData}
-              canManageGroups={perms.manage_groups !== false}
+              canManageGroups={canManageGroups}
             />
           )}
 
@@ -958,7 +966,7 @@ export default function ProjectDetailPage() {
               tasks={filteredTasks}
               groups={taskGroups}
               milestones={milestones}
-              canReschedule={perms.create_edit_tasks !== false}
+              canReschedule={canCreateEditTasks}
               onSelectTask={setSelectedTaskId}
               onRefresh={fetchProjectData}
             />
@@ -968,7 +976,7 @@ export default function ProjectDetailPage() {
             <ProjectWorkloadTab
               projectId={project.id}
               departments={project.departments || []}
-              canAssignTasks={perms.assign_tasks !== false}
+              canAssignTasks={canAssignTasks}
               onSelectTask={setSelectedTaskId}
               onRefresh={fetchProjectData}
             />
@@ -992,7 +1000,7 @@ export default function ProjectDetailPage() {
       {activeTab === 'comments' && (
         <ProjectCommentsTab
           projectId={project.id}
-          canComment={perms.view_project !== false}
+          canComment={canCommentProject}
           canModerate={canManageMembers}
           onCountChanged={setCommentCount}
         />
@@ -1001,7 +1009,7 @@ export default function ProjectDetailPage() {
       {activeTab === 'files' && (
         <ProjectFilesTab
           projectId={project.id}
-          canManageFiles={perms.manage_files !== false}
+          canManageFiles={canManageFiles}
           milestones={milestones}
           onCountChanged={setFileCount}
         />
@@ -1012,7 +1020,7 @@ export default function ProjectDetailPage() {
           projectId={project.id}
           tasks={tasks}
           members={project.members || []}
-          canManage={perms.manage_milestones !== false}
+          canManage={canManageMilestones}
           onSelectTask={setSelectedTaskId}
           onRefresh={fetchProjectData}
         />
@@ -1020,7 +1028,7 @@ export default function ProjectDetailPage() {
 
       {activeTab === 'activity' && hasPermission('activity.view') && <ProjectActivityTab projectId={project.id} />}
 
-      {activeTab === 'settings' && perms.manage_settings !== false && (
+      {activeTab === 'settings' && canManageSettings && (
         <ProjectSettingsTab
           project={project}
           canManageSettings

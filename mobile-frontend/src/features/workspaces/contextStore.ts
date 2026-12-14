@@ -173,6 +173,10 @@ function snapshotOf(ctx: MeContext, accountId: string): ContextSnapshot {
     accessContract: ctx.accessContract ?? null,
     navigationAttendanceAvailable: ctx.navigation?.attendanceAvailable ?? null,
     navigationHrmsAvailable: ctx.navigation?.hrmsAvailable ?? null,
+    navigationWorkplaceAvailable:
+      ctx.navigation?.workplaceAvailable ?? ctx.accessContract?.myWorkplace?.available ?? null,
+    navigationWorkplaceFeatures:
+      ctx.navigation?.workplaceFeatures ?? ctx.accessContract?.myWorkplace?.features ?? null,
     navigationItemIds: extractNavigationItemIds(ctx.navigation),
     workspaces: ctx.workspaces,
     organizations: ctx.organizations,
@@ -549,6 +553,11 @@ export class WorkspaceContextStore {
     const isServerActive = res.data.activeContext.activeWorkspaceId === scope.workspaceId;
     const navAttendance = isServerActive ? snapshot.navigationAttendanceAvailable ?? null : null;
     const navHrms = isServerActive ? snapshot.navigationHrmsAvailable ?? null : null;
+    const navWorkplaceAvailable = isServerActive ? snapshot.navigationWorkplaceAvailable ?? null : null;
+    const navWorkplaceFeatures = isServerActive ? snapshot.navigationWorkplaceFeatures ?? null : null;
+    const nextWorkplaceGrants = isServerActive
+      ? snapshot.accessContract?.workplacePermissions ?? grants
+      : grants;
     const navItems = isServerActive ? snapshot.navigationItemIds ?? null : null;
     const nextRev = isServerActive
       ? snapshot.accessContract?.permissionRevision ?? snapshot.permissionRevision ?? null
@@ -556,6 +565,7 @@ export class WorkspaceContextStore {
 
     if (
       sameGrants(scope.grants, grants) &&
+      sameGrants(scope.workplaceGrants ?? scope.grants, nextWorkplaceGrants) &&
       (scope.permissionRevision ?? null) === (nextRev ?? scope.permissionRevision ?? null) &&
       ws.name === scope.workspaceName &&
       (ws.memberType ?? null) === scope.memberType &&
@@ -564,6 +574,8 @@ export class WorkspaceContextStore {
       sameModuleAccess(scope.memberModuleAccess ?? null, wsMemberModuleAccess) &&
       (scope.navigationAttendanceAvailable ?? null) === navAttendance &&
       (scope.navigationHrmsAvailable ?? null) === navHrms &&
+      (scope.navigationWorkplaceAvailable ?? null) === navWorkplaceAvailable &&
+      sameModuleAccess(scope.navigationWorkplaceFeatures ?? null, navWorkplaceFeatures) &&
       sameStringArray(scope.navigationItemIds != null ? [...scope.navigationItemIds].sort() : null, navItems)
     ) {
       this._emit({phase: 'ready', scope, snapshot});
@@ -613,6 +625,14 @@ export class WorkspaceContextStore {
     const navigationHrmsAvailable =
       confirmed?.navigation?.hrmsAvailable ??
       (isServerActive ? snapshot.navigationHrmsAvailable ?? null : null);
+    const navigationWorkplaceAvailable =
+      confirmed?.navigation?.workplaceAvailable ??
+      confirmed?.accessContract?.myWorkplace?.available ??
+      (isServerActive ? snapshot.navigationWorkplaceAvailable ?? null : null);
+    const navigationWorkplaceFeatures =
+      confirmed?.navigation?.workplaceFeatures ??
+      confirmed?.accessContract?.myWorkplace?.features ??
+      (isServerActive ? snapshot.navigationWorkplaceFeatures ?? null : null);
     const extractedNavIds =
       confirmed?.navigation != null
         ? extractNavigationItemIds(confirmed.navigation)
@@ -650,6 +670,7 @@ export class WorkspaceContextStore {
     const contract =
       confirmed?.accessContract ??
       (isServerActive ? snapshot.accessContract ?? null : null);
+    const workplaceGrantSet = new Set(contract?.workplacePermissions ?? grants);
     const scope: ConfirmedScope = {
       epoch: this._epoch,
       accountId: snapshot.accountId,
@@ -663,6 +684,7 @@ export class WorkspaceContextStore {
       memberType,
       roleName: confirmed?.workspace.role?.name ?? ws?.role?.name ?? null,
       grants: grantSet,
+      workplaceGrants: workplaceGrantSet,
       enabledModules,
       memberModuleAccess,
       permissionRevision:
@@ -673,6 +695,8 @@ export class WorkspaceContextStore {
       capabilityDenialReasons: contract?.capabilityDenialReasons ?? null,
       navigationAttendanceAvailable,
       navigationHrmsAvailable,
+      navigationWorkplaceAvailable,
+      navigationWorkplaceFeatures,
       navigationItemIds,
       activeModule,
       confirmedAt: Date.now(),

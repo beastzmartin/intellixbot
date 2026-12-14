@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { TaskActionCapabilities, TaskItem, TaskStatus, tasksApi } from '@/lib/api/tasks.api';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
+import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
 export interface TaskMoreActionsMenuProps {
   task: TaskItem;
@@ -136,23 +137,27 @@ export function TaskMoreActionsMenu({
     }
   };
 
+  const { hasPermission } = useWorkspace();
   const isDone = task.status?.category === 'DONE';
   const isArchived = Boolean(task.isArchived);
   const isRecurring = Boolean(task.recurrenceRule || task.isRecurrenceOccurrence || task.recurrenceSeriesId);
   const caps = actionCapabilities ?? task.actionCapabilities ?? null;
-  const allow = (v?: boolean) => v !== false;
-  const canUpdate = allow(caps?.canUpdate);
-  const canAssign = allow(caps?.canAssign);
-  const canComplete = allow(caps?.canComplete);
-  const canReopen = allow(caps?.canReopen);
-  const canArchive = allow(caps?.canArchive);
-  const canRestore = allow(caps?.canRestore);
-  const canDelete = allow(caps?.canDelete);
-  const canDuplicate = allow(caps?.canDuplicate);
-  const canManageChecklists = allow(caps?.canManageChecklists);
-  const canSubmitProof = allow(caps?.canSubmitProof);
-  const canTrackTime = allow(caps?.canTrackTime);
-  const canAccessApproval = allow(caps?.canSubmitApproval) || allow(caps?.canApproveTask);
+  const allowCap = (v: boolean | undefined, fallbackPerm: string) =>
+    caps ? Boolean(v) : hasPermission(fallbackPerm);
+  const canUpdate = allowCap(caps?.canUpdate, 'task.update');
+  const canAssign = allowCap(caps?.canAssign, 'task.assign');
+  const canComplete = allowCap(caps?.canComplete, 'task.complete');
+  const canReopen = allowCap(caps?.canReopen, 'task.reopen');
+  const canArchive = allowCap(caps?.canArchive, 'task.archive');
+  const canRestore = allowCap(caps?.canRestore, 'task.restore');
+  const canDelete = allowCap(caps?.canDelete, 'task.delete');
+  const canDuplicate = allowCap(caps?.canDuplicate, 'task.create');
+  const canManageChecklists = allowCap(caps?.canManageChecklists, 'task.update');
+  const canSubmitProof = allowCap(caps?.canSubmitProof, 'checklist.submit_proof');
+  const canTrackTime = allowCap(caps?.canTrackTime, 'time_tracking.create');
+  const canAccessApproval = caps
+    ? Boolean(caps?.canSubmitApproval) || Boolean(caps?.canApproveTask)
+    : hasPermission('approval.submit') || hasPermission('approval.decide');
 
   return (
     <div ref={rootRef} className="relative inline-block">

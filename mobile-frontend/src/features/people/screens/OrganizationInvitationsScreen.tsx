@@ -27,7 +27,7 @@ export function OrganizationInvitationsScreen(): React.JSX.Element {
   const scope = useScope();
   const theme = useTheme();
   const capability = useCapability('invitations.organization');
-  const q = useScopedQuery({scope, key: ['org-invitations'], enabled: scope.organizationId != null && capability !== 'denied', load: useCallback((s: AbortSignal) => loadOrganizationInvitations(scope, s), [scope])});
+  const q = useScopedQuery({scope, key: ['org-invitations'], enabled: scope.organizationId != null && capability === 'allowed', load: useCallback((s: AbortSignal) => loadOrganizationInvitations(scope, s), [scope])});
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -44,8 +44,17 @@ export function OrganizationInvitationsScreen(): React.JSX.Element {
   if (scope.organizationId == null) {
     return <ScreenState kind="empty" message="This workspace isn’t part of an organization." />;
   }
-  if (capability === 'denied') {
-    return <ScreenState kind="denied" />;
+  if (capability !== 'allowed') {
+    return (
+      <ScreenState
+        kind="denied"
+        message={
+          capability === 'unresolved'
+            ? 'Organization invitation access is not yet confirmed.'
+            : null
+        }
+      />
+    );
   }
   if (q.data == null) {
     if (q.status === 'loading') {

@@ -302,19 +302,21 @@ export function TeamAdminPanel({scope, teamId, name, archived, members, onChange
   const [teamMemberMenu, setTeamMemberMenu] = useState<{id: string; role?: string | null | undefined; name: string} | null>(null);
   const busy = archiveWriter.busy || memberWriter.busy;
   const activeToast = archiveWriter.toastMessage ?? memberWriter.toastMessage;
-  if (update === 'denied' && manage === 'denied') {
+  const canUpdate = update === 'allowed';
+  const canManage = manage === 'allowed';
+  if (!canUpdate && !canManage) {
     return null;
   }
   return (
     <View>
       <SectionHeader title="Team administration" />
       <View style={styles.actions}>
-        {update !== 'denied' && (
+        {canUpdate && (
           <Button label={archived ? 'Restore team' : 'Archive team'} size="sm" variant="secondary" disabled={busy} onPress={() => void archiveWriter.run(() => archiveTeam(scope, teamId, !archived))} />
         )}
-        {manage !== 'denied' && !archived && <Button label="Add member" size="sm" variant="secondary" disabled={busy} onPress={() => setAdding(true)} />}
+        {canManage && !archived && <Button label="Add member" size="sm" variant="secondary" disabled={busy} onPress={() => setAdding(true)} />}
       </View>
-      {manage !== 'denied' &&
+      {canManage &&
         members.map(m => (
           <ListRow
             key={m.id}

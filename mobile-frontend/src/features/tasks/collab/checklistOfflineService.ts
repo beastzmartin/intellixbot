@@ -35,6 +35,13 @@ export async function replayChecklistToggle(scope: ConfirmedScope, mutation: Out
   if (mutation.kind !== 'checklist.toggle') {
     return {outcome: 'failed', message: 'Not a queued checklist toggle.'};
   }
+  if (
+    mutation.accountId !== scope.accountId ||
+    mutation.workspaceId !== scope.workspaceId ||
+    mutation.organizationId !== scope.organizationId
+  ) {
+    return {outcome: 'retry_later', message: 'Queued checklist toggle belongs to another workspace.'};
+  }
   const {taskId, checklistId, itemId, isCompleted} = mutation.payload;
   const r = await canonical(scope, taskId);
   if (r == null) {
@@ -62,6 +69,13 @@ export async function replayChecklistToggle(scope: ConfirmedScope, mutation: Out
 export async function replayChecklistReorder(scope: ConfirmedScope, mutation: OutboxMutation): Promise<SyncHandlerOutcome> {
   if (mutation.kind !== 'checklist.reorder') {
     return {outcome: 'failed', message: 'Not a queued checklist reorder.'};
+  }
+  if (
+    mutation.accountId !== scope.accountId ||
+    mutation.workspaceId !== scope.workspaceId ||
+    mutation.organizationId !== scope.organizationId
+  ) {
+    return {outcome: 'retry_later', message: 'Queued checklist reorder belongs to another workspace.'};
   }
   const {taskId, checklistId, orderedItemIds} = mutation.payload;
   const r = await canonical(scope, taskId);

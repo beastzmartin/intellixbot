@@ -4,6 +4,7 @@ import { ArchiveRestore } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ProjectEmblem, formatCompactDate } from '@/components/projects/ProjectEmblem';
 import { ProjectActionMenu } from '@/components/projects/ProjectActionMenu';
+import { resolveProjectActionPermissions } from '@/lib/workspace/project-permissions';
 import type { ProjectsHub } from './useProjectsHub';
 
 /** Archived projects with restore actions. */
@@ -13,8 +14,7 @@ export function ProjectsArchivedView({ h }: { h: ProjectsHub }) {
     <>
         <div className="space-y-3">
           {filteredProjects.map((p) => {
-            const perms = p.currentUserPermissions;
-            const canRestore = perms ? Boolean(perms.canArchiveProject ?? perms.canEditProject) : true;
+            const { canArchive: canRestore } = resolveProjectActionPermissions(p);
             return (
               <div
                 key={p.id}

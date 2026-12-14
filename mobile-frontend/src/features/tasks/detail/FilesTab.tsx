@@ -53,10 +53,10 @@ interface Props {
   scope: ConfirmedScope;
   taskId: string;
   actionCapabilities?: {
-    canUploadAttachment?: boolean;
-    canDeleteOwnAttachment?: boolean;
-    canModerateAttachments?: boolean;
-  } | null;
+    canUploadAttachment?: boolean | undefined;
+    canDeleteOwnAttachment?: boolean | undefined;
+    canModerateAttachments?: boolean | undefined;
+  } | null | undefined;
 }
 
 export function FilesTab({scope, taskId, actionCapabilities}: Props): React.JSX.Element {
@@ -64,10 +64,11 @@ export function FilesTab({scope, taskId, actionCapabilities}: Props): React.JSX.
   const online = useIsOnline();
   const canRead = useCapability('tasks.discuss.read', scope) === 'allowed';
   const canAttachWs = useCapability('tasks.attach', scope) === 'allowed';
+  const canDeleteOwnWs = useCapability('tasks.attach.deleteOwn', scope) === 'allowed';
   const canModerateWs = useCapability('tasks.attach.moderate', scope) === 'allowed';
-  const canAttach = canAttachWs && (actionCapabilities?.canUploadAttachment ?? true);
-  const canDeleteOwnAttachment = (canAttachWs || canModerateWs) && (actionCapabilities?.canDeleteOwnAttachment ?? true);
-  const canModerateAttachments = canModerateWs && (actionCapabilities?.canModerateAttachments ?? true);
+  const canAttach = canAttachWs && (actionCapabilities == null || actionCapabilities.canUploadAttachment === true);
+  const canDeleteOwnAttachment = canDeleteOwnWs && (actionCapabilities == null || actionCapabilities.canDeleteOwnAttachment === true);
+  const canModerateAttachments = canModerateWs && (actionCapabilities == null || actionCapabilities.canModerateAttachments === true);
   const canUseFiles = useCapability('files.workspace', scope) === 'allowed';
   const pickerAvailable = getFilePicker().isAvailable();
   const [upload, setUpload] = useState<UploadState>({phase: 'idle'});

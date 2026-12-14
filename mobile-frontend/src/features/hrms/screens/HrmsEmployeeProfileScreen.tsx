@@ -38,12 +38,16 @@ function formatLabel(raw: string): string {
 export function HrmsEmployeeProfileScreen({route}: Props): React.JSX.Element {
   const scope = useScope();
   const tokens = useTheme();
+  const canDirectory = useCapability('hrms.directory') === 'allowed';
+  const canDocuments = useCapability('hrms.documents') === 'allowed';
   const canConfidential = useCapability('hrms.confidential') === 'allowed';
+  const sameScope = route.params.workspaceId === scope.workspaceId;
   const [employee, setEmployee] = useState<HrmsEmployeeItem | null>(null);
   const [attSummary, setAttSummary] = useState<HrmsEmployeeAttendanceSummary | null>(null);
   const [docs, setDocs] = useState<HrmsDocument[]>([]);
   const [revealed, setRevealed] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [denied, setDenied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -63,31 +67,46 @@ export function HrmsEmployeeProfileScreen({route}: Props): React.JSX.Element {
 
   const load = useCallback(
     async (reveal = false) => {
-      if (route.params.workspaceId !== scope.workspaceId) {
+      if (!sameScope || !canDirectory) {
+        setEmployee(null);
+        setAttSummary(null);
+        setDocs([]);
+        setLoading(false);
         return;
       }
       setLoading(true);
+      setDenied(false);
       setError(null);
       const [empRes, docRes, attRes] = await Promise.all([
-        fetchHrmsEmployee(scope, route.params.employeeId, reveal),
-        fetchHrmsDocuments(scope, {employeeId: route.params.employeeId}),
+        fetchHrmsEmployee(scope, route.params.employeeId, canConfidential && reveal),
+        canDocuments
+          ? fetchHrmsDocuments(scope, {employeeId: route.params.employeeId})
+          : Promise.resolve(null),
         fetchHrmsEmployeeAttendanceSummary(scope, route.params.employeeId),
       ]);
       if (empRes?.ok) {
         setEmployee(empRes.data);
-        setRevealed(reveal);
+        setRevealed(canConfidential && reveal);
       } else if (empRes && !empRes.ok) {
+        if (empRes.status === 403 || empRes.status === 404) {
+          setEmployee(null);
+          setAttSummary(null);
+          setDocs([]);
+          setDenied(empRes.status === 403);
+        }
         setError(empRes.problem.detail ?? empRes.problem.title);
       }
       if (docRes?.ok) {
         setDocs(docRes.data);
+      } else if (!canDocuments) {
+        setDocs([]);
       }
       if (attRes?.ok) {
         setAttSummary(attRes.data);
       }
       setLoading(false);
     },
-    [route.params.employeeId, route.params.workspaceId, scope],
+    [canConfidential, canDirectory, canDocuments, route.params.employeeId, sameScope, scope],
   );
 
   useEffect(() => {
@@ -95,7 +114,7 @@ export function HrmsEmployeeProfileScreen({route}: Props): React.JSX.Element {
   }, [load]);
 
   const handleConfirmAck = async (): Promise<void> => {
-    if (pendingAckDoc == null || ackBusy) {
+    if (pendingAckDoc == null || ackBusy || !canDocuments) {
       return;
     }
     setAckBusy(true);
@@ -111,8 +130,11 @@ export function HrmsEmployeeProfileScreen({route}: Props): React.JSX.Element {
     }
   };
 
-  if (route.params.workspaceId !== scope.workspaceId) {
+  if (!sameScope) {
     return <ScreenState kind="denied" message="This employee belongs to a different workspace." />;
+  }
+  if (!canDirectory || denied) {
+    return <ScreenState kind="denied" message="You don’t have permission to view employee profiles in this workspace." />;
   }
   if (!loading && error != null && employee == null) {
     return <ScreenState kind="error" message={error} onRetry={() => void load(false)} />;

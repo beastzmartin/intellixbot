@@ -39,6 +39,13 @@ export async function replayAttendancePunch(
   if (mutation.kind !== 'attendance.punch') {
     return {outcome: 'failed', message: 'Not an attendance punch mutation.'};
   }
+  if (
+    mutation.accountId !== scope.accountId ||
+    mutation.workspaceId !== scope.workspaceId ||
+    mutation.organizationId !== scope.organizationId
+  ) {
+    return {outcome: 'retry_later', message: 'Queued punch belongs to another workspace.'};
+  }
 
   const p = mutation.payload;
   const sent = await syncOfflineAttendance(scope, [

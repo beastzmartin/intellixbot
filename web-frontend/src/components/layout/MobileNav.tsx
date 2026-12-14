@@ -14,6 +14,8 @@ import {
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { ModuleSwitcher } from './ModuleSwitcher';
 import { useLocationNavVisible } from '@/lib/location-intel/useLocationNav';
+import { evaluateRouteAccess } from '@/lib/workspace/route-access';
+import type { WorkspaceModuleKey } from '@/lib/workspace/module-visibility';
 
 const PRESERVED_ACRONYMS = new Set(['HR', 'AI', 'UI', 'QA']);
 
@@ -55,9 +57,15 @@ export function MobileNav({
     activeWorkspaceId,
     activePermissionMatrix,
     navigationGroups,
+    workplaceAvailable,
+    hasWorkplacePermission,
     securityContext,
     hasPermission,
+    isModuleEnabled,
     isExternalClientOnly,
+    hasResolvedContext,
+    isLoading,
+    isSwitching,
   } = useWorkspace();
   const { activeModule, attendanceAvailable, hrmsAvailable } = useModule();
   const locationNavVisible = useLocationNavVisible(
@@ -94,13 +102,22 @@ export function MobileNav({
   }, [drawerOpen]);
 
   const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
+  const contextSettled =
+    hasResolvedContext &&
+    !isLoading &&
+    !isSwitching &&
+    (Boolean(activeWorkspace) || isExternalClientOnly);
+
   const canInviteInActive =
+    contextSettled &&
     !isExternalClientOnly &&
     Boolean(activeWorkspace) &&
     !isPersonal &&
     (activeWorkspace?.isOwner || hasPermission('invitation.create'));
 
   const resolvedGroups = useMemo(() => {
+    if (!contextSettled) return [];
+
     const groups =
       navigationGroups && navigationGroups.length > 0
         ? navigationGroups
@@ -115,7 +132,9 @@ export function MobileNav({
               activeWorkspace?.memberModuleAccess ||
               activePermissionMatrix?.memberModuleAccess ||
               null,
+            workplaceAvailable,
             hasPermission,
+            hasWorkplacePermission,
           });
 
     const targetModGroup =
@@ -127,19 +146,40 @@ export function MobileNav({
     return groups
       .map((g) => ({
         ...g,
-        items: g.items.filter(
-          (i) =>
-            (i.moduleGroup === targetModGroup || i.moduleGroup === 'client') &&
-            (i.id !== 'location-intelligence' || locationNavVisible),
-        ),
+        items: g.items.filter((i) => {
+          if (i.moduleGroup !== targetModGroup && i.moduleGroup !== 'client') return false;
+          if (i.id === 'location-intelligence' && !locationNavVisible) return false;
+          if (isPersonal && i.excludeInPersonal) return false;
+          const isGuestMember = (activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key || '').toUpperCase() === 'GUEST';
+          if (isGuestMember && i.excludeForGuest) return false;
+          if (i.requiredModule && !isModuleEnabled(i.requiredModule as WorkspaceModuleKey)) return false;
+          return evaluateRouteAccess({
+            href: i.href,
+            workspaceType: activeWorkspace?.type,
+            memberType: activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key,
+            isExternalClientOnly,
+            isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
+            enabledModules: activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
+            memberModuleAccess: activeWorkspace?.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
+            workplaceAvailable,
+            hasPermission,
+            hasWorkplacePermission,
+            isModuleVisible: (m) => isModuleEnabled(m as WorkspaceModuleKey),
+          }).allowed;
+        }),
       }))
       .filter((g) => g.items.length > 0);
   }, [
+    contextSettled,
     navigationGroups,
     activeWorkspace,
     activePermissionMatrix,
     isExternalClientOnly,
+    isPersonal,
+    workplaceAvailable,
     hasPermission,
+    hasWorkplacePermission,
+    isModuleEnabled,
     activeModule,
     attendanceAvailable,
     hrmsAvailable,

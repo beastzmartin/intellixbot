@@ -104,6 +104,7 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
     it('throws DUPLICATE_EMPLOYEE_EMAIL if an active employee already uses the candidate email', async () => {
       const prisma: any = {
         hrmsCandidateApplication: { findFirst: jest.fn().mockResolvedValue(baseApplication) },
+        $transaction: jest.fn().mockImplementation(async (fn: any) => fn(prisma)),
         employee: { findFirst: jest.fn().mockResolvedValue({ id: 'emp-99', employeeCode: 'EMP-0099' }) },
       };
       const access: any = { assertAccess: jest.fn().mockResolvedValue({ isOwner: true, state: makeSubscriptionState(true) }) };
@@ -128,6 +129,7 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
       };
       const prisma: any = {
         hrmsCandidateApplication: { findFirst: jest.fn().mockResolvedValue(baseApplication) },
+        $transaction: jest.fn().mockImplementation(async (fn: any) => fn(prisma)),
         employee: { findFirst: jest.fn().mockResolvedValue(null) },
         $transaction: jest.fn((fn: any) => fn(tx)),
       };
@@ -218,6 +220,7 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
       let obCounter = 0;
       let taskCounter = 0;
       const prisma: any = {
+        $transaction: jest.fn().mockImplementation(async (fn: any) => fn(prisma)),
         employee: {
           findFirst: jest.fn().mockResolvedValue({
             id: 'emp-1',
@@ -261,6 +264,7 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
             ...data,
           })),
           update: jest.fn().mockResolvedValue({}),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         },
       };
       const access: any = {
@@ -290,7 +294,7 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
           }),
         }),
       );
-      expect(prisma.hrmsOnboardingTask.update).toHaveBeenCalledTimes(3);
+      expect(prisma.hrmsOnboardingTask.updateMany).toHaveBeenCalledTimes(3);
     });
 
     it('keeps standalone HR checklists without touching Tasks when Tasks module is not subscribed', async () => {
@@ -301,7 +305,7 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
 
       expect(res.tasks).toHaveLength(5);
       expect(prisma.task.create).not.toHaveBeenCalled();
-      expect(prisma.hrmsOnboardingTask.update).not.toHaveBeenCalled();
+      expect(prisma.hrmsOnboardingTask.updateMany).not.toHaveBeenCalled();
     });
   });
 
@@ -320,6 +324,7 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
     it('returns read-only advisory task insights with autoRatingApplied=false and never mutates ratings', async () => {
       const reviewUpdate = jest.fn();
       const prisma: any = {
+        $transaction: jest.fn().mockImplementation(async (fn: any) => fn(prisma)),
         employee: {
           findFirst: jest.fn().mockResolvedValue({ id: 'emp-1', fullName: 'Rohan Sharma', userId: 'u-1' }),
         },
@@ -377,6 +382,7 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
             },
           ]),
         },
+        $transaction: jest.fn().mockImplementation(async (fn: any) => fn(prisma)),
         employee: {
           findMany: jest.fn().mockResolvedValue([
             { id: 'e1', fullName: 'A', employeeCode: 'E1', departmentId: 'dept-eng', designationId: 'd1' },
@@ -602,6 +608,7 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
     it('deactivates membership, marks employee RESIGNED, logs history, and completes case once cleared', async () => {
       const tx = {
         workspaceMembership: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        $transaction: jest.fn().mockImplementation(async (fn: any) => fn(prisma)),
         employee: { update: jest.fn().mockResolvedValue({}) },
         hrmsShiftRosterEntry: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
         hrmsShiftAssignment: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },

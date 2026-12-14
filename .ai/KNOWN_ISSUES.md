@@ -1,8 +1,28 @@
+## 116. My Workplace Employee Self-Service Experience (`2026-12-14`, `DEC-367`)
+
+- **MY-WORKPLACE-ROLE-DEFAULTS** (`PRODUCT DECISION PENDING`): `MEMBER` and `PROJECT_MANAGER` system role templates were deliberately kept unmodified; Owner approval is required before automatically enabling default `workplace.*`/`hrms.*` self-service permissions on system roles (custom roles, member permission overrides, and workspace config toggles work immediately).
+- **MY-WORKPLACE-OPENAPI**: New `/workspaces/:workspaceId/my-workplace/*` routes and extended `accessContract.myWorkplace` / `workplacePermissions` fields have not yet been exported to `contracts/api/openapi.json` (`npm run openapi:export` + mobile `npm run generate:api` needed before release).
+- **MY-WORKPLACE-LIVE-QA**: Signed-in end-to-end walkthrough across Web and physical Mobile devices remains pending (`REL-BLK-001` / running full-stack QA session). Notice also pre-existing `tests/unit/more-hub/more-hub-model.test.ts:300` tab-title regex mismatch in untouched `TenantNavigator` tabs.
+
+## 115. Enterprise Mobile Authorization, Deep Linking, Offline Isolation & Navigation (`2026-12-13`, `DEC-366`)
+
+- **MOB-DEVICE-WALKTHROUGH**: End-to-end physical iOS/Android interactive verification against live role accounts remains unexecuted (`REL-BLK-001` native project setup); all mobile capability, Directory, deep-link, contextual UI, workspace-switch, offline replay, and verification rules are covered by ESLint (`--quiet`), `tsc --noEmit`, `sync-permissions.js --check` (`306` keys), and Jest (`85/85` suites, `1342/1342` tests).
+- **MOB-GIT-NM-INDEX**: Unlinked broken tracked `mobile-frontend/node_modules` symlink (`mode 120000`) and restored 1,068 packages via `npm ci --prefer-offline --no-audit --no-fund --ignore-scripts`; `git rm --cached mobile-frontend/node_modules` should be included when staging commits so Git does not stage the deleted symlink as a repo removal.
+
+## 114. Enterprise Web Authorization & Navigation Hardening (`2026-12-13`, `DEC-365`)
+
+- **WEB-AUTHZ-WALKTHROUGH**: Signed-in end-to-end browser verification across Owner, Manager, HR, plain Employee, Guest, and External Client roles has not yet been executed against a running Next.js + NestJS stack in this session; route/navigation/command-palette/fail-closed/dashboard assertions are covered by TypeScript typechecking and automated unit tests.
+
+## 113. Task Management Security Hardening (`2026-12-13`, `DEC-364`)
+
+- **TASK-SEC-MOB-NM**: `RESOLVED` (local symlink loop unlinked and `npm ci --prefer-offline --no-audit --no-fund --ignore-scripts` restored; see `§115 MOB-GIT-NM-INDEX` regarding tracked `mode 120000` index entry).
+- **TASK-SEC-PROJ-FILE-TEST**: `ProjectCollaborationService.downloadFile` `taskAttachment` visibility gate (`assertTaskReadable(..., ATTACHMENT_READ)`) is verified by `tsc` compilation and shares the tested `assertTaskReadable` helper, but was not directly exercised in an HTTP test.
+
 ## 112. Enterprise Tenant Security & IAM Standardization (`2026-12-13`, `DEC-363`)
 
-- **SEC-TEST-DB-01**: Local test PostgreSQL databases (`task_management_test`, `task_management_hierarchy_test`) do not yet have columns from uncommitted DEC-351/362 migrations (`notification_workspace_settings.whatsapp_sender_mode`), triggering `P2022` `badQueries` in legacy E2E teardown assertions (`tasks-postgres`, `team-access`, `module-switch-rbac-security-postgres`) even after RBAC assertions pass.
+- **SEC-TEST-DB-01**: An external rebase introduced duplicate notification command center migrations (`20270118000000_notification_command_center` and `20270119000000_notification_command_center`) with identical DDL (`whatsapp_sender_mode` etc.). On local `task_management_hierarchy_test`, `20270119000000_notification_command_center` had to be marked `--applied` before deploying `20270119000000_whatsapp_inbound_events`; fresh DBs or `task_management_test` may hit `P3018` (`42701`) / `P2022` until the duplicate migration is reconciled outside this task.
 - **SEC-E2E-DEC337**: `backend/test/e2e/module-switch-rbac-security-postgres.e2e-spec.ts:202` still asserts `200` for `MEMBER` on `GET /hrms/me/portal`, predating `DEC-337` which removed `hrms.view` and all `hrms.*` keys from `MEMBER`.
-- **SEC-TSC-FULL**: Full `backend` `tsc --noEmit` (covering `src/**/*` + all `test/**/*`) timed out/contended on host memory; `tsc -p tsconfig.build.json --noEmit` (`src/**/*`) passed cleanly and modified tests were compiled and executed via Jest.
+- **SEC-TSC-FULL**: Post-final-edit standalone `tsc --noEmit` (2.5 GB cap) and `tsc -p tsconfig.build.json --noEmit` (2 GB cap) timed out at 180s / 90s under host RAM limits (8 GB Mac); compilation of all hardened services and test suites was verified via `ts-jest` (`isolatedModules: true`). Full `tsc` should be executed on a higher-memory build runner prior to merge/deploy.
 
 ## 111. Webhook URL key and permanent backend address (`2026-12-13`)
 

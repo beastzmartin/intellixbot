@@ -4,13 +4,57 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ---
 
+## [Unreleased] — 2026-12-14 — My Workplace Employee Self-Service Experience (`DEC-367`)
+
+### Added
+- **Backend Self-Service API & Registry**: Added `my-workplace.constant.ts` (`resolveMyWorkplaceFeatures` 16-feature registry), `my-workplace.dto.ts`, `my-workplace.service.ts`, and `my-workplace.controller.ts` (`/workspaces/:workspaceId/my-workplace/*`) supporting personal profile self-edit + corrections, attendance + regularizations, shifts + open-shift claims, leave, holidays, payslips + tax declarations, expenses/benefits/loans, assigned asset acknowledgments, non-confidential documents, published policies, HR helpdesk (internal HR notes excluded), encrypted confidential/anonymous grievances (investigation notes excluded), onboarding tasks, training/skills, Unified Request Center (`/requests` reusing existing workflow & approval stages), personal reports, and workspace admin configuration (`GET/PUT /config`).
+- **Granular `workplace.*` Permissions & Dual RBAC Resolution**: Registered 8 `WORKPLACE_*` permissions (`PermissionScope.OWN`), mapped plan entitlements in `EntitlementsService`, added `selfServicePermissions` / `workplacePermissions` / `myWorkplace` to `AuthorizationService` & `UserContextService` (`getContext` + `switchWorkspace`), and introduced `HrmsAccessService.assertWorkplaceSelfServiceAccess` bypassing only `hrms.view` and `memberModuleAccess.hrms` without modifying default `MEMBER` or `PROJECT_MANAGER` role templates.
+- **Web & Mobile My Workplace UI**: Added Web `/my-workplace` (`page.tsx`, `my-workplace.api.ts`, `my-workplace-access.ts`, 6 self-service panels, and `MyWorkplaceAdminConfigCard` in Settings / HRMS Settings) + Sidebar/Command Palette integration, and Mobile `MyWorkplaceScreen`, `MyWorkplaceSectionViews`, `workplace.*` capabilities (`capabilities.ts`), `MoreHub` group, `WorkspaceHomeScreen` quick tile, `atmp://my-workplace` deep-link support, and navigation recovery rules.
+- **Regression Suites**: Added `backend/test/unit/my-workplace.spec.ts`, `backend/test/e2e/my-workplace-security-postgres.e2e-spec.ts`, `web-frontend/tests/unit/my-workplace.test.ts`, and `mobile-frontend/tests/unit/my-workplace-capabilities.test.ts`.
+
+### Fixed
+- Unified `UserContextService.buildAccessContract()` across `/me/context` and `/me/context/switch-workspace` so workspace switching returns complete `workplacePermissions`, `myWorkplace`, and `myWorkplaceConfig` state.
+- Fixed stale `secCtx.isExternalClientOnly` TypeScript reference in `backend/src/modules/dashboards/services/dashboards.service.ts:78` (`secCtx.accessRestrictions?.isClient` / `memberType`).
+
+## [Unreleased] — 2026-12-13 — Enterprise Mobile Authorization, Deep Linking, Offline Isolation & Navigation (`DEC-366`)
+
+### Security
+- Enforced strict `=== 'allowed'` capability evaluation across `capabilities.ts`, `moreHub.ts`, `DirectoryHomeScreen`, `TeamDetailScreen`, `OrganizationInvitationsScreen`, `StructureAdminPanels`, and `WorkspaceHomeScreen`, preventing `'unresolved'` organization checks from granting access and isolating `DirectoryHomeScreen` tabs (`People`, `Departments`, `Teams`) individually.
+- Hardened `deepLinkParser.ts` (`?workspaceId=` query parsing and path-vs-query conflict rejection), `targetRoutes.ts` (`attendance.field`, `attendance.ops`, `attendance.team`, `leave.reject`, `leave.decide`, `hrms.managerHub`, `hrms.selfService`, `hrms.directory`, `directory.people`, `search.read`, `dashboard.read`), `TenantNavigator.tsx` (`!states.some(st => st === 'allowed')`), and entry/resource guards across `HrmsEmployeeProfileScreen`, `SearchScreen`, `DashboardScreen`, `TeamAttendanceScreen`, `TaskDetailScreen`, `ApprovalDetailScreen`, `ProjectDetailScreen`, `ReportDetailScreen`, and `IdeaDetailScreen`.
+- Added `navigationRecovery.ts` to automatically recover from focused tabs/routes that become unauthorized mid-session, tightened `withMountedScope` (`navigation/index.tsx`), cleared stale snapshots synchronously in `useCachedScopedQuery`, and enforced per-epoch/per-item scope and capability checks across `offlineSyncEngine` and all 5 offline replay services.
+
+### Fixed
+- Eliminated `?? true` fail-open UI defaults and aligned contextual delete/edit/pin/review/timer/linked-task actions in `TaskDetailScreen`, `CommentsTab` (including fixing nested reply delete targeting the reply ID instead of the parent comment ID), `FilesTab`, `DiscussionTab`, `ChecklistItemPanel`, `TimeTrackingSection`, and `ApprovalDetailScreen`.
+- Hardened attendance verification and UX states (`verification.ts` explicit `=== true` for `TRUSTED_DEVICE` & `NETWORK`, `TodayAttendanceCard` check-out proof gate and offline retry guard, `AttendanceHomeScreen` appeal notice feedback, and `MobileOperationsInboxPanel` per-action flags).
+
+## [Unreleased] — 2026-12-13 — Enterprise Web Authorization, Navigation & UX Hardening (`DEC-365`)
+
+### Security
+- Removed `ROUTE_MODULE_FALLBACK` in `web-frontend/src/lib/workspace/route-access.ts` and assigned explicit permissions, modules, personal/guest exclusions, resource scopes, and `accountLevel` access rules across `/alerts-wallet`, `/dashboards`, `/dashboard`, `/notifications`, `/support`, `/affiliate`, `/my-tasks`, `/today`, `/upcoming`, `/overdue`, `/inbox`, `/projects`, `/calendar`, `/integrations/*`, `/settings/tasks`, `/attendance/operations`, `/attendance/field`, and `/attendance/reports`.
+- Hardened backend `DashboardsService` and Web `/dashboards` (`DashboardsPage`) to eliminate unauthorized automatic creation of workspace-visible dashboards, enforce `dashboard.manage` (`PermissionKey.DASHBOARD_MANAGE`) for shared workspace dashboards and widget mutations, and cleanly separate Personal (`PRIVATE`) vs Shared Workspace (`WORKSPACE`) dashboards.
+- Synchronized backend `navigation-registry.constant.ts`, Web `navigation-fallback.ts`, `Sidebar`, `MobileNav`, `Header`, `AppShell`, and `CommandPalette` (`command-palette.ts`) to resolved workspace capabilities: hiding Integrations when disabled/unavailable/unauthorized or in Personal workspaces, blocking plain employees from attendance operations, field workforce console, and Tasks Settings, and gating Quick Actions, Client Portal, and `/search` targets.
+- Replaced fail-open `: true` / `!== false` permission fallbacks across `ProjectActionMenu`, `useProjectsHub`, `ProjectsArchivedView`, `projects/[projectId]/page.tsx`, `ProjectCommentsTab`, `ProjectTasksSectionsTab`, `ProjectTeamModals`, `ReportBuilderModal`, and `TaskMoreActionsMenu` (`resolveProjectActionPermissions()`), and gated create/edit/delete/member/reschedule/connection controls across Departments, Tasks views, Calendar, Notification Command Center (`CommandCenter`), and Connected Integrations.
+
+## [Unreleased] — 2026-12-13 — Task Management Security Hardening & UI Capabilities Sync (`DEC-364`)
+
+### Security
+- Added server-authoritative 27-flag `actionCapabilities` resolution (`resolveTaskActionCapabilities`) on `GET /tasks/:taskId` and synchronized Web (`TaskMoreActionsMenu`, `TaskDetailDrawer`) and Mobile (`CommentsTab`, `FilesTab`, `TaskDetailScreen`) action visibility.
+- Enforced comment and attachment own-vs-moderator deletion (`COMMENT_CREATE`/`ATTACHMENT_CREATE` for own items; `COMMENT_DELETE`/`ATTACHMENT_DELETE` for moderating others' content; `TASK_UPDATE` alone no longer permits foreign deletion), validated client-supplied attachment `storageKey` ownership/prefixes, and gated `ProjectCollaborationService.downloadFile` `taskAttachment` downloads with `assertTaskReadable(..., ATTACHMENT_READ)`.
+- Applied `assertTaskReadable` + `projectAccess.assertProjectAction` + `TASK_ARCHIVE`/`TASK_RESTORE`/`TASK_REOPEN` consistently across task reorder, archive, restore, status updates, and bulk actions.
+- Split `ChecklistsService.assertChecklistPermission` into distinct `view`, `complete`, `submit_proof`, `edit`, `configure`, `review`, and `approve` modes with parent task/project visibility and archive/delete checks, and gated `TaskCompletionEngineService.submitCompletionProof` with `CHECKLIST_SUBMIT_PROOF`/`TASK_COMPLETE`/`TASK_UPDATE`.
+- Hardened `ApprovalGateService` against concurrent open approval bypasses, orphan holds, `NOT_STARTED -> DONE` `START`-gate skips, and stale `CREATION` holds; surfaced `TASK_APPROVAL_PENDING`, `CHECKLIST_APPROVAL_PENDING`, `APPROVAL_SUBMITTED`, and `APPROVAL_PENDING` cleanly in Web `useTaskCompletionAction`.
+- Wired `ProjectsModule` into `TimeTrackingModule` and hardened `TimeTrackingService` with `assertTaskReadable`, `timeTrackingEnabled` / `CREATION` hold / approval gate enforcement, anti-self-approval (`TIME_ENTRY_SELF_APPROVAL_DISALLOWED`), and scope-filtered listing.
+
+### Fixed
+- Fixed broken `Submit Proof` menu item in `web-frontend/src/components/tasks/TaskDetailDrawer.tsx` to open the real `TaskProofModal` workflow via `completionGate.openProofModal(task)` instead of showing a static notice.
+
 ## [Unreleased] — 2026-12-13 — Enterprise Tenant Security, HRMS IDOR & IAM Standardization (`DEC-363`)
 
 ### Security
 - Added global `TenantSecurityService` (`RbacModule`) enforcing active workspace membership, organization isolation, cross-tenant reassignment blocks, foreign/parent FK validation, atomic tenant-scoped updates (`updateMany` / verified lookup), row-level employee scopes, maker-checker rules, administrative audits, and zero-leak errors.
 - Removed public HTTP execution of global reminder processing (`POST /workspaces/:workspaceId/task-settings/reminders/dispatch-due` now executes workspace-scoped only with admin permission + audit; global worker remains internal-only).
 - Hardened `GET /workspaces/:workspaceId/task-settings/effective` & `predefined-filters` (active membership, FK checks, sanitized execution-only view for non-admin employees), `GET /workspaces/:workspaceId/hrms/status` (active membership + HRMS/Billing/Admin read permission, blocking outsiders/guests/clients/plain members), and `POST /workspaces/:workspaceId/attendance/purge-expired-selfies` (`ATTENDANCE_MANAGE` + workspace-scoped punch updates).
-- Eliminated IDOR updates, foreign reference injection, impersonation, self-probation confirmation bypasses, missing row-level scope filters, and non-atomic bulk failures across all 7 HRMS modules (`hrms-assets-helpdesk`, `hrms-learning`, `hrms-onboarding`, `hrms-expenses-benefits`, `hrms-leave`, `hrms-scheduling`, `hrms-shifts-holidays`).
+- Eliminated IDOR updates, null-employee impersonation/ack bypasses, foreign reference injection (`templateId`, `linkedSkillIds`, branch/department/policy/override FKs), self-probation approval bypasses, cross-tenant rule existence oracles (`task-settings`), missing row-level scope filters, and non-atomic bulk failures (`enrollEmployees`, `startOnboardingPlan`, `importManualAttendance`) across all 7 HRMS modules (`hrms-assets-helpdesk`, `hrms-learning`, `hrms-onboarding`, `hrms-expenses-benefits`, `hrms-leave`, `hrms-scheduling`, `hrms-shifts-holidays`), `task-settings.service.ts`, and `hr.controller.ts`.
 - Unified `AuthorizationService.can()` onto `resolveEffectivePermissionMatrix()`, aligned `ARCHIVED` & `EXPIRED` & `CLIENT` isolation, restored `canDelegatePermissionScope()` in delegation checks, updated `team-access` `LEAD_ROLES` and `CLIENT` handling, cleared `matrixCache` on entitlement invalidation, ensured synchronous DB `permissionRevision` updates on role/settings/module/seat/project changes, and exposed `accessContract` across `/me/context`, `/me/context/switch-workspace`, Web, and Mobile.
 
 ## [Unreleased] — 2026-12-13 — Permanent backend address

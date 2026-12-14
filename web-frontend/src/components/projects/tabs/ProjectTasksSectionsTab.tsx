@@ -47,7 +47,7 @@ export function ProjectTasksSectionsTab({
   onToggleComplete,
   onOpenNewTaskInGroup,
   onRefresh,
-  canManageGroups = true,
+  canManageGroups = false,
 }: ProjectTasksSectionsTabProps) {
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupColor, setNewGroupColor] = useState('#6366f1');

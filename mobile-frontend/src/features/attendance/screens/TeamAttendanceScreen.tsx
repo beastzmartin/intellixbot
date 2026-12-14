@@ -76,10 +76,28 @@ export function TeamAttendanceScreen(): React.JSX.Element {
   const online = useIsOnline();
   const route = useRoute<RouteProp<WorkspaceStackParamList, 'TeamAttendance'>>();
   const canTeam = useCapability('attendance.team') === 'allowed';
+  const canOps = useCapability('attendance.ops') === 'allowed';
+  const canField = useCapability('attendance.field') === 'allowed';
+  const canEditAtt = useCapability('attendance.edit') === 'allowed';
   const canDashboard = useCapability('dashboard.read') === 'allowed';
   const canReviews = useCapability('attendance.reviews') === 'allowed';
   const canApprove = useCapability('attendance.approve') === 'allowed';
   const canManageDevices = useCapability('attendance.manage') === 'allowed';
+  const anyTeamSurface = canTeam || canOps || canField;
+  const availableTabs = useMemo(
+    () =>
+      (
+        [
+          ...(canTeam ? [{key: 'DAILY', label: 'Daily'} as const] : []),
+          ...(canTeam ? [{key: 'MATRIX', label: 'Matrix'} as const] : []),
+          ...(canOps ? [{key: 'OPS', label: 'Approvals'} as const] : []),
+          ...(canTeam ? [{key: 'CREW', label: 'Crew'} as const] : []),
+          ...(canField ? [{key: 'FIELD', label: 'Field'} as const] : []),
+        ] as const
+      ),
+    [canField, canOps, canTeam],
+  );
+  const defaultTab = availableTabs[0]?.key ?? 'DAILY';
   const [day, setDay] = useState(() => new Date());
   const [branchId, setBranchId] = useState<string | null>(null);
   const [departmentId, setDepartmentId] = useState<string | null>(null);
@@ -102,9 +120,10 @@ export function TeamAttendanceScreen(): React.JSX.Element {
   const [filterOpen, setFilterOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [viewTab, setViewTab] = useState<'DAILY' | 'MATRIX' | 'OPS' | 'CREW' | 'FIELD'>(
-    route.params?.initialTab ?? 'DAILY',
-  );
+  const [viewTab, setViewTab] = useState<'DAILY' | 'MATRIX' | 'OPS' | 'CREW' | 'FIELD'>(() => {
+    const requested = route.params?.initialTab;
+    return requested != null && availableTabs.some(t => t.key === requested) ? requested : defaultTab;
+  });
   const [opsTab, setOpsTab] = useState<'PENDING' | 'MISSING' | 'HISTORY'>('PENDING');
 
   useEffect(() => {
@@ -116,10 +135,13 @@ export function TeamAttendanceScreen(): React.JSX.Element {
   }, [toastMessage]);
 
   useEffect(() => {
-    if (route.params?.initialTab != null) {
-      setViewTab(route.params.initialTab);
+    const requested = route.params?.initialTab;
+    if (requested != null && availableTabs.some(t => t.key === requested)) {
+      setViewTab(requested);
+    } else if (!availableTabs.some(t => t.key === viewTab)) {
+      setViewTab(defaultTab);
     }
-  }, [route.params?.initialTab]);
+  }, [availableTabs, defaultTab, route.params?.initialTab, viewTab]);
   const [matrixMonthStart, setMatrixMonthStart] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [matrixPage, setMatrixPage] = useState(1);
   const matrixYear = matrixMonthStart.getFullYear();
@@ -222,13 +244,13 @@ export function TeamAttendanceScreen(): React.JSX.Element {
   const opsApprovalsQ = useScopedQuery({
     scope,
     key: ['attendance', 'team-ops-approvals', opsTab],
-    enabled: canTeam && online && viewTab === 'OPS',
+    enabled: canOps && online && viewTab === 'OPS',
     load: useCallback((signal: AbortSignal) => fetchUnifiedAttendanceApprovals(scope, {tab: opsTab}, signal), [scope, opsTab]),
   });
   const opsMissingQ = useScopedQuery({
     scope,
     key: ['attendance', 'team-ops-missing'],
-    enabled: canTeam && online && viewTab === 'OPS',
+    enabled: canOps && online && viewTab === 'OPS',
     load: useCallback((signal: AbortSignal) => fetchMissingPunchQueueMobile(scope, signal), [scope]),
   });
   const ccFiltersQ = useScopedQuery({
@@ -387,8 +409,8 @@ export function TeamAttendanceScreen(): React.JSX.Element {
     (workModeFilter != null ? 1 : 0) +
     (status !== 'ALL' ? 1 : 0);
 
-  if (!canTeam) {
-    return <ScreenState kind="denied" message="Team attendance needs permission to approve or manage attendance." />;
+  if (!anyTeamSurface || availableTabs.length === 0) {
+    return <ScreenState kind="denied" message="Team attendance needs permission to approve, edit, manage, or view field attendance." />;
   }
 
   return (
@@ -416,15 +438,7 @@ export function TeamAttendanceScreen(): React.JSX.Element {
               accessibilityRole="radiogroup"
               accessibilityLabel="Team attendance views"
             >
-              {(
-                [
-                  {key: 'DAILY', label: 'Daily'},
-                  {key: 'MATRIX', label: 'Matrix'},
-                  {key: 'OPS', label: 'Approvals'},
-                  {key: 'CREW', label: 'Crew'},
-                  {key: 'FIELD', label: 'Field'},
-                ] as const
-              ).map(tab => (
+              {availableTabs.map(tab => (
                 <Chip
                   key={tab.key}
                   label={tab.label}
@@ -461,12 +475,13 @@ export function TeamAttendanceScreen(): React.JSX.Element {
               </View>
             )}
 
-            {viewTab === 'OPS' && (
+            {viewTab === 'OPS' && canOps && (
               <View style={styles.matrixWrap}>
                 <MobileOperationsInboxPanel
                   scope={scope}
                   online={online}
                   canApprove={canApprove}
+                  canEdit={canEditAtt || canManageDevices}
                   items={opsApprovalsQ.data?.items ?? []}
                   missingPunches={opsMissingQ.data?.items ?? []}
                   tab={opsTab}
@@ -476,12 +491,12 @@ export function TeamAttendanceScreen(): React.JSX.Element {
               </View>
             )}
 
-            {viewTab === 'CREW' && (
+            {viewTab === 'CREW' && canTeam && (
               <View style={styles.matrixWrap}>
                 <MobileSupervisorCrewPanel
                   scope={scope}
                   online={online}
-                  canEdit={canApprove || canManageDevices}
+                  canEdit={canApprove || canEditAtt || canManageDevices}
                   roster={crewRosterQ.data ?? null}
                   dayKey={dayKey}
                   onMarked={refreshAll}
@@ -489,11 +504,12 @@ export function TeamAttendanceScreen(): React.JSX.Element {
               </View>
             )}
 
-            {viewTab === 'FIELD' && (
+            {viewTab === 'FIELD' && canField && (
               <View style={styles.matrixWrap}>
                 <MobileTeamFieldBoardPanel
                   scope={scope}
                   online={online}
+                  canView={canField}
                   canApprove={canApprove || canManageDevices}
                   dayKey={dayKey}
                   onRefreshed={refreshAll}

@@ -221,16 +221,28 @@ export class HrmsExpensesBenefitsService {
     workspaceId: string,
     dto: CreateExpenseClaimDto,
     receiptFile?: { originalname: string; mimetype: string; buffer: Buffer; size: number },
+    internalOpts?: { workplaceSelfService?: boolean },
   ) {
-    const auth = await this.access.assertPayrollAccess(
-      actorId,
-      workspaceId,
-      [PermissionKey.HRMS_EXPENSES_APPLY, PermissionKey.HRMS_PAYROLL_PREPARE],
-      { write: true, feature: 'hrms_expenses' },
-    );
+    const auth = internalOpts?.workplaceSelfService
+      ? await this.access
+          .assertWorkplaceSelfServiceAccess(actorId, workspaceId, 'expenses', {
+            write: true,
+            requiredAnyPermissions: [PermissionKey.HRMS_EXPENSES_APPLY],
+          })
+          .then((res) => ({
+            matchedPermission: PermissionKey.HRMS_EXPENSES_APPLY,
+            isOwner: res.isOwner,
+            scope: PermissionScope.OWN,
+          }))
+      : await this.access.assertPayrollAccess(
+          actorId,
+          workspaceId,
+          [PermissionKey.HRMS_EXPENSES_APPLY, PermissionKey.HRMS_PAYROLL_PREPARE],
+          { write: true, feature: 'hrms_expenses' },
+        );
 
     const me = await this.access.resolveActorEmployee(actorId, workspaceId);
-    let targetEmpId = dto.employeeId || me?.id;
+    let targetEmpId = internalOpts?.workplaceSelfService ? me?.id : (dto.employeeId || me?.id);
     if (!targetEmpId) {
       throw new BadRequestException({ code: 'EMPLOYEE_PROFILE_REQUIRED', message: 'No employee profile linked to your account.' });
     }

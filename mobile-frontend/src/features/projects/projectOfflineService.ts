@@ -47,6 +47,13 @@ export async function replayProjectComment(scope: ConfirmedScope, m: OutboxMutat
   if (m.kind !== 'project.comment') {
     return {outcome: 'failed', message: 'Not a queued project comment.'};
   }
+  if (
+    m.accountId !== scope.accountId ||
+    m.workspaceId !== scope.workspaceId ||
+    m.organizationId !== scope.organizationId
+  ) {
+    return {outcome: 'retry_later', message: 'Queued project comment belongs to another workspace.'};
+  }
   const {projectId, content} = m.payload;
   const r = await fetchProjectComments(scope, projectId, undefined);
   if (r == null) {
@@ -67,6 +74,13 @@ export async function replayProjectComment(scope: ConfirmedScope, m: OutboxMutat
 export async function replayMilestoneStatus(scope: ConfirmedScope, m: OutboxMutation): Promise<SyncHandlerOutcome> {
   if (m.kind !== 'milestone.status') {
     return {outcome: 'failed', message: 'Not a queued milestone change.'};
+  }
+  if (
+    m.accountId !== scope.accountId ||
+    m.workspaceId !== scope.workspaceId ||
+    m.organizationId !== scope.organizationId
+  ) {
+    return {outcome: 'retry_later', message: 'Queued milestone update belongs to another workspace.'};
   }
   const {projectId, milestoneId, status, fromStatus} = m.payload;
   const r = await fetchMilestones(scope, projectId, undefined);

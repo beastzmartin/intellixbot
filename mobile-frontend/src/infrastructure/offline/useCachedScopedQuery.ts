@@ -37,21 +37,27 @@ export function useCachedScopedQuery<T>(args: {
   load: (signal: AbortSignal) => Promise<ApiResult<T> | null>;
 }): CachedQueryState<T> {
   const {scope, namespace, schema, enabled} = args;
+  const scopeKey = `${scope.accountId}:${scope.workspaceId}:${scope.organizationId ?? 'personal'}:${namespace}`;
   const live = useScopedQuery<T>({scope, key: args.key, enabled, load: args.load});
-  const [snapshot, setSnapshot] = useState<{data: T; savedAt: number; namespace: string} | null>(null);
-  const liveAtRef = useRef<{data: unknown; at: number} | null>(null);
+  const [snapshot, setSnapshot] = useState<{data: T; savedAt: number; scopeKey: string} | null>(null);
+  const liveAtRef = useRef<{data: unknown; at: number; scopeKey: string} | null>(null);
+
+  // Drop cached fallback snapshot whenever scope/namespace changes.
+  useEffect(() => {
+    setSnapshot(prev => (prev != null && prev.scopeKey === scopeKey ? prev : null));
+  }, [scopeKey]);
 
   // Persist each new live answer once.
   useEffect(() => {
     if (live.status !== 'ready' || live.data == null || live.error != null) {
       return;
     }
-    if (liveAtRef.current?.data === live.data) {
+    if (liveAtRef.current?.data === live.data && liveAtRef.current?.scopeKey === scopeKey) {
       return;
     }
-    liveAtRef.current = {data: live.data, at: Date.now()};
+    liveAtRef.current = {data: live.data, at: Date.now(), scopeKey};
     void writeScopedCache(scope, namespace, live.data).catch(() => undefined);
-  }, [live.status, live.data, live.error, scope, namespace]);
+  }, [live.status, live.data, live.error, scope, namespace, scopeKey]);
 
   // Without live data, look for a snapshot of this exact scope + namespace.
   const needsSnapshot = enabled && live.data == null && (live.status === 'offline' || live.status === 'error');
@@ -67,14 +73,14 @@ export function useCachedScopedQuery<T>(args: {
         }
         const parsed = schema.safeParse(envelope.payload);
         if (parsed.success) {
-          setSnapshot({data: parsed.data, savedAt: envelope.savedAt, namespace});
+          setSnapshot({data: parsed.data, savedAt: envelope.savedAt, scopeKey});
         }
       })
       .catch(() => undefined);
     return (): void => {
       alive = false;
     };
-  }, [needsSnapshot, scope, namespace, schema]);
+  }, [needsSnapshot, scope, namespace, schema, scopeKey]);
 
   const refresh = live.refresh;
   const stableRefresh = useCallback(() => refresh(), [refresh]);
@@ -85,10 +91,15 @@ export function useCachedScopedQuery<T>(args: {
       ...live,
       refresh: stableRefresh,
       stale: failedRefresh,
-      syncedAt: liveAtRef.current?.at ?? (failedRefresh ? null : Date.now()),
+      syncedAt:
+        liveAtRef.current?.scopeKey === scopeKey
+          ? liveAtRef.current.at
+          : failedRefresh
+            ? null
+            : Date.now(),
     };
   }
-  if (needsSnapshot && snapshot != null && snapshot.namespace === namespace) {
+  if (needsSnapshot && snapshot != null && snapshot.scopeKey === scopeKey) {
     return {
       status: 'ready',
       data: snapshot.data,
