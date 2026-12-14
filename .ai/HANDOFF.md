@@ -1,3 +1,12 @@
+# AI Agent Handoff Brief — 2026-12-13 (Attendance & HRMS security, `DEC-366`)
+
+- **State**: implemented on `feat/attendance-security`, worktree `/Users/muzammil/Documents/tms-attendance-security`. Not merged, not deployed. Read `docs/security/ATTENDANCE_HRMS_SECURITY_REPORT.md` first.
+- **Rule**: attendance and HRMS code never writes `approval_requests` outcomes. Use `decideLinkedApproval()`; its errors end the operation.
+- **Verification**: New end-to-end suite for employee, supervisor, HR administrator and owner: 21/21 on real PostgreSQL. All 20 attendance, HRMS and cross-tenant suites pass. Web 301/301. Mobile 1333 pass, 2 fail (also without this work). Screens checked signed in on Web and in the phone-size preview. Failures that also exist on the base are listed in section 7 of the report.
+- **Next**: already on top of `origin/feat/mobile-app` (`5ade7b7`). Review, commit, merge.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-13 (Enterprise Tenant Security & IAM Standardization, `DEC-363`)
 
 - **State**: `DEC-363` implemented and verified against mocked unit suites + PG16 HTTP E2E (`tenant-hrms-iam-security-postgres.e2e-spec.ts`), uncommitted, not deployed. Detailed report: `docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md`.

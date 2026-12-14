@@ -16,6 +16,7 @@ import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
+import { assertNotRequestMaker, decideLinkedApproval } from '../../approvals/services/linked-approval.helper';
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
 import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
@@ -1546,7 +1547,8 @@ export class HrmsShiftsHolidaysService {
         grantCompOff: dto.grantCompOff ?? false,
         compOffDays: dto.compOffDays ?? (dto.grantCompOff && dto.requestedMinutes ? Math.round((dto.requestedMinutes / 480) * 2) / 2 : 0),
         workMode: resolvedWorkMode,
-        payload: dto.payload ? (dto.payload as Prisma.InputJsonValue) : Prisma.DbNull,
+        // Set by the server: the submitter may never decide this request, also when it is about someone else
+        payload: { ...(dto.payload || {}), submittedByUserId: actorId } as Prisma.InputJsonValue,
         reason: dto.reason?.trim() || null,
         status: 'PENDING',
       },
@@ -1761,7 +1763,7 @@ export class HrmsShiftsHolidaysService {
     );
     const req = await this.prisma.hrmsWorkforceRequest.findFirst({ where: { id: requestId, workspaceId } });
     if (!req) throw new NotFoundException('Workforce request not found.');
-    if (req.status !== 'PENDING') {
+    if (!['PENDING', 'IN_REVIEW'].includes(req.status)) {
       throw new BadRequestException(`Only PENDING requests can be withdrawn (current status: ${req.status}).`);
     }
     const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
@@ -1841,7 +1843,7 @@ export class HrmsShiftsHolidaysService {
   }
 
   async decideWorkforceRequest(actorId: string, workspaceId: string, requestId: string, decision: 'APPROVE' | 'REJECT', comment?: string) {
-    const { scope, isOwner } = await this.access.assertAnyAccess(
+    const { scope } = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_WORKFORCE_REQUEST_APPROVE, PermissionKey.ATTENDANCE_APPROVE, PermissionKey.LEAVE_APPROVE],
@@ -1862,7 +1864,7 @@ export class HrmsShiftsHolidaysService {
     if (visibleEmpIds !== null && !visibleEmpIds.includes(req.employeeId)) {
       throw new ForbiddenException('You cannot decide a request outside your scope.');
     }
-    if (req.status !== 'PENDING') {
+    if (!['PENDING', 'IN_REVIEW'].includes(req.status)) {
       throw new BadRequestException(`Request is already ${req.status}.`);
     }
 
@@ -1902,28 +1904,27 @@ export class HrmsShiftsHolidaysService {
       }
     }
 
-    if (req.approvalRequestId && this.approvalEngine) {
-      const ar = await this.prisma.approvalRequest.findUnique({ where: { id: req.approvalRequestId } });
-      if (ar && ['PENDING', 'IN_REVIEW'].includes(ar.status)) {
-        try {
-          await this.approvalEngine.decide(actorId, ar.id, { decision, comment });
-        } catch (err: any) {
-          const code = err?.response?.code || err?.getResponse?.()?.code;
-          const canShiftOverride =
-            isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_SHIFTS_MANAGE));
-          if (
-            code === 'SELF_APPROVAL_DISALLOWED' ||
-            code === 'APPROVAL_STALE' ||
-            code === 'APPROVAL_ALREADY_RESOLVED' ||
-            !canShiftOverride
-          ) {
-            throw err;
-          }
-          await this.prisma.approvalRequest
-            .update({ where: { id: ar.id }, data: { status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', resolvedAt: new Date(), resolvedById: actorId } })
-            .catch(() => null);
-        }
-      }
+    await assertNotRequestMaker(
+      this.prisma,
+      actorId,
+      {
+        workspaceId,
+        userId: req.userId,
+        employeeUserId: req.employee?.userId,
+        payload: req.payload,
+        approvalRequestId: req.approvalRequestId,
+      },
+      'Maker-checker policy blocks deciding a workforce request that you submitted.',
+    );
+
+    // The approval engine has the final word: its refusals are never overridden here.
+    const linked = await decideLinkedApproval(
+      { prisma: this.prisma, engine: this.approvalEngine },
+      { actorId, workspaceId, approvalRequestId: req.approvalRequestId, decision, comment },
+    );
+    if (linked.outcome === 'IN_REVIEW') {
+      // This level is approved, the next one still has to decide: the request stays pending.
+      return (this.prisma.hrmsWorkforceRequest as any).findFirst({ where: { id: req.id, workspaceId } });
     }
 
     return this.reconcileWorkforceRequest(req.id, decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', actorId, comment);
@@ -1943,7 +1944,18 @@ export class HrmsShiftsHolidaysService {
     const payload: Record<string, any> = (req.payload as Record<string, any>) || {};
     const now = new Date();
 
+
+    let alreadyHandled = false;
     await this.prisma.$transaction(async (tx: any) => {
+      // The approver's click and the approval event can arrive together: the row lock lets only the first one apply
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM hrms_workforce_requests WHERE id = ${req.id} FOR UPDATE`;
+        const fresh = await tx.hrmsWorkforceRequest.findUnique({ where: { id: req.id }, select: { status: true } });
+        if (fresh && (fresh.status === outcome || (outcome === 'APPROVED' && !['PENDING', 'IN_REVIEW'].includes(fresh.status)))) {
+          alreadyHandled = true;
+          return;
+        }
+      }
       if (outcome === 'APPROVED') {
         if (req.requestType === 'SHIFT_EXCHANGE' && req.targetDate && req.targetEmployeeId) {
           const dt = req.targetDate;
@@ -2407,6 +2419,9 @@ export class HrmsShiftsHolidaysService {
         },
       });
     });
+    if (alreadyHandled) {
+      return (this.prisma.hrmsWorkforceRequest as any).findUnique({ where: { id: req.id }, include: { employee: true } });
+    }
 
     if (outcome === 'APPROVED' && this.attendanceReconciliation && req.targetDate) {
       const dk = req.targetDate.toISOString().slice(0, 10);

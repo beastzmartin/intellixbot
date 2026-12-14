@@ -8688,6 +8688,64 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/attendance/capabilities": {
+      "get": {
+        "operationId": "HrController_getAttendanceCapabilities",
+        "summary": "What the signed-in person may do in each part of Attendance, and in which scope",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/my/unresolved-punches": {
+      "get": {
+        "operationId": "HrController_getMyUnresolvedPunches",
+        "summary": "Days on which the signed-in person still misses a check-in or check-out",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/attendance/sources": {
       "get": {
         "operationId": "HrController_getAttendanceSources",
@@ -40989,8 +41047,17 @@
     "/api/v1/workspaces/{workspaceId}/task-settings/reminders/dispatch-due": {
       "post": {
         "operationId": "TaskSettingsController_dispatchDueReminders",
-        "summary": "Trigger due reminder queue delivery check cleanly",
-        "parameters": [],
+        "summary": "Trigger workspace-scoped due reminder delivery check (admin only)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -41492,7 +41559,16 @@
       "get": {
         "operationId": "TaskSettingsController_getPredefinedFilters",
         "summary": "List dynamic predefined task filter definitions",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -48616,6 +48692,43 @@
         },
         "responses": {
           "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/policies/{id}": {
+      "get": {
+        "operationId": "HrmsController_getWorkforcePolicy",
+        "summary": "Read the complete text of one policy version",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
             "description": ""
           }
         },
@@ -61912,16 +62025,7 @@
       "put": {
         "operationId": "PlatformNotificationsController_updateChannel",
         "summary": "Update global notification channel availability, limits & routing",
-        "parameters": [
-          {
-            "name": "channel",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        "parameters": [],
         "requestBody": {
           "required": true,
           "content": {
@@ -61951,16 +62055,7 @@
       "post": {
         "operationId": "PlatformNotificationsController_emergencyKillSwitch",
         "summary": "Toggle emergency channel disable switch across entire platform",
-        "parameters": [
-          {
-            "name": "channel",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        "parameters": [],
         "requestBody": {
           "required": true,
           "content": {
@@ -67740,6 +67835,26 @@
         ]
       }
     },
+    "/api/v1/platform/integrations-hub/whatsapp-inbound": {
+      "get": {
+        "operationId": "PlatformHubController_whatsappInboundOverview",
+        "summary": "Platform WhatsApp webhook URL, setup state and recent inbound events (test view)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Integrations Hub"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/platform/integrations-hub/overview": {
       "get": {
         "operationId": "PlatformHubController_overview",
@@ -71994,10 +72109,6 @@
       "description": "WhatsApp OTP login, verification, token rotation, and multi-device sessions"
     },
     {
-      "name": "Account Security",
-      "description": "Login methods, password, two-factor authentication, step-up, and security activity"
-    },
-    {
       "name": "User Profile & Onboarding",
       "description": "Authenticated user profile and onboarding setup"
     },
@@ -72064,6 +72175,14 @@
     {
       "name": "Time Tracking",
       "description": "Server-authoritative timer tracking and manual logs"
+    },
+    {
+      "name": "Workload Management",
+      "description": "Team workload balance, criteria thresholds, and capacity planning"
+    },
+    {
+      "name": "Task Settings",
+      "description": "Centralized hierarchical workspace task configuration engine"
     },
     {
       "name": "Productivity & Views",
@@ -75823,6 +75942,15 @@
               "BLOCK"
             ]
           },
+          "unresolvedPunchPolicy": {
+            "type": "string",
+            "enum": [
+              "BLOCK_SAME_DAY",
+              "BLOCK_UNTIL_SUBMITTED",
+              "BLOCK_UNTIL_RESOLVED"
+            ],
+            "description": "When a missing punch stops the next check-in."
+          },
           "allowMultipleSessionsPerDay": {
             "type": "boolean"
           },
@@ -76379,7 +76507,13 @@
             "type": "string"
           },
           "platform": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "WEB",
+              "ANDROID",
+              "IOS",
+              "API"
+            ]
           },
           "clientRecordedAt": {
             "type": "string"
@@ -89027,10 +89161,20 @@
       "AcknowledgeWorkforcePolicyDto": {
         "type": "object",
         "properties": {
+          "policyVersion": {
+            "type": "number"
+          },
+          "contentHash": {
+            "type": "string"
+          },
           "note": {
             "type": "string"
           }
-        }
+        },
+        "required": [
+          "policyVersion",
+          "contentHash"
+        ]
       },
       "UpdatePayrollSettingsDto": {
         "type": "object",

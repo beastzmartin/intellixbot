@@ -181,7 +181,7 @@ function methodsLine(s: AttendanceSettingsSummary): string {
 
 export function AttendanceSettingsSummaryScreen(): React.JSX.Element {
   const scope = useScope();
-  const allowed = useCapability('attendance.manage', scope) === 'allowed';
+  const allowed = useCapability('attendance.settings', scope) === 'allowed';
   const settings = useScopedQuery({
     scope,
     key: ['more', 'attendance-settings'],

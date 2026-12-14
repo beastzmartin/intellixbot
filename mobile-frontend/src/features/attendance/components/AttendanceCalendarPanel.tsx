@@ -2,7 +2,7 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {PanResponder, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
 import {MetricCard, MetricGrid} from '../../../components/charts';
-import {formatDayKey, formatTime, serverDayKey} from '../../../components/dates';
+import {formatDayKey, formatTime, serverDayKey, wallTimeToUtcIso} from '../../../components/dates';
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
@@ -157,8 +157,8 @@ export function AttendanceCalendarPanel({
   // Inline quick correction fallback inside Day Detail sheet
   const [corrOpen, setCorrOpen] = useState(false);
   const [corrReason, setCorrReason] = useState('');
-  const [corrCheckIn, setCorrCheckIn] = useState('09:00');
-  const [corrCheckOut, setCorrCheckOut] = useState('18:00');
+  const [corrCheckIn, setCorrCheckIn] = useState('');
+  const [corrCheckOut, setCorrCheckOut] = useState('');
   const [corrBusy, setCorrBusy] = useState(false);
   const [corrMessage, setCorrMessage] = useState<string | null>(null);
 
@@ -301,12 +301,13 @@ export function AttendanceCalendarPanel({
     setCorrBusy(true);
     setCorrMessage(null);
     try {
-      const checkInIso = /^\d{2}:\d{2}$/.test(corrCheckIn.trim())
-        ? `${selectedCell.dateKey}T${corrCheckIn.trim()}:00.000Z`
-        : undefined;
-      const checkOutIso = /^\d{2}:\d{2}$/.test(corrCheckOut.trim())
-        ? `${selectedCell.dateKey}T${corrCheckOut.trim()}:00.000Z`
-        : undefined;
+      const tz = calendar?.timezone ?? prefs.workspaceTimezone;
+      const checkInIso = wallTimeToUtcIso(selectedCell.dateKey, corrCheckIn, tz);
+      const checkOutIso = wallTimeToUtcIso(selectedCell.dateKey, corrCheckOut, tz, checkInIso ?? selectedCell.punches.firstCheckInAt);
+      if (checkInIso == null && checkOutIso == null) {
+        setCorrMessage('Enter the time that has to be corrected.');
+        return;
+      }
       const res = await submitAttendanceCorrection(scope, {
         targetDate: selectedCell.dateKey,
         correctionCategory: selectedCell.primaryStatus === 'ABSENT' ? 'REGULARIZATION' : 'TIME_CORRECTION',
@@ -694,7 +695,7 @@ export function AttendanceCalendarPanel({
                   >
                     <View>
                       <Text variant="caption" color="secondary">Check-in</Text>
-                      <Text variant="numericTabular">{corrCheckIn}</Text>
+                      <Text variant="numericTabular">{corrCheckIn || 'Not changed'}</Text>
                     </View>
                     <Icon name="clock" size={16} color={tokens.textMuted} />
                   </Pressable>
@@ -709,7 +710,7 @@ export function AttendanceCalendarPanel({
                   >
                     <View>
                       <Text variant="caption" color="secondary">Check-out</Text>
-                      <Text variant="numericTabular">{corrCheckOut}</Text>
+                      <Text variant="numericTabular">{corrCheckOut || 'Not changed'}</Text>
                     </View>
                     <Icon name="clock" size={16} color={tokens.textMuted} />
                   </Pressable>
@@ -828,7 +829,7 @@ export function AttendanceCalendarPanel({
       <TimePickerSheet
         visible={timePickerTarget != null}
         title={timePickerTarget === 'in' ? 'Check-in time' : 'Check-out time'}
-        value={timePickerTarget === 'in' ? corrCheckIn : corrCheckOut}
+        value={(timePickerTarget === 'in' ? corrCheckIn : corrCheckOut) || (timePickerTarget === 'in' ? '09:00' : '18:00')}
         onSelect={next => {
           if (timePickerTarget === 'in') {
             setCorrCheckIn(next);

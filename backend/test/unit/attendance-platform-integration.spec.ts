@@ -137,6 +137,7 @@ describe('Attendance 2.0 Platform Ecosystem Integration (Unit)', () => {
       };
       const authz: any = {
         assertPermission: jest.fn(async () => true),
+        getEffectiveScope: jest.fn(async () => 'ALL'),
         can: jest.fn(async (_u: string, key: string) => {
           if (key === PermissionKey.ATTENDANCE_MANAGE) return opts?.canManage ?? true;
           if (key === PermissionKey.LOCATION_INTEL_LIVE_VIEW) return opts?.canLiveLoc ?? false;

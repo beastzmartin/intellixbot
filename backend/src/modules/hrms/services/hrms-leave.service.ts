@@ -15,6 +15,7 @@ import { ApprovalEngineService } from '../../approvals/services/approval-engine.
 import { ApprovalRulesService } from '../../approvals/services/approval-rules.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
+import { assertNotRequestMaker, decideLinkedApproval } from '../../approvals/services/linked-approval.helper';
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
 import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
@@ -2055,7 +2056,7 @@ export class HrmsLeaveService {
 
   async decideLeave(actorId: string, workspaceId: string, leaveId: string, decision: 'APPROVE' | 'REJECT', comment?: string) {
     const perm = decision === 'APPROVE' ? [PermissionKey.HRMS_LEAVE_APPROVE, PermissionKey.LEAVE_APPROVE] : [PermissionKey.HRMS_LEAVE_APPROVE, PermissionKey.LEAVE_REJECT];
-    const { scope, isOwner } = await this.access.assertAnyAccess(actorId, workspaceId, perm, {
+    const { scope } = await this.access.assertAnyAccess(actorId, workspaceId, perm, {
       write: true,
       feature: 'hrms_leave',
     });
@@ -2079,33 +2080,21 @@ export class HrmsLeaveService {
       throw new BadRequestException(`Leave request is already ${leave.status}.`);
     }
 
-    if (leave.approvalRequestId) {
-      const req = await this.prisma.approvalRequest.findUnique({ where: { id: leave.approvalRequestId } });
-      if (req && ['PENDING', 'IN_REVIEW'].includes(req.status)) {
-        try {
-          await this.approvalEngine.decide(actorId, req.id, {
-            decision: decision === 'APPROVE' ? 'APPROVE' : 'REJECT',
-            comment,
-          });
-          return this.reconcileApprovedLeave(leave.id, decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', actorId, comment);
-        } catch (err: any) {
-          const code = err?.response?.code || err?.getResponse?.()?.code;
-          const canHrOverride =
-            isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_LEAVE_MANAGE));
-          if (
-            code === 'SELF_APPROVAL_DISALLOWED' ||
-            code === 'APPROVAL_STALE' ||
-            code === 'APPROVAL_ALREADY_RESOLVED' ||
-            !canHrOverride
-          ) {
-            throw err;
-          }
-          // Only HR Leave Managers / Owners can override when not explicitly seated on a stage
-          await this.prisma.approvalRequest
-            .update({ where: { id: req.id }, data: { status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', resolvedAt: new Date(), resolvedById: actorId } })
-            .catch(() => null);
-        }
-      }
+    await assertNotRequestMaker(
+      this.prisma,
+      actorId,
+      { workspaceId, userId: leave.userId, approvalRequestId: leave.approvalRequestId },
+      'Maker-checker policy prevents deciding a leave request that you submitted.',
+    );
+
+    // The approval engine has the final word: its refusals are never overridden here.
+    const linked = await decideLinkedApproval(
+      { prisma: this.prisma, engine: this.approvalEngine },
+      { actorId, workspaceId, approvalRequestId: leave.approvalRequestId, decision, comment },
+    );
+    if (linked.outcome === 'IN_REVIEW') {
+      // This level is approved, the next one still has to decide: the leave stays pending.
+      return this.prisma.leaveRequest.findFirst({ where: { id: leave.id, workspaceId } });
     }
 
     return this.reconcileApprovedLeave(leave.id, decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', actorId, comment);

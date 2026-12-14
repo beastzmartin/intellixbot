@@ -471,7 +471,7 @@ export class HrmsCompensationService {
     filters?: { search?: string; departmentId?: string; wageType?: string; reveal?: string },
     reqMeta?: { ipAddress?: string | null; userAgent?: string | null },
   ) {
-    await this.access.assertPayrollAccess(
+    const auth = await this.access.assertPayrollAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_COMPENSATION_VIEW, PermissionKey.HRMS_COMPENSATION_MANAGE],
@@ -479,12 +479,14 @@ export class HrmsCompensationService {
     );
 
     const reveal = filters?.reveal === 'true';
+    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
 
     const employees = await this.prisma.employee.findMany({
       where: {
         workspaceId,
         deletedAt: null,
         archivedAt: null,
+        ...(visibleIds !== null ? { id: { in: visibleIds } } : {}),
         ...(filters?.departmentId && filters.departmentId !== 'ALL' ? { departmentId: filters.departmentId } : {}),
         ...(filters?.search?.trim()
           ? {
@@ -635,6 +637,7 @@ export class HrmsCompensationService {
         message: 'You are not authorized to view another employee’s salary structure.',
       });
     }
+    await this.access.assertEmployeeInScope(actorId, workspaceId, auth.scope, employee, 'COMPENSATION_ACCESS_DENIED');
 
     const [history, revisions, arrears] = await Promise.all([
       this.prisma.hrmsEmployeeCompensation.findMany({

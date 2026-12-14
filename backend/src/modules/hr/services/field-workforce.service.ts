@@ -47,6 +47,7 @@ import { AttendanceChannelsService } from './attendance-channels.service';
 import { AttendanceOperationsService } from './attendance-operations.service';
 import { AttendanceReconciliationService } from './attendance-reconciliation.service';
 import { AttendanceService } from './attendance.service';
+import { assertAttendanceCapability, findAttendanceGrant } from './attendance-capabilities.helper';
 import { EmployeesService } from './employees.service';
 
 @Injectable()
@@ -100,52 +101,9 @@ export class FieldWorkforceService {
   ): Promise<{ scope: PermissionScope; visibleEmployeeIds: string[] | null; ownEmployee: any | null }> {
     const scope = await this.authz.getEffectiveScope(actorId, permission, { workspaceId });
     const ownEmployee = await this.employeesService.resolveEmployeeForActor(workspaceId, actorId).catch(() => null);
-    if (scope === PermissionScope.ALL) {
-      return { scope, visibleEmployeeIds: null, ownEmployee };
-    }
-    if (scope === PermissionScope.OWN) {
-      return { scope, visibleEmployeeIds: ownEmployee ? [ownEmployee.id] : [], ownEmployee };
-    }
-    if (scope === PermissionScope.TEAM) {
-      const ids = new Set<string>(ownEmployee ? [ownEmployee.id] : []);
-      if (ownEmployee) {
-        const reports = await this.prisma.employee.findMany({
-          where: {
-            workspaceId,
-            deletedAt: null,
-            archivedAt: null,
-            OR: [
-              { reportingManagerId: actorId },
-              { primaryManagerEmployeeId: ownEmployee.id },
-              { secondaryManagerEmployeeId: ownEmployee.id },
-            ],
-          },
-          select: { id: true },
-        });
-        reports.forEach((r) => ids.add(r.id));
-      }
-      return { scope, visibleEmployeeIds: [...ids], ownEmployee };
-    }
-    // DEPARTMENT scope
-    const depts = await this.prisma.departmentMember.findMany({
-      where: { userId: actorId, department: { workspaceId, deletedAt: null } },
-      select: { departmentId: true },
-    });
-    const deptIds = depts.map((d) => d.departmentId);
-    if (ownEmployee?.departmentId) deptIds.push(ownEmployee.departmentId);
-    const emps = await this.prisma.employee.findMany({
-      where: {
-        workspaceId,
-        deletedAt: null,
-        archivedAt: null,
-        OR: [
-          ...(ownEmployee ? [{ id: ownEmployee.id }, { reportingManagerId: actorId }] : [{ reportingManagerId: actorId }]),
-          ...(deptIds.length > 0 ? [{ departmentId: { in: deptIds } }] : []),
-        ],
-      },
-      select: { id: true },
-    });
-    return { scope, visibleEmployeeIds: emps.map((e) => e.id), ownEmployee };
+    // One scope resolver for all of Attendance: unknown or project scopes never widen to a whole department
+    const visibleEmployeeIds = await this.employeesService.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+    return { scope, visibleEmployeeIds, ownEmployee };
   }
 
   private async resolveLocationModuleCapability(actorId: string, workspaceId: string) {
@@ -230,7 +188,9 @@ export class FieldWorkforceService {
         ? (this.prisma.fieldClientVisit.findMany({
             where: {
               workspaceId,
-              OR: [{ employeeId: { in: empIds } }, { employeeId: null }],
+              ...(scopeInfo.scope === PermissionScope.OWN
+                ? { employeeId: { in: empIds } }
+                : { OR: [{ employeeId: { in: empIds } }, { employeeId: null }] }),
               plannedArrivalAt: { gte: fromStart, lte: toEnd },
               ...(query.projectId ? { projectId: query.projectId } : {}),
               ...(query.clientId ? { clientId: query.clientId } : {}),
@@ -249,7 +209,12 @@ export class FieldWorkforceService {
       this.prisma.workspaceLocation.count({ where: { workspaceId, archivedAt: null, status: 'ACTIVE' } }),
       locCap.moduleActive && empIds.length
         ? this.prisma.locationGapReport.count({
-            where: { workspaceId, status: 'PENDING', fromAt: { gte: fromStart, lte: toEnd } },
+            where: {
+              workspaceId,
+              status: 'PENDING',
+              fromAt: { gte: fromStart, lte: toEnd },
+              ...(scopeInfo.visibleEmployeeIds !== null ? { userId: { in: employees.map((e) => e.userId).filter((id): id is string => Boolean(id)) } } : {}),
+            },
           })
         : 0,
     ]);
@@ -620,9 +585,10 @@ export class FieldWorkforceService {
   }
 
   private async assertLocationWritePermission(actorId: string, workspaceId: string) {
-    const canAtt = await this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }).catch(() => false);
+    const canAtt = await findAttendanceGrant(this.authz, actorId, workspaceId, 'fieldWorkforce').then(Boolean);
+    const canSettings = Boolean(await findAttendanceGrant(this.authz, actorId, workspaceId, 'settings'));
     const canPlace = await this.authz.can(actorId, PermissionKey.LOCATION_INTEL_PLACES_MANAGE, { workspaceId }).catch(() => false);
-    if (!canAtt && !canPlace) {
+    if (!canAtt && !canPlace && !canSettings) {
       throw new ForbiddenException({
         code: 'FORBIDDEN_LOCATION_MANAGE',
         message: 'You do not have permission to manage workspace attendance locations.',
@@ -832,7 +798,7 @@ export class FieldWorkforceService {
   async createAuthorization(actorId: string, workspaceId: string, dto: CreateFieldAuthorizationDto) {
     await this.assertWriteAccess(actorId, workspaceId, PermissionKey.ATTENDANCE_CREATE);
     const ownEmp = await this.employeesService.resolveEmployeeForActor(workspaceId, actorId).catch(() => null);
-    const canManage = await this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }).catch(() => false);
+    const canManage = await findAttendanceGrant(this.authz, actorId, workspaceId, 'fieldWorkforce').then(Boolean);
 
     const targetEmployeeId = dto.employeeId || ownEmp?.id || null;
     if (!targetEmployeeId && !canManage) {
@@ -843,6 +809,15 @@ export class FieldWorkforceService {
       : null;
     if (targetEmployeeId && !targetEmp) {
       throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found in this workspace.' });
+    }
+    if (targetEmp && targetEmp.userId !== actorId) {
+      const grant =
+        (await findAttendanceGrant(this.authz, actorId, workspaceId, 'fieldWorkforce')) ||
+        (await assertAttendanceCapability(this.authz, actorId, workspaceId, 'operations'));
+      const reachable = await this.employeesService.getVisibleEmployeeIdsForScope(actorId, workspaceId, grant.scope);
+      if (reachable !== null && !reachable.includes(targetEmp.id)) {
+        throw new ForbiddenException({ code: 'OUTSIDE_SCOPE', message: 'You cannot request a work site for an employee outside your scope.' });
+      }
     }
 
     const validFrom = new Date(dto.validFrom);
@@ -923,6 +898,7 @@ export class FieldWorkforceService {
           status: 'PENDING',
           payload: {
             authorizationId: created.id,
+            submittedByUserId: actorId,
             label: created.label,
             authorizationType: created.authorizationType,
             validFrom: validFrom.toISOString(),
@@ -971,7 +947,7 @@ export class FieldWorkforceService {
 
   async decideAuthorization(actorId: string, workspaceId: string, authorizationId: string, dto: DecideFieldAuthorizationDto) {
     const canApprove = await this.authz.can(actorId, PermissionKey.ATTENDANCE_APPROVE, { workspaceId }).catch(() => false);
-    const canManage = await this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }).catch(() => false);
+    const canManage = await findAttendanceGrant(this.authz, actorId, workspaceId, 'fieldWorkforce').then(Boolean);
     if (!canApprove && !canManage) {
       throw new ForbiddenException({ code: 'FORBIDDEN_APPROVE', message: 'You lack approval permission for temporary geofences.' });
     }
@@ -996,6 +972,23 @@ export class FieldWorkforceService {
     }
     if (auth.status !== 'PENDING_APPROVAL') {
       throw new ConflictException({ code: 'AUTHORIZATION_ALREADY_DECIDED', message: `Authorization is already ${auth.status}.` });
+    }
+
+    if (auth.workforceRequestId && this.attendanceOps) {
+      // The request may have an approval workflow with several levels: it is decided in one place only
+      const result: any = await this.attendanceOps.decideUnifiedApproval(actorId, workspaceId, auth.workforceRequestId, {
+        decision: dto.decision === 'APPROVE' ? 'APPROVE' : 'REJECT',
+        comment: dto.comment || (dto.decision === 'APPROVE' ? undefined : 'Rejected by reviewer'),
+      } as any);
+      await this.audit.logEvent({
+        userId: actorId,
+        workspaceId,
+        action: dto.decision === 'APPROVE' ? 'attendance.temp_location.approved' : 'attendance.temp_location.rejected',
+        resourceType: 'FIELD_LOCATION_AUTHORIZATION',
+        resourceId: authorizationId,
+        newValues: { status: result.status, comment: dto.comment || null },
+      });
+      return this.prisma.fieldLocationAuthorization.findFirstOrThrow({ where: { id: authorizationId, workspaceId } });
     }
 
     const nextStatus = dto.decision === 'APPROVE' ? 'ACTIVE' : 'REJECTED';
@@ -1036,7 +1029,7 @@ export class FieldWorkforceService {
     await this.assertLocationWritePermission(actorId, workspaceId);
     const auth = await this.prisma.fieldLocationAuthorization.findFirst({ where: { id: authorizationId, workspaceId } });
     if (!auth) throw new NotFoundException({ code: 'AUTHORIZATION_NOT_FOUND', message: 'Temporary location authorization not found.' });
-    const canManage = await this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }).catch(() => false);
+    const canManage = await findAttendanceGrant(this.authz, actorId, workspaceId, 'fieldWorkforce').then(Boolean);
     if (auth.requestedById !== actorId) {
       const scopeInfo = await this.resolveScopeEmployeeIds(
         actorId,
@@ -1498,7 +1491,7 @@ export class FieldWorkforceService {
 
   async supervisorVerifyVisit(actorId: string, workspaceId: string, visitId: string) {
     const canApprove = await this.authz.can(actorId, PermissionKey.ATTENDANCE_APPROVE, { workspaceId }).catch(() => false);
-    const canManage = await this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }).catch(() => false);
+    const canManage = await findAttendanceGrant(this.authz, actorId, workspaceId, 'fieldWorkforce').then(Boolean);
     if (!canApprove && !canManage) {
       throw new ForbiddenException({ code: 'FORBIDDEN_VERIFY', message: 'Supervisor verification requires approval or management permission.' });
     }

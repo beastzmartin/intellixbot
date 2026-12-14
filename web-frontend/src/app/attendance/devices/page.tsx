@@ -40,7 +40,7 @@ import { Input } from '@/components/ui/Input';
 
 export default function AttendanceSourcesPage() {
   const { activeWorkspaceId, workspaceEpoch, hasPermission } = useWorkspace();
-  const canManage = hasPermission('attendance.manage');
+  const canManage = hasPermission('attendance.devices.manage') || hasPermission('attendance.manage');
 
   const [sources, setSources] = useState<AttendanceSourceStatus[]>([]);
   const [openDiscrepancies, setOpenDiscrepancies] = useState(0);

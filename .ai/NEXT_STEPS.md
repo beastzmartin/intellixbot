@@ -1,5 +1,12 @@
 # Prioritized Next Steps Queue
 
+## Attendance & HRMS security (`2026-12-13`, `DEC-366`)
+
+1. Review and merge `feat/attendance-security`.
+2. Owner decision: should expenses, loans, requisitions, exits, appraisals, transfers and payroll runs also wait for a linked approval workflow?
+3. Show attendance times in the workspace timezone on the remaining Web screens.
+4. Check the Mobile screens on a device.
+
 0. Merge `feat/whatsapp-assistant` (live backend `eacdc24`) into `main` and `feat/mobile-app`.
 
 ## Enterprise Tenant Security & IAM Hardening (`2026-12-13`, `DEC-363` `IMPLEMENTED`, uncommitted)

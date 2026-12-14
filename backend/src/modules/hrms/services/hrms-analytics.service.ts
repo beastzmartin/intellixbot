@@ -335,6 +335,18 @@ export class HrmsAnalyticsService {
         });
       }
     }
+    if (dto.dataset === 'EXPENSE_ANALYSIS' && !auth.isOwner) {
+      const [payroll, expenses] = await Promise.all([
+        this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_PAYROLL_VIEW),
+        this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_EXPENSES_APPROVE),
+      ]);
+      if (!payroll && !expenses) {
+        throw new ForbiddenException({
+          code: 'EXPENSE_REPORT_FORBIDDEN',
+          message: 'Expense reports require expense approval or payroll access.',
+        });
+      }
+    }
 
     const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
     const { fromDate, toDate } = this.resolveDateRange(dto.from, dto.to);

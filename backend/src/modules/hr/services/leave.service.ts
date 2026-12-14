@@ -1,13 +1,17 @@
 import {
+  Inject,
   Injectable,
   BadRequestException,
   NotFoundException,
   ForbiddenException,
   Optional,
+  forwardRef,
 } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
+import { assertNotRequestMaker, decideLinkedApproval } from '../../approvals/services/linked-approval.helper';
 import { AuditService } from '../../audit/audit.service';
 import { EmployeesService } from './employees.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
@@ -26,6 +30,7 @@ export class LeaveService {
     private readonly reconciliation: AttendanceReconciliationService,
     @Optional() private readonly devStore?: DevFallbackStore,
     @Optional() private readonly notificationEngine?: NotificationEngineService,
+    @Optional() @Inject(forwardRef(() => ApprovalEngineService)) private readonly approvalEngine?: ApprovalEngineService,
   ) {}
 
   async listLeaveRequests(
@@ -470,6 +475,29 @@ export class LeaveService {
     }
   }
 
+  /**
+   * Own requests are refused and a linked approval request decides first, exactly as in the HRMS leave screen.
+   * Returns the unchanged leave while another approval level still has to decide.
+   */
+  private async passApproval(actorId: string, workspaceId: string, leave: any, decision: 'APPROVE' | 'REJECT', comment?: string) {
+    let employeeUserId: string | null = leave.userId ?? null;
+    if (!employeeUserId && leave.employeeId) {
+      const emp = await this.prisma.employee.findFirst({ where: { id: leave.employeeId, workspaceId }, select: { userId: true } });
+      employeeUserId = emp?.userId ?? null;
+    }
+    await assertNotRequestMaker(
+      this.prisma,
+      actorId,
+      { workspaceId, userId: leave.userId, employeeUserId, approvalRequestId: leave.approvalRequestId },
+      'You cannot decide your own leave request.',
+    );
+    const linked = await decideLinkedApproval(
+      { prisma: this.prisma, engine: this.approvalEngine },
+      { actorId, workspaceId, approvalRequestId: leave.approvalRequestId, decision, comment },
+    );
+    return linked.outcome === 'IN_REVIEW' ? leave : null;
+  }
+
   async approveLeaveRequest(
     actorId: string,
     workspaceId: string,
@@ -507,6 +535,8 @@ export class LeaveService {
       if (leave.status !== 'PENDING') {
         throw new BadRequestException(`Leave request is already '${leave.status}'.`);
       }
+      const pending = await this.passApproval(actorId, workspaceId, leave, 'APPROVE', dto?.comment);
+      if (pending) return pending;
 
       const runTx = async (tx: any) => {
         const overlappingApproved = await tx.leaveRequest.findFirst({
@@ -690,6 +720,8 @@ export class LeaveService {
       if (leave.status !== 'PENDING') {
         throw new BadRequestException(`Leave request is already '${leave.status}'.`);
       }
+      const pending = await this.passApproval(actorId, workspaceId, leave, 'REJECT', dto?.comment);
+      if (pending) return pending;
 
       const updated = await this.prisma.leaveRequest.update({
         where: { id: leaveId },

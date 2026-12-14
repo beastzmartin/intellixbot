@@ -462,7 +462,14 @@ export class HrmsSelfServiceService {
 
     const ackedPolicyIds = new Set(policyAcks.map((a) => `${a.policyId}:${a.policyVersion}`));
     const pendingPolicies = policies.filter(
-      (p) => p.requiresAcknowledgment && !ackedPolicyIds.has(`${p.id}:${p.version}`),
+      (p) =>
+        p.requiresAcknowledgment &&
+        p.content.trim().length > 0 &&
+        !ackedPolicyIds.has(`${p.id}:${p.version}`) &&
+        (p.scopeType === 'WORKSPACE' ||
+          (p.scopeType === 'DEPARTMENT' && p.scopeTargetId === emp.departmentId) ||
+          (p.scopeType === 'BRANCH' && p.scopeTargetId === emp.branchId) ||
+          (p.scopeType === 'EMPLOYEE' && p.scopeTargetId === emp.id)),
     );
     const pendingDocuments = documents.filter((d) => d.requiresAcknowledgment && !d.acknowledgedAt);
     const unacknowledgedAssets = assignedAssets.filter((a) => a.assignments[0] && !a.assignments[0].acknowledgedAt);
@@ -710,12 +717,13 @@ export class HrmsSelfServiceService {
     const canConfidential = auth.isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_CONFIDENTIAL_VIEW));
     const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
     const mineOnly = !canManage || filters?.mineOnly === 'true';
+    const visibleIds = mineOnly ? null : await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
 
     const rows = await this.prisma.hrmsProfileCorrectionRequest.findMany({
       where: {
         workspaceId,
         ...(filters?.status && filters.status !== 'ALL' ? { status: filters.status } : {}),
-        ...(mineOnly ? { employeeId: actorEmp?.id || '__none__' } : {}),
+        ...(mineOnly ? { employeeId: actorEmp?.id || '__none__' } : visibleIds !== null ? { employeeId: { in: visibleIds } } : {}),
       },
       include: { employee: { select: { id: true, employeeCode: true, fullName: true, designation: true } } },
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
@@ -923,12 +931,13 @@ export class HrmsSelfServiceService {
       auth.matchedPermission === PermissionKey.HRMS_COMPENSATION_VIEW;
     const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
     const mineOnly = !canViewAll || filters?.mineOnly === 'true';
+    const visibleTaxIds = mineOnly ? null : await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
 
     const items = await this.prisma.hrmsTaxDeclaration.findMany({
       where: {
         workspaceId,
         ...(filters?.fiscalYear ? { fiscalYear: filters.fiscalYear } : {}),
-        ...(mineOnly ? { employeeId: actorEmp?.id || '__none__' } : {}),
+        ...(mineOnly ? { employeeId: actorEmp?.id || '__none__' } : visibleTaxIds !== null ? { employeeId: { in: visibleTaxIds } } : {}),
       },
       include: { employee: { select: { id: true, employeeCode: true, fullName: true, designation: true } } },
       orderBy: [{ fiscalYear: 'desc' }, { updatedAt: 'desc' }],
@@ -1047,8 +1056,27 @@ export class HrmsSelfServiceService {
       { feature: 'hrms_self_service' },
     );
 
-    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
     const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
+    // The directory tells who works here. It does not make somebody a manager of everyone in it.
+    const directoryOnly = auth.matchedPermission === PermissionKey.HRMS_DIRECTORY_VIEW && !auth.isOwner;
+    const visibleIds = directoryOnly
+      ? actorEmp
+        ? (
+            await this.prisma.employee.findMany({
+              where: {
+                workspaceId,
+                deletedAt: null,
+                OR: [{ primaryManagerEmployeeId: actorEmp.id }, { secondaryManagerEmployeeId: actorEmp.id }],
+              },
+              select: { id: true },
+            })
+          ).map((e) => e.id)
+        : []
+      : await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+    const [canSeePerformance, canSeeProbation] = await Promise.all([
+      this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_VIEW),
+      this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_ONBOARDING_VIEW),
+    ]);
 
     const teamEmployees = await this.prisma.employee.findMany({
       where: {
@@ -1137,7 +1165,7 @@ export class HrmsSelfServiceService {
             select: { employeeId: true, status: true, checkInAt: true, checkOutAt: true, workMode: true, workMinutes: true, expectedMinutes: true, isOnDuty: true },
           })
         : Promise.resolve([]),
-      teamIds.length
+      teamIds.length && canSeeProbation
         ? this.prisma.hrmsOnboardingPlan.findMany({
             where: {
               workspaceId,
@@ -1149,10 +1177,15 @@ export class HrmsSelfServiceService {
             orderBy: { probationEndDate: 'asc' },
           })
         : Promise.resolve([]),
-      teamIds.length
+      teamIds.length && canSeePerformance
         ? this.prisma.hrmsPerformanceReview.findMany({
             where: { workspaceId, employeeId: { in: teamIds }, status: { in: ['PENDING_SELF', 'PENDING_MANAGER', 'PENDING_CALIBRATION'] } },
-            include: {
+            // A to-do list: ratings, assessments and peer feedback stay on the review itself
+            select: {
+              id: true,
+              status: true,
+              employeeId: true,
+              updatedAt: true,
               cycle: { select: { id: true, name: true, managerReviewDueDate: true } },
               employee: { select: { id: true, employeeCode: true, fullName: true, designation: true } },
             },

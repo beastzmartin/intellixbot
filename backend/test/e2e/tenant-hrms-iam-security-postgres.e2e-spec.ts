@@ -8,6 +8,7 @@
  */
 import * as request from 'supertest';
 import { createHierarchyRbacFixture, HierarchyRbacFixture } from '../fixtures/hierarchy-rbac.fixture';
+import { decideAsAssignedApprovers } from '../fixtures/assigned-approvers';
 import { AuthorizationService } from '../../src/modules/rbac/services/authorization.service';
 import { EntitlementsService } from '../../src/modules/saas/core/entitlements.service';
 import { ENTITLEMENT_CATALOG } from '../../src/modules/saas/core/catalog';
@@ -607,12 +608,12 @@ describe('Tenant Security, HRMS IDOR & Authoritative IAM (PostgreSQL E2E)', () =
     expect((await fx.prisma.hrmsAssetAssignment.findUnique({ where: { id: asgId } }))?.acknowledgedAt).toBeNull();
 
     // 2h. Expenses, Loans & Benefits: benefit plan IDOR + self-only loan denial (zero loan & audit mutations)
-    const bpA = await fx.ok(hrManagerUser.token, 'post', `/workspaces/${fx.wsA1Id}/hrms/benefits/plans`, {
+    const bpA = await fx.ok(fx.actors.orgAOwner.token, 'post', `/workspaces/${fx.wsA1Id}/hrms/payroll/benefits/plans`, {
       code: 'MED_SEC_A',
       name: 'Org A Health Plan',
       benefitType: 'HEALTH_INSURANCE',
     });
-    const bpIdor = await fx.call(fx.actors.orgBOwner.token, 'post', `/workspaces/${fx.wsB1Id}/hrms/benefits/plans`, {
+    const bpIdor = await fx.call(fx.actors.orgBOwner.token, 'post', `/workspaces/${fx.wsB1Id}/hrms/payroll/benefits/plans`, {
       id: bpA.id,
       code: 'MED_SEC_A',
       name: 'Hijacked Plan',
@@ -621,7 +622,7 @@ describe('Tenant Security, HRMS IDOR & Authoritative IAM (PostgreSQL E2E)', () =
     expect((await fx.prisma.hrmsBenefitPlan.findUnique({ where: { id: bpA.id } }))?.name).toBe('Org A Health Plan');
 
     const loansBefore = await fx.prisma.hrmsLoanAdvance.count({ where: { workspaceId: fx.wsA1Id } });
-    const badLoan = await fx.call(fx.actors.level4Employee.token, 'post', `/workspaces/${fx.wsA1Id}/hrms/loans`, {
+    const badLoan = await fx.call(fx.actors.level4Employee.token, 'post', `/workspaces/${fx.wsA1Id}/hrms/payroll/loans`, {
       employeeId: empA2Id,
       loanType: 'SALARY_ADVANCE',
       title: 'Unauthorized Impersonated Loan',
@@ -675,7 +676,9 @@ describe('Tenant Security, HRMS IDOR & Authoritative IAM (PostgreSQL E2E)', () =
 
     // Ensure denied HRMS attempts emitted zero notifications or audit logs
     expect(await fx.prisma.notification.count()).toBe(notifBefore);
-    expect(await fx.prisma.hrmsAuditLog.count()).toBe(hrmsAuditBefore);
+    // Only the three permitted setup steps above are in the log, none of the refused attempts
+    const newAudit = await fx.prisma.hrmsAuditLog.findMany({ orderBy: { createdAt: 'asc' }, skip: hrmsAuditBefore, select: { action: true } });
+    expect(newAudit.map((entry) => entry.action)).toEqual(['ASSET_SAVED', 'ASSET_ASSIGNED', 'ONBOARDING_TEMPLATE_SAVED']);
 
     // 2k. Task Settings: foreign override FK rejection + zero-oracle 404 on cross-tenant approval-rules/:ruleId
     const projB = await fx.prisma.project.create({

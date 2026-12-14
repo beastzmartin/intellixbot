@@ -23,7 +23,7 @@ const WEEKDAYS = [
 
 export default function AttendanceSettingsPage() {
   const { activeWorkspaceId, activeWorkspace, hasPermission } = useWorkspace();
-  const canManage = hasPermission('attendance.manage');
+  const canManage = hasPermission('attendance.settings.manage') || hasPermission('attendance.manage');
   const hasHrms = Boolean(activeWorkspace?.enabledModules?.includes('hrms'));
 
   const [loading, setLoading] = useState(true);
@@ -417,6 +417,24 @@ export default function AttendanceSettingsPage() {
                       value={form.requireCheckoutAfterHours}
                       onChange={(e) => setForm({ ...form, requireCheckoutAfterHours: Number(e.target.value) })}
                     />
+                  </div>
+                  <div className="col-span-full">
+                    <label htmlFor="unresolved-punch-policy" className="block font-medium text-foreground mb-1">
+                      Check-in while a punch is missing
+                    </label>
+                    <select
+                      id="unresolved-punch-policy"
+                      disabled={!canManage}
+                      value={form.unresolvedPunchPolicy || 'BLOCK_SAME_DAY'}
+                      onChange={(e) =>
+                        setForm({ ...form, unresolvedPunchPolicy: e.target.value as AttendanceSettingsData['unresolvedPunchPolicy'] })
+                      }
+                      className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
+                    >
+                      <option value="BLOCK_SAME_DAY">Blocked on the same day only</option>
+                      <option value="BLOCK_UNTIL_SUBMITTED">Blocked until a correction is sent</option>
+                      <option value="BLOCK_UNTIL_RESOLVED">Blocked until the correction is approved</option>
+                    </select>
                   </div>
                 </div>
               </CardContent>
@@ -1060,7 +1078,7 @@ export default function AttendanceSettingsPage() {
                       Your Location Consent: <span className="tabular-nums">{privacy.myConsent.status}</span>
                     </div>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
-                      {privacy.disclosure.text} ({privacy.unpurgedCoordinatesCount} unpurged punch coordinate record(s))
+                      {privacy.disclosure.text} {privacy.unpurgedCoordinatesCount != null ? `(${privacy.unpurgedCoordinatesCount} unpurged punch coordinate record(s))` : ''}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2 shrink-0">

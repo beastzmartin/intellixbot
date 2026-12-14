@@ -40,6 +40,7 @@ import {
 } from '../dto/attendance-calendar.dto';
 import { AttendanceVerificationService, RequestVerificationContext } from '../services/attendance-verification.service';
 import { LeaveService } from '../services/leave.service';
+import { describeAttendanceCapabilities } from '../services/attendance-capabilities.helper';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import {
@@ -66,6 +67,11 @@ import {
   UpdateEmployeeDto,
   UpdateLocationConsentDto,
 } from '../dto/hr.dto';
+
+/** These two bodies have no DTO class, so the key is checked here before it reaches a unique column. */
+function readIdempotencyKey(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128 ? value : undefined;
+}
 
 @ApiTags('Employees, Attendance & Leave')
 @Controller('workspaces/:workspaceId')
@@ -273,12 +279,12 @@ export class HrController {
   async startBreak(
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
-    @Body() dto?: { notes?: string; breakCategory?: string; platform?: 'WEB' | 'ANDROID' | 'IOS' | 'API'; deviceId?: string },
+    @Body() dto?: { notes?: string; breakCategory?: string; platform?: 'WEB' | 'ANDROID' | 'IOS' | 'API'; deviceId?: string; idempotencyKey?: string },
     @Req() req?: any,
   ) {
     const reqCtx = this.extractReqContext(req, dto);
     const chMethod = reqCtx?.platform === 'ANDROID' || reqCtx?.platform === 'IOS' ? 'MOBILE' : 'WEB';
-    return this.attendanceService.startBreak(userId, workspaceId, dto?.notes, chMethod, undefined, dto?.breakCategory, reqCtx);
+    return this.attendanceService.startBreak(userId, workspaceId, dto?.notes, chMethod, readIdempotencyKey(dto?.idempotencyKey), dto?.breakCategory, reqCtx);
   }
 
   @Post('attendance/break-end')
@@ -287,12 +293,12 @@ export class HrController {
   async endBreak(
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
-    @Body() dto?: { platform?: 'WEB' | 'ANDROID' | 'IOS' | 'API'; deviceId?: string },
+    @Body() dto?: { platform?: 'WEB' | 'ANDROID' | 'IOS' | 'API'; deviceId?: string; idempotencyKey?: string },
     @Req() req?: any,
   ) {
     const reqCtx = this.extractReqContext(req, dto);
     const chMethod = reqCtx?.platform === 'ANDROID' || reqCtx?.platform === 'IOS' ? 'MOBILE' : 'WEB';
-    return this.attendanceService.endBreak(userId, workspaceId, chMethod, undefined, reqCtx);
+    return this.attendanceService.endBreak(userId, workspaceId, chMethod, readIdempotencyKey(dto?.idempotencyKey), reqCtx);
   }
 
   @Get('attendance/settings')
@@ -312,6 +318,20 @@ export class HrController {
     @Body() dto: UpdateAttendanceSettingsDto,
   ) {
     return this.attendanceService.updateAttendanceSettings(userId, workspaceId, dto);
+  }
+
+  @Get('attendance/capabilities')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'What the signed-in person may do in each part of Attendance, and in which scope' })
+  async getAttendanceCapabilities(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    return describeAttendanceCapabilities(this.authz!, userId, workspaceId);
+  }
+
+  @Get('attendance/my/unresolved-punches')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Days on which the signed-in person still misses a check-in or check-out' })
+  async getMyUnresolvedPunches(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    return this.attendanceService.getMyUnresolvedPunches(userId, workspaceId);
   }
 
   @Get('attendance/sources')
@@ -786,7 +806,7 @@ export class HrController {
   ) {
     if (!this.verificationService) {
       if (this.authz) {
-        await this.authz.assertPermission(userId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+        await this.authz.assertPermission(userId, PermissionKey.ATTENDANCE_EVIDENCE_MANAGE, { workspaceId });
       } else {
         throw new ForbiddenException({
           code: 'ATTENDANCE_PURGE_FORBIDDEN',

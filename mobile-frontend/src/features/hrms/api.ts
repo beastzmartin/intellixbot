@@ -356,6 +356,10 @@ export const HrmsPolicySchema = z.object({
   acknowledgedByMe: z.boolean().optional(),
   appliesToMe: z.boolean().optional(),
   effectiveFrom: z.string(),
+  contentHash: z.string().optional(),
+  hasContent: z.boolean().optional(),
+  canAcknowledge: z.boolean().optional(),
+  myAcknowledgedAt: nstr,
 }).passthrough();
 export type HrmsPolicy = z.infer<typeof HrmsPolicySchema>;
 
@@ -525,8 +529,21 @@ export function fetchHrmsHolidayCalendars(
   );
 }
 
-export function acknowledgeHrmsPolicy(scope: ConfirmedScope, policyId: string): Promise<ScopedWriteResult<unknown>> {
-  return scopedWrite(scope, apiPaths.workspaceHrmsPolicyAcknowledge(scope.workspaceId, policyId), z.any(), {method: 'POST', body: {}});
+/** The complete text of one policy version. It has to be loaded before the policy can be acknowledged. */
+export function fetchHrmsPolicy(scope: ConfirmedScope, policyId: string, signal?: AbortSignal): Promise<ApiResult<HrmsPolicy> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsPolicy(scope.workspaceId, policyId), HrmsPolicySchema, {signal});
+}
+
+/** `version` and `contentHash` come from the text that was on screen; the server refuses any other version. */
+export function acknowledgeHrmsPolicy(
+  scope: ConfirmedScope,
+  policyId: string,
+  read: {version: number; contentHash: string},
+): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsPolicyAcknowledge(scope.workspaceId, policyId), z.any(), {
+    method: 'POST',
+    body: {policyVersion: read.version, contentHash: read.contentHash},
+  });
 }
 
 // ---- Payroll, Payslips, Expenses & Loans ----

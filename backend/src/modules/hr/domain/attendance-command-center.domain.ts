@@ -55,6 +55,10 @@ export interface AttendanceCommandCapabilities {
   canViewPayrollReadiness: boolean;
   canCustomizeDashboard: boolean;
   isSelfServiceOnly: boolean;
+  canManageEvidence: boolean;
+  canViewEvidence: boolean;
+  canManageField: boolean;
+  hasWorkspaceScope: boolean;
 }
 
 export interface CommandCenterFilterInput {
@@ -306,8 +310,17 @@ export function resolveAttendanceExperienceMode(
     canManualEntry: hasPerm(PermissionKey.ATTENDANCE_EDIT),
     canBulkCorrect: hasAny([PermissionKey.ATTENDANCE_EDIT, PermissionKey.ATTENDANCE_APPROVE]),
     canExportAttendance: hasAny([PermissionKey.ATTENDANCE_EXPORT, PermissionKey.REPORTS_EXPORT, PermissionKey.REPORTS_EXPORT_CSV]),
-    canManageSettings: hasPerm(PermissionKey.ATTENDANCE_MANAGE),
-    canManageDevices: hasPerm(PermissionKey.ATTENDANCE_MANAGE),
+    canManageSettings: hasAny([PermissionKey.ATTENDANCE_SETTINGS_MANAGE, PermissionKey.ATTENDANCE_MANAGE]),
+    canManageDevices: hasAny([PermissionKey.ATTENDANCE_DEVICES_MANAGE, PermissionKey.ATTENDANCE_MANAGE]),
+    canManageEvidence: hasAny([PermissionKey.ATTENDANCE_EVIDENCE_MANAGE, PermissionKey.ATTENDANCE_MANAGE]),
+    canViewEvidence: hasAny([
+      PermissionKey.ATTENDANCE_EVIDENCE_VIEW,
+      PermissionKey.ATTENDANCE_EVIDENCE_MANAGE,
+      PermissionKey.ATTENDANCE_MANAGE,
+      PermissionKey.ATTENDANCE_APPROVE,
+    ]),
+    canManageField: hasAny([PermissionKey.ATTENDANCE_FIELD_MANAGE, PermissionKey.ATTENDANCE_MANAGE]),
+    hasWorkspaceScope: secCtx.isOwner || attScope === 'ALL',
     canManagePolicies: hasAny([PermissionKey.ATTENDANCE_MANAGE, PermissionKey.HRMS_POLICIES_MANAGE, PermissionKey.HRMS_POLICIES_VIEW]),
     canManageShifts: hasMod('hrms') && hasAny([PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.HRMS_SHIFTS_VIEW]),
     canViewPayrollReadiness:

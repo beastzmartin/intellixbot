@@ -1,11 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { createHash } from 'crypto';
 import { v4 as uuid } from 'uuid';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
@@ -13,6 +15,15 @@ import { NotificationEngineService } from '../../notifications/services/notifica
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
 import { AcknowledgeWorkforcePolicyDto, UpsertWorkforcePolicyDto } from '../dto/hrms-workforce.dto';
+
+/** Fingerprint of exactly what the employee was shown. Publishing again creates a new version, so it never changes for a version. */
+export function policyContentHash(policy: { id: string; version: number; title: string; summary?: string | null; content: string; effectiveFrom: Date }) {
+  return createHash('sha256')
+    .update(JSON.stringify([policy.id, policy.version, policy.title, policy.summary || '', policy.content, policy.effectiveFrom.toISOString()]))
+    .digest('hex');
+}
+
+type PolicyReader = { id: string; departmentId: string | null; branchId: string | null } | null;
 
 @Injectable()
 export class HrmsPoliciesService {
@@ -22,6 +33,67 @@ export class HrmsPoliciesService {
     private readonly audit: HrmsAuditService,
     @Optional() private readonly notifications?: NotificationEngineService,
   ) {}
+
+  private appliesTo(policy: { scopeType: string; scopeTargetId: string | null }, emp: PolicyReader): boolean {
+    if (policy.scopeType === 'WORKSPACE') return true;
+    if (!emp || !policy.scopeTargetId) return false;
+    if (policy.scopeType === 'DEPARTMENT') return emp.departmentId === policy.scopeTargetId;
+    if (policy.scopeType === 'BRANCH') return emp.branchId === policy.scopeTargetId;
+    return policy.scopeType === 'EMPLOYEE' && emp.id === policy.scopeTargetId;
+  }
+
+  /** Drafts, old versions and policies for other groups are for the people who write policies. */
+  private async readerContext(actorId: string, workspaceId: string) {
+    const [manage, settings, employee] = await Promise.all([
+      this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_POLICIES_MANAGE),
+      this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_SETTINGS_MANAGE),
+      this.prisma.employee.findFirst({
+        where: { workspaceId, userId: actorId, deletedAt: null },
+        select: { id: true, departmentId: true, branchId: true },
+      }),
+    ]);
+    return { canManage: manage || settings, employee };
+  }
+
+  /** The complete text of one policy version, as the employee has to read it before acknowledging. */
+  async getPolicy(actorId: string, workspaceId: string, policyId: string) {
+    await this.access.assertAnyAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_POLICIES_VIEW, PermissionKey.HRMS_VIEW],
+      { feature: 'hrms_policies', allowSelfServiceWhenRestricted: true },
+    );
+    const { canManage, employee } = await this.readerContext(actorId, workspaceId);
+    const policy = await this.prisma.hrmsWorkforcePolicy.findFirst({ where: { id: policyId, workspaceId } });
+    const ack =
+      policy && employee
+        ? await this.prisma.hrmsPolicyAcknowledgment.findUnique({
+            where: { policyId_employeeId: { policyId: policy.id, employeeId: employee.id } },
+            select: { acknowledgedAt: true, policyVersion: true },
+          })
+        : null;
+    const mayRead = policy && (canManage || (this.appliesTo(policy, employee) && (policy.status === 'ACTIVE' || Boolean(ack))));
+    if (!policy || !mayRead) throw new NotFoundException({ code: 'POLICY_NOT_FOUND', message: 'Policy not found.' });
+
+    const hasContent = policy.content.trim().length > 0;
+    return {
+      ...policy,
+      rules: canManage ? policy.rules : undefined,
+      contentHash: policyContentHash(policy),
+      hasContent,
+      acknowledgedByMe: Boolean(ack),
+      myAcknowledgedAt: ack?.acknowledgedAt ?? null,
+      myAcknowledgedVersion: ack?.policyVersion ?? null,
+      appliesToMe: Boolean(employee) && this.appliesTo(policy, employee),
+      canAcknowledge:
+        Boolean(employee) &&
+        !ack &&
+        hasContent &&
+        policy.requiresAcknowledgment &&
+        policy.status === 'ACTIVE' &&
+        this.appliesTo(policy, employee),
+    };
+  }
 
   async listPolicies(
     actorId: string,
@@ -35,17 +107,26 @@ export class HrmsPoliciesService {
       { feature: 'hrms_policies', allowSelfServiceWhenRestricted: true },
     );
 
-    const myEmp = await this.prisma.employee.findFirst({
-      where: { workspaceId, userId: actorId, deletedAt: null },
-      select: { id: true, departmentId: true, branchId: true },
-    });
+    const { canManage, employee: myEmp } = await this.readerContext(actorId, workspaceId);
 
     const policies = await this.prisma.hrmsWorkforcePolicy.findMany({
       where: {
         workspaceId,
         ...(query?.category && query.category !== 'ALL' ? { category: query.category.toUpperCase() } : {}),
         ...(query?.scopeType && query.scopeType !== 'ALL' ? { scopeType: query.scopeType.toUpperCase() } : {}),
-        ...(query?.includeSuperseded === 'true' ? {} : { status: { in: ['ACTIVE', 'DRAFT'] } }),
+        ...(!canManage
+          ? {
+              status: 'ACTIVE',
+              OR: [
+                { scopeType: 'WORKSPACE' },
+                ...(myEmp?.departmentId ? [{ scopeType: 'DEPARTMENT', scopeTargetId: myEmp.departmentId }] : []),
+                ...(myEmp?.branchId ? [{ scopeType: 'BRANCH', scopeTargetId: myEmp.branchId }] : []),
+                ...(myEmp ? [{ scopeType: 'EMPLOYEE', scopeTargetId: myEmp.id }] : []),
+              ],
+            }
+          : query?.includeSuperseded === 'true'
+            ? {}
+            : { status: { in: ['ACTIVE', 'DRAFT'] } }),
       },
       include: {
         _count: { select: { acknowledgments: true } },
@@ -62,15 +143,16 @@ export class HrmsPoliciesService {
 
     return policies.map((p) => ({
       ...p,
+      rules: canManage ? p.rules : undefined,
+      contentHash: policyContentHash(p),
+      hasContent: p.content.trim().length > 0,
       acknowledgedByMe: Array.isArray(p.acknowledgments) && p.acknowledgments.length > 0,
       myAcknowledgedAt: Array.isArray(p.acknowledgments) && p.acknowledgments[0]?.acknowledgedAt ? p.acknowledgments[0].acknowledgedAt : null,
-      appliesToMe:
-        p.scopeType === 'WORKSPACE' ||
-        (p.scopeType === 'DEPARTMENT' && myEmp?.departmentId === p.scopeTargetId) ||
-        (p.scopeType === 'BRANCH' && myEmp?.branchId === p.scopeTargetId) ||
-        (p.scopeType === 'EMPLOYEE' && myEmp?.id === p.scopeTargetId),
-      acknowledgmentCount: p._count.acknowledgments,
-      totalActiveEmployees,
+      appliesToMe: this.appliesTo(p, myEmp),
+      // How far the workspace is with acknowledging is a report for policy managers
+      _count: undefined,
+      acknowledgmentCount: canManage ? p._count.acknowledgments : null,
+      totalActiveEmployees: canManage ? totalActiveEmployees : null,
     }));
   }
 
@@ -81,11 +163,15 @@ export class HrmsPoliciesService {
       [PermissionKey.HRMS_POLICIES_VIEW, PermissionKey.HRMS_VIEW],
       { feature: 'hrms_policies', allowSelfServiceWhenRestricted: true },
     );
-    return this.prisma.hrmsWorkforcePolicy.findMany({
-      where: { workspaceId, policyGroupId },
+    const { canManage, employee } = await this.readerContext(actorId, workspaceId);
+    const revisions = await this.prisma.hrmsWorkforcePolicy.findMany({
+      where: { workspaceId, policyGroupId, ...(canManage ? {} : { status: { not: 'DRAFT' } }) },
       include: { _count: { select: { acknowledgments: true } } },
       orderBy: { version: 'desc' },
     });
+    return canManage
+      ? revisions
+      : revisions.filter((r) => this.appliesTo(r, employee)).map(({ _count, rules: _rules, ...revision }) => revision);
   }
 
   /** Creates a brand-new policy or publishes a new immutable version in the policy group. */
@@ -97,6 +183,9 @@ export class HrmsPoliciesService {
       { write: true, feature: 'hrms_policies' },
     );
 
+    if (!dto.content?.trim()) {
+      throw new BadRequestException({ code: 'POLICY_CONTENT_REQUIRED', message: 'Write the policy text. An empty policy cannot be published.' });
+    }
     const groupId = dto.policyGroupId?.trim() || uuid();
     const status = (dto.status || 'ACTIVE').toUpperCase();
 
@@ -195,15 +284,31 @@ export class HrmsPoliciesService {
       this.prisma.hrmsWorkforcePolicy.findFirst({ where: { id: policyId, workspaceId } }),
       this.prisma.employee.findFirst({ where: { workspaceId, userId: actorId, deletedAt: null } }),
     ]);
-    if (!policy) throw new NotFoundException('Workforce policy not found.');
-    if (!emp) throw new BadRequestException('An employee profile is required to acknowledge workforce policies.');
+    if (!policy) throw new NotFoundException({ code: 'POLICY_NOT_FOUND', message: 'Policy not found.' });
+    if (!emp) throw new BadRequestException({ code: 'EMPLOYEE_PROFILE_REQUIRED', message: 'An employee profile is required to acknowledge policies.' });
+    if (!this.appliesTo(policy, emp)) {
+      throw new ForbiddenException({ code: 'POLICY_NOT_APPLICABLE', message: 'This policy does not apply to you.' });
+    }
+    if (!policy.content.trim()) {
+      throw new ConflictException({ code: 'POLICY_CONTENT_EMPTY', message: 'This policy has no text yet, so it cannot be acknowledged.' });
+    }
 
-    if (
-      (policy.scopeType === 'DEPARTMENT' && emp.departmentId !== policy.scopeTargetId) ||
-      (policy.scopeType === 'BRANCH' && emp.branchId !== policy.scopeTargetId) ||
-      (policy.scopeType === 'EMPLOYEE' && emp.id !== policy.scopeTargetId)
-    ) {
-      throw new ForbiddenException('This policy does not apply to your employee scope.');
+    const contentHash = policyContentHash(policy);
+    const existing = await this.prisma.hrmsPolicyAcknowledgment.findUnique({
+      where: { policyId_employeeId: { policyId: policy.id, employeeId: emp.id } },
+    });
+    // The first acknowledgment is the record: repeating it keeps the original time and version
+    if (existing) return existing;
+
+    if (policy.status !== 'ACTIVE') {
+      throw new ConflictException({ code: 'POLICY_VERSION_SUPERSEDED', message: 'A newer version of this policy exists. Open and read it first.' });
+    }
+    if (dto.policyVersion !== policy.version || dto.contentHash !== contentHash) {
+      throw new ConflictException({
+        code: 'POLICY_READ_REQUIRED',
+        message: 'Open the complete policy text before acknowledging it.',
+        currentVersion: policy.version,
+      });
     }
 
     const ack = await this.prisma.hrmsPolicyAcknowledgment.upsert({
@@ -216,11 +321,7 @@ export class HrmsPoliciesService {
         userId: actorId,
         note: dto.note?.trim() || null,
       },
-      update: {
-        policyVersion: policy.version,
-        acknowledgedAt: new Date(),
-        note: dto.note?.trim() || null,
-      },
+      update: {},
     });
 
     await this.audit.log({
@@ -232,6 +333,7 @@ export class HrmsPoliciesService {
       resourceType: 'hrms_workforce_policy',
       resourceId: policy.id,
       summary: `${emp.fullName} acknowledged ${policy.title} v${policy.version}`,
+      metadata: { policyVersion: policy.version, contentHash, effectiveFrom: policy.effectiveFrom.toISOString() },
     });
 
     return ack;

@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog';
 import { Badge } from '@/components/ui/Badge';
+import { useAttendanceTimezone } from '@/lib/attendance/useAttendanceTimezone';
+import { wallTimeOf } from '@/lib/attendance/wallTime';
 import { Button } from '@/components/ui/Button';
 import { AttendanceCalendarDayDetailResponse, hrApi } from '@/lib/api/hr.api';
 import { formatClockTime, formatMinutesShort } from '../calendar/calendarStatusConfig';
@@ -54,6 +56,7 @@ export function EmployeeAttendanceDrawer({
   onClose,
   onMutated,
 }: Props) {
+  const timezone = useAttendanceTimezone(open ? workspaceId : null);
   const [detail, setDetail] = useState<AttendanceCalendarDayDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,7 +134,7 @@ export function EmployeeAttendanceDrawer({
         : 'WORKING_HOURS';
 
   const correctionHref = detail
-    ? `/attendance/corrections?open=1&date=${encodeURIComponent(detail.dateKey)}&employeeId=${encodeURIComponent(detail.employee.id)}&category=${encodeURIComponent(suggestedCategory)}&workMode=${encodeURIComponent(cell?.workMode || detail.employee.workMode || 'ON_SITE')}${detail.record?.checkInAt ? `&checkIn=${encodeURIComponent(new Date(detail.record.checkInAt).toTimeString().slice(0, 5))}` : ''}${detail.record?.checkOutAt ? `&checkOut=${encodeURIComponent(new Date(detail.record.checkOutAt).toTimeString().slice(0, 5))}` : ''}`
+    ? `/attendance/corrections?open=1&date=${encodeURIComponent(detail.dateKey)}&employeeId=${encodeURIComponent(detail.employee.id)}&category=${encodeURIComponent(suggestedCategory)}&workMode=${encodeURIComponent(cell?.workMode || detail.employee.workMode || 'ON_SITE')}${detail.record?.checkInAt ? `&checkIn=${encodeURIComponent(wallTimeOf(detail.record.checkInAt, timezone))}` : ''}${detail.record?.checkOutAt ? `&checkOut=${encodeURIComponent(wallTimeOf(detail.record.checkOutAt, timezone))}` : ''}`
     : '/attendance/corrections';
 
   return (

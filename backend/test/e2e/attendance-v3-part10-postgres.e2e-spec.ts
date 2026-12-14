@@ -2,6 +2,7 @@ import { ENTITLEMENT_CATALOG } from '../../src/modules/saas/core/catalog';
 import { AuthorizationService } from '../../src/modules/rbac/services/authorization.service';
 import { EntitlementsService } from '../../src/modules/saas/core/entitlements.service';
 import { createHierarchyRbacFixture, HierarchyRbacFixture } from '../fixtures/hierarchy-rbac.fixture';
+import { decideAsAssignedApprovers } from '../fixtures/assigned-approvers';
 
 jest.setTimeout(360000);
 
@@ -111,6 +112,13 @@ describe('Attendance 3.0 Part 10 — Deep HRMS, Attendance, Leave, Comp-Off, Ret
 
     entitlements.invalidate(workspaceId);
     authz.invalidatePermissionCache(workspaceId);
+  };
+
+  /** The closing approval that is waiting now; a period gets a new one each time it is submitted again. */
+  const openPeriodApproval = async (periodKey: string): Promise<string> => {
+    const period = await fx.prisma.hrmsAttendancePeriod.findFirstOrThrow({ where: { workspaceId: fx.wsA1Id, periodKey } });
+    expect(period.approvalRequestId).toBeTruthy();
+    return period.approvalRequestId!;
   };
 
   beforeAll(async () => {
@@ -267,7 +275,12 @@ describe('Attendance 3.0 Part 10 — Deep HRMS, Attendance, Leave, Comp-Off, Ret
       durationMode: 'FULL_DAY',
       reason: 'Personal errand',
     });
-    await fx.ok(ownerTok, 'post', `/workspaces/${fx.wsA1Id}/hrms/leave/requests/${augLeave.id}/approve`, { comment: 'Approved' });
+    const augRoute = `/workspaces/${fx.wsA1Id}/hrms/leave/requests/${augLeave.id}/approve`;
+    // The owner entered this leave for the technician, so the owner may not approve it
+    const ownApproval = await fx.call(ownerTok, 'post', augRoute, { comment: 'Approved' });
+    expect(ownApproval.status).toBe(403);
+    expect(ownApproval.body.error.code).toBe('SELF_APPROVAL_DISALLOWED');
+    await decideAsAssignedApprovers(fx, augLeave.approvalRequestId, augRoute, { comment: 'Approved' });
 
     const availability = await fx.ok(
       ownerTok,
@@ -312,7 +325,12 @@ describe('Attendance 3.0 Part 10 — Deep HRMS, Attendance, Leave, Comp-Off, Ret
       durationMode: 'FULL_DAY',
       reason: 'Medical checkup',
     });
-    await fx.ok(ownerTok, 'post', `/workspaces/${fx.wsA1Id}/hrms/leave/requests/${leaveReq.id}/approve`, { comment: 'Approved PL' });
+    await decideAsAssignedApprovers(
+      fx,
+      leaveReq.approvalRequestId,
+      `/workspaces/${fx.wsA1Id}/hrms/leave/requests/${leaveReq.id}/approve`,
+      { comment: 'Approved PL' },
+    );
 
     // Record an attendance punch on that approved leave day
     const conflictRec = await fx.prisma.attendanceRecord.upsert({
@@ -636,9 +654,12 @@ describe('Attendance 3.0 Part 10 — Deep HRMS, Attendance, Leave, Comp-Off, Ret
         grantCompOff: false,
         reason: `Approved overtime for ${p.date}`,
       });
-      await fx.ok(ownerTok, 'post', `/workspaces/${fx.wsA1Id}/hrms/workforce-requests/${otReq.id}/approve`, {
-        comment: 'Approved',
-      });
+      await decideAsAssignedApprovers(
+        fx,
+        otReq.approvalRequestId,
+        `/workspaces/${fx.wsA1Id}/hrms/workforce-requests/${otReq.id}/approve`,
+        { comment: 'Approved' },
+      );
     }
 
     // 3. Targeted Period Prepare -> Submit -> Approve -> Lock -> Integrity Verification
@@ -660,7 +681,7 @@ describe('Attendance 3.0 Part 10 — Deep HRMS, Attendance, Leave, Comp-Off, Ret
     expect(readinessPreLock.checklist.length).toBe(5);
 
     await fx.ok(ownerTok, 'post', `/workspaces/${fx.wsA1Id}/hrms/attendance-periods/2026-08/submit`, { comment: 'Ready' });
-    await fx.ok(ownerTok, 'post', `/workspaces/${fx.wsA1Id}/hrms/attendance-periods/2026-08/decide`, { decision: 'APPROVE' });
+    await decideAsAssignedApprovers(fx, await openPeriodApproval('2026-08'), `/workspaces/${fx.wsA1Id}/hrms/attendance-periods/2026-08/decide`, { decision: 'APPROVE' });
     const lockedAug = await fx.ok(ownerTok, 'post', `/workspaces/${fx.wsA1Id}/hrms/attendance-periods/2026-08/lock`);
     expect(lockedAug.status).toBe('LOCKED');
 

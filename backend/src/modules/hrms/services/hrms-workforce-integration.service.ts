@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { OutboxService } from '../../events/services/outbox.service';
 import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
 import {
@@ -823,7 +823,7 @@ export class HrmsWorkforceIntegrationService {
       where: {
         workspaceId,
         ...(params.employeeId
-          ? { employeeId: params.employeeId }
+          ? { employeeId: visibleIds !== null && !visibleIds.includes(params.employeeId) ? '__none__' : params.employeeId }
           : visibleIds !== null
             ? { employeeId: { in: visibleIds } }
             : {}),
@@ -1346,7 +1346,12 @@ export class HrmsWorkforceIntegrationService {
       [PermissionKey.HRMS_ANALYTICS_VIEW, PermissionKey.HRMS_VIEW, PermissionKey.HRMS_DIRECTORY_VIEW],
       { feature: 'hrms_analytics', allowSelfServiceWhenRestricted: true },
     );
-    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+    // Without the analytics permission this is a view of the person's own hours
+    const visibleIds = await this.access.resolveVisibleEmployeeIds(
+      actorId,
+      workspaceId,
+      auth.matchedPermission === PermissionKey.HRMS_ANALYTICS_VIEW ? auth.scope : PermissionScope.OWN,
+    );
 
     const endKey = (params.to || new Date().toISOString().slice(0, 10)).slice(0, 10);
     const startDefault = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);

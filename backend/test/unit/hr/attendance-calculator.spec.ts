@@ -604,3 +604,18 @@ describe('AttendanceCalculator (Authoritative Engine)', () => {
     });
   });
 });
+
+describe('missing punch state (DEC-364)', () => {
+  const started = new Date('2026-12-10T04:00:00.000Z');
+  const record = { checkInAt: started, checkOutAt: null, discrepancyCode: 'MISSING_PUNCH', discrepancyStatus: 'OPEN' };
+  const sessions = [{ sessionType: 'WORK', startedAt: started, endedAt: null }];
+  const at = (status: string) =>
+    deriveAttendanceLiveState({ record: { ...record, discrepancyStatus: status }, sessions, now: new Date('2026-12-12T04:00:00.000Z') });
+
+  it('offers no second check-in while the punch is open', () => {
+    expect(at('OPEN')).toMatchObject({ liveState: 'MISSING_PUNCH', canCheckIn: false, canCheckOut: false });
+  });
+  it.each(['WAIVED', 'RESOLVED'])('is over once it was %s, even with a session left open', (status) => {
+    expect(at(status).liveState).toBe('CHECKED_OUT');
+  });
+});

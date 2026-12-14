@@ -20,10 +20,12 @@ import {
   buildShiftWindowAnchors,
   calculateAttendanceOutcome,
   EffectiveAttendancePolicy,
+  normalizeUnresolvedPunchPolicy,
   resolveAssignedShiftAssignment,
   resolveAttendancePolicy,
   ResolvedShiftConfig,
   resolveOperationalDateKey,
+  UnresolvedPunchPolicy,
 } from '../domain/attendance-calculator';
 import {
   calculateAttendanceOutcomeWithPolicy,
@@ -86,6 +88,7 @@ export interface UpdateAttendanceSettingsInput {
   };
   absencePolicy?: 'AUTO_ABSENT_LOP' | 'FLAG_FOR_REVIEW';
   checkoutDuringBreakPolicy?: 'AUTO_CLOSE_BREAK' | 'BLOCK';
+  unresolvedPunchPolicy?: UnresolvedPunchPolicy;
   allowMultipleSessionsPerDay?: boolean;
   implicitBreakMinWorkedMinutes?: number | null;
   syncHrmsPolicy?: boolean;
@@ -1428,6 +1431,16 @@ export class AttendanceReconciliationService {
     };
 
     if (existing) {
+      if (options?.regularized && options.overrideCheckOutAt && typeof (db as any).attendanceSession?.update === 'function') {
+        // An approved check-out ends what was still running, otherwise the person keeps showing as checked in
+        const endedAt = options.overrideCheckOutAt;
+        for (const open of (existing.sessions || []).filter((x: any) => !x.endedAt && x.id && new Date(x.startedAt).getTime() < endedAt.getTime())) {
+          await db.attendanceSession.update({
+            where: { id: open.id },
+            data: { endedAt, durationMinutes: Math.max(0, Math.round((endedAt.getTime() - new Date(open.startedAt).getTime()) / 60_000)) },
+          });
+        }
+      }
       const updated = await db.attendanceRecord.update({
         where: { id: existing.id },
         data: {
@@ -1708,6 +1721,7 @@ export class AttendanceReconciliationService {
       checkoutDuringBreakPolicy:
         rules.checkoutDuringBreakPolicy === 'BLOCK' ? ('BLOCK' as const) : ('AUTO_CLOSE_BREAK' as const),
       allowMultipleSessionsPerDay: rules.allowMultipleSessionsPerDay !== false,
+      unresolvedPunchPolicy: normalizeUnresolvedPunchPolicy(rules.unresolvedPunchPolicy),
       implicitBreakMinWorkedMinutes:
         rules.implicitBreakMinWorkedMinutes !== undefined && rules.implicitBreakMinWorkedMinutes !== null
           ? Number(rules.implicitBreakMinWorkedMinutes)
@@ -1890,6 +1904,7 @@ export class AttendanceReconciliationService {
       offlineMaxAgeHours: dto.offlineMaxAgeHours ?? current.offlineMaxAgeHours,
       absencePolicy: dto.absencePolicy ?? current.absencePolicy,
       checkoutDuringBreakPolicy: dto.checkoutDuringBreakPolicy ?? current.checkoutDuringBreakPolicy,
+      unresolvedPunchPolicy: dto.unresolvedPunchPolicy ?? current.unresolvedPunchPolicy,
       allowMultipleSessionsPerDay: dto.allowMultipleSessionsPerDay ?? current.allowMultipleSessionsPerDay,
       implicitBreakMinWorkedMinutes:
         dto.implicitBreakMinWorkedMinutes !== undefined

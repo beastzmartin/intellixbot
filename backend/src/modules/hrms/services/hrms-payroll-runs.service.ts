@@ -250,8 +250,9 @@ export class HrmsPayrollRunsService {
       [PermissionKey.HRMS_PAYROLL_VIEW, PermissionKey.HRMS_PAYROLL_PREPARE],
       { feature: 'hrms_payroll' },
     );
+    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
     const inputs = await this.prisma.hrmsPayrollInput.findMany({
-      where: { workspaceId, periodKey },
+      where: { workspaceId, periodKey, ...(visibleIds !== null ? { employeeId: { in: visibleIds } } : {}) },
       include: { employee: { select: { id: true, employeeCode: true, fullName: true, status: true } } },
       orderBy: { employee: { fullName: 'asc' } },
     });
@@ -2282,7 +2283,7 @@ export class HrmsPayrollRunsService {
       this.prisma.hrmsWorkforceRequest.findMany({
         where: {
           workspaceId,
-          status: 'PENDING',
+          status: { in: ['PENDING', 'IN_REVIEW'] },
           requestType: { in: ['ATTENDANCE_REGULARIZATION', 'OVERTIME', 'WORK_FROM_HOME', 'ON_DUTY'] },
           targetDate: { gte: run.periodStart, lte: run.periodEnd },
         },
@@ -2846,12 +2847,16 @@ export class HrmsPayrollRunsService {
     const selfOnly = filters?.mineOnly === 'true' || auth.matchedPermission === PermissionKey.HRMS_PAYSLIPS_SELF_VIEW;
     const me = selfOnly ? await this.access.resolveActorEmployee(actorId, workspaceId) : null;
     if (selfOnly && !me) return { selfOnly: true, items: [] };
+    const visibleIds = selfOnly ? null : await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
 
     const rows = await this.prisma.hrmsPayslip.findMany({
       where: {
         workspaceId,
         ...(selfOnly && me ? { employeeId: me.id, isPublished: true } : {}),
-        ...(!selfOnly && filters?.employeeId ? { employeeId: filters.employeeId } : {}),
+        ...(!selfOnly && visibleIds !== null ? { employeeId: { in: visibleIds } } : {}),
+        ...(!selfOnly && filters?.employeeId
+          ? { employeeId: visibleIds !== null && !visibleIds.includes(filters.employeeId) ? '__none__' : filters.employeeId }
+          : {}),
         ...(filters?.periodKey ? { periodKey: filters.periodKey } : {}),
       },
       include: {
@@ -2915,6 +2920,7 @@ export class HrmsPayrollRunsService {
         message: 'You are only authorized to view your own published payslips.',
       });
     }
+    await this.access.assertEmployeeInScope(actorId, workspaceId, auth.scope, payslip.employee, 'PAYSLIP_ACCESS_DENIED');
 
     const snapshot = this.openPayrollJson<any>(workspaceId, 'payslip', payslip.id, payslip.snapshotEncrypted);
     const verifiedHash = snapshot ? computeSnapshotHash(snapshot) === payslip.snapshotHash : false;

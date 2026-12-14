@@ -8,7 +8,7 @@ export interface ClockAnchor {
 }
 
 export interface LiveWorkTimerSnapshot {
-  readonly liveState: 'NOT_CHECKED_IN' | 'WORKING' | 'ON_BREAK' | 'CHECKED_OUT';
+  readonly liveState: 'NOT_CHECKED_IN' | 'WORKING' | 'ON_BREAK' | 'CHECKED_OUT' | 'MISSING_PUNCH';
   readonly workedMs: number;
   readonly workedMinutes: number;
   readonly breakMs: number;
@@ -120,6 +120,10 @@ export function computeLiveWorkTimers(input: {
     };
   }
 
+  // The server decides when a check-in is too old to count. Its clock must not keep running on a forgotten check-out.
+  const missingPunch =
+    rec.liveState === 'MISSING_PUNCH' || (rec.discrepancyCode === 'MISSING_PUNCH' && rec.discrepancyStatus === 'OPEN');
+
   const sessions = Array.isArray(rec.sessions) ? rec.sessions : [];
   let closedWorkMs = 0;
   let closedBreakMs = 0;
@@ -145,7 +149,7 @@ export function computeLiveWorkTimers(input: {
       if (startMs != null && endMs != null) {
         closedWorkMs += Math.max(0, endMs - startMs);
       } else if (startMs != null && session.endedAt == null) {
-        activeWorkSession = session;
+        activeWorkSession = missingPunch ? null : session;
       } else if (typeof session.durationMinutes === 'number') {
         closedWorkMs += Math.max(0, session.durationMinutes * 60_000);
       }
@@ -154,7 +158,7 @@ export function computeLiveWorkTimers(input: {
 
   let currentBreakElapsedMs = 0;
   let activeBreakStartedAt: string | null = null;
-  if (!input.forceBreakEnded && (activeBreakSession != null || input.optimisticBreakStartedAt != null)) {
+  if (!missingPunch && !input.forceBreakEnded && (activeBreakSession != null || input.optimisticBreakStartedAt != null)) {
     const breakStartIso = activeBreakSession?.startedAt ?? input.optimisticBreakStartedAt ?? null;
     const bStartMs = parseEpoch(breakStartIso);
     if (bStartMs != null) {
@@ -181,7 +185,7 @@ export function computeLiveWorkTimers(input: {
       }
     } else if (
       rec.checkOutAt == null &&
-      rec.discrepancyCode !== 'MISSING_PUNCH' &&
+      !missingPunch &&
       activeBreakStartedAt == null &&
       rec.liveState === 'WORKING' &&
       rec.checkInAt != null
@@ -206,7 +210,7 @@ export function computeLiveWorkTimers(input: {
           ? rec.workMinutes * 60_000
           : Math.max(0, checkOutMs - checkInMs - closedBreakMs);
       workSessionCount = 1;
-    } else if (checkInMs != null && rec.discrepancyCode !== 'MISSING_PUNCH') {
+    } else if (checkInMs != null && !missingPunch) {
       if (activeBreakStartedAt != null) {
         const bStart = parseEpoch(activeBreakStartedAt);
         closedWorkMs = bStart != null ? Math.max(0, bStart - checkInMs - closedBreakMs) : 0;
@@ -228,9 +232,11 @@ export function computeLiveWorkTimers(input: {
   const rawOvertimeMs = Math.max(0, workedMs - targetMs);
 
   let liveState: LiveWorkTimerSnapshot['liveState'] = 'NOT_CHECKED_IN';
-  if (activeBreakStartedAt != null) {
+  if (missingPunch) {
+    liveState = 'MISSING_PUNCH';
+  } else if (activeBreakStartedAt != null) {
     liveState = 'ON_BREAK';
-  } else if (activeWorkSession != null || (rec.checkInAt != null && rec.checkOutAt == null && rec.discrepancyCode !== 'MISSING_PUNCH')) {
+  } else if (activeWorkSession != null || (rec.checkInAt != null && rec.checkOutAt == null && rec.liveState !== 'CHECKED_OUT')) {
     liveState = 'WORKING';
   } else if (rec.checkOutAt != null) {
     liveState = 'CHECKED_OUT';

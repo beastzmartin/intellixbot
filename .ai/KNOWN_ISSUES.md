@@ -1,3 +1,9 @@
+## 113. Attendance & HRMS security (`2026-12-13`, `DEC-366`)
+
+- Direct HRMS decisions on expenses, loans, requisitions, exits, appraisals, profile corrections, transfers and payroll runs do not ask a linked approval workflow first.
+- `prisma/migrations` holds `20270118000000_notification_command_center` and `20270119000000_notification_command_center`, which add the same column. `prisma migrate deploy` fails on a new database. Resolve before the next backend deploy.
+- `mobile-frontend/node_modules` was committed as a symlink to itself (`8fd1055`), which breaks the folder on checkout. Removed on this branch.
+
 ## 112. Enterprise Tenant Security & IAM Standardization (`2026-12-13`, `DEC-363`)
 
 - **SEC-TEST-DB-01**: Local test PostgreSQL databases (`task_management_test`, `task_management_hierarchy_test`) do not yet have columns from uncommitted DEC-351/362 migrations (`notification_workspace_settings.whatsapp_sender_mode`), triggering `P2022` `badQueries` in legacy E2E teardown assertions (`tasks-postgres`, `team-access`, `module-switch-rbac-security-postgres`) even after RBAC assertions pass.

@@ -1,4 +1,5 @@
 import { createHierarchyRbacFixture, HierarchyRbacFixture } from '../fixtures/hierarchy-rbac.fixture';
+import { decideAsAssignedApprovers } from '../fixtures/assigned-approvers';
 import { AuthorizationService } from '../../src/modules/rbac/services/authorization.service';
 import { EntitlementsService } from '../../src/modules/saas/core/entitlements.service';
 import { ENTITLEMENT_CATALOG } from '../../src/modules/saas/core/catalog';
@@ -374,7 +375,7 @@ describe('Deep Integration: Attendance Module with HRMS (PostgreSQL 16)', () => 
       requestedCheckOutAt: '2026-05-06T12:30:00Z',
       reason: 'Forgot to check out before shift ended',
     });
-    await fx.ok(ownerToken, 'post', `/workspaces/${fx.wsA1Id}/attendance/corrections/${corr.id}/decide`, {
+    await decideAsAssignedApprovers(fx, corr.approvalRequestId, `/workspaces/${fx.wsA1Id}/attendance/corrections/${corr.id}/decide`, {
       decision: 'APPROVE',
       comment: 'Verified with security log',
     });

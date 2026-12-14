@@ -1394,6 +1394,21 @@ export class HrmsEmployeesService {
       },
     });
     if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
+    if (emp.userId !== actorId) {
+      // A directory entry is not an attendance record: reading somebody's punches needs attendance access to that person
+      const granted = await this.access.findScopeCovering(
+        actorId,
+        workspaceId,
+        [PermissionKey.ATTENDANCE_VIEW, PermissionKey.HRMS_ATTENDANCE_SYNC, PermissionKey.HRMS_SHIFTS_MANAGE],
+        emp.id,
+      );
+      if (!granted) {
+        throw new ForbiddenException({
+          code: 'ATTENDANCE_SCOPE_FORBIDDEN',
+          message: 'You do not have access to this employee’s attendance.',
+        });
+      }
+    }
 
     const lookback = Math.min(365, Math.max(7, Number(days) || 30));
     const since = new Date(Date.now() - lookback * 86_400_000);

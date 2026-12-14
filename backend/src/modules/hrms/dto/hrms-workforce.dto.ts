@@ -13,6 +13,7 @@ import {
   MaxLength,
   Min,
   ValidateNested,
+  Length,
 } from 'class-validator';
 
 export class UpsertLeaveTypeDto {
@@ -304,6 +305,9 @@ export class UpsertWorkforcePolicyDto {
 }
 
 export class AcknowledgeWorkforcePolicyDto {
+  /** Both come from `GET hrms/policies/:id`. They prove that the text on screen is the version being acknowledged. */
+  @ApiProperty() @IsInt() @Min(1) policyVersion!: number;
+  @ApiProperty() @IsString() @Length(64, 64) contentHash!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() note?: string;
 }
 

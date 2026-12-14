@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from 'react';
 import { Check, X, MessageSquare, ArrowUpRight, AlertTriangle, Plus, Send, RotateCcw } from 'lucide-react';
 import { hrApi, type UnifiedApprovalItem } from '@/lib/api/hr.api';
+import { TIMEZONE_NOT_LOADED, useAttendanceTimezone } from '@/lib/attendance/useAttendanceTimezone';
+import { wallTimeToUtcIso } from '@/lib/attendance/wallTime';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
@@ -36,6 +38,7 @@ export function UnifiedApprovalCenterPanel({
   onSuccess,
   onError,
 }: UnifiedApprovalCenterPanelProps) {
+  const timezone = useAttendanceTimezone(workspaceId);
   const [tab, setTab] = useState<string>('ALL');
   const [requestType, setRequestType] = useState<string>('ALL');
   const [search, setSearch] = useState('');
@@ -54,8 +57,8 @@ export function UnifiedApprovalCenterPanel({
   const [disputeForm, setDisputeForm] = useState({
     date: new Date().toISOString().slice(0, 10),
     disputeCategory: 'WRONG_TIMESTAMP',
-    requestedCheckInAt: '09:00',
-    requestedCheckOutAt: '18:00',
+    requestedCheckInAt: '',
+    requestedCheckOutAt: '',
     reason: '',
     evidenceUrl: '',
   });
@@ -164,13 +167,19 @@ export function UnifiedApprovalCenterPanel({
       onError('Describe the attendance discrepancy or dispute.');
       return;
     }
+    if (!timezone) {
+      onError(TIMEZONE_NOT_LOADED);
+      return;
+    }
+    const requestedCheckInAt = wallTimeToUtcIso(disputeForm.date, disputeForm.requestedCheckInAt, timezone);
+    const requestedCheckOutAt = wallTimeToUtcIso(disputeForm.date, disputeForm.requestedCheckOutAt, timezone, requestedCheckInAt);
     setBusyAction(true);
     try {
       await hrApi.submitAttendanceDispute(workspaceId, {
         date: disputeForm.date,
         disputeCategory: disputeForm.disputeCategory,
-        requestedCheckInAt: `${disputeForm.date}T${disputeForm.requestedCheckInAt}:00.000Z`,
-        requestedCheckOutAt: `${disputeForm.date}T${disputeForm.requestedCheckOutAt}:00.000Z`,
+        requestedCheckInAt,
+        requestedCheckOutAt,
         reason: disputeForm.reason.trim(),
         evidenceUrls: disputeForm.evidenceUrl.trim() ? [disputeForm.evidenceUrl.trim()] : [],
       });
@@ -441,7 +450,7 @@ export function UnifiedApprovalCenterPanel({
               </select>
             </div>
             <div>
-              <label htmlFor="dsp-in" className="block font-medium mb-1">Requested Check-In (UTC)</label>
+              <label htmlFor="dsp-in" className="block font-medium mb-1">Correct check-in{timezone ? ` (${timezone})` : ''}</label>
               <Input
                 id="dsp-in"
                 type="time"
@@ -450,7 +459,7 @@ export function UnifiedApprovalCenterPanel({
               />
             </div>
             <div>
-              <label htmlFor="dsp-out" className="block font-medium mb-1">Requested Check-Out (UTC)</label>
+              <label htmlFor="dsp-out" className="block font-medium mb-1">Correct check-out{timezone ? ` (${timezone})` : ''}</label>
               <Input
                 id="dsp-out"
                 type="time"

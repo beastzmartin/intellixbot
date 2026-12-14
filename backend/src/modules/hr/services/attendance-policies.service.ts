@@ -51,6 +51,7 @@ import {
 } from '../dto/attendance-policy.dto';
 import { AttendanceReconciliationService } from './attendance-reconciliation.service';
 import { EmployeesService } from './employees.service';
+import { assertAttendanceCapability, findAttendanceGrant } from './attendance-capabilities.helper';
 
 @Injectable()
 export class AttendancePoliciesService {
@@ -150,12 +151,21 @@ export class AttendancePoliciesService {
     });
   }
 
+  /** Policies, assignments and waivers describe other people's rules. Employees read their own through `my-allowances`. */
+  private async assertPolicyReader(actorId: string, workspaceId: string) {
+    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    for (const capability of ['settings', 'operations', 'approvals'] as const) {
+      if (await findAttendanceGrant(this.authz, actorId, workspaceId, capability)) return;
+    }
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
+  }
+
   async listPolicies(
     actorId: string,
     workspaceId: string,
     query?: { status?: string; search?: string; scopeType?: string },
   ) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    await this.assertPolicyReader(actorId, workspaceId);
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'READ', 'attendance_policies');
     }
@@ -249,7 +259,7 @@ export class AttendancePoliciesService {
   }
 
   async getPolicyDetail(actorId: string, workspaceId: string, policyId: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    await this.assertPolicyReader(actorId, workspaceId);
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
     }
@@ -276,12 +286,12 @@ export class AttendancePoliciesService {
   }
 
   async listTemplates(actorId: string, workspaceId: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    await this.assertPolicyReader(actorId, workspaceId);
     return ATTENDANCE_POLICY_TEMPLATES;
   }
 
   async getMetadataOptions(actorId: string, workspaceId: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    await this.assertPolicyReader(actorId, workspaceId);
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
     }
@@ -474,7 +484,7 @@ export class AttendancePoliciesService {
   }
 
   async createPolicy(actorId: string, workspaceId: string, dto: CreateAttendancePolicyDto) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'attendance_policies');
       if (typeof (this.entitlements as any).assertCapacity === 'function') {
@@ -583,7 +593,7 @@ export class AttendancePoliciesService {
   }
 
   async duplicatePolicy(actorId: string, workspaceId: string, policyId: string, dto: DuplicateAttendancePolicyDto) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
     const src = await this.prisma.attendancePolicy.findFirst({
       where: { id: policyId, workspaceId },
       include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
@@ -603,7 +613,7 @@ export class AttendancePoliciesService {
   }
 
   async updatePolicyMeta(actorId: string, workspaceId: string, policyId: string, dto: UpdateAttendancePolicyMetaDto) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
     }
@@ -639,7 +649,7 @@ export class AttendancePoliciesService {
   }
 
   async archivePolicy(actorId: string, workspaceId: string, policyId: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
     return this.runWithWorkspacePolicyLock(workspaceId, async (db) => {
       const existing = await db.attendancePolicy.findFirst({ where: { id: policyId, workspaceId } });
       if (!existing) throw new NotFoundException({ code: 'POLICY_NOT_FOUND', message: 'Attendance policy not found.' });
@@ -670,7 +680,7 @@ export class AttendancePoliciesService {
   }
 
   async createDraftVersion(actorId: string, workspaceId: string, policyId: string, dto: CreateAttendancePolicyVersionDto) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
     }
@@ -731,7 +741,7 @@ export class AttendancePoliciesService {
     dto: ActivateAttendancePolicyVersionDto = {},
   ) {
     if (actorId) {
-      await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+      await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
       if (this.entitlements) {
         await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
       }
@@ -867,7 +877,7 @@ export class AttendancePoliciesService {
   }
 
   async listAssignments(actorId: string, workspaceId: string, policyId?: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    await this.assertPolicyReader(actorId, workspaceId);
     const rows = await this.prisma.attendancePolicyAssignment.findMany({
       where: { workspaceId, ...(policyId ? { policyId } : {}) },
       include: { policy: { select: { id: true, name: true, code: true, status: true, color: true } } },
@@ -877,7 +887,7 @@ export class AttendancePoliciesService {
   }
 
   async upsertAssignment(actorId: string, workspaceId: string, policyId: string, dto: UpsertPolicyAssignmentDto, assignmentId?: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
     }
@@ -987,7 +997,7 @@ export class AttendancePoliciesService {
   }
 
   async deleteAssignment(actorId: string, workspaceId: string, assignmentId: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
     const row = await this.prisma.attendancePolicyAssignment.findFirst({ where: { id: assignmentId, workspaceId } });
     if (!row) throw new NotFoundException({ code: 'ASSIGNMENT_NOT_FOUND', message: 'Policy assignment not found.' });
     await this.prisma.attendancePolicyAssignment.delete({ where: { id: assignmentId } });
@@ -1003,7 +1013,7 @@ export class AttendancePoliciesService {
   }
 
   async updateScopePriorityOrder(actorId: string, workspaceId: string, scopePriorityOrder: PolicyScopeType[]) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
     }
@@ -1029,9 +1039,14 @@ export class AttendancePoliciesService {
   }
 
   async listWaivers(actorId: string, workspaceId: string, employeeId?: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    await this.assertPolicyReader(actorId, workspaceId);
+    const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    const visibleIds = await this.employeesService!.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+    if (employeeId && visibleIds !== null && !visibleIds.includes(employeeId)) {
+      throw new ForbiddenException({ code: 'ATTENDANCE_SCOPE_FORBIDDEN', message: 'Cannot view waivers outside your scope.' });
+    }
     const waivers = await this.prisma.attendancePolicyWaiver.findMany({
-      where: { workspaceId, ...(employeeId ? { employeeId } : {}) },
+      where: { workspaceId, ...(employeeId ? { employeeId } : visibleIds !== null ? { employeeId: { in: visibleIds } } : {}) },
       orderBy: [{ status: 'asc' }, { effectiveFrom: 'desc' }],
     });
     const empIds = Array.from(new Set(waivers.map((w) => w.employeeId)));
@@ -1046,7 +1061,7 @@ export class AttendancePoliciesService {
   }
 
   async createWaiver(actorId: string, workspaceId: string, dto: CreateAttendancePolicyWaiverDto) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
     const emp = await this.prisma.employee.findFirst({
       where: { id: dto.employeeId, workspaceId, deletedAt: null },
       select: { id: true, fullName: true, userId: true },
@@ -1088,7 +1103,7 @@ export class AttendancePoliciesService {
   }
 
   async revokeWaiver(actorId: string, workspaceId: string, waiverId: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
     const waiver = await this.prisma.attendancePolicyWaiver.findFirst({ where: { id: waiverId, workspaceId } });
     if (!waiver) throw new NotFoundException({ code: 'WAIVER_NOT_FOUND', message: 'Policy waiver not found.' });
     const updated = await this.prisma.attendancePolicyWaiver.update({
@@ -1365,7 +1380,7 @@ export class AttendancePoliciesService {
    * Manager view of assigned employee policies, active waivers, and policy exceptions strictly scoped via RBAC.
    */
   async getTeamPolicyOverview(actorId: string, workspaceId: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    await this.assertPolicyReader(actorId, workspaceId);
     const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
     const visibleIds =
       typeof (this.employeesService as any).getVisibleEmployeeIdsForScope === 'function'
@@ -1483,7 +1498,7 @@ export class AttendancePoliciesService {
    * with ZERO database mutations, notifications, approvals, or payroll side effects.
    */
   async simulatePolicy(actorId: string, workspaceId: string, dto: SimulateAttendancePolicyDto) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    await this.assertPolicyReader(actorId, workspaceId);
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
     }
@@ -1651,7 +1666,7 @@ export class AttendancePoliciesService {
    * Strictly skips LOCKED AttendancePeriods and frozen payroll records.
    */
   async previewOrRecalculateUnlockedRange(actorId: string, workspaceId: string, dto: RecalculateUnlockedRangeDto) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings');
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
     }

@@ -201,6 +201,12 @@ export class AttendanceCommandCenterService implements OnModuleInit {
     return result;
   }
 
+  /** Cached results hold the actor's own panel and capabilities, so they are never shared, not even between equal scopes. */
+  scopeDigest(ctx: ScopedWorkspaceContext): string {
+    const ids = ctx.visibleEmployeeIds === null ? 'ALL' : createHash('sha256').update([...ctx.visibleEmployeeIds].sort().join(',')).digest('hex');
+    return `${ctx.actorId}:${ctx.viewScope}:${ids}`;
+  }
+
   private async canViewRawCoordinates(
     actorId: string,
     workspaceId: string,
@@ -1212,6 +1218,8 @@ export class AttendanceCommandCenterService implements OnModuleInit {
   }
 
   private async buildDeviceAndPayrollHealth(ctx: ScopedWorkspaceContext) {
+    // These totals cover the whole workspace, so the actor's attendance scope has to as well
+    if (!ctx.capabilities.hasWorkspaceScope) return null;
     const canSeeHealth =
       ctx.capabilities.canManageDevices || ctx.capabilities.canViewPayrollReadiness || ctx.capabilities.canManageSettings;
     if (!canSeeHealth) return null;
@@ -1290,7 +1298,7 @@ export class AttendanceCommandCenterService implements OnModuleInit {
   async getOverview(actorId: string, workspaceId: string, query?: AttendanceCommandCenterQueryDto) {
     const ctx = await this.resolveScopedContext(actorId, workspaceId);
     const range = this.resolveDateRange(query, ctx.timezone, 'TODAY');
-    const scopeDigest = `${ctx.viewScope}:${ctx.visibleEmployeeIds ? ctx.visibleEmployeeIds.length : 'ALL'}:${ctx.ownEmployee?.id || 'none'}`;
+    const scopeDigest = this.scopeDigest(ctx);
 
     return this.getOrComputeCached(workspaceId, 'overview', scopeDigest, { query, range }, query?.fresh, async () => {
       const [{ filteredEmployees, policyByEmp }, selfService, health] = await Promise.all([
@@ -1562,7 +1570,7 @@ export class AttendanceCommandCenterService implements OnModuleInit {
   async getOrgBreakdown(actorId: string, workspaceId: string, query?: AttendanceCommandCenterQueryDto) {
     const ctx = await this.resolveScopedContext(actorId, workspaceId);
     const range = this.resolveDateRange(query, ctx.timezone, 'TODAY');
-    const scopeDigest = `${ctx.viewScope}:${ctx.visibleEmployeeIds ? ctx.visibleEmployeeIds.length : 'ALL'}`;
+    const scopeDigest = this.scopeDigest(ctx);
 
     return this.getOrComputeCached(workspaceId, 'org-breakdown', scopeDigest, { query, range }, query?.fresh, async () => {
       const { filteredEmployees, policyByEmp } = await this.loadNormalizedEmployeesAndValidateFilters(ctx, query);
@@ -1637,7 +1645,7 @@ export class AttendanceCommandCenterService implements OnModuleInit {
   async getAnalytics(actorId: string, workspaceId: string, query?: AttendanceCommandCenterQueryDto) {
     const ctx = await this.resolveScopedContext(actorId, workspaceId);
     const range = this.resolveDateRange(query, ctx.timezone, 'LAST_7_DAYS');
-    const scopeDigest = `${ctx.viewScope}:${ctx.visibleEmployeeIds ? ctx.visibleEmployeeIds.length : 'ALL'}`;
+    const scopeDigest = this.scopeDigest(ctx);
 
     return this.getOrComputeCached(workspaceId, 'analytics', scopeDigest, { query, range }, query?.fresh, async () => {
       const { scopedEmployees, filteredEmployees, policyByEmp } =

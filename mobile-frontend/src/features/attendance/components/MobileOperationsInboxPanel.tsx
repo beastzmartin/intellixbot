@@ -1,7 +1,7 @@
 import React, {useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
-import {formatDayKey, formatTime} from '../../../components/dates';
+import {formatDayKey, formatTime, wallTimeToUtcIso} from '../../../components/dates';
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
@@ -63,6 +63,7 @@ export function MobileOperationsInboxPanel({
   const [resubmitRemarks, setResubmitRemarks] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionMessage, setActionMessage] = useState<{kind: 'error' | 'success'; text: string} | null>(null);
+  const [useSuggested, setUseSuggested] = useState<Record<string, boolean>>({});
   const [missingTimes, setMissingTimes] = useState<Record<string, string>>({});
   const [editingMissingId, setEditingMissingId] = useState<string | null>(null);
   const [showRawPayload, setShowRawPayload] = useState(false);
@@ -176,16 +177,32 @@ export function MobileOperationsInboxPanel({
     setActionMessage(null);
     try {
       const customHhmm = (missingTimes[mp.recordId] ?? '').trim();
-      const customIso = /^\d{2}:\d{2}$/.test(customHhmm) ? `${mp.dateKey}T${customHhmm}:00.000Z` : undefined;
-      const checkOutIso =
-        action === 'APPLY_FIX' ? customIso ?? mp.suggestion.suggestedCheckOutAt ?? undefined : undefined;
+      const tz = mp.timezone ?? prefs.workspaceTimezone;
+      // For a missing check-in the typed time is the arrival, otherwise it is the departure
+      const missesCheckIn = mp.checkInAt == null;
+      const typedIso = wallTimeToUtcIso(mp.dateKey, customHhmm, tz, missesCheckIn ? null : mp.checkInAt);
+      const suggested = missesCheckIn ? mp.suggestion.suggestedCheckInAt : mp.suggestion.suggestedCheckOutAt;
+      const punchIso = action === 'REQUEST_CLARIFICATION' ? undefined : typedIso ?? (useSuggested[mp.recordId] ? suggested ?? undefined : undefined);
+      if (action !== 'REQUEST_CLARIFICATION' && punchIso == null) {
+        setActionMessage({
+          kind: 'error',
+          text: `Enter the ${missesCheckIn ? 'check-in' : 'check-out'} time, or confirm the suggested time first.`,
+        });
+        return;
+      }
       const res = await resolveMissingPunchMobile(scope, mp.recordId, {
         action,
-        checkOutAt: checkOutIso,
+        ...(missesCheckIn ? {checkInAt: punchIso} : {checkOutAt: punchIso}),
         note: `Resolved via mobile (${action})`,
       });
       if (res.result.ok) {
-        setActionMessage({kind: 'success', text: `Updated ${mp.fullName}.`});
+        setActionMessage({
+          kind: 'success',
+          text:
+            res.result.data.status === 'PENDING_APPROVAL'
+              ? `Sent for approval: ${mp.fullName}.`
+              : `Updated ${mp.fullName}.`,
+        });
         onRefreshed();
       } else {
         setActionMessage({
@@ -265,16 +282,18 @@ export function MobileOperationsInboxPanel({
                   <Pressable
                     onPress={() => setEditingMissingId(mp.recordId)}
                     accessibilityRole="button"
-                    accessibilityLabel={`Pick custom check-out time for ${mp.fullName}`}
+                    accessibilityLabel={`Enter ${mp.checkInAt == null ? 'check-in' : 'check-out'} time for ${mp.fullName}`}
                     style={({pressed}) => [
                       styles.timeOverridePicker,
                       {backgroundColor: pressed ? tokens.surfacePressed : tokens.surfaceSecondary},
                     ]}
                   >
                     <View>
-                      <Text variant="caption" color="secondary">Custom check-out override (optional)</Text>
+                      <Text variant="caption" color="secondary">
+                        {mp.checkInAt == null ? 'Check-in time' : 'Check-out time'}
+                      </Text>
                       <Text variant="numericTabular">
-                        {missingTimes[mp.recordId] ? missingTimes[mp.recordId] : 'Use suggested time'}
+                        {missingTimes[mp.recordId] ? missingTimes[mp.recordId] : 'Enter time'}
                       </Text>
                     </View>
                     <Icon name="clock" size={16} color={tokens.textMuted} />
@@ -294,6 +313,14 @@ export function MobileOperationsInboxPanel({
                     />
                   )}
                 </View>
+                {!missingTimes[mp.recordId] &&
+                  (mp.checkInAt == null ? mp.suggestion.suggestedCheckInAt : mp.suggestion.suggestedCheckOutAt) != null && (
+                    <Chip
+                      label="The shift time is correct"
+                      selected={useSuggested[mp.recordId] === true}
+                      onPress={() => setUseSuggested(prev => ({...prev, [mp.recordId]: prev[mp.recordId] !== true}))}
+                    />
+                  )}
                 <View style={styles.row}>
                   {canApprove && (
                     <Button

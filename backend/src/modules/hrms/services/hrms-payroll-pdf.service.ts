@@ -122,6 +122,7 @@ export class HrmsPayrollPdfService {
     if (!hasPayrollView && (!isSelf || !payslip.isPublished)) {
       throw new ForbiddenException({ code: 'PAYSLIP_ACCESS_DENIED', message: 'You are not authorized to download this payslip.' });
     }
+    await this.access.assertEmployeeInScope(actorId, workspaceId, auth.scope, payslip.employee, 'PAYSLIP_ACCESS_DENIED');
 
     const snap = this.runs.openPayrollJson<any>(workspaceId, 'payslip', payslip.id, payslip.snapshotEncrypted);
     if (!snap) throw new NotFoundException({ code: 'PAYSLIP_SNAPSHOT_UNAVAILABLE', message: 'Payslip snapshot could not be opened.' });
@@ -292,6 +293,7 @@ export class HrmsPayrollPdfService {
     if (!hasAdminPerm && !isSelf) {
       throw new ForbiddenException({ code: 'SALARY_STATEMENT_DENIED', message: 'Not authorized to access this salary statement.' });
     }
+    await this.access.assertEmployeeInScope(actorId, workspaceId, auth.scope, employee, 'SALARY_STATEMENT_DENIED');
 
     const payslips = await this.prisma.hrmsPayslip.findMany({
       where: {
@@ -405,6 +407,7 @@ export class HrmsPayrollPdfService {
     if (!hasAdminPerm && !isSelf) {
       throw new ForbiddenException({ code: 'COMPENSATION_LETTER_DENIED', message: 'Not authorized to download this compensation letter.' });
     }
+    await this.access.assertEmployeeInScope(actorId, workspaceId, auth.scope, employee, 'COMPENSATION_LETTER_DENIED');
 
     const comp = compensationId
       ? await this.prisma.hrmsEmployeeCompensation.findFirst({ where: { id: compensationId, workspaceId, employeeId: employee.id } })

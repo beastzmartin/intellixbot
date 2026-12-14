@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 import * as ExcelJS from 'exceljs';
+import { localDateTimeInTzToUtc } from '../../hrms/domain/workforce-calculator';
 import {
   DEFAULT_MAKER_CHECKER_CONFIG,
   MakerCheckerPolicyConfig,
@@ -309,13 +310,15 @@ export async function generateImportErrorsXlsx(
   return Buffer.isBuffer(arr) ? arr : Buffer.from(arr);
 }
 
-export function parseRowTimeOnDate(dateKey: string, rawTime: string): Date | null {
+/** A bare HH:mm is wall-clock time in the workspace's attendance timezone, never UTC. Full timestamps keep their own offset. */
+export function parseRowTimeOnDate(dateKey: string, rawTime: string, timeZone?: string | null): Date | null {
   const val = rawTime.trim();
   if (!val) return null;
   if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(val)) {
     const [hh, mm, ss = '00'] = val.split(':');
-    const dt = new Date(`${dateKey}T${String(Number(hh)).padStart(2, '0')}:${String(Number(mm)).padStart(2, '0')}:${String(Number(ss)).padStart(2, '0')}.000Z`);
-    return Number.isFinite(dt.getTime()) ? dt : null;
+    if (Number(hh) > 23 || Number(mm) > 59 || Number(ss) > 59) return null;
+    const dt = localDateTimeInTzToUtc(dateKey, `${String(Number(hh)).padStart(2, '0')}:${mm}`, timeZone);
+    return Number.isFinite(dt.getTime()) ? new Date(dt.getTime() + Number(ss) * 1000) : null;
   }
   const dt = new Date(val);
   return Number.isFinite(dt.getTime()) ? dt : null;
@@ -464,6 +467,8 @@ export interface MakerCheckerEvaluationInput {
   touchesLockedOrClosingPeriod?: boolean;
   explicitSubmitForApproval?: boolean;
   replaceDerivedImport?: boolean;
+  /** The change touches the attendance of the person making it. */
+  touchesOwnRecord?: boolean;
   reason?: string | null;
   hasEvidence?: boolean;
 }
@@ -508,6 +513,14 @@ export function evaluateMakerCheckerRequirement(
     if (input.operationType === 'SUPERVISOR' && cfg.manualEntryRequiresApproval) {
       reasons.push('Policy mandates maker-checker approval for supervisor crew adjustments.');
       reasonCodes.push('POLICY_SUPERVISOR_APPROVAL_REQUIRED');
+    }
+    if (input.operationType === 'MISSING_PUNCH' && cfg.manualEntryRequiresApproval) {
+      reasons.push('Policy mandates maker-checker approval for manually entered punch times.');
+      reasonCodes.push('POLICY_MISSING_PUNCH_APPROVAL_REQUIRED');
+    }
+    if (input.touchesOwnRecord && cfg.blockSelfApproval) {
+      reasons.push('You are changing your own attendance, so someone else has to approve it.');
+      reasonCodes.push('OWN_RECORD_APPROVAL_REQUIRED');
     }
     if (input.operationType === 'REVERSAL') {
       reasons.push('Reversing a prior approved attendance adjustment requires maker-checker approval.');
@@ -637,18 +650,21 @@ export function generateMissingPunchSuggestion(params: {
   hasOpenBreak?: boolean;
   hasOverlappingSessions?: boolean;
   hasOfflineConflict?: boolean;
+  /** Shift hours are wall-clock times in this timezone. */
+  timeZone?: string | null;
 }): MissingPunchSuggestion {
   const { dateKey, checkInAt, checkOutAt, shiftStartTime, shiftEndTime, isOvernightShift } = params;
   const startHhMm = shiftStartTime && /^\d{2}:\d{2}/.test(shiftStartTime) ? shiftStartTime.slice(0, 5) : '09:00';
   const endHhMm = shiftEndTime && /^\d{2}:\d{2}/.test(shiftEndTime) ? shiftEndTime.slice(0, 5) : '18:00';
 
-  const shiftStartIso = `${dateKey}T${startHhMm}:00.000Z`;
-  let shiftEndIso = `${dateKey}T${endHhMm}:00.000Z`;
+  const shiftStartIso = localDateTimeInTzToUtc(dateKey, startHhMm, params.timeZone).toISOString();
+  let endDateKey = dateKey;
   if (isOvernightShift || endHhMm <= startHhMm) {
     const d = new Date(`${dateKey}T00:00:00.000Z`);
     d.setUTCDate(d.getUTCDate() + 1);
-    shiftEndIso = `${d.toISOString().slice(0, 10)}T${endHhMm}:00.000Z`;
+    endDateKey = d.toISOString().slice(0, 10);
   }
+  const shiftEndIso = localDateTimeInTzToUtc(endDateKey, endHhMm, params.timeZone).toISOString();
 
   let category: MissingPunchCategory = 'MISSING_CHECK_OUT';
   const code = (params.discrepancyCode || '').toUpperCase();

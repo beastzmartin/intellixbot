@@ -201,7 +201,7 @@ export const OfflineSyncResponseSchema = z.object({
     z.object({
       idempotencyKey: z.string(),
       eventType: z.string(),
-      outcome: z.enum(['SYNCED', 'DUPLICATE_IDEMPOTENT', 'CONFLICT', 'REJECTED']),
+      outcome: z.enum(['SYNCED', 'DUPLICATE_IDEMPOTENT', 'CONFLICT', 'REJECTED', 'RETRY']),
       code: z.string().optional(),
       message: z.string().optional(),
       dateKey: z.string().optional(),
@@ -378,10 +378,12 @@ export function startAttendanceBreak(
   scope: ConfirmedScope,
   breakCategory?: string,
   platform?: 'WEB' | 'ANDROID' | 'IOS' | 'API',
+  idempotencyKey?: string,
 ): Promise<ScopedWriteResult<unknown>> {
   return scopedWrite(scope, apiPaths.workspaceAttendanceBreakStart(scope.workspaceId), z.any(), {
     method: 'POST',
     body: {
+      ...(idempotencyKey ? {idempotencyKey} : {}),
       ...(breakCategory ? {breakCategory} : {}),
       ...(platform ? {platform} : {}),
     },
@@ -391,11 +393,37 @@ export function startAttendanceBreak(
 export function endAttendanceBreak(
   scope: ConfirmedScope,
   platform?: 'WEB' | 'ANDROID' | 'IOS' | 'API',
+  idempotencyKey?: string,
 ): Promise<ScopedWriteResult<unknown>> {
   return scopedWrite(scope, apiPaths.workspaceAttendanceBreakEnd(scope.workspaceId), z.any(), {
     method: 'POST',
-    body: platform ? {platform} : {},
+    body: {...(platform ? {platform} : {}), ...(idempotencyKey ? {idempotencyKey} : {})},
   });
+}
+
+export const UnresolvedPunchesSchema = z.object({
+  timezone: z.string(),
+  policy: z.string(),
+  blocksCheckIn: z.boolean(),
+  items: z.array(
+    z.object({
+      recordId: z.string(),
+      dateKey: z.string(),
+      missing: z.enum(['CHECK_IN', 'CHECK_OUT']),
+      checkInAt: nstr,
+      checkOutAt: nstr,
+      workMode: nstr,
+      pendingRequestId: nstr,
+      pendingRequestStatus: nstr,
+      blocksCheckIn: z.boolean(),
+    }),
+  ),
+});
+export type UnresolvedPunches = z.infer<typeof UnresolvedPunchesSchema>;
+
+/** The person's own days that still miss a punch, with the workspace timezone their times have to be entered in. */
+export function fetchUnresolvedPunches(scope: ConfirmedScope, signal?: AbortSignal): Promise<ApiResult<UnresolvedPunches> | null> {
+  return scopedRead(scope, apiPaths.workspaceAttendanceUnresolvedPunches(scope.workspaceId), UnresolvedPunchesSchema, {signal});
 }
 
 export const AttendanceSettingsSchema = z.object({
@@ -1968,6 +1996,7 @@ export type MobileSupervisorRoster = z.infer<typeof MobileSupervisorRosterSchema
 export const MobileMissingPunchQueueSchema = z.object({
   from: z.string(),
   to: z.string(),
+  timezone: z.string().optional(),
   items: z.array(
     z.object({
       recordId: z.string(),
@@ -1978,6 +2007,8 @@ export const MobileMissingPunchQueueSchema = z.object({
       dateKey: z.string(),
       checkInAt: nstr,
       checkOutAt: nstr,
+      timezone: z.string().optional(),
+      pendingRequestStatus: nstr,
       suggestion: z.object({
         isSuggestionOnly: z.boolean(),
         category: z.string(),
@@ -2154,7 +2185,11 @@ export function fetchMissingPunchQueueMobile(
 export function resolveMissingPunchMobile(
   scope: ConfirmedScope,
   recordId: string,
-  payload: {action: 'APPLY_FIX' | 'REQUEST_CLARIFICATION' | 'SUBMIT_REGULARIZATION'; checkOutAt?: string | undefined; note: string},
+  payload: {action: 'APPLY_FIX' | 'REQUEST_CLARIFICATION' | 'SUBMIT_REGULARIZATION';
+    checkInAt?: string | undefined;
+    checkOutAt?: string | undefined;
+    note: string;
+  },
 ): Promise<ScopedWriteResult<Record<string, unknown>>> {
   return scopedWrite(scope, apiPaths.workspaceAttendanceResolveMissingPunch(scope.workspaceId, recordId), GenericOpsWriteSchema, {
     method: 'POST',

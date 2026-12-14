@@ -3499,6 +3499,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/attendance/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the signed-in person may do in each part of Attendance, and in which scope */
+        get: operations["HrController_getAttendanceCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/my/unresolved-punches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Days on which the signed-in person still misses a check-in or check-out */
+        get: operations["HrController_getMyUnresolvedPunches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/attendance/sources": {
         parameters: {
             query?: never;
@@ -13904,7 +13938,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Trigger due reminder queue delivery check cleanly */
+        /** Trigger workspace-scoped due reminder delivery check (admin only) */
         post: operations["TaskSettingsController_dispatchDueReminders"];
         delete?: never;
         options?: never;
@@ -16388,6 +16422,23 @@ export interface paths {
         put?: never;
         /** Create or publish a new version of a workforce policy */
         post: operations["HrmsController_upsertWorkforcePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/policies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the complete text of one policy version */
+        get: operations["HrmsController_getWorkforcePolicy"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -23173,6 +23224,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/integrations-hub/whatsapp-inbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform WhatsApp webhook URL, setup state and recent inbound events (test view) */
+        get: operations["PlatformHubController_whatsappInboundOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/integrations-hub/overview": {
         parameters: {
             query?: never;
@@ -26783,6 +26851,11 @@ export interface components {
             absencePolicy?: "AUTO_ABSENT_LOP" | "FLAG_FOR_REVIEW";
             /** @enum {string} */
             checkoutDuringBreakPolicy?: "AUTO_CLOSE_BREAK" | "BLOCK";
+            /**
+             * @description When a missing punch stops the next check-in.
+             * @enum {string}
+             */
+            unresolvedPunchPolicy?: "BLOCK_SAME_DAY" | "BLOCK_UNTIL_SUBMITTED" | "BLOCK_UNTIL_RESOLVED";
             allowMultipleSessionsPerDay?: boolean;
             implicitBreakMinWorkedMinutes?: number;
             /** @enum {string} */
@@ -26944,7 +27017,8 @@ export interface components {
             selfieAssetId?: string;
             qrToken?: string;
             deviceId?: string;
-            platform?: string;
+            /** @enum {string} */
+            platform?: "WEB" | "ANDROID" | "IOS" | "API";
             clientRecordedAt?: string;
             locationId?: string;
             fieldVisitId?: string;
@@ -31628,6 +31702,8 @@ export interface components {
             status?: string;
         };
         AcknowledgeWorkforcePolicyDto: {
+            policyVersion: number;
+            contentHash: string;
             note?: string;
         };
         UpdatePayrollSettingsDto: {
@@ -37844,6 +37920,44 @@ export interface operations {
                 "application/json": components["schemas"]["UpdateAttendanceSettingsDto"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getAttendanceCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getMyUnresolvedPunches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {
@@ -54592,7 +54706,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                workspaceId: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -54878,7 +54994,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                workspaceId: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -58594,6 +58712,26 @@ export interface operations {
         };
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getWorkforcePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -65342,9 +65480,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                channel: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -65365,9 +65501,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                channel: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -68911,6 +69045,23 @@ export interface operations {
         requestBody?: never;
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformHubController_whatsappInboundOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

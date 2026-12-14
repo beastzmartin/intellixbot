@@ -32,6 +32,12 @@ function mapApiError(error: ApiError): SyncHandlerOutcome {
   };
 }
 
+/** Punches queued by older app versions hold `ios` / `android`; the API only knows the upper-case names. */
+export function toApiPlatform(value: string | undefined): 'IOS' | 'ANDROID' | 'WEB' | 'API' | undefined {
+  const upper = value?.trim().toUpperCase();
+  return upper === 'IOS' || upper === 'ANDROID' || upper === 'WEB' || upper === 'API' ? upper : undefined;
+}
+
 export async function replayAttendancePunch(
   scope: ConfirmedScope,
   mutation: OutboxMutation,
@@ -60,7 +66,7 @@ export async function replayAttendancePunch(
       accessibilityFallback: p.accessibilityFallback,
       accessibilityReason: p.accessibilityReason,
       deviceId: p.deviceId,
-      platform: p.platform,
+      platform: toApiPlatform(p.platform),
       locationId: p.locationId,
       fieldVisitId: p.fieldVisitId,
       sessionType: p.sessionType,
@@ -88,6 +94,10 @@ export async function replayAttendancePunch(
       serverDateKey: item?.dateKey,
       verificationStatus: item?.verificationStatus,
     };
+  }
+  if (item.outcome === 'RETRY') {
+    // The server could not store it. The punch keeps its idempotency key, so sending it again is safe.
+    return {outcome: 'retry_later', message: item.message ?? 'The server could not save this punch yet.'};
   }
   if (item.outcome === 'CONFLICT') {
     return {

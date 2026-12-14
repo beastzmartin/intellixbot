@@ -21,15 +21,12 @@ import { Badge } from '@/components/ui/Badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
 import { Dialog } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
-
-function toUtcIsoFromLocal(dateKey: string, hhmm: string, addDays = 0): string {
-  const [y, m, d] = dateKey.split('-').map(Number);
-  const [hh, mm] = hhmm.split(':').map(Number);
-  return new Date(y, m - 1, d + addDays, hh || 0, mm || 0, 0).toISOString();
-}
+import { TIMEZONE_NOT_LOADED, useAttendanceTimezone } from '@/lib/attendance/useAttendanceTimezone';
+import { wallTimeOf, wallTimeToUtcIso } from '@/lib/attendance/wallTime';
 
 export default function AttendanceCorrectionsPage() {
   const { activeWorkspaceId, workspaceEpoch, hasPermission } = useWorkspace();
+  const timezone = useAttendanceTimezone(activeWorkspaceId);
   const canCreate = hasPermission('attendance.create');
   const canApprove = hasPermission('attendance.approve');
   const canEdit = hasPermission('attendance.edit');
@@ -62,8 +59,8 @@ export default function AttendanceCorrectionsPage() {
     employeeId: '',
     correctionCategory: 'MISSED_PUNCH',
     targetDate: new Date().toISOString().slice(0, 10),
-    checkInTime: '09:00',
-    checkOutTime: '18:00',
+    checkInTime: '',
+    checkOutTime: '',
     workMode: 'ON_SITE',
     reason: '',
     proofUrl: '',
@@ -147,14 +144,23 @@ export default function AttendanceCorrectionsPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeWorkspaceId || !form.reason.trim()) return;
+    if (!timezone) {
+      notify('error', TIMEZONE_NOT_LOADED);
+      return;
+    }
+    const requestedCheckInAt = wallTimeToUtcIso(form.targetDate, form.checkInTime, timezone);
+    const requestedCheckOutAt = wallTimeToUtcIso(form.targetDate, form.checkOutTime, timezone, requestedCheckInAt);
+    if (!requestedCheckInAt && !requestedCheckOutAt) {
+      notify('error', 'Enter the check-in or check-out time that has to be corrected.');
+      return;
+    }
     try {
       setSubmitting(true);
-      const isOvernightOut = form.checkOutTime <= form.checkInTime;
       await hrApi.submitCorrection(activeWorkspaceId, {
         ...(form.employeeId ? { employeeId: form.employeeId } : {}),
         targetDate: form.targetDate,
-        requestedCheckInAt: toUtcIsoFromLocal(form.targetDate, form.checkInTime, 0),
-        requestedCheckOutAt: toUtcIsoFromLocal(form.targetDate, form.checkOutTime, isOvernightOut ? 1 : 0),
+        requestedCheckInAt,
+        requestedCheckOutAt,
         workMode: form.workMode,
         correctionCategory: form.correctionCategory || undefined,
         reason: form.reason.trim(),
@@ -175,11 +181,14 @@ export default function AttendanceCorrectionsPage() {
   const handleBulkSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeWorkspaceId || !bulkForm.reason.trim() || bulkEmployeeIds.length === 0) return;
+    if (!timezone) {
+      notify('error', TIMEZONE_NOT_LOADED);
+      return;
+    }
     try {
       setSubmitting(true);
-      const isOvernightOut = bulkForm.checkOutTime <= bulkForm.checkInTime;
-      const inIso = toUtcIsoFromLocal(bulkForm.date, bulkForm.checkInTime, 0);
-      const outIso = toUtcIsoFromLocal(bulkForm.date, bulkForm.checkOutTime, isOvernightOut ? 1 : 0);
+      const inIso = wallTimeToUtcIso(bulkForm.date, bulkForm.checkInTime, timezone);
+      const outIso = wallTimeToUtcIso(bulkForm.date, bulkForm.checkOutTime, timezone, inIso);
       const res = await hrApi.bulkCorrect(activeWorkspaceId, {
         reason: bulkForm.reason.trim(),
         items: bulkEmployeeIds.map((employeeId) => ({
@@ -195,7 +204,12 @@ export default function AttendanceCorrectionsPage() {
       setBulkEmployeeIds([]);
       setBulkForm((p) => ({ ...p, reason: '' }));
       await loadCorrections();
-      notify('success', `Bulk corrected ${res.processed} attendance record(s).`);
+      notify(
+        'success',
+        res.status === 'PENDING_APPROVAL'
+          ? 'Sent for approval. Attendance changes once another approver confirms it.'
+          : `Bulk corrected ${res.processed} attendance record(s).`,
+      );
     } catch (err: any) {
       notify('error', err?.message || 'Bulk correction failed');
     } finally {
@@ -206,9 +220,14 @@ export default function AttendanceCorrectionsPage() {
   const handleDecide = async (id: string, decision: 'APPROVE' | 'REJECT') => {
     if (!activeWorkspaceId) return;
     try {
-      await hrApi.decideCorrection(activeWorkspaceId, id, { decision });
+      const result = await hrApi.decideCorrection(activeWorkspaceId, id, { decision });
       await loadCorrections();
-      notify('success', `Correction ${decision === 'APPROVE' ? 'approved and attendance recalculated' : 'rejected'}.`);
+      notify(
+        'success',
+        result?.status === 'IN_REVIEW'
+          ? 'Approved. The next approver still has to decide; attendance has not changed yet.'
+          : `Correction ${decision === 'APPROVE' ? 'approved and attendance recalculated' : 'rejected'}.`,
+      );
     } catch (err: any) {
       notify('error', err?.message || 'Failed to process decision');
     }
@@ -534,7 +553,7 @@ export default function AttendanceCorrectionsPage() {
                         )}
                         <Badge
                           variant={
-                            c.status === 'APPROVED' ? 'default' : c.status === 'PENDING' ? 'warning' : 'destructive'
+                            c.status === 'APPROVED' ? 'default' : ['PENDING', 'IN_REVIEW'].includes(c.status) ? 'warning' : 'destructive'
                           }
                           className="text-[10px]"
                         >
@@ -546,18 +565,14 @@ export default function AttendanceCorrectionsPage() {
                           <Clock className="w-3.5 h-3.5 text-muted-foreground" strokeWidth={1.5} />
                           {String(c.targetDate || '').slice(0, 10)}
                         </span>
-                        {reqIn && (
-                          <span className="font-mono">
-                            Requested: {new Date(reqIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                            {reqOut ? ` – ${new Date(reqOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
-                          </span>
-                        )}
+                        {reqIn && <span className="font-mono">Check-in: {wallTimeOf(reqIn, timezone)}</span>}
+                        {reqOut && <span className="font-mono">Check-out: {wallTimeOf(reqOut, timezone)}</span>}
                         {c.workMode && <span>Mode: {c.workMode}</span>}
                       </p>
                       <p className="text-xs text-foreground">{c.reason || c.title}</p>
                     </div>
 
-                    {c.status === 'PENDING' && canApprove && (
+                    {['PENDING', 'IN_REVIEW'].includes(c.status) && canApprove && (
                       <div className="flex items-center gap-2 shrink-0">
                         <Button
                           size="sm"

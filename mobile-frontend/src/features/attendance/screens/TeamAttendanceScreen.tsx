@@ -79,7 +79,7 @@ export function TeamAttendanceScreen(): React.JSX.Element {
   const canDashboard = useCapability('dashboard.read') === 'allowed';
   const canReviews = useCapability('attendance.reviews') === 'allowed';
   const canApprove = useCapability('attendance.approve') === 'allowed';
-  const canManageDevices = useCapability('attendance.manage') === 'allowed';
+  const canManageDevices = useCapability('attendance.devices') === 'allowed';
   const [day, setDay] = useState(() => new Date());
   const [branchId, setBranchId] = useState<string | null>(null);
   const [departmentId, setDepartmentId] = useState<string | null>(null);

@@ -5,6 +5,7 @@ import {
   generateImportErrorsXlsx,
   generateImportTemplateXlsx,
   generateMissingPunchSuggestion,
+  parseRowTimeOnDate,
   parseCsvText,
   parseXlsxBuffer,
   sanitizeImportedText,
@@ -200,6 +201,31 @@ describe('Attendance 3.0 Part 07 — Workforce Operations & Maker-Checker Domain
         hasOpenBreak: true,
       });
       expect(openBreak.category).toBe('UNCLOSED_BREAK');
+    });
+  });
+
+  describe('Policy cannot be switched off by the client, and local times stay local', () => {
+    const policy = { enabled: true, manualEntryRequiresApproval: true, blockSelfApproval: true };
+    const base = { affectedRecordsCount: 1, affectedEmployeesCount: 1, reason: 'x' };
+
+    it.each(['MANUAL', 'SUPERVISOR', 'MISSING_PUNCH', 'REVERSAL'] as const)('%s needs approval whatever the client flag says', (operationType) => {
+      for (const explicitSubmitForApproval of [true, false, undefined]) {
+        expect(evaluateMakerCheckerRequirement({ ...base, operationType, config: policy, explicitSubmitForApproval }).requiresApproval).toBe(true);
+      }
+    });
+
+    it('sends a change to your own record to somebody else unless the workspace allows self approval', () => {
+      const open = { enabled: true, manualEntryRequiresApproval: false };
+      const own = { ...base, operationType: 'MANUAL' as const, touchesOwnRecord: true };
+      expect(evaluateMakerCheckerRequirement({ ...own, config: { ...open, blockSelfApproval: true } }).reasonCodes).toEqual(['OWN_RECORD_APPROVAL_REQUIRED']);
+      expect(evaluateMakerCheckerRequirement({ ...own, config: { ...open, blockSelfApproval: false } }).requiresApproval).toBe(false);
+    });
+
+    it('reads HH:mm as workspace time, and leaves full timestamps alone', () => {
+      expect(parseRowTimeOnDate('2026-12-10', '18:15', 'Asia/Kolkata')?.toISOString()).toBe('2026-12-10T12:45:00.000Z');
+      expect(parseRowTimeOnDate('2026-07-01', '09:00', 'America/New_York')?.toISOString()).toBe('2026-07-01T13:00:00.000Z');
+      expect(parseRowTimeOnDate('2026-12-10', '2026-12-10T18:15:00+05:30', 'UTC')?.toISOString()).toBe('2026-12-10T12:45:00.000Z');
+      expect(parseRowTimeOnDate('2026-12-10', '25:00', 'UTC')).toBeNull();
     });
   });
 });

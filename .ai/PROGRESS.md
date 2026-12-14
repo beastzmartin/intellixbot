@@ -1,5 +1,11 @@
 # Project Milestone Progress & Verification Record
 
+## Completed (2026-12-13): Attendance & HRMS security repair (`DEC-366`)
+
+- **Status**: `IMPLEMENTED` on `feat/attendance-security` (worktree `tms-attendance-security`), not merged, not deployed. No migration. Report: [docs/security/ATTENDANCE_HRMS_SECURITY_REPORT.md](../docs/security/ATTENDANCE_HRMS_SECURITY_REPORT.md).
+- **Scope**: approval bypasses, evidence protection, attendance capabilities, missing punches, offline sync, timezones, policy acknowledgment, confidential HR scopes (backend, Web, Mobile).
+- **Verification**: New end-to-end suite for employee, supervisor, HR administrator and owner: 21/21 on real PostgreSQL. All 20 attendance, HRMS and cross-tenant suites pass. Web 301/301. Mobile 1333 pass, 2 fail (also without this work). Screens checked signed in on Web and in the phone-size preview. Failures that also exist on the base are listed in section 7 of the report.
+
 ## Completed (2026-12-13): Enterprise Tenant Security, HRMS IDOR Remediation & Authoritative IAM Standardization (`DEC-363`)
 
 - **Status**: `IMPLEMENTED`, uncommitted, not deployed. Report: [docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md](../docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md).

@@ -7,6 +7,8 @@ import {
   type EmployeeProfile,
   type ManualAttendancePreviewResponse,
 } from '@/lib/api/hr.api';
+import { TIMEZONE_NOT_LOADED, useAttendanceTimezone } from '@/lib/attendance/useAttendanceTimezone';
+import { wallTimeToUtcIso } from '@/lib/attendance/wallTime';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
@@ -27,11 +29,6 @@ export interface ManualAttendanceOperationsPanelProps {
   canEdit: boolean;
   onSuccess: (message: string) => void;
   onError: (message: string) => void;
-}
-
-function isoOnDate(dateKey: string, hhmm: string): string {
-  const [hh, mm] = (hhmm || '09:00').split(':').map(Number);
-  return `${dateKey}T${String(Number.isFinite(hh) ? hh : 9).padStart(2, '0')}:${String(Number.isFinite(mm) ? mm : 0).padStart(2, '0')}:00.000Z`;
 }
 
 export function ManualAttendanceOperationsPanel({
@@ -61,11 +58,22 @@ export function ManualAttendanceOperationsPanel({
 
   const selectedEmpId = employeeId || employees[0]?.id || '';
 
+  const timezone = useAttendanceTimezone(workspaceId);
+
   const buildPayload = () => {
+    if (!timezone) throw new Error(TIMEZONE_NOT_LOADED);
+    // Each time follows the one before it, so a night shift moves to the next day by itself
+    let previous: string | undefined;
+    const at = (hhmm: string) => {
+      const iso = wallTimeToUtcIso(date, hhmm, timezone, previous ? new Date(Date.parse(previous) - 1).toISOString() : undefined);
+      if (!iso) throw new Error('Enter every start time as hours and minutes.');
+      previous = iso;
+      return iso;
+    };
     const mappedSessions = segments.map((s) => ({
       sessionType: s.sessionType,
-      startedAt: isoOnDate(date, s.startTime),
-      endedAt: s.endTime ? isoOnDate(date, s.endTime) : null,
+      startedAt: at(s.startTime),
+      endedAt: s.endTime ? at(s.endTime) : null,
       isPaidBreak: s.sessionType === 'BREAK' ? s.isPaidBreak : false,
       breakCategory: s.sessionType === 'BREAK' ? s.breakCategory || 'REST' : undefined,
       workMode,
@@ -316,7 +324,7 @@ export function ManualAttendanceOperationsPanel({
                   checked={submitForApproval}
                   onChange={(e) => setSubmitForApproval(e.target.checked)}
                 />
-                <span>Route through Maker-Checker Approval</span>
+                <span>Ask for a review even if the policy does not require one</span>
               </label>
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
@@ -338,7 +346,7 @@ export function ManualAttendanceOperationsPanel({
                   {submitForApproval ? <Shield className="h-4 w-4 mr-1.5" /> : <Check className="h-4 w-4 mr-1.5" />}
                   {submitting
                     ? 'Saving...'
-                    : submitForApproval
+                    : submitForApproval || previewData?.makerChecker?.requiresApproval
                       ? 'Submit for Approval'
                       : 'Apply Adjustment'}
                 </Button>

@@ -730,7 +730,12 @@ export function buildConditionalApprovalDefinition(params: {
       deadlineMinutes: (lvl.deadlineHours || 48) * 60,
       remindAfter: [24 * 60],
       escalations: [{ afterMinutes: (lvl.deadlineHours || 48) * 60, action: 'NOTIFY_ADMIN' as const }],
-      fallback: [{ type: 'WORKSPACE_OWNER' as const }],
+      // When the owner is the one who submitted it, an administrator or HR decides. Otherwise it could never be decided.
+      fallback: [
+        { type: 'WORKSPACE_OWNER' as const },
+        { type: 'WORKSPACE_ADMIN' as const },
+        { type: 'ROLE' as const, roleKeys: ['HR_ADMIN', 'HR_MANAGER'] },
+      ],
     };
   });
 

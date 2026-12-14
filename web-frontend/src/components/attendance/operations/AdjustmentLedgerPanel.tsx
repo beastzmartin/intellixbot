@@ -73,8 +73,12 @@ export function AdjustmentLedgerPanel({
     if (!reverseTarget || !reverseReason.trim()) return;
     setBusy(true);
     try {
-      await hrApi.reverseAdjustmentEntry(workspaceId, reverseTarget.id, reverseReason.trim(), false);
-      onSuccess('Compensating reversal entry recorded in ledger.');
+      const res = await hrApi.reverseAdjustmentEntry(workspaceId, reverseTarget.id, reverseReason.trim());
+      onSuccess(
+        res?.status === 'PENDING_APPROVAL'
+          ? 'Reversal sent for approval. Attendance changes once another approver confirms it.'
+          : 'Compensating reversal entry recorded in ledger.',
+      );
       setReverseTarget(null);
       setReverseReason('');
       await loadLedger();

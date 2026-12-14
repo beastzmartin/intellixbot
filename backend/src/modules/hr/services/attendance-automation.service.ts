@@ -17,6 +17,7 @@ import { AttendanceReconciliationService } from './attendance-reconciliation.ser
 import { AttendancePoliciesService } from './attendance-policies.service';
 import { AttendanceVerificationService } from './attendance-verification.service';
 import { AttendanceOperationsService } from './attendance-operations.service';
+import { assertAttendanceCapability } from './attendance-capabilities.helper';
 
 @Injectable()
 export class AttendanceAutomationService implements OnModuleInit, OnModuleDestroy {
@@ -322,7 +323,7 @@ export class AttendanceAutomationService implements OnModuleInit, OnModuleDestro
   }
 
   async getOverview(actorId: string, workspaceId: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings', { workspaceWide: true });
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
     }
