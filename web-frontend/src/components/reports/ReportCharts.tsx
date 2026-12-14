@@ -133,6 +133,7 @@ export function DistributionDonut({
   items: Array<{ label: string; value: number; color: string }>;
   emptyLabel?: string;
 }) {
+  const [activeIdx, setActiveIdx] = useState<number | null>(null);
   const nonZero = (items || []).filter((i) => i.value > 0);
   const total = nonZero.reduce((s, i) => s + i.value, 0);
 
@@ -147,16 +148,20 @@ export function DistributionDonut({
   const radius = 52;
   const circumference = 2 * Math.PI * radius;
   let cumulative = 0;
+  const activeSeg = activeIdx !== null ? nonZero[activeIdx] : undefined;
+  const activePct = activeSeg ? Math.round((activeSeg.value / total) * 100) : null;
 
   return (
     <div className="flex flex-col sm:flex-row items-center gap-5">
       <div className="relative w-36 h-36 shrink-0">
         <svg viewBox="0 0 140 140" className="w-full h-full -rotate-90" role="img" aria-label="Distribution chart">
-          {nonZero.map((seg) => {
+          {nonZero.map((seg, idx) => {
             const pct = seg.value / total;
             const dash = pct * circumference;
             const offset = -cumulative * circumference;
             cumulative += pct;
+            const isHovered = activeIdx === idx;
+            const dimmed = activeIdx !== null && !isHovered;
             return (
               <circle
                 key={seg.label}
@@ -165,30 +170,60 @@ export function DistributionDonut({
                 r={radius}
                 fill="transparent"
                 stroke={seg.color}
-                strokeWidth="14"
+                strokeWidth={isHovered ? 17 : 14}
                 strokeDasharray={`${dash} ${circumference}`}
                 strokeDashoffset={offset}
+                opacity={dimmed ? 0.35 : 1}
+                tabIndex={0}
+                role="img"
+                aria-label={`${seg.label}: ${seg.value} (${Math.round(pct * 100)}%)`}
+                onMouseEnter={() => setActiveIdx(idx)}
+                onMouseLeave={() => setActiveIdx(null)}
+                onFocus={() => setActiveIdx(idx)}
+                onBlur={() => setActiveIdx(null)}
+                className="cursor-pointer transition-[opacity,stroke-width] duration-150 focus:outline-none"
               />
             );
           })}
         </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-xl font-medium tabular-nums text-foreground">{total}</span>
-          <span className="text-xs text-muted-foreground">Total</span>
+        <div
+          className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center"
+          aria-live="polite"
+        >
+          <span className="text-xl font-semibold tabular-nums leading-tight text-foreground">
+            {activeSeg ? activeSeg.value : total}
+          </span>
+          <span className="max-w-[90px] truncate text-[11px] text-muted-foreground">
+            {activeSeg ? `${activePct}% · ${activeSeg.label}` : 'Total'}
+          </span>
         </div>
       </div>
 
-      <div className="flex-1 w-full space-y-2 max-h-40 overflow-y-auto pr-1">
-        {nonZero.map((seg) => {
+      <div className="flex-1 w-full space-y-1 max-h-40 overflow-y-auto pr-1">
+        {nonZero.map((seg, idx) => {
           const pct = Math.round((seg.value / total) * 100);
+          const isHovered = activeIdx === idx;
+          const dimmed = activeIdx !== null && !isHovered;
           return (
-            <div key={seg.label} className="flex items-center justify-between gap-2 text-xs">
+            <div
+              key={seg.label}
+              tabIndex={0}
+              onMouseEnter={() => setActiveIdx(idx)}
+              onMouseLeave={() => setActiveIdx(null)}
+              onFocus={() => setActiveIdx(idx)}
+              onBlur={() => setActiveIdx(null)}
+              className={cn(
+                'flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs transition-[background-color,opacity] duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-ring',
+                isHovered && 'bg-surface-hover',
+                dimmed && 'opacity-55',
+              )}
+            >
               <div className="flex items-center gap-2 min-w-0">
                 <span
                   className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: seg.color }}
                 />
-                <span className="truncate text-foreground">{seg.label}</span>
+                <span className="truncate font-medium text-foreground">{seg.label}</span>
               </div>
               <span className="font-mono tabular-nums text-muted-foreground shrink-0">
                 {seg.value} ({pct}%)

@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import dynamic from 'next/dynamic';
 import {
   BarChart3,
   Briefcase,
@@ -10,6 +11,7 @@ import {
   CalendarOff,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
   Clock,
   CreditCard,
   FileCheck2,
@@ -26,15 +28,26 @@ import {
 import { Button } from '@/components/ui/Button';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useAuth } from '@/lib/auth/AuthContext';
-import { ProjectFormModal } from '@/components/projects/ProjectFormModal';
-import { AddPersonModal } from '@/components/people/AddPersonModal';
-import { CreateDepartmentModal } from '@/components/departments/DepartmentModals';
 import { apiClient } from '@/lib/api/client';
 import { hrApi } from '@/lib/api/hr.api';
-import dynamic from 'next/dynamic';
 
-// The task form is large; it loads the first time it is opened, not with this page
-const AdvancedAddTaskModal = dynamic(() => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal), { ssr: false });
+// Heavy creation modals load only when opened, keeping /dashboard First Load JS lean.
+const AdvancedAddTaskModal = dynamic(
+  () => import('@/components/tasks/AdvancedAddTaskModal').then((m) => m.AdvancedAddTaskModal),
+  { ssr: false },
+);
+const ProjectFormModal = dynamic(
+  () => import('@/components/projects/ProjectFormModal').then((m) => m.ProjectFormModal),
+  { ssr: false },
+);
+const AddPersonModal = dynamic(
+  () => import('@/components/people/AddPersonModal').then((m) => m.AddPersonModal),
+  { ssr: false },
+);
+const CreateDepartmentModal = dynamic(
+  () => import('@/components/departments/DepartmentModals').then((m) => m.CreateDepartmentModal),
+  { ssr: false },
+);
 
 interface QuickActionDef {
   id: string;
@@ -51,7 +64,7 @@ interface QuickActionDef {
 const ACTION_DEFINITIONS: Record<string, QuickActionDef> = {
   create_task: { id: 'create_task', label: 'New task', icon: Plus, requiredPerm: 'task.create', requiredModule: 'tasks', modal: 'task' },
   create_project: { id: 'create_project', label: 'New project', icon: FolderPlus, requiredPerm: 'project.create', requiredModule: 'projects', modal: 'project' },
-  invite_people: { id: 'invite_people', label: 'Add person', icon: UserPlus, requiredAnyPerms: ['workspace.members.invite', 'invitation.create'], modal: 'invite' },
+  invite_people: { id: 'invite_people', label: 'Add member', icon: UserPlus, requiredAnyPerms: ['workspace.members.invite', 'invitation.create'], modal: 'invite' },
   create_department: { id: 'create_department', label: 'New department', icon: Building2, requiredPerm: 'departments.create', requiredModule: 'departments', modal: 'department' },
   add_client: { id: 'add_client', label: 'Clients', icon: Briefcase, requiredPerm: 'clients.create', requiredModule: 'clients', href: '/clients' },
   generate_report: { id: 'generate_report', label: 'Reports', icon: BarChart3, requiredModule: 'reports', requiredPerm: 'reports.view', href: '/reports' },
@@ -76,17 +89,26 @@ const ACTION_DEFINITIONS: Record<string, QuickActionDef> = {
   open_employees: { id: 'open_employees', label: 'Employees', icon: Users, requiredModule: 'employees', requiredPerm: 'employees.view', href: '/attendance/employees' },
 };
 
+const PRIMARY_CTA_CLS =
+  'gap-1.5 text-xs font-semibold bg-brand-gradient text-white shadow-[0_4px_12px_-4px_rgba(109,40,217,0.5)] hover:brightness-110 border-0';
+
 export function DashboardQuickActions({
   actionIds,
   canCheckInOut = false,
   alreadyCheckedIn = false,
   alreadyCheckedOut = false,
+  taskModalOpen: controlledTaskOpen,
+  onTaskModalOpenChange,
+  onNotice,
   onMutated,
 }: {
   actionIds: string[];
   canCheckInOut?: boolean;
   alreadyCheckedIn?: boolean;
   alreadyCheckedOut?: boolean;
+  taskModalOpen?: boolean;
+  onTaskModalOpenChange?: (open: boolean) => void;
+  onNotice?: (msg: { type: 'ok' | 'err'; text: string }) => void;
   onMutated?: () => Promise<void> | void;
 }) {
   const router = useRouter();
@@ -98,12 +120,35 @@ export function DashboardQuickActions({
     isModuleEnabled,
   } = useWorkspace();
 
-  const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const [internalTaskOpen, setInternalTaskOpen] = useState(false);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [deptModalOpen, setDeptModalOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [attBusy, setAttBusy] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
+
+  const taskModalOpen = controlledTaskOpen ?? internalTaskOpen;
+  const setTaskModalOpen = onTaskModalOpenChange ?? setInternalTaskOpen;
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [moreOpen]);
 
   if (!activeWorkspaceId) return null;
 
@@ -131,6 +176,20 @@ export function DashboardQuickActions({
     })
     .slice(0, 6);
 
+  const showAttendanceBtn = actionIds.includes('check_in_out') && canCheckInOut && !alreadyCheckedOut;
+  const attendanceIsPrimary = showAttendanceBtn && !alreadyCheckedIn;
+  const primaryAction = !attendanceIsPrimary ? visibleActions[0] : undefined;
+  const secondaryActions = attendanceIsPrimary ? visibleActions : visibleActions.slice(1);
+
+  const triggerAction = (act: QuickActionDef) => {
+    setMoreOpen(false);
+    if (act.modal === 'task') setTaskModalOpen(true);
+    else if (act.modal === 'project') setProjectModalOpen(true);
+    else if (act.modal === 'invite') setInviteModalOpen(true);
+    else if (act.modal === 'department') setDeptModalOpen(true);
+    else if (act.href) router.push(act.href);
+  };
+
   const handleAttendanceToggle = async () => {
     if (!activeWorkspaceId || attBusy) return;
     try {
@@ -138,29 +197,35 @@ export function DashboardQuickActions({
       setActionMsg(null);
       if (!alreadyCheckedIn) {
         await hrApi.checkIn(activeWorkspaceId);
-        setActionMsg({ type: 'ok', text: 'Checked in.' });
+        const msg = { type: 'ok' as const, text: 'Checked in.' };
+        setActionMsg(msg);
+        onNotice?.(msg);
       } else if (!alreadyCheckedOut) {
         await hrApi.checkOut(activeWorkspaceId);
-        setActionMsg({ type: 'ok', text: 'Checked out.' });
+        const msg = { type: 'ok' as const, text: 'Checked out.' };
+        setActionMsg(msg);
+        onNotice?.(msg);
       }
       await onMutated?.();
     } catch (err: any) {
-      setActionMsg({ type: 'err', text: err?.message || 'Unable to record attendance.' });
+      const msg = { type: 'err' as const, text: err?.message || 'Unable to record attendance.' };
+      setActionMsg(msg);
+      onNotice?.(msg);
     } finally {
       setAttBusy(false);
     }
   };
 
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {actionIds.includes('check_in_out') && canCheckInOut && !alreadyCheckedOut && (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        {showAttendanceBtn && (
           <Button
             size="sm"
-            variant={alreadyCheckedIn ? 'outline' : 'primary'}
+            variant={attendanceIsPrimary ? 'primary' : 'outline'}
             isLoading={attBusy}
             onClick={handleAttendanceToggle}
-            className="gap-1.5 text-xs"
+            className={attendanceIsPrimary ? PRIMARY_CTA_CLS : 'gap-1.5 text-xs'}
           >
             {alreadyCheckedIn ? (
               <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -171,34 +236,81 @@ export function DashboardQuickActions({
           </Button>
         )}
 
-        {visibleActions.map((act, idx) => {
-          const Icon = act.icon;
-          const isPrimary = idx === 0 && !actionIds.includes('check_in_out');
-          return (
+        {secondaryActions.length === 1 && !showAttendanceBtn ? (
+          (() => {
+            const act = secondaryActions[0];
+            const Icon = act.icon;
+            return (
+              <Button
+                key={act.id}
+                size="sm"
+                variant="outline"
+                onClick={() => triggerAction(act)}
+                className="gap-1.5 text-xs"
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                <span>{act.label}</span>
+              </Button>
+            );
+          })()
+        ) : secondaryActions.length > 0 ? (
+          <div ref={moreRef} className="relative">
             <Button
-              key={act.id}
               size="sm"
-              variant={isPrimary ? 'primary' : 'outline'}
-              onClick={() => {
-                if (act.modal === 'task') setTaskModalOpen(true);
-                else if (act.modal === 'project') setProjectModalOpen(true);
-                else if (act.modal === 'invite') setInviteModalOpen(true);
-                else if (act.modal === 'department') setDeptModalOpen(true);
-                else if (act.href) router.push(act.href);
-              }}
-              className="gap-1.5 text-xs"
+              variant="outline"
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((v) => !v)}
+              className="gap-1 text-xs"
             >
-              <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-              <span>{act.label}</span>
+              <span>Quick actions</span>
+              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.5} />
             </Button>
-          );
-        })}
+            {moreOpen && (
+              <div
+                role="menu"
+                aria-label="Quick actions"
+                className="animate-menu-in absolute right-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-border bg-surface-elevated p-1 text-xs shadow-popover"
+              >
+                {secondaryActions.map((act) => {
+                  const Icon = act.icon;
+                  return (
+                    <button
+                      key={act.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => triggerAction(act)}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-foreground transition-colors hover:bg-surface-hover cursor-pointer"
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+                      <span className="truncate">{act.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {primaryAction && (
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => triggerAction(primaryAction)}
+            title={primaryAction.id === 'create_task' ? 'New task (N)' : primaryAction.label}
+            className={PRIMARY_CTA_CLS}
+          >
+            <primaryAction.icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            <span>{primaryAction.label}</span>
+          </Button>
+        )}
       </div>
 
-      {actionMsg && (
+      {!onNotice && actionMsg && (
         <p
+          role="status"
           className={`text-xs font-medium ${
-            actionMsg.type === 'ok' ? 'text-success' : 'text-destructive'
+            actionMsg.type === 'ok' ? 'text-success-ink' : 'text-destructive-ink'
           }`}
         >
           {actionMsg.text}
@@ -207,7 +319,7 @@ export function DashboardQuickActions({
 
       {taskModalOpen && (
         <AdvancedAddTaskModal
-          isOpen={taskModalOpen}
+          isOpen
           onClose={() => setTaskModalOpen(false)}
           workspaceId={activeWorkspaceId}
           sourceModule="DASHBOARD"
@@ -220,7 +332,7 @@ export function DashboardQuickActions({
 
       {projectModalOpen && (
         <ProjectFormModal
-          isOpen={projectModalOpen}
+          isOpen
           onClose={() => setProjectModalOpen(false)}
           workspaceId={activeWorkspaceId}
           currentUserId={user?.id}
@@ -234,7 +346,7 @@ export function DashboardQuickActions({
 
       {inviteModalOpen && (
         <AddPersonModal
-          isOpen={inviteModalOpen}
+          isOpen
           onClose={() => setInviteModalOpen(false)}
           workspaceId={activeWorkspaceId}
           onInvited={() => {
@@ -245,7 +357,7 @@ export function DashboardQuickActions({
 
       {deptModalOpen && (
         <CreateDepartmentModal
-          isOpen={deptModalOpen}
+          isOpen
           onClose={() => setDeptModalOpen(false)}
           onCreate={async (payload) => {
             await apiClient(`/workspaces/${activeWorkspaceId}/departments`, {
@@ -257,6 +369,6 @@ export function DashboardQuickActions({
           }}
         />
       )}
-    </div>
+    </>
   );
 }

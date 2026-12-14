@@ -9,9 +9,9 @@ export function Badge({ className, variant = 'default', ...props }: BadgeProps) 
   const variants = {
     default: 'bg-surface-hover text-foreground border-border',
     secondary: 'bg-muted text-muted-foreground border-border',
-    success: 'bg-success/10 text-success border-success/20',
-    warning: 'bg-warning/10 text-warning border-warning/25',
-    destructive: 'bg-destructive/10 text-destructive border-destructive/25',
+    success: 'bg-success/10 text-success-ink border-success/25',
+    warning: 'bg-warning/10 text-warning-ink border-warning/30',
+    destructive: 'bg-destructive/10 text-destructive-ink border-destructive/25',
     outline: 'bg-transparent text-muted-foreground border-border',
   };
 

@@ -92,7 +92,7 @@ describe('P2-1 /workspaces only shows actions the person can use', () => {
 
 describe('P2-2 the My work dashboard opens the list it counted', () => {
   it('links the open-work card to mineMode MY_WORK', () => {
-    assert.match(src('components/dashboards/DashboardRoleViews.tsx'), /href="\/my-tasks\?mine=MY_WORK"/);
+    assert.match(src('components/dashboards/CustomizableDashboardCanvas.tsx'), /href="\/my-tasks\?mine=MY_WORK"/);
     assert.match(src('components/tasks/WorkspaceTasksHub.tsx'), /key: 'MY_WORK'/);
   });
 });

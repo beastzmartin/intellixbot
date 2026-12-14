@@ -1,10 +1,20 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { cn } from '@/lib/utils';
 import { VelocityTrendChart, DistributionDonut } from '@/components/reports/ReportCharts';
+import { StatusPill } from '@/components/workspace-ui/StatusPill';
+import { projectHealthToken, type StatusToken } from '@/lib/ui/status-tokens';
 
 export { VelocityTrendChart, DistributionDonut };
+
+function shortDay(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return iso;
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(
+    new Date(Date.UTC(y, m - 1, d)),
+  );
+}
 
 export function HorizontalComparisonBars({
   items,
@@ -40,7 +50,7 @@ export function HorizontalComparisonBars({
             </div>
             <div className="h-1.5 rounded-full bg-muted overflow-hidden">
               <div
-                className="h-full rounded-full"
+                className="h-full rounded-full transition-[width] duration-200 ease-out"
                 style={{
                   width: `${Math.max(pct, item.value > 0 ? 3 : 0)}%`,
                   backgroundColor: item.color || 'var(--primary)',
@@ -59,6 +69,8 @@ export function AttendanceDailyTrendBars({
 }: {
   data: Array<{ date: string; present: number; late: number; onLeave: number; absent: number }>;
 }) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
   if (!data || data.length === 0) {
     return (
       <div className="h-44 flex items-center justify-center text-xs text-muted-foreground border border-dashed border-border rounded-lg">
@@ -71,32 +83,59 @@ export function AttendanceDailyTrendBars({
     1,
     ...data.map((d) => d.present + d.late + d.onLeave + d.absent),
   );
+  const totals = data.reduce(
+    (acc, d) => ({
+      present: acc.present + d.present,
+      late: acc.late + d.late,
+      onLeave: acc.onLeave + d.onLeave,
+      absent: acc.absent + d.absent,
+    }),
+    { present: 0, late: 0, onLeave: 0, absent: 0 },
+  );
+  const activeDay = hoveredIdx !== null ? data[hoveredIdx] : null;
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-xs bg-success inline-block" /> Present
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-xs bg-warning inline-block" /> Late
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-xs bg-info inline-block" /> On leave
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-xs bg-destructive inline-block" /> Absent
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-xs bg-success inline-block" aria-hidden="true" /> Present
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-xs bg-warning inline-block" aria-hidden="true" /> Late
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-xs bg-info inline-block" aria-hidden="true" /> On leave
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-xs bg-destructive inline-block" aria-hidden="true" /> Absent
+          </span>
+        </div>
+        <span className="font-mono text-xs tabular-nums text-foreground" aria-live="polite">
+          {activeDay
+            ? `${shortDay(activeDay.date)} · ${activeDay.present} present · ${activeDay.late} late · ${activeDay.onLeave} leave · ${activeDay.absent} absent`
+            : `${totals.present} present · ${totals.late} late · ${totals.onLeave} leave · ${totals.absent} absent (${data.length}d)`}
         </span>
       </div>
       <div className="h-44 flex items-end gap-2 border-b border-border pb-1.5">
-        {data.map((day) => {
+        {data.map((day, idx) => {
           const total = day.present + day.late + day.onLeave + day.absent;
           const heightPct = total > 0 ? Math.max(10, Math.round((total / maxTotal) * 100)) : 2;
+          const isHovered = hoveredIdx === idx;
           return (
             <div
               key={day.date}
-              className="flex-1 h-full flex flex-col justify-end items-center"
-              title={`${day.date}: ${day.present} present, ${day.late} late, ${day.onLeave} leave, ${day.absent} absent`}
+              tabIndex={0}
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onMouseLeave={() => setHoveredIdx(null)}
+              onFocus={() => setHoveredIdx(idx)}
+              onBlur={() => setHoveredIdx(null)}
+              className={cn(
+                'flex-1 h-full flex flex-col justify-end items-center rounded-t px-0.5 transition-colors duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-ring',
+                isHovered && 'bg-surface-hover/60',
+              )}
+              title={`${shortDay(day.date)}: ${day.present} present, ${day.late} late, ${day.onLeave} leave, ${day.absent} absent`}
+              aria-label={`${shortDay(day.date)}: ${day.present} present, ${day.late} late, ${day.onLeave} on leave, ${day.absent} absent`}
             >
               <div
                 className="w-full max-w-[24px] rounded-t-xs overflow-hidden flex flex-col-reverse bg-muted"
@@ -138,19 +177,12 @@ export function AttendanceDailyTrendBars({
   );
 }
 
-const HEALTH_STYLE: Record<string, { label: string; cls: string }> = {
-  ON_TRACK: { label: 'On track', cls: 'bg-success/10 text-success border-success/20' },
-  AT_RISK: { label: 'At risk', cls: 'bg-warning/10 text-warning border-warning/25' },
-  DELAYED: { label: 'Delayed', cls: 'bg-destructive/10 text-destructive border-destructive/25' },
-  COMPLETED: { label: 'Completed', cls: 'bg-surface-active text-foreground border-border' },
-  ON_HOLD: { label: 'On hold', cls: 'bg-muted text-muted-foreground border-border' },
+const FALLBACK_HEALTH: Record<string, StatusToken> = {
+  ON_HOLD: { label: 'On hold', tone: 'neutral' },
 };
 
 export function ProjectHealthPill({ health }: { health?: string }) {
-  const cfg = HEALTH_STYLE[(health || 'ON_TRACK').toUpperCase()] || HEALTH_STYLE.ON_TRACK;
-  return (
-    <span className={cn('inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-medium border', cfg.cls)}>
-      {cfg.label}
-    </span>
-  );
+  const key = (health || 'ON_TRACK').toUpperCase();
+  const tok = FALLBACK_HEALTH[key] || projectHealthToken(key) || { label: 'On track', tone: 'success' };
+  return <StatusPill tone={tok.tone} label={tok.label} />;
 }

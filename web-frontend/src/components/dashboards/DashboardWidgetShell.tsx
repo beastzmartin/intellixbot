@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { AlertCircle, ArrowUpRight, Info, ShieldAlert } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { PageHeaderSkeleton, FilterBarSkeleton, TabsSkeleton } from '@/components/workspace-ui/Skeletons';
 import { cn } from '@/lib/utils';
 import { canOpenRoute } from '@/lib/workspace/route-access';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
@@ -145,7 +146,7 @@ export function DashboardSection({
   return (
     <Card
       data-widget-id={widgetId}
-      className={cn('rounded-xl border border-border bg-surface shadow-card flex flex-col', className)}
+      className={cn('rounded-[14px] border border-border bg-surface shadow-card flex flex-col', className)}
     >
       <CardHeader className="px-5 py-3.5 border-b border-border flex flex-row items-center justify-between gap-3">
         <div className="min-w-0">
@@ -181,7 +182,7 @@ export function DashboardSection({
       </CardHeader>
       <CardContent className="p-5 flex-1">
         {error ? (
-          <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive flex items-center gap-2">
+          <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive-ink flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
             <span>{error}</span>
           </div>
@@ -212,14 +213,14 @@ export function DashboardUnavailableBanner({
   return (
     <div
       className={cn(
-        'rounded-xl border px-4 py-3 flex items-start gap-2.5 text-xs',
+        'rounded-[14px] border px-4 py-3 flex items-start gap-2.5 text-xs',
         tone === 'warning'
-          ? 'border-warning/30 bg-warning/5 text-foreground'
+          ? 'border-warning/30 bg-warning/10 text-foreground'
           : 'border-border bg-surface text-muted-foreground',
       )}
     >
       <Icon
-        className={cn('h-4 w-4 shrink-0 mt-0.5', tone === 'warning' ? 'text-warning' : 'text-muted-foreground')}
+        className={cn('h-4 w-4 shrink-0 mt-0.5', tone === 'warning' ? 'text-warning-ink' : 'text-muted-foreground')}
         strokeWidth={1.5}
       />
       <div className="space-y-0.5">
@@ -233,18 +234,32 @@ export function DashboardUnavailableBanner({
 export function DashboardLoadingGrid() {
   return (
     <div className="space-y-4" aria-busy="true" aria-label="Loading dashboard">
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4 xl:gap-4">
         {[1, 2, 3, 4].map((i) => (
-          <Skeleton key={i} className="h-24 w-full rounded-xl" />
+          <Skeleton key={i} className="h-[104px] sm:h-[116px] w-full rounded-[14px]" />
         ))}
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <Skeleton className="h-72 lg:col-span-8 rounded-xl" />
-        <Skeleton className="h-72 lg:col-span-4 rounded-xl" />
+        <Skeleton className="h-72 lg:col-span-8 rounded-[14px]" />
+        <Skeleton className="h-72 lg:col-span-4 rounded-[14px]" />
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Skeleton className="h-60 rounded-xl" />
-        <Skeleton className="h-60 rounded-xl" />
+        <Skeleton className="h-60 rounded-[14px]" />
+        <Skeleton className="h-60 rounded-[14px]" />
+      </div>
+    </div>
+  );
+}
+
+export function DashboardPageSkeleton() {
+  return (
+    <div role="status" aria-live="polite" aria-busy="true" className="space-y-4">
+      <span className="sr-only">Loading dashboard</span>
+      <div aria-hidden="true" className="space-y-4">
+        <PageHeaderSkeleton actions={3} />
+        <TabsSkeleton tabs={4} />
+        <FilterBarSkeleton />
+        <DashboardLoadingGrid />
       </div>
     </div>
   );

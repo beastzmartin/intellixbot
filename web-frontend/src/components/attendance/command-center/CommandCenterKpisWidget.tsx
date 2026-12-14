@@ -38,24 +38,41 @@ function MetricCard({
   tooltip?: string;
   onClick?: () => void;
 }) {
-  const toneRing =
+  const toneStyle =
     tone === 'success'
-      ? 'border-l-2 border-l-success'
+      ? {
+          card: 'border-emerald-200/80 from-emerald-50 dark:border-emerald-400/20 dark:from-emerald-500/[0.12]',
+          bar: 'bg-emerald-500',
+        }
       : tone === 'warning'
-        ? 'border-l-2 border-l-warning'
+        ? {
+            card: 'border-amber-200/80 from-amber-50 dark:border-amber-400/20 dark:from-amber-500/[0.12]',
+            bar: 'bg-amber-500',
+          }
         : tone === 'danger'
-          ? 'border-l-2 border-l-destructive'
+          ? {
+              card: 'border-rose-200/80 from-rose-50 dark:border-rose-400/20 dark:from-rose-500/[0.12]',
+              bar: 'bg-rose-500',
+            }
           : tone === 'info'
-            ? 'border-l-2 border-l-primary'
-            : '';
+            ? {
+                card: 'border-indigo-200/80 from-indigo-50 dark:border-indigo-400/20 dark:from-indigo-500/[0.12]',
+                bar: 'bg-indigo-500',
+              }
+            : {
+                card: 'border-border from-muted/40 dark:from-surface-elevated/40',
+                bar: 'bg-border-strong',
+              };
 
   const Wrapper = onClick ? 'button' : 'div';
   return (
     <Wrapper
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`text-left bg-surface border border-border rounded-xl p-3.5 shadow-xs transition-colors ${toneRing} ${
-        onClick ? 'hover:bg-surface-hover cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring' : ''
+      className={`group relative overflow-hidden text-left bg-surface bg-gradient-to-br to-transparent border rounded-[14px] p-3.5 shadow-card ${toneStyle.card} ${
+        onClick
+          ? 'transition-[box-shadow,transform] duration-150 ease-unslop hover:-translate-y-px hover:shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+          : ''
       }`}
     >
       <div className="flex items-center justify-between gap-1">
@@ -66,8 +83,9 @@ function MetricCard({
           </span>
         )}
       </div>
-      <div className="mt-1.5 text-xl font-semibold text-foreground tabular-nums leading-tight">{value}</div>
+      <div className="mt-1.5 text-xl font-bold text-foreground tabular-nums leading-tight">{value}</div>
       {sublabel && <div className="mt-1 text-[11px] text-muted-foreground tabular-nums truncate">{sublabel}</div>}
+      <span aria-hidden className={`absolute inset-x-0 bottom-0 h-0.5 opacity-40 transition-opacity duration-150 group-hover:opacity-80 ${toneStyle.bar}`} />
     </Wrapper>
   );
 }
@@ -82,7 +100,7 @@ export function CommandCenterKpisWidget({
     return (
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         {Array.from({ length: 6 }).map((_, i) => (
-          <div key={i} className="h-24 bg-muted/40 border border-border rounded-xl animate-pulse" />
+          <div key={i} className="h-24 bg-muted/40 border border-border rounded-[14px] animate-pulse" />
         ))}
       </div>
     );
@@ -173,7 +191,7 @@ export function CommandCenterKpisWidget({
             onClick={() => onSelectLiveFilter?.('REMOTE')}
             className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground"
           >
-            <Globe className="w-3.5 h-3.5 text-primary" />
+            <Globe className="w-3.5 h-3.5 text-primary-ink" />
             <span>Remote / WFH:</span>
             <strong className="font-semibold text-foreground tabular-nums">{summary.remoteAndWfhEmployees}</strong>
           </button>
@@ -183,7 +201,7 @@ export function CommandCenterKpisWidget({
             onClick={() => onSelectLiveFilter?.('FIELD')}
             className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground"
           >
-            <MapPin className="w-3.5 h-3.5 text-primary" />
+            <MapPin className="w-3.5 h-3.5 text-primary-ink" />
             <span>Field:</span>
             <strong className="font-semibold text-foreground tabular-nums">{summary.fieldEmployees}</strong>
           </button>
@@ -203,7 +221,7 @@ export function CommandCenterKpisWidget({
             onClick={() => onSelectLiveFilter?.('PENDING_VERIFICATION')}
             className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground"
           >
-            <ShieldAlert className="w-3.5 h-3.5 text-warning" />
+            <ShieldAlert className="w-3.5 h-3.5 text-warning-ink" />
             <span>Pending reviews:</span>
             <strong className="font-semibold text-foreground tabular-nums">{summary.pendingVerification}</strong>
           </button>
@@ -213,7 +231,7 @@ export function CommandCenterKpisWidget({
             onClick={() => onSelectLiveFilter?.('MISSING_PUNCH')}
             className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground"
           >
-            <AlertTriangle className="w-3.5 h-3.5 text-destructive" />
+            <AlertTriangle className="w-3.5 h-3.5 text-destructive-ink" />
             <span>Missing punches:</span>
             <strong className="font-semibold text-foreground tabular-nums">{summary.missingPunches}</strong>
           </button>
@@ -229,7 +247,7 @@ export function CommandCenterKpisWidget({
 
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
           <span className="inline-flex items-center gap-1.5 text-muted-foreground" title={sem.scheduleAdherence?.definition}>
-            <CheckCircle2 className="w-3.5 h-3.5 text-success" />
+            <CheckCircle2 className="w-3.5 h-3.5 text-success-ink" />
             <span>Adherence:</span>
             <strong className="font-semibold text-foreground tabular-nums">{adherenceStr}</strong>
           </span>
@@ -241,19 +259,19 @@ export function CommandCenterKpisWidget({
             </strong>
           </span>
           <span className="inline-flex items-center gap-1.5 text-muted-foreground" title={sem.approvedOvertimeHours?.definition}>
-            <Timer className="w-3.5 h-3.5 text-primary" />
+            <Timer className="w-3.5 h-3.5 text-primary-ink" />
             <span>Approved OT:</span>
             <strong className="font-semibold text-foreground tabular-nums">
               {summary.approvedOvertimeHours}h
             </strong>
             {summary.rawOvertimeHours > summary.approvedOvertimeHours && (
-              <span className="text-[11px] text-warning tabular-nums">
+              <span className="text-[11px] text-warning-ink tabular-nums">
                 ({summary.rawOvertimeHours}h raw)
               </span>
             )}
           </span>
           {summary.pendingOfflineSync > 0 && (
-            <span className="inline-flex items-center gap-1 text-warning tabular-nums">
+            <span className="inline-flex items-center gap-1 text-warning-ink tabular-nums">
               <Coffee className="w-3.5 h-3.5" />
               {summary.pendingOfflineSync} offline conflict{summary.pendingOfflineSync === 1 ? '' : 's'}
             </span>
