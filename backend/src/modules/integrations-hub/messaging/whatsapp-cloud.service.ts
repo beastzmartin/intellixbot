@@ -570,6 +570,9 @@ export class WhatsAppCloudService implements OnModuleInit {
       workspaceId: string;
       previewUrl?: boolean;
       maxLength?: number;
+      /** A ready Meta `interactive` object, sent instead of the text. */
+      interactive?: Record<string, unknown>;
+      contextMessageId?: string;
     },
   ): Promise<RoutedResult> {
     const providerKey = `WORKSPACE_WHATSAPP:${c.id}`;
@@ -639,8 +642,10 @@ export class WhatsAppCloudService implements OnModuleInit {
           messaging_product: 'whatsapp',
           recipient_type: 'individual',
           to: digits,
-          type: 'text',
-          text: { preview_url: Boolean(params.previewUrl), body: bodyText },
+          ...(params.interactive
+            ? { type: 'interactive', interactive: params.interactive }
+            : { type: 'text', text: { preview_url: Boolean(params.previewUrl), body: bodyText } }),
+          ...(params.contextMessageId ? { context: { message_id: params.contextMessageId } } : {}),
         }),
       });
       const id = body?.messages?.[0]?.id ? String(body.messages[0].id) : undefined;

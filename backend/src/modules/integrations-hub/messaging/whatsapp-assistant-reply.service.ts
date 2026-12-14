@@ -11,6 +11,7 @@ import { parseJson } from '../core/hub-util';
 import {
   AssistantTransportFlags,
   DEFAULT_MAX_CLOCK_SKEW_MS,
+  DispatchPolicyEvaluation,
   WhatsAppAssistantPolicyService,
 } from './whatsapp-assistant-policy.service';
 import {
@@ -20,8 +21,9 @@ import {
   Phase2ReplyTransport,
   TRUSTED_AUTHENTICITY,
 } from './whatsapp-assistant.types';
-import { WhatsAppAssistantBillingService } from './whatsapp-assistant-billing.service';
+import { WhatsAppAssistantSendsService } from './whatsapp-assistant-sends.service';
 import { WhatsAppCloudService } from './whatsapp-cloud.service';
+import { INTERACTIVE_REFUSED, toInteractive } from './whatsapp-message';
 
 const WINDOW_TTL_SECONDS = 48 * 3600;
 const REPLY_LOCK_TTL_SECONDS = 24 * 3600;
@@ -42,6 +44,7 @@ interface StoredReplyRecord {
 export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
   private readonly logger = new Logger(WhatsAppAssistantReplyService.name);
   private readonly memoryWindows = new Map<string, number>();
+  private readonly interactiveOffUntil = new Map<string, number>();
   private readonly memoryReplies = new Map<string, StoredReplyRecord>();
 
   constructor(
@@ -53,7 +56,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     @Optional() private readonly phoneService?: PhoneService,
     @Optional() private readonly redis?: RedisService,
     @Optional() private readonly messageLog?: MessageLogService,
-    @Optional() private readonly billing?: WhatsAppAssistantBillingService,
+    @Optional() private readonly sends?: WhatsAppAssistantSendsService,
   ) {}
 
   async recordTrustedInboundTimestamp(
@@ -259,8 +262,8 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       };
     }
 
-    // 5. Reserve the monthly limit and the money before anything leaves
-    const reserved = await this.billing
+    // 5. Count it against the monthly limit before anything leaves
+    const reserved = await this.sends
       ?.reserve({
         logicalKey: intent.logicalReplyKey,
         channel: intent.channel,
@@ -287,72 +290,34 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       };
     }
 
-    // Interactive is disabled until verified; Phase 1 sends one text reply and never both.
-    let outcome: AssistantSendOutcome;
-
-    if (intent.channel.kind === 'PLATFORM') {
-      const res = await this.intellix.sendTextMessage(`+${digits}`, bodyText, {
-        correlationId: intent.correlationId || 'wa-assistant',
-        // Always from the number the person wrote to
-        phoneNumberId: intent.channel.receiverPhoneId,
-        previewUrl: intent.previewUrl,
-        maxLength: flags.maxTextLength,
-      });
-
-      await this.messageLog
-        ?.record({
-          channel: 'WHATSAPP',
-          category: 'ASSISTANT_SESSION',
-          recipient: digits,
-          template: 'session_text',
-          status: res.status === 'REJECTED' ? 'FAILED' : res.status,
-          providerMessageId: res.providerMessageId,
-          errorCode: res.errorCode,
-          errorMessage: res.errorMessage,
-          workspaceId: intent.workspaceId ?? null,
-          settled: Boolean(reserved),
-        })
-        .catch(() => undefined);
-
-      outcome = this.mapProviderResult(
-        intent.logicalReplyKey,
-        recheckPolicy.decision,
-        res.success,
-        res.status,
-        res.providerMessageId,
-        res.errorCode,
-        res.errorMessage,
+    // Buttons and lists only while the platform has them enabled, and not to a number that just refused them
+    const rich =
+      recheckPolicy.decision === 'SESSION_INTERACTIVE' &&
+      intent.interactive &&
+      (this.interactiveOffUntil.get(intent.channel.receiverPhoneId) ?? 0) < Date.now()
+        ? toInteractive(intent.interactive)
+        : null;
+    const send = (interactive: Record<string, unknown> | null) =>
+      this.dispatch(
+        intent,
+        recheckChannel.connection,
+        digits,
+        bodyText,
+        flags,
+        recheckPolicy,
+        interactive,
       );
-    } else {
-      const conn = recheckChannel.connection!;
-      const res = await this.whatsappCloud.sendSessionText(conn, {
-        toPhone: digits,
-        text: bodyText,
-        workspaceId: intent.channel.workspaceId,
-        previewUrl: intent.previewUrl,
-        maxLength: flags.maxTextLength,
-      });
-
-      const mappedStatus = res.success
-        ? 'ACCEPTED'
-        : res.status === 'TIMEOUT'
-          ? 'UNKNOWN'
-          : res.status === 'CONFIGURATION_ERROR'
-            ? 'CONFIGURATION_ERROR'
-            : 'REJECTED';
-
-      outcome = this.mapProviderResult(
-        intent.logicalReplyKey,
-        recheckPolicy.decision,
-        res.success,
-        mappedStatus,
-        res.providerMessageId,
-        res.errorCode,
-        res.errorMessage,
+    let outcome = await send(rich);
+    if (rich && outcome.status !== 'ACCEPTED' && INTERACTIVE_REFUSED.has(outcome.errorCode || '')) {
+      // A definite refusal: nothing went out. Say the same as text, and do not try buttons again for a while.
+      this.interactiveOffUntil.set(intent.channel.receiverPhoneId, Date.now() + 3600_000);
+      this.logger.warn(
+        `Interactive messages refused (${outcome.errorCode}); using text for an hour.`,
       );
+      outcome = await send(null);
     }
 
-    if (reserved?.ok) await this.billing!.settle(reserved.send, outcome);
+    if (reserved?.ok) await this.sends!.settle(reserved.send, outcome);
 
     // 6. Persist claim outcome: ACCEPTED and UNKNOWN lock against duplicate sends; definitive REJECTED/SUPPRESSED releases.
     if (outcome.status === 'ACCEPTED') {
@@ -369,6 +334,79 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     }
 
     return outcome;
+  }
+
+  /** One provider call. Platform replies leave from the number the person wrote to, workspace replies from theirs. */
+  private async dispatch(
+    intent: AssistantOutboundIntent,
+    connection: IntegrationConnection | undefined,
+    digits: string,
+    text: string,
+    flags: AssistantTransportFlags,
+    policy: DispatchPolicyEvaluation,
+    interactive: Record<string, unknown> | null,
+  ): Promise<AssistantSendOutcome> {
+    const shared = {
+      previewUrl: intent.previewUrl,
+      maxLength: flags.maxTextLength,
+      ...(interactive ? { interactive } : {}),
+      // Quoting is part of the same provider capability, so it follows the same switch
+      ...(flags.interactiveEnabled && intent.contextMessageId
+        ? { contextMessageId: intent.contextMessageId }
+        : {}),
+    };
+    if (intent.channel.kind === 'PLATFORM') {
+      const res = await this.intellix.sendTextMessage(`+${digits}`, text, {
+        correlationId: intent.correlationId || 'wa-assistant',
+        phoneNumberId: intent.channel.receiverPhoneId,
+        ...shared,
+      });
+      await this.messageLog
+        ?.record({
+          channel: 'WHATSAPP',
+          category: 'ASSISTANT_SESSION',
+          recipient: digits,
+          template: 'session_text',
+          status: res.status === 'REJECTED' ? 'FAILED' : res.status,
+          providerMessageId: res.providerMessageId,
+          errorCode: res.errorCode,
+          errorMessage: res.errorMessage,
+          workspaceId: intent.workspaceId ?? null,
+          settled: true, // Assistant replies are never charged or metered
+        })
+        .catch(() => undefined);
+      return this.mapProviderResult(
+        intent.logicalReplyKey,
+        policy.decision,
+        res.success,
+        res.status,
+        res.providerMessageId,
+        res.errorCode,
+        res.errorMessage,
+      );
+    }
+    const res = await this.whatsappCloud.sendSessionText(connection!, {
+      toPhone: digits,
+      text,
+      workspaceId: intent.channel.workspaceId,
+      ...shared,
+    });
+    const status = res.success
+      ? 'ACCEPTED'
+      : res.status === 'TIMEOUT'
+        ? 'UNKNOWN'
+        : res.status === 'CONFIGURATION_ERROR'
+          ? 'CONFIGURATION_ERROR'
+          : 'REJECTED';
+    return this.mapProviderResult(
+      intent.logicalReplyKey,
+      policy.decision,
+      res.success,
+      status,
+      res.providerMessageId,
+      res.errorCode,
+      res.errorMessage,
+    );
   }
 
   private mapProviderResult(

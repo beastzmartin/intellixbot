@@ -1,9 +1,23 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import type { WhatsAppInboundEvent } from '@prisma/client';
-import { normalizeTimeZone } from '../../../common/utils/timezone-date.util';
 import { PrismaService } from '../../../core/database/prisma.service';
-import { AssistantRoute, REPLIES, routeMessage, plainName } from './whatsapp-assistant-router';
+import {
+  AssistantLanguage,
+  detectLanguage,
+  inLanguage,
+  isLanguage,
+  language,
+  tr,
+} from './whatsapp-assistant-language';
+import {
+  AssistantRoute,
+  plainName,
+  REPLIES,
+  routeMessage,
+  routeTap,
+} from './whatsapp-assistant-router';
+import { Place, WhatsAppAssistantWorkspaceService } from './whatsapp-assistant-workspace.service';
 import {
   AssistantChannelContext,
   AssistantInput,
@@ -15,12 +29,13 @@ import {
   WHATSAPP_ASSISTANT_INPUT_HANDLER,
 } from './whatsapp-assistant.types';
 import { WhatsAppAssistantPolicyService } from './whatsapp-assistant-policy.service';
-import { WhatsAppAssistantBillingService } from './whatsapp-assistant-billing.service';
+import { WhatsAppAssistantSendsService } from './whatsapp-assistant-sends.service';
+import { WhatsAppAssistantSettingsService } from './whatsapp-assistant-settings.service';
 import { WhatsAppAssistantDraftingService } from './whatsapp-assistant-drafting.service';
 import { WhatsAppAssistantQuotaService } from './whatsapp-assistant-quota.service';
 import { EligibleWorkspace, WhatsAppIdentityService } from './whatsapp-identity.service';
 import { MediaError, WhatsAppMediaService } from './whatsapp-media.service';
-import { WhatsAppSessionService, WorkspaceSelection } from './whatsapp-session.service';
+import { Awaiting, WhatsAppSessionService, WorkspaceSelection } from './whatsapp-session.service';
 
 export interface EventOutcome {
   status: 'PROCESSED' | 'IGNORED' | 'FAILED';
@@ -56,6 +71,29 @@ const DRAFT_COMMANDS: ReadonlySet<string> = new Set([
   'EDIT',
   'RESUME',
   'ACK',
+  'TO_TASK',
+]);
+/** What a voice note may ask for directly. Nobody opts out, cancels or confirms by being misheard. */
+const SPOKEN: ReadonlySet<string> = new Set([
+  'CONTENT',
+  'LIST',
+  'MY_IDEAS',
+  'TASK_REF',
+  'EDIT',
+  'GREETING',
+  'MENU',
+  'HELP',
+]);
+/** Requests that wait while the person chooses a workspace. */
+const HOLDABLE: ReadonlySet<string> = new Set([
+  'CONTENT',
+  'LIST',
+  'MY_IDEAS',
+  'TASK_REF',
+  'NEW',
+  'EDIT',
+  'GREETING',
+  'MENU',
 ]);
 
 const say = (purpose: AssistantReplyPurpose, text: string): AssistantReplyDraft => ({
@@ -77,8 +115,10 @@ export class WhatsAppAssistantConversationService {
     private readonly media: WhatsAppMediaService,
     private readonly policy: WhatsAppAssistantPolicyService,
     private readonly quota: WhatsAppAssistantQuotaService,
-    private readonly billing: WhatsAppAssistantBillingService,
+    private readonly sends: WhatsAppAssistantSendsService,
+    private readonly settings: WhatsAppAssistantSettingsService,
     private readonly drafts: WhatsAppAssistantDraftingService,
+    private readonly views: WhatsAppAssistantWorkspaceService,
     @Optional()
     @Inject(WHATSAPP_ASSISTANT_INPUT_HANDLER)
     private readonly handler?: AssistantInputHandler,
@@ -95,10 +135,52 @@ export class WhatsAppAssistantConversationService {
     channel: AssistantChannelContext,
     userId: string,
   ): Promise<EventOutcome> {
+    const outcome = await inLanguage(await this.languageOf(event, channel, userId), () =>
+      this.respond(event, channel, userId),
+    );
+    // What a short answer will refer to from now on
+    const reply = outcome.reply;
+    if (reply?.numbered && reply.interactive)
+      await this.sessions.showOptions(
+        channel,
+        userId,
+        reply.interactive.options.map((o) => o.id),
+      );
+    else if (reply && ['DRAFT_PREVIEW', 'CLARIFY', 'WORKSPACE_PROMPT'].includes(reply.purpose))
+      await this.sessions.clearOptions(channel, userId);
+    if (reply?.awaits) await this.sessions.await(channel, userId, reply.awaits);
+    return outcome;
+  }
+
+  /** The language of this message, else of the conversation, else of the account. */
+  private async languageOf(
+    event: WhatsAppInboundEvent,
+    channel: AssistantChannelContext,
+    userId: string,
+  ): Promise<AssistantLanguage> {
+    const said = event.replyId ? null : detectLanguage(event.normalizedText ?? event.text);
+    if (said) {
+      await this.sessions.setLanguage(channel, userId, said);
+      return said;
+    }
+    const before = await this.sessions.language(channel, userId);
+    if (before) return before;
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { locale: true },
+    });
+    return user?.locale?.toLowerCase().startsWith('hi') ? 'hi' : 'en';
+  }
+
+  private async respond(
+    event: WhatsAppInboundEvent,
+    channel: AssistantChannelContext,
+    userId: string,
+  ): Promise<EventOutcome> {
     // Reactions, system notices and the like are not messages to answer
     if (!ANSWERABLE_TYPES.has(event.messageType || ''))
       return { status: 'IGNORED', note: 'NOT_A_MESSAGE' };
-    const typed = this.route(event);
+    let typed = this.route(event);
 
     // Consent comes first: it works for every verified sender, whatever their workspaces are
     if (typed?.type === 'STOP' || typed?.type === 'START') {
@@ -129,7 +211,7 @@ export class WhatsAppAssistantConversationService {
       const asked =
         channel.kind === 'PLATFORM' &&
         typed !== null &&
-        (['HELP', 'WORKSPACE', 'MY_TASKS'].includes(typed.type) ||
+        (['GREETING', 'MENU', 'HELP', 'WORKSPACE', 'LIST', 'NEW'].includes(typed.type) ||
           (typed.type === 'CONTENT' && typed.intentHint !== null));
       return {
         status: 'IGNORED',
@@ -138,6 +220,21 @@ export class WhatsAppAssistantConversationService {
       };
     }
 
+    // A bare number picks from the numbered list shown last. Asking anything else in between removes that list.
+    if (typed?.type === 'NUMBER' && !typed.code) {
+      const shown = await this.sessions.shownOptions(channel, userId);
+      const sentAt = event.providerTime?.getTime() ?? Date.now();
+      if (shown && sentAt + 999 >= shown.shownAt) {
+        const id = shown.ids[typed.value - 1];
+        if (!id)
+          return {
+            status: 'PROCESSED',
+            note: 'OPTION_OUT_OF_RANGE',
+            reply: say('CLARIFY', REPLIES.badNumber(shown.ids.length)),
+          };
+        typed = routeTap(id);
+      }
+    }
     const selection =
       channel.kind === 'PLATFORM' ? await this.sessions.selection(channel, userId) : null;
     const tapped = event.replyId?.match(SELECTION_REPLY_RE);
@@ -155,6 +252,27 @@ export class WhatsAppAssistantConversationService {
     }
 
     const current = await this.currentWorkspace(channel, userId, eligible);
+    const go = () => this.answer(event, channel, userId, eligible, selection, typed, current);
+    const fixed = current?.settings.language;
+    return isLanguage(fixed) && fixed !== language() ? inLanguage(fixed, go) : go();
+  }
+
+  private async answer(
+    event: WhatsAppInboundEvent,
+    channel: AssistantChannelContext,
+    userId: string,
+    eligible: EligibleWorkspace[],
+    selection: WorkspaceSelection | null,
+    typed: AssistantRoute | null,
+    current: EligibleWorkspace | null,
+  ): Promise<EventOutcome> {
+    if (event.replyId && !typed)
+      return {
+        status: 'PROCESSED',
+        note: 'OPTION_EXPIRED',
+        workspaceId: current?.id,
+        reply: say('STATUS', REPLIES.optionExpired),
+      };
     switch (typed?.type) {
       case 'EMPTY':
         return {
@@ -193,7 +311,37 @@ export class WhatsAppAssistantConversationService {
             reply: say('STATUS', REPLIES.cancelled),
           };
         }
+        if (typed.code === null) {
+          const waiting = await this.sessions.awaiting(channel, userId);
+          await this.sessions.stopAwaiting(channel, userId);
+          if (waiting && waiting.for !== 'EDIT')
+            return {
+              status: 'PROCESSED',
+              note: 'CANCELLED',
+              reply: say('STATUS', REPLIES.cancelled),
+            };
+        }
         break;
+      case 'RESET':
+        await Promise.all([
+          this.sessions.clearSelection(channel, userId),
+          this.sessions.clearOptions(channel, userId),
+          this.sessions.stopAwaiting(channel, userId),
+          this.drafts.withdrawAll(userId, channel),
+        ]);
+        return { status: 'PROCESSED', note: 'RESET', reply: say('STATUS', REPLIES.reset) };
+      case 'PICK': {
+        // The list belongs to its own workspace, also after the person switched to another
+        const refs = await this.sessions.tasks(channel, userId, typed.list);
+        const home = refs && eligible.find((w) => w.id === refs.workspaceId);
+        if (!home)
+          return {
+            status: 'PROCESSED',
+            note: 'OPTION_EXPIRED',
+            reply: say('STATUS', REPLIES.optionExpired),
+          };
+        return this.process(event, channel, userId, home, eligible.length > 1, typed);
+      }
       case 'RESUME':
         // The list is rebuilt from today's permissions; messages that were waiting keep waiting
         if (selection) return this.ask(event, channel, userId, eligible, selection, false);
@@ -204,13 +352,14 @@ export class WhatsAppAssistantConversationService {
       // Drafts carry their own workspace, so answering one needs no current workspace
       const aboutDraft =
         typed && DRAFT_COMMANDS.has(typed.type) && !(typed.type === 'EDIT' && !typed.code);
-      if (aboutDraft && this.drafting()) return this.process(event, channel, userId, eligible[0]);
+      if (aboutDraft && this.drafting())
+        return this.process(event, channel, userId, eligible[0], true, typed);
       return this.ask(event, channel, userId, eligible, selection, true);
     }
     // New work after a workspace list means the person moved on: a later "1" must not answer the old list
     if (selection && (!typed || typed.type === 'CONTENT'))
       await this.sessions.clearSelection(channel, userId);
-    return this.process(event, channel, userId, current);
+    return this.process(event, channel, userId, current, eligible.length > 1, typed);
   }
 
   private drafting(): AssistantInputHandler | null {
@@ -239,8 +388,7 @@ export class WhatsAppAssistantConversationService {
     holdThisMessage: boolean,
   ): Promise<EventOutcome> {
     const route = this.route(event);
-    const hold =
-      holdThisMessage && (!route || ['CONTENT', 'MY_TASKS', 'EDIT'].includes(route.type));
+    const hold = holdThisMessage && (!route || HOLDABLE.has(route.type));
     if (holdThisMessage && !hold)
       return {
         status: 'PROCESSED',
@@ -253,7 +401,7 @@ export class WhatsAppAssistantConversationService {
     // A second message before the answer joins the first; asking again would only cost another message
     const alreadyAsked =
       hold && open && waiting.length > 1 && waiting.length <= MAX_WAITING_MESSAGES;
-    await this.sessions.startSelection(channel, userId, {
+    const asked = await this.sessions.startSelection(channel, userId, {
       workspaceIds: alreadyAsked ? open.workspaceIds : eligible.map((w) => w.id),
       pendingEventIds: waiting.slice(-MAX_WAITING_MESSAGES),
       askedAt: alreadyAsked ? new Date(open.askedAt) : (event.providerTime ?? new Date()),
@@ -264,7 +412,22 @@ export class WhatsAppAssistantConversationService {
       note: hold ? AWAITING_WORKSPACE : 'WORKSPACE_LIST',
       reply: alreadyAsked
         ? null
-        : say('WORKSPACE_PROMPT', REPLIES.chooseWorkspace(eligible.map((w) => w.name))),
+        : {
+            ...say('WORKSPACE_PROMPT', REPLIES.chooseWorkspace(eligible.map((w) => w.name))),
+            interactive: {
+              kind: 'LIST',
+              bodyText: tr(
+                'Which workspace is this for?',
+                'यह किस वर्कस्पेस के लिए है?',
+                'Yeh kis workspace ke liye hai?',
+              ),
+              listButton: tr('Choose workspace', 'वर्कस्पेस चुनें', 'Workspace chunein'),
+              options: eligible.map((w, i) => ({
+                id: `ws:${asked.selectionId}:${i + 1}`,
+                title: plainName(w.name),
+              })),
+            },
+          },
     };
   }
 
@@ -329,7 +492,7 @@ export class WhatsAppAssistantConversationService {
     // This message answers the first one waiting; the others go back to the inbox and now have a workspace.
     // The selection is cleared last, so a retry after a temporary failure still finds it.
     const [first, ...rest] = pending;
-    const outcome = await this.process(first, channel, userId, workspace);
+    const outcome = await this.process(first, channel, userId, workspace, true, this.route(first));
     if (rest.length) {
       await this.prisma.whatsAppInboundEvent.updateMany({
         where: {
@@ -360,28 +523,53 @@ export class WhatsAppAssistantConversationService {
     channel: AssistantChannelContext,
     userId: string,
     workspace: EligibleWorkspace,
+    several: boolean,
+    typed: AssistantRoute | null,
   ): Promise<EventOutcome> {
     const voice = this.isVoice(event);
-    let text = event.text ?? '';
-    const refusal = await this.refuseAiWork(event, channel, userId, workspace, voice);
+    const refusal = await this.refuseAiWork(event, channel, userId, workspace, typed);
     if (refusal) return refusal;
-    if (voice) {
-      const heard = await this.transcript(event, channel, userId, workspace);
-      if (typeof heard !== 'string') return heard;
-      text = heard;
+    if (!voice) {
+      const route = typed ?? { type: 'EMPTY' as const };
+      return this.act(event, channel, userId, workspace, several, route, event.text ?? '');
     }
-    let route: AssistantRoute = routeMessage(text);
-    // Spoken words are content. Nobody opts out, cancels or confirms by being misheard.
-    if (voice && route.type !== 'CONTENT' && route.type !== 'MY_TASKS')
-      route = { type: 'CONTENT', intentHint: null, text };
+    const heard = await this.transcript(event, channel, userId, workspace);
+    if (typeof heard !== 'string') return heard;
+    const said = routeMessage(heard);
+    const route: AssistantRoute = SPOKEN.has(said.type)
+      ? said
+      : { type: 'CONTENT', intentHint: null, text: heard };
+    const go = () => this.act(event, channel, userId, workspace, several, route, heard);
+    // Only now is it known which language was spoken
+    const spoken = isLanguage(workspace.settings.language) ? null : detectLanguage(heard);
+    if (!spoken || spoken === language()) return go();
+    await this.sessions.setLanguage(channel, userId, spoken);
+    return inLanguage(spoken, go);
+  }
 
-    if (route.type === 'MY_TASKS') return this.myTasks(userId, workspace);
+  /** Carries out one understood request. Text, voice, taps and the classifier all end up here. */
+  private async act(
+    event: WhatsAppInboundEvent,
+    channel: AssistantChannelContext,
+    userId: string,
+    workspace: EligibleWorkspace,
+    several: boolean,
+    asked: AssistantRoute,
+    text: string,
+  ): Promise<EventOutcome> {
+    let route = asked;
+    const place: Place = { channel, userId, workspace };
+    const tapped = Boolean(event.replyId);
+    const awaiting = tapped ? null : await this.sessions.awaiting(channel, userId);
+    if (!tapped) route = await this.inContext(event, channel, userId, route, awaiting);
+
+    const view = await this.show(place, route, several);
+    if (view) return this.done(route.type, workspace, view);
     if (route.type === 'CONTENT' && route.intentHint && !route.text) {
-      return this.done(
-        'NEEDS_DETAILS',
-        workspace,
-        say('CLARIFY', REPLIES.describe(route.intentHint)),
-      );
+      return this.done('NEEDS_DETAILS', workspace, {
+        ...say('CLARIFY', REPLIES.describe(route.intentHint)),
+        awaits: { for: route.intentHint },
+      });
     }
     const handler = this.drafting();
     if (!handler) {
@@ -404,9 +592,12 @@ export class WhatsAppAssistantConversationService {
       workspaceId: workspace.id,
       workspaceName: workspace.name,
       capabilities: workspace.capabilities,
-      kind: voice ? 'VOICE' : event.replyId ? 'INTERACTIVE' : 'TEXT',
+      kind: this.isVoice(event) ? 'VOICE' : event.replyId ? 'INTERACTIVE' : 'TEXT',
       intentHint: content?.intentHint ?? null,
-      command: content ? null : (route.type as AssistantInput['command']),
+      command:
+        content || route.type === 'TASK_REF' || route.type === 'PICK'
+          ? null
+          : (route.type as AssistantInput['command']),
       code: 'code' in route ? route.code : null,
       number: route.type === 'NUMBER' ? route.value : null,
       text: 'text' in route ? route.text : text,
@@ -414,11 +605,29 @@ export class WhatsAppAssistantConversationService {
       occurredAt: (event.providerTime ?? event.createdAt).toISOString(),
       sourceMediaId: event.mediaId ?? undefined,
     };
+    if (route.type === 'TASK_REF' || route.type === 'PICK')
+      return this.existing(place, input, route);
     const result = await handler.handle(input);
+    if (awaiting && content) await this.sessions.stopAwaiting(channel, userId);
     if (result && 'delegate' in result) {
-      return result.delegate === 'MY_TASKS'
-        ? this.myTasks(userId, workspace)
-        : this.done('HELP', workspace, say('HELP', REPLIES.help(workspace.name)));
+      const answer = result.delegate;
+      if (answer.type === 'TASK_REF') return this.existing(place, input, answer);
+      if (answer.type === 'WORKSPACE')
+        return several
+          ? this.ask(
+              event,
+              channel,
+              userId,
+              await this.identity.eligibleWorkspaces(userId, channel.kind),
+              null,
+              false,
+            )
+          : this.done(
+              'WORKSPACE_ONLY',
+              workspace,
+              say('STATUS', REPLIES.onlyWorkspace(workspace.name)),
+            );
+      return this.done(answer.type, workspace, await this.show(place, answer, several));
     }
     return {
       ...this.done('HANDED_OFF', workspace, result),
@@ -426,18 +635,117 @@ export class WhatsAppAssistantConversationService {
     };
   }
 
+  /** Reads free text as the answer to the question asked last, or as a remark about the message it quotes. */
+  private async inContext(
+    event: WhatsAppInboundEvent,
+    channel: AssistantChannelContext,
+    userId: string,
+    route: AssistantRoute,
+    awaiting: Awaiting | null,
+  ): Promise<AssistantRoute> {
+    const free = route.type === 'CONTENT' && !route.intentHint;
+    const answers = ['CONFIRM', 'CANCEL', 'STATUS', 'NUMBER', 'EDIT'].includes(route.type);
+    if (event.contextMessageId && (free || (answers && 'code' in route && !route.code))) {
+      const code = await this.drafts.codeShownBy(userId, channel, event.contextMessageId);
+      if (code)
+        return route.type === 'CONTENT'
+          ? { type: 'EDIT', code, text: route.text }
+          : ({ ...route, code } as AssistantRoute);
+    }
+    if (!awaiting || route.type !== 'CONTENT' || route.intentHint) return route;
+    return awaiting.for === 'EDIT'
+      ? { type: 'EDIT', code: awaiting.code, text: route.text }
+      : { ...route, intentHint: awaiting.for };
+  }
+
+  /** Everything that only shows something. Null when the request is something else. */
+  private async show(
+    p: Place,
+    route: AssistantRoute,
+    several: boolean,
+  ): Promise<AssistantReplyDraft | null> {
+    const drafting = Boolean(this.drafting());
+    switch (route.type) {
+      case 'GREETING':
+        return this.views.greeting(p, drafting, several);
+      case 'BACK':
+        await this.sessions.stopAwaiting(p.channel, p.userId);
+        return this.views.menu(p, drafting, several);
+      case 'MENU':
+        return this.views.menu(p, drafting, several);
+      case 'HELP':
+        return say('HELP', REPLIES.help(p.workspace.name));
+      case 'LIST':
+        return this.views.list(p, route.filter);
+      case 'MY_IDEAS':
+        return this.views.ideas(p);
+      case 'NEW':
+        return drafting
+          ? { ...say('CLARIFY', REPLIES.describe(route.what)), awaits: { for: route.what } }
+          : say('STATUS', REPLIES.draftingOff);
+      case 'PICK': {
+        if (route.verb !== 'DETAILS') return null;
+        if (route.pick === 'more')
+          return (await this.views.more(p, route.list)) ?? say('STATUS', REPLIES.optionExpired);
+        const refs = await this.sessions.tasks(p.channel, p.userId, route.list);
+        const id = refs?.taskIds[Number(route.pick) - 1];
+        return id ? this.views.details(p, id) : say('STATUS', REPLIES.optionExpired);
+      }
+      case 'TASK_REF': {
+        if (route.verb !== 'DETAILS') return null;
+        const found = await this.views.find(p, route.ref, 'DETAILS');
+        if (!found.length) return say('CLARIFY', this.views.notFound());
+        return found.length === 1
+          ? this.views.details(p, found[0].id)
+          : this.views.choose(p, found);
+      }
+      default:
+        return null;
+    }
+  }
+
+  /** "Complete" or "start" for an existing task: finds it and asks. The change itself waits for the confirmation. */
+  private async existing(
+    p: Place,
+    input: AssistantInput,
+    route: Extract<AssistantRoute, { type: 'TASK_REF' | 'PICK' }>,
+  ): Promise<EventOutcome> {
+    if (route.verb === 'DETAILS')
+      return this.done(route.type, p.workspace, await this.show(p, route, false));
+    const verb = route.verb;
+    if (!(await this.views.mayChange(p, verb)))
+      return this.done('CHANGE_NOT_ALLOWED', p.workspace, say('ERROR', this.views.changesOff()));
+    let found: Awaited<ReturnType<WhatsAppAssistantWorkspaceService['find']>>;
+    if (route.type === 'PICK') {
+      const refs = await this.sessions.tasks(p.channel, p.userId, route.list);
+      const id = refs?.taskIds[Number(route.pick) - 1];
+      const row = id ? await this.views.row(p, id) : null;
+      found = row ? [row] : [];
+    } else found = await this.views.find(p, route.ref, verb);
+    const can = found.filter((t) => !this.views.already(t, verb));
+    if (!can.length)
+      return this.done(
+        found.length ? 'NOTHING_TO_CHANGE' : 'TASK_NOT_FOUND',
+        p.workspace,
+        say('STATUS', found.length ? this.views.already(found[0], verb)! : this.views.notFound()),
+      );
+    return this.done('HANDED_OFF', p.workspace, await this.drafts.proposeChange(input, verb, can));
+  }
+
   /**
-   * Limits and money, checked before anything that costs something. Commands, answers and task lists are free of both.
-   * A limit is explained once a day; after that the assistant stays silent rather than paying for the same sentence.
+   * Limits, checked before any AI work. Commands, answers and task lists do not count.
+   * A limit is explained once a day, without its number: limits are set by the platform and not shown to customers.
    */
   private async refuseAiWork(
     event: WhatsAppInboundEvent,
     channel: AssistantChannelContext,
     userId: string,
     workspace: EligibleWorkspace,
-    voice: boolean,
+    typed: AssistantRoute | null,
   ): Promise<EventOutcome | null> {
-    const type = voice ? 'CONTENT' : routeMessage(event.text).type;
+    const voice = this.isVoice(event);
+    const type = voice ? 'CONTENT' : typed?.type;
+    if (typed?.type === 'EDIT' && !typed.text) return null;
     if (type !== 'CONTENT' && type !== 'EDIT') return null;
     if (
       voice
@@ -445,17 +753,13 @@ export class WhatsAppAssistantConversationService {
         : !this.drafting()
     )
       return null;
-    const blocked = await this.billing.replyBlocked(workspace.id, channel.kind);
-    if (blocked) return this.done(`NO_REPLY_${blocked}`, workspace, null);
-    const over = await this.quota.admitRequest(event, userId, workspace.settings, voice);
+    if (!(await this.sends.repliesLeft(workspace.id)))
+      return this.done('NO_REPLY_REPLY_LIMIT', workspace, null);
+    const limits = await this.settings.limits();
+    const over = await this.quota.admitRequest(event, userId, workspace.id, limits, voice);
     if (!over) return null;
     const text =
-      over.code === 'WORKSPACE_LIMIT'
-        ? REPLIES.workspaceLimit
-        : REPLIES.dailyLimit(
-            voice,
-            voice ? workspace.settings.voicePerUserPerDay : workspace.settings.textPerUserPerDay,
-          );
+      over.code === 'WORKSPACE_LIMIT' ? REPLIES.workspaceLimit : REPLIES.dailyLimit(voice);
     return this.done(`LIMIT_${over.code}`, workspace, over.tell ? say('ERROR', text) : null);
   }
 
@@ -532,51 +836,17 @@ export class WhatsAppAssistantConversationService {
     return text;
   }
 
-  private async myTasks(userId: string, workspace: EligibleWorkspace): Promise<EventOutcome> {
-    const tasks = this.svc<any>('../../tasks/services/tasks.service', 'TasksService');
-    const load = async (statusCategory: string): Promise<any[]> => {
-      const res = await tasks.queryTasks(userId, {
-        workspaceId: workspace.id,
-        scope: 'MINE',
-        mineMode: 'ASSIGNED_TO_ME',
-        statusCategory,
-        sortBy: 'dueDate',
-        sortDirection: 'asc',
-        limit: 5,
-      });
-      return Array.isArray(res) ? res : res?.items || res?.data || res?.tasks || [];
-    };
-    let open: any[];
-    try {
-      open = (await Promise.all(['ACTIVE', 'NOT_STARTED'].map(load))).flat();
-    } catch (err: any) {
-      if (err?.getStatus?.() !== 403) throw err;
-      return this.done('MY_TASKS_FORBIDDEN', workspace, say('STATUS', REPLIES.myTasksOff));
-    }
-    const due = (t: any) => (t.dueDate ? new Date(t.dueDate).getTime() : Number.MAX_SAFE_INTEGER);
-    const top = open.sort((a, b) => due(a) - due(b)).slice(0, 5);
-    const ws = await this.prisma.workspace.findUnique({
-      where: { id: workspace.id },
-      select: { timezone: true },
-    });
-    const day = new Intl.DateTimeFormat('en-GB', {
-      timeZone: normalizeTimeZone(ws?.timezone || 'UTC'),
-      day: 'numeric',
-      month: 'short',
-    });
-    const lines = top.map(
-      (t, i) =>
-        `${i + 1}. ${plainName(String(t.title))}${t.dueDate ? ` (due ${day.format(new Date(t.dueDate))})` : ''}`,
-    );
-    const text = lines.length
-      ? [`Your next tasks in ${plainName(workspace.name)}:`, ...lines].join('\n')
-      : `You have no open tasks in ${plainName(workspace.name)}.`;
-    return this.done('MY_TASKS', workspace, say('ACTION_RESULT', text));
-  }
-
-  /** null for voice. A captioned photo or file counts as unsupported: its caption is not the whole message. */
+  /** Null for voice and for a tap that is not known. A captioned photo counts as unsupported: there is more to it. */
   private route(event: WhatsAppInboundEvent): AssistantRoute | null {
     if (this.isVoice(event)) return null;
+    // A tap means its id, never the words on the button
+    if (event.replyId) {
+      if (SELECTION_REPLY_RE.test(event.replyId)) return { type: 'EMPTY' };
+      const tap = routeTap(event.replyId);
+      // Quick replies of notification templates carry ids of their own: those are read as text
+      if (tap || event.messageType === 'interactive') return tap;
+      event.replyId = null;
+    }
     return TEXT_TYPES.has(event.messageType || '') ? routeMessage(event.text) : { type: 'EMPTY' };
   }
 

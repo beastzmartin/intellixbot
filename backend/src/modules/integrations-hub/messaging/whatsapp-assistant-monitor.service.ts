@@ -20,6 +20,7 @@ export class WhatsAppAssistantMonitorService {
     const from = since.toISOString();
     const [
       paused,
+      limits,
       workspaces,
       sources,
       notes,
@@ -32,6 +33,7 @@ export class WhatsAppAssistantMonitorService {
       templates,
     ] = await Promise.all([
       this.settings.paused(),
+      this.settings.limits(),
       this.prisma.whatsAppAssistantSettings.count({ where: { enabled: true } }),
       this.prisma.whatsAppInboundEvent.groupBy({
         by: ['authenticity'],
@@ -60,10 +62,9 @@ export class WhatsAppAssistantMonitorService {
         _count: true,
       }),
       this.prisma.whatsAppAssistantSend.groupBy({
-        by: ['channel', 'status', 'reason', 'priceStatus', 'currency'],
+        by: ['channel', 'status', 'reason'],
         where: { createdAt: { gte: since } },
         _count: true,
-        _sum: { amountMinor: true },
       }),
       this.prisma.whatsAppAssistantAction.count({
         where: { state: 'EXECUTING', updatedAt: { lt: new Date(now.getTime() - 10 * 60_000) } },
@@ -115,6 +116,7 @@ export class WhatsAppAssistantMonitorService {
       warnings,
       switches: {
         enabled: flags.enabled,
+        interactive: flags.interactiveEnabled,
         drafting: this.policy.draftingEnabled(),
         platformText: flags.platformTextEnabled,
         workspaceText: flags.workspaceTextEnabled,
@@ -122,6 +124,7 @@ export class WhatsAppAssistantMonitorService {
         workspaceVoice: this.policy.voiceEnabled('WORKSPACE'),
       },
       workspacesEnabled: workspaces,
+      limits,
       inbound: {
         bySource: sources.map((s) => ({
           source: s.authenticity ?? 'NOT_RECORDED',
@@ -149,10 +152,7 @@ export class WhatsAppAssistantMonitorService {
           channel: s.channel,
           status: s.status,
           reason: s.reason,
-          priceStatus: s.priceStatus,
-          currency: s.currency,
           count: s._count,
-          amountMinor: s.priceStatus === 'CONFIGURED' ? (s._sum.amountMinor ?? 0) : null,
         })),
       },
       retention: cleanup ? JSON.parse(cleanup.value) : null,

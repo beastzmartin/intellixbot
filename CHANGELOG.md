@@ -125,6 +125,22 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added — WhatsApp conversational workspace 3.0 (`DEC-368`, 2026-12-14, not deployed)
+
+- Personal greeting with real task counts, menu, task lists with pages, task details and my ideas.
+- Start and complete existing tasks after a confirmation; approvals, proof and permissions apply as in the app.
+- Reply buttons and lists with numbered text as the fallback (off until tested on a real phone).
+- Corrections in plain words, mostly without AI; an idea can become a task draft; quoting a preview changes that draft.
+- Answers in English, Hindi or Hinglish. Workspace settings for language and for changing tasks.
+- A general hint for numbers without a linked account, once a day. Migration `20270123000000`, additive.
+
+
+### Changed — WhatsApp assistant without prices (`2026-12-14`)
+
+- Assistant replies are not charged. The price, wallet, cost confirmation and the Billing tab are removed.
+- Limits apply to every workspace and are set in Super Admin, Integrations Hub, WhatsApp assistant. Customers do not see them.
+
+
 ### Changed — one merged release (`2026-12-14`)
 
 - The site root opens the login page (dashboard when signed in). The landing page is removed and `/home` redirects to `/login`.

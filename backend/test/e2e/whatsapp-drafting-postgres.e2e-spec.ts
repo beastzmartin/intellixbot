@@ -408,7 +408,7 @@ jest.setTimeout(180_000);
       const preview = await say(ANA, 'task Priya should fix the login bug by 15 Jan 5 pm');
       expect(preview).toBe(
         [
-          'Review task',
+          '*Review task*',
           'Workspace: Acme Corp',
           'Title: Fix login bug',
           'Details: Users cannot sign in.',
@@ -426,7 +426,7 @@ jest.setTimeout(180_000);
       const result = await say(ANA, '1');
       const t = await prisma.task.findFirstOrThrow({ include: { assignments: true } });
       expect(result).toBe(
-        `Task created: Fix login bug (${t.taskKey})\nhttps://app.test/tasks/${t.id}`,
+        `*Task created*\nFix login bug (${t.taskKey})\nAssigned to: Priya Nair\nDue: Fri 15 Jan, 5:00 pm\nhttps://app.test/tasks/${t.id}`,
       );
       expect([
         t.workspaceId,
@@ -457,14 +457,14 @@ jest.setTimeout(180_000);
     it('idea: saves only what was shown, private to its author', async () => {
       const preview = await say(ANA, 'idea automated customer follow-ups');
       expect(preview).toContain(
-        'Review idea\nWorkspace: Acme Corp\nTitle: Automated customer follow-ups\nSummary: Send a scheduled follow-up',
+        '*Review idea*\nWorkspace: Acme Corp\nTitle: Automated customer follow-ups\nSummary: Send a scheduled follow-up',
       );
       expect(preview).toContain('Visible to: only you');
       expect(await count()).toEqual([0, 0]);
       const result = await say(ANA, 'confirm');
       const i = await prisma.workspaceIdea.findFirstOrThrow();
       expect(result).toBe(
-        `Idea saved: Automated customer follow-ups\nhttps://app.test/ideas?idea=${i.id}`,
+        `*Idea saved*\nAutomated customer follow-ups\nhttps://app.test/ideas?idea=${i.id}`,
       );
       expect(i).toMatchObject({
         authorId: u.ana,
@@ -559,7 +559,7 @@ jest.setTimeout(180_000);
       tasks = (v) => [task({ assignees: [key(v, 'Rahul Sharma')] })];
       const q = await say(ANA, 'task ask Rahul to fix the login bug');
       expect(q).toMatch(
-        /Who should do "Fix login bug"\?\n1\. Rahul (Sharma|Khan).*\n2\. Rahul (Sharma|Khan).*\n3\. Leave it unassigned/,
+        /Who should do "Fix login bug"\?\n1\. Rahul (Sharma|Khan).*\n2\. Rahul (Sharma|Khan).*\n3\. Nobody/,
       );
       expect(q).not.toContain('Zed');
       const khan = (q as string).match(/1\. Rahul Khan/) ? '1' : '2';
@@ -585,7 +585,7 @@ jest.setTimeout(180_000);
       tasks = (v) => [task({ assignees: [key(v, 'Priya Nair')] })];
       const q = await say(TIM, 'task Priya should fix the login bug');
       expect(q).toMatch(
-        /cannot assign tasks to Priya Nair[\s\S]*1\. Assign it to me\n2\. Leave it unassigned/,
+        /cannot assign tasks to Priya Nair[\s\S]*1\. Assign to me\n2\. Nobody/,
       );
       expect(await count()).toEqual([0, 0]);
       expect(await say(TIM, '1')).toContain('Assignee: You');
@@ -838,7 +838,7 @@ jest.setTimeout(180_000);
         1,
       ]);
       off.mockRestore();
-      expect(await say(ANA, 'status')).toContain('Task created: Fix login bug');
+      expect(await say(ANA, 'status')).toContain('*Task created*\nFix login bug');
       expect((await count())[0]).toBe(1);
     });
   });
@@ -849,7 +849,7 @@ jest.setTimeout(180_000);
       return { id: 'r' };
     });
     await say(ANA, 'task fix it');
-    expect(await say(ANA, '1')).toContain('Created, waiting for approval: Fix login bug');
+    expect(await say(ANA, '1')).toContain('*Created, waiting for approval*\nFix login bug');
     expect((await action()).state).toBe('APPROVAL_PENDING');
     spy.mockRestore();
   });

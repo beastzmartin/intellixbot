@@ -3,7 +3,13 @@ import { ConfigService } from '@nestjs/config';
 import type { WhatsAppInboundEvent } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { HubJobsService } from '../core/hub-jobs.service';
-import { parseJson, randomToken, sanitizeIntegrationError } from '../core/hub-util';
+import {
+  parseJson,
+  randomToken,
+  sanitizeIntegrationError,
+  sha256,
+  WEB_URL,
+} from '../core/hub-util';
 import { ConversationKey, conversationId, enqueueConversation } from './whatsapp-conversation';
 import {
   EventOutcome,
@@ -12,6 +18,7 @@ import {
 import { REPLIES, routeMessage, STOP_WORDS } from './whatsapp-assistant-router';
 import {
   AssistantChannelContext,
+  AssistantInteractivePayload,
   AssistantReplyPurpose,
   TransientInboundError,
   TRUSTED_AUTHENTICITY,
@@ -20,7 +27,8 @@ import {
 import { WhatsAppAssistantPolicyService } from './whatsapp-assistant-policy.service';
 import { WhatsAppAssistantReplyService } from './whatsapp-assistant-reply.service';
 import { WhatsAppAssistantDraftingService } from './whatsapp-assistant-drafting.service';
-import { WhatsAppAssistantSettingsService } from './whatsapp-assistant-settings.service';
+import { WhatsAppAssistantQuotaService } from './whatsapp-assistant-quota.service';
+import { dayOf, WhatsAppAssistantSettingsService } from './whatsapp-assistant-settings.service';
 import { WhatsAppIdentityService } from './whatsapp-identity.service';
 
 export const EVENT_LEASE_MS = 5 * 60_000;
@@ -32,6 +40,8 @@ const MAX_EVENTS_PER_RUN = 20;
 const SWEEP_EVERY_MS = 60_000;
 /** Conversations that may wait in memory for a free slot on this server. */
 const MAX_WAITING = 100;
+/** Hints to unknown senders, all together. Strangers must not be able to make the platform send without end. */
+const MAX_GUIDES_PER_DAY = 200;
 
 export function eventRetryDelayMs(attempt: number): number {
   // 10 s, 30 s, 90 s with up to 20 % jitter: someone is waiting for an answer
@@ -68,6 +78,7 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
     private readonly replies: WhatsAppAssistantReplyService,
     private readonly drafting: WhatsAppAssistantDraftingService,
     private readonly settings: WhatsAppAssistantSettingsService,
+    private readonly quota: WhatsAppAssistantQuotaService,
   ) {}
 
   onModuleInit() {
@@ -222,6 +233,10 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
         outcome = await this.conversation.handle({ ...event, userId }, channel, userId);
       } else {
         outcome = { status: 'IGNORED', note: admitted.note };
+        if (admitted.channel && (await this.mayGuide(event, admitted.channel))) {
+          channel = admitted.channel;
+          outcome.reply = { purpose: 'HELP', text: REPLIES.unlinked(`${WEB_URL()}/login`) };
+        }
       }
     } catch (err: any) {
       const code =
@@ -255,15 +270,37 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
       nextAttemptAt: null,
       workspaceId: outcome.workspaceId ?? event.workspaceId,
       replyText: outcome.reply?.text ?? null,
+      replyInteractive: outcome.reply?.interactive
+        ? JSON.stringify(outcome.reply.interactive)
+        : null,
       replyPurpose: outcome.reply?.purpose ?? null,
       replyStatus: outcome.reply ? 'PENDING' : null,
-      ...(notForUs ? { text: null, mediaId: null, replyId: null } : {}),
+      ...(notForUs ? { text: null, mediaId: null, replyId: null, contextMessageId: null } : {}),
     });
-    if (saved && outcome.reply && channel && userId) {
+    if (saved && outcome.reply && channel) {
       await this.deliverReply(event.id, channel, userId).catch((err) =>
         this.logger.warn(`WhatsApp reply for event ${event.id}: ${err?.message}`),
       );
     }
+  }
+
+  /**
+   * Somebody without a linked account gets one general hint a day, the same whatever the reason is. Only on the
+   * platform's number: on a workspace's number this is most likely one of its customers.
+   */
+  private async mayGuide(
+    event: WhatsAppInboundEvent,
+    channel: AssistantChannelContext,
+  ): Promise<boolean> {
+    if (channel.kind !== 'PLATFORM' || !event.fromPhone) return false;
+    if (!['text', 'audio', 'voice', 'interactive'].includes(event.messageType || '')) return false;
+    if (['STOP', 'START', 'ACK'].includes(routeMessage(event.text).type)) return false;
+    const day = dayOf(new Date());
+    const who = `phone:${sha256(event.fromPhone).slice(0, 40)}`;
+    return (
+      (await this.quota.consume(who, 'GUIDE', day, 1)) &&
+      this.quota.consume('platform', 'GUIDE', day, MAX_GUIDES_PER_DAY)
+    );
   }
 
   /** Writes only while this worker still owns the event; a worker that lost its lease changes nothing. */
@@ -283,7 +320,8 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
   private async admit(
     event: WhatsAppInboundEvent,
   ): Promise<
-    { ok: true; channel: AssistantChannelContext; userId: string } | { ok: false; note: string }
+    | { ok: true; channel: AssistantChannelContext; userId: string }
+    | { ok: false; note: string; channel?: AssistantChannelContext }
   > {
     if (!(TRUSTED_AUTHENTICITY as readonly string[]).includes(event.authenticity || ''))
       return { ok: false, note: 'UNVERIFIED_SOURCE' };
@@ -296,7 +334,7 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
     const channel = await this.channelOf(event);
     if (!channel) return { ok: false, note: 'UNKNOWN_RECEIVER' };
     const sender = await this.identity.resolveSender(event.fromPhone || '');
-    if (!sender.ok) return { ok: false, note: sender.reason };
+    if (!sender.ok) return { ok: false, note: sender.reason, channel };
     // Across all channels, because it counts the phone number
     const recent = await this.prisma.whatsAppInboundEvent.count({
       where: {
@@ -351,7 +389,7 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
   private async deliverReply(
     eventId: string,
     channel: AssistantChannelContext,
-    userId: string,
+    userId: string | null,
   ): Promise<void> {
     const e = await this.prisma.whatsAppInboundEvent.findUnique({ where: { id: eventId } });
     if (!e?.replyText || e.replyStatus !== 'PENDING' || !e.fromPhone) return;
@@ -368,6 +406,12 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
       toPhone: `+${e.fromPhone}`,
       purpose: (e.replyPurpose as AssistantReplyPurpose) || 'STATUS',
       text: e.replyText,
+      interactive:
+        parseJson<AssistantInteractivePayload | null>(e.replyInteractive, null) ?? undefined,
+      // The answer to a voice note shows which one it answers
+      contextMessageId: ['audio', 'voice'].includes(e.messageType || '')
+        ? e.providerEventId.replace(/^(?:ws:[^:]+:)?msg:/, '')
+        : undefined,
       inboundTimestamp: e.providerTime,
       workspaceId: e.workspaceId,
       userId,

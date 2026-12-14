@@ -11196,35 +11196,37 @@ model WorkspaceDataRetentionSetting {
 /// Durable inbox for inbound platform WhatsApp webhook events (customer messages and delivery receipts).
 /// Written before any processing so nothing is lost; providerEventId makes Meta's retries harmless.
 model WhatsAppInboundEvent {
-  id              String    @id @default(uuid())
-  providerEventId String    @unique @map("provider_event_id") // msg:<wamid> or status:<wamid>:<status>; workspace numbers: ws:<connectionId>:msg:<wamid>
-  connectionId    String?   @map("connection_id") // Workspace-owned number that received it; null = platform number
-  workspaceId     String?   @map("workspace_id") // Pinned (workspace number) or resolved (platform number)
-  authenticity    String? // SIGNED, URL_KEY, UNSIGNED; null = stored before this was recorded. Only the first two are acted on
-  kind            String // MESSAGE, STATUS
-  phoneNumberId   String?   @map("phone_number_id")
-  fromPhone       String?   @map("from_phone") // Digits only; matched against users.phone_number later
-  messageType     String?   @map("message_type") // text, audio, image, document, button, interactive ...
-  text            String?
-  mediaId         String?   @map("media_id")
-  replyId         String?   @map("reply_id") // Id of the tapped button or list row
-  normalizedText  String?   @map("normalized_text") // Voice transcript, stored once so a retry never pays twice
-  status          String? // Delivery receipt: sent, delivered, read, failed
-  providerTime    DateTime? @map("provider_time")
-  processStatus   String    @default("RECEIVED") @map("process_status") // RECEIVED, PROCESSING, PROCESSED, IGNORED, FAILED
-  processNote     String?   @map("process_note") // Reason code, never message content
-  attempts        Int       @default(0)
-  nextAttemptAt   DateTime? @map("next_attempt_at") // RECEIVED with a future time = waiting to retry
-  lockedBy        String?   @map("locked_by")
-  lockedAt        DateTime? @map("locked_at")
-  replyText       String?   @map("reply_text")
-  replyPurpose    String?   @map("reply_purpose")
-  replyStatus     String?   @map("reply_status") // PENDING, then the send outcome (ACCEPTED, SUPPRESSED, UNKNOWN ...)
-  userId          String?   @map("user_id") // Set once the sender is matched to a verified account
-  createdAt       DateTime  @default(now()) @map("created_at")
-  processedAt     DateTime? @map("processed_at")
-  meteredAt       DateTime? @map("metered_at") // Counted against the daily limits once, however often it is retried
-  contentPurgedAt DateTime? @map("content_purged_at") // Text, media id and phone number removed by retention
+  id               String    @id @default(uuid())
+  providerEventId  String    @unique @map("provider_event_id") // msg:<wamid> or status:<wamid>:<status>; workspace numbers: ws:<connectionId>:msg:<wamid>
+  connectionId     String?   @map("connection_id") // Workspace-owned number that received it; null = platform number
+  workspaceId      String?   @map("workspace_id") // Pinned (workspace number) or resolved (platform number)
+  authenticity     String? // SIGNED, URL_KEY, UNSIGNED; null = stored before this was recorded. Only the first two are acted on
+  kind             String // MESSAGE, STATUS
+  phoneNumberId    String?   @map("phone_number_id")
+  fromPhone        String?   @map("from_phone") // Digits only; matched against users.phone_number later
+  messageType      String?   @map("message_type") // text, audio, image, document, button, interactive ...
+  text             String?
+  mediaId          String?   @map("media_id")
+  replyId          String?   @map("reply_id") // Id of the tapped button or list row
+  contextMessageId String?   @map("context_message_id") // Provider id of the message this one quotes
+  normalizedText   String?   @map("normalized_text") // Voice transcript, stored once so a retry never pays twice
+  status           String? // Delivery receipt: sent, delivered, read, failed
+  providerTime     DateTime? @map("provider_time")
+  processStatus    String    @default("RECEIVED") @map("process_status") // RECEIVED, PROCESSING, PROCESSED, IGNORED, FAILED
+  processNote      String?   @map("process_note") // Reason code, never message content
+  attempts         Int       @default(0)
+  nextAttemptAt    DateTime? @map("next_attempt_at") // RECEIVED with a future time = waiting to retry
+  lockedBy         String?   @map("locked_by")
+  lockedAt         DateTime? @map("locked_at")
+  replyText        String?   @map("reply_text")
+  replyInteractive String?   @map("reply_interactive") // JSON of the buttons or list; reply_text says the same without them
+  replyPurpose     String?   @map("reply_purpose")
+  replyStatus      String?   @map("reply_status") // PENDING, then the send outcome (ACCEPTED, SUPPRESSED, UNKNOWN ...)
+  userId           String?   @map("user_id") // Set once the sender is matched to a verified account
+  createdAt        DateTime  @default(now()) @map("created_at")
+  processedAt      DateTime? @map("processed_at")
+  meteredAt        DateTime? @map("metered_at") // Counted against the daily limits once, however often it is retried
+  contentPurgedAt  DateTime? @map("content_purged_at") // Text, media id and phone number removed by retention
 
   @@index([contentPurgedAt, createdAt])
   @@index([processStatus, createdAt])
@@ -11237,30 +11239,31 @@ model WhatsAppInboundEvent {
 /// A task or idea a person is creating over WhatsApp: the draft, its confirmation and the result. Created items are
 /// tied to it by tasks.idempotency_key / workspace_ideas.source_key ("wa-<id>"), so a retry never creates another.
 model WhatsAppAssistantAction {
-  id              String    @id @default(uuid())
-  userId          String    @map("user_id")
-  workspaceId     String    @map("workspace_id")
-  channelKey      String    @map("channel_key") // platform:<phoneNumberId> or conn:<connectionId>; answers count only there
-  type            String // UNDECIDED, TASK_CREATE, IDEA_CREATE
-  state           String // NEEDS_INPUT, AWAITING_CONFIRMATION, EXECUTING, CREATED, APPROVAL_PENDING, CANCELLED, EXPIRED, FAILED
-  code            String // Shown to the person; a new one for every version
-  version         Int       @default(1)
-  instruction     String
-  draftJson       String    @default("{}") @map("draft_json")
-  choiceJson      String?   @map("choice_json") // The numbered options of the open question
-  prompt          String // What the person was last shown
-  promptedAt      DateTime  @map("prompted_at")
-  expiresAt       DateTime  @map("expires_at")
-  sourceEventId   String    @unique @map("source_event_id")
-  lastEventId     String    @map("last_event_id") // The message that last changed this row; a replay of it changes nothing
-  resultType      String?   @map("result_type") // TASK, IDEA
-  resultId        String?   @map("result_id")
-  resultTitle     String?   @map("result_title")
-  resultRef       String?   @map("result_ref")
-  error           String?
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
-  contentPurgedAt DateTime? @map("content_purged_at") // Text removed by retention; state and result stay
+  id                String    @id @default(uuid())
+  userId            String    @map("user_id")
+  workspaceId       String    @map("workspace_id")
+  channelKey        String    @map("channel_key") // platform:<phoneNumberId> or conn:<connectionId>; answers count only there
+  type              String // UNDECIDED, TASK_CREATE, IDEA_CREATE, TASK_COMPLETE, TASK_START
+  state             String // NEEDS_INPUT, AWAITING_CONFIRMATION, EXECUTING, CREATED, CHANGED, APPROVAL_PENDING, CANCELLED, EXPIRED, FAILED
+  code              String // Shown to the person; a new one for every version
+  version           Int       @default(1)
+  instruction       String
+  draftJson         String    @default("{}") @map("draft_json")
+  choiceJson        String?   @map("choice_json") // The numbered options of the open question
+  prompt            String // What the person was last shown
+  promptInteractive String?   @map("prompt_interactive") // The same with buttons
+  promptedAt        DateTime  @map("prompted_at")
+  expiresAt         DateTime  @map("expires_at")
+  sourceEventId     String    @unique @map("source_event_id")
+  lastEventId       String    @map("last_event_id") // The message that last changed this row; a replay of it changes nothing
+  resultType        String?   @map("result_type") // TASK, IDEA
+  resultId          String?   @map("result_id")
+  resultTitle       String?   @map("result_title")
+  resultRef         String?   @map("result_ref")
+  error             String?
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  contentPurgedAt   DateTime? @map("content_purged_at") // Text removed by retention; state and result stay
 
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -11281,6 +11284,8 @@ model WhatsAppAssistantSettings {
   tasks              Boolean   @default(true)
   ideas              Boolean   @default(false)
   voice              Boolean   @default(false)
+  manageTasks        Boolean   @default(true) @map("manage_tasks") // Start and complete existing tasks, after confirmation
+  language           String    @default("auto") // auto, en, hi, hinglish
   textPerUserPerDay  Int       @default(100) @map("text_per_user_per_day")
   voicePerUserPerDay Int       @default(20) @map("voice_per_user_per_day")
   requestsPerDay     Int       @default(500) @map("requests_per_day") // AI requests by everyone in the workspace

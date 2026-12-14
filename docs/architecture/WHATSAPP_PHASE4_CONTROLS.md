@@ -3,6 +3,9 @@
 **Date:** 2026-12-13 · **Decision:** `DEC-365` · **Scope:** backend, and the two web pages in section 10
 **Status:** implemented and tested against stand-ins. Everything is off by default. Not deployed. No live WhatsApp, AI provider or Redis was used.
 
+
+> **Changed on 2026-12-14 (owner decision):** assistant replies are not charged to anybody. There is no price, wallet hold, plan allowance or "costs accepted" step, and Billing has no assistant tab. Limits are the same for every workspace, set only in Super Admin (`PUT /platform/integrations-hub/whatsapp-assistant/limits`, reason audited, platform settings `whatsappAssistant.*`). Customers neither see nor set them; at a limit they are told to try again later, without a number. Where a section below speaks of prices, wallets or limits per workspace, this note replaces it. The old limit and cost columns stay in the database, unread. AI usage is still handled by the AI engine's own rules.
+
 ## 1. Who decides what
 
 A message is handled only if every line says yes, from top to bottom. Nothing is cached except the pause (10 seconds), so a change applies to the next message, also for drafts that are already open.
@@ -119,9 +122,8 @@ OTPs are sent inside their own request and do not use this queue. A real OTP loa
 
 ## 10. Web pages
 
-- **Integrations, WhatsApp Assistant** (`/integrations/whatsapp-assistant`, `integrations.manage`): switch, numbers, tasks, ideas, voice, limits, usage and examples for members. It checks the same rules as the server, sends only what changed, and says why something does not work yet.
-- **Billing, WhatsApp assistant** (`/billing?tab=whatsapp`): switch, price per reply, who pays the next reply, replies and cost this month. The price is the `whatsapp_messages` usage rate, set in Super Admin; it also applies to other metered WhatsApp messages.
-- **Super Admin, Integrations Hub, WhatsApp assistant**: state, warnings in plain words, server switches, outcomes, cost, and Pause everywhere (a reason is required and audited).
+- **Integrations, WhatsApp Assistant** (`/integrations/whatsapp-assistant`, `integrations.manage`): switch, numbers, tasks, ideas, voice and examples for members. It checks the same rules as the server, sends only what changed, and says why something does not work yet.
+- **Super Admin, Integrations Hub, WhatsApp assistant**: state, warnings in plain words, server switches, limits, outcomes, and Pause everywhere (a reason is required and audited).
 
 ## 11. Removing the old webhook address
 

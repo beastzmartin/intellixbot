@@ -23834,7 +23834,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** WhatsApp assistant health, queue, drafts, replies and cost (no message content) */
+        /** WhatsApp assistant health, queue, drafts, replies and limits (no message content) */
         get: operations["PlatformHubController_assistantOverview"];
         put?: never;
         post?: never;
@@ -23854,6 +23854,23 @@ export interface paths {
         get?: never;
         /** Stop or resume the WhatsApp assistant everywhere, without a restart */
         put: operations["PlatformHubController_assistantPause"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/integrations-hub/whatsapp-assistant/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the WhatsApp assistant limits that apply to every workspace */
+        put: operations["PlatformHubController_assistantLimits"];
         post?: never;
         delete?: never;
         options?: never;
@@ -33397,10 +33414,13 @@ export interface components {
         };
         TestEmailDto: Record<string, never>;
         AssistantSettingsDto: {
-            /** @description Days until message text is removed. Shorter than 90 is allowed, longer is not. */
-            retentionDays?: number;
-            /** @description Required once before switching on: WhatsApp replies and AI use can cost money. */
-            acceptMessageCosts?: boolean;
+            /** @description Start and complete existing tasks from WhatsApp, each time after a confirmation. */
+            manageTasks?: boolean;
+            /**
+             * @description auto: the language each person writes in.
+             * @enum {string}
+             */
+            language?: "auto" | "en" | "hi" | "hinglish";
         };
         WhatsAppSettingsDto: {
             /** @description Write-only. */
@@ -33434,6 +33454,7 @@ export interface components {
             importWorkspaceId?: string | null;
         };
         AssistantPauseDto: Record<string, never>;
+        AssistantLimitsDto: Record<string, never>;
         PolicyUpdateDto: Record<string, never>;
         GenerateDto: {
             /** @description Ask for this OpenRouter model first; it must be allowed and available. */
@@ -70770,6 +70791,27 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AssistantPauseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformHubController_assistantLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantLimitsDto"];
             };
         };
         responses: {

@@ -4,7 +4,9 @@ import type {
   DraftWarning,
   ResolvedDraft,
 } from '../../tasks/ai/ai-task-drafting';
+import { dateLocale, tr } from './whatsapp-assistant-language';
 import { plainName } from './whatsapp-assistant-router';
+import type { AssistantInteractivePayload } from './whatsapp-assistant.types';
 
 export interface IdeaDraft {
   title: string;
@@ -14,11 +16,11 @@ export interface IdeaDraft {
 
 /** A numbered question. `value` is what the chosen number means, fixed when the question is sent. */
 export interface Choice {
-  kind: 'INTENT' | 'ASSIGNEE';
+  kind: 'INTENT' | 'ASSIGNEE' | 'TASK';
   options: Array<{ value: string | null; label: string }>;
 }
 
-type Item = { title: string; ref: string | null; link: string };
+type Item = { title: string; ref: string | null; link: string; detail?: string };
 
 const line = (s: string, max = 200): string => {
   const t = s
@@ -42,7 +44,7 @@ const human = (s: string): string => {
 /** "2026-12-18" + "18:00" as people read it. The date is already in the workspace's time zone. */
 export function readableDue(date: string, time: string): string {
   const d = new Date(`${date}T${/^\d{2}:\d{2}$/.test(time) ? time : '00:00'}:00Z`);
-  const day = new Intl.DateTimeFormat('en-GB', {
+  const day = new Intl.DateTimeFormat(dateLocale(), {
     timeZone: 'UTC',
     weekday: 'short',
     day: 'numeric',
@@ -110,12 +112,97 @@ export function ambiguousAssignees(
   return [];
 }
 
-const answerLine = (verb: string, code: string) => [
-  '',
-  `Reply 1 to ${verb}, 2 to cancel.`,
-  `To change it: EDIT ${code} and what to change.`,
-  `Draft ${code}, valid for 15 minutes.`,
-];
+/** One message in both forms. The text says everything the buttons do, so it works on its own. */
+export interface Rendered {
+  text: string;
+  interactive: AssistantInteractivePayload | null;
+}
+
+export type ConfirmKind = 'TASK' | 'IDEA' | 'COMPLETE' | 'START';
+
+/**
+ * A draft with its answers. Button ids name the draft's current code: a code belongs to one person, one number and
+ * one version, works until it expires and is used once, so an old button does nothing.
+ */
+export function withAnswers(
+  body: string,
+  kind: ConfirmKind,
+  code: string,
+  asTask = false,
+): Rendered {
+  const change = kind === 'COMPLETE' || kind === 'START';
+  const yes =
+    kind === 'TASK'
+      ? tr('Confirm & create', 'पक्का करें', 'Confirm karein')
+      : kind === 'IDEA'
+        ? tr('Save idea', 'आइडिया सहेजें', 'Idea save karein')
+        : tr('Confirm', 'पक्का करें', 'Confirm karein');
+  const no = tr('Cancel', 'रद्द करें', 'Cancel karein');
+  const verb =
+    kind === 'TASK'
+      ? tr('create', 'बनाने', 'banane')
+      : kind === 'IDEA'
+        ? tr('save', 'सहेजने', 'save karne')
+        : tr('confirm', 'पक्का करने', 'confirm karne');
+  return {
+    text: [
+      body,
+      '',
+      tr(
+        `Reply 1 to ${verb}, 2 to cancel${asTask ? ', 3 to make it a task' : ''}.`,
+        `${verb} के लिए 1, रद्द करने के लिए 2${asTask ? ', टास्क बनाने के लिए 3' : ''} भेजें।`,
+        `${verb} ke liye 1, cancel ke liye 2${asTask ? ', task banane ke liye 3' : ''} bhejein.`,
+      ),
+      ...(change
+        ? []
+        : [
+            tr(
+              `To change it: EDIT ${code} and what to change.`,
+              `बदलने के लिए: EDIT ${code} और क्या बदलना है।`,
+              `Badalne ke liye: EDIT ${code} aur kya badalna hai.`,
+            ),
+          ]),
+      tr(
+        `Draft ${code}, valid for 15 minutes.`,
+        `ड्राफ्ट ${code}, 15 मिनट तक मान्य।`,
+        `Draft ${code}, 15 minute tak valid.`,
+      ),
+    ].join('\n'),
+    interactive: {
+      kind: 'BUTTONS',
+      bodyText: body,
+      options: [
+        { id: `d:${code}:ok`, title: yes },
+        ...(asTask
+          ? [{ id: `d:${code}:task`, title: tr('Create as task', 'टास्क बनाएँ', 'Task banayein') }]
+          : change
+            ? []
+            : [{ id: `d:${code}:edit`, title: tr('Edit details', 'बदलें', 'Badlein') }]),
+        { id: `d:${code}:no`, title: no },
+      ],
+    },
+  };
+}
+
+/** A numbered question about a draft. Option ids are positions; what they stand for stays in the database. */
+export function askChoice(question: string, options: Choice['options'], code: string): Rendered {
+  return {
+    text: DRAFT_REPLIES.question(question, options, code),
+    interactive: {
+      kind: options.length <= 3 && options.every((o) => o.label.length <= 20) ? 'BUTTONS' : 'LIST',
+      listButton: tr('Choose', 'चुनें', 'Chunein'),
+      bodyText: question,
+      options: options.map((o, i) => {
+        const [name, detail] = o.label.split(/ \((.+)\)$/);
+        return {
+          id: `d:${code}:${i + 1}`,
+          title: name,
+          ...(detail ? { description: detail } : {}),
+        };
+      }),
+    },
+  };
+}
 
 /** Shows every field that will be saved, so nothing is created that the person did not see. */
 export function taskPreview(
@@ -123,12 +210,11 @@ export function taskPreview(
   c: DraftCatalog,
   workspace: string,
   notes: string[],
-  code: string,
 ): string {
   const name = (rows: ReadonlyArray<{ id: string; name: string }>, id: string | null) =>
     rows.find((r) => r.id === id)?.name;
   const who = d.assigneeIds.map((id) =>
-    id === c.selfId ? 'You' : (name(c.members, id) ?? 'A member'),
+    id === c.selfId ? tr('You', 'आप', 'Aap') : (name(c.members, id) ?? 'A member'),
   );
   const project = name(c.projects, d.projectId);
   const department = name(c.departments, d.departmentId);
@@ -148,122 +234,288 @@ export function taskPreview(
   const list = (title: string, items: string[]) =>
     items.length ? [`${title}:`, ...items.map((i) => `• ${line(i, 120)}`)] : [];
   return [
-    'Review task',
-    `Workspace: ${plainName(workspace)}`,
-    ...(project ? [`Project: ${line(project, 80)}`] : []),
-    ...(department ? [`Department: ${line(department, 80)}`] : []),
-    `Title: ${line(d.title, 255)}`,
-    ...(d.description ? [`Details: ${block(d.description, 700)}`] : []),
-    ...list('Objectives', d.objectives),
-    ...list('Deliverables', d.deliverables),
-    ...list('Acceptance', d.acceptanceCriteria),
-    ...list('Checklist', d.checklist),
+    `*${tr('Review task', 'टास्क देख लें', 'Task dekh lein')}*`,
+    `${tr('Workspace', 'वर्कस्पेस', 'Workspace')}: ${plainName(workspace)}`,
+    ...(project ? [`${tr('Project', 'प्रोजेक्ट', 'Project')}: ${line(project, 80)}`] : []),
+    ...(department ? [`${tr('Department', 'विभाग', 'Department')}: ${line(department, 80)}`] : []),
+    `${tr('Title', 'शीर्षक', 'Title')}: ${line(d.title, 255)}`,
+    ...(d.description
+      ? [`${tr('Details', 'विवरण', 'Details')}: ${block(d.description, 700)}`]
+      : []),
+    ...list(tr('Objectives', 'उद्देश्य', 'Objectives'), d.objectives),
+    ...list(tr('Deliverables', 'परिणाम', 'Deliverables'), d.deliverables),
+    ...list(tr('Acceptance', 'स्वीकृति', 'Acceptance'), d.acceptanceCriteria),
+    ...list(tr('Checklist', 'चेकलिस्ट', 'Checklist'), d.checklist),
     ...list(
-      'Subtasks',
+      tr('Subtasks', 'उप-टास्क', 'Subtasks'),
       d.subtasks.map((s) =>
         s.assigneeId
           ? `${s.title} (${s.assigneeId === c.selfId ? 'you' : (name(c.members, s.assigneeId) ?? 'a member')})`
           : s.title,
       ),
     ),
-    `Assignee: ${who.length ? who.map((w) => line(w, 60)).join(', ') : 'Nobody'}`,
+    `${tr('Assignee', 'ज़िम्मेदार', 'Assignee')}: ${who.length ? who.map((w) => line(w, 60)).join(', ') : tr('Nobody', 'कोई नहीं', 'Koi nahi')}`,
     ...(d.startDate
-      ? [`Start: ${readableDue(d.startDate, '').split(',').slice(0, 2).join(',')}`]
+      ? [
+          `${tr('Start', 'शुरू', 'Start')}: ${readableDue(d.startDate, '').split(',').slice(0, 2).join(',')}`,
+        ]
       : []),
-    `Due: ${d.dueDate ? `${readableDue(d.dueDate, d.dueTime ?? c.defaultDueTime)} (${c.timezone})${d.dueTime ? '' : ', workspace default time'}` : 'No due date'}`,
+    `${tr('Due', 'कब तक', 'Due')}: ${d.dueDate ? `${readableDue(d.dueDate, d.dueTime ?? c.defaultDueTime)} (${c.timezone})${d.dueTime ? '' : ', workspace default time'}` : tr('No due date', 'कोई तारीख नहीं', 'Koi date nahi')}`,
     ...(d.recurrence
       ? [
           `Repeats: ${human(d.recurrence.type)}${d.recurrence.interval > 1 ? `, every ${d.recurrence.interval}` : ''}${d.recurrence.daysOfWeek.length ? ` (${d.recurrence.daysOfWeek.map((x) => human(x.slice(0, 3))).join(', ')})` : ''}`,
         ]
       : []),
-    `Priority: ${human(d.priority)}`,
+    `${tr('Priority', 'प्राथमिकता', 'Priority')}: ${human(d.priority)}`,
     ...(d.taskType !== 'TASK' ? [`Type: ${human(d.taskType)}`] : []),
     ...(d.estimatedMinutes ? [`Estimate: ${d.estimatedMinutes} minutes`] : []),
     ...(tags.length ? [`Tags: ${line(tags.join(', '), 160)}`] : []),
     ...fields,
     ...(proof.length ? [`Proof needed: ${proof.join(', ')}`] : []),
-    ...notes.map((n) => `Note: ${n}`),
-    ...answerLine('create', code),
+    ...notes.map((n) => `${tr('Note', 'ध्यान दें', 'Note')}: ${n}`),
   ].join('\n');
 }
 
-export function ideaPreview(i: IdeaDraft, workspace: string, code: string): string {
+export function ideaPreview(i: IdeaDraft, workspace: string): string {
   return [
-    'Review idea',
-    `Workspace: ${plainName(workspace)}`,
-    `Title: ${line(i.title, 255)}`,
-    `Summary: ${block(i.summary, 1200)}`,
-    `Category: ${human(i.category)}`,
-    'Visible to: only you, until you share it in the app',
-    ...answerLine('save', code),
+    `*${tr('Review idea', 'आइडिया देख लें', 'Idea dekh lein')}*`,
+    `${tr('Workspace', 'वर्कस्पेस', 'Workspace')}: ${plainName(workspace)}`,
+    `${tr('Title', 'शीर्षक', 'Title')}: ${line(i.title, 255)}`,
+    `${tr('Summary', 'सारांश', 'Summary')}: ${block(i.summary, 1200)}`,
+    `${tr('Category', 'श्रेणी', 'Category')}: ${human(i.category)}`,
+    tr(
+      'Visible to: only you, until you share it in the app',
+      'सिर्फ आपको दिखेगा, जब तक आप ऐप में शेयर न करें',
+      'Sirf aapko dikhega, jab tak aap app mein share na karein',
+    ),
+  ].join('\n');
+}
+
+/** What will happen to an existing task. Nothing else about it changes. */
+export function changePreview(
+  verb: 'COMPLETE' | 'START',
+  task: { title: string; ref: string | null },
+  workspace: string,
+): string {
+  return [
+    `*${
+      verb === 'COMPLETE'
+        ? tr('Mark this task as done?', 'इस टास्क को पूरा मानें?', 'Is task ko complete karein?')
+        : tr('Start this task?', 'यह टास्क शुरू करें?', 'Yeh task shuru karein?')
+    }*`,
+    `${line(task.title, 200)}${task.ref ? ` (${task.ref})` : ''}`,
+    `${tr('Workspace', 'वर्कस्पेस', 'Workspace')}: ${plainName(workspace)}`,
   ].join('\n');
 }
 
 const drafts = (open: Array<{ code: string; title: string }>) =>
   open.map((d) => `${d.code}: ${line(d.title, 60)}`);
 const result = (head: string, i: Item) =>
-  [`${head}: ${line(i.title, 160)}${i.ref ? ` (${i.ref})` : ''}`, ...(i.link ? [i.link] : [])].join(
-    '\n',
-  );
+  [
+    `*${head}*`,
+    `${line(i.title, 160)}${i.ref ? ` (${i.ref})` : ''}`,
+    ...(i.detail ? [i.detail] : []),
+    ...(i.link ? [i.link] : []),
+  ].join('\n');
 
 export const DRAFT_REPLIES = {
   question: (question: string, options: Choice['options'], code: string) =>
     [
       question,
       ...options.map((o, n) => `${n + 1}. ${o.label}`),
-      `Reply with the number, or CANCEL ${code}. Valid for 15 minutes.`,
+      tr(
+        `Reply with the number, or CANCEL ${code}. Valid for 15 minutes.`,
+        `नंबर भेजें, या CANCEL ${code}। 15 मिनट तक मान्य।`,
+        `Number bhejein, ya CANCEL ${code}. 15 minute tak valid.`,
+      ),
     ].join('\n'),
   needsChange: (title: string, problems: string[], code: string) =>
     [
-      `"${line(title, 80)}" cannot be created yet:`,
+      tr(
+        `"${line(title, 80)}" cannot be created yet:`,
+        `"${line(title, 80)}" अभी नहीं बन सकता:`,
+        `"${line(title, 80)}" abhi nahi ban sakta:`,
+      ),
       ...problems.slice(0, 5).map((p) => `• ${line(p, 180)}`),
-      `Reply EDIT ${code} and the missing details, or CANCEL ${code}.`,
+      tr(
+        `Reply EDIT ${code} and the missing details, or CANCEL ${code}.`,
+        `EDIT ${code} और छूटी हुई जानकारी भेजें, या CANCEL ${code}।`,
+        `EDIT ${code} aur missing details bhejein, ya CANCEL ${code}.`,
+      ),
     ].join('\n'),
   whichDraft: (open: Array<{ code: string; title: string }>) =>
     [
-      `You have ${open.length} drafts waiting:`,
+      tr(
+        `You have ${open.length} drafts waiting:`,
+        `आपके ${open.length} ड्राफ्ट बाकी हैं:`,
+        `Aapke ${open.length} drafts pending hain:`,
+      ),
       ...drafts(open),
-      `Add the code, for example: CONFIRM ${open[0].code} or CANCEL ${open[0].code}`,
+      tr(
+        `Add the code, for example: CONFIRM ${open[0].code} or CANCEL ${open[0].code}`,
+        `कोड के साथ भेजें, जैसे: CONFIRM ${open[0].code} या CANCEL ${open[0].code}`,
+        `Code ke saath bhejein, jaise: CONFIRM ${open[0].code} ya CANCEL ${open[0].code}`,
+      ),
     ].join('\n'),
   tooMany: (open: Array<{ code: string; title: string }>) =>
     [
-      'Please confirm or cancel some drafts first. Your last message was not saved.',
+      tr(
+        'Please confirm or cancel some drafts first. Your last message was not saved.',
+        'पहले कुछ ड्राफ्ट पक्के या रद्द करें। आपका आखिरी संदेश सहेजा नहीं गया।',
+        'Pehle kuch drafts confirm ya cancel karein. Aapka aakhri message save nahi hua.',
+      ),
       ...drafts(open),
-      `For example: CONFIRM ${open[0].code} or CANCEL ${open[0].code}`,
+      tr(
+        `For example: CONFIRM ${open[0].code} or CANCEL ${open[0].code}`,
+        `जैसे: CONFIRM ${open[0].code} या CANCEL ${open[0].code}`,
+        `Jaise: CONFIRM ${open[0].code} ya CANCEL ${open[0].code}`,
+      ),
     ].join('\n'),
   unknownCode: (code: string) =>
-    `${code} is not a current draft. If you changed the draft, use the code in the latest message.`,
+    tr(
+      `${code} is not a current draft. If you changed the draft, use the latest message.`,
+      `${code} मौजूदा ड्राफ्ट नहीं है। अगर आपने ड्राफ्ट बदला है, तो सबसे नया संदेश इस्तेमाल करें।`,
+      `${code} current draft nahi hai. Agar aapne draft badla hai, to sabse naya message use karein.`,
+    ),
   answeredTooEarly: (code: string) =>
-    `The draft has changed since you wrote that. Please check the latest message, then reply CONFIRM ${code} or CANCEL ${code}.`,
+    tr(
+      `The draft has changed since you wrote that. Please check the latest message, then reply CONFIRM ${code} or CANCEL ${code}.`,
+      `आपके लिखने के बाद ड्राफ्ट बदल गया। नया संदेश देखकर CONFIRM ${code} या CANCEL ${code} भेजें।`,
+      `Aapke likhne ke baad draft badal gaya. Naya message dekhkar CONFIRM ${code} ya CANCEL ${code} bhejein.`,
+    ),
   notConfirmed: (code: string) =>
-    `Draft ${code} is still waiting. Reply CONFIRM ${code} to create it or CANCEL ${code}.`,
-  oneOrTwo: (code: string) => `Please reply 1 to confirm draft ${code} or 2 to cancel it.`,
-  whatToChange: (code: string) => `What should change? For example: EDIT ${code} due Friday 5 pm`,
+    tr(
+      `Draft ${code} is still waiting. Reply CONFIRM ${code} or CANCEL ${code}.`,
+      `ड्राफ्ट ${code} अभी बाकी है। CONFIRM ${code} या CANCEL ${code} भेजें।`,
+      `Draft ${code} abhi pending hai. CONFIRM ${code} ya CANCEL ${code} bhejein.`,
+    ),
+  oneOrTwo: (code: string) =>
+    tr(
+      `Please reply 1 to confirm draft ${code} or 2 to cancel it.`,
+      `ड्राफ्ट ${code} पक्का करने के लिए 1, रद्द करने के लिए 2 भेजें।`,
+      `Draft ${code} confirm karne ke liye 1, cancel ke liye 2 bhejein.`,
+    ),
+  whatToChange: (code: string) =>
+    tr(
+      `What should change in draft ${code}? For example: high priority, deadline Friday 5 pm`,
+      `ड्राफ्ट ${code} में क्या बदलना है? जैसे: high priority, deadline Friday 5 pm`,
+      `Draft ${code} mein kya badalna hai? Jaise: high priority, deadline Friday 5 pm`,
+    ),
   oneAtATime: (titles: string[]) =>
     [
-      `I found more than one task, starting with:`,
+      tr(
+        'I found more than one task, starting with:',
+        'एक से ज़्यादा टास्क मिले, जैसे:',
+        'Ek se zyada task mile, jaise:',
+      ),
       ...titles.map((t) => `• ${line(t, 100)}`),
-      'Please send them one at a time. Nothing was created.',
+      tr(
+        'Please send them one at a time. Nothing was created.',
+        'कृपया एक-एक करके भेजें। कुछ नहीं बनाया गया।',
+        'Please ek-ek karke bhejein. Kuch nahi banaya gaya.',
+      ),
     ].join('\n'),
-  tooDetailed:
-    'This task has too many details to review here. Please create it in the app, or send a shorter version. Nothing was created.',
-  tooShort: 'Please say a little more, for example: task Call the client tomorrow at 4 pm',
-  outOfScope:
-    'I can create tasks and ideas and list your tasks. Start with "task" or "idea", or send "help".',
+  get tooDetailed() {
+    return tr(
+      'This task has too many details to review here. Please create it in the app, or send a shorter version. Nothing was created.',
+      'इस टास्क में यहाँ दिखाने के लिए बहुत ज़्यादा जानकारी है। ऐप में बनाएँ या छोटा करके भेजें। कुछ नहीं बनाया गया।',
+      'Is task mein yahan dikhane ke liye bahut zyada details hain. App mein banayein ya chhota karke bhejein. Kuch nahi banaya gaya.',
+    );
+  },
+  get tooShort() {
+    return tr(
+      'Please say a little more, for example: task Call the client tomorrow at 4 pm',
+      'थोड़ा और बताएँ, जैसे: task कल शाम 4 बजे क्लाइंट को कॉल करना है',
+      'Thoda aur batayein, jaise: task Kal 4 pm client ko call karna hai',
+    );
+  },
+  get outOfScope() {
+    return tr(
+      'I can create tasks and ideas, show your tasks, and start or complete them. Send "menu" to see the options.',
+      'मैं टास्क और आइडिया बना सकता हूँ, आपके टास्क दिखा सकता हूँ, और उन्हें शुरू या पूरा कर सकता हूँ। विकल्प देखने के लिए "menu" भेजें।',
+      'Main task aur idea bana sakta hoon, aapke tasks dikha sakta hoon, aur unhe shuru ya complete kar sakta hoon. Options ke liye "menu" bhejein.',
+    );
+  },
   noTasks: (workspace: string) =>
-    `You cannot create tasks in ${plainName(workspace)}. You can send an idea instead.`,
+    tr(
+      `You cannot create tasks in ${plainName(workspace)}. You can send an idea instead.`,
+      `आप ${plainName(workspace)} में टास्क नहीं बना सकते। आप आइडिया भेज सकते हैं।`,
+      `Aap ${plainName(workspace)} mein task nahi bana sakte. Aap idea bhej sakte hain.`,
+    ),
   noIdeas: (workspace: string) =>
-    `You cannot create ideas in ${plainName(workspace)}. You can send a task instead.`,
-  aiUnavailable:
-    'AI drafting is not available in this workspace right now. Please use the app. Nothing was created.',
-  noLongerAllowed: 'You can no longer do this in that workspace. Nothing was created.',
-  brokenDraft: 'The draft could not be read. Please send it again.',
-  checking: 'This is still being processed. Send STATUS in a minute to see the result.',
+    tr(
+      `You cannot create ideas in ${plainName(workspace)}. You can send a task instead.`,
+      `आप ${plainName(workspace)} में आइडिया नहीं बना सकते। आप टास्क भेज सकते हैं।`,
+      `Aap ${plainName(workspace)} mein idea nahi bana sakte. Aap task bhej sakte hain.`,
+    ),
+  get aiUnavailable() {
+    return tr(
+      'AI drafting is not available in this workspace right now. Please use the app. Nothing was created.',
+      'इस वर्कस्पेस में अभी AI ड्राफ्ट उपलब्ध नहीं है। कृपया ऐप इस्तेमाल करें। कुछ नहीं बनाया गया।',
+      'Is workspace mein abhi AI draft available nahi hai. Please app use karein. Kuch nahi banaya gaya.',
+    );
+  },
+  get noLongerAllowed() {
+    return tr(
+      'You can no longer do this in that workspace. Nothing was created.',
+      'आप उस वर्कस्पेस में अब यह नहीं कर सकते। कुछ नहीं बनाया गया।',
+      'Aap us workspace mein ab yeh nahi kar sakte. Kuch nahi banaya gaya.',
+    );
+  },
+  get brokenDraft() {
+    return tr(
+      'The draft could not be read. Please send it again.',
+      'ड्राफ्ट नहीं पढ़ा जा सका। कृपया फिर भेजें।',
+      'Draft nahi padha ja saka. Please phir bhejein.',
+    );
+  },
+  get checking() {
+    return tr(
+      'This is still being processed. Send STATUS in a minute to see the result.',
+      'इस पर अभी काम चल रहा है। नतीजा देखने के लिए एक मिनट में STATUS भेजें।',
+      'Is par abhi kaam chal raha hai. Result ke liye ek minute mein STATUS bhejein.',
+    );
+  },
   expired: (title: string) =>
-    `The draft "${line(title, 60)}" has expired and nothing was created. Send RESUME to see it again.`,
-  failed: (why: string | null) =>
-    `Nothing was created.${why && why !== 'NOT_CREATED' ? ` ${line(why, 400)}` : ' Please send it again.'}`,
-  taskCreated: (i: Item) => result('Task created', i),
-  ideaSaved: (i: Item) => result('Idea saved', i),
-  approvalPending: (i: Item) => result('Created, waiting for approval', i),
-} as const;
+    tr(
+      `The draft "${line(title, 60)}" has expired and nothing was created. Send RESUME to see it again.`,
+      `ड्राफ्ट "${line(title, 60)}" का समय निकल गया, कुछ नहीं बनाया गया। फिर देखने के लिए RESUME भेजें।`,
+      `Draft "${line(title, 60)}" ka time nikal gaya, kuch nahi banaya gaya. Phir dekhne ke liye RESUME bhejein.`,
+    ),
+  expiredChange: (title: string) =>
+    tr(
+      `The request for "${line(title, 60)}" has expired. The task was not changed.`,
+      `"${line(title, 60)}" के अनुरोध का समय निकल गया। टास्क में कुछ नहीं बदला।`,
+      `"${line(title, 60)}" ki request ka time nikal gaya. Task mein kuch nahi badla.`,
+    ),
+  failed: (why: string | null) => {
+    const nothing = tr('Nothing was created.', 'कुछ नहीं बनाया गया।', 'Kuch nahi banaya gaya.');
+    return why && why !== 'NOT_CREATED'
+      ? `${nothing} ${line(why, 400)}`
+      : `${nothing} ${tr('Your draft is kept: send RESUME to try again.', 'आपका ड्राफ्ट रखा हुआ है: फिर कोशिश के लिए RESUME भेजें।', 'Aapka draft rakha hua hai: phir try karne ke liye RESUME bhejein.')}`;
+  },
+  changeFailed: (why: string | null, link: string) =>
+    [
+      `${tr('The task was not changed.', 'टास्क में कुछ नहीं बदला।', 'Task mein kuch nahi badla.')}${why && why !== 'NOT_CHANGED' ? ` ${line(why, 400)}` : ''}`,
+      ...(link ? [link] : []),
+    ].join('\n'),
+  taskCreated: (i: Item) => result(tr('Task created', 'टास्क बन गया', 'Task ban gaya'), i),
+  ideaSaved: (i: Item) => result(tr('Idea saved', 'आइडिया सहेज लिया', 'Idea save ho gaya'), i),
+  taskCompleted: (i: Item) =>
+    result(tr('Task completed', 'टास्क पूरा हुआ', 'Task complete ho gaya'), i),
+  taskStarted: (i: Item) => result(tr('Task started', 'टास्क शुरू हुआ', 'Task shuru ho gaya'), i),
+  approvalPending: (i: Item) =>
+    result(
+      tr('Created, waiting for approval', 'बन गया, मंज़ूरी बाकी है', 'Ban gaya, approval pending hai'),
+      i,
+    ),
+  changePending: (i: Item) =>
+    result(
+      tr(
+        'Sent for approval. The task has not changed yet.',
+        'मंज़ूरी के लिए भेजा गया। टास्क अभी नहीं बदला है।',
+        'Approval ke liye bheja gaya. Task abhi nahi badla hai.',
+      ),
+      i,
+    ),
+};

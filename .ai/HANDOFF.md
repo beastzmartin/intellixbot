@@ -1,6 +1,6 @@
 # AI Agent Handoff Brief — 2026-12-14 (`DEC-368` Personal Workspace/Team Access + `DEC-369` Mobile Native Platform Readiness)
 
-- **Branch**: `fix/bugs-and-misc-improvements` (uncommitted changes spanning Track A & Track B).
+- **Branch**: `fix/bugs-and-misc-improvements` (merged `origin/main` `e080c9d` preserving WhatsApp 3.0 + `777a090` + Track A + Track B).
 - **Track A (`DEC-368`)**: Personal billing (`personal.billing.manage` + `/billing/personal` + `ALWAYS_ALLOWED_MODULES` fix in `AuthorizationService.isModuleAllowedForActor` while keeping `ORGANIZATIONAL_ONLY_MODULES` denied in `PERSONAL`), `/me/analytics` Personal vs Org separation, `PRIVATE` Personal vs `WORKSPACE` Shared dashboards, 4-mode non-impersonating Team Access Role/Custom-Role/Tier/Member preview (`GET /team-access/roles`, `GET /team-access/preview`), and read-only `PUBLIC` project enforcement (`PermissionScope.ALL` `PROJECT_UPDATE`) + `POST /projects/:projectId/membership-request` (also fixed `PermissionScope` import in `project-access.service.ts` and `Notification` schema fields in `project-collaboration.service.ts`). Verified: Backend units (`8/8` suites, `62/62`), Backend PG16 E2E `billing-permissions-postgres` (`6/6`) + `personal-team-access-postgres` (`5/5`), Web `npm test` (`69/69` suites, `319/319`), Web `tsc --noEmit` (`0` errors in `src/`/`tests/`).
 - **Track B (`DEC-369`)**: Added pure-OS Android Kotlin package (`mobile-frontend/android/.../nativeplugins/`, registered in `MainApplication.kt`, manifest permissions + `FileProvider` + `atmp://`/`https://app.atmp.io` intent filters), pure-OS iOS Swift module templates (`ios/AtmpNative/` + `plugins/withAtmpNative.js` incl. `withAppDelegate` APNs `AtmpApnsTokenReceived` forwarding + `app.json`), JS fail-closed error classification (`nativeErrors.ts`, `audioRecorder.ts`, `attendanceCaptureAdapter.ts`, `filePicker.ts`, `turboModule.ts`), live transcription (`speechRecognizer.ts` + `VoiceCaptureBar.tsx` + `CommentsTab.tsx`), Bearer-auth document viewing (`documentViewer.ts` + `FilesTab.tsx` + `ReportDetailScreen.tsx`), disclosure+Always gated background tracking (`TrackingEngine`, `useLocationTracking.ts`, `MyTrackingScreen.tsx`), captive-portal-safe connectivity (`connectivityState.ts` across `useConnectivity.ts`, `syncEngine.ts`, `useLocationTracking.ts`), hardware Keychain check (`CredentialVault.getVaultSecurityStatus`), explicit deep-link failure alerts, and `src/access/featureParityRegistry.ts`. Verified post-final edit: `swiftc -parse ios/AtmpNative/*.swift` (`exit 0`), `node -c plugins/withAtmpNative.js` (`exit 0`), `npm run check:permissions-drift` (`320` keys OK), Mobile `tsc --noEmit` (`0` errors), ESLint `--quiet` on the 12 modified TypeScript files (`0` errors), `vite build --config vite.web.config.ts` (`✓ 2604 modules`, `3.77s`), Mobile `jest tests/unit --maxWorkers=2` (`88/88` suites, `1,361/1,361` PASS).
 - **Host / Unapproved External Deps Notice**: `kotlinc`, `pod` (CocoaPods), and Android SDK (`~/Library/Android/sdk`) are NOT installed here, so Android/iOS native binary compilation & physical-device testing remain pending. Android QR ML Kit (`com.google.mlkit:barcode-scanning`), FCM (`@react-native-firebase/*`), and `react-native-maps` are marked `PROPOSED`. Note also: OpenAPI export (`openapi:export` + `generate:api`) and high-RAM backend `tsc` should run on CI before merge/deploy.
@@ -12,6 +12,24 @@
 - **OpenAPI regenerated**: `npm run openapi:export` corrected two notification-webhook channel endpoint parameter declarations (were `parameters: []`, now carry the `:channel` path param). Mobile `npm run generate:api` regenerated; API drift check passes.
 - **MY-WORKPLACE-OPENAPI resolved**: both contract files now include latest backend routes.
 - **Branch**: `fix/bugs-and-misc-improvements`, PR against `main`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-14 (WhatsApp conversational workspace 3.0, `DEC-368`)
+
+- **State**: merged onto `main` (`e080c9d`, deployed). Read `docs/architecture/WHATSAPP_WORKSPACE_3.md`.
+- **Migration**: `20270123000000_whatsapp_conversational_workspace` (additive).
+- **Also included**: the no-pricing change `777a090` on `main`. Release backend first, then web.
+- **Buttons** stay off until one real test on the IntellixBot number.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-14 (WhatsApp assistant: no prices, limits only for platform staff)
+
+- **Owner decision**: no pricing for the assistant; limits set by the platform, hidden from customers. Details: the note at the top of `docs/architecture/WHATSAPP_PHASE4_CONTROLS.md`.
+- **Code**: `WhatsAppAssistantBillingService` became `WhatsAppAssistantSendsService` (one row per reply plus the monthly limit). `WhatsAppAssistantSettingsService.limits()` is the only source of limits. No migration.
+- **Not changed**: AI credits and the price of other WhatsApp notifications.
+- Release backend and web together.
 
 ---
 

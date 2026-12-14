@@ -2,28 +2,21 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { BrandMark, HubField, InlineNotice, Section, Toggle, errorText } from '@/components/integrations/kit';
+import { BrandMark, InlineNotice, Section, Toggle, errorText } from '@/components/integrations/kit';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { fieldErrors, integrationsApi, type AssistantView } from '@/lib/api/integrations.api';
-import { LIMIT_KEYS, changesOf, costText, problemsOf, statusReason, toForm, type AssistantForm, type LimitKey } from '@/lib/integrations/assistant-settings';
+import { changesOf, problemsOf, statusReason, toForm, type AssistantForm } from '@/lib/integrations/assistant-settings';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
-import { cn } from '@/lib/utils';
-
-const LIMIT_TEXT: Record<LimitKey, { label: string; hint: string }> = {
-  textPerUserPerDay: { label: 'Text requests per person, per day', hint: 'Across all workspaces and numbers' },
-  voicePerUserPerDay: { label: 'Voice notes per person, per day', hint: 'Up to 2 minutes each' },
-  requestsPerDay: { label: 'AI requests for the whole workspace, per day', hint: 'Text and voice together' },
-  repliesPerMonth: { label: 'WhatsApp replies, per month', hint: 'A finished task normally takes two' },
-  retentionDays: { label: 'Keep message text for (days)', hint: '7 to 90. Tasks and ideas are not affected' },
-};
 
 const EXAMPLES: Array<[string, string]> = [
   ['task Call the client tomorrow at 4 pm', 'Drafts a task. Nothing is created yet.'],
   ['1', 'Creates it. Reply 2 to cancel.'],
   ['edit priority high', 'Changes the draft and shows it again.'],
   ['idea Weekly demo day', 'Drafts an idea, visible only to its author.'],
-  ['my tasks', 'Lists the next five open tasks.'],
+  ['my tasks', 'Lists open tasks. Also: today, overdue, completed tasks.'],
+  ['complete 1', 'Asks, then completes the first task of the last list.'],
+  ['menu', 'Shows everything they can do here.'],
   ['STOP', 'Ends WhatsApp messages for that person.'],
 ];
 
@@ -175,18 +168,6 @@ export default function WhatsAppAssistantPage() {
           onChange={(v) => set('enabled', v)}
           disabled={locked || (base === 'NOT_IN_ROLLOUT' && !view.settings.enabled)}
         />
-        {!view.settings.messageCostsAccepted && (
-          <div className="border-t border-border py-3">
-            <label className={cn('flex items-start gap-2.5 text-[13px]', locked && 'opacity-60')}>
-              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--primary)]" checked={form.acceptMessageCosts} disabled={locked} onChange={(e) => set('acceptMessageCosts', e.target.checked)} />
-              <span>
-                I understand that WhatsApp replies and AI use can cost this workspace money
-                <span className="mt-0.5 block text-xs text-muted-foreground">Replies use your plan allowance first, then the wallet. The limits below cap how much is used.</span>
-              </span>
-            </label>
-            <FieldError>{problems.acceptMessageCosts}</FieldError>
-          </div>
-        )}
         <FieldError>{problems.enabled}</FieldError>
       </section>
 
@@ -206,28 +187,31 @@ export default function WhatsAppAssistantPage() {
         <ul className="divide-y divide-border rounded-xl border border-border bg-surface">
           <Switch label="Create tasks" hint="With assignee, due date, priority and project" checked={form.tasks} onChange={(v) => set('tasks', v)} disabled={locked} reason={reason('tasks')} error={problems.tasks} />
           <Switch label="Create ideas" hint="Saved privately for their author" checked={form.ideas} onChange={(v) => set('ideas', v)} disabled={locked} reason={reason('ideas')} error={problems.ideas} />
+          <Switch label="Start and complete tasks" hint="For tasks they can already change in the app. They confirm each time, and approvals still apply" checked={form.manageTasks} onChange={(v) => set('manageTasks', v)} disabled={locked} reason={null} />
           <Switch label="Voice notes" hint="Turned into text by your AI provider. The recording is not stored" checked={form.voice} onChange={(v) => set('voice', v)} disabled={locked} reason={voiceReason} error={problems.voice} />
         </ul>
       </Section>
 
-      <Section title="Limits" hint="Confirming, cancelling and listing tasks do not count. Days and months are in UTC">
-        <div className="grid gap-4 rounded-xl border border-border bg-surface p-4 sm:grid-cols-2">
-          {LIMIT_KEYS.map((k) => (
-            <fieldset key={k} disabled={locked} className="min-w-0">
-              <HubField label={LIMIT_TEXT[k].label} hint={LIMIT_TEXT[k].hint} value={form[k]} onChange={(v) => set(k, v.replace(/[^\d]/g, ''))} error={problems[k] || undefined} mono />
-            </fieldset>
-          ))}
-        </div>
+      <Section title="Language of the answers">
+        <select
+          aria-label="Language of the answers"
+          value={form.language}
+          onChange={(e) => set('language', e.target.value as AssistantForm['language'])}
+          disabled={locked}
+          className="h-10 w-full max-w-sm rounded-lg border border-border bg-surface px-3 text-sm"
+        >
+          <option value="auto">The language each person writes in</option>
+          <option value="en">English</option>
+          <option value="hi">Hindi (हिन्दी)</option>
+          <option value="hinglish">Hindi in English letters</option>
+        </select>
       </Section>
 
       <Section title="This month">
-        <dl className="grid grid-cols-2 divide-border rounded-xl border border-border bg-surface sm:grid-cols-4 sm:divide-x">
+        <dl className="grid grid-cols-2 divide-x divide-border rounded-xl border border-border bg-surface">
           <Figure name="Tasks created" value={month.tasksCreated.toLocaleString()} />
           <Figure name="Ideas created" value={month.ideasCreated.toLocaleString()} />
-          <Figure name="Replies sent" value={month.replies.toLocaleString()} note={`of ${view.settings.repliesPerMonth.toLocaleString()}`} />
-          <Figure name="AI requests today" value={view.usage.today.requests.toLocaleString()} note={`of ${view.settings.requestsPerDay.toLocaleString()}`} />
         </dl>
-        <p className="text-xs text-muted-foreground">Cost of replies: {costText(month.cost)}. AI use is shown with your other AI usage.</p>
       </Section>
 
       <Section title="How members use it" hint="They send one of these on WhatsApp, in English, Hindi or a mix">

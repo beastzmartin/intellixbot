@@ -3,7 +3,7 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { HubJobsService } from '../core/hub-jobs.service';
 import { API_PUBLIC_URL } from '../core/hub-util';
 import { ConversationKey, conversationId, enqueueConversation } from './whatsapp-conversation';
-import { DeliveryReceipt, WhatsAppAssistantBillingService } from './whatsapp-assistant-billing.service';
+import { DeliveryReceipt, WhatsAppAssistantSendsService } from './whatsapp-assistant-sends.service';
 import { WhatsAppAssistantSettingsService } from './whatsapp-assistant-settings.service';
 import { WhatsAppAssistantPolicyService } from './whatsapp-assistant-policy.service';
 import { InboundAuthenticity } from './whatsapp-assistant.types';
@@ -17,6 +17,7 @@ export interface ParsedInboundEvent {
   messageType: string | null;
   text: string | null;
   mediaId: string | null;
+  contextMessageId: string | null;
   replyId: string | null;
   status: string | null;
   providerTime: Date | null;
@@ -48,6 +49,9 @@ export function parseWhatsAppWebhook(payload: any, opts: { wabaId?: string | nul
       const phoneNumberId = v?.metadata?.phone_number_id ? String(v.metadata.phone_number_id) : null;
       for (const m of Array.isArray(v.messages) ? v.messages : []) {
         if (!m?.id) continue;
+        // Never an answer to ourselves: some providers forward what the business number sent as a message
+        const own = String(v.metadata?.display_phone_number ?? '').replace(/\D/g, '');
+        if (own && String(m.from ?? '').replace(/\D/g, '') === own) continue;
         const type = typeof m.type === 'string' ? m.type : null;
         const media = type ? m[type] : null;
         const text =
@@ -60,6 +64,7 @@ export function parseWhatsAppWebhook(payload: any, opts: { wabaId?: string | nul
           messageType: type,
           text: typeof text === 'string' ? text.slice(0, MAX_TEXT) : null,
           mediaId: media && typeof media === 'object' && media.id && type !== 'interactive' ? String(media.id) : null,
+          contextMessageId: shortId(m?.context?.id),
           replyId: shortId(m?.interactive?.button_reply?.id ?? m?.interactive?.list_reply?.id ?? m?.button?.payload),
           status: null,
           providerTime: providerTime(m.timestamp),
@@ -76,6 +81,7 @@ export function parseWhatsAppWebhook(payload: any, opts: { wabaId?: string | nul
           text: null,
           mediaId: null,
           replyId: null,
+          contextMessageId: null,
           status: s.status,
           providerTime: providerTime(s.timestamp),
         });
@@ -119,7 +125,7 @@ export class WhatsAppInboundService {
     @Optional() private readonly jobs?: HubJobsService,
     @Optional() private readonly policy?: WhatsAppAssistantPolicyService,
     @Optional() private readonly settings?: WhatsAppAssistantSettingsService,
-    @Optional() private readonly billing?: WhatsAppAssistantBillingService,
+    @Optional() private readonly sends?: WhatsAppAssistantSendsService,
   ) {}
 
   /** Meta's GET handshake. Returns the challenge only when the shared verify token matches. */
@@ -208,7 +214,7 @@ export class WhatsAppInboundService {
 
   /** The ledger is bookkeeping: trouble there must not make the provider send the whole webhook again. */
   private async receipts(payload: unknown, connectionId: string | null): Promise<void> {
-    await this.billing
+    await this.sends
       ?.applyReceipts(parseDeliveryReceipts(payload), connectionId)
       .catch((err) => this.logger.warn(`Delivery receipts were not recorded: ${err?.message}`));
   }

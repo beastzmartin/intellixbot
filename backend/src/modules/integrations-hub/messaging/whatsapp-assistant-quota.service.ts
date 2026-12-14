@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import type { WhatsAppAssistantSettings, WhatsAppInboundEvent } from '@prisma/client';
+import type { WhatsAppInboundEvent } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
-import { dayOf, monthOf } from './whatsapp-assistant-settings.service';
+import { AssistantLimits, dayOf, monthOf } from './whatsapp-assistant-settings.service';
 
 export type QuotaRefusal = {
   code: 'USER_TEXT_LIMIT' | 'USER_VOICE_LIMIT' | 'WORKSPACE_LIMIT';
@@ -12,7 +12,7 @@ export type QuotaRefusal = {
 const NO_LIMIT = 2_147_483_647;
 
 /**
- * Daily limits on paid AI work and the monthly limit on replies. A counter rises only while it is below its limit,
+ * Daily limits on AI work and the monthly limit on replies. A counter rises only while it is below its limit,
  * in one database statement, so simultaneous messages cannot slip past and the limits hold without Redis.
  */
 @Injectable()
@@ -45,7 +45,8 @@ export class WhatsAppAssistantQuotaService {
   async admitRequest(
     event: WhatsAppInboundEvent,
     userId: string,
-    s: WhatsAppAssistantSettings,
+    workspaceId: string,
+    limits: AssistantLimits,
     voice: boolean,
     now = new Date(),
   ): Promise<QuotaRefusal | null> {
@@ -56,17 +57,16 @@ export class WhatsAppAssistantQuotaService {
     if (!first.count) return null;
     const day = dayOf(now);
     const me = `user:${userId}`;
-    const ws = `ws:${s.workspaceId}`;
+    const ws = `ws:${workspaceId}`;
     const metric = voice ? 'VOICE' : 'TEXT';
-    if (
-      !(await this.consume(me, metric, day, voice ? s.voicePerUserPerDay : s.textPerUserPerDay))
-    ) {
+    const mine = voice ? limits.voicePerUserPerDay : limits.textPerUserPerDay;
+    if (!(await this.consume(me, metric, day, mine))) {
       return {
         code: voice ? 'USER_VOICE_LIMIT' : 'USER_TEXT_LIMIT',
         tell: await this.consume(me, `LIMIT_NOTICE_${metric}`, day, 1),
       };
     }
-    if (!(await this.consume(ws, 'REQUEST', day, s.requestsPerDay))) {
+    if (!(await this.consume(ws, 'REQUEST', day, limits.requestsPerDay))) {
       await this.giveBack(me, metric, day);
       return { code: 'WORKSPACE_LIMIT', tell: await this.consume(me, 'LIMIT_NOTICE_WS', day, 1) };
     }

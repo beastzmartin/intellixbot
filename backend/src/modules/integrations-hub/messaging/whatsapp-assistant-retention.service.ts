@@ -69,13 +69,13 @@ export class WhatsAppAssistantRetentionService {
     return {
       eventsCleared: await this.drain(
         (n) => this.prisma.$executeRaw`
-        UPDATE "whatsapp_inbound_events" SET "text" = NULL, "normalized_text" = NULL, "reply_text" = NULL, "media_id" = NULL,
+        UPDATE "whatsapp_inbound_events" SET "text" = NULL, "normalized_text" = NULL, "reply_text" = NULL, "reply_interactive" = NULL, "context_message_id" = NULL, "media_id" = NULL,
           "reply_id" = NULL, "from_phone" = NULL, "content_purged_at" = ${stamp}
         WHERE "id" IN (${events} LIMIT ${n})`,
       ),
       draftsCleared: await this.drain(
         (n) => this.prisma.$executeRaw`
-        UPDATE "whatsapp_assistant_actions" SET "instruction" = '', "draft_json" = '{}', "choice_json" = NULL, "prompt" = '',
+        UPDATE "whatsapp_assistant_actions" SET "instruction" = '', "draft_json" = '{}', "choice_json" = NULL, "prompt" = '', "prompt_interactive" = NULL,
           "result_title" = NULL, "error" = NULL, "content_purged_at" = ${stamp}
         WHERE "id" IN (${drafts} LIMIT ${n})`,
       ),
