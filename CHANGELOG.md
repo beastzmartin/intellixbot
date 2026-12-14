@@ -4,6 +4,28 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ---
 
+## [Unreleased] — 2026-12-14 — Mobile Native Platform Readiness & Feature Parity (`DEC-369`)
+
+### Added
+- **Android Pure-OS Kotlin Modules & Manifest Configuration** (`mobile-frontend/android/`): Implemented `AtmpNativePackage` (`NativeErrors`, `AtmpAudioRecorderModule`, `AtmpAudioPlayerModule`, `AtmpSpeechRecognizerModule`, Camera2 live front-camera `AtmpCameraActivity` + `AtmpCameraModule`, `AtmpQrScannerModule`, `AtmpLocationService` + `AtmpLocationModule`, `AtmpDocumentPickerModule`, `AtmpDocumentViewerModule`, `AtmpPushModule`, `AtmpScreenPrivacyModule`), `res/xml/file_paths.xml`, runtime permissions, `atmp://` and `https://app.atmp.io` deep-link filters, and `MainApplication.kt` package registration.
+- **iOS Swift Native Modules & Expo Config Plugin** (`mobile-frontend/ios/AtmpNative/`, `mobile-frontend/plugins/withAtmpNative.js`, `mobile-frontend/app.json`): Added pure Apple SDK Swift implementations (`AVAudioRecorder`, `AVPlayer`, `SFSpeechRecognizer`, `UIImagePickerController`, `AVCaptureMetadataOutput`, `CLLocationManager`, `UIDocumentPickerViewController`, `QLPreviewController`, `UNUserNotificationCenter` with `AtmpApnsTokenReceived` observer, `AtmpScreenPrivacy`) + `AtmpNativeBridge.m`, Expo prebuild linking plugin (`Info.plist`, `Entitlements`, `withAppDelegate` APNs token forwarding, `XcodeUtils`), and `applinks:app.atmp.io` entitlements.
+- **Mobile Infrastructure & Feature Parity Registry**: Added `nativeErrors.ts`, `speechRecognizer.ts` (`VoiceCaptureBar.tsx` & `CommentsTab.tsx`), `documentViewer.ts`, `connectivityState.ts` (captive-portal guard across `useConnectivity.ts`, `syncEngine.ts`, and `useLocationTracking.ts`), `audioRecorder.ts` / `attendanceCaptureAdapter.ts` / `filePicker.ts` structured cancellation & error hardening, `CredentialVault.getVaultSecurityStatus()`, disclosure+Always background location lifecycle (`TrackingEngine`, `useLocationTracking.ts`, `MyTrackingScreen.tsx`), `featureParityRegistry.ts`, and `tests/unit/native-platform-readiness.test.ts` ([docs/architecture/MOBILE_NATIVE_PLATFORM_READINESS_REPORT.md](docs/architecture/MOBILE_NATIVE_PLATFORM_READINESS_REPORT.md)).
+
+## [Unreleased] — 2026-12-14 — Personal Workspace, Analytics, Team Access & Public Project Parity (`DEC-368`)
+
+### Added
+- **Personal Billing Separation**: Added `PermissionKey.PERSONAL_BILLING_MANAGE`, `GET/PUT /workspaces/:workspaceId/billing/personal[/consents]`, personal AI credits overview for personal workspace owners, Web `PersonalBilling` reachability on `/billing`, and `backend/test/e2e/personal-team-access-postgres.e2e-spec.ts` + `web-frontend/tests/unit/personal-team-access-parity.test.ts`.
+- **Team Access Custom Roles & Non-Impersonating Permission Preview**: Added `GET /workspaces/:workspaceId/team-access/roles` and `GET /workspaces/:workspaceId/team-access/preview` with 8-category access explanations and 4-mode `AccessPreviewPanel` UI (Team tiers, Lead roles, Custom roles, Individual member).
+- **Public Project Contributor Request Workflow**: Added `POST /projects/:projectId/membership-request` (with 24h deduplication and manager notifications) plus Web and Mobile request cards (`isExplicitMember`, `membershipPendingRequest`).
+
+### Security & Fixed
+- Preserved `ALWAYS_ALLOWED_MODULES` (`billing`, `activity`) for organizational workspaces inside `AuthorizationService.isModuleAllowedForActor()` while keeping `ORGANIZATIONAL_ONLY_MODULES` disabled in `PERSONAL` workspaces; enforced `assertOrgBillingScope()` (`NO_SUBSCRIPTION`) on org billing mutations inside personal spaces.
+- Decoupled personal analytics (`/me/analytics`) from organizational `analytics.read` and `reports` module for non-guest/non-client users across Backend, Web, and Mobile (`analytics.personal`).
+- Enforced strict `PRIVATE`/`PERSONAL` dashboard isolation in `DashboardsService` (`403 SHARED_DASHBOARD_FORBIDDEN_IN_PERSONAL` in Personal workspaces).
+- Tightened non-member `PUBLIC` project access to require `PermissionScope.ALL` on `PROJECT_UPDATE` before granting edit rights, fixed missing `PermissionScope` import in `ProjectAccessService`, and aligned `Notification.createMany()` schema fields in `ProjectCollaborationService`.
+
+---
+
 ## [Unreleased] — 2026-12-14 — Bug fixes and contract updates
 
 ### Fixed

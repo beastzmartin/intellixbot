@@ -9,8 +9,13 @@ import {useEffect, useSyncExternalStore} from 'react';
 import {AppState, Platform} from 'react-native';
 
 import {useCapability} from '../../access/usePermission';
-import {getLocationAdapter} from '../../infrastructure/location/locationAdapter';
+import {
+  getLocationAdapter,
+  requestBackgroundLocationPermission,
+  stopAuthorizedBackgroundTracking,
+} from '../../infrastructure/location/locationAdapter';
 import {ACCOUNT_DATA_PREFIXES} from '../../infrastructure/offline/cacheStore';
+import {isNetStateOnline} from '../../infrastructure/offline/connectivityState';
 import {getPersistentStorage} from '../../infrastructure/offline/storageAdapter';
 import type {ConfirmedScope} from '../workspaces/types';
 
@@ -19,7 +24,7 @@ import {TrackingEngine, type EngineSnapshot} from './trackingEngine';
 
 let online = true;
 addNetListener(state => {
-  online = state.isConnected !== false;
+  online = isNetStateOnline(state);
 });
 
 let current: {key: string; engine: TrackingEngine} | null = null;
@@ -90,4 +95,22 @@ export function useTrackingSnapshot(scope: ConfirmedScope): EngineSnapshot {
     () => engine.snapshot(),
     () => STOPPED,
   );
+}
+
+/** Explicitly requests OS "Always" background location permission and enables background tracking on the engine. */
+export async function requestAndEnableBackgroundTracking(
+  scope: ConfirmedScope,
+): Promise<'enabled' | 'denied' | 'unavailable'> {
+  const outcome = await requestBackgroundLocationPermission();
+  if (outcome !== 'granted') {
+    engineFor(scope).setBackgroundOptIn(false);
+    return outcome === 'unavailable' ? 'unavailable' : 'denied';
+  }
+  engineFor(scope).setBackgroundOptIn(true);
+  return 'enabled';
+}
+
+export async function disableBackgroundTracking(scope: ConfirmedScope): Promise<void> {
+  engineFor(scope).setBackgroundOptIn(false);
+  await stopAuthorizedBackgroundTracking();
 }

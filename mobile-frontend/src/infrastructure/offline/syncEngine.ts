@@ -15,6 +15,7 @@ import NetInfo from '@react-native-community/netinfo';
 
 import type {ConfirmedScope} from '../../features/workspaces/types';
 
+import {isNetStateOnline} from './connectivityState';
 import {outboxQueue, type OutboxMutation, type OutboxMutationKind} from './outboxQueue';
 
 export interface SyncHandlerOutcome {
@@ -94,7 +95,7 @@ class OfflineSyncEngineImpl {
   startNetworkListener(getScope: () => ConfirmedScope | null): () => void {
     this.stopNetworkListener();
     this.unsubscribeNetInfo = NetInfo.addEventListener(state => {
-      if (state.isConnected === true) {
+      if (isNetStateOnline(state)) {
         const scope = getScope();
         if (scope != null) {
           void this.flushScope(scope);

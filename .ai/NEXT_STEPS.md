@@ -1,5 +1,16 @@
 # Prioritized Next Steps Queue
 
+## Mobile Native Builds, Physical Device QA & `PROPOSED` SDK Decisions (`2026-12-14`, `DEC-369` `IMPLEMENTED`, uncommitted)
+
+1. **Owner Approval (`PROPOSED` Native Dependencies)**: Approve/decline adding `com.google.mlkit:barcode-scanning` + `androidx.camera:camera-*` (Android QR camera view), `@react-native-firebase/app` + `@react-native-firebase/messaging` + Firebase config files (FCM push tokens), and `react-native-maps` (`NATIVE_CONFIG.md`) before EAS production binary builds.
+2. **Native Build & Prebuild Validation**: On a provisioned macOS/CI runner with CocoaPods and Android SDK (`eas build --platform all` or `npx expo prebuild --clean` + `xcodebuild` / `./gradlew assembleRelease`), compile iOS & Android binaries and fix any pod/Gradle environment issues.
+3. **Physical iOS & Android Device Verification**: Execute end-to-end checks on real phones covering Camera2 live front selfies (no gallery bypass), foreground GPS + mock detection, disclosure-gated background location tracking, live audio recording/playback/speech dictation, document viewing, Keychain credential persistence, connectivity transitions, and `atmp://` / `https://app.atmp.io` deep links.
+
+## Personal Workspace, Analytics, Team Access & Directory Parity (`2026-12-14`, `DEC-368` `IMPLEMENTED`, uncommitted)
+
+1. Run full `cd backend && npm run typecheck` on a >=12 GB CI runner, then run `npm run openapi:export` and `cd mobile-frontend && npm run generate:api` to publish `/billing/personal`, `/team-access/roles`, `/team-access/preview`, and `/projects/:projectId/membership-request` into OpenAPI & mobile generated types.
+2. Perform signed-in Web & Mobile walkthroughs verifying Personal Billing, Personal Analytics vs Org Analytics separation, Private vs Shared dashboards, 4-mode non-impersonating Team Access preview, and read-only Public Project contributor requests.
+
 ## Attendance & HRMS security (`2026-12-13`, `DEC-366`)
 
 1. Review and merge `feat/attendance-security`.

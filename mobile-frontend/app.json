@@ -10,16 +10,75 @@
       "permissions": [
         "android.permission.INTERNET",
         "android.permission.USE_BIOMETRIC",
-        "android.permission.USE_FINGERPRINT"
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.POST_NOTIFICATIONS"
+      ],
+      "allowBackup": false,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "app.atmp.io"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "VIEW",
+          "data": [
+            {
+              "scheme": "atmp"
+            },
+            {
+              "scheme": "com.intellixbot.mobile"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
       ]
     },
     "plugins": [
       "@react-native-google-signin/google-signin",
-      "expo-asset"
+      "expo-asset",
+      "./plugins/withAtmpNative"
     ],
     "extra": {
       "eas": {
         "projectId": "6987fd2a-54a0-43c8-a486-e48cae7d488f"
+      }
+    },
+    "scheme": "atmp",
+    "ios": {
+      "bundleIdentifier": "com.intellixbot.mobile",
+      "associatedDomains": [
+        "applinks:app.atmp.io"
+      ],
+      "infoPlist": {
+        "NSCameraUsageDescription": "Capture a live front-camera selfie or scan office QR codes when required by workspace attendance verification.",
+        "NSMicrophoneUsageDescription": "Record voice notes for AI task creation, ideas, and task comments when you tap Record.",
+        "NSSpeechRecognitionUsageDescription": "Transcribe spoken audio live into task drafts, ideas, and comments when enabled by you.",
+        "NSLocationWhenInUseUsageDescription": "Verify your location when checking in, completing location-aware tasks, or logging field visits.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Record authorized workspace location updates only after you accept tracking disclosure and during scheduled work windows.",
+        "UIBackgroundModes": [
+          "location",
+          "remote-notification"
+        ]
       }
     }
   }

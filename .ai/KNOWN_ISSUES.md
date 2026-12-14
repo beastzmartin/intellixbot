@@ -1,3 +1,13 @@
+## 118. Mobile Native Platform Readiness & Build Limits (`2026-12-14`, `DEC-369`)
+
+- **MOB-HOST-NATIVE-TOOLCHAIN**: Host environment lacks `kotlinc`, `pod` (CocoaPods), `~/Library/Android/sdk` (Android SDK), and generated `ios/*.xcodeproj` (prebuild pending); consequently Android Kotlin/Gradle APK compilation, iOS Xcode archive builds, and physical-device verification (live Camera2 selfie shutter, hardware GPS/mock toggles, foreground background-location notification, live speech recognizer, QuickLook/FileProvider viewer, APNs delivery, OS URL scheme dispatch) could not run on this machine (iOS Swift files passed `swiftc -parse`).
+- **MOB-PROPOSED-QR-ANDROID**: Android embedded QR camera decoding (`AtmpQrScannerModule`) fails closed with `MISSING_PROPOSED_SDK` pending owner approval to add `com.google.mlkit:barcode-scanning` and `androidx.camera:camera-*` (iOS `AtmpQrScanner` works natively via built-in `AVFoundation`).
+- **MOB-PROPOSED-PUSH-FCM**: Firebase Cloud Messaging (`@react-native-firebase/app`, `@react-native-firebase/messaging`, `@react-native-firebase/installations`, `google-services.json`, `GoogleService-Info.plist`) remains `PROPOSED`; OS notification permissions and iOS APNs hooks are ready, while live notifications continue via WebSocket & In-App Inbox.
+
+## 117. Personal Workspace, Analytics, Team Access & Public Project Parity (`2026-12-14`, `DEC-368`)
+
+- **TRACK-A-BACKEND-TSC-HOST-RAM**: Standalone backend `tsc --noEmit` (both `tsconfig.json` and `tsconfig.build.json` at 2048–2560 MB heap caps) hit V8 OOM on this 8 GB host (concurrent `/Users/muzammil/Documents/tms-release/backend/` `tsc` process also resident); run full backend `tsc` on a >=12 GB CI runner and re-export OpenAPI (`npm run openapi:export` + mobile `npm run generate:api`) for `/billing/personal`, `/team-access/roles|preview`, and `/projects/:projectId/membership-request`.
+
 ## 116. My Workplace Employee Self-Service Experience (`2026-12-14`, `DEC-367`)
 
 - **MY-WORKPLACE-ROLE-DEFAULTS** (`PRODUCT DECISION PENDING`): `MEMBER` and `PROJECT_MANAGER` system role templates were deliberately kept unmodified; Owner approval is required before automatically enabling default `workplace.*`/`hrms.*` self-service permissions on system roles (custom roles, member permission overrides, and workspace config toggles work immediately).

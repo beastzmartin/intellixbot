@@ -37,7 +37,9 @@ import {Toast} from '../../../design/components/Toast';
 import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {getAudioPlayer, type AudioPlayerSession, type PlaybackSnapshot} from '../../../infrastructure/audio/audioPlayer';
 import {getAudioFilePicker, getAudioRecorder, SUPPORTED_AUDIO_EXTENSIONS} from '../../../infrastructure/audio/audioRecorder';
+import {getSpeechRecognizer} from '../../../infrastructure/audio/speechRecognizer';
 import {getFilePicker} from '../../../infrastructure/files/filePicker';
+import {classifyNativeError} from '../../../infrastructure/native/nativeErrors';
 import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline/outboxQueue';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {realtimeClient} from '../../../infrastructure/realtime';
@@ -110,6 +112,8 @@ export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabi
   const [replyingTo, setReplyingTo] = useState<{id: string; author: string} | null>(null);
   const [voiceTrayOpen, setVoiceTrayOpen] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [speechSupported, setSpeechSupported] = useState(false);
+  const [dictating, setDictating] = useState(false);
   const [transcribeVoice, setTranscribeVoice] = useState(true);
   const [voiceUploading, setVoiceUploading] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -121,8 +125,24 @@ export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabi
   const [pages, setPages] = useState(1);
   const typingRef = useRef(false);
   const uploadCancelRef = useRef<AbortController | null>(null);
+  const dictateBaseRef = useRef('');
 
   useEffect(() => () => uploadCancelRef.current?.abort(), []);
+  useEffect(() => {
+    let active = true;
+    void getSpeechRecognizer()
+      .isSupported()
+      .then(ok => {
+        if (active) {
+          setSpeechSupported(ok);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      void getSpeechRecognizer().cancelListening();
+    };
+  }, []);
 
   useEffect(() => {
     if (notice == null) {
@@ -187,16 +207,19 @@ export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabi
   }, [taskId]);
   useEffect(() => stopTyping, [stopTyping]);
 
-  const onChangeText = (t: string): void => {
-    setText(t);
-    setSendError(null);
-    if (t.trim() !== '' && !typingRef.current) {
-      typingRef.current = true;
-      realtimeClient.sendPresence('typing:start', taskId);
-    } else if (t.trim() === '') {
-      stopTyping();
-    }
-  };
+  const onChangeText = useCallback(
+    (t: string): void => {
+      setText(t);
+      setSendError(null);
+      if (t.trim() !== '' && !typingRef.current) {
+        typingRef.current = true;
+        realtimeClient.sendPresence('typing:start', taskId);
+      } else if (t.trim() === '') {
+        stopTyping();
+      }
+    },
+    [stopTyping, taskId],
+  );
 
   const send = useCallback(async () => {
     const trimmed = text.trim();
@@ -316,7 +339,12 @@ export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabi
         await recorder.startRecording();
         setRecording(true);
       } catch (err) {
-        setVoiceError(err instanceof Error ? err.message : 'Could not start recording.');
+        const classified = classifyNativeError(err, 'Could not start recording.');
+        setVoiceError(
+          classified.kind === 'permission-denied' || classified.kind === 'permission-denied-permanent'
+            ? 'Microphone permission denied. Allow microphone access in Settings to record voice notes.'
+            : classified.message,
+        );
       }
       return;
     }
@@ -335,9 +363,40 @@ export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabi
       });
     } catch (err) {
       setRecording(false);
-      setVoiceError(err instanceof Error ? err.message : 'Could not finish recording.');
+      setVoiceError(classifyNativeError(err, 'Could not finish recording.').message);
     }
   }, [recording, uploadAndPostVoice]);
+
+  const handleToggleDictate = useCallback(async () => {
+    const speech = getSpeechRecognizer();
+    setVoiceError(null);
+    if (dictating) {
+      await speech.stopListening().catch(() => undefined);
+      setDictating(false);
+      return;
+    }
+    dictateBaseRef.current = text.trim();
+    setDictating(true);
+    try {
+      await speech.startListening(undefined, ev => {
+        if (ev.type === 'partial' || ev.type === 'final') {
+          const next = dictateBaseRef.current ? `${dictateBaseRef.current} ${ev.text}` : ev.text;
+          onChangeText(next);
+          if (ev.type === 'final') {
+            dictateBaseRef.current = next.trim();
+          }
+        } else if (ev.type === 'error') {
+          setDictating(false);
+          setVoiceError(ev.failure.message);
+        } else if (ev.type === 'end') {
+          setDictating(false);
+        }
+      });
+    } catch (err) {
+      setDictating(false);
+      setVoiceError(classifyNativeError(err, 'Live speech dictation unavailable.').message);
+    }
+  }, [dictating, onChangeText, text]);
 
   const handleAttachAudioFile = useCallback(async () => {
     setVoiceError(null);
@@ -355,7 +414,7 @@ export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabi
           durationSeconds: picked.durationSeconds,
         });
       } catch (err) {
-        setVoiceError(err instanceof Error ? err.message : 'Could not pick audio file.');
+        setVoiceError(classifyNativeError(err, 'Could not pick audio file.').message);
       }
       return;
     }
@@ -364,7 +423,13 @@ export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabi
       setVoiceError('Picking audio files requires native document picker linking in this build.');
       return;
     }
-    const picked = await picker.pickFile();
+    let picked = null;
+    try {
+      picked = await picker.pickFile();
+    } catch (err) {
+      setVoiceError(classifyNativeError(err, 'Could not open file picker.').message);
+      return;
+    }
     if (picked == null) {
       return;
     }
@@ -559,8 +624,18 @@ export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabi
                     icon={recording ? 'stop' : 'mic'}
                     variant={recording ? 'destructive' : 'secondary'}
                     size="sm"
-                    disabled={voiceUploading || !online}
+                    disabled={voiceUploading || !online || dictating}
                     onPress={() => void handleToggleNativeRecord()}
+                  />
+                )}
+                {speechSupported && (
+                  <Button
+                    label={dictating ? 'Stop dictating' : 'Dictate text'}
+                    icon={dictating ? 'stop' : 'mic'}
+                    variant={dictating ? 'destructive' : 'secondary'}
+                    size="sm"
+                    disabled={voiceUploading || recording}
+                    onPress={() => void handleToggleDictate()}
                   />
                 )}
                 <Button

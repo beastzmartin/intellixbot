@@ -8,7 +8,8 @@
  * instead of synthesizing fake microphone recordings.
  */
 
-import {NativeModules} from 'react-native';
+import {classifyNativeError} from '../native/nativeErrors';
+import {getNativeModule} from '../native/turboModule';
 
 export interface RecordedAudioPayload {
   readonly uri?: string | undefined;
@@ -43,11 +44,15 @@ interface NativeAudioModuleShape {
 }
 
 function getNativeAudioModule(): NativeAudioModuleShape | null {
-  const mod = (NativeModules as Record<string, unknown>).AtmpAudioRecorder;
-  if (typeof mod === 'object' && mod !== null) {
-    return mod as NativeAudioModuleShape;
-  }
-  return null;
+  return getNativeModule<NativeAudioModuleShape>('AtmpAudioRecorder');
+}
+
+function wrapNativeAudioError(err: unknown, fallback: string): Error {
+  const classified = classifyNativeError(err, fallback);
+  return Object.assign(new Error(classified.message), {
+    code: classified.code,
+    failureKind: classified.kind,
+  });
 }
 
 const defaultRecorderAdapter: AudioRecorderAdapter = {
@@ -57,18 +62,30 @@ const defaultRecorderAdapter: AudioRecorderAdapter = {
     if (typeof mod?.startRecording !== 'function') {
       throw new Error('AUDIO_RECORDER_UNAVAILABLE: Native microphone recording requires native audio module linking.');
     }
-    await mod.startRecording();
+    try {
+      await mod.startRecording();
+    } catch (err) {
+      throw wrapNativeAudioError(err, 'Unable to start native microphone recording.');
+    }
   },
   async pauseRecording(): Promise<void> {
     const mod = getNativeAudioModule();
     if (typeof mod?.pauseRecording === 'function') {
-      await mod.pauseRecording();
+      try {
+        await mod.pauseRecording();
+      } catch (err) {
+        throw wrapNativeAudioError(err, 'Unable to pause microphone recording.');
+      }
     }
   },
   async resumeRecording(): Promise<void> {
     const mod = getNativeAudioModule();
     if (typeof mod?.resumeRecording === 'function') {
-      await mod.resumeRecording();
+      try {
+        await mod.resumeRecording();
+      } catch (err) {
+        throw wrapNativeAudioError(err, 'Unable to resume microphone recording.');
+      }
     }
   },
   async stopRecording(): Promise<RecordedAudioPayload> {
@@ -76,12 +93,16 @@ const defaultRecorderAdapter: AudioRecorderAdapter = {
     if (typeof mod?.stopRecording !== 'function') {
       throw new Error('AUDIO_RECORDER_UNAVAILABLE: Native microphone recording requires native audio module linking.');
     }
-    return mod.stopRecording();
+    try {
+      return await mod.stopRecording();
+    } catch (err) {
+      throw wrapNativeAudioError(err, 'Unable to finalize microphone recording.');
+    }
   },
   async cancelRecording(): Promise<void> {
     const mod = getNativeAudioModule();
     if (typeof mod?.cancelRecording === 'function') {
-      await mod.cancelRecording();
+      await mod.cancelRecording().catch(() => undefined);
     }
   },
 };
@@ -93,7 +114,18 @@ const defaultPickerAdapter: AudioFilePickerAdapter = {
     if (typeof mod?.pickAudioFile !== 'function') {
       throw new Error('AUDIO_PICKER_UNAVAILABLE: Native audio file picker requires native document picker linking.');
     }
-    return mod.pickAudioFile();
+    try {
+      return await mod.pickAudioFile();
+    } catch (err) {
+      const classified = classifyNativeError(err, 'Unable to pick audio file.');
+      if (classified.kind === 'cancelled') {
+        return null;
+      }
+      throw Object.assign(new Error(classified.message), {
+        code: classified.code,
+        failureKind: classified.kind,
+      });
+    }
   },
 };
 

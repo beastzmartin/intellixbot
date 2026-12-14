@@ -12,7 +12,7 @@ import {Platform} from 'react-native';
 import {getApiBase} from '../../config/api';
 import {refreshCoordinator} from '../../session';
 import {safeAttachmentPath} from '../downloads/secureAttachment';
-import {getTurboModule} from '../native/turboModule';
+import {getTurboModule, subscribeNativeEvent} from '../native/turboModule';
 
 export interface PlaybackSnapshot {
   status: 'idle' | 'loading' | 'playing' | 'paused' | 'error' | 'unavailable';
@@ -244,6 +244,12 @@ const defaultAdapter: AudioPlayerAdapter = {
     }
     const nativePlayer = findNativePlayer();
     if (nativePlayer != null) {
+      let unsubscribeEvents: (() => void) | null = null;
+      let disposed = false;
+      const cleanupEvents = (): void => {
+        unsubscribeEvents?.();
+        unsubscribeEvents = null;
+      };
       return {
         play: async () => {
           const path = safeAttachmentPath(attachmentId, true);
@@ -252,14 +258,49 @@ const defaultAdapter: AudioPlayerAdapter = {
             onUpdate({status: 'error', positionSeconds: 0, durationSeconds: known, errorMessage: 'Session expired.'});
             return;
           }
-          onUpdate({status: 'playing', positionSeconds: 0, durationSeconds: known});
-          await nativePlayer.play(`${getApiBase()}${path}`, `Bearer ${token}`);
+          if (unsubscribeEvents == null) {
+            unsubscribeEvents = subscribeNativeEvent<{
+              status?: 'idle' | 'loading' | 'playing' | 'paused' | 'error';
+              positionSeconds?: number;
+              durationSeconds?: number;
+              errorMessage?: string;
+            }>(nativePlayer, 'AtmpAudioPlayerEvent', ev => {
+              if (disposed || ev == null) {
+                return;
+              }
+              onUpdate({
+                status: ev.status ?? 'playing',
+                positionSeconds: Math.max(0, Math.floor(ev.positionSeconds ?? 0)),
+                durationSeconds: Math.max(known, Math.floor(ev.durationSeconds ?? known)),
+                ...(ev.errorMessage != null ? {errorMessage: ev.errorMessage} : {}),
+              });
+            });
+          }
+          onUpdate({status: 'loading', positionSeconds: 0, durationSeconds: known});
+          try {
+            await nativePlayer.play(`${getApiBase()}${path}`, `Bearer ${token}`);
+            if (!disposed) {
+              onUpdate({status: 'playing', positionSeconds: 0, durationSeconds: known});
+            }
+          } catch (err: unknown) {
+            cleanupEvents();
+            if (!disposed) {
+              onUpdate({
+                status: 'error',
+                positionSeconds: 0,
+                durationSeconds: known,
+                errorMessage: err instanceof Error ? err.message : 'Could not stream native audio clip.',
+              });
+            }
+          }
         },
         pause: async () => {
           await nativePlayer.pause();
           onUpdate({status: 'paused', positionSeconds: 0, durationSeconds: known});
         },
         dispose: () => {
+          disposed = true;
+          cleanupEvents();
           void nativePlayer.stop().catch(() => undefined);
         },
       };

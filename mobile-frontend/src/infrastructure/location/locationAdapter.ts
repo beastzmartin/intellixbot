@@ -17,6 +17,8 @@
 
 import {Linking, NativeModules, Platform} from 'react-native';
 
+import {subscribeNativeEvent} from '../native/turboModule';
+
 export type DeviceSource = 'MOBILE' | 'BROWSER';
 
 export type LocationCapture =
@@ -115,10 +117,21 @@ const nativeAdapter: LocationAdapter = {
       // maximumAgeMs 0: never accept a cached fix.
       return normaliseReading(await mod.getCurrentPosition({timeoutMs, highAccuracy: true, maximumAgeMs: 0}));
     } catch (e) {
+      const code =
+        typeof e === 'object' && e !== null && typeof (e as {code?: unknown}).code === 'string'
+          ? String((e as {code?: unknown}).code)
+          : '';
       const msg = e instanceof Error ? e.message : '';
-      if (/denied|permission/i.test(msg)) {return {kind: 'denied'};}
-      if (/disabled|services|provider/i.test(msg)) {return {kind: 'services_off'};}
-      return {kind: 'failed', reason: 'The device could not get a location fix in time.'};
+      if (code === 'PERMISSION_DENIED' || code === 'PERMISSION_DENIED_PERMANENT' || /denied|permission/i.test(msg)) {
+        return {kind: 'denied'};
+      }
+      if (code === 'SERVICE_DISABLED' || /disabled|services|provider/i.test(msg)) {
+        return {kind: 'services_off'};
+      }
+      if (code === 'UNSUPPORTED_DEVICE') {
+        return {kind: 'unavailable', reason: msg || 'Location hardware is unavailable on this device.'};
+      }
+      return {kind: 'failed', reason: msg || 'The device could not get a location fix in time.'};
     }
   },
 };
@@ -211,4 +224,103 @@ export function verifyBodyFor(c: LocationCapture): {
     case 'failed':
       return {deviceSource, failureReason: c.reason.slice(0, 500)};
   }
+}
+
+export interface BackgroundTrackingOptions {
+  /** Must be explicitly true from server-confirmed employee consent. */
+  readonly disclosureAccepted: boolean;
+  /** Must be explicitly true from server policy decision (`authorisedNow`). */
+  readonly trackingAuthorized: boolean;
+  readonly intervalSeconds: number;
+}
+
+export type BackgroundTrackingResult =
+  | {readonly ok: true}
+  | {readonly ok: false; readonly reason: string; readonly code: string};
+
+interface NativeBackgroundLocationModule {
+  requestBackgroundPermission?: () => Promise<string>;
+  startBackgroundTracking?: (opts: BackgroundTrackingOptions) => Promise<boolean>;
+  stopBackgroundTracking?: () => Promise<boolean>;
+}
+
+function nativeBackground(): NativeBackgroundLocationModule | null {
+  if (Platform.OS === 'web') {
+    return null;
+  }
+  const mod = (NativeModules as Record<string, unknown>).AtmpLocation;
+  return typeof mod === 'object' && mod !== null ? (mod as NativeBackgroundLocationModule) : null;
+}
+
+export async function requestBackgroundLocationPermission(): Promise<'granted' | 'denied' | 'unavailable'> {
+  const mod = nativeBackground();
+  if (typeof mod?.requestBackgroundPermission !== 'function') {
+    return 'unavailable';
+  }
+  try {
+    const res = await mod.requestBackgroundPermission();
+    return res === 'granted' ? 'granted' : 'denied';
+  } catch {
+    return 'denied';
+  }
+}
+
+/**
+ * Starts native background tracking strictly when workspace policy authorizes it AND
+ * the employee has accepted the disclosure. Fails closed otherwise.
+ */
+export async function startAuthorizedBackgroundTracking(
+  options: BackgroundTrackingOptions,
+): Promise<BackgroundTrackingResult> {
+  if (!options.disclosureAccepted || !options.trackingAuthorized) {
+    return {
+      ok: false,
+      code: 'CONSENT_REQUIRED',
+      reason: 'Background tracking requires accepted workspace disclosure and active authorization.',
+    };
+  }
+  const mod = nativeBackground();
+  if (typeof mod?.startBackgroundTracking !== 'function') {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_DEVICE',
+      reason: 'Native background location service is unavailable in this build.',
+    };
+  }
+  try {
+    await mod.startBackgroundTracking(options);
+    return {ok: true};
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && typeof (err as {code?: unknown}).code === 'string'
+        ? String((err as {code?: unknown}).code)
+        : 'PERMISSION_DENIED';
+    return {
+      ok: false,
+      code,
+      reason: err instanceof Error ? err.message : 'Unable to start background location tracking.',
+    };
+  }
+}
+
+export async function stopAuthorizedBackgroundTracking(): Promise<void> {
+  const mod = nativeBackground();
+  if (typeof mod?.stopBackgroundTracking === 'function') {
+    await mod.stopBackgroundTracking().catch(() => undefined);
+  }
+}
+
+export function subscribeBackgroundLocationUpdates(
+  listener: (capture: Extract<LocationCapture, {kind: 'reading'}>) => void,
+): () => void {
+  const mod = nativeBackground();
+  if (mod == null) {
+    return () => undefined;
+  }
+  return subscribeNativeEvent(mod, 'AtmpLocationUpdate', raw => {
+    const cap = normaliseReading(raw, new Date(), 'MOBILE');
+    if (cap.kind === 'reading') {
+      listener(cap);
+    }
+  });
 }

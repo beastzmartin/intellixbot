@@ -15,7 +15,14 @@ import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, sizes, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
-import {canShareFormat, fetchReportCsv, shareCsv, validateReportDownloadPath} from '../../../infrastructure/downloads';
+import {
+  canShareFormat,
+  fetchReportCsv,
+  isNativeDocumentViewerAvailable,
+  openAuthenticatedDocument,
+  shareCsv,
+  validateReportDownloadPath,
+} from '../../../infrastructure/downloads';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useRealtimeEventSubscription} from '../../../infrastructure/realtime';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
@@ -228,10 +235,72 @@ function DownloadBlock({reportId, format, fileName, online}: {reportId: string; 
   const [msg, setMsg] = useState<{kind: 'error' | 'info'; text: string} | null>(null);
 
   if (!canShareFormat(format)) {
+    const nativeViewerReady = isNativeDocumentViewerAvailable();
+    if (!nativeViewerReady) {
+      return (
+        <Text variant="bodySm" color="muted">
+          {format} files can’t be saved on mobile yet (a file module is pending approval). Open the report below, or download it from the web Report Center.
+        </Text>
+      );
+    }
+    const openDoc = async (): Promise<void> => {
+      setBusy(true);
+      setMsg(null);
+      try {
+        const link = await requestDownloadLink(scope, reportId);
+        if (!link.stillCurrent) {
+          return;
+        }
+        if (!link.result.ok) {
+          setMsg({
+            kind: 'error',
+            text: link.result.isNetworkError
+              ? 'No connection.'
+              : link.result.problem.detail ?? 'No download link was issued.',
+          });
+          return;
+        }
+        const path = validateReportDownloadPath(link.result.data.url, scope.workspaceId, reportId);
+        if (path == null) {
+          setMsg({kind: 'error', text: 'The download link was not in the expected form and was not used.'});
+          return;
+        }
+        const mime =
+          format.toUpperCase() === 'PDF'
+            ? 'application/pdf'
+            : format.toUpperCase() === 'XLSX'
+              ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+              : 'application/octet-stream';
+        const opened = await openAuthenticatedDocument({
+          path,
+          fileName: link.result.data.fileName || fileName,
+          mimeType: mime,
+        });
+        if (!opened.ok) {
+          setMsg({kind: 'error', text: opened.failure.message});
+        }
+      } finally {
+        setBusy(false);
+      }
+    };
     return (
-      <Text variant="bodySm" color="muted">
-        {format} files can’t be saved on mobile yet (a file module is pending approval). Open the report below, or download it from the web Report Center.
-      </Text>
+      <View style={styles.gap}>
+        <Button
+          label={`Open ${format}`}
+          variant="secondary"
+          loading={busy}
+          disabled={busy || !online}
+          onPress={() => void openDoc()}
+        />
+        <Text variant="caption" color="muted">
+          Opens via the device’s authenticated document viewer.
+        </Text>
+        {msg != null && (
+          <Text variant="bodySm" color={msg.kind === 'error' ? 'danger' : 'secondary'} accessibilityLiveRegion="polite">
+            {msg.text}
+          </Text>
+        )}
+      </View>
     );
   }
 
