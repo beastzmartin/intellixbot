@@ -129,7 +129,6 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
       };
       const prisma: any = {
         hrmsCandidateApplication: { findFirst: jest.fn().mockResolvedValue(baseApplication) },
-        $transaction: jest.fn().mockImplementation(async (fn: any) => fn(prisma)),
         employee: { findFirst: jest.fn().mockResolvedValue(null) },
         $transaction: jest.fn((fn: any) => fn(tx)),
       };

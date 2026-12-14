@@ -297,7 +297,7 @@ describe('deep links after the tab change', () => {
   });
 
   it('registers exactly five tabs: Home, Tasks, Approvals, Projects, More', () => {
-    const tabs = [...source.matchAll(/\{name: '([A-Za-z]+Tab)', title: '([A-Za-z]+)'/g)].map(m => `${m[1]}:${m[2]}`);
+    const tabs = [...source.matchAll(/\{\s*name: '([A-Za-z]+Tab)', title: '([A-Za-z]+)'/g)].map(m => `${m[1]}:${m[2]}`);
     expect(tabs).toEqual(['WorkspaceTab:Home', 'TasksTab:Tasks', 'ApprovalsTab:Approvals', 'ProjectsTab:Projects', 'MoreTab:More']);
   });
 

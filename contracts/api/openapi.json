@@ -55103,6 +55103,1475 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/overview": {
+      "get": {
+        "operationId": "MyWorkplaceController_getOverview",
+        "summary": "Get authorized & entitled My Workplace overview and feature registry",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/config": {
+      "get": {
+        "operationId": "MyWorkplaceController_getConfig",
+        "summary": "Get workspace My Workplace self-service configuration",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "MyWorkplaceController_updateConfig",
+        "summary": "Configure workspace My Workplace self-service features",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMyWorkplaceConfigDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/profile": {
+      "get": {
+        "operationId": "MyWorkplaceController_getProfile",
+        "summary": "Get own non-confidential employee profile",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "MyWorkplaceController_updateProfile",
+        "summary": "Update own permitted personal/contact fields",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMyProfileDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/profile/correction-requests": {
+      "post": {
+        "operationId": "MyWorkplaceController_createProfileCorrection",
+        "summary": "Submit own profile correction request",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitMyProfileCorrectionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/attendance": {
+      "get": {
+        "operationId": "MyWorkplaceController_getAttendance",
+        "summary": "Get own attendance summary, punch logs, and corrections",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/attendance/corrections": {
+      "post": {
+        "operationId": "MyWorkplaceController_submitAttendanceCorrection",
+        "summary": "Submit own attendance correction request",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitMyAttendanceCorrectionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/shifts": {
+      "get": {
+        "operationId": "MyWorkplaceController_getShifts",
+        "summary": "Get own shift assignments, personal schedule, and open shifts",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/holidays": {
+      "get": {
+        "operationId": "MyWorkplaceController_getHolidays",
+        "summary": "Get company and regional holidays applicable to own profile",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/leave": {
+      "get": {
+        "operationId": "MyWorkplaceController_getLeave",
+        "summary": "Get own leave balances, ledger, and applications",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "MyWorkplaceController_applyLeave",
+        "summary": "Submit own leave application",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyMyLeaveDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/leave/{leaveId}/cancel": {
+      "post": {
+        "operationId": "MyWorkplaceController_cancelLeave",
+        "summary": "Cancel own leave application",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "leaveId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcknowledgeMyItemDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/payslips": {
+      "get": {
+        "operationId": "MyWorkplaceController_listPayslips",
+        "summary": "List own published payslips",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/payslips/{payslipId}": {
+      "get": {
+        "operationId": "MyWorkplaceController_getPayslipDetail",
+        "summary": "Inspect own published payslip breakdown",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "payslipId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/payslips/{payslipId}/pdf": {
+      "get": {
+        "operationId": "MyWorkplaceController_downloadPayslipPdf",
+        "summary": "Download own published payslip PDF",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "payslipId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/tax-declarations": {
+      "get": {
+        "operationId": "MyWorkplaceController_listTaxDeclarations",
+        "summary": "List own tax declarations",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "MyWorkplaceController_upsertTaxDeclaration",
+        "summary": "Submit or update own tax declaration",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertMyTaxDeclarationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/expenses": {
+      "get": {
+        "operationId": "MyWorkplaceController_listExpenses",
+        "summary": "List own expense claims, categories, benefit enrollments, and loans",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "MyWorkplaceController_createExpense",
+        "summary": "Submit own expense claim",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMyExpenseClaimDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/assets": {
+      "get": {
+        "operationId": "MyWorkplaceController_listAssets",
+        "summary": "List company assets assigned to self",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/assets/{assignmentId}/acknowledge": {
+      "post": {
+        "operationId": "MyWorkplaceController_acknowledgeAsset",
+        "summary": "Acknowledge assigned asset receipt",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assignmentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcknowledgeMyItemDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/documents": {
+      "get": {
+        "operationId": "MyWorkplaceController_listDocuments",
+        "summary": "List own non-confidential employee documents",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/documents/{documentId}/download": {
+      "get": {
+        "operationId": "MyWorkplaceController_downloadDocument",
+        "summary": "Download own non-confidential employee document",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "documentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/documents/{documentId}/acknowledge": {
+      "post": {
+        "operationId": "MyWorkplaceController_acknowledgeDocument",
+        "summary": "Acknowledge own non-confidential employee document",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "documentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcknowledgeMyItemDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/policies": {
+      "get": {
+        "operationId": "MyWorkplaceController_listPolicies",
+        "summary": "List published company policies and own acknowledgments",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/policies/{policyId}/acknowledge": {
+      "post": {
+        "operationId": "MyWorkplaceController_acknowledgePolicy",
+        "summary": "Acknowledge a published company policy",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policyId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcknowledgeMyItemDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/helpdesk": {
+      "get": {
+        "operationId": "MyWorkplaceController_listHelpdesk",
+        "summary": "List own HR helpdesk tickets (internal HR notes excluded)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "MyWorkplaceController_createHelpdesk",
+        "summary": "Submit own HR helpdesk or document request",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMyHelpdeskTicketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/helpdesk/{ticketId}/reply": {
+      "post": {
+        "operationId": "MyWorkplaceController_replyHelpdesk",
+        "summary": "Reply on own HR helpdesk ticket",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticketId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplyMyHelpdeskTicketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/grievances": {
+      "get": {
+        "operationId": "MyWorkplaceController_listGrievances",
+        "summary": "List own non-anonymous grievances without investigation notes",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "MyWorkplaceController_createGrievance",
+        "summary": "Submit encrypted confidential or anonymous grievance",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMyGrievanceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/onboarding": {
+      "get": {
+        "operationId": "MyWorkplaceController_listOnboarding",
+        "summary": "List own onboarding plan and tasks",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/onboarding/tasks/{taskId}/complete": {
+      "post": {
+        "operationId": "MyWorkplaceController_completeOnboardingTask",
+        "summary": "Update completion status on own employee-assigned onboarding task",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteMyOnboardingTaskDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/training": {
+      "get": {
+        "operationId": "MyWorkplaceController_listTraining",
+        "summary": "List own training enrollments, certifications, and skills",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/training/enrollments/{enrollmentId}/progress": {
+      "post": {
+        "operationId": "MyWorkplaceController_updateTrainingProgress",
+        "summary": "Update progress on own training enrollment",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "enrollmentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMyTrainingProgressDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/training/skills": {
+      "post": {
+        "operationId": "MyWorkplaceController_upsertSkill",
+        "summary": "Update self-assessed level on own skill profile",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMySkillDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/requests": {
+      "get": {
+        "operationId": "MyWorkplaceController_getRequests",
+        "summary": "Unified My Requests & Approval Progress center",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/requests/workforce": {
+      "post": {
+        "operationId": "MyWorkplaceController_submitWorkforceRequest",
+        "summary": "Submit own WFH, OD, overtime, shift change, or regularization request",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitMyWorkforceRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/requests/workforce/{requestId}/withdraw": {
+      "post": {
+        "operationId": "MyWorkplaceController_withdrawWorkforceRequest",
+        "summary": "Withdraw own pending workforce request",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "requestId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcknowledgeMyItemDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/my-workplace/reports": {
+      "get": {
+        "operationId": "MyWorkplaceController_getReports",
+        "summary": "Get personal report summary and own saved report definitions",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "My Workplace (Employee Self-Service)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/people": {
       "get": {
         "operationId": "PeopleController_list",
@@ -66646,6 +68115,72 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/integrations/whatsapp-assistant": {
+      "get": {
+        "operationId": "WorkspaceIntegrationsController_assistantView",
+        "summary": "WhatsApp assistant: settings, effective status with reasons, and usage",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Integrations Hub"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "WorkspaceIntegrationsController_assistantUpdate",
+        "summary": "Change WhatsApp assistant settings (administrators only)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Integrations Hub"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/integrations/whatsapp": {
       "post": {
         "operationId": "WorkspaceIntegrationsController_createWa",
@@ -67835,11 +69370,99 @@
         ]
       }
     },
+    "/api/v1/platform/integrations-hub/whatsapp-assistant": {
+      "get": {
+        "operationId": "PlatformHubController_assistantOverview",
+        "summary": "WhatsApp assistant health, queue, drafts, replies and cost (no message content)",
+        "parameters": [
+          {
+            "name": "days",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Integrations Hub"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/integrations-hub/whatsapp-assistant/pause": {
+      "put": {
+        "operationId": "PlatformHubController_assistantPause",
+        "summary": "Stop or resume the WhatsApp assistant everywhere, without a restart",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantPauseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Integrations Hub"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/platform/integrations-hub/whatsapp-inbound": {
       "get": {
         "operationId": "PlatformHubController_whatsappInboundOverview",
         "summary": "Platform WhatsApp webhook URL, setup state and recent inbound events (test view)",
         "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Integrations Hub"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/integrations-hub/whatsapp-inbound/media/{mediaId}": {
+      "get": {
+        "operationId": "PlatformHubController_whatsappInboundMedia",
+        "summary": "Stream a WhatsApp inbound media file (audio/image/doc) for admin testing",
+        "parameters": [
+          {
+            "name": "mediaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -90741,6 +92364,409 @@
         "type": "object",
         "properties": {}
       },
+      "MyWorkplaceFeatureTogglesDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpdateMyWorkplaceConfigDto": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "features": {
+            "$ref": "#/components/schemas/MyWorkplaceFeatureTogglesDto"
+          },
+          "allowProfileSelfEdit": {
+            "type": "boolean"
+          },
+          "requireApprovalForProfileCorrection": {
+            "type": "boolean"
+          }
+        }
+      },
+      "UpdateMyProfileDto": {
+        "type": "object",
+        "properties": {
+          "phoneNumber": {
+            "type": "string"
+          },
+          "alternatePhone": {
+            "type": "string"
+          },
+          "personalEmail": {
+            "type": "string"
+          },
+          "workLocation": {
+            "type": "string"
+          },
+          "personalInfo": {
+            "type": "object"
+          },
+          "emergencyContacts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "qualifications": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SubmitMyProfileCorrectionDto": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "type": "string",
+            "enum": [
+              "EMPLOYMENT",
+              "PERSONAL",
+              "BANK",
+              "TAX"
+            ]
+          },
+          "requestedChanges": {
+            "type": "object"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "requestedChanges",
+          "reason"
+        ]
+      },
+      "SubmitMyAttendanceCorrectionDto": {
+        "type": "object",
+        "properties": {
+          "targetDate": {
+            "type": "string"
+          },
+          "requestedCheckInAt": {
+            "type": "string"
+          },
+          "requestedCheckOutAt": {
+            "type": "string"
+          },
+          "requestedStatus": {
+            "type": "string"
+          },
+          "correctionCategory": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "proofUrl": {
+            "type": "string"
+          },
+          "attachmentAssetId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetDate",
+          "reason"
+        ]
+      },
+      "ApplyMyLeaveDto": {
+        "type": "object",
+        "properties": {
+          "leaveTypeId": {
+            "type": "string"
+          },
+          "leaveType": {
+            "type": "string"
+          },
+          "startDate": {
+            "type": "string"
+          },
+          "endDate": {
+            "type": "string"
+          },
+          "durationMode": {
+            "type": "string"
+          },
+          "isHalfDay": {
+            "type": "boolean"
+          },
+          "halfDaySlot": {
+            "type": "string"
+          },
+          "startTime": {
+            "type": "string"
+          },
+          "endTime": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "isEmergency": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "startDate",
+          "endDate"
+        ]
+      },
+      "AcknowledgeMyItemDto": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "UpsertMyTaxDeclarationDto": {
+        "type": "object",
+        "properties": {
+          "fiscalYear": {
+            "type": "string"
+          },
+          "taxRegime": {
+            "type": "string",
+            "enum": [
+              "NEW_REGIME",
+              "OLD_REGIME"
+            ]
+          },
+          "declarations": {
+            "type": "object"
+          },
+          "totalDeclaredAmount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "fiscalYear",
+          "taxRegime",
+          "declarations"
+        ]
+      },
+      "CreateMyExpenseClaimDto": {
+        "type": "object",
+        "properties": {
+          "categoryId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "expenseDate": {
+            "type": "string"
+          },
+          "merchant": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "payoutMode": {
+            "type": "string",
+            "enum": [
+              "PAYROLL",
+              "DIRECT_REIMBURSEMENT"
+            ]
+          }
+        },
+        "required": [
+          "categoryId",
+          "title",
+          "amount",
+          "expenseDate"
+        ]
+      },
+      "CreateMyHelpdeskTicketDto": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "IT_ASSET",
+              "HR_QUERY",
+              "PAYROLL_QUERY",
+              "ADDRESS_BANK_UPDATE",
+              "LETTER_REQUEST",
+              "BENEFITS",
+              "FACILITIES",
+              "OTHER"
+            ]
+          },
+          "subject": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH",
+              "URGENT"
+            ]
+          }
+        },
+        "required": [
+          "category",
+          "subject",
+          "description"
+        ]
+      },
+      "ReplyMyHelpdeskTicketDto": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
+      "CreateMyGrievanceDto": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH",
+              "CRITICAL"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "isAnonymous": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "category",
+          "description"
+        ]
+      },
+      "CompleteMyOnboardingTaskDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "IN_PROGRESS",
+              "COMPLETED"
+            ]
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateMyTrainingProgressDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ENROLLED",
+              "IN_PROGRESS",
+              "COMPLETED"
+            ]
+          },
+          "progressPercent": {
+            "type": "number"
+          },
+          "score": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "UpdateMySkillDto": {
+        "type": "object",
+        "properties": {
+          "skillId": {
+            "type": "string"
+          },
+          "skillName": {
+            "type": "string"
+          },
+          "proficiencyLevel": {
+            "type": "number"
+          },
+          "yearsExperience": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "proficiencyLevel"
+        ]
+      },
+      "SubmitMyWorkforceRequestDto": {
+        "type": "object",
+        "properties": {
+          "requestType": {
+            "type": "string",
+            "enum": [
+              "WORK_FROM_HOME",
+              "ON_DUTY",
+              "OVERTIME",
+              "SHIFT_CHANGE",
+              "OPEN_SHIFT_CLAIM",
+              "ATTENDANCE_REGULARIZATION"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "targetDate": {
+            "type": "string"
+          },
+          "endDate": {
+            "type": "string"
+          },
+          "shiftId": {
+            "type": "string"
+          },
+          "openShiftId": {
+            "type": "string"
+          },
+          "workMode": {
+            "type": "string"
+          },
+          "requestedMinutes": {
+            "type": "number"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestType"
+        ]
+      },
       "CheckIdentityDto": {
         "type": "object",
         "properties": {
@@ -92426,6 +94452,19 @@
         "type": "object",
         "properties": {}
       },
+      "AssistantSettingsDto": {
+        "type": "object",
+        "properties": {
+          "retentionDays": {
+            "type": "number",
+            "description": "Days until message text is removed. Shorter than 90 is allowed, longer is not."
+          },
+          "acceptMessageCosts": {
+            "type": "boolean",
+            "description": "Required once before switching on: WhatsApp replies and AI use can cost money."
+          }
+        }
+      },
       "WhatsAppSettingsDto": {
         "type": "object",
         "properties": {
@@ -92499,6 +94538,10 @@
             "description": "Workspace for tasks made from Google events. Null: the only workspace in the sync filter, otherwise the workspace you used most recently."
           }
         }
+      },
+      "AssistantPauseDto": {
+        "type": "object",
+        "properties": {}
       },
       "PolicyUpdateDto": {
         "type": "object",
