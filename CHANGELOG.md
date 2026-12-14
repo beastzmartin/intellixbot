@@ -4,6 +4,14 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ---
 
+## [Unreleased] — 2026-12-14 — Bug fixes and contract updates
+
+### Fixed
+- **OpenAPI contract** (`contracts/api/openapi.json`): two notification-webhook channel endpoints now correctly declare their `:channel` path parameter (was listed as `parameters: []`); fixes client SDK generation for those routes.
+- **Mobile API types** (`mobile-frontend/src/api/generated/openapi.ts`): regenerated from updated contract so TypeScript types for channel endpoints are accurate.
+
+---
+
 ## [Unreleased] — 2026-12-14 — My Workplace Employee Self-Service Experience (`DEC-367`)
 ## [Unreleased] — 2026-12-13 — Permanent backend address
 

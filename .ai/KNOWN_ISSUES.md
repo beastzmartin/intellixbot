@@ -1,7 +1,7 @@
 ## 116. My Workplace Employee Self-Service Experience (`2026-12-14`, `DEC-367`)
 
 - **MY-WORKPLACE-ROLE-DEFAULTS** (`PRODUCT DECISION PENDING`): `MEMBER` and `PROJECT_MANAGER` system role templates were deliberately kept unmodified; Owner approval is required before automatically enabling default `workplace.*`/`hrms.*` self-service permissions on system roles (custom roles, member permission overrides, and workspace config toggles work immediately).
-- **MY-WORKPLACE-OPENAPI**: New `/workspaces/:workspaceId/my-workplace/*` routes and extended `accessContract.myWorkplace` / `workplacePermissions` fields have not yet been exported to `contracts/api/openapi.json` (`npm run openapi:export` + mobile `npm run generate:api` needed before release).
+- **MY-WORKPLACE-OPENAPI** (`RESOLVED` 2026-12-14, fix/bugs-and-misc-improvements): `npm run openapi:export` regenerated `contracts/api/openapi.json` (corrected two notification-webhook channel parameter declarations) and `npm run generate:api` regenerated `mobile-frontend/src/api/generated/openapi.ts`; API drift check passes.
 - **MY-WORKPLACE-LIVE-QA**: Signed-in end-to-end walkthrough across Web and physical Mobile devices remains pending (`REL-BLK-001` / running full-stack QA session). Notice also pre-existing `tests/unit/more-hub/more-hub-model.test.ts:300` tab-title regex mismatch in untouched `TenantNavigator` tabs.
 
 ## 115. Enterprise Mobile Authorization, Deep Linking, Offline Isolation & Navigation (`2026-12-13`, `DEC-366`)

@@ -1,3 +1,11 @@
+# AI Agent Handoff Brief — 2026-12-14 (fix/bugs-and-misc-improvements PR)
+
+- **OpenAPI regenerated**: `npm run openapi:export` corrected two notification-webhook channel endpoint parameter declarations (were `parameters: []`, now carry the `:channel` path param). Mobile `npm run generate:api` regenerated; API drift check passes.
+- **MY-WORKPLACE-OPENAPI resolved**: both contract files now include latest backend routes.
+- **Branch**: `fix/bugs-and-misc-improvements`, PR against `main`.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-14 (everything merged; one code line again)
 
 - **Merged**: My Workplace and authorization (`c2135b6`), attendance/HRMS security (`1cdfa89`), WhatsApp assistant phases 1 to 4, Next 16 + OpenNext, Android APK build. `main` and `feat/mobile-app` are the same commit. Branch from there.
