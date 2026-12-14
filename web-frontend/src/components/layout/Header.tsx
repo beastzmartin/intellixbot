@@ -14,6 +14,7 @@ import {
   Search,
   Sun,
 } from 'lucide-react';
+import { AssetImage } from '@/components/ui/AssetImage';
 import { Avatar } from '@/components/ui/Avatar';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { useAuth } from '@/lib/auth/AuthContext';
@@ -22,6 +23,7 @@ import { useTheme } from '@/components/theme/ThemeProvider';
 import { notificationsApi } from '@/lib/api/notifications.api';
 import { saasApi } from '@/lib/api/saas.api';
 import { FALLBACK_NAVIGATION_REGISTRY } from '@/lib/navigation/navigation-fallback';
+import { TONE_CLASSES, type StatusToken } from '@/lib/ui/status-tokens';
 import { cn } from '@/lib/utils';
 import { NotificationsPopover } from './NotificationsPopover';
 import { AccountCenterModal } from './AccountCenterModal';
@@ -174,13 +176,25 @@ export function Header({
     return matchRoute?.label || 'Workspace';
   }, [navigationItems, pathname]);
 
+  const brandInitial = (activeWorkspace?.name || appName).trim().charAt(0).toUpperCase();
+  const onTasks = /^\/(tasks|my-tasks)(\/|$)/.test(pathname);
+  const workspaceStatus: StatusToken | null = !activeWorkspace?.status
+    ? null
+    : activeWorkspace.access === 'BLOCKED' || activeWorkspace.status === 'SUSPENDED'
+      ? { label: 'Suspended', tone: 'danger' }
+      : activeWorkspace.access === 'READ_ONLY'
+        ? { label: 'Read only', tone: 'warning' }
+        : activeWorkspace.status === 'ACTIVE'
+          ? { label: 'Active', tone: 'success' }
+          : { label: 'Archived', tone: 'neutral' };
+
   const unreadLabel = unreadCount > 99 ? '99+' : String(unreadCount);
 
   return (
     <>
       <header
         className={cn(
-          'sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border/80 bg-surface/85 px-3 backdrop-blur-md transition-shadow duration-200 supports-[backdrop-filter]:bg-surface/75 sm:gap-3 sm:px-4 md:h-16 md:px-6',
+          'sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border bg-surface px-3 transition-shadow duration-200 sm:gap-3 sm:px-4 md:h-16 md:px-6',
           scrolled && 'shadow-sm',
         )}
       >
@@ -222,35 +236,56 @@ export function Header({
           >
             <span
               aria-hidden="true"
-              className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-[13px] font-bold text-primary-foreground shadow-xs transition-transform duration-200 group-hover:scale-[1.04] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+              className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-lg bg-brand-gradient text-[13px] font-bold text-white shadow-xs"
             >
-              {appName.charAt(0).toUpperCase()}
+              {activeWorkspace?.logoUrl ? (
+                <AssetImage
+                  src={activeWorkspace.logoUrl}
+                  alt=""
+                  className="h-full w-full object-cover"
+                  fallback={brandInitial}
+                />
+              ) : (
+                brandInitial
+              )}
             </span>
-            <span className="hidden text-[15px] font-semibold tracking-tight text-foreground sm:inline">
-              {appName}
-            </span>
+            {!activeWorkspace && (
+              <span className="hidden text-[15px] font-semibold tracking-tight text-foreground sm:inline">
+                {appName}
+              </span>
+            )}
           </Link>
-
-          <div className="mx-1 hidden h-5 w-px shrink-0 bg-border md:block" aria-hidden="true" />
 
           {/* Breadcrumb: workspace / current page */}
           <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
             {activeWorkspace && (
               <>
-                <span className="hidden max-w-[120px] shrink-0 truncate text-xs text-muted-foreground xl:inline">
+                <span className="hidden max-w-[180px] shrink-0 truncate text-[13px] text-muted-foreground lg:inline">
                   {activeWorkspace.name}
                 </span>
-                <span className="hidden shrink-0 text-border-strong xl:inline" aria-hidden>
+                <span className="hidden shrink-0 text-border-strong lg:inline" aria-hidden>
                   /
                 </span>
               </>
             )}
             <span
               aria-current="page"
-              className="min-w-0 truncate text-sm font-medium text-foreground md:text-[13px]"
+              className="min-w-0 truncate text-sm font-semibold text-foreground md:text-[13px]"
             >
               {currentPageLabel}
             </span>
+            {workspaceStatus && (
+              <span
+                title="Workspace status"
+                className={cn(
+                  'ml-1 hidden h-5 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium leading-none lg:inline-flex',
+                  TONE_CLASSES[workspaceStatus.tone].pill,
+                )}
+              >
+                <span aria-hidden className={cn('h-1.5 w-1.5 rounded-full', TONE_CLASSES[workspaceStatus.tone].dot)} />
+                {workspaceStatus.label}
+              </span>
+            )}
           </nav>
         </div>
 
@@ -268,7 +303,7 @@ export function Header({
           >
             <span className="flex min-w-0 items-center gap-2 text-xs">
               <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden />
-              <span className="hidden truncate md:inline">Search</span>
+              <span className="hidden truncate md:inline">{onTasks ? 'Search tasks...' : 'Search'}</span>
             </span>
             <kbd className="hidden items-center rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground lg:inline-flex">
               ⌘K
@@ -286,7 +321,7 @@ export function Header({
                 aria-label="My work"
                 className={cn(
                   ICON_BUTTON,
-                  'hidden md:inline-flex xl:w-auto xl:gap-1.5 xl:px-2.5 xl:text-xs xl:font-medium',
+                  'hidden border border-border bg-surface text-foreground hover:border-border-strong md:inline-flex xl:w-auto xl:gap-1.5 xl:px-3 xl:text-xs xl:font-medium',
                 )}
               >
                 <Layers className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden />
@@ -300,7 +335,7 @@ export function Header({
               type="button"
               onClick={onOpenQuickCreate}
               aria-label="New task"
-              className="ml-0.5 inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground shadow-xs transition-all duration-150 hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] sm:px-3 cursor-pointer"
+              className="ml-0.5 inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-brand-gradient px-2.5 text-xs font-semibold text-white shadow-[0_4px_12px_-4px_rgba(109,40,217,0.5)] transition-all duration-150 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] sm:px-3 cursor-pointer"
             >
               <Plus className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
               <span className="hidden whitespace-nowrap sm:inline">New task</span>

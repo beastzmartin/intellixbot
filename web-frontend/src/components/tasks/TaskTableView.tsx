@@ -15,11 +15,14 @@ import {
   ListChecks,
   MapPin,
   MessageSquare,
+  Plus,
   Repeat,
   RotateCcw,
 } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
+import { Tooltip } from '@/components/ui/Tooltip';
 import { TaskItem, TaskStatus, tasksApi } from '@/lib/api/tasks.api';
+import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
 import type { CustomFieldDefinition, FieldMember } from '@/lib/api/custom-fields.api';
 import { FieldValue } from './fields/FieldValue';
@@ -115,11 +118,24 @@ interface TaskTableViewProps {
   onNotify: (msg: string) => void;
 }
 
-const PRIORITY_TONE: Record<string, string> = {
-  urgent: 'text-destructive',
-  high: 'text-amber-700 dark:text-amber-400',
-  quiet: 'text-muted-foreground',
+const PILL = 'inline-flex h-6 max-w-full items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium';
+const TAG = 'inline-block max-w-full truncate rounded-full border px-2.5 py-0.5 align-middle text-xs font-medium';
+const NEUTRAL_TAG = 'border-border bg-muted text-muted-foreground';
+const LAVENDER_TAG =
+  'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-400/20 dark:bg-violet-400/10 dark:text-violet-200';
+
+const PRIORITY_PILL: Record<string, string> = {
+  URGENT: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200',
+  HIGH: 'border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-400/20 dark:bg-orange-400/10 dark:text-orange-200',
+  MEDIUM: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200',
+  LOW: 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-400/20 dark:bg-slate-400/10 dark:text-slate-300',
 };
+
+/** The default "To Do" status and any status without a colour show as sky blue. */
+const statusColor = (status?: TaskItem['status'] | null): string =>
+  !status?.color || (status.category === 'NOT_STARTED' && status.color.toLowerCase() === '#3b82f6') ? '#0ea5e9' : status.color;
+
+const DAY_MS = 86_400_000;
 
 const DUE_TONE: Record<DueState, string> = {
   none: 'text-muted-foreground',
@@ -157,6 +173,7 @@ export function TaskTableView({
   onTaskChanged,
   onNotify,
 }: TaskTableViewProps) {
+  const { hasPermission } = useWorkspace();
   const [colMenuOpen, setColMenuOpen] = useState(false);
   const colMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -236,11 +253,6 @@ export function TaskTableView({
 
   const renderCell = (task: TaskItem, col: TableColumnKey) => {
     const isDone = task.status?.category === 'DONE';
-    const isOverdue =
-      Boolean(task.dueDate) &&
-      !isDone &&
-      task.status?.category !== 'CANCELLED' &&
-      new Date(task.dueDate!).getTime() < Date.now();
 
     const field = fieldCols.get(col);
     if (field) {
@@ -279,7 +291,7 @@ export function TaskTableView({
             </button>
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-2">
-                <span className={`truncate text-[13px] ${isDone ? 'text-muted-foreground line-through decoration-border-strong' : 'font-medium text-foreground'}`}>
+                <span className={`truncate text-[13px] ${isDone ? 'text-muted-foreground line-through decoration-border-strong' : 'font-semibold text-foreground'}`}>
                   {task.title}
                 </span>
               </div>
@@ -314,23 +326,24 @@ export function TaskTableView({
 
       case 'status':
         return (
-          <span className="inline-flex max-w-full items-center gap-2 whitespace-nowrap text-xs text-foreground">
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: task.status?.color || '#71717a' }}
-              aria-hidden
-            />
+          <span
+            className={PILL}
+            style={{
+              // Tinted from the workspace's own status colour; text leans on the theme ink so it stays readable
+              borderColor: `color-mix(in srgb, ${statusColor(task.status)} 28%, transparent)`,
+              backgroundColor: `color-mix(in srgb, ${statusColor(task.status)} 11%, transparent)`,
+              color: `color-mix(in srgb, ${statusColor(task.status)} 50%, var(--foreground))`,
+            }}
+          >
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: statusColor(task.status) }} aria-hidden />
             <span className="truncate">{task.status?.name || 'To Do'}</span>
           </span>
         );
 
       case 'priority':
         return (
-          <span
-            className={`whitespace-nowrap text-xs ${
-              PRIORITY_TONE[PRIORITY_META[task.priority]?.tone || 'quiet']
-            } ${PRIORITY_META[task.priority]?.rank >= 3 ? 'font-medium' : ''}`}
-          >
+          <span className={`${PILL} ${PRIORITY_PILL[task.priority] || NEUTRAL_TAG}`}>
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-70" aria-hidden />
             {PRIORITY_META[task.priority]?.label || 'None'}
           </span>
         );
@@ -338,18 +351,38 @@ export function TaskTableView({
       case 'assignees': {
         const list = task.assignments || [];
         if (list.length === 0) {
-          return <span className="text-xs text-muted-foreground">Unassigned</span>;
+          const canAssign = task.actionCapabilities ? Boolean(task.actionCapabilities.canAssign) : hasPermission('task.assign');
+          if (!canAssign) return <span className="text-xs text-muted-foreground">Unassigned</span>;
+          return (
+            <Tooltip label="Unassigned. Add someone" side="top">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenEditModal(task);
+                }}
+                aria-label={`Assign someone to ${task.title}`}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-dashed border-border-strong text-muted-foreground transition-colors hover:border-primary hover:bg-primary/5 hover:text-primary-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Plus className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+              </button>
+            </Tooltip>
+          );
         }
         return (
           <div className="flex items-center -space-x-1.5">
             {list.slice(0, 3).map((a) => (
-              <Avatar
-                key={a.userId}
-                name={a.user?.displayName || 'User'}
-                src={a.user?.avatarUrl || undefined}
-                size="sm"
-                className="h-6 w-6 ring-1 ring-background"
-              />
+              <Tooltip key={a.userId} label={a.user?.displayName || 'User'} side="top">
+                <span className="inline-flex rounded-full">
+                  <Avatar
+                    name={a.user?.displayName || 'User'}
+                    src={a.user?.avatarUrl || undefined}
+                    size="sm"
+                    className="h-7 w-7 ring-2 ring-surface"
+                  />
+                  <span className="sr-only">{a.user?.displayName || 'User'}</span>
+                </span>
+              </Tooltip>
             ))}
             {list.length > 3 && (
               <span className="ml-2 text-[10px] font-semibold text-muted-foreground">+{list.length - 3}</span>
@@ -360,7 +393,7 @@ export function TaskTableView({
 
       case 'department':
         return task.department ? (
-          <span className="block max-w-[125px] truncate text-xs text-foreground" title={task.department.name}>
+          <span className={`${TAG} ${NEUTRAL_TAG}`} title={task.department.name}>
             {task.department.name}
           </span>
         ) : (
@@ -369,11 +402,11 @@ export function TaskTableView({
 
       case 'project':
         return task.project ? (
-          <span className="block max-w-[135px] truncate text-xs text-foreground" title={task.project.name}>
+          <span className={`${TAG} ${LAVENDER_TAG}`} title={task.project.name}>
             {task.project.name}
           </span>
         ) : (
-          <span className="text-xs text-muted-foreground">Inbox</span>
+          <span className={`${TAG} ${NEUTRAL_TAG}`}>Inbox</span>
         );
 
       case 'checklists': {
@@ -390,7 +423,7 @@ export function TaskTableView({
               </span>
             </div>
             <div className="h-1 w-20 overflow-hidden rounded-full bg-surface-active">
-              <div className="h-full bg-foreground/60" style={{ width: `${pct}%` }} />
+              <div className={`h-full rounded-full ${pct === 100 ? 'bg-success' : 'bg-primary'}`} style={{ width: `${pct}%` }} />
             </div>
           </div>
         );
@@ -457,9 +490,16 @@ export function TaskTableView({
       case 'updatedAt':
         return (
           <span
-            className="whitespace-nowrap text-xs tabular-nums text-muted-foreground"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
             title={task.updatedAt ? new Date(task.updatedAt).toLocaleString() : undefined}
           >
+            {task.updatedAt && (
+              // Green while the change is less than a day old
+              <span
+                aria-hidden
+                className={`h-1.5 w-1.5 rounded-full ${Date.now() - new Date(task.updatedAt).getTime() < DAY_MS ? 'bg-success' : 'bg-border-strong'}`}
+              />
+            )}
             {task.updatedAt ? timeAgo(task.updatedAt) : '—'}
           </span>
         );
@@ -473,16 +513,16 @@ export function TaskTableView({
         <tr
           key={task.id}
           onClick={() => onSelectTask(task)}
-          className={`group cursor-pointer border-b border-border-subtle transition-colors duration-150 last:border-b-0 hover:bg-surface-hover focus-within:bg-surface-hover ${
+          className={`group cursor-pointer border-b border-border-subtle transition-colors duration-150 last:border-b-0 hover:bg-slate-50 focus-within:bg-slate-50 dark:hover:bg-surface-hover dark:focus-within:bg-surface-hover ${
             checked ? 'bg-primary/[0.06] hover:bg-primary/[0.09]' : ''
           }`}
         >
-          <td className="w-10 px-3 py-2" onClick={(e) => e.stopPropagation()}>
+          <td className="w-10 py-3.5 pl-4 pr-2" onClick={(e) => e.stopPropagation()}>
             <input
               type="checkbox"
               checked={checked}
               onChange={() => onToggleSelectTask(task.id)}
-              className="h-4 w-4 rounded border-border text-primary cursor-pointer"
+              className="task-checkbox"
               aria-label={`Select ${task.taskKey}`}
             />
           </td>
@@ -490,12 +530,19 @@ export function TaskTableView({
             <td
               key={col}
               style={{ width: columnWidths[col] || DEFAULT_TABLE_COLUMN_WIDTHS[col] }}
-              className="h-14 px-3 py-2 align-middle"
+              className="px-3 py-3.5 align-middle"
             >
               {renderCell(task, col)}
             </td>
           ))}
-          <td className="w-12 px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
+          <td
+            className={`sticky right-0 w-12 py-3.5 pl-2 pr-4 text-right transition-colors duration-150 ${
+              // Pinned so the row menu is reachable without scrolling a wide table sideways
+              checked
+                ? 'bg-[color-mix(in_srgb,var(--primary)_6%,var(--surface))]'
+                : 'bg-surface group-hover:bg-slate-50 group-focus-within:bg-slate-50 dark:group-hover:bg-surface-hover dark:group-focus-within:bg-surface-hover'
+            }`}
+            onClick={(e) => e.stopPropagation()}>
             <TaskMoreActionsMenu
               task={task}
               workspaceId={workspaceId}
@@ -515,10 +562,10 @@ export function TaskTableView({
     });
 
   return (
-    <div className="overflow-visible rounded-xl border border-border bg-surface shadow-card">
-      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2 text-xs">
+    <div className="overflow-visible rounded-xl border border-border bg-surface shadow-sm dark:shadow-none">
+      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5 text-xs">
         <span className="tabular-nums text-muted-foreground">
-          {tasks.length} shown · drag a header to reorder, its edge to resize
+          {tasks.length} shown - drag a header to reorder, its edge to resize
         </span>
         <div className="relative" ref={colMenuRef}>
           <button
@@ -581,16 +628,16 @@ export function TaskTableView({
         </div>
       </div>
 
-      <div className="relative overflow-x-auto">
+      <div className="relative overflow-x-auto rounded-b-xl">
         <table className="w-full text-left border-collapse">
           <thead>
-            <tr className="border-b border-border bg-surface text-xs font-medium text-muted-foreground">
-              <th className="w-10 px-3 py-2.5">
+            <tr className="border-b border-border bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground dark:bg-canvas">
+              <th className="w-10 py-2.5 pl-4 pr-2">
                 <input
                   type="checkbox"
                   checked={tasks.length > 0 && selectedTaskIds.length === tasks.length}
                   onChange={onToggleSelectAll}
-                  className="h-4 w-4 rounded border-border text-primary cursor-pointer"
+                  className="task-checkbox"
                   aria-label="Select all visible tasks"
                 />
               </th>
@@ -626,7 +673,7 @@ export function TaskTableView({
                           type="button"
                           onClick={() => onChangeSort(meta.sortKey!)}
                           aria-sort={sortBy === meta.sortKey ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined}
-                          className={`inline-flex items-center gap-1 rounded transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                          className={`inline-flex items-center gap-1 rounded uppercase tracking-wider transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                             sortBy === meta.sortKey ? 'text-foreground' : ''
                           }`}
                         >
@@ -653,7 +700,7 @@ export function TaskTableView({
                   </th>
                 );
               })}
-              <th className="w-12 px-3 py-2.5 text-right">
+              <th className="sticky right-0 w-12 bg-slate-50 py-2.5 pl-2 pr-4 text-right dark:bg-canvas">
                 <span className="sr-only">Actions</span>
               </th>
             </tr>

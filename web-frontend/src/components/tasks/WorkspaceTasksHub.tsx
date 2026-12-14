@@ -5,7 +5,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic';
 import { BoardSkeleton, ListSkeleton } from '@/components/workspace-ui/Skeletons';
 import { PageHeader } from '@/components/workspace-ui/PageHeader';
-import { StatStrip } from '@/components/workspace-ui/StatStrip';
 import { ViewSwitcher } from '@/components/workspace-ui/ViewSwitcher';
 import { FilterBar } from '@/components/workspace-ui/FilterBar';
 import { useShortcuts } from '@/components/workspace-ui/useShortcuts';
@@ -17,7 +16,6 @@ import {
   AlertCircle,
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
-  Bookmark,
   Calendar as CalendarIcon,
   CheckCircle2,
   ChevronDown,
@@ -52,6 +50,7 @@ import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
 import { BulkActionToolbar } from './BulkActionToolbar';
 import { TaskAdvancedFilterDrawer, countActiveAdvancedFilters } from './TaskAdvancedFilterDrawer';
+import { TaskKpiCards } from './TaskKpiCards';
 import { TaskMoreActionsMenu } from './TaskMoreActionsMenu';
 import {
   DEFAULT_TABLE_COLUMN_ORDER,
@@ -105,6 +104,65 @@ const STATUS_CHIPS: Array<{ key: string; label: string }> = [
   { key: 'CANCELLED', label: 'Cancelled' },
   { key: 'ARCHIVED', label: 'Archived' },
 ];
+
+/** Colour of each status pill: tinted fill, matching border, count badge, and the ring when selected. */
+const tint = (pill: string, count: string, ring: string) => ({ pill, count, ring });
+const SLATE = tint(
+  'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-400/20 dark:bg-slate-400/10 dark:text-slate-300',
+  'bg-slate-200/70 dark:bg-slate-400/20',
+  'ring-slate-400/40',
+);
+const ORANGE = tint(
+  'border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-400/20 dark:bg-orange-400/10 dark:text-orange-200',
+  'bg-orange-100 dark:bg-orange-400/20',
+  'ring-orange-500/40',
+);
+const CHIP_TONE: Record<string, ReturnType<typeof tint>> = {
+  ALL: tint(
+    'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-400/20 dark:bg-indigo-400/10 dark:text-indigo-200',
+    'bg-indigo-100 dark:bg-indigo-400/20',
+    'ring-indigo-500/40',
+  ),
+  PENDING: tint(
+    'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-400/20 dark:bg-sky-400/10 dark:text-sky-200',
+    'bg-sky-100 dark:bg-sky-400/20',
+    'ring-sky-500/40',
+  ),
+  IN_PROGRESS: tint(
+    'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200',
+    'bg-amber-100 dark:bg-amber-400/20',
+    'ring-amber-500/40',
+  ),
+  COMPLETED: tint(
+    'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-200',
+    'bg-emerald-100 dark:bg-emerald-400/20',
+    'ring-emerald-500/40',
+  ),
+  OVERDUE: tint(
+    'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200',
+    'bg-rose-100 dark:bg-rose-400/20',
+    'ring-rose-500/40',
+  ),
+  AWAITING_APPROVAL: tint(
+    'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-400/20 dark:bg-violet-400/10 dark:text-violet-200',
+    'bg-violet-100 dark:bg-violet-400/20',
+    'ring-violet-500/40',
+  ),
+  REPEATING: tint(
+    'border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-400/20 dark:bg-teal-400/10 dark:text-teal-200',
+    'bg-teal-100 dark:bg-teal-400/20',
+    'ring-teal-500/40',
+  ),
+  BLOCKED: tint(
+    'border-red-200 bg-red-50 text-red-700 dark:border-red-400/20 dark:bg-red-400/10 dark:text-red-200',
+    'bg-red-100 dark:bg-red-400/20',
+    'ring-red-500/40',
+  ),
+  ON_HOLD: ORANGE,
+  CHANGES_REQUESTED: ORANGE,
+  CANCELLED: SLATE,
+  ARCHIVED: SLATE,
+};
 
 const SORT_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'NEWEST', label: 'Newest' },
@@ -974,7 +1032,11 @@ export function WorkspaceTasksHub({
               ]}
             />
             {canCreateTask && (
-              <Button onClick={() => openCreateTaskModal()} className="gap-1.5" title="New task (N)">
+              <Button
+                onClick={() => openCreateTaskModal()}
+                className="gap-1.5 bg-brand-gradient text-white shadow-[0_4px_12px_-4px_rgba(109,40,217,0.5)] hover:brightness-110"
+                title="New task (N)"
+              >
                 <Plus className="h-4 w-4" strokeWidth={1.75} />
                 New task
               </Button>
@@ -985,8 +1047,8 @@ export function WorkspaceTasksHub({
 
       {/* Headline figures: each one is also the filter that lists those tasks */}
       {!activeSavedView && (
-        <StatStrip
-          label="Task summary"
+        <TaskKpiCards
+          stats={stats}
           loading={isLoading && !Object.keys(statusCounts).length}
           selected={statusFilter}
           onSelect={(key) => {
@@ -994,12 +1056,6 @@ export function WorkspaceTasksHub({
             setStatusFilter(key || 'ALL');
             setOffset(0);
           }}
-          items={[
-            { key: 'OPEN', label: 'Open', value: stats.open, hint: 'Not started or in progress', readOnly: true },
-            { key: 'OVERDUE', label: 'Overdue', value: stats.overdue, hint: 'Past the due time', tone: stats.overdue > 0 ? 'danger' : undefined },
-            { key: 'AWAITING_APPROVAL', label: 'Awaiting approval', value: stats.awaitingApproval, hint: 'Submitted for review' },
-            { key: 'COMPLETED', label: 'Completed', value: stats.completed, hint: 'Done in this view' },
-          ]}
         />
       )}
 
@@ -1028,15 +1084,21 @@ export function WorkspaceTasksHub({
                     setScope(tab.key);
                     setOffset(0);
                   }}
-                  className={`inline-flex h-10 items-center gap-2 border-b-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  className={`relative inline-flex h-10 items-center gap-2 text-sm transition-colors after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary after:transition-transform after:duration-200 after:ease-unslop focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     active
-                      ? 'border-foreground font-medium text-foreground'
-                      : 'border-transparent text-muted-foreground hover:text-foreground'
+                      ? 'font-semibold text-primary-ink after:scale-x-100'
+                      : 'font-medium text-muted-foreground after:scale-x-0 hover:text-foreground'
                   }`}
                 >
                   <span>{tab.label}</span>
                   {typeof tab.count === 'number' && (
-                    <span className="font-mono text-xs tabular-nums text-muted-foreground">{tab.count}</span>
+                    <span
+                      className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                        active ? 'bg-primary/10 text-primary-ink' : 'bg-surface-active text-muted-foreground'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
                   )}
                 </button>
               );
@@ -1122,7 +1184,7 @@ export function WorkspaceTasksHub({
               }}
               className="h-8 gap-1.5 text-xs"
             >
-              <Bookmark className="h-3.5 w-3.5" strokeWidth={1.5} />
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
               Save view
             </Button>
           </div>
@@ -1194,10 +1256,11 @@ export function WorkspaceTasksHub({
       </div>
 
       {/* Status filter */}
-      <div role="group" aria-label="Status" className="-mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-1">
+      <div role="group" aria-label="Status" className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 py-1 [scrollbar-width:thin]">
         {STATUS_CHIPS.map((chip) => {
           const active = statusFilter === chip.key && !activeSavedView;
           const cnt = statusCounts[chip.key];
+          const tone = CHIP_TONE[chip.key] || CHIP_TONE.ALL;
           return (
             <button
               key={chip.key}
@@ -1208,15 +1271,13 @@ export function WorkspaceTasksHub({
                 setOffset(0);
               }}
               aria-pressed={active}
-              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                active
-                  ? 'bg-surface-active font-medium text-foreground'
-                  : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground'
-              } ${cnt === 0 && !active ? 'opacity-60' : ''}`}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-[box-shadow,filter,background-color] duration-150 hover:brightness-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:brightness-125 ${tone.pill} ${
+                active ? `font-semibold ring-2 ${tone.ring}` : ''
+              }`}
             >
               <span>{chip.label}</span>
               {typeof cnt === 'number' && (
-                <span className="font-mono tabular-nums text-muted-foreground">{cnt}</span>
+                <span className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-semibold tabular-nums ${tone.count}`}>{cnt}</span>
               )}
             </button>
           );
@@ -1231,7 +1292,8 @@ export function WorkspaceTasksHub({
           setDebouncedSearch(v.trim());
           setOffset(0);
         }}
-        placeholder="Search tasks"
+        placeholder="Search tasks..."
+        className="gap-3 [&_input[type=search]]:h-9"
         filters={activeFilterPills.map((p) => ({ key: p.key, label: p.label }))}
         onRemoveFilter={(key) => activeFilterPills.find((p) => p.key === key)?.onClear()}
         onClearAll={handleResetAllFilters}

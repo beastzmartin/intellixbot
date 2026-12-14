@@ -88,6 +88,10 @@ module.exports = {
         sans: ['var(--font-sans)', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
         mono: ['var(--font-mono)', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
+      backgroundImage: {
+        // Indigo to violet: the primary action and the active sidebar item
+        'brand-gradient': 'linear-gradient(90deg, #4F46E5, #7C3AED)',
+      },
       boxShadow: {
         card: 'var(--shadow-card)',
         popover: 'var(--shadow-popover)',
@@ -104,6 +108,10 @@ module.exports = {
           from: { opacity: '0', transform: 'translateY(8px)' },
           to: { opacity: '1', transform: 'none' },
         },
+        'menu-in': {
+          from: { opacity: '0', transform: 'translateY(-4px) scale(0.98)' },
+          to: { opacity: '1', transform: 'none' },
+        },
         shake: {
           '0%, 100%': { transform: 'translateX(0)' },
           '15%': { transform: 'translateX(-6px)' },
@@ -117,6 +125,7 @@ module.exports = {
       animation: {
         'step-in': 'step-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both',
         shake: 'shake 0.6s cubic-bezier(.36,.07,.19,.97) both',
+        'menu-in': 'menu-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both',
       },
     },
   },
