@@ -17,6 +17,7 @@ export interface ParsedInboundEvent {
   messageType: string | null;
   text: string | null;
   mediaId: string | null;
+  contextMessageId: string | null;
   replyId: string | null;
   status: string | null;
   providerTime: Date | null;
@@ -48,6 +49,9 @@ export function parseWhatsAppWebhook(payload: any, opts: { wabaId?: string | nul
       const phoneNumberId = v?.metadata?.phone_number_id ? String(v.metadata.phone_number_id) : null;
       for (const m of Array.isArray(v.messages) ? v.messages : []) {
         if (!m?.id) continue;
+        // Never an answer to ourselves: some providers forward what the business number sent as a message
+        const own = String(v.metadata?.display_phone_number ?? '').replace(/\D/g, '');
+        if (own && String(m.from ?? '').replace(/\D/g, '') === own) continue;
         const type = typeof m.type === 'string' ? m.type : null;
         const media = type ? m[type] : null;
         const text =
@@ -60,6 +64,7 @@ export function parseWhatsAppWebhook(payload: any, opts: { wabaId?: string | nul
           messageType: type,
           text: typeof text === 'string' ? text.slice(0, MAX_TEXT) : null,
           mediaId: media && typeof media === 'object' && media.id && type !== 'interactive' ? String(media.id) : null,
+          contextMessageId: shortId(m?.context?.id),
           replyId: shortId(m?.interactive?.button_reply?.id ?? m?.interactive?.list_reply?.id ?? m?.button?.payload),
           status: null,
           providerTime: providerTime(m.timestamp),
@@ -76,6 +81,7 @@ export function parseWhatsAppWebhook(payload: any, opts: { wabaId?: string | nul
           text: null,
           mediaId: null,
           replyId: null,
+          contextMessageId: null,
           status: s.status,
           providerTime: providerTime(s.timestamp),
         });

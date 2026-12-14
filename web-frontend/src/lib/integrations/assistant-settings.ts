@@ -2,15 +2,16 @@ import type { AssistantChange, AssistantSettings, AssistantStatus } from '../api
 
 export type AssistantForm = AssistantSettings;
 
-const SWITCHES = ['enabled', 'platformNumber', 'workspaceNumber', 'tasks', 'ideas', 'voice'] as const;
+const SWITCHES = ['enabled', 'platformNumber', 'workspaceNumber', 'tasks', 'ideas', 'voice', 'manageTasks'] as const;
 
 export const toForm = (s: AssistantSettings): AssistantForm =>
-  Object.fromEntries(SWITCHES.map((k) => [k, Boolean(s[k])])) as unknown as AssistantForm;
+  ({ ...Object.fromEntries(SWITCHES.map((k) => [k, Boolean(s[k])])), language: s.language || 'auto' }) as AssistantForm;
 
 /** Only what differs from the saved settings, or null when nothing does. */
 export function changesOf(f: AssistantForm, saved: AssistantSettings): AssistantChange | null {
   const out: AssistantChange = {};
   for (const k of SWITCHES) if (f[k] !== saved[k]) out[k] = f[k];
+  if (f.language !== saved.language) out.language = f.language;
   return Object.keys(out).length ? out : null;
 }
 

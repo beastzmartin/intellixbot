@@ -29,10 +29,10 @@ afterEach(() => jest.restoreAllMocks());
 
 describe('routeMessage', () => {
   it.each([
-    ['Hi!', { type: 'HELP' }],
-    ['नमस्ते', { type: 'HELP' }],
+    ['Hi!', { type: 'GREETING' }],
+    ['नमस्ते', { type: 'GREETING' }],
     [' STOP ', { type: 'STOP' }],
-    ['my  tasks', { type: 'MY_TASKS' }],
+    ['my  tasks', { type: 'LIST', filter: 'OPEN' }],
     ['2', { type: 'NUMBER', value: 2, code: null }],
     ['status k7p4', { type: 'STATUS', code: 'K7P4' }],
     ['Confirm K7P4.', { type: 'CONFIRM', code: 'K7P4' }],

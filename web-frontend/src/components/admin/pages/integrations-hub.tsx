@@ -530,7 +530,7 @@ function WhatsAppWebhookTab() {
 interface AssistantOverview {
   state: 'DISABLED' | 'PAUSED' | 'HEALTHY' | 'DEGRADED';
   warnings: string[];
-  switches: Record<'enabled' | 'drafting' | 'platformText' | 'workspaceText' | 'platformVoice' | 'workspaceVoice', boolean>;
+  switches: Record<'enabled' | 'drafting' | 'platformText' | 'workspaceText' | 'platformVoice' | 'workspaceVoice' | 'interactive', boolean>;
   workspacesEnabled: number;
   limits: AssistantLimits;
   inbound: { outcomes: Array<{ status: string; code: string | null; count: number }> };
@@ -558,6 +558,7 @@ const ASSISTANT_SWITCHES: Array<[keyof AssistantOverview['switches'], string]> =
   ['platformVoice', 'Voice on the platform number'],
   ['workspaceText', 'Text on workspace numbers'],
   ['workspaceVoice', 'Voice on workspace numbers'],
+  ['interactive', 'Buttons and lists'],
 ];
 
 /** Health of the WhatsApp assistant, and the stop that needs no restart. Counts only, never what people wrote. */

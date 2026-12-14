@@ -1,3 +1,12 @@
+# AI Agent Handoff Brief — 2026-12-14 (WhatsApp conversational workspace 3.0, `DEC-368`)
+
+- **State**: on `feat/whatsapp-workspace-3`, on top of `main`. Not merged, not deployed. Read `docs/architecture/WHATSAPP_WORKSPACE_3.md`.
+- **Migration** waiting: `20270123000000_whatsapp_conversational_workspace` (additive).
+- **Also not deployed**: the no-pricing change `777a090` on `main`. Release backend first, then web.
+- **Buttons** stay off until one real test on the IntellixBot number.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-14 (WhatsApp assistant: no prices, limits only for platform staff)
 
 - **Owner decision**: no pricing for the assistant; limits set by the platform, hidden from customers. Details: the note at the top of `docs/architecture/WHATSAPP_PHASE4_CONTROLS.md`.

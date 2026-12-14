@@ -116,6 +116,7 @@ export class WhatsAppAssistantMonitorService {
       warnings,
       switches: {
         enabled: flags.enabled,
+        interactive: flags.interactiveEnabled,
         drafting: this.policy.draftingEnabled(),
         platformText: flags.platformTextEnabled,
         workspaceText: flags.workspaceTextEnabled,

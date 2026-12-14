@@ -431,15 +431,22 @@ jest.setTimeout(180_000);
       ['ambiguous', PHONE.twin, 'AMBIGUOUS_SENDER'],
       // Ends in Ana's ten digits, but is a different person's number
       ['same last ten digits', '449876543210', 'UNKNOWN_SENDER'],
-    ])('ignores a sender that is %s, with no reply, media or AI', async (_n, phone, note) => {
-      await platform(voice(phone, 'm1'), text(phone, 'help'));
-      const rows = await prisma.whatsAppInboundEvent.findMany();
-      expect(rows.map((r) => [r.processStatus, r.processNote, r.userId])).toEqual([
-        ['IGNORED', note, null],
-        ['IGNORED', note, null],
-      ]);
-      expect([sent.length, mediaCalls.length, transcribe.mock.calls.length]).toEqual([0, 0, 0]);
-    });
+    ])(
+      'ignores a sender that is %s, with one general hint and no media or AI',
+      async (_n, phone, note) => {
+        await platform(voice(phone, 'm1'), text(phone, 'help'));
+        const rows = await prisma.whatsAppInboundEvent.findMany();
+        expect(rows.map((r) => [r.processStatus, r.processNote, r.userId])).toEqual([
+          ['IGNORED', note, null],
+          ['IGNORED', note, null],
+        ]);
+        // One general hint a day, the same for every reason, so nobody learns whether an account exists
+        expect(sent.map((s) => s.body)).toEqual([
+          expect.stringMatching(/^I cannot link this WhatsApp number[\s\S]*\/login$/),
+        ]);
+        expect([mediaCalls.length, transcribe.mock.calls.length]).toEqual([0, 0]);
+      },
+    );
 
     it('ignores another receiving number, old messages and messages from the future', async () => {
       const other = payload('999', [text(PHONE.ana, 'help')]);
@@ -808,7 +815,7 @@ jest.setTimeout(180_000);
     }
     await platform(text(PHONE.ben, 'my tasks'));
     expect(sent[1].body).toBe(
-      'Your next tasks in Alpha:\n1. Sooner now (due 1 Mar)\n2. Later (due 2 Mar)',
+      '*Your open tasks*\nAlpha\n1. Sooner now (due 1 Mar)\n2. Later (due 2 Mar)\nReply with a number for details.',
     );
     await prisma.task.deleteMany();
   });

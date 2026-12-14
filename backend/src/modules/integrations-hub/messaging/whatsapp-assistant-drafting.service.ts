@@ -2,12 +2,16 @@ import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { Prisma, type WhatsAppAssistantAction } from '@prisma/client';
 import * as crypto from 'crypto';
+import { normalizeTimeZone } from '../../../common/utils/timezone-date.util';
 import { PrismaService } from '../../../core/database/prisma.service';
 import type { DraftCatalog, ResolvedDraft } from '../../tasks/ai/ai-task-drafting';
 import { parseJson, WEB_URL } from '../core/hub-util';
-import { plainName, REPLIES } from './whatsapp-assistant-router';
+import { parseSimpleEdit, SimpleEdit } from './whatsapp-draft-edit';
+import { dateLocale, tr } from './whatsapp-assistant-language';
+import { AssistantRoute, REPLIES } from './whatsapp-assistant-router';
 import {
   AssistantCapabilities,
+  AssistantInteractivePayload,
   AssistantChannelContext,
   AssistantHandlerResult,
   AssistantInput,
@@ -19,19 +23,24 @@ import {
 } from './whatsapp-assistant.types';
 import {
   ambiguousAssignees,
+  askChoice,
+  changePreview,
   Choice,
   DRAFT_REPLIES,
   ideaPreview,
   IdeaDraft,
+  readableDue,
+  Rendered,
   taskNotes,
   taskPreview,
+  withAnswers,
 } from './whatsapp-assistant-preview';
 import { WhatsAppIdentityService } from './whatsapp-identity.service';
 
 export const DRAFT_TTL_MS = 15 * 60_000;
 const MAX_OPEN_DRAFTS = 5;
 const MAX_INSTRUCTION = 6000;
-const MAX_PREVIEW = 3900;
+const MAX_PREVIEW = 3700;
 /** How long after closing a draft can still be asked about or resumed. */
 const RECENT_MS = 24 * 3600_000;
 /** A bare "1" or "yes" this long after a draft was closed still means that draft (a repeated confirmation). */
@@ -41,10 +50,65 @@ const STUCK_MS = 10 * 60_000;
 const OPEN = ['NEEDS_INPUT', 'AWAITING_CONFIRMATION'];
 const INTENT_TEMPLATE = 'assistant.whatsapp_intent';
 const INTENT_FEATURE = 'assistant.whatsapp_intent';
-const INTENTS = ['TASK', 'IDEA', 'CHANGE_DRAFT', 'LIST_TASKS', 'HELP', 'UNCLEAR', 'OTHER'] as const;
+const INTENTS = [
+  'TASK',
+  'IDEA',
+  'CHANGE_DRAFT',
+  'LIST_TASKS',
+  'TODAY_TASKS',
+  'OVERDUE_TASKS',
+  'COMPLETED_TASKS',
+  'TASK_DETAILS',
+  'COMPLETE_TASK',
+  'START_TASK',
+  'LIST_IDEAS',
+  'SWITCH_WORKSPACE',
+  'HELP',
+  'UNCLEAR',
+  'OTHER',
+] as const;
 type Intent = (typeof INTENTS)[number];
 
+/** Requests that the conversation answers itself. The model only names them; it never carries them out. */
+function delegated(intent: Intent, reference: string): AssistantRoute | null {
+  const about = (verb: 'DETAILS' | 'COMPLETE' | 'START'): AssistantRoute =>
+    reference ? { type: 'TASK_REF', verb, ref: reference } : { type: 'LIST', filter: 'OPEN' };
+  switch (intent) {
+    case 'LIST_TASKS':
+      return { type: 'LIST', filter: 'OPEN' };
+    case 'TODAY_TASKS':
+      return { type: 'LIST', filter: 'TODAY' };
+    case 'OVERDUE_TASKS':
+      return { type: 'LIST', filter: 'OVERDUE' };
+    case 'COMPLETED_TASKS':
+      return { type: 'LIST', filter: 'DONE' };
+    case 'TASK_DETAILS':
+      return about('DETAILS');
+    case 'COMPLETE_TASK':
+      return about('COMPLETE');
+    case 'START_TASK':
+      return about('START');
+    case 'LIST_IDEAS':
+      return { type: 'MY_IDEAS' };
+    case 'SWITCH_WORKSPACE':
+      return { type: 'WORKSPACE' };
+    case 'HELP':
+      return { type: 'HELP' };
+    default:
+      return null;
+  }
+}
+
+/** An existing task to start or complete. Read again and checked again when it is carried out. */
+export interface TaskChange {
+  verb: 'COMPLETE' | 'START';
+  taskId: string;
+  title: string;
+  ref: string | null;
+}
+
 interface StoredDraft {
+  change?: TaskChange;
   task?: ResolvedDraft;
   idea?: IdeaDraft;
   aiRequestId?: string | null;
@@ -56,18 +120,20 @@ interface StoredDraft {
 
 /** What a drafting step leaves behind: either something to confirm or a question to answer. */
 interface Step {
-  type: 'TASK_CREATE' | 'IDEA_CREATE' | 'UNDECIDED';
+  type: 'TASK_CREATE' | 'IDEA_CREATE' | 'UNDECIDED' | 'TASK_COMPLETE' | 'TASK_START';
   state: 'AWAITING_CONFIRMATION' | 'NEEDS_INPUT';
   draft: StoredDraft;
   choice: Choice | null;
-  /** The message to show; the code and the workspace are known only when the row is written. */
-  prompt: (code: string) => string;
+  /** The message to show; its code is known only when the row is written. */
+  prompt: (code: string) => Rendered;
 }
 
 const say = (purpose: AssistantReplyPurpose, text: string): AssistantReplyDraft => ({
   purpose,
   text,
 });
+const textOnly = (text: string): Rendered => ({ text, interactive: null });
+const isChange = (type: string): boolean => type === 'TASK_COMPLETE' || type === 'TASK_START';
 const channelKey = (c: AssistantChannelContext): string =>
   c.kind === 'PLATFORM' ? `platform:${c.receiverPhoneId}` : `conn:${c.connectionId}`;
 /** Unique in the database on tasks.idempotency_key and workspace_ideas.source_key. */
@@ -157,9 +223,11 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     }
     if (input.command === 'CANCEL') return this.cancel(target, input);
     if (input.command === 'EDIT') return this.edit(target, input, input.text);
+    if (input.command === 'TO_TASK') return this.toTask(target, input);
     if (target.state === 'NEEDS_INPUT') return this.answer(target, input);
     if (input.command === 'CONFIRM' || input.number === 1) return this.confirm(target, input);
     if (input.number === 2) return this.cancel(target, input);
+    if (input.number === 3 && target.type === 'IDEA_CREATE') return this.toTask(target, input);
     return say('CLARIFY', DRAFT_REPLIES.oneOrTwo(target.code));
   }
 
@@ -235,19 +303,21 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     const open = await this.open(input);
     let intent: Intent | null = input.intentHint;
     if (!intent) {
+      // "Make it high priority" right after a preview is that draft. Fully understood corrections need no AI.
+      const one = open.length === 1 && !this.before(input, open[0].promptedAt) ? open[0] : null;
+      if (one && !isChange(one.type) && (await this.simpleEdit(one, text)))
+        return this.edit(one, input, text);
       const r = await this.guarded(() => this.classify(input, text, open));
-      if (typeof r !== 'string') return r;
-      intent = r;
+      if ('text' in r) return r;
+      const route = delegated(r.intent, r.reference);
+      if (route) return { delegate: route };
+      intent = r.intent;
     }
     switch (intent) {
-      case 'LIST_TASKS':
-        return { delegate: 'MY_TASKS' };
-      case 'HELP':
-        return { delegate: 'HELP' };
       case 'OTHER':
         return say('HELP', DRAFT_REPLIES.outOfScope);
       case 'CHANGE_DRAFT':
-        if (open.length === 1 && !this.before(input, open[0].promptedAt))
+        if (open.length === 1 && !isChange(open[0].type) && !this.before(input, open[0].promptedAt))
           return this.edit(open[0], input, text);
         intent = 'UNCLEAR';
     }
@@ -269,6 +339,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
             input.workspaceName,
             text,
             {},
+            input.capabilities,
           );
     return 'state' in step ? this.save(null, input, text, step) : step;
   }
@@ -288,7 +359,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     input: AssistantInput,
     text: string,
     open: WhatsAppAssistantAction[],
-  ): Promise<Intent> {
+  ): Promise<{ intent: Intent; reference: string }> {
     const prompts = this.svc<any>('../../ai/services/ai-prompts.service', 'AiPromptsService');
     if (!prompts.has(INTENT_TEMPLATE)) prompts.register(INTENT_PROMPT);
     const ai = this.svc<any>('../../ai/services/ai-engine.service', 'AiEngineService');
@@ -305,23 +376,29 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
       },
       schema: {
         type: 'object',
-        properties: { intent: { type: 'string', enum: [...allowed] } },
-        required: ['intent'],
+        properties: {
+          intent: { type: 'string', enum: [...allowed] },
+          reference: { type: 'string', maxLength: 200 },
+        },
+        required: ['intent', 'reference'],
         additionalProperties: false,
       },
       schemaName: 'whatsapp_intent',
       temperature: 0,
       maxOutputTokens: 200,
     });
-    return (allowed as readonly string[]).includes(data?.intent)
-      ? (data.intent as Intent)
-      : 'UNCLEAR';
+    return {
+      intent: (allowed as readonly string[]).includes(data?.intent)
+        ? (data.intent as Intent)
+        : 'UNCLEAR',
+      reference: typeof data?.reference === 'string' ? plainText(data.reference, 200) : '',
+    };
   }
 
   private askIntent(text: string, can: AssistantCapabilities): Step {
     const options = [
-      ...(can.createTask ? [{ value: 'TASK', label: 'A task' }] : []),
-      ...(can.createIdea ? [{ value: 'IDEA', label: 'An idea' }] : []),
+      ...(can.createTask ? [{ value: 'TASK', label: tr('A task', 'टास्क', 'Task') }] : []),
+      ...(can.createIdea ? [{ value: 'IDEA', label: tr('An idea', 'आइडिया', 'Idea') }] : []),
     ];
     const choice: Choice = { kind: 'INTENT', options };
     return {
@@ -330,7 +407,11 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
       draft: {},
       choice,
       prompt: (code) =>
-        DRAFT_REPLIES.question(`What is this?\n"${plainText(text, 120)}"`, options, code),
+        askChoice(
+          `${tr('What is this?', 'यह क्या है?', 'Yeh kya hai?')}\n"${plainText(text, 120)}"`,
+          options,
+          code,
+        ),
     };
   }
 
@@ -341,11 +422,12 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     workspaceName: string,
     instruction: string,
     keep: StoredDraft,
+    can: AssistantCapabilities,
   ): Promise<Step | AssistantReplyDraft> {
     return this.guarded(() =>
       intent === 'TASK'
         ? this.draftTask(userId, workspaceId, workspaceName, instruction, keep)
-        : this.draftIdea(userId, workspaceId, workspaceName, instruction),
+        : this.draftIdea(userId, workspaceId, workspaceName, instruction, can.createTask),
     );
   }
 
@@ -390,11 +472,11 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
       state: 'NEEDS_INPUT',
       draft: { ...stored, task },
       choice: { kind: 'ASSIGNEE', options },
-      prompt: (code) => DRAFT_REPLIES.question(question, options, code),
+      prompt: (code) => askChoice(question, options, code),
     });
-    const nobody = { value: null, label: 'Leave it unassigned' };
+    const nobody = { value: null, label: tr('Nobody', 'कोई नहीं', 'Koi nahi') };
     const self = catalog.members.some((m) => m.id === actor.userId)
-      ? [{ value: actor.userId, label: 'Assign it to me' }]
+      ? [{ value: actor.userId, label: tr('Assign to me', 'मुझे दें', 'Mujhe dein') }]
       : [];
 
     const alike = ambiguousAssignees(instruction, task, catalog.members);
@@ -410,14 +492,11 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     if (stored.assignee !== undefined && (alike.length || refused || !task.assigneeIds.length)) {
       task = { ...task, assigneeIds: stored.assignee ? [stored.assignee] : [], warnings: [] };
     } else if (alike.length) {
-      return ask(`Who should do "${plainText(task.title, 80)}"?`, [...alike, nobody]);
+      return ask(whoShould(task.title), [...alike, nobody]);
     } else if (refused) {
       // The person asked for someone they may not assign. Say so; never swap in somebody else.
       task = { ...task, assigneeIds: [] };
-      return ask(`${refused.message}\nWhat should happen with "${plainText(task.title, 80)}"?`, [
-        ...self,
-        nobody,
-      ]);
+      return ask(`${refused.message}\n${whoShould(task.title)}`, [...self, nobody]);
     } else if (!task.assigneeIds.length && !unmatched && self.length) {
       task = { ...task, assigneeIds: [actor.userId] };
       assignee = actor.userId;
@@ -432,19 +511,18 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
         state: 'NEEDS_INPUT',
         draft,
         choice: null,
-        prompt: (code) => DRAFT_REPLIES.needsChange(checked.title, problems, code),
+        prompt: (code) => textOnly(DRAFT_REPLIES.needsChange(checked.title, problems, code)),
       };
     }
     // Everything that will be saved must fit in one message. Cutting the preview would hide part of the task.
-    const preview = (code: string) =>
-      taskPreview(checked, catalog, workspaceName, notes.slice(0, 3), code);
-    if (preview('A1A1').length > MAX_PREVIEW) return say('ERROR', DRAFT_REPLIES.tooDetailed);
+    const body = taskPreview(checked, catalog, workspaceName, notes.slice(0, 3));
+    if (body.length > MAX_PREVIEW) return say('ERROR', DRAFT_REPLIES.tooDetailed);
     return {
       type: 'TASK_CREATE',
       state: 'AWAITING_CONFIRMATION',
       draft,
       choice: null,
-      prompt: preview,
+      prompt: (code) => withAnswers(body, 'TASK', code),
     };
   }
 
@@ -453,6 +531,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     workspaceId: string,
     workspaceName: string,
     instruction: string,
+    canCreateTask: boolean,
   ): Promise<Step> {
     const r = await this.ideasAi.structure(userId, workspaceId, { text: instruction });
     // Only what the preview shows is saved. The structured draft also suggests risks, effort and benefits that the
@@ -464,16 +543,21 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
         .slice(0, 1200),
       category: String(r.idea?.category || 'GENERAL').slice(0, 60),
     };
-    return this.ideaStep(workspaceName, { idea, aiRequestId: r.meta?.requestId ?? null });
+    return this.ideaStep(
+      workspaceName,
+      { idea, aiRequestId: r.meta?.requestId ?? null },
+      canCreateTask,
+    );
   }
 
-  private ideaStep(workspaceName: string, draft: StoredDraft): Step {
+  private ideaStep(workspaceName: string, draft: StoredDraft, canCreateTask: boolean): Step {
     return {
       type: 'IDEA_CREATE',
       state: 'AWAITING_CONFIRMATION',
       draft,
       choice: null,
-      prompt: (code) => ideaPreview(draft.idea!, workspaceName, code),
+      prompt: (code) =>
+        withAnswers(ideaPreview(draft.idea!, workspaceName), 'IDEA', code, canCreateTask),
     };
   }
 
@@ -488,7 +572,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
   ): Promise<AssistantReplyDraft> {
     const code = await this.newCode(input);
     const now = new Date();
-    const prompt = step.prompt(code);
+    const shown = step.prompt(code);
     const data = {
       type: step.type,
       state: step.state,
@@ -496,7 +580,8 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
       instruction,
       draftJson: JSON.stringify(step.draft),
       choiceJson: step.choice ? JSON.stringify(step.choice) : null,
-      prompt,
+      prompt: shown.text,
+      promptInteractive: shown.interactive ? JSON.stringify(shown.interactive) : null,
       promptedAt: now,
       expiresAt: new Date(now.getTime() + DRAFT_TTL_MS),
       lastEventId: input.eventId,
@@ -515,7 +600,19 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
         },
       });
     }
-    return say(step.state === 'AWAITING_CONFIRMATION' ? 'DRAFT_PREVIEW' : 'CLARIFY', prompt);
+    return this.prompt(data);
+  }
+
+  /** What an open draft last showed. */
+  private prompt(
+    a: Pick<WhatsAppAssistantAction, 'state' | 'prompt' | 'promptInteractive'>,
+  ): AssistantReplyDraft {
+    const interactive = parseJson<AssistantInteractivePayload | null>(a.promptInteractive, null);
+    return {
+      purpose: a.state === 'NEEDS_INPUT' ? 'CLARIFY' : 'DRAFT_PREVIEW',
+      text: a.prompt,
+      ...(interactive ? { interactive } : {}),
+    };
   }
 
   /** Compare-and-set on the version and state that were read. Losing means somebody else moved it: look again. */
@@ -551,16 +648,28 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
   ): Promise<AssistantReplyDraft> {
     const choice = parseJson<Choice | null>(a.choiceJson, null);
     const option = choice && input.number ? choice.options[input.number - 1] : undefined;
-    if (!choice || !option) return say('CLARIFY', a.prompt);
+    if (!choice || !option) return this.prompt(a);
     const workspace = await this.workspaceOf(a);
     if (!workspace) return this.lost(a, input);
     const stored = parseJson<StoredDraft>(a.draftJson, {});
     let step: Step | AssistantReplyDraft;
-    if (choice.kind === 'INTENT') {
+    if (choice.kind === 'TASK') {
+      const change = await this.changeOf(a.workspaceId, option.value!, stored.change!.verb);
+      if (!change) return this.lost(a, input);
+      step = this.changeStep(change, workspace.name);
+    } else if (choice.kind === 'INTENT') {
       const intent = option.value as 'TASK' | 'IDEA';
       const denied = this.denied(intent, workspace.capabilities, workspace.name);
       if (denied) return denied;
-      step = await this.draft(intent, a.userId, a.workspaceId, workspace.name, a.instruction, {});
+      step = await this.draft(
+        intent,
+        a.userId,
+        a.workspaceId,
+        workspace.name,
+        a.instruction,
+        {},
+        workspace.capabilities,
+      );
     } else {
       step = await this.guarded(() =>
         this.taskStep(
@@ -579,50 +688,284 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     input: AssistantInput,
     change: string,
   ): Promise<AssistantReplyDraft> {
-    if (!change) return say('CLARIFY', DRAFT_REPLIES.whatToChange(a.code));
+    if (!change)
+      return {
+        ...say('CLARIFY', DRAFT_REPLIES.whatToChange(a.code)),
+        awaits: { for: 'EDIT', code: a.code },
+      };
     const workspace = await this.workspaceOf(a);
     if (!workspace) return this.lost(a, input);
-    if (a.type === 'UNDECIDED') return say('CLARIFY', a.prompt);
+    if (a.type === 'UNDECIDED' || isChange(a.type)) return this.prompt(a);
     const stored = parseJson<StoredDraft>(a.draftJson, {});
     const actor = { userId: a.userId, workspaceId: a.workspaceId };
-
-    // Simple changes need no AI
-    const title = change.match(/^(?:the\s+)?title(?:\s+to)?\s*[:\-]?\s+(.+)$/is)?.[1];
-    const priority = change.match(
-      /^(?:the\s+)?priority(?:\s+to)?\s*[:\-]?\s+(urgent|high|medium|low)\W*$/i,
-    )?.[1];
-    if (stored.idea && title) {
-      const step = this.ideaStep(workspace.name, {
-        ...stored,
-        idea: { ...stored.idea, title: plainText(title, 255) },
-      });
-      return this.save(a, input, a.instruction, step);
-    }
-    if (stored.task && (title || priority)) {
-      const task = { ...stored.task };
-      if (title) task.title = plainText(title, 255);
-      if (priority) task.priority = priority.toUpperCase();
-      const step = await this.guarded(() =>
-        this.taskStep(actor, workspace.name, a.instruction, { ...stored, task }),
-      );
-      return 'state' in step ? this.save(a, input, a.instruction, step) : step;
-    }
-
     const instruction =
       `${a.instruction}\n\nChange requested afterwards (it wins over the text above): ${change}`.slice(
         -MAX_INSTRUCTION,
       );
+    // Simple changes need no AI. They join the instruction as well, so a later AI change keeps them.
+    const simple = await this.simpleEdit(a, change);
+    if (simple && stored.idea) {
+      const idea = { ...stored.idea, title: plainText(simple.title!, 255) };
+      const step = this.ideaStep(
+        workspace.name,
+        { ...stored, idea },
+        workspace.capabilities.createTask,
+      );
+      return this.save(a, input, instruction, step);
+    }
+    if (simple && stored.task) {
+      const step = await this.guarded(() =>
+        this.applyEdit(actor, workspace.name, instruction, stored, simple),
+      );
+      if (step) return 'state' in step ? this.save(a, input, instruction, step) : step;
+    }
     const step = await this.draft(
       stored.idea ? 'IDEA' : 'TASK',
       a.userId,
       a.workspaceId,
       workspace.name,
       instruction,
-      {
-        assignee: stored.assignee,
-      },
+      { assignee: stored.assignee },
+      workspace.capabilities,
     );
     return 'state' in step ? this.save(a, input, instruction, step) : step;
+  }
+
+  /** The correction, if every word of it was understood and it fits this kind of draft. */
+  private async simpleEdit(a: WhatsAppAssistantAction, change: string): Promise<SimpleEdit | null> {
+    const ws = await this.prisma.workspace.findUnique({
+      where: { id: a.workspaceId },
+      select: { timezone: true },
+    });
+    const e = parseSimpleEdit(change, ws?.timezone || 'UTC');
+    if (!e || (a.type === 'IDEA_CREATE' && !e.title)) return null;
+    return a.type === 'TASK_CREATE' || a.type === 'IDEA_CREATE' ? e : null;
+  }
+
+  /** Changes only the named fields. Null when the person named cannot be matched here; the AI then reads it. */
+  private async applyEdit(
+    actor: { userId: string; workspaceId: string },
+    workspaceName: string,
+    instruction: string,
+    stored: StoredDraft,
+    e: SimpleEdit,
+  ): Promise<Step | AssistantReplyDraft | null> {
+    const task = { ...stored.task! };
+    let assignee = stored.assignee;
+    if (e.title) task.title = plainText(e.title, 255);
+    if (e.priority) task.priority = e.priority;
+    if (e.due === null) Object.assign(task, { dueDate: null, dueTime: null });
+    else if (e.due) {
+      if (!e.due.date && !task.dueDate) return null;
+      if (e.due.date) task.dueDate = e.due.date;
+      if (e.due.time) task.dueTime = e.due.time;
+    }
+    if (e.assignee) {
+      const { catalog } = await this.tasks.validate(actor, [task]);
+      const wanted = e.assignee.toLowerCase();
+      const members = (catalog as DraftCatalog).members;
+      const full = members.filter((m) =>
+        e.assignee === 'ME' ? m.id === actor.userId : m.name.trim().toLowerCase() === wanted,
+      );
+      const found = full.length
+        ? full
+        : members.filter((m) => m.name.trim().toLowerCase().split(/\s+/)[0] === wanted);
+      if (!found.length) return null;
+      if (found.length > 1) {
+        const options = found.slice(0, 9).map((m) => ({
+          value: m.id,
+          label: plainText(m.detail ? `${m.name} (${m.detail})` : m.name, 80),
+        }));
+        return {
+          type: 'TASK_CREATE',
+          state: 'NEEDS_INPUT',
+          draft: { ...stored, task: { ...task, assigneeIds: [] } },
+          choice: { kind: 'ASSIGNEE', options },
+          prompt: (code) => askChoice(whoShould(task.title), options, code),
+        };
+      }
+      assignee = found[0].id;
+      task.assigneeIds = [];
+    }
+    return this.taskStep(actor, workspaceName, instruction, {
+      ...stored,
+      task: { ...task, warnings: [] },
+      assignee,
+    });
+  }
+
+  /** An idea that should be done: a new task draft from the same words, confirmed on its own. */
+  private async toTask(
+    a: WhatsAppAssistantAction,
+    input: AssistantInput,
+  ): Promise<AssistantReplyDraft> {
+    const workspace = await this.workspaceOf(a);
+    if (!workspace) return this.lost(a, input);
+    if (a.type !== 'IDEA_CREATE') return this.prompt(a);
+    const denied = this.denied('TASK', workspace.capabilities, workspace.name);
+    if (denied) return denied;
+    const step = await this.draft(
+      'TASK',
+      a.userId,
+      a.workspaceId,
+      workspace.name,
+      a.instruction,
+      {},
+      workspace.capabilities,
+    );
+    return 'state' in step ? this.save(a, input, a.instruction, step) : step;
+  }
+
+  // ---- starting and completing existing tasks ---------------------------------------------------------------------
+
+  /** Asks before anything changes. Several possible tasks become a question; nothing is guessed. */
+  async proposeChange(
+    input: AssistantInput,
+    verb: TaskChange['verb'],
+    tasks: Array<{ id: string; title: string; ref: string | null }>,
+  ): Promise<AssistantReplyDraft> {
+    const done = await this.prisma.whatsAppAssistantAction.findUnique({
+      where: { sourceEventId: input.eventId },
+    });
+    if (done) return this.describe(done);
+    const open = await this.open(input);
+    if (open.length >= MAX_OPEN_DRAFTS) {
+      return say(
+        'CLARIFY',
+        DRAFT_REPLIES.tooMany(open.map((a) => ({ code: a.code, title: this.titleOf(a) }))),
+      );
+    }
+    const [first] = tasks;
+    const change = { verb, taskId: first.id, title: first.title, ref: first.ref };
+    if (tasks.length === 1)
+      return this.save(null, input, input.text, this.changeStep(change, input.workspaceName));
+    const options = tasks.slice(0, 9).map((t) => ({
+      value: t.id,
+      label: plainText(t.ref ? `${plainText(t.title, 60)} (${t.ref})` : t.title, 80),
+    }));
+    return this.save(null, input, input.text, {
+      type: verb === 'COMPLETE' ? 'TASK_COMPLETE' : 'TASK_START',
+      state: 'NEEDS_INPUT',
+      draft: { change },
+      choice: { kind: 'TASK', options },
+      prompt: (code) =>
+        askChoice(tr('Which task do you mean?', 'कौन सा टास्क?', 'Kaunsa task?'), options, code),
+    });
+  }
+
+  private changeStep(change: TaskChange, workspaceName: string): Step {
+    return {
+      type: change.verb === 'COMPLETE' ? 'TASK_COMPLETE' : 'TASK_START',
+      state: 'AWAITING_CONFIRMATION',
+      draft: { change },
+      choice: null,
+      prompt: (code) =>
+        withAnswers(changePreview(change.verb, change, workspaceName), change.verb, code),
+    };
+  }
+
+  private async changeOf(
+    workspaceId: string,
+    taskId: string,
+    verb: TaskChange['verb'],
+  ): Promise<TaskChange | null> {
+    const t = await this.prisma.task.findFirst({
+      where: { id: taskId, workspaceId, deletedAt: null },
+      select: { id: true, title: true, taskKey: true },
+    });
+    return t && { verb, taskId: t.id, title: t.title, ref: t.taskKey };
+  }
+
+  /**
+   * The task services decide: permission, completion proof, checklists and approvals all apply as in the app, at this
+   * moment. Returns what stopped it, or that it now waits for approval.
+   */
+  private async applyChange(
+    a: WhatsAppAssistantAction,
+    c: TaskChange,
+  ): Promise<{ refusal?: string; pending?: boolean }> {
+    const tasks = this.svc<any>('../../tasks/services/tasks.service', 'TasksService');
+    try {
+      if (c.verb === 'COMPLETE') await tasks.completeTask(a.userId, c.taskId);
+      else {
+        const active = await this.prisma.taskStatus.findFirst({
+          where: { workspaceId: a.workspaceId, category: 'ACTIVE' },
+          orderBy: { sortOrder: 'asc' },
+        });
+        if (!active) return { refusal: 'This workspace has no status for work in progress.' };
+        await tasks.updateTask(a.userId, c.taskId, { statusId: active.id });
+      }
+      return {};
+    } catch (err: any) {
+      const body = err instanceof HttpException ? (err.getResponse() as any) : null;
+      if (['APPROVAL_SUBMITTED', 'APPROVAL_PENDING', 'TASK_APPROVAL_PENDING'].includes(body?.code))
+        return { pending: true };
+      if (body?.code === 'APPROVAL_SUBMISSION_REQUIRED') {
+        const blockers: Array<{ category?: string }> = body.blockers ?? [];
+        if (blockers.every((b) => b.category === 'APPROVAL')) {
+          // Finished work that a reviewer must accept: this is what "submit for approval" in the app does
+          try {
+            await this.svc<any>(
+              '../../approvals/services/approvals.service',
+              'ApprovalsService',
+            ).createApprovalRequest(a.userId, a.workspaceId, { taskId: c.taskId });
+            return { pending: true };
+          } catch (e) {
+            const why = refusalMessage(e);
+            if (why !== null) return { refusal: why };
+            throw new TransientInboundError('APPROVAL_UNCERTAIN');
+          }
+        }
+      }
+      const refusal = refusalMessage(err);
+      if (refusal !== null) return { refusal };
+      if (await this.changed(a.workspaceId, c)) return {};
+      this.logger.warn(`WhatsApp change ${a.id} could not be made yet: ${err?.message}`);
+      throw new TransientInboundError('CHANGE_UNCERTAIN');
+    }
+  }
+
+  /** The task as it is now, if it is where the person wanted it. */
+  private changed(workspaceId: string, c: TaskChange) {
+    return this.prisma.task.findFirst({
+      where: {
+        id: c.taskId,
+        workspaceId,
+        status: { category: c.verb === 'COMPLETE' ? 'DONE' : { in: ['ACTIVE', 'DONE'] } },
+      },
+      select: { id: true, title: true, taskKey: true },
+    });
+  }
+
+  private async executeChange(
+    a: WhatsAppAssistantAction,
+    c: TaskChange,
+  ): Promise<AssistantReplyDraft> {
+    const before = await this.changed(a.workspaceId, c);
+    const r = before ? {} : await this.applyChange(a, c);
+    return this.finishChange(a, c, r);
+  }
+
+  private async finishChange(
+    a: WhatsAppAssistantAction,
+    c: TaskChange,
+    r: { refusal?: string; pending?: boolean },
+  ): Promise<AssistantReplyDraft> {
+    const now = await this.changed(a.workspaceId, c);
+    await this.prisma.whatsAppAssistantAction.updateMany({
+      where: { id: a.id, state: 'EXECUTING' },
+      data: {
+        state: now ? 'CHANGED' : r.pending ? 'APPROVAL_PENDING' : 'FAILED',
+        resultType: 'TASK',
+        resultId: c.taskId,
+        resultTitle: (now?.title ?? c.title).slice(0, 255),
+        resultRef: now?.taskKey ?? c.ref,
+        error: now || r.pending ? null : (r.refusal ?? 'NOT_CHANGED').slice(0, 500),
+      },
+    });
+    return this.describe(
+      await this.prisma.whatsAppAssistantAction.findUniqueOrThrow({ where: { id: a.id } }),
+    );
   }
 
   private async cancel(
@@ -630,7 +973,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     input: AssistantInput,
   ): Promise<AssistantReplyDraft> {
     await this.move(a, { state: 'CANCELLED', lastEventId: input.eventId });
-    return say('STATUS', REPLIES.cancelled);
+    return say('STATUS', isChange(a.type) ? REPLIES.cancelledChange : REPLIES.cancelled);
   }
 
   private async resume(input: AssistantInput): Promise<AssistantReplyDraft> {
@@ -646,7 +989,9 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
       where: {
         userId: input.actorUserId,
         channelKey: channelKey(input.channel),
-        state: { in: [...OPEN, 'EXPIRED'] },
+        type: { notIn: ['TASK_COMPLETE', 'TASK_START'] },
+        // A failed draft is kept, so it can be tried again without writing it again
+        OR: [{ state: { in: [...OPEN, 'EXPIRED'] } }, { state: 'FAILED', contentPurgedAt: null }],
         createdAt: { gt: new Date(Date.now() - RECENT_MS) },
       },
       orderBy: { updatedAt: 'desc' },
@@ -657,7 +1002,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     // Checked against today's rules and shown again with a new code. Resuming never creates anything.
     const stored = parseJson<StoredDraft>(a.draftJson, {});
     const step = stored.idea
-      ? this.ideaStep(workspace.name, stored)
+      ? this.ideaStep(workspace.name, stored, workspace.capabilities.createTask)
       : stored.task
         ? await this.guarded(() =>
             this.taskStep(
@@ -705,9 +1050,11 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     const workspace = await this.workspaceOf(a);
     const allowed =
       workspace &&
-      (a.type === 'TASK_CREATE'
-        ? workspace.capabilities.createTask
-        : workspace.capabilities.createIdea);
+      (isChange(a.type)
+        ? workspace.settings.manageTasks
+        : a.type === 'TASK_CREATE'
+          ? workspace.capabilities.createTask
+          : workspace.capabilities.createIdea);
     if (!allowed) return this.lost(a, input);
     const claim = await this.prisma.whatsAppAssistantAction.updateMany({
       where: {
@@ -733,6 +1080,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
    */
   private async execute(a: WhatsAppAssistantAction): Promise<AssistantReplyDraft> {
     const stored = parseJson<StoredDraft>(a.draftJson, {});
+    if (stored.change) return this.executeChange(a, stored.change);
     let refusal: string | null = null;
     if (!(await this.findItem(a))) {
       try {
@@ -836,42 +1184,118 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
 
   // ---- telling ----------------------------------------------------------------------------------------------------
 
-  private describe(a: WhatsAppAssistantAction): AssistantReplyDraft {
-    if (this.isOpen(a))
-      return say(a.state === 'NEEDS_INPUT' ? 'CLARIFY' : 'DRAFT_PREVIEW', a.prompt);
+  private async describe(a: WhatsAppAssistantAction): Promise<AssistantReplyDraft> {
+    if (this.isOpen(a)) return this.prompt(a);
     const link =
       a.resultId &&
       (a.resultType === 'TASK'
         ? `${WEB_URL()}/tasks/${encodeURIComponent(a.resultId)}`
         : `${WEB_URL()}/ideas?idea=${encodeURIComponent(a.resultId)}`);
-    const item = { title: a.resultTitle ?? this.titleOf(a), ref: a.resultRef, link: link || '' };
+    const change = isChange(a.type);
+    const item = {
+      title: a.resultTitle ?? this.titleOf(a),
+      ref: a.resultRef,
+      link: link || '',
+      detail: a.type === 'TASK_CREATE' && a.resultId ? await this.taskFacts(a) : undefined,
+    };
     switch (a.state) {
+      case 'CHANGED':
+        return say(
+          'ACTION_RESULT',
+          a.type === 'TASK_COMPLETE'
+            ? DRAFT_REPLIES.taskCompleted(item)
+            : DRAFT_REPLIES.taskStarted(item),
+        );
       case 'CREATED':
         return say(
           'ACTION_RESULT',
           a.resultType === 'TASK' ? DRAFT_REPLIES.taskCreated(item) : DRAFT_REPLIES.ideaSaved(item),
         );
       case 'APPROVAL_PENDING':
-        return say('ACTION_RESULT', DRAFT_REPLIES.approvalPending(item));
+        return say(
+          'ACTION_RESULT',
+          change ? DRAFT_REPLIES.changePending(item) : DRAFT_REPLIES.approvalPending(item),
+        );
       case 'EXECUTING':
         return say('STATUS', DRAFT_REPLIES.checking);
       case 'CANCELLED':
-        return say('STATUS', REPLIES.cancelled);
+        return say('STATUS', change ? REPLIES.cancelledChange : REPLIES.cancelled);
       case 'FAILED':
         return say(
           'ERROR',
           a.error === 'WORKSPACE_NOT_AVAILABLE'
             ? DRAFT_REPLIES.noLongerAllowed
-            : DRAFT_REPLIES.failed(a.error),
+            : change
+              ? DRAFT_REPLIES.changeFailed(a.error, item.link)
+              : DRAFT_REPLIES.failed(a.error),
         );
       default:
-        return say('STATUS', DRAFT_REPLIES.expired(this.titleOf(a)));
+        return say(
+          'STATUS',
+          change
+            ? DRAFT_REPLIES.expiredChange(this.titleOf(a))
+            : DRAFT_REPLIES.expired(this.titleOf(a)),
+        );
     }
+  }
+
+  /** Who and when, read from the task as it was saved. */
+  private async taskFacts(a: WhatsAppAssistantAction): Promise<string | undefined> {
+    const t = await this.prisma.task.findFirst({
+      where: { id: a.resultId!, workspaceId: a.workspaceId },
+      select: {
+        dueDate: true,
+        assignments: { select: { user: { select: { id: true, displayName: true } } } },
+        workspace: { select: { timezone: true } },
+      },
+    });
+    if (!t) return undefined;
+    const who = t.assignments.map((x) =>
+      x.user.id === a.userId ? tr('You', 'आप', 'Aap') : x.user.displayName || 'A member',
+    );
+    const due =
+      t.dueDate &&
+      new Intl.DateTimeFormat(dateLocale(), {
+        timeZone: normalizeTimeZone(t.workspace.timezone),
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      }).format(t.dueDate);
+    return [
+      who.length
+        ? `${tr('Assigned to', 'ज़िम्मेदार', 'Assigned to')}: ${plainText(who.join(', '), 120)}`
+        : '',
+      due ? `${tr('Due', 'कब तक', 'Due')}: ${due}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  /** The draft a quoted message showed, by the code it had then. */
+  async codeShownBy(
+    userId: string,
+    channel: AssistantChannelContext,
+    providerMessageId: string,
+  ): Promise<string | null> {
+    const sent = await this.prisma.whatsAppAssistantSend.findFirst({
+      where: { providerMessageId, userId },
+      select: { logicalKey: true },
+    });
+    const eventId = sent?.logicalKey.replace(/:reply$/, '');
+    if (!eventId) return null;
+    const a = await this.prisma.whatsAppAssistantAction.findFirst({
+      where: { userId, channelKey: channelKey(channel), lastEventId: eventId },
+      select: { code: true, state: true },
+    });
+    return a && OPEN.includes(a.state) ? a.code : null;
   }
 
   private titleOf(a: WhatsAppAssistantAction): string {
     const d = parseJson<StoredDraft>(a.draftJson, {});
-    return plainText(d.task?.title || d.idea?.title || a.instruction, 60);
+    return plainText(d.task?.title || d.idea?.title || d.change?.title || a.instruction, 60);
   }
 
   /** AI and domain refusals become a clear answer; temporary trouble is retried by the worker. */
@@ -906,7 +1330,11 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
       where: { state: 'EXECUTING', updatedAt: { lt: new Date(now.getTime() - STUCK_MS) } },
       take: 50,
     });
-    for (const a of stuck) await this.finish(a, null);
+    for (const a of stuck) {
+      const { change } = parseJson<StoredDraft>(a.draftJson, {});
+      if (change) await this.finishChange(a, change, {});
+      else await this.finish(a, null);
+    }
     return { expired, settled: stuck.length };
   }
 }
@@ -929,9 +1357,16 @@ const plainText = (s: string, max: number): string => {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 
+const whoShould = (title: string): string =>
+  tr(
+    `Who should do "${plainText(title, 80)}"?`,
+    `"${plainText(title, 80)}" कौन करेगा?`,
+    `"${plainText(title, 80)}" kaun karega?`,
+  );
+
 const INTENT_PROMPT = {
   key: INTENT_TEMPLATE,
-  version: 1,
+  version: 2,
   description: 'Sorts one WhatsApp message into a fixed list of intents.',
   required: ['text'],
   optional: ['draft'],
@@ -941,8 +1376,14 @@ const INTENT_PROMPT = {
     'TASK: a concrete piece of work somebody should do ("kal tak payment gateway test karna hai", "ask Rahul to fix the login bug"). ' +
     'IDEA: a suggestion or thought to consider, without asking for it to be done now ("we should introduce voice attendance reports"). ' +
     'CHANGE_DRAFT: only when a draft is shown below and the message corrects it ("make it Friday", "assign it to Priya instead"). ' +
-    'LIST_TASKS: asks which tasks they have. HELP: asks what the assistant can do. ' +
+    'LIST_TASKS: asks which open tasks they have. TODAY_TASKS: asks what is due or to do today. OVERDUE_TASKS: asks what is late. ' +
+    'COMPLETED_TASKS: asks what was finished. TASK_DETAILS: asks about one existing task. ' +
+    'COMPLETE_TASK: says that one existing task is finished or should be marked done ("client proposal wala task ho gaya"). ' +
+    'START_TASK: says that work on one existing task begins now. ' +
+    'An order to do something new stays TASK, also when it starts with "complete" ("complete the homepage by Friday"). ' +
+    'LIST_IDEAS: asks which ideas they have. SWITCH_WORKSPACE: wants another workspace. HELP: asks what the assistant can do. ' +
     'UNCLEAR: about work, but it could be a task or an idea. ' +
-    'OTHER: greetings, small talk, questions, requests to delete, approve or change existing items, or anything else.',
+    'OTHER: greetings, small talk, questions about other people, requests to delete, approve or otherwise change existing items, or anything else. ' +
+    'reference: for TASK_DETAILS, COMPLETE_TASK and START_TASK, the words of the message that name the task, copied exactly and without the verb; otherwise an empty string.',
   user: 'Draft waiting for confirmation (may be empty): <input>{{draft}}</input>\n\nMessage:\n<input>{{text}}</input>\n\nAnswer with JSON that matches the schema exactly.',
 };

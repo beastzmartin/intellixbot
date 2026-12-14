@@ -33413,7 +33413,15 @@ export interface components {
             password?: Record<string, never>;
         };
         TestEmailDto: Record<string, never>;
-        AssistantSettingsDto: Record<string, never>;
+        AssistantSettingsDto: {
+            /** @description Start and complete existing tasks from WhatsApp, each time after a confirmation. */
+            manageTasks?: boolean;
+            /**
+             * @description auto: the language each person writes in.
+             * @enum {string}
+             */
+            language?: "auto" | "en" | "hi" | "hinglish";
+        };
         WhatsAppSettingsDto: {
             /** @description Write-only. */
             accessToken?: Record<string, never>;

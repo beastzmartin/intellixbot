@@ -15,6 +15,7 @@ import { WhatsAppAssistantConversationService } from './messaging/whatsapp-assis
 import { WhatsAppAssistantSettingsService } from './messaging/whatsapp-assistant-settings.service';
 import { WhatsAppAssistantQuotaService } from './messaging/whatsapp-assistant-quota.service';
 import { WhatsAppAssistantSendsService } from './messaging/whatsapp-assistant-sends.service';
+import { WhatsAppAssistantWorkspaceService } from './messaging/whatsapp-assistant-workspace.service';
 import { WhatsAppAssistantRetentionService } from './messaging/whatsapp-assistant-retention.service';
 import { WhatsAppAssistantMonitorService } from './messaging/whatsapp-assistant-monitor.service';
 import { WhatsAppAssistantDraftingService } from './messaging/whatsapp-assistant-drafting.service';
@@ -60,6 +61,7 @@ import { HubPlatformService } from './platform/hub-platform.service';
     WhatsAppAssistantSettingsService,
     WhatsAppAssistantQuotaService,
     WhatsAppAssistantSendsService,
+    WhatsAppAssistantWorkspaceService,
     WhatsAppAssistantRetentionService,
     WhatsAppAssistantMonitorService,
     WhatsAppAssistantDraftingService,

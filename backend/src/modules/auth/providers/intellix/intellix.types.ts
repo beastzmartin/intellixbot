@@ -36,6 +36,10 @@ export interface IntellixSendTextOptions {
   correlationId?: string;
   previewUrl?: boolean;
   maxLength?: number;
+  /** A ready Meta `interactive` object. Sent instead of the text, which stays the fallback. */
+  interactive?: Record<string, unknown>;
+  /** Quotes an earlier message of this conversation. */
+  contextMessageId?: string;
   /** Sending number. Default: the configured platform sender. */
   phoneNumberId?: string;
 }

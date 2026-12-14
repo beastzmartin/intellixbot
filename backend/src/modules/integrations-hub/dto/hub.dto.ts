@@ -48,6 +48,10 @@ export class AssistantSettingsDto {
   @IsOptional() @IsBoolean() tasks?: boolean;
   @IsOptional() @IsBoolean() ideas?: boolean;
   @IsOptional() @IsBoolean() voice?: boolean;
+  @ApiPropertyOptional({ description: 'Start and complete existing tasks from WhatsApp, each time after a confirmation.' })
+  @IsOptional() @IsBoolean() manageTasks?: boolean;
+  @ApiPropertyOptional({ enum: ['auto', 'en', 'hi', 'hinglish'], description: 'auto: the language each person writes in.' })
+  @IsOptional() @IsIn(['auto', 'en', 'hi', 'hinglish']) language?: string;
 }
 
 /** Platform staff only: the same limits for every workspace. */

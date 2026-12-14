@@ -2,14 +2,15 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { changesOf, parseLimits, problemsOf, statusReason, toForm } from '../../src/lib/integrations/assistant-settings.ts';
 
-const saved = { enabled: false, platformNumber: false, workspaceNumber: false, tasks: true, ideas: false, voice: false };
+const saved = { enabled: false, platformNumber: false, workspaceNumber: false, tasks: true, ideas: false, voice: false, manageTasks: true, language: 'auto' as const };
 const form = (over = {}) => ({ ...toForm(saved), ...over });
 
 describe('WhatsApp assistant settings form', () => {
   it('sends only what changed, and nothing about limits or money', () => {
     assert.strictEqual(changesOf(form(), saved), null);
     assert.deepStrictEqual(changesOf(form({ enabled: true, platformNumber: true }), saved), { enabled: true, platformNumber: true });
-    assert.deepStrictEqual(Object.keys(toForm({ ...saved, repliesPerMonth: 5 } as any)), ['enabled', 'platformNumber', 'workspaceNumber', 'tasks', 'ideas', 'voice']);
+    assert.deepStrictEqual(Object.keys(toForm({ ...saved, repliesPerMonth: 5 } as any)), ['enabled', 'platformNumber', 'workspaceNumber', 'tasks', 'ideas', 'voice', 'manageTasks', 'language']);
+    assert.deepStrictEqual(changesOf(form({ language: 'hi', manageTasks: false }), saved), { manageTasks: false, language: 'hi' });
   });
 
   it('needs a number and something to create before it is switched on', () => {

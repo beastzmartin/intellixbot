@@ -16,6 +16,8 @@ export const ASSISTANT_DEFAULTS = {
   tasks: true,
   ideas: false,
   voice: false,
+  manageTasks: true,
+  language: 'auto',
 };
 
 /**
@@ -155,6 +157,8 @@ export class WhatsAppAssistantSettingsService {
         tasks: s.tasks,
         ideas: s.ideas,
         voice: s.voice,
+        manageTasks: s.manageTasks,
+        language: s.language,
       },
       status: {
         assistant: base,

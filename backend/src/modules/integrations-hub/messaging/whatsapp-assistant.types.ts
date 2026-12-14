@@ -1,3 +1,6 @@
+import type { AssistantRoute } from './whatsapp-assistant-router';
+import type { Awaiting } from './whatsapp-session.service';
+
 export type AssistantChannelContext =
   | {
       kind: 'PLATFORM';
@@ -24,6 +27,8 @@ export type AssistantReplyPurpose =
 export interface AssistantInteractivePayload {
   kind: 'BUTTONS' | 'LIST';
   bodyText: string;
+  /** Label that opens a LIST. */
+  listButton?: string;
   options: Array<{ id: string; title: string; description?: string }>;
 }
 
@@ -42,6 +47,8 @@ export interface AssistantOutboundIntent {
   userId?: string | null;
   correlationId?: string;
   previewUrl?: boolean;
+  /** Provider id of the message this answers; shown as a quote where interactive messages are enabled. */
+  contextMessageId?: string;
   /** Optional FinOps/budget gate outcome supplied by caller or Phase 4 metering. */
   budgetAllowed?: boolean;
   /** Optional override for deterministic testing of delayed dispatch clocks. */
@@ -108,7 +115,8 @@ export interface AssistantInput {
   /** What the person asked for, when they said so ("task ...", "idea ..."). */
   intentHint: 'TASK' | 'IDEA' | null;
   /** Deterministic command, if the message was one that needs draft state. ACK is "ok" or "thanks". */
-  command: 'RESUME' | 'STATUS' | 'CONFIRM' | 'CANCEL' | 'NUMBER' | 'EDIT' | 'ACK' | null;
+  command:
+    'RESUME' | 'STATUS' | 'CONFIRM' | 'CANCEL' | 'NUMBER' | 'EDIT' | 'TO_TASK' | 'ACK' | null;
   /** The draft code the person typed with the command, e.g. "K7P4". */
   code: string | null;
   number: number | null;
@@ -123,12 +131,16 @@ export interface AssistantReplyDraft {
   purpose: AssistantReplyPurpose;
   text: string;
   interactive?: AssistantInteractivePayload;
+  /** The text numbers the options, so a bare number picks one of them. */
+  numbered?: boolean;
+  /** What the next free text is for. */
+  awaits?: Awaiting;
   /** The workspace this answer is about, and that pays for it, when it is not the current one. */
   workspaceId?: string;
 }
 
 /** `delegate`: the message turned out to ask for something the conversation answers itself. */
-export type AssistantHandlerResult = AssistantReplyDraft | { delegate: 'MY_TASKS' | 'HELP' } | null;
+export type AssistantHandlerResult = AssistantReplyDraft | { delegate: AssistantRoute } | null;
 
 /**
  * Drafts, confirms and creates. Used only while drafting is switched on. It re-checks permissions before any write

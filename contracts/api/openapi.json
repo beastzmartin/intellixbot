@@ -94484,7 +94484,22 @@
       },
       "AssistantSettingsDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "manageTasks": {
+            "type": "boolean",
+            "description": "Start and complete existing tasks from WhatsApp, each time after a confirmation."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "en",
+              "hi",
+              "hinglish"
+            ],
+            "description": "auto: the language each person writes in."
+          }
+        }
       },
       "WhatsAppSettingsDto": {
         "type": "object",

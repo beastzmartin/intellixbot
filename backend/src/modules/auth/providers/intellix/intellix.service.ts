@@ -934,7 +934,18 @@ export class IntellixService {
     }
 
     // With "+": these digits are already international, and bare digits would get a second country code
-    const payload = this.buildTextPayload(`+${digits}`, bodyText, options.previewUrl);
+    const { text: textPart, ...envelope } = this.buildTextPayload(
+      `+${digits}`,
+      bodyText,
+      options.previewUrl,
+    );
+    const payload = {
+      ...envelope,
+      ...(options.interactive
+        ? { type: 'interactive', interactive: options.interactive }
+        : { text: textPart }),
+      ...(options.contextMessageId ? { context: { message_id: options.contextMessageId } } : {}),
+    };
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
 

@@ -163,6 +163,10 @@ export interface AssistantSettings {
   tasks: boolean;
   ideas: boolean;
   voice: boolean;
+  /** Start and complete existing tasks, each time after a confirmation. */
+  manageTasks: boolean;
+  /** auto: the language each person writes in. */
+  language: 'auto' | 'en' | 'hi' | 'hinglish';
 }
 
 export interface AssistantView {
