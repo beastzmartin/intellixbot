@@ -183,3 +183,34 @@ export async function hasStoredCredential(): Promise<boolean> {
     return false;
   }
 }
+
+export interface VaultSecurityStatus {
+  readonly available: boolean;
+  readonly hardwareBacked: boolean;
+  readonly securityLevel: string;
+}
+
+/**
+ * Verifies OS Keychain / Android Keystore availability without ever degrading
+ * to unencrypted AsyncStorage.
+ */
+export async function getVaultSecurityStatus(): Promise<VaultSecurityStatus> {
+  try {
+    const fn = (Keychain as unknown as {getSecurityLevel?: () => Promise<unknown>}).getSecurityLevel;
+    if (typeof fn !== 'function') {
+      return {available: false, hardwareBacked: false, securityLevel: 'UNAVAILABLE'};
+    }
+    const level = await fn();
+    const text = String(level ?? 'UNKNOWN');
+    const hardware =
+      text === String(Keychain.SECURITY_LEVEL?.SECURE_HARDWARE ?? 'SECURE_HARDWARE') ||
+      level === 2;
+    return {
+      available: true,
+      hardwareBacked: hardware,
+      securityLevel: text,
+    };
+  } catch {
+    return {available: false, hardwareBacked: false, securityLevel: 'UNAVAILABLE'};
+  }
+}

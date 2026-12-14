@@ -53,7 +53,7 @@ type SettingsTabId =
   | 'notifications';
 
 export default function SettingsPage() {
-  const { activeWorkspace, activeWorkspaceId, activePermissionMatrix, hasPermission, refreshContext } = useWorkspace();
+  const { activeWorkspace, activeWorkspaceId, activePermissionMatrix, hasPermission, isModuleEnabled, refreshContext } = useWorkspace();
   // Same rule as the server: owner, or member type / role OWNER or ADMIN (managers are not admins here).
   const isWorkspaceAdmin =
     Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner) ||
@@ -187,8 +187,11 @@ export default function SettingsPage() {
   const canSeeAiBilling =
     Boolean(activeWorkspace?.isOwner) || hasPermission('ai.manage') || hasPermission('billing.view');
   const canManageNotifications = canManageWorkspace || hasPermission('notifications.manage');
-
   const isPersonalWorkspace = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
+  const canSeeOrgBilling = !isPersonalWorkspace && hasPermission('billing.view');
+  const canSeePersonalBilling = isPersonalWorkspace && (Boolean(activeWorkspace?.isOwner) || hasPermission('personal.billing.manage'));
+  const canSeeIntegrations =
+    !isPersonalWorkspace && isModuleEnabled('integrations') && hasPermission('integrations.manage');
 
   return (
     <div className={`space-y-6 ${activeTab === 'notifications' ? 'max-w-6xl' : 'max-w-4xl'}`}>
@@ -216,11 +219,9 @@ export default function SettingsPage() {
             ]
             : []),
           ...(canSeeAiBilling ? [{ id: 'ai', label: 'AI usage & billing', icon: Wand2 }] : []),
-          ...(canManageWorkspace && !isPersonalWorkspace
-            ? [
-              { id: 'integrations', label: 'Integrations', icon: Plug },
-              { id: 'billing', label: 'Billing & Plan', icon: CreditCard },
-            ]
+          ...(canSeeIntegrations ? [{ id: 'integrations', label: 'Integrations', icon: Plug }] : []),
+          ...(canSeeOrgBilling || canSeePersonalBilling
+            ? [{ id: 'billing', label: isPersonalWorkspace ? 'Plan & Usage' : 'Billing & Plan', icon: CreditCard }]
             : []),
         ].map((tab) => {
           const Icon = tab.icon;
@@ -824,7 +825,23 @@ export default function SettingsPage() {
         </Card>
       )}
 
-      {activeTab === 'billing' && canManageWorkspace && !isPersonalWorkspace && (
+      {activeTab === 'billing' && canSeePersonalBilling && (
+        <Card>
+          <CardContent className="p-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">Personal Plan &amp; Usage</h3>
+              <p className="text-xs text-muted-foreground mt-1">
+                Review your free Personal plan limits, AI credit balance, owned business workspace slots, and personal communication preferences.
+              </p>
+            </div>
+            <Link href="/billing" className="shrink-0">
+              <Button>Open Plan &amp; Usage</Button>
+            </Link>
+          </CardContent>
+        </Card>
+      )}
+
+      {activeTab === 'billing' && canSeeOrgBilling && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Card>

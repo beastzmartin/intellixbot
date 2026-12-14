@@ -221,12 +221,14 @@ export async function captureSelfieWithGuidance(): Promise<{
   if (res.kind === 'captured') {
     return {result: res, guidance: null};
   }
+  const isPermDenied =
+    res.kind === 'denied' || /permission|denied|settings/i.test(res.reason);
   return {
     result: res,
     guidance: {
       kind: 'camera',
-      state: res.kind === 'denied' ? 'denied' : 'unavailable',
-      title: res.kind === 'denied' ? 'Camera access denied' : 'Camera unavailable',
+      state: isPermDenied ? 'denied' : 'unavailable',
+      title: isPermDenied ? 'Camera access denied' : 'Camera unavailable',
       message: res.reason,
       canOpenSettings: Platform.OS !== 'web',
       fallbackHint: 'Use Camera / Accessibility Fallback if permitted by your attendance policy.',

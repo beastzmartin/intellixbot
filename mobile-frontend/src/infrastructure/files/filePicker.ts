@@ -14,7 +14,8 @@
 import type {pick as LibPickFn} from '@react-native-documents/picker';
 import {NativeModules, Platform} from 'react-native';
 
-import {getTurboModule} from '../native/turboModule';
+import {classifyNativeError} from '../native/nativeErrors';
+import {getNativeModule, getTurboModule} from '../native/turboModule';
 
 export interface PickedFile {
   readonly uri: string;
@@ -32,7 +33,7 @@ export interface FilePickerAdapter {
 export const FILE_PICKER_UNAVAILABLE = 'FILE_PICKER_UNAVAILABLE';
 
 interface NativePickerShape {
-  pickDocument?: () => Promise<unknown>;
+  pickDocument?: (mimeTypes?: string[]) => Promise<unknown>;
 }
 
 interface DocumentPickerModuleShape {
@@ -42,8 +43,7 @@ interface DocumentPickerModuleShape {
 }
 
 function legacyNativeModule(): NativePickerShape | null {
-  const mod = (NativeModules as Record<string, unknown>).AtmpDocumentPicker;
-  return typeof mod === 'object' && mod !== null ? (mod as NativePickerShape) : null;
+  return getNativeModule<NativePickerShape>('AtmpDocumentPicker');
 }
 
 function hasDocumentPickerRuntime(): boolean {
@@ -105,7 +105,15 @@ const nativeAdapter: FilePickerAdapter = {
     }
     const legacy = legacyNativeModule();
     if (typeof legacy?.pickDocument === 'function') {
-      return normalisePickedFile(await legacy.pickDocument());
+      try {
+        return normalisePickedFile(await legacy.pickDocument(['*/*']));
+      } catch (err) {
+        const classified = classifyNativeError(err, 'Unable to open file picker.');
+        if (classified.kind === 'cancelled') {
+          return null;
+        }
+        throw Object.assign(new Error(classified.message), {code: classified.code});
+      }
     }
     throw new Error(`${FILE_PICKER_UNAVAILABLE}: picking files from the device needs a linked document picker.`);
   },

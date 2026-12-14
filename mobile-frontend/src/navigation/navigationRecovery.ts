@@ -37,7 +37,8 @@ const SCREEN_REQUIREMENTS: Readonly<Record<string, ReadonlyArray<CapabilityId>>>
   Search: ['search.read'],
   ActivityFeed: ['activity.feed'],
   Dashboard: ['dashboard.read', 'dashboard.custom'],
-  Analytics: ['analytics.read'],
+  // Analytics opens on the Personal view (GET /me/analytics, no analytics.read needed); team/department views assert inside the screen.
+  Analytics: ['analytics.personal', 'analytics.read'],
   Workload: ['workload.read'],
   WorkloadMember: ['workload.read'],
   Reports: ['reports.access'],
@@ -112,7 +113,7 @@ export function requiredCapabilitiesForRoute(
   params?: Readonly<Record<string, unknown>>,
 ): ReadonlyArray<CapabilityId> | null {
   if (name === 'Analytics' && params == null) {
-    // Analytics supports personal self-view in personal workspaces without analytics.read.
+    // Analytics supports personal self-view in any workspace without analytics.read.
     return null;
   }
   if (name === 'DirectoryHome' && params?.segment != null) {
@@ -170,10 +171,10 @@ export function isRouteAuthorized(
     }
   }
   if (route.name === 'Analytics') {
-    if (scope.isPersonal) {
-      return evaluateCapability('analytics.personal', scope, answers) === 'allowed';
-    }
-    return evaluateCapability('analytics.read', scope, answers) === 'allowed';
+    return (
+      evaluateCapability('analytics.personal', scope, answers) === 'allowed' ||
+      evaluateCapability('analytics.read', scope, answers) === 'allowed'
+    );
   }
   if (route.name === 'Invitations' && route.params?.initialTab === 'sent') {
     return evaluateCapability('invitations.sent', scope, answers) === 'allowed';

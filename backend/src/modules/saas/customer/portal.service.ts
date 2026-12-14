@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { generateStructuredPdfUnicode } from '../../reports/services/report-export.helper';
 import { BillingService, QuoteLine } from '../billing/billing.service';
+import { AllowancesService } from '../core/allowances.service';
 import { BillingCycle, ENTITLEMENT_CATALOG, PlanTerms, parseJson } from '../core/catalog';
 import { CentralWalletService, SPEND_SCOPES, SpendScope } from '../core/central-wallet.service';
 import { EntitlementsService } from '../core/entitlements.service';
@@ -30,12 +31,143 @@ export class PortalService {
     private readonly subscriptions: SubscriptionsService,
     private readonly settings: PlatformSettingsService,
     @Optional() private readonly centralWallet?: CentralWalletService,
+    @Optional() private readonly allowances?: AllowancesService,
   ) {}
 
   private view = (u: string, w: string) => this.authz.assertPermission(u, PermissionKey.BILLING_VIEW, { workspaceId: w });
   private manage = (u: string, w: string) => this.authz.assertPermission(u, PermissionKey.BILLING_MANAGE, { workspaceId: w });
 
+  private async getWorkspaceBillingMeta(workspaceId: string) {
+    if (typeof (this.prisma as any).workspace?.findUnique !== 'function') return null;
+    return this.prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { id: true, type: true, ownerId: true, status: true, name: true, currency: true },
+    });
+  }
+
+  private async assertPersonalBillingOwner(userId: string, workspaceId: string) {
+    const ws = await this.getWorkspaceBillingMeta(workspaceId);
+    if (!ws) throw new NotFoundException('Workspace not found.');
+    if ((ws.type || '').toUpperCase() !== 'PERSONAL') {
+      throw new ForbiddenException({
+        code: 'PERSONAL_BILLING_ONLY',
+        message: 'Personal subscription billing is only available in a personal workspace.',
+      });
+    }
+    if (ws.ownerId !== userId) {
+      throw new ForbiddenException({
+        code: 'PERSONAL_BILLING_FORBIDDEN',
+        message: 'Only the personal workspace owner can manage this personal subscription.',
+      });
+    }
+    return ws;
+  }
+
+  private async assertOrgBillingScope(workspaceId: string) {
+    const ws = await this.getWorkspaceBillingMeta(workspaceId);
+    if (ws && (ws.type || '').toUpperCase() === 'PERSONAL') {
+      throw new BadRequestException({
+        code: 'NO_SUBSCRIPTION',
+        message: 'Personal workspaces do not have organizational billing subscriptions.',
+      });
+    }
+  }
+
+  async personalOverview(userId: string, workspaceId: string) {
+    await this.assertPersonalBillingOwner(userId, workspaceId);
+    const e = await this.entitlements.forWorkspace(workspaceId);
+    const usage = [];
+    for (const d of ENTITLEMENT_CATALOG) {
+      if (d.kind !== 'LIMIT' || !d.available) continue;
+      usage.push({
+        key: d.key,
+        name: d.name,
+        unit: d.unit,
+        monthly: Boolean(d.monthly),
+        used: await this.entitlements.currentUsage(workspaceId, d.key),
+        limit: e?.limits[d.key] ?? null,
+      });
+    }
+    const [workspaceAllowance, consents, publicPlanData, gateway] = await Promise.all([
+      this.allowances ? this.allowances.workspaces(userId).catch(() => null) : Promise.resolve(null),
+      this.consents(userId).catch(() => []),
+      this.publicPlans().catch(() => ({ plans: [], features: [] })),
+      this.billing.activeGateway().catch(() => null),
+    ]);
+    return {
+      canManage: true,
+      personal: true,
+      permissions: {
+        view: false,
+        manage: false,
+        subscription: false,
+        seats: false,
+        payments: false,
+        invoices: false,
+        details: false,
+        ai: true,
+        personalManage: true,
+      },
+      paymentsAvailable: Boolean(gateway),
+      subscription: {
+        planId: null,
+        planCode: 'PERSONAL',
+        planName: 'Personal',
+        status: 'ACTIVE',
+        access: e?.access || 'FULL',
+        billingCycle: null,
+        seats: 1,
+        isFree: true,
+        terms: null,
+        currentPeriodStart: null,
+        currentPeriodEnd: null,
+        trialEndsAt: null,
+        trialDaysLeft: null,
+        trialUsed: false,
+        graceEndsAt: null,
+        cancelAtPeriodEnd: false,
+        pendingChange: null,
+      },
+      modules: e
+        ? ENTITLEMENT_CATALOG.filter((d) => d.kind !== 'LIMIT' && d.available).map((d) => ({
+            key: d.key,
+            name: d.name,
+            group: d.group,
+            included: e.modules.has(d.key),
+            reason: e.denied[d.key] || null,
+          }))
+        : [],
+      usage,
+      workspaceAllowance,
+      consents,
+      wallets: [],
+      payments: [],
+      invoices: [],
+      details: null,
+      plans: publicPlanData.plans,
+    };
+  }
+
+  async updatePersonalConsent(
+    userId: string,
+    workspaceId: string,
+    dto: { category: string; channel: string; state: string },
+  ) {
+    await this.assertPersonalBillingOwner(userId, workspaceId);
+    return this.setConsent(userId, dto.category, dto.channel, dto.state === 'ON');
+  }
+
   async overview(userId: string, workspaceId: string) {
+    const ws = await this.getWorkspaceBillingMeta(workspaceId);
+    if (ws && (ws.type || '').toUpperCase() === 'PERSONAL') {
+      const personal = await this.personalOverview(userId, workspaceId);
+      // Preserve `subscription: null` on legacy `/billing` overview for personal workspaces
+      return {
+        ...personal,
+        subscription: null,
+        personalSubscription: personal.subscription,
+      };
+    }
     await this.view(userId, workspaceId);
     const sub = await this.subscriptions.ensure(workspaceId);
     const e = await this.entitlements.forWorkspace(workspaceId);
@@ -86,51 +218,62 @@ export class PortalService {
   }
 
   async quote(userId: string, workspaceId: string, d: Choice) {
+    await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
     return this.billing.quote(workspaceId, d);
   }
   async checkout(userId: string, workspaceId: string, d: Choice, key?: string) {
+    await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
     return this.billing.checkout(userId, workspaceId, await this.billing.quote(workspaceId, d), key);
   }
   async seatQuote(userId: string, workspaceId: string, seats: number) {
+    await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'seats');
     return this.billing.quoteSeats(workspaceId, seats);
   }
   async seatCheckout(userId: string, workspaceId: string, seats: number, key?: string) {
+    await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'seats');
     return this.billing.checkout(userId, workspaceId, await this.billing.quoteSeats(workspaceId, seats), key);
   }
   async reduceSeats(userId: string, workspaceId: string, seats: number) {
+    await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'seats');
     await this.billing.removeSeats(userId, workspaceId, seats);
     return this.overview(userId, workspaceId);
   }
   async recharge(userId: string, workspaceId: string, amountMinor: number, key?: string) {
+    await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'payments');
     return this.billing.checkout(userId, workspaceId, await this.billing.quoteWallet(workspaceId, amountMinor), key);
   }
   async change(userId: string, workspaceId: string, d: Choice) {
+    await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
     await this.billing.scheduleChange(userId, workspaceId, d.planId, d.cycle, d.seats || 0);
     return this.overview(userId, workspaceId);
   }
   async trial(userId: string, workspaceId: string, planId: string, coupon?: string) {
+    await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
     await this.billing.startTrial(userId, workspaceId, planId, coupon);
     return this.overview(userId, workspaceId);
   }
   async cancel(userId: string, workspaceId: string, reason?: string, undo = false) {
+    await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
     await this.billing.cancel(userId, workspaceId, reason, undo);
     return this.overview(userId, workspaceId);
   }
   async payment(userId: string, workspaceId: string, paymentId: string) {
+    await this.assertOrgBillingScope(workspaceId);
     await this.view(userId, workspaceId);
     return this.billing.refreshOwn(workspaceId, paymentId);
   }
 
   async updateDetails(userId: string, workspaceId: string, d: CustomerDto) {
+    await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'details');
     const sub = await this.subscriptions.ensure(workspaceId);
     if (!sub?.customerId) throw new NotFoundException('Billing details are not available for this workspace.');
@@ -140,6 +283,7 @@ export class PortalService {
   }
 
   async ledger(userId: string, workspaceId: string, page: number) {
+    await this.assertOrgBillingScope(workspaceId);
     await this.view(userId, workspaceId);
     const rows = await this.prisma.walletTransaction.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' }, skip: (Math.max(1, page) - 1) * 50, take: 50, include: { wallet: { select: { kind: true, currency: true } } } });
     return rows.map(({ actorId: _a, reference: _r, ...t }) => ({ ...t, reference: t.id }));
@@ -154,12 +298,14 @@ export class PortalService {
   }
 
   async spendControls(userId: string, workspaceId: string) {
+    await this.assertOrgBillingScope(workspaceId);
     await this.view(userId, workspaceId);
     if (!this.centralWallet) return { NOTIFICATION: null };
     return { NOTIFICATION: await this.centralWallet.getSpendSummary(workspaceId, 'NOTIFICATION') };
   }
 
   async getSpendControl(userId: string, workspaceId: string, rawScope: string) {
+    await this.assertOrgBillingScope(workspaceId);
     await this.view(userId, workspaceId);
     const scope = this.normalizeSpendScope(rawScope);
     if (!this.centralWallet) throw new NotFoundException('Central wallet service unavailable.');
@@ -172,6 +318,7 @@ export class PortalService {
     rawScope: string,
     dto: { paused?: boolean; pausedReason?: string | null; monthlyBudgetMinor?: number | null },
   ) {
+    await this.assertOrgBillingScope(workspaceId);
     await this.manage(userId, workspaceId);
     const scope = this.normalizeSpendScope(rawScope);
     if (!this.centralWallet) throw new NotFoundException('Central wallet service unavailable.');
@@ -180,6 +327,7 @@ export class PortalService {
   }
 
   async invoicePdf(userId: string, workspaceId: string, id: string) {
+    await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'invoices');
     const i = await this.prisma.workspaceInvoice.findFirst({ where: { id, workspaceId } });
     if (!i) throw new NotFoundException('Invoice not found.');

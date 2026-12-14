@@ -1,4 +1,5 @@
 export interface ProjectActionPermissionMap {
+  view?: boolean;
   edit_project?: boolean;
   canEditProject?: boolean;
   manage_members?: boolean;
@@ -74,10 +75,10 @@ export function resolveProjectActionPermissions(
   const canManageMembers = Boolean(perms.manage_members ?? perms.canManageMembers);
   const canManageDepartments = Boolean(perms.canManageDepartments ?? perms.manage_members ?? perms.canManageMembers);
   const canManageSettings = Boolean(perms.manage_settings ?? perms.canManageAccess);
-  const canChangeOwner = Boolean(perms.manage_settings ?? perms.canManageAccess ?? isOwner);
-  const canManageAccess = Boolean(perms.manage_settings ?? perms.canManageAccess ?? canEdit);
+  const canChangeOwner = Boolean(perms.manage_settings ?? perms.canManageAccess ?? (isOwner && canEdit));
+  const canManageAccess = Boolean(perms.manage_settings ?? perms.canManageAccess);
   const canExport = Boolean(perms.view_reports ?? perms.canExportReports);
-  const canArchive = Boolean(perms.archive_project ?? perms.canArchiveProject ?? canEdit);
+  const canArchive = Boolean(perms.archive_project ?? perms.canArchiveProject);
   const canDelete = Boolean(perms.delete_project ?? perms.canDeleteProject);
 
   return {
@@ -95,6 +96,6 @@ export function resolveProjectActionPermissions(
     canManageGroups: Boolean(perms.manage_groups),
     canManageFiles: Boolean(perms.manage_files),
     canManageMilestones: Boolean(perms.manage_milestones),
-    canComment: Boolean(perms.view_project),
+    canComment: Boolean(perms.view ?? perms.view_project),
   };
 }

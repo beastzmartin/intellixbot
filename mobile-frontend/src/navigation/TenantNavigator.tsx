@@ -494,6 +494,10 @@ export function TenantNavigator(): React.JSX.Element {
     // Destinations per tab live in targetRoutes.ts (DEC-336 layout).
     const route = (target: DeepLinkTarget): void => {
       if (!isDeepLinkInScope(target, scope.workspaceId)) {
+        Alert.alert(
+          'Different workspace',
+          'This link belongs to another workspace. Switch to that workspace before opening it.',
+        );
         return;
       }
       const reqCaps = requiredCapabilitiesForTarget(target);
@@ -540,9 +544,14 @@ export function TenantNavigator(): React.JSX.Element {
         return;
       }
       const target = parseDeepLink(url);
-      if (target != null) {
-        route(target);
+      if (target == null) {
+        Alert.alert(
+          'Unsupported link',
+          'This link could not be opened or is not a recognized Intellix.Bot destination.',
+        );
+        return;
       }
+      route(target);
     };
 
     void Linking.getInitialURL().then(handleUrl).catch(() => undefined);

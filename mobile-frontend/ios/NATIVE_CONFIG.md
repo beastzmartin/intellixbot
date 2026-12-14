@@ -157,34 +157,37 @@ cd ios && pod install
 
 The package's native module is auto-linked in React Native 0.76+.
 
-## 10. Device location (`AtmpLocation`, PROPOSED — DEC-136)
+## 10. Device location (`AtmpLocation` — Native Foreground & Authorized Background)
 
-Location-aware tasks (check-in, checkpoints, check-out) read the device position through an in-repo native module named `AtmpLocation`. No third-party location library is used. Until the module exists, `src/infrastructure/location/locationAdapter.ts` fails closed. Each attempt is still recorded as `FAILED`, and the person can request an exception.
+Location-aware tasks (check-in, checkpoints, check-out) and Location Intelligence use the in-repo native module `AtmpLocation` (`ios/AtmpNative/AtmpMediaAndLocationModules.swift` on iOS, `AtmpLocationModule.kt` + `AtmpLocationService.kt` on Android).
 
-### 10.1 Info.plist
+### 10.1 Info.plist & Entitlements (`plugins/withAtmpNative.js`)
 
-Foreground ("When In Use") only. The app never asks for "Always" and has no background location mode.
+Foreground ("When In Use") is requested contextually at check-in; "Always" background tracking is requested **only** when the employee accepts the workspace tracking disclosure AND workspace policy enables location tracking:
 
 ```xml
 <key>NSLocationWhenInUseUsageDescription</key>
-<string>Your location is checked once when you check in, verify a checkpoint or check out of a task that requires it. It is not tracked in the background.</string>
+<string>Verify your location when checking in, completing location-aware tasks, or logging field visits.</string>
+<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+<string>Record authorized workspace location updates only after you accept tracking disclosure and during scheduled work windows.</string>
 ```
 
-Do **not** add `NSLocationAlwaysAndWhenInUseUsageDescription` or the `location` entry in `UIBackgroundModes`.
+When background tracking starts, `AtmpLocation` enables `allowsBackgroundLocationUpdates = true` + `showsBackgroundLocationIndicator = true` on iOS, and launches `AtmpLocationService` foreground service (`FOREGROUND_SERVICE_TYPE_LOCATION` with visible ongoing notification) on Android.
 
-### 10.2 Module contract (CoreLocation)
+### 10.2 Pure OS Native Modules Implemented in `ios/AtmpNative/` & `android/.../nativeplugins/`
 
-| JS method | Behaviour |
-|---|---|
-| `requestPermission(): Promise<'granted' \| 'denied' \| 'services_off'>` | `CLLocationManager.locationServicesEnabled()` false → `services_off`; `.notDetermined` → `requestWhenInUseAuthorization()` and wait; `.authorizedWhenInUse` / `.authorizedAlways` → `granted`; else `denied`. |
-| `getCurrentPosition({timeoutMs, highAccuracy, maximumAgeMs})` | `desiredAccuracy = kCLLocationAccuracyBest`, `requestLocation()`; reject a fix older than `maximumAgeMs` (0 = only a fresh fix). Resolve `{latitude, longitude, accuracy: horizontalAccuracy, timestamp: ms since epoch, isSimulatedBySoftware: location.sourceInformation?.isSimulatedBySoftware ?? false}`. Reject with "timeout" after `timeoutMs`. Never resolve a negative `horizontalAccuracy`. |
-| `openSettings()` | `UIApplication.openSettingsURLString`. |
-
-Stop updates as soon as one fix is delivered. There is no `startMonitoringSignificantLocationChanges`, no region monitoring and no background task.
-
-## Background location for Location Intelligence (PROPOSED — DEC-192, not approved)
-
-Today the app records only in the foreground and reports `BACKGROUND_UNAVAILABLE` when it leaves it. Background recording would need `NSLocationAlwaysAndWhenInUseUsageDescription`, the `location` background mode, `allowsBackgroundLocationUpdates = true` with `showsBackgroundLocationIndicator = true` (visible blue indicator), significant-change / distance-filtered updates for battery, and the same `startUpdates` / `stopUpdates` / `onLocation` contract as Android writing into the same buffer key. Not implemented; nothing requests Always permission.
+| Module | iOS Implementation | Android Implementation | External Dependency Status |
+|---|---|---|---|
+| `AtmpAudioRecorder` | `AVAudioRecorder` + `AVAudioSession` | `MediaRecorder` (`cacheDir/atmp-audio/`) | Pure OS SDK |
+| `AtmpAudioPlayer` | `AVURLAsset` Bearer headers + `AVPlayer` | `MediaPlayer` + auth headers | Pure OS SDK |
+| `AtmpSpeechRecognizer` | `SFSpeechRecognizer` + `AVAudioEngine` | `android.speech.SpeechRecognizer` | Pure OS SDK |
+| `AtmpCamera` | `UIImagePickerController` (`.camera`, `.front`) | Dedicated `AtmpCameraActivity` (`Camera2` front-facing) | Pure OS SDK |
+| `AtmpQrScanner` | `AVCaptureSession` + `AVCaptureMetadataOutput` | Checks ML Kit; fails closed `MISSING_PROPOSED_SDK` | Android QR requires `PROPOSED`: `com.google.mlkit:barcode-scanning` + `androidx.camera:camera-*` |
+| `AtmpLocation` | `CLLocationManager` + `isSimulatedBySoftware` | `LocationManager` + `isMock`/`isFromMockProvider` + `AtmpLocationService` | Pure OS SDK |
+| `AtmpDocumentPicker` | `UIDocumentPickerViewController` | Android SAF `ACTION_OPEN_DOCUMENT` | Pure OS SDK |
+| `AtmpDocumentViewer` | `URLSession` Bearer stream + `QLPreviewController` | `HttpURLConnection` Bearer stream + `FileProvider` | Pure OS SDK |
+| `AtmpPush` | `UNUserNotificationCenter` + APNs status | Runtime `POST_NOTIFICATIONS`; fails closed on FCM | FCM requires `PROPOSED`: `@react-native-firebase/app`, `@react-native-firebase/messaging`, `google-services.json` / `GoogleService-Info.plist` |
+| `AtmpScreenPrivacy` | Blur shield on `willResignActive` | `WindowManager.LayoutParams.FLAG_SECURE` | Pure OS SDK |
 
 ## Google Maps in the app (`react-native-maps`, PROPOSED — not approved)
 

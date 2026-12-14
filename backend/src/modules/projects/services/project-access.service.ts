@@ -3,7 +3,7 @@ import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundEx
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import {
   isFullAccessRole,
   parseTeamAccessPolicy,
@@ -595,25 +595,21 @@ export class ProjectAccessService {
         projectRole = 'VIEWER';
       }
     } else if (visibility === 'PUBLIC') {
-      // Public workspace project: map workspace permissions to baseline access without auto-granting edit rights
-      const canUpdateWorkspaceProjects = await this.authz.can(
-        userId,
-        PermissionKey.PROJECT_UPDATE,
-        { workspaceId: project.workspaceId },
-      );
-      const canCreateTasks = await this.authz.can(
-        userId,
-        PermissionKey.TASK_CREATE,
-        { workspaceId: project.workspaceId },
-      );
-      if (canUpdateWorkspaceProjects || (workspaceMember?.role?.key === 'ADMIN' && canCreateTasks)) {
-        projectRole = 'MANAGER';
-      } else if (canCreateTasks) {
-        // Public visibility does not automatically grant project editing or management permissions
-        projectRole = 'VIEWER';
-      } else {
-        projectRole = 'VIEWER';
-      }
+      // Public workspace project: never auto-grant editing unless workspace-wide ALL project update scope holds.
+      const [updateScope, canCreateTasks] = await Promise.all([
+        typeof this.authz.getEffectiveScope === 'function'
+          ? this.authz.getEffectiveScope(userId, PermissionKey.PROJECT_UPDATE, { workspaceId: project.workspaceId }).catch(() => null)
+          : (await this.authz.can(userId, PermissionKey.PROJECT_UPDATE, { workspaceId: project.workspaceId }))
+            ? PermissionScope.ALL
+            : PermissionScope.NO_ACCESS,
+        this.authz.can(userId, PermissionKey.TASK_CREATE, { workspaceId: project.workspaceId }).catch(() => false),
+      ]);
+      const hasWorkspaceWideProjectEdit =
+        updateScope === PermissionScope.ALL ||
+        (workspaceMember?.role?.key === 'ADMIN' &&
+          updateScope !== PermissionScope.NO_ACCESS &&
+          canCreateTasks);
+      projectRole = hasWorkspaceWideProjectEdit ? 'MANAGER' : 'VIEWER';
     } else if (visibility === 'RESTRICTED') {
       // Restricted: accessible if explicit member (handled above), department member (synced into ProjectMember),
       // or holds an authorized ProjectAccessRole

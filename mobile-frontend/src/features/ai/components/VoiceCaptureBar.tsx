@@ -15,7 +15,10 @@ import {Chip} from '../../../design/components/Chip';
 import {Icon} from '../../../design/components/Icon';
 import {Text} from '../../../design/components/Text';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import type {RecordedAudioPayload} from '../../../infrastructure/audio';
+import {
+  getSpeechRecognizer,
+  type RecordedAudioPayload,
+} from '../../../infrastructure/audio';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {useVoiceRecorder} from '../recording/useVoiceRecorder';
 import {transcribeRecordedAudio} from '../transcription/transcriptionService';
@@ -63,7 +66,82 @@ export function VoiceCaptureBar({
   const [language, setLanguage] = useState('auto');
   const [transcribing, setTranscribing] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [liveSupported, setLiveSupported] = useState(false);
+  const [liveListening, setLiveListening] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState('');
   const justTranscribedRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    const rec = typeof getSpeechRecognizer === 'function' ? getSpeechRecognizer() : null;
+    if (rec == null) {
+      setLiveSupported(false);
+      return () => {
+        active = false;
+      };
+    }
+    void rec
+      .isSupported()
+      .then(ok => {
+        if (active) {
+          setLiveSupported(ok);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setLiveSupported(false);
+        }
+      });
+    return () => {
+      active = false;
+      void rec.cancelListening().catch(() => undefined);
+    };
+  }, []);
+
+  const handleToggleLiveDictate = useCallback(async () => {
+    if (typeof getSpeechRecognizer !== 'function') {
+      return;
+    }
+    const recognizer = getSpeechRecognizer();
+    if (liveListening) {
+      setLiveListening(false);
+      await recognizer.stopListening().catch(() => undefined);
+      const trimmed = liveTranscript.trim();
+      if (trimmed !== '') {
+        justTranscribedRef.current = true;
+        setLiveTranscript('');
+        onTranscribed(trimmed);
+      }
+      return;
+    }
+    setStatusError(null);
+    setLiveTranscript('');
+    setLiveListening(true);
+    try {
+      await recognizer.startListening(language, ev => {
+        if (ev.type === 'partial') {
+          setLiveTranscript(ev.text);
+        } else if (ev.type === 'final') {
+          setLiveListening(false);
+          setLiveTranscript('');
+          if (ev.text.trim() !== '') {
+            justTranscribedRef.current = true;
+            onTranscribed(ev.text.trim());
+          }
+        } else if (ev.type === 'end') {
+          setLiveListening(false);
+        } else if (ev.type === 'error') {
+          setLiveListening(false);
+          setStatusError(ev.failure.message);
+        }
+      });
+    } catch (err: unknown) {
+      setLiveListening(false);
+      setStatusError(
+        err instanceof Error ? err.message : 'Live speech transcription is unavailable.',
+      );
+    }
+  }, [language, liveListening, liveTranscript, onTranscribed]);
 
   const effectiveError = recorder.error ?? statusError;
   useEffect(() => {
@@ -151,9 +229,21 @@ export function VoiceCaptureBar({
       </View>
 
       {availability.kind === 'device_only' && (
-        <Text variant="bodySm" color="secondary">
-          {availability.message}
-        </Text>
+        <View style={styles.controlsRow}>
+          <Text variant="bodySm" color="secondary" style={styles.flexOne}>
+            {availability.message}
+          </Text>
+          {liveSupported && (
+            <Button
+              label={liveListening ? 'Finish dictation' : 'Live dictate'}
+              icon={liveListening ? 'stop' : 'mic'}
+              size="sm"
+              variant={liveListening ? 'destructive' : 'secondary'}
+              disabled={disabled}
+              onPress={() => void handleToggleLiveDictate()}
+            />
+          )}
+        </View>
       )}
 
       {availability.kind === 'cloud' && recorder.state === 'idle' && !transcribing && (
@@ -163,23 +253,42 @@ export function VoiceCaptureBar({
             icon="mic"
             size="sm"
             variant="secondary"
-            disabled={disabled || !recorder.recorderAvailable}
+            disabled={disabled || !recorder.recorderAvailable || liveListening}
             onPress={() => {
               setStatusError(null);
               void recorder.start();
             }}
           />
+          {liveSupported && (
+            <Button
+              label={liveListening ? 'Finish dictation' : 'Live dictate'}
+              icon={liveListening ? 'stop' : 'sparkles'}
+              size="sm"
+              variant={liveListening ? 'destructive' : 'secondary'}
+              disabled={disabled}
+              onPress={() => void handleToggleLiveDictate()}
+            />
+          )}
           <Button
             label={recorder.pickerAvailable ? 'Upload audio' : 'File picker unavailable'}
             icon="upload"
             size="sm"
             variant="ghost"
-            disabled={disabled || !recorder.pickerAvailable}
+            disabled={disabled || !recorder.pickerAvailable || liveListening}
             onPress={() => {
               setStatusError(null);
               void recorder.pickFile();
             }}
           />
+        </View>
+      )}
+
+      {liveListening && (
+        <View style={styles.recStatus} accessibilityLiveRegion="polite">
+          <Icon name="mic" size={14} color={tokens.brandPrimary} />
+          <Text variant="bodySm" color="primary" style={styles.flexOne}>
+            {liveTranscript !== '' ? liveTranscript : 'Listening for speech…'}
+          </Text>
         </View>
       )}
 

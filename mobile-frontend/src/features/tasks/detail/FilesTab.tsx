@@ -35,7 +35,15 @@ import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {attachmentImageSource, fetchAttachmentText} from '../../../infrastructure/downloads/secureAttachment';
+import {
+  isNativeDocumentViewerAvailable,
+  openAuthenticatedDocument,
+} from '../../../infrastructure/downloads/documentViewer';
+import {
+  attachmentImageSource,
+  fetchAttachmentText,
+  safeAttachmentPath,
+} from '../../../infrastructure/downloads/secureAttachment';
 import {getFilePicker, type PickedFile} from '../../../infrastructure/files/filePicker';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -284,12 +292,35 @@ export function FilesTab({scope, taskId, actionCapabilities}: Props): React.JSX.
               <IconButton
                 icon="eye"
                 label={`Preview ${a.originalFileName}`}
-                color={kind === 'none' ? tokens.textMuted : tokens.brandPrimary}
-                onPress={() =>
-                  kind === 'none'
-                    ? setNotice('Preview is unavailable for this file type in this build. Open it on the web app.')
-                    : setPreview(a)
+                color={
+                  kind === 'none' && !isNativeDocumentViewerAvailable()
+                    ? tokens.textMuted
+                    : tokens.brandPrimary
                 }
+                onPress={() => {
+                  if (kind !== 'none') {
+                    setPreview(a);
+                    return;
+                  }
+                  if (!isNativeDocumentViewerAvailable()) {
+                    setNotice('Preview is unavailable for this file type in this build. Open it on the web app.');
+                    return;
+                  }
+                  const path = safeAttachmentPath(a.id, false);
+                  if (path == null) {
+                    setNotice('Invalid attachment identifier.');
+                    return;
+                  }
+                  void openAuthenticatedDocument({
+                    path,
+                    fileName: a.originalFileName,
+                    mimeType: a.mimeType || 'application/octet-stream',
+                  }).then(res => {
+                    if (!res.ok) {
+                      setNotice(res.failure.message);
+                    }
+                  });
+                }}
               />
             )}
             {(canModerateAttachments || (a.uploadedBy === scope.accountId && canDeleteOwnAttachment)) && (

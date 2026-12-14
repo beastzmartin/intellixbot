@@ -16,7 +16,12 @@
  */
 
 import type {LocationAdapter, LocationCapture} from '../../infrastructure/location/locationAdapter';
-import {newClientEventId} from '../../infrastructure/location/locationAdapter';
+import {
+  newClientEventId,
+  startAuthorizedBackgroundTracking,
+  stopAuthorizedBackgroundTracking,
+  subscribeBackgroundLocationUpdates,
+} from '../../infrastructure/location/locationAdapter';
 import type {PersistentStorageAdapter} from '../../infrastructure/offline/storageAdapter';
 
 import type {IngestResult, OutgoingPoint, TrackingDecision} from './api';
@@ -97,6 +102,9 @@ export class TrackingEngine {
   private flushing = false;
   private lastPoint: OutgoingPoint | null = null;
   private lastDeviceStatus: string | null = null;
+  private backgroundOptIn = false;
+  private backgroundActive = false;
+  private backgroundSub: (() => void) | null = null;
   private listeners = new Set<(s: EngineSnapshot) => void>();
   private snap: EngineSnapshot = {
     status: 'stopped',
@@ -150,10 +158,43 @@ export class TrackingEngine {
     else {await this.deps.storage.removeItem(this.deps.storageKey);}
   }
 
+  /** Enable or disable native background continuation (only starts when policy + consent + OS Always permission hold). */
+  setBackgroundOptIn(enabled: boolean): void {
+    this.backgroundOptIn = enabled;
+    if (!enabled && this.backgroundActive) {
+      void this.stopNativeBackground();
+    }
+    this.listeners.forEach(l => l(this.snap));
+  }
+
+  isBackgroundOptedIn(): boolean {
+    return this.backgroundOptIn;
+  }
+
+  private async stopNativeBackground(): Promise<void> {
+    this.backgroundSub?.();
+    this.backgroundSub = null;
+    if (this.backgroundActive) {
+      this.backgroundActive = false;
+      await stopAuthorizedBackgroundTracking().catch(() => undefined);
+    }
+  }
+
+  private async handleBackgroundCapture(capture: Extract<LocationCapture, {kind: 'reading'}>): Promise<void> {
+    const d = this.decision;
+    if (!d || !d.authorisedNow || !d.consent.current || !d.policy) {
+      await this.stopNativeBackground();
+      return;
+    }
+    await this.handleCapture(capture, d.policy);
+    await this.flush(false).catch(() => undefined);
+  }
+
   /** Foreground start (app opened or returned to the foreground). */
   async start(): Promise<void> {
     if (this.running) {return;}
     this.running = true;
+    await this.stopNativeBackground();
     await this.loadBuffer();
     this.set({status: 'idle'});
     this.schedule(0);
@@ -166,7 +207,29 @@ export class TrackingEngine {
     this.timer = null;
     const wasRecording = this.snap.status === 'recording';
     this.set({status: background ? 'background' : 'stopped'});
+    if (!background) {
+      await this.stopNativeBackground();
+      await stopAuthorizedBackgroundTracking().catch(() => undefined);
+    }
     if (background && wasRecording) {
+      const d = this.decision;
+      if (this.backgroundOptIn && d?.authorisedNow && d.consent.current && d.policy) {
+        const started = await startAuthorizedBackgroundTracking({
+          trackingAuthorized: true,
+          disclosureAccepted: true,
+          intervalSeconds: d.policy.movingIntervalSeconds,
+        });
+        if (started.ok) {
+          this.backgroundActive = true;
+          this.backgroundSub?.();
+          this.backgroundSub = subscribeBackgroundLocationUpdates(cap => {
+            void this.handleBackgroundCapture(cap);
+          });
+          await this.flush(true).catch(() => undefined);
+          return;
+        }
+      }
+      await this.stopNativeBackground();
       // Tell managers why data stops while the app is closed (no hidden gap)
       await this.flush(true).catch(() => undefined);
       await this.deps.reportStatus('BACKGROUND_UNAVAILABLE').catch(() => undefined);

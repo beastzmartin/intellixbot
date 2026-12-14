@@ -209,8 +209,8 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
 
   // ---------------------------------------------------------------- Dashboards & reports
   add('insights', ok('dashboard.read'), {key: 'dashboard', title: 'Dashboard', subtitle: 'Full workspace overview and widgets', icon: 'board', destination: {kind: 'more', screen: 'Dashboard'}});
-  // Personal analytics needs only a session (analytics.service.ts); workspace analytics asserts analytics.read.
-  add('insights', ok('analytics.read') || ctx.isPersonal, {key: 'analytics', title: 'Analytics', subtitle: 'Personal, project and team figures', icon: 'chart', destination: {kind: 'more', screen: 'Analytics'}});
+  // Personal analytics needs only a signed-in non-guest/non-client member (analytics.service.ts); team/project/org analytics require analytics.read.
+  add('insights', ok('analytics.personal') || ok('analytics.read'), {key: 'analytics', title: 'Analytics', subtitle: 'Personal, project and team figures', icon: 'chart', destination: {kind: 'more', screen: 'Analytics'}});
   add('insights', ok('workload.read'), {key: 'workload', title: 'Team workload', subtitle: 'Open tasks and capacity per person', icon: 'users', destination: {kind: 'more', screen: 'Workload'}});
   add('insights', ok('reports.access'), {key: 'reports', title: 'Reports', subtitle: 'Generate, view and share reports', icon: 'file-text', destination: {kind: 'more', screen: 'Reports'}});
   add('insights', ok('hrms.analytics'), {key: 'hr-analytics', title: 'HR analytics', subtitle: 'Headcount, attrition and attendance trends', icon: 'chart', destination: {kind: 'more', screen: 'HrmsAnalytics'}});

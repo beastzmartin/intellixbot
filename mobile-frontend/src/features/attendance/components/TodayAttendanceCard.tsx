@@ -369,8 +369,22 @@ export function TodayAttendanceCard({
     setShowQrInput(true);
     const scanned = await scanOfficeQrCode();
     if (scanned.kind === 'scanned') {
+      setPermissionBanner(null);
       setQrToken(scanned.token);
+      return;
     }
+    const denied =
+      scanned.failureKind === 'permission-denied' ||
+      scanned.failureKind === 'permission-denied-permanent' ||
+      /permission|denied|settings/i.test(scanned.reason);
+    setPermissionBanner({
+      kind: 'camera',
+      state: denied ? 'denied' : 'unavailable',
+      title: denied ? 'Camera permission needed for QR scan' : 'QR scanner unavailable',
+      message: scanned.reason,
+      canOpenSettings: denied,
+      fallbackHint: 'Enter the signed kiosk QR token below if your workplace permits manual kiosk codes.',
+    });
   };
 
   const handleChecklistFix = (method: VerificationMethodKey, fixAction: VerificationRequirementItemFix): void => {

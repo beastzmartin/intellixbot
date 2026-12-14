@@ -68,8 +68,29 @@ export class AiBillingService {
 
   // ==== workspace access =====================================================================================
 
-  /** Owners and admins (`ai.manage`) or anyone allowed to see billing (`billing.view`). */
+  /**
+   * Owners and admins (`ai.manage`) or anyone allowed to see billing (`billing.view`).
+   * Personal workspace owners see and request AI credits for their own personal workspace
+   * without requiring organizational billing permissions.
+   */
   async access(userId: string, workspaceId: string) {
+    const ws = await this.prisma.workspace
+      ?.findUnique?.({
+        where: { id: workspaceId },
+        select: { id: true, type: true, ownerId: true },
+      })
+      .catch(() => null);
+
+    if ((ws?.type || '').toUpperCase() === 'PERSONAL') {
+      if (ws?.ownerId !== userId) {
+        throw new ForbiddenException({
+          code: 'AI_FORBIDDEN',
+          message: 'Only the personal workspace owner can view AI usage and credits.',
+        });
+      }
+      return { canRequest: true, canDownloadInvoices: false };
+    }
+
     await this.authz.assertPermission(userId, 'workspace.read', { workspaceId });
     const [aiManage, billView, billManage, aiRequest, invoices] = await Promise.all([
       this.authz.can(userId, 'ai.manage', { workspaceId }),

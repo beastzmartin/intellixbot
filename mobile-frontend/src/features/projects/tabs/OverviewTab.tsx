@@ -41,6 +41,7 @@ import {
   saveNotificationPrefs,
   saveProjectAsTemplate,
   setManualProgress,
+  requestProjectMembership,
 } from '../api';
 import {canProject, describeImpact, impactChanged, knownProgress, label, PROGRESS_STATUSES} from '../logic';
 import type {NotificationPrefs, ProjectDetail, ProjectImpact, ProjectOverview} from '../schemas';
@@ -126,7 +127,15 @@ export function OverviewTab({
   const [progressStatus, setProgressStatus] = useState<string>(project.progressStatus ?? 'IN_PROGRESS');
   const [note, setNote] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [requestedMembership, setRequestedMembership] = useState(false);
   const archived = project.archivedAt != null || project.status === 'ARCHIVED';
+  const memberTypeUpper = (scope.memberType ?? '').toUpperCase();
+  const isGuestOrClient =
+    memberTypeUpper === 'GUEST' || ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(memberTypeUpper);
+  const showPublicViewOnlyCard =
+    (project.visibility === 'PUBLIC' || project.visibility === 'WORKSPACE') &&
+    perms?.edit_project !== true &&
+    perms?.create_edit_tasks !== true;
 
   useEffect(() => {
     if (notice == null) {
@@ -383,6 +392,39 @@ export function OverviewTab({
         </View>
 
         {project.description != null && project.description !== '' && <Text variant="bodyMd">{project.description}</Text>}
+        {showPublicViewOnlyCard && (
+          <View style={[styles.card, {backgroundColor: tokens.surfaceSecondary}]}>
+            <Text variant="labelSm">View-only public project</Text>
+            <Text variant="bodySm" color="secondary">
+              Public visibility lets you inspect progress without edit rights until a project manager adds you as a member.
+            </Text>
+            {!isGuestOrClient &&
+              project.isExplicitMember !== true &&
+              (project.membershipPendingRequest === true || requestedMembership ? (
+                <Text variant="bodySm" color="muted">
+                  Contributor access requested
+                </Text>
+              ) : (
+                <Button
+                  label="Request contributor access"
+                  variant="secondary"
+                  size="sm"
+                  loading={busy === 'membership'}
+                  disabled={!online || busy != null}
+                  onPress={() =>
+                    void run(
+                      'membership',
+                      () => requestProjectMembership(scope, project.id),
+                      () => {
+                        setRequestedMembership(true);
+                        setNotice('Membership request sent to project managers.');
+                      },
+                    )
+                  }
+                />
+              ))}
+          </View>
+        )}
         {knownProgress(project.progress) != null ? (
           <ProgressBar
             compact

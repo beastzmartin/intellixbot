@@ -70,6 +70,8 @@ export default function DashboardsPage() {
     (activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key || '').toUpperCase() ===
     'GUEST';
 
+  const isPersonalWorkspace = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
+
   const canReadCustomDashboards =
     contextSettled &&
     !isGuest &&
@@ -309,7 +311,7 @@ export default function DashboardsPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => handleOpenCreateModal(canCreateShared ? 'WORKSPACE' : 'PRIVATE')}
+              onClick={() => handleOpenCreateModal('PRIVATE')}
               className="gap-1.5 text-xs"
             >
               <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -351,8 +353,8 @@ export default function DashboardsPage() {
       )}
 
       {/* Personal vs Shared Workspace Dashboards Switcher */}
-      {(personalDashboards.length > 0 || sharedDashboards.length > 0) && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {(personalDashboards.length > 0 || (!isPersonalWorkspace && sharedDashboards.length > 0)) && (
+        <div className={cn('grid grid-cols-1 gap-4', !isPersonalWorkspace && 'md:grid-cols-2')}>
           <div className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
@@ -393,6 +395,7 @@ export default function DashboardsPage() {
             )}
           </div>
 
+          {!isPersonalWorkspace && (
           <div className="rounded-xl border border-border bg-surface p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
@@ -438,6 +441,7 @@ export default function DashboardsPage() {
               </div>
             )}
           </div>
+          )}
         </div>
       )}
 

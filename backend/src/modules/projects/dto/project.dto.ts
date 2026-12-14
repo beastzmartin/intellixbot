@@ -1041,6 +1041,17 @@ export class ProjectActivityQueryDto {
   limit?: number;
 }
 
+export class RequestProjectMembershipDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  @IsOptional()
+  @IsIn(['MEMBER', 'TEAM_LEAD'])
+  requestedRole?: 'MEMBER' | 'TEAM_LEAD';
+}
+
 export class ProjectReportQueryDto {
   @IsOptional()
   @IsDateString()

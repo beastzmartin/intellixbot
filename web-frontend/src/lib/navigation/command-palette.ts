@@ -22,6 +22,7 @@ export type CommandItemId =
   | 'nav-approvals'
   | 'nav-reports'
   | 'nav-alerts-wallet'
+  | 'nav-analytics'
   | 'nav-integrations'
   | 'nav-integrations-settings'
   | 'nav-attendance'
@@ -89,6 +90,7 @@ export const COMMAND_PALETTE_DESCRIPTORS: CommandPaletteDescriptor[] = [
   { id: 'nav-templates', group: 'Navigation', label: 'Templates', path: '/templates', requiresWorkspace: true },
   { id: 'nav-people', group: 'Navigation', label: 'Members & roles', path: '/people', requiresWorkspace: true },
   { id: 'nav-approvals', group: 'Navigation', label: 'Approvals', path: '/approvals', requiresWorkspace: true },
+  { id: 'nav-analytics', group: 'Navigation', label: 'My analytics', path: '/analytics', requiresWorkspace: true },
   { id: 'nav-reports', group: 'Navigation', label: 'Reports & analytics', path: '/reports', requiresWorkspace: true },
   { id: 'nav-alerts-wallet', group: 'Navigation', label: 'Notification command center', path: '/alerts-wallet', requiresWorkspace: true },
   { id: 'nav-integrations', group: 'Navigation', label: 'Integrations', path: '/integrations', requiresWorkspace: true },

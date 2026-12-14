@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
+import {Platform, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery, type ScopedWriteResult} from '../../../api/scoped';
@@ -31,7 +31,12 @@ import {
   STATUS_TEXT,
   type TimelineItem,
 } from '../api';
-import {engineFor, useTrackingSnapshot} from '../useLocationTracking';
+import {
+  disableBackgroundTracking,
+  engineFor,
+  requestAndEnableBackgroundTracking,
+  useTrackingSnapshot,
+} from '../useLocationTracking';
 
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 type Range = 'today' | '7d';
@@ -74,7 +79,30 @@ export function MyTrackingScreen(): React.JSX.Element {
   const [gapReason, setGapReason] = useState<string>('GPS_UNAVAILABLE');
   const [gapNote, setGapNote] = useState('');
   const [policySheetOpen, setPolicySheetOpen] = useState(false);
+  const [bgOptedIn, setBgOptedIn] = useState(() => engineFor(scope).isBackgroundOptedIn());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const eng = engineFor(scope);
+    setBgOptedIn(eng.isBackgroundOptedIn());
+    return eng.subscribe(() => setBgOptedIn(eng.isBackgroundOptedIn()));
+  }, [scope]);
+
+  const handleToggleBackground = async () => {
+    if (bgOptedIn) {
+      await disableBackgroundTracking(scope);
+      setToastMessage('Background tracking paused; foreground updates continue while this screen is open.');
+      return;
+    }
+    const status = await requestAndEnableBackgroundTracking(scope);
+    if (status === 'enabled') {
+      setToastMessage('Authorized background tracking enabled for your scheduled hours.');
+    } else if (status === 'denied') {
+      setToastMessage('Allow "Always" location permission in App Settings to continue recording in the background.');
+    } else {
+      setToastMessage('Native background location service is unavailable in this build.');
+    }
+  };
 
   useEffect(() => {
     if (toastMessage == null) {
@@ -158,8 +186,20 @@ export function MyTrackingScreen(): React.JSX.Element {
                 : REASON_TEXT[t.reason ?? ''] ?? 'Not recording'}
           </Text>
           <Text variant="caption" color="muted" style={styles.gap}>
-            Location updates pause automatically when the app leaves the screen.
+            {bgOptedIn
+              ? 'Background updates are authorized when your schedule and consent are active.'
+              : 'Location updates pause automatically when the app leaves the screen unless you enable Always background tracking.'}
           </Text>
+          {Platform.OS !== 'web' && t.consent.current && t.policy && (
+            <View style={styles.actions}>
+              <Button
+                label={bgOptedIn ? 'Disable background tracking' : 'Enable background tracking'}
+                variant="secondary"
+                size="sm"
+                onPress={() => void handleToggleBackground()}
+              />
+            </View>
+          )}
           {engine.droppedOverflow > 0 && (
             <Text variant="caption" color="warning">
               {engine.droppedOverflow} oldest readings were dropped because the phone was offline too long.

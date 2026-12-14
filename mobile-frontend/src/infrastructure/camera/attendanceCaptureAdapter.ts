@@ -6,7 +6,10 @@
  * Never simulates or fabricates a camera frame or QR scan on unlinked native builds.
  */
 
-import {NativeModules, Platform} from 'react-native';
+import {Platform} from 'react-native';
+
+import {classifyNativeError, type NativeFailureKind} from '../native/nativeErrors';
+import {getNativeModule} from '../native/turboModule';
 
 export type SelfieCaptureResult =
   | {
@@ -14,12 +17,12 @@ export type SelfieCaptureResult =
       file: {uri?: string; blob?: Blob; name: string; type: string};
       captureSource: 'LIVE_CAMERA' | 'GALLERY';
     }
-  | {kind: 'denied'; reason: string}
-  | {kind: 'unavailable'; reason: string};
+  | {kind: 'denied'; reason: string; failureKind?: NativeFailureKind}
+  | {kind: 'unavailable'; reason: string; failureKind?: NativeFailureKind};
 
 export type QrScanResult =
   | {kind: 'scanned'; token: string}
-  | {kind: 'unavailable'; reason: string};
+  | {kind: 'unavailable'; reason: string; failureKind?: NativeFailureKind};
 
 interface NativeCameraModule {
   captureFrontSelfie?: () => Promise<{uri?: string; mimeType?: string; fileName?: string}>;
@@ -62,13 +65,11 @@ interface BrowserCaptureGlobals {
 }
 
 function getNativeCamera(): NativeCameraModule | null {
-  const mod = (NativeModules as Record<string, unknown>).AtmpCamera;
-  return typeof mod === 'object' && mod !== null ? (mod as NativeCameraModule) : null;
+  return getNativeModule<NativeCameraModule>('AtmpCamera');
 }
 
 function getNativeQr(): NativeQrModule | null {
-  const mod = (NativeModules as Record<string, unknown>).AtmpQrScanner;
-  return typeof mod === 'object' && mod !== null ? (mod as NativeQrModule) : null;
+  return getNativeModule<NativeQrModule>('AtmpQrScanner');
 }
 
 export async function captureAttendanceSelfie(): Promise<SelfieCaptureResult> {
@@ -87,9 +88,13 @@ export async function captureAttendanceSelfie(): Promise<SelfieCaptureResult> {
           },
         };
       }
-      return {kind: 'denied', reason: 'Camera capture cancelled.'};
+      return {kind: 'unavailable', failureKind: 'cancelled', reason: 'Camera capture cancelled.'};
     } catch (e: unknown) {
-      return {kind: 'denied', reason: e instanceof Error ? e.message : 'Unable to capture live selfie.'};
+      const classified = classifyNativeError(e, 'Unable to capture live selfie.');
+      if (classified.kind === 'permission-denied' || classified.kind === 'permission-denied-permanent') {
+        return {kind: 'denied', failureKind: classified.kind, reason: classified.message};
+      }
+      return {kind: 'unavailable', failureKind: classified.kind, reason: classified.message};
     }
   }
 
@@ -146,8 +151,17 @@ export async function scanOfficeQrCode(): Promise<QrScanResult> {
       if (res?.rawValue?.trim()) {
         return {kind: 'scanned', token: res.rawValue.trim()};
       }
+      return {
+        kind: 'unavailable',
+        reason: 'No QR payload detected. Hold steady over the kiosk screen or enter the token manually.',
+      };
     } catch (e: unknown) {
-      return {kind: 'unavailable', reason: e instanceof Error ? e.message : 'Native QR scan cancelled.'};
+      const classified = classifyNativeError(e, 'Native QR scan did not complete.');
+      return {
+        kind: 'unavailable',
+        failureKind: classified.kind,
+        reason: classified.message,
+      };
     }
   }
 

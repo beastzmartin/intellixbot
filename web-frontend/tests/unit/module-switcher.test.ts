@@ -174,12 +174,22 @@ describe('Tasks, Attendance & HRMS Module Switcher & 4-Layer Gate Logic', () => 
     assert.strictEqual(guestBilling.allowed, false);
     assert.strictEqual(guestBilling.reason, 'guest_excluded');
 
-    const personalBilling = evaluateRouteAccess({
+    const nonOwnerPersonalBilling = evaluateRouteAccess({
       href: '/billing',
       workspaceType: 'PERSONAL',
-      hasPermission: () => true,
+      isOwner: false,
+      hasPermission: () => false,
     });
-    assert.strictEqual(personalBilling.allowed, false);
-    assert.strictEqual(personalBilling.reason, 'personal_excluded');
+    assert.strictEqual(nonOwnerPersonalBilling.allowed, false);
+    assert.strictEqual(nonOwnerPersonalBilling.reason, 'permission_denied');
+
+    const ownerPersonalBilling = evaluateRouteAccess({
+      href: '/billing',
+      workspaceType: 'PERSONAL',
+      isOwner: true,
+      hasPermission: (k) => k === 'personal.billing.manage',
+    });
+    assert.strictEqual(ownerPersonalBilling.allowed, true);
+    assert.strictEqual(ownerPersonalBilling.section, 'Plan & Usage');
   });
 });

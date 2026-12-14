@@ -31,13 +31,20 @@ export default function BillingPage() {
 }
 
 function BillingPageInner() {
-  const { activeWorkspaceId, activeWorkspace, refreshContext } = useWorkspace();
+  const { activeWorkspaceId, activeWorkspace, hasPermission, refreshContext } = useWorkspace();
   const router = useRouter();
   const params = useSearchParams();
   const asked = params?.get('tab') as BillingTab | null;
   const initialTab: BillingTab = asked && TABS.includes(asked) ? asked : 'overview';
   if (!activeWorkspaceId) return <PageHeader title="Billing" />;
   if ((activeWorkspace?.type || '').toUpperCase() === 'PERSONAL') {
+    if (!activeWorkspace?.isOwner && !hasPermission('personal.billing.manage')) {
+      return (
+        <Notice tone="error">
+          Only the owner of this personal workspace can manage its plan and usage settings.
+        </Notice>
+      );
+    }
     return <PersonalBilling key={activeWorkspaceId} workspaceId={activeWorkspaceId} />;
   }
   return (

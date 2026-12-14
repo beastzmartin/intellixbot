@@ -88,6 +88,7 @@ const COMMAND_ICONS: Record<CommandItemId, React.ComponentType<{ className?: str
   'nav-people': Users,
   'nav-approvals': FileCheck2,
   'nav-reports': BarChart3,
+  'nav-analytics': BarChart3,
   'nav-alerts-wallet': BellRing,
   'nav-integrations': Plug,
   'nav-integrations-settings': SlidersHorizontal,
@@ -208,7 +209,12 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
       workspaceType: activeWorkspace?.type,
       memberType,
       isExternalClientOnly,
+      isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
+      enabledModules: activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
+      memberModuleAccess: activeWorkspace?.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
+      workplaceAvailable,
       hasPermission,
+      hasWorkplacePermission,
       isModuleVisible: (m) => isModuleEnabled(m as WorkspaceModuleKey),
     }).allowed;
 

@@ -59,7 +59,7 @@ describe('Billing permissions and personal workspaces (PostgreSQL)', () => {
     expect(details.body.error?.code || details.body.code).toBe('BILLING_ACTION_FORBIDDEN');
     expect((await fx.call(token, 'post', `/workspaces/${fx.wsA1Id}/billing/cancel`, { reason: 'x' })).status).toBe(403);
     expect((await fx.call(token, 'post', `/workspaces/${fx.wsA1Id}/billing/wallet/checkout`, { amountMinor: 10000 })).status).toBe(403);
-    expect((await fx.call(token, 'post', `/workspaces/${fx.wsA1Id}/billing/modular/seats`, { module: 'TASK_MANAGEMENT', userIds: [], assign: true })).status).toBe(403);
+    expect((await fx.call(token, 'post', `/workspaces/${fx.wsA1Id}/billing/modular/seats`, { module: 'TASK_MANAGEMENT', userIds: [fx.actors.level4Employee.id], assign: true })).status).toBe(403);
     expect((await fx.call(token, 'get', `/workspaces/${fx.wsA1Id}/billing/invoices/00000000-0000-0000-0000-000000000000/pdf`)).status).toBe(403);
     expect((await fx.call(token, 'post', `/workspaces/${fx.wsA1Id}/ai/billing/requests`, { kind: 'CREDITS', message: 'more please', creditsUsd: 5 })).status).toBe(403);
   });

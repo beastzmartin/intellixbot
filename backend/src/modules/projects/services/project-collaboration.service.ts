@@ -1,7 +1,7 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { storageProviderUnavailable } from '../../integrations/storage-errors';
-import { BadRequestException, Inject, Injectable, NotFoundException, Optional, HttpException, forwardRef } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, HttpException, forwardRef } from '@nestjs/common';
 import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -35,6 +35,7 @@ import {
   UpdateProjectCommentDto,
   ProjectActivityQueryDto,
   SaveProjectTemplateDto,
+  RequestProjectMembershipDto,
 } from '../dto/project.dto';
 
 const ALLOWED_FILE_EXTENSIONS = new Set([
@@ -370,6 +371,143 @@ export class ProjectCollaborationService {
     }
 
     return addedMembers;
+  }
+
+  /**
+   * Allows a regular workspace member with read-only visibility on a PUBLIC project
+   * to submit a membership request for project managers / owner to review via Add Members.
+   * Never auto-grants project editing permissions.
+   */
+  async requestMembership(
+    userId: string,
+    projectId: string,
+    dto: RequestProjectMembershipDto,
+  ) {
+    const evaluated = await this.access.assertProjectAction(userId, projectId, 'view');
+    const project = evaluated.project;
+    const visibility = this.access.normalizeVisibility(project?.visibility);
+
+    if (visibility !== 'PUBLIC') {
+      throw new ForbiddenException({
+        code: 'MEMBERSHIP_REQUEST_PUBLIC_ONLY',
+        message: 'Membership requests are only available on workspace-public projects.',
+      });
+    }
+
+    const wsMember = await this.prisma.workspaceMembership.findFirst({
+      where: { workspaceId: project.workspaceId, userId, status: 'ACTIVE' },
+      select: { memberType: true, role: { select: { key: true } }, user: { select: { displayName: true } } },
+    });
+    const mType = String(wsMember?.memberType || '').toUpperCase();
+    const roleKey = String(wsMember?.role?.key || '').toUpperCase();
+    if (
+      evaluated.isWorkspaceOwner ||
+      project.ownerId === userId ||
+      mType === 'GUEST' ||
+      roleKey === 'GUEST' ||
+      ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(mType)
+    ) {
+      throw new ForbiddenException({
+        code: 'MEMBERSHIP_REQUEST_FORBIDDEN',
+        message: 'Guests, external clients, and owners cannot request project contributor membership.',
+      });
+    }
+
+    const existingMember = await this.prisma.projectMember.findUnique({
+      where: { projectId_userId: { projectId, userId } },
+    });
+    if (existingMember) {
+      throw new BadRequestException({
+        code: 'ALREADY_PROJECT_MEMBER',
+        message: 'You are already a member of this project.',
+      });
+    }
+
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const recentRequest = await this.prisma.projectActivity.findFirst({
+      where: {
+        projectId,
+        actorId: userId,
+        activityType: 'project.membership_requested',
+        createdAt: { gte: since },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    const recentApproval = await this.prisma.projectMemberHistory.findFirst({
+      where: {
+        projectId,
+        userId,
+        action: 'ADDED',
+        ...(recentRequest ? { createdAt: { gte: recentRequest.createdAt } } : {}),
+      },
+    });
+    if (recentRequest && !recentApproval) {
+      return {
+        status: 'PENDING',
+        projectId,
+        requestedRole: dto.requestedRole || 'MEMBER',
+        requestedAt: recentRequest.createdAt.toISOString(),
+        alreadyRequested: true,
+      };
+    }
+
+    const requestedRole = dto.requestedRole || 'MEMBER';
+    await this.logProjectActivity({
+      workspaceId: project.workspaceId,
+      projectId,
+      actorId: userId,
+      activityType: 'project.membership_requested',
+      entityType: 'member',
+      entityId: userId,
+      newValue: requestedRole,
+      metadata: {
+        requestedRole,
+        note: dto.note?.trim() || null,
+        requesterName: wsMember?.user?.displayName || 'Workspace Member',
+      },
+    });
+
+    const managerRows = await this.prisma.projectMember.findMany({
+      where: { projectId, role: { in: ['OWNER', 'MANAGER'] } },
+      select: { userId: true },
+    });
+    const recipientIds = Array.from(
+      new Set([project.ownerId, ...managerRows.map((r) => r.userId)].filter((id) => id && id !== userId)),
+    );
+
+    if (typeof this.prisma.notification?.createMany === 'function' && recipientIds.length > 0) {
+      const requesterLabel = wsMember?.user?.displayName || 'A teammate';
+      await this.prisma.notification
+        .createMany({
+          data: recipientIds.map((recipientId) => ({
+            recipientUserId: recipientId,
+            actorId: userId,
+            actorName: requesterLabel,
+            workspaceId: project.workspaceId,
+            type: 'PROJECT_MEMBERSHIP_REQUEST',
+            category: 'PROJECT',
+            eventKey: 'project.membership_requested',
+            resourceType: 'PROJECT',
+            resourceId: projectId,
+            title: `${requesterLabel} requested access to ${project.name}`,
+            body: dto.note?.trim()
+              ? `Requested ${requestedRole} role: "${dto.note.trim()}"`
+              : `Requested ${requestedRole} contributor membership on this public project.`,
+            deepLink: `/projects/${projectId}?tab=people`,
+            sourceModule: 'projects',
+            priority: 'MEDIUM',
+          })),
+        })
+        .catch(() => undefined);
+    }
+
+    return {
+      status: 'PENDING',
+      projectId,
+      requestedRole,
+      requestedAt: new Date().toISOString(),
+      alreadyRequested: false,
+    };
   }
 
   async updateMemberRole(

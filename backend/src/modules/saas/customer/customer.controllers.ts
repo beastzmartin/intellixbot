@@ -78,6 +78,16 @@ class WalletAlertDto {
 export class BillingController {
   constructor(private readonly portal: PortalService, private readonly walletAlerts: WalletAlertService) {}
 
+  @Get('personal')
+  @ApiOperation({ summary: 'Personal workspace plan, usage limits, workspace quota and preferences (owner only)' })
+  personalOverview(@CurrentUser('id') u: string, @Param('workspaceId') w: string) {
+    return this.portal.personalOverview(u, w);
+  }
+  @Put('personal/consents')
+  @ApiOperation({ summary: 'Update notification consent preferences from personal workspace billing' })
+  setPersonalConsent(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: ConsentDto) {
+    return this.portal.updatePersonalConsent(u, w, d);
+  }
   @Get('wallet/alert') @ApiOperation({ summary: 'Low-balance alert for the workspace wallet (compared with the total balance)' })
   walletAlert(@CurrentUser('id') u: string, @Param('workspaceId') w: string) { return this.walletAlerts.get(u, w); }
   @Put('wallet/alert') @ApiOperation({ summary: 'Set, change or turn off the low-balance alert (billing.manage)' })
