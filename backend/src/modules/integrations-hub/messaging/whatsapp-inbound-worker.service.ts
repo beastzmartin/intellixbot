@@ -235,7 +235,18 @@ export class WhatsAppInboundWorkerService implements OnModuleInit, OnModuleDestr
         outcome = { status: 'IGNORED', note: admitted.note };
         if (admitted.channel && (await this.mayGuide(event, admitted.channel))) {
           channel = admitted.channel;
-          outcome.reply = { purpose: 'HELP', text: REPLIES.unlinked(`${WEB_URL()}/login`) };
+          const url = `${WEB_URL()}/login`;
+          const text = REPLIES.unlinked(url);
+          outcome.reply = {
+            purpose: 'HELP',
+            text,
+            interactive: {
+              kind: 'LINK',
+              bodyText: text.replace(`\n${url}`, ''),
+              link: { title: 'Open Intellix.Bot', url },
+              options: [],
+            },
+          };
         }
       }
     } catch (err: any) {

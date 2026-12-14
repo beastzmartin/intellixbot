@@ -32,6 +32,7 @@ import { WhatsAppAssistantPolicyService } from './whatsapp-assistant-policy.serv
 import { WhatsAppAssistantSendsService } from './whatsapp-assistant-sends.service';
 import { WhatsAppAssistantSettingsService } from './whatsapp-assistant-settings.service';
 import { WhatsAppAssistantDraftingService } from './whatsapp-assistant-drafting.service';
+import { offer } from './whatsapp-assistant-preview';
 import { WhatsAppAssistantQuotaService } from './whatsapp-assistant-quota.service';
 import { EligibleWorkspace, WhatsAppIdentityService } from './whatsapp-identity.service';
 import { MediaError, WhatsAppMediaService } from './whatsapp-media.service';
@@ -94,6 +95,7 @@ const HOLDABLE: ReadonlySet<string> = new Set([
   'EDIT',
   'GREETING',
   'MENU',
+  'BACK',
 ]);
 
 const say = (purpose: AssistantReplyPurpose, text: string): AssistantReplyDraft => ({
@@ -267,27 +269,15 @@ export class WhatsAppAssistantConversationService {
     current: EligibleWorkspace | null,
   ): Promise<EventOutcome> {
     if (event.replyId && !typed)
-      return {
-        status: 'PROCESSED',
-        note: 'OPTION_EXPIRED',
-        workspaceId: current?.id,
-        reply: say('STATUS', REPLIES.optionExpired),
-      };
+      return this.about(current, 'OPTION_EXPIRED', say('STATUS', REPLIES.optionExpired));
     switch (typed?.type) {
       case 'EMPTY':
         return {
+          ...this.about(current, 'UNSUPPORTED_TYPE', say('HELP', REPLIES.unsupported)),
           status: 'IGNORED',
-          note: 'UNSUPPORTED_TYPE',
-          workspaceId: current?.id,
-          reply: say('HELP', REPLIES.unsupported),
         };
       case 'HELP':
-        return {
-          status: 'PROCESSED',
-          note: 'HELP',
-          workspaceId: current?.id,
-          reply: say('HELP', REPLIES.help(current?.name ?? null)),
-        };
+        return this.about(current, 'HELP', say('HELP', REPLIES.help(current?.name ?? null)));
       case 'WORKSPACE':
         if (channel.kind === 'WORKSPACE')
           return this.done(
@@ -305,21 +295,13 @@ export class WhatsAppAssistantConversationService {
       case 'CANCEL':
         if (selection && typed.code === null) {
           await this.sessions.clearSelection(channel, userId);
-          return {
-            status: 'PROCESSED',
-            note: 'CANCELLED',
-            reply: say('STATUS', REPLIES.cancelled),
-          };
+          return this.about(current, 'CANCELLED', say('STATUS', REPLIES.cancelled));
         }
         if (typed.code === null) {
           const waiting = await this.sessions.awaiting(channel, userId);
           await this.sessions.stopAwaiting(channel, userId);
           if (waiting && waiting.for !== 'EDIT')
-            return {
-              status: 'PROCESSED',
-              note: 'CANCELLED',
-              reply: say('STATUS', REPLIES.cancelled),
-            };
+            return this.about(current, 'CANCELLED', say('STATUS', REPLIES.cancelled));
         }
         break;
       case 'RESET':
@@ -329,17 +311,13 @@ export class WhatsAppAssistantConversationService {
           this.sessions.stopAwaiting(channel, userId),
           this.drafts.withdrawAll(userId, channel),
         ]);
-        return { status: 'PROCESSED', note: 'RESET', reply: say('STATUS', REPLIES.reset) };
+        return this.about(current, 'RESET', say('STATUS', REPLIES.reset));
       case 'PICK': {
         // The list belongs to its own workspace, also after the person switched to another
         const refs = await this.sessions.tasks(channel, userId, typed.list);
         const home = refs && eligible.find((w) => w.id === refs.workspaceId);
         if (!home)
-          return {
-            status: 'PROCESSED',
-            note: 'OPTION_EXPIRED',
-            reply: say('STATUS', REPLIES.optionExpired),
-          };
+          return this.about(current, 'OPTION_EXPIRED', say('STATUS', REPLIES.optionExpired));
         return this.process(event, channel, userId, home, eligible.length > 1, typed);
       }
       case 'RESUME':
@@ -562,6 +540,8 @@ export class WhatsAppAssistantConversationService {
     const tapped = Boolean(event.replyId);
     const awaiting = tapped ? null : await this.sessions.awaiting(channel, userId);
     if (!tapped) route = await this.inContext(event, channel, userId, route, awaiting);
+    // A tap says what it is about, so the question asked before no longer waits for free text
+    else await this.sessions.stopAwaiting(channel, userId);
 
     const view = await this.show(place, route, several);
     if (view) return this.done(route.type, workspace, view);
@@ -608,7 +588,7 @@ export class WhatsAppAssistantConversationService {
     if (route.type === 'TASK_REF' || route.type === 'PICK')
       return this.existing(place, input, route);
     const result = await handler.handle(input);
-    if (awaiting && content) await this.sessions.stopAwaiting(channel, userId);
+    if (awaiting) await this.sessions.stopAwaiting(channel, userId);
     if (result && 'delegate' in result) {
       const answer = result.delegate;
       if (answer.type === 'TASK_REF') return this.existing(place, input, answer);
@@ -745,7 +725,7 @@ export class WhatsAppAssistantConversationService {
   ): Promise<EventOutcome | null> {
     const voice = this.isVoice(event);
     const type = voice ? 'CONTENT' : typed?.type;
-    if (typed?.type === 'EDIT' && !typed.text) return null;
+    if (typed?.type === 'EDIT' && (!typed.text || event.replyId)) return null;
     if (type !== 'CONTENT' && type !== 'EDIT') return null;
     if (
       voice
@@ -859,6 +839,36 @@ export class WhatsAppAssistantConversationService {
     workspace: EligibleWorkspace,
     reply: AssistantReplyDraft | null,
   ): EventOutcome {
-    return { status: 'PROCESSED', note, workspaceId: workspace.id, reply };
+    return {
+      status: 'PROCESSED',
+      note,
+      workspaceId: workspace.id,
+      reply: reply && this.withNext(workspace, reply),
+    };
+  }
+
+  /** Like `done`, for answers that are also given before a workspace was chosen. */
+  private about(
+    workspace: EligibleWorkspace | null,
+    note: string,
+    reply: AssistantReplyDraft,
+  ): EventOutcome {
+    return workspace
+      ? this.done(note, workspace, reply)
+      : { status: 'PROCESSED', note, reply: offer(reply, ['menu']) };
+  }
+
+  /** No answer is a dead end: one without choices of its own gets the steps this person can take next. */
+  private withNext(workspace: EligibleWorkspace, reply: AssistantReplyDraft): AssistantReplyDraft {
+    if (reply.awaits) return offer(reply, ['menu']);
+    const can = workspace.capabilities;
+    const create = !this.drafting()
+      ? []
+      : can.createTask
+        ? (['new-task'] as const)
+        : can.createIdea
+          ? (['new-idea'] as const)
+          : [];
+    return offer(reply, [...create, 'tasks', 'menu']);
   }
 }

@@ -26,9 +26,14 @@ import {
   askChoice,
   changePreview,
   Choice,
+  draftList,
   DRAFT_REPLIES,
+  ideaEdit,
   ideaPreview,
   IdeaDraft,
+  incomplete,
+  offer,
+  quickEdits,
   readableDue,
   Rendered,
   taskNotes,
@@ -132,7 +137,12 @@ const say = (purpose: AssistantReplyPurpose, text: string): AssistantReplyDraft 
   purpose,
   text,
 });
-const textOnly = (text: string): Rendered => ({ text, interactive: null });
+/** The answer to come is one tap away: the draft is shown again, or its result once it has one. */
+const checking = (code: string): AssistantReplyDraft =>
+  offer(say('STATUS', DRAFT_REPLIES.checking), [
+    { id: `d:${code}:show`, title: tr('Check status', 'स्थिति देखें', 'Status dekhein') },
+    'menu',
+  ]);
 const isChange = (type: string): boolean => type === 'TASK_COMPLETE' || type === 'TASK_START';
 const channelKey = (c: AssistantChannelContext): string =>
   c.kind === 'PLATFORM' ? `platform:${c.receiverPhoneId}` : `conn:${c.connectionId}`;
@@ -201,7 +211,9 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
         return this.newContent(input);
       case 'ACK': {
         const open = await this.open(input);
-        return open.length === 1 ? say('CLARIFY', DRAFT_REPLIES.notConfirmed(open[0].code)) : null;
+        return open.length === 1
+          ? this.remind(open[0], DRAFT_REPLIES.notConfirmed(open[0].code))
+          : null;
       }
       case 'RESUME':
         return this.resume(input);
@@ -216,10 +228,10 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     const target = await this.target(input);
     if ('text' in target) return target;
     if (input.command === 'STATUS') return this.describe(target);
-    if (target.state === 'EXECUTING') return say('STATUS', DRAFT_REPLIES.checking);
+    if (target.state === 'EXECUTING') return checking(target.code);
     // A bare answer typed before this version was shown belongs to something else. A code proves it was seen.
     if (!input.code && this.before(input, target.promptedAt)) {
-      return say('CLARIFY', DRAFT_REPLIES.answeredTooEarly(target.code));
+      return this.remind(target, DRAFT_REPLIES.answeredTooEarly(target.code));
     }
     if (input.command === 'CANCEL') return this.cancel(target, input);
     if (input.command === 'EDIT') return this.edit(target, input, input.text);
@@ -228,7 +240,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     if (input.command === 'CONFIRM' || input.number === 1) return this.confirm(target, input);
     if (input.number === 2) return this.cancel(target, input);
     if (input.number === 3 && target.type === 'IDEA_CREATE') return this.toTask(target, input);
-    return say('CLARIFY', DRAFT_REPLIES.oneOrTwo(target.code));
+    return this.remind(target, DRAFT_REPLIES.oneOrTwo(target.code));
   }
 
   // ---- which draft is meant --------------------------------------------------------------------------------------
@@ -266,12 +278,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     }
     const open = await this.open(input);
     if (open.length === 1) return open[0];
-    if (open.length > 1) {
-      return say(
-        'CLARIFY',
-        DRAFT_REPLIES.whichDraft(open.map((a) => ({ code: a.code, title: this.titleOf(a) }))),
-      );
-    }
+    if (open.length > 1) return this.several(open, 'whichDraft');
     // Nothing is open: a repeated "1" gets the stored result, an answer that came too late is told so
     const latest = await this.prisma.whatsAppAssistantAction.findFirst({
       where: {
@@ -284,6 +291,24 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     });
     if (!latest) return say('STATUS', REPLIES.nothingWaiting);
     return latest.state === 'EXECUTING' ? latest : this.describe(latest);
+  }
+
+  private several(
+    open: WhatsAppAssistantAction[],
+    why: 'whichDraft' | 'tooMany',
+  ): AssistantReplyDraft {
+    const list = open.map((a) => ({ code: a.code, title: this.titleOf(a) }));
+    const text = DRAFT_REPLIES[why](list);
+    return { ...say('CLARIFY', text), interactive: draftList(text.split('\n')[0], list) };
+  }
+
+  /** A remark about an open draft, with that draft's own buttons. */
+  private remind(a: WhatsAppAssistantAction, text: string): AssistantReplyDraft {
+    const shown = parseJson<AssistantInteractivePayload | null>(a.promptInteractive, null);
+    return {
+      ...say('CLARIFY', text),
+      ...(shown ? { interactive: { ...shown, bodyText: text } } : {}),
+    };
   }
 
   private isOpen = (a: WhatsAppAssistantAction): boolean =>
@@ -322,10 +347,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
         intent = 'UNCLEAR';
     }
     if (open.length >= MAX_OPEN_DRAFTS) {
-      return say(
-        'CLARIFY',
-        DRAFT_REPLIES.tooMany(open.map((a) => ({ code: a.code, title: this.titleOf(a) }))),
-      );
+      return this.several(open, 'tooMany');
     }
     const denied = this.denied(intent, input.capabilities, input.workspaceName);
     if (denied) return denied;
@@ -511,7 +533,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
         state: 'NEEDS_INPUT',
         draft,
         choice: null,
-        prompt: (code) => textOnly(DRAFT_REPLIES.needsChange(checked.title, problems, code)),
+        prompt: (code) => incomplete(checked.title, problems, code),
       };
     }
     // Everything that will be saved must fit in one message. Cutting the preview would hide part of the task.
@@ -688,11 +710,14 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     input: AssistantInput,
     change: string,
   ): Promise<AssistantReplyDraft> {
-    if (!change)
+    if (!change) {
+      const text = DRAFT_REPLIES.whatToChange(a.code);
       return {
-        ...say('CLARIFY', DRAFT_REPLIES.whatToChange(a.code)),
+        ...say('CLARIFY', text),
         awaits: { for: 'EDIT', code: a.code },
+        interactive: a.type === 'TASK_CREATE' ? quickEdits(a.code) : ideaEdit(text, a.code),
       };
+    }
     const workspace = await this.workspaceOf(a);
     if (!workspace) return this.lost(a, input);
     if (a.type === 'UNDECIDED' || isChange(a.type)) return this.prompt(a);
@@ -719,6 +744,8 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
       );
       if (step) return 'state' in step ? this.save(a, input, instruction, step) : step;
     }
+    // A ready-made change that does not fit this draft is not worth an AI call
+    if (input.kind === 'INTERACTIVE') return this.prompt(a);
     const step = await this.draft(
       stored.idea ? 'IDEA' : 'TASK',
       a.userId,
@@ -830,10 +857,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     if (done) return this.describe(done);
     const open = await this.open(input);
     if (open.length >= MAX_OPEN_DRAFTS) {
-      return say(
-        'CLARIFY',
-        DRAFT_REPLIES.tooMany(open.map((a) => ({ code: a.code, title: this.titleOf(a) }))),
-      );
+      return this.several(open, 'tooMany');
     }
     const [first] = tasks;
     const change = { verb, taskId: first.id, title: first.title, ref: first.ref };
@@ -978,12 +1002,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
 
   private async resume(input: AssistantInput): Promise<AssistantReplyDraft> {
     const open = await this.open(input);
-    if (open.length > 1) {
-      return say(
-        'CLARIFY',
-        DRAFT_REPLIES.whichDraft(open.map((a) => ({ code: a.code, title: this.titleOf(a) }))),
-      );
-    }
+    if (open.length > 1) return this.several(open, 'whichDraft');
     if (open.length === 1) return this.describe(open[0]);
     const a = await this.prisma.whatsAppAssistantAction.findFirst({
       where: {
@@ -1069,8 +1088,7 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
     const now = await this.prisma.whatsAppAssistantAction.findUniqueOrThrow({
       where: { id: a.id },
     });
-    if (!claim.count)
-      return now.state === 'EXECUTING' ? say('STATUS', DRAFT_REPLIES.checking) : this.describe(now);
+    if (!claim.count) return now.state === 'EXECUTING' ? checking(now.code) : this.describe(now);
     return this.execute(now);
   }
 
@@ -1207,35 +1225,32 @@ export class WhatsAppAssistantDraftingService implements AssistantInputHandler {
             : DRAFT_REPLIES.taskStarted(item),
         );
       case 'CREATED':
-        return say(
-          'ACTION_RESULT',
-          a.resultType === 'TASK' ? DRAFT_REPLIES.taskCreated(item) : DRAFT_REPLIES.ideaSaved(item),
-        );
+        return a.resultType === 'TASK'
+          ? say('ACTION_RESULT', DRAFT_REPLIES.taskCreated(item))
+          : offer(say('ACTION_RESULT', DRAFT_REPLIES.ideaSaved(item)), [
+              'new-idea',
+              'ideas',
+              'menu',
+            ]);
       case 'APPROVAL_PENDING':
         return say(
           'ACTION_RESULT',
           change ? DRAFT_REPLIES.changePending(item) : DRAFT_REPLIES.approvalPending(item),
         );
       case 'EXECUTING':
-        return say('STATUS', DRAFT_REPLIES.checking);
+        return checking(a.code);
       case 'CANCELLED':
         return say('STATUS', change ? REPLIES.cancelledChange : REPLIES.cancelled);
       case 'FAILED':
-        return say(
-          'ERROR',
-          a.error === 'WORKSPACE_NOT_AVAILABLE'
-            ? DRAFT_REPLIES.noLongerAllowed
-            : change
-              ? DRAFT_REPLIES.changeFailed(a.error, item.link)
-              : DRAFT_REPLIES.failed(a.error),
-        );
+        if (a.error === 'WORKSPACE_NOT_AVAILABLE')
+          return say('ERROR', DRAFT_REPLIES.noLongerAllowed);
+        return change
+          ? say('ERROR', DRAFT_REPLIES.changeFailed(a.error, item.link))
+          : offer(say('ERROR', DRAFT_REPLIES.failed(a.error)), ['resume', 'menu']);
       default:
-        return say(
-          'STATUS',
-          change
-            ? DRAFT_REPLIES.expiredChange(this.titleOf(a))
-            : DRAFT_REPLIES.expired(this.titleOf(a)),
-        );
+        return change
+          ? say('STATUS', DRAFT_REPLIES.expiredChange(this.titleOf(a)))
+          : offer(say('STATUS', DRAFT_REPLIES.expired(this.titleOf(a))), ['resume', 'menu']);
     }
   }
 

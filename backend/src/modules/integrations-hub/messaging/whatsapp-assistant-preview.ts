@@ -6,7 +6,7 @@ import type {
 } from '../../tasks/ai/ai-task-drafting';
 import { dateLocale, tr } from './whatsapp-assistant-language';
 import { plainName } from './whatsapp-assistant-router';
-import type { AssistantInteractivePayload } from './whatsapp-assistant.types';
+import type { AssistantInteractivePayload, AssistantReplyDraft } from './whatsapp-assistant.types';
 
 export interface IdeaDraft {
   title: string;
@@ -118,6 +118,116 @@ export interface Rendered {
   interactive: AssistantInteractivePayload | null;
 }
 
+const MENU = {
+  'new-task': () => tr('Create task', 'टास्क बनाएँ', 'Task banayein'),
+  tasks: () => tr('My tasks', 'मेरे टास्क', 'Mere tasks'),
+  today: () => tr("Today's priorities", 'आज के काम', 'Aaj ke kaam'),
+  overdue: () => tr('Overdue tasks', 'समय निकल चुके टास्क', 'Overdue tasks'),
+  'new-idea': () => tr('Capture idea', 'आइडिया लिखें', 'Idea likhein'),
+  ideas: () => tr('My ideas', 'मेरे आइडिया', 'Mere ideas'),
+  workspace: () => tr('Switch workspace', 'वर्कस्पेस बदलें', 'Workspace badlein'),
+  help: () => tr('Help and commands', 'मदद', 'Help'),
+  resume: () => tr('Open draft again', 'ड्राफ्ट फिर खोलें', 'Draft phir kholein'),
+  menu: () => tr('Menu', 'मेनू', 'Menu'),
+} satisfies Record<string, () => string>;
+export type MenuItem = keyof typeof MENU;
+/** A command that shows something or asks a question. None of them changes data, so an old button is harmless. */
+export const menuOption = (id: MenuItem): { id: string; title: string } => ({
+  id: `m:${id}`,
+  title: MENU[id](),
+});
+
+const choose = () => tr('Choose', 'चुनें', 'Chunein');
+
+/** The same message with buttons for what usually comes next. The text stays as it is: every button can be typed. */
+export function offer(
+  reply: AssistantReplyDraft,
+  options: Array<MenuItem | { id: string; title: string }>,
+): AssistantReplyDraft {
+  if (reply.interactive || !options.length) return reply;
+  return {
+    ...reply,
+    interactive: {
+      kind: 'BUTTONS',
+      bodyText: reply.text,
+      listButton: choose(),
+      options: options.slice(0, 3).map((o) => (typeof o === 'string' ? menuOption(o) : o)),
+    },
+  };
+}
+
+/** Several drafts are open: tapping one shows it again with its own answers. */
+export const draftList = (
+  heading: string,
+  open: ReadonlyArray<{ code: string; title: string }>,
+): AssistantInteractivePayload => ({
+  kind: 'LIST',
+  bodyText: heading,
+  listButton: tr('Choose a draft', 'ड्राफ्ट चुनें', 'Draft chunein'),
+  options: open.map((d) => ({ id: `d:${d.code}:show`, title: d.title, description: d.code })),
+});
+
+const back = (code: string) => ({
+  id: `d:${code}:show`,
+  title: tr('Back to draft', 'ड्राफ्ट पर वापस', 'Draft par wapas'),
+});
+
+/** The usual corrections of a task draft, one tap each. Anything else is typed. */
+export function quickEdits(code: string): AssistantInteractivePayload {
+  const due = tr('Deadline', 'समय सीमा', 'Deadline');
+  const priority = tr('Priority', 'प्राथमिकता', 'Priority');
+  const other = tr('Other', 'और', 'Aur');
+  const row = (what: string, title: string, section: string) => ({
+    id: `d:${code}:e-${what}`,
+    title,
+    section,
+  });
+  return {
+    kind: 'LIST',
+    bodyText: tr(
+      'What should change? Choose below, or type it, for example: deadline Friday 5 pm',
+      'क्या बदलना है? नीचे से चुनें या लिखें, जैसे: deadline Friday 5 pm',
+      'Kya badalna hai? Neeche se chunein ya likhein, jaise: deadline Friday 5 pm',
+    ),
+    listButton: tr('Choose a change', 'बदलाव चुनें', 'Badlaav chunein'),
+    options: [
+      row('today', tr('Due today', 'आज तक', 'Aaj tak'), due),
+      row('tomorrow', tr('Due tomorrow', 'कल तक', 'Kal tak'), due),
+      row('nodue', tr('No deadline', 'कोई समय सीमा नहीं', 'Koi deadline nahi'), due),
+      row('urgent', tr('Urgent', 'बहुत ज़रूरी', 'Urgent'), priority),
+      row('high', tr('High', 'ज़्यादा', 'High'), priority),
+      row('medium', tr('Medium', 'सामान्य', 'Medium'), priority),
+      row('low', tr('Low', 'कम', 'Low'), priority),
+      row('me', tr('Assign to me', 'मुझे दें', 'Mujhe dein'), other),
+      { ...back(code), section: other },
+    ],
+  };
+}
+
+/** An idea has little to choose from, so its changes are typed. */
+export const ideaEdit = (text: string, code: string): AssistantInteractivePayload => ({
+  kind: 'BUTTONS',
+  bodyText: text,
+  options: [back(code)],
+});
+
+/** A draft that cannot be created yet: add what is missing, or drop it. */
+export function incomplete(title: string, problems: string[], code: string): Rendered {
+  const text = DRAFT_REPLIES.needsChange(title, problems, code);
+  return {
+    text,
+    interactive: {
+      kind: 'BUTTONS',
+      bodyText: text.split('\n').slice(0, -1).join('\n'),
+      listButton: choose(),
+      options: [
+        { id: `d:${code}:edit`, title: tr('Edit details', 'बदलें', 'Badlein') },
+        { id: `d:${code}:no`, title: tr('Cancel', 'रद्द करें', 'Cancel karein') },
+      ],
+    },
+  };
+}
+
 export type ConfirmKind = 'TASK' | 'IDEA' | 'COMPLETE' | 'START';
 
 /**
@@ -171,6 +281,14 @@ export function withAnswers(
     interactive: {
       kind: 'BUTTONS',
       bodyText: body,
+      listButton: choose(),
+      footer: change
+        ? tr('Valid for 15 minutes', '15 मिनट तक मान्य', '15 minute tak valid')
+        : tr(
+            'Type a change to edit · valid for 15 minutes',
+            'बदलाव लिखकर भेजें · 15 मिनट तक मान्य',
+            'Badlaav likhkar bhejein · 15 minute tak valid',
+          ),
       options: [
         { id: `d:${code}:ok`, title: yes },
         ...(asTask
@@ -190,7 +308,7 @@ export function askChoice(question: string, options: Choice['options'], code: st
     text: DRAFT_REPLIES.question(question, options, code),
     interactive: {
       kind: options.length <= 3 && options.every((o) => o.label.length <= 20) ? 'BUTTONS' : 'LIST',
-      listButton: tr('Choose', 'चुनें', 'Chunein'),
+      listButton: choose(),
       bodyText: question,
       options: options.map((o, i) => {
         const [name, detail] = o.label.split(/ \((.+)\)$/);

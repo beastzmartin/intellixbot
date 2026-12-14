@@ -402,6 +402,37 @@ jest.setTimeout(180_000);
       expect(sent).toEqual([]);
     });
 
+    it('two webhooks for one message: answered once, with the proven words, whichever copy is first', async () => {
+      for (const handledFirst of [false, true]) {
+        await prisma.whatsAppInboundEvent.deleteMany();
+        sent.length = 0;
+        const m = text(PHONE.ben, 'help');
+        const forged = payload(PLATFORM_ID, [{ ...m, text: { body: 'STOP' } }]);
+        const real = payload(PLATFORM_ID, [m]);
+        expect((await post('', forged)).status).toBe(200);
+        // The sweep may already have put the unproven copy aside
+        if (handledFirst)
+          await worker.processConversation({
+            connectionId: null,
+            phoneNumberId: PLATFORM_ID,
+            fromPhone: PHONE.ben,
+          });
+        expect(sent).toEqual([]);
+        for (let i = 0; i < 2; i++) await post(`/platform/${URL_KEY}`, real);
+        await post('', forged);
+        await jobs.drain();
+        expect(sent).toHaveLength(1);
+        expect(await prisma.whatsAppInboundEvent.findMany()).toMatchObject([
+          {
+            authenticity: 'URL_KEY',
+            processStatus: 'PROCESSED',
+            processNote: 'HELP',
+            text: 'help',
+          },
+        ]);
+      }
+    });
+
     it('accepts the keyed URL, echoes the provider check there, and answers the exact sender number', async () => {
       const r = await request(app.getHttpServer()).get(
         `/api/v1/integrations/webhooks/whatsapp/platform/${URL_KEY}?echo=true&challange=HUSC5B`,

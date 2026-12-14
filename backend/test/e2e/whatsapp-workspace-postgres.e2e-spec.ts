@@ -33,6 +33,7 @@ const sent: Array<{
   ids: string[];
   titles: string[];
   quotes?: string;
+  raw: any;
 }> = [];
 /** The provider answers a button message with this status instead of sending it. */
 let refuseButtons = 0;
@@ -54,7 +55,11 @@ const stub = http.createServer((req, res) => {
     if (j.type)
       sent.push({
         to: j.to,
-        body: j.text?.body ?? j.interactive?.body.text,
+        // What the person reads, header and footer included
+        body:
+          j.text?.body ??
+          [j.interactive?.header?.text, j.interactive?.body.text].filter(Boolean).join('\n'),
+        raw: j,
         type: j.type,
         via: req.url?.startsWith('/graph') ? 'WORKSPACE' : 'PLATFORM',
         ids: options.map((o) => o.id),
@@ -476,7 +481,16 @@ jest.setTimeout(180_000);
         'My ideas',
         'Help and commands',
       ]);
-      expect(await say(ANA, 'hello')).toMatch(/^\*Acme Corp\*\nWhat would you like/);
+      expect(await say(ANA, 'hello')).toMatch(/^Acme Corp\nWhat would you like/);
+      // Grouped, with a header and a footer
+      expect(
+        sent[0].raw.interactive.action.sections.map((x: any) => [x.title, x.rows.length]),
+      ).toEqual([
+        ['Tasks', 4],
+        ['Ideas', 2],
+        ['More', 1],
+      ]);
+      expect(sent[0].raw.interactive.footer.text).toBe('Or just type what you need');
       expect(structured).not.toHaveBeenCalled();
     });
 
@@ -547,6 +561,99 @@ jest.setTimeout(180_000);
         expect(instruction).toContain(words);
     });
 
+    it('changes a draft by tapping only, without AI and without using up the daily limit', async () => {
+      await say(ANA, 'task fix it');
+      const used = async () => (await prisma.whatsAppAssistantUsage.findMany()).length;
+      const before = await used();
+      const list = await tap(ANA, button(/Edit/));
+      expect(list!.raw.interactive.type).toBe('list');
+      expect(list!.titles).toEqual([
+        'Due today',
+        'Due tomorrow',
+        'No deadline',
+        'Urgent',
+        'High',
+        'Medium',
+        'Low',
+        'Assign to me',
+        'Back to draft',
+      ]);
+      expect((await tap(ANA, button(/Back to draft/)))!.body).toContain('Review task');
+      expect((await tap(ANA, button(/Urgent/, list!)))!.body).toContain('Priority: Urgent');
+      await tap(ANA, button(/Edit/));
+      const p = await tap(ANA, button(/No deadline/));
+      expect(p!.body).toMatch(/Due: No due date[\s\S]*Priority: Urgent/);
+      expect(await used()).toBe(before);
+      expect([calls('whatsapp_intent'), calls('task_drafts')]).toEqual([0, 1]);
+      // The tap answered the question, so new words are new work and not a change of an old draft
+      expect((await tap(ANA, button(/Confirm/)))!.titles).toEqual([
+        'Create task',
+        'My tasks',
+        'Menu',
+      ]);
+      intent = 'OTHER';
+      expect(await say(ANA, 'what can you do')).not.toContain('not a current draft');
+    });
+
+    it('a long draft is still answered by tapping, and shows every word', async () => {
+      const long = 'Check every screen with care. '.repeat(45).trim();
+      tasks = () => [
+        task({
+          description: long.slice(0, 690),
+          checklist: Array(8)
+            .fill('y'.repeat(90))
+            .map((x, i) => `${i}${x}`),
+        }),
+      ];
+      const body = await say(ANA, 'task fix it');
+      expect([...body!].length).toBeGreaterThan(1024);
+      expect(sent[0].raw.interactive.type).toBe('list');
+      expect(sent[0].titles).toEqual(['Confirm & create', 'Edit details', 'Cancel']);
+      expect((await tap(ANA, button(/Confirm/)))!.body).toContain('Task created');
+      expect(await count()).toEqual([1, 0]);
+    });
+
+    it('several open drafts: tap one to see it again', async () => {
+      await say(ANA, 'task fix it');
+      tasks = () => [task({ title: 'Second' })];
+      await say(ANA, 'task second');
+      expect(await say(ANA, 'yes')).toContain('2 drafts waiting');
+      expect(sent[2].titles).toEqual(['Fix login bug', 'Second']);
+      const shown = await tap(ANA, sent[2].ids[1]);
+      expect(shown!.body).toContain('Title: Second');
+      await tap(ANA, button(/Confirm/, shown!));
+      expect(await prisma.task.findMany({ select: { title: true } })).toEqual([
+        { title: 'Second' },
+      ]);
+    });
+
+    it('no answer is a dead end', async () => {
+      await say(ANA, 'my tasks');
+      expect(sent[0].titles).toEqual(['Create task', 'My tasks', 'Menu']);
+      await tap(ANA, button(/Create task/));
+      expect(sent[1].titles).toEqual(['Menu']);
+      expect((await tap(ANA, button(/Menu/)))!.body).toContain('What would you like');
+      expect((await tap(ANA, 'd:Z9Z9:ok'))!.titles).toEqual(['Create task', 'My tasks', 'Menu']);
+      await say(IVY, 'help');
+      expect(sent.at(-1)!.titles).not.toContain('Create task');
+      await say(ANA, 'task fix it');
+      await prisma.whatsAppAssistantAction.updateMany({
+        data: { expiresAt: new Date(Date.now() - 1000), state: 'EXPIRED' },
+      });
+      await say(ANA, 'yes');
+      expect(sent.at(-1)!.titles).toEqual(['Open draft again', 'Menu']);
+      expect((await tap(ANA, button(/Open draft/)))!.body).toContain('Title: Fix login bug');
+    });
+
+    it('an unknown number gets one hint with a button that opens the app', async () => {
+      await say('14155559999', 'hi');
+      expect(sent[0].raw.interactive).toMatchObject({
+        type: 'cta_url',
+        action: { parameters: { url: 'https://app.test/login' } },
+      });
+      expect(sent[0].raw.interactive.body.text).not.toContain('https://');
+    });
+
     it('turns an idea into a task draft of its own; nothing is saved before its confirmation', async () => {
       await say(ANA, 'idea automated follow-ups');
       expect(sent[0].titles).toEqual(['Save idea', 'Create as task', 'Cancel']);
@@ -589,7 +696,17 @@ jest.setTimeout(180_000);
         ).WhatsAppAssistantReplyService,
         { strict: false },
       );
+      // One refusal may be about that one message, so the next one is tried with buttons again
+      refuseButtons = 0;
+      await say(ANA, 'menu');
+      expect(sent[1].type).toBe('interactive');
+      refuseButtons = 400;
+      for (let i = 0; i < 3; i++) await say(ANA, 'menu');
+      refuseButtons = 0;
+      await say(ANA, 'menu');
+      expect(sent.slice(2).map((s) => s.type)).toEqual(['text', 'text', 'text', 'text']);
       replies.interactiveOffUntil.clear();
+      sent.length = 1;
       // An unclear failure is never followed by a second message
       refuseButtons = 500;
       await send(ANA, { type: 'text', text: { body: 'menu' } });
@@ -610,10 +727,10 @@ jest.setTimeout(180_000);
       const ask = await tap(ANA, button(/Start/));
       expect(ask).toMatchObject({ titles: ['Confirm', 'Cancel'] });
       expect(await category(id)).toBe('NOT_STARTED');
-      expect((await tap(ANA, button(/Confirm/)))!.body).toContain('*Task started*\nJob 2');
+      expect((await tap(ANA, button(/Confirm/)))!.body).toContain('Task started\nJob 2');
       expect(await category(id)).toBe('ACTIVE');
       await say(ANA, 'mark job 2 as done');
-      expect((await tap(ANA, button(/Confirm/)))!.body).toContain('*Task completed*\nJob 2');
+      expect((await tap(ANA, button(/Confirm/)))!.body).toContain('Task completed\nJob 2');
       expect(await category(id)).toBe('DONE');
       expect(structured).not.toHaveBeenCalled();
     });

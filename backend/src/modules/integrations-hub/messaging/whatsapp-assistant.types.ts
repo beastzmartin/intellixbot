@@ -25,11 +25,17 @@ export type AssistantReplyPurpose =
   'WORKSPACE_PROMPT' | 'DRAFT_PREVIEW' | 'CLARIFY' | 'ACTION_RESULT' | 'STATUS' | 'HELP' | 'ERROR';
 
 export interface AssistantInteractivePayload {
-  kind: 'BUTTONS' | 'LIST';
+  /** LINK is one button that opens a web page; it has no options. */
+  kind: 'BUTTONS' | 'LIST' | 'LINK';
+  /** A first line in *bold* becomes the header of the message. */
   bodyText: string;
-  /** Label that opens a LIST. */
+  /** The small grey line under the body. */
+  footer?: string;
+  /** Label that opens a LIST, and of BUTTONS whose body is so long that only a list can carry it. */
   listButton?: string;
-  options: Array<{ id: string; title: string; description?: string }>;
+  link?: { title: string; url: string };
+  /** Rows with the same `section` stand together under that title. */
+  options: Array<{ id: string; title: string; description?: string; section?: string }>;
 }
 
 export interface AssistantOutboundIntent {

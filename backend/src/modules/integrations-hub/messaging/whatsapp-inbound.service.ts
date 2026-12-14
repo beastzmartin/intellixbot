@@ -237,9 +237,40 @@ export class WhatsAppInboundService {
       skipDuplicates: true,
     });
     const duplicates = events.length - res.count;
-    this.logger.log(`WhatsApp webhook: ${res.count} stored, ${duplicates} duplicate(s)`);
-    if (res.count && authenticity !== 'UNSIGNED') await this.queue(events, scope?.connectionId ?? null);
+    const confirmed = duplicates && authenticity !== 'UNSIGNED' ? await this.confirm(events, authenticity) : 0;
+    this.logger.log(
+      `WhatsApp webhook: ${res.count} stored, ${duplicates} duplicate(s)${confirmed ? `, ${confirmed} now verified` : ''}`,
+    );
+    if ((res.count || confirmed) && authenticity !== 'UNSIGNED') await this.queue(events, scope?.connectionId ?? null);
     return { stored: res.count, duplicates };
+  }
+
+  /**
+   * The provider may deliver one message through two webhooks, and the unproven copy can arrive first. The proven
+   * copy then replaces it completely, because the first one could say anything. Nothing was done with it until now:
+   * unsigned events are never acted on, and a worker that holds one loses its claim and changes nothing.
+   */
+  private async confirm(events: ParsedInboundEvent[], authenticity: InboundAuthenticity): Promise<number> {
+    let confirmed = 0;
+    for (const e of events) {
+      if (e.kind !== 'MESSAGE') continue;
+      const r = await this.prisma.whatsAppInboundEvent.updateMany({
+        where: { providerEventId: e.providerEventId, authenticity: 'UNSIGNED', connectionId: null },
+        data: {
+          ...e,
+          authenticity,
+          processStatus: 'RECEIVED',
+          processNote: null,
+          processedAt: null,
+          attempts: 0,
+          nextAttemptAt: null,
+          lockedBy: null,
+          lockedAt: null,
+        },
+      });
+      confirmed += r.count;
+    }
+    return confirmed;
   }
 
   /** One job per conversation. Losing this step is safe: the worker's sweep finds stored events without a job. */

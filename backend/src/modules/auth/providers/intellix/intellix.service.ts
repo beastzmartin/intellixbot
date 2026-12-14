@@ -967,7 +967,8 @@ export class IntellixService {
       clearTimeout(timeout);
       const responseBody = await response.json().catch(() => null);
 
-      if (response.ok) {
+      // An error can also arrive with HTTP 200; such a message was not sent
+      if (response.ok && !responseBody?.error) {
         const messageId = responseBody?.messages?.[0]?.id
           ? String(responseBody.messages[0].id)
           : undefined;

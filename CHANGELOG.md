@@ -95,7 +95,19 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
-### Added — WhatsApp conversational workspace 3.0 (`DEC-368`, 2026-12-14, not deployed)
+### Added — WhatsApp assistant: tap through the whole conversation (`DEC-370`, 2026-12-14)
+
+- Headers, footers and grouped lists; ready-made edits for a task draft; next steps under every answer; a list to pick one of several drafts; a button that opens the app for unknown numbers.
+- Long previews keep their buttons (sent as a list).
+
+### Fixed — WhatsApp assistant (`DEC-370`)
+
+- Messages that got no answer: the provider delivers each one through two webhooks, and when the copy without a key came first, the proven copy was dropped as a duplicate. The proven copy now replaces it and is answered once.
+- One refused button message no longer turns buttons off for an hour; three in a row do.
+- An error that arrives with HTTP 200 is no longer counted as sent.
+- After tapping "Edit details" and answering, the next message is no longer read as a change of the old draft.
+
+### Added — WhatsApp conversational workspace 3.0 (`DEC-368`, 2026-12-14, live)
 
 - Personal greeting with real task counts, menu, task lists with pages, task details and my ideas.
 - Start and complete existing tasks after a confirmation; approvals, proof and permissions apply as in the app.

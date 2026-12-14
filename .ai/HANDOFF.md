@@ -1,9 +1,8 @@
-# AI Agent Handoff Brief — 2026-12-14 (WhatsApp conversational workspace 3.0, `DEC-368`)
+# AI Agent Handoff Brief — 2026-12-14 (WhatsApp assistant: tap-through flow, `DEC-370`)
 
-- **State**: on `feat/whatsapp-workspace-3`, on top of `main`. Not merged, not deployed. Read `docs/architecture/WHATSAPP_WORKSPACE_3.md`.
-- **Migration** waiting: `20270123000000_whatsapp_conversational_workspace` (additive).
-- **Also not deployed**: the no-pricing change `777a090` on `main`. Release backend first, then web.
-- **Buttons** stay off until one real test on the IntellixBot number.
+- **State**: 3.0 (`DEC-368`) and the no-pricing change are live since 2026-12-14 (`e080c9d`, backend and web). `DEC-370` is a backend-only change on `main` with no migration; the commit on the server is in `DEPLOYED_COMMIT`. Read `docs/architecture/WHATSAPP_WORKSPACE_3.md`.
+- **Buttons**: `WHATSAPP_ASSISTANT_INTERACTIVE_ENABLED` is to be `true` on the server with `DEC-370`. Set it to `false` and recreate the backend container to go back to numbers.
+- **Not confirmed**: buttons on a real phone. Voice is still off.
 
 ---
 
