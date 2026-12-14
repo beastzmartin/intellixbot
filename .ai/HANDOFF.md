@@ -16,7 +16,7 @@
 
 - Live: `release/backend-2026-12-14` at `d13dc00` (main `102163f` + code from `517e9e4`), with migration `20270124000000`. Data counts unchanged; no stored value changed by the migration. Read `DEPLOYED_COMMIT` and merge it before the next deploy.
 - The GitHub repository is **public**. This branch contains `audits/` and the open-findings notes, so it was not pushed; the release branch holds code only. Do not push this branch until the owner decides (make the repository private, or leave the reports out).
-- Web redesign is in the release branch but not live.
+- Web: another session published `517e9e4` to `beastzmartin/web-frontend` `main` (`579e27c`), live on dash.intellix.bot. The matching backend is now live too.
 
 ## Tasks page and sidebar redesign — 2026-12-14
 
