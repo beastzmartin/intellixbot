@@ -30,6 +30,8 @@ import {
   PolicyConflictItem,
 } from '@/lib/api/hr.api';
 import { Badge } from '@/components/ui/Badge';
+import { TIMEZONE_NOT_LOADED, useAttendanceTimezone } from '@/lib/attendance/useAttendanceTimezone';
+import { wallTimeToUtcIso } from '@/lib/attendance/wallTime';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Dialog } from '@/components/ui/Dialog';
@@ -55,6 +57,7 @@ export function AttendancePoliciesHub({
   canManage,
   fallbackTabContent,
 }: AttendancePoliciesHubProps) {
+  const timezone = useAttendanceTimezone(workspaceId);
   const [tab, setTab] = useState<(typeof HUB_TABS)[number]['id']>('directory');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -446,12 +449,15 @@ export function AttendancePoliciesHub({
     e.preventDefault();
     setBusy(true);
     try {
-      const makeIso = (dk: string, hhmm: string) => new Date(`${dk}T${hhmm}:00Z`).toISOString();
+      if (!timezone) throw new Error(TIMEZONE_NOT_LOADED);
+      const simIn = wallTimeToUtcIso(simDate, simCheckIn, timezone);
+      const simOut = wallTimeToUtcIso(simDate, simCheckOut, timezone, simIn);
+      if (!simIn || !simOut) throw new Error('Enter both times to simulate.');
       const out = await hrApi.simulateAttendancePolicy(workspaceId, {
         employeeId: simEmployeeId || undefined,
         date: simDate,
-        checkInAt: makeIso(simDate, simCheckIn),
-        checkOutAt: makeIso(simDate, simCheckOut),
+        checkInAt: simIn,
+        checkOutAt: simOut,
         workMode: simWorkMode,
         method: simMethod,
         hasValidCoords: simGps,

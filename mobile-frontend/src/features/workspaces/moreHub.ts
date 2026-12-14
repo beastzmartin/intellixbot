@@ -62,7 +62,7 @@ export const ADMIN_CAPABILITIES: ReadonlyArray<CapabilityId> = [
   'invitations.sent',
   'roles.read',
   'settings.workspace',
-  'attendance.manage',
+  'attendance.settings',
   'billing.read',
   'people.add',
   'notifications.commandCenter',
@@ -221,7 +221,7 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
   add('admin', ok('invitations.sent'), {key: 'sent-invitations', title: 'Sent invitations', subtitle: 'Track and resend pending invites', icon: 'mail', destination: {kind: 'more', screen: 'Invitations', params: {initialTab: 'sent'}}});
   add('admin', ok('roles.read'), {key: 'roles', title: 'Roles', subtitle: 'Roles members can hold in this workspace', icon: 'shield', keywords: ['permissions'], destination: {kind: 'more', screen: 'WorkspaceRoles'}});
   add('admin', ok('settings.workspace'), {key: 'workspace-settings', title: 'Workspace settings & modules', subtitle: 'Enabled modules and what is managed on the web', icon: 'sliders', keywords: ['modules', 'settings'], destination: {kind: 'more', screen: 'WorkspaceModules'}});
-  add('admin', ok('attendance.manage'), {key: 'attendance-settings', title: 'Attendance settings', subtitle: 'Check-in methods and verification rules', icon: 'clock', destination: {kind: 'more', screen: 'AttendanceSettingsSummary'}});
+  add('admin', ok('attendance.settings'), {key: 'attendance-settings', title: 'Attendance settings', subtitle: 'Check-in methods and verification rules', icon: 'clock', destination: {kind: 'more', screen: 'AttendanceSettingsSummary'}});
   add('admin', ok('notifications.commandCenter') && !ctx.isPersonal, {
     key: 'alerts-wallet',
     title: 'Alerts & wallet',

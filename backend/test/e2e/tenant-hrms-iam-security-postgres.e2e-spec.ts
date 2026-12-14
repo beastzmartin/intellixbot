@@ -8,6 +8,7 @@
  */
 import * as request from 'supertest';
 import { createHierarchyRbacFixture, HierarchyRbacFixture } from '../fixtures/hierarchy-rbac.fixture';
+import { decideAsAssignedApprovers } from '../fixtures/assigned-approvers';
 import { AuthorizationService } from '../../src/modules/rbac/services/authorization.service';
 import { EntitlementsService } from '../../src/modules/saas/core/entitlements.service';
 import { ENTITLEMENT_CATALOG } from '../../src/modules/saas/core/catalog';

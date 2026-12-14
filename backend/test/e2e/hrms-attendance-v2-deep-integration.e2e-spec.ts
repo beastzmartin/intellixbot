@@ -1,6 +1,7 @@
 import * as request from 'supertest';
 import { ENTITLEMENT_CATALOG } from '../../src/modules/saas/core/catalog';
 import { createHierarchyRbacFixture, HierarchyRbacFixture } from '../fixtures/hierarchy-rbac.fixture';
+import { decideAsAssignedApprovers } from '../fixtures/assigned-approvers';
 
 jest.setTimeout(300000);
 
@@ -101,6 +102,13 @@ describe('Deep HRMS + Attendance 2.0 Integration, Rotational Shifts, Period Clos
     entitlements.invalidate(workspaceId);
     authz.invalidatePermissionCache(workspaceId);
     return sub;
+  };
+
+  /** The closing approval that is waiting now; a period gets a new one each time it is submitted again. */
+  const openPeriodApproval = async (periodKey: string): Promise<string> => {
+    const period = await fx.prisma.hrmsAttendancePeriod.findFirstOrThrow({ where: { workspaceId: fx.wsA1Id, periodKey } });
+    expect(period.approvalRequestId).toBeTruthy();
+    return period.approvalRequestId!;
   };
 
   beforeAll(async () => {
@@ -256,7 +264,7 @@ describe('Deep HRMS + Attendance 2.0 Integration, Rotational Shifts, Period Clos
       workMode: 'FIELD',
       reason: 'On-site client deployment workshop',
     });
-    await fx.ok(ownerTok, 'post', `/workspaces/${fx.wsA1Id}/hrms/workforce-requests/${onDuty.id}/approve`, {
+    await decideAsAssignedApprovers(fx, onDuty.approvalRequestId, `/workspaces/${fx.wsA1Id}/hrms/workforce-requests/${onDuty.id}/approve`, {
       comment: 'Approved field assignment',
     });
 
@@ -267,7 +275,9 @@ describe('Deep HRMS + Attendance 2.0 Integration, Rotational Shifts, Period Clos
     expect(rec?.isOnDuty).toBe(true);
     expect(rec?.payableUnits).toBe(1);
 
-    const portal = await fx.ok(empTok, 'get', `/workspaces/${fx.wsA1Id}/hrms/me/portal`);
+    // Plain members never see HRMS (DEC-337); people whose role includes it open their own page
+    expect((await fx.call(empTok, 'get', `/workspaces/${fx.wsA1Id}/hrms/me/portal`)).status).toBe(403);
+    const portal = await fx.ok(fx.actors.level3Lead.token, 'get', `/workspaces/${fx.wsA1Id}/hrms/me/portal`);
     expect(portal.attendanceSummary).toBeDefined();
     expect(portal.recentAttendance).toBeDefined();
 
@@ -336,7 +346,7 @@ describe('Deep HRMS + Attendance 2.0 Integration, Rotational Shifts, Period Clos
     });
     expect(submitted.status).toBe('PENDING_APPROVAL');
 
-    const approved = await fx.ok(ownerTok, 'post', `/workspaces/${fx.wsA1Id}/hrms/attendance-periods/2026-07/decide`, {
+    const approved = await decideAsAssignedApprovers(fx, await openPeriodApproval('2026-07'), `/workspaces/${fx.wsA1Id}/hrms/attendance-periods/2026-07/decide`, {
       decision: 'APPROVE',
       comment: 'Verified and approved for closing',
     });
@@ -400,7 +410,7 @@ describe('Deep HRMS + Attendance 2.0 Integration, Rotational Shifts, Period Clos
 
     // Re-submit -> approve -> re-lock v2 -> finalize July Payroll -> subsequent reopen MUST be blocked!
     await fx.ok(ownerTok, 'post', `/workspaces/${fx.wsA1Id}/hrms/attendance-periods/2026-07/submit`);
-    await fx.ok(ownerTok, 'post', `/workspaces/${fx.wsA1Id}/hrms/attendance-periods/2026-07/decide`, { decision: 'APPROVE' });
+    await decideAsAssignedApprovers(fx, await openPeriodApproval('2026-07'), `/workspaces/${fx.wsA1Id}/hrms/attendance-periods/2026-07/decide`, { decision: 'APPROVE' });
     const relocked = await fx.ok(ownerTok, 'post', `/workspaces/${fx.wsA1Id}/hrms/attendance-periods/2026-07/lock`);
     expect(relocked.version).toBe(2);
 

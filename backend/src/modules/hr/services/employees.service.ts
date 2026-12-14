@@ -84,7 +84,8 @@ export class EmployeesService {
     workspaceId: string,
     scope: PermissionScope,
   ): Promise<string[] | null> {
-    return resolveVisibleEmployeeUserIds(this.prisma, actorId, workspaceId, scope, this.devStore);
+    const employeeScope = scope === PermissionScope.SELECTED_PROJECTS ? PermissionScope.OWN : scope;
+    return resolveVisibleEmployeeUserIds(this.prisma, actorId, workspaceId, employeeScope, this.devStore);
   }
 
   async getVisibleEmployeeIdsForScope(

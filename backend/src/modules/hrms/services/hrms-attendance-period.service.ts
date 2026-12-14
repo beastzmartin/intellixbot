@@ -19,6 +19,7 @@ import {
   eachDateKey,
   getIsoWeekdayForKey,
 } from '../domain/workforce-calculator';
+import { decideLinkedApproval } from '../../approvals/services/linked-approval.helper';
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
 import {
@@ -302,7 +303,7 @@ export class HrmsAttendancePeriodService {
       this.prisma.hrmsWorkforceRequest.count({
         where: {
           workspaceId,
-          status: 'PENDING',
+          status: { in: ['PENDING', 'IN_REVIEW'] },
           targetDate: { lte: periodEnd },
           OR: [{ endDate: null, targetDate: { gte: periodStart } }, { endDate: { gte: periodStart } }],
         },
@@ -1285,7 +1286,7 @@ export class HrmsAttendancePeriodService {
     decision: 'APPROVE' | 'REJECT',
     comment?: string,
   ) {
-    const { isOwner } = await this.access.assertAnyAccess(
+    await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [
@@ -1308,32 +1309,12 @@ export class HrmsAttendancePeriodService {
       throw new ConflictException({ code: 'INVALID_PERIOD_TRANSITION', message: `Cannot decide period in status ${period.status}.` });
     }
 
-    if (period.approvalRequestId && this.approvalEngine) {
-      const ar = await this.prisma.approvalRequest.findUnique({ where: { id: period.approvalRequestId } });
-      if (ar && ['PENDING', 'IN_REVIEW'].includes(ar.status)) {
-        try {
-          await this.approvalEngine.decide(actorId, ar.id, { decision, comment });
-        } catch (err: any) {
-          const code = err?.response?.code || err?.getResponse?.()?.code;
-          const canPayrollApprove =
-            isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_PAYROLL_APPROVE));
-          if (
-            code === 'SELF_APPROVAL_DISALLOWED' ||
-            code === 'APPROVAL_STALE' ||
-            code === 'APPROVAL_ALREADY_RESOLVED' ||
-            !canPayrollApprove
-          ) {
-            throw err;
-          }
-          await this.prisma.approvalRequest
-            .update({
-              where: { id: ar.id },
-              data: { status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', resolvedAt: new Date(), resolvedById: actorId },
-            })
-            .catch(() => null);
-        }
-      }
-    }
+    // The approval engine has the final word: its refusals are never overridden here.
+    const linked = await decideLinkedApproval(
+      { prisma: this.prisma, engine: this.approvalEngine },
+      { actorId, workspaceId, approvalRequestId: period.approvalRequestId, decision, comment },
+    );
+    if (linked.outcome === 'IN_REVIEW') return period;
 
     return this.reconcilePeriodApproval(period.id, decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', actorId, comment);
   }

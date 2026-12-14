@@ -114,13 +114,14 @@ export async function resolveVisibleEmployeeIds(
   scope: PermissionScope,
   devStore?: DevFallbackStore,
 ): Promise<string[] | null> {
-  if (scope === PermissionScope.ALL || scope === PermissionScope.SELECTED_PROJECTS) {
+  if (scope === PermissionScope.ALL) {
     return null;
   }
   if (scope === PermissionScope.NO_ACCESS) {
     return [];
   }
-  if (scope === PermissionScope.OWN || scope === PermissionScope.ASSIGNED) {
+  // A project scope names no employees, so it reaches only the person's own record
+  if (scope === PermissionScope.OWN || scope === PermissionScope.ASSIGNED || scope === PermissionScope.SELECTED_PROJECTS) {
     if (!prisma?.employee?.findMany) return [];
     const own = await prisma.employee
       .findMany({

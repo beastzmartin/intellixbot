@@ -17,6 +17,8 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
+import { TIMEZONE_NOT_LOADED, useAttendanceTimezone } from '@/lib/attendance/useAttendanceTimezone';
+import { wallTimeToUtcIso } from '@/lib/attendance/wallTime';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useRealtime } from '@/lib/realtime/RealtimeProvider';
@@ -104,6 +106,7 @@ function monthLabel(year: number, month: number): string {
 
 export default function AttendanceCalendarPage() {
   const { activeWorkspaceId, workspaceEpoch, hasPermission } = useWorkspace();
+  const timezone = useAttendanceTimezone(activeWorkspaceId);
   const { user } = useAuth();
   const { status: realtimeStatus } = useRealtime();
 
@@ -614,13 +617,14 @@ export default function AttendanceCalendarPage() {
   const handleApplyBulkCorrection = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeWorkspaceId || bulkItems.length === 0 || !bulkReason.trim()) return;
+    if (bulkApplyTimes && !timezone) {
+      showToast('error', TIMEZONE_NOT_LOADED);
+      return;
+    }
     try {
       setBulkBusy(true);
-      const isOvernightOut = bulkCheckOut <= bulkCheckIn;
       const items = bulkItems.slice(0, 100).map((it) => {
-        const [y, m, d] = it.date.split('-').map(Number);
-        const [inH, inM] = bulkCheckIn.split(':').map(Number);
-        const [outH, outM] = bulkCheckOut.split(':').map(Number);
+        const checkInAt = wallTimeToUtcIso(it.date, bulkCheckIn, timezone);
         return {
           employeeId: it.employeeId,
           date: it.date,
@@ -628,8 +632,8 @@ export default function AttendanceCalendarPage() {
           workMode: bulkWorkMode,
           ...(bulkApplyTimes
             ? {
-                checkInAt: new Date(Date.UTC(y, (m || 1) - 1, d || 1, inH || 0, inM || 0, 0)).toISOString(),
-                checkOutAt: new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + (isOvernightOut ? 1 : 0), outH || 0, outM || 0, 0)).toISOString(),
+                checkInAt,
+                checkOutAt: wallTimeToUtcIso(it.date, bulkCheckOut, timezone, checkInAt),
               }
             : {}),
         };
@@ -646,7 +650,9 @@ export default function AttendanceCalendarPage() {
       await loadCalendarData({ silent: true });
       showToast(
         'success',
-        lockedCount > 0
+        res.status === 'PENDING_APPROVAL'
+          ? 'Sent for approval. Attendance changes once another approver confirms it.'
+          : lockedCount > 0
           ? `Processed ${res.processed} item(s). ${lockedCount} locked-period item(s) protected (retro adjustments generated where applicable).`
           : `Bulk corrected ${res.processed} attendance record(s).`,
       );

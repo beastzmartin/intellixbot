@@ -1,4 +1,5 @@
 import { createHierarchyRbacFixture, HierarchyRbacFixture } from '../fixtures/hierarchy-rbac.fixture';
+import { decideAsAssignedApprovers } from '../fixtures/assigned-approvers';
 import { AuthorizationService } from '../../src/modules/rbac/services/authorization.service';
 import { EntitlementsService } from '../../src/modules/saas/core/entitlements.service';
 import { ENTITLEMENT_CATALOG } from '../../src/modules/saas/core/catalog';
@@ -197,33 +198,36 @@ describe('Module Switch & End-to-End RBAC Security Matrix (PostgreSQL 16 HTTP)',
     const guestHrmsDenied = await fx.call(guestToken, 'get', `/workspaces/${fx.wsA1Id}/hrms/me/portal`);
     expect(guestHrmsDenied.status).toBe(403);
 
-    // 5. Revoking memberModuleAccess.hrms on employee hides HRMS nav AND blocks HRMS API with 403
-    const empBefore = await fx.call(empToken, 'get', `/workspaces/${fx.wsA1Id}/hrms/me/portal`);
+    // 5. Revoking memberModuleAccess.hrms hides HRMS nav AND blocks HRMS API with 403
+    const leadToken = fx.actors.level3Lead.token;
+    // Plain members never see HRMS (DEC-337), so this uses somebody whose role includes it
+    expect((await fx.call(empToken, 'get', `/workspaces/${fx.wsA1Id}/hrms/me/portal`)).status).toBe(403);
+    const empBefore = await fx.call(leadToken, 'get', `/workspaces/${fx.wsA1Id}/hrms/me/portal`);
     expect(empBefore.status).toBe(200);
 
     await fx.ok(
       ownerToken,
       'put',
-      `/workspaces/${fx.wsA1Id}/members/${fx.actors.level4Employee.memberId}/module-access`,
+      `/workspaces/${fx.wsA1Id}/members/${fx.actors.level3Lead.memberId}/module-access`,
       { moduleAccess: { hrms: false } },
     );
 
-    const empSw = await fx.ok(empToken, 'post', '/me/context/switch-workspace', {
+    const empSw = await fx.ok(leadToken, 'post', '/me/context/switch-workspace', {
       workspaceId: fx.wsA1Id,
       lastModule: 'hrms',
     });
     expect(empSw.activeModule).toBe('tasks');
     expect(empSw.navigation.hrmsAvailable).toBe(false);
 
-    const empAfter = await fx.call(empToken, 'get', `/workspaces/${fx.wsA1Id}/hrms/me/portal`);
+    const empAfter = await fx.call(leadToken, 'get', `/workspaces/${fx.wsA1Id}/hrms/me/portal`);
     expect(empAfter.status).toBe(403);
     expect(empAfter.body.error?.code || empAfter.body.code).toBe('HRMS_MODULE_ACCESS_REVOKED');
 
     // Non-owner cannot change their own or workspace owner's module access
     const selfModAttempt = await fx.call(
-      empToken,
+      leadToken,
       'put',
-      `/workspaces/${fx.wsA1Id}/members/${fx.actors.level4Employee.memberId}/module-access`,
+      `/workspaces/${fx.wsA1Id}/members/${fx.actors.level3Lead.memberId}/module-access`,
       { moduleAccess: { hrms: true } },
     );
     expect(selfModAttempt.status).toBe(403);
@@ -373,14 +377,9 @@ describe('Module Switch & End-to-End RBAC Security Matrix (PostgreSQL 16 HTTP)',
     );
     expect(selfApprove.status).toBe(403);
 
-    // Owner approves cleanly -> 200/201
-    const ownerApprove = await fx.call(
-      ownerToken,
-      'post',
-      `/workspaces/${fx.wsA1Id}/hrms/leave/requests/${reqId}/approve`,
-      { comment: 'Approved by owner' },
-    );
-    expect([200, 201]).toContain(ownerApprove.status);
+    // The assigned approver approves cleanly
+    await decideAsAssignedApprovers(fx, (leaveReq.request || leaveReq).approvalRequestId, `/workspaces/${fx.wsA1Id}/hrms/leave/requests/${reqId}/approve`, { comment: 'Approved' });
+    expect((await fx.prisma.leaveRequest.findUniqueOrThrow({ where: { id: reqId } })).status).toBe('APPROVED');
   });
 
   it('blocks cross-workspace IDOR mutations on HRMS leave types & performance cycles and strips employee PII in search', async () => {

@@ -472,6 +472,32 @@ export class HrmsAccessService {
     });
   }
 
+  /** Whether one of the permissions is held in a scope that includes this employee. */
+  async findScopeCovering(actorId: string, workspaceId: string, permissions: PermissionKey[], employeeId: string): Promise<PermissionKey | null> {
+    for (const permission of permissions) {
+      if (!(await this.authz.can(actorId, permission, { workspaceId }))) continue;
+      const scope = await this.authz.getEffectiveScope(actorId, permission, { workspaceId });
+      const visible = await this.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
+      if (visible === null || visible.includes(employeeId)) return permission;
+    }
+    return null;
+  }
+
+  /** Payroll, pay and tax records follow the scope of the permission that opened them, and the person's own record. */
+  async assertEmployeeInScope(
+    actorId: string,
+    workspaceId: string,
+    scope: PermissionScope,
+    employee: { id: string; userId?: string | null },
+    code = 'EMPLOYEE_SCOPE_FORBIDDEN',
+  ): Promise<void> {
+    if (employee.userId && employee.userId === actorId) return;
+    const visible = await this.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
+    if (visible !== null && !visible.includes(employee.id)) {
+      throw new ForbiddenException({ code, message: 'This employee is outside your authorized scope.' });
+    }
+  }
+
   async hasPermission(actorId: string, workspaceId: string, permission: PermissionKey): Promise<boolean> {
     try {
       const [secCtx, ws] = await Promise.all([
@@ -771,7 +797,7 @@ export class HrmsAccessService {
     workspaceId: string,
     scope: PermissionScope,
   ): Promise<string[] | null> {
-    if (scope === PermissionScope.ALL || scope === PermissionScope.SELECTED_PROJECTS) {
+    if (scope === PermissionScope.ALL) {
       return null;
     }
     if (scope === PermissionScope.NO_ACCESS) {
@@ -783,7 +809,8 @@ export class HrmsAccessService {
       select: { id: true },
     });
 
-    if (scope === PermissionScope.OWN || scope === PermissionScope.ASSIGNED) {
+    // A project scope names no employees, so it reaches only the person's own record
+    if (scope === PermissionScope.OWN || scope === PermissionScope.ASSIGNED || scope === PermissionScope.SELECTED_PROJECTS) {
       return actorEmployee ? [actorEmployee.id] : [];
     }
 

@@ -82,7 +82,7 @@ export function TeamAttendanceScreen(): React.JSX.Element {
   const canDashboard = useCapability('dashboard.read') === 'allowed';
   const canReviews = useCapability('attendance.reviews') === 'allowed';
   const canApprove = useCapability('attendance.approve') === 'allowed';
-  const canManageDevices = useCapability('attendance.manage') === 'allowed';
+  const canManageDevices = useCapability('attendance.devices') === 'allowed';
   const anyTeamSurface = canTeam || canOps || canField;
   const availableTabs = useMemo(
     () =>

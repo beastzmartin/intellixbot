@@ -387,8 +387,8 @@ export function useTodayAttendance(
 
         const res =
           action === 'start'
-            ? await startAttendanceBreak(scope, opts?.breakCategory, clientPlatform)
-            : await endAttendanceBreak(scope, clientPlatform);
+            ? await startAttendanceBreak(scope, opts?.breakCategory, clientPlatform, idempotencyKey)
+            : await endAttendanceBreak(scope, clientPlatform, idempotencyKey);
         if (!res.stillCurrent) {
           return;
         }
@@ -412,7 +412,7 @@ export function useTodayAttendance(
               breakCategory: opts?.breakCategory,
               clientRecordedAt: occurredAt,
               deviceId: installId,
-              platform: Platform.OS,
+              platform: clientPlatform,
             },
             {idempotencyKey},
           );
@@ -462,7 +462,7 @@ export function useTodayAttendance(
   );
   const offlineFailureMessage = latestFailure?.lastError ?? null;
 
-  const derivedState = query.data == null ? null : deriveTodayState(query.data, todayKey, tomorrowKey);
+  const derivedState = query.data == null ? null : deriveTodayState(query.data, todayKey, yesterdayKey, tomorrowKey);
 
   // Derive pending action & break state safely from server sessions + pending offline queue
   const queuedPunches = offlinePunches.filter(p => p.status === 'queued' || p.status === 'syncing');

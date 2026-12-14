@@ -5,7 +5,7 @@ import {z} from 'zod';
 
 import {useCapability} from '../../../access/usePermission';
 import {DateField} from '../../../components/DateField';
-import {formatDayKey, toDayKey} from '../../../components/dates';
+import {formatDayKey, toDayKey, wallTimeToUtcIso} from '../../../components/dates';
 import {Panel} from '../../../components/Panel';
 import {SyncNotice} from '../../../components/SyncNotice';
 import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
@@ -43,9 +43,11 @@ import {uploadWorkspaceFile} from '../../tasks/api/collaboration';
 import {useScope} from '../../workspaces';
 import {
   MobileUnifiedApprovalsResponseSchema,
+  UnresolvedPunchesSchema,
   addUnifiedApprovalComment,
   fetchUnifiedAttendanceApprovalDetail,
   fetchUnifiedAttendanceApprovals,
+  fetchUnresolvedPunches,
   resubmitUnifiedAttendanceApproval,
   submitAttendanceCorrection,
   submitAttendanceDispute,
@@ -54,6 +56,7 @@ import {
   type MobileUnifiedApprovalDetail,
   type MobileUnifiedApprovalItem,
   type MobileUnifiedApprovalsResponse,
+  type UnresolvedPunches,
 } from '../api';
 import {buildHumanSnapshotDiff, formatReadablePayloadLines} from '../snapshotDiff';
 
@@ -109,15 +112,6 @@ function normalizeInitialType(raw?: string): RequestKindOption {
   return 'REGULARIZATION';
 }
 
-function toIsoAtTime(dateKey: string, hhmm: string): string | undefined {
-  const trimmed = hhmm.trim();
-  if (!/^\d{2}:\d{2}$/.test(trimmed)) {
-    return undefined;
-  }
-  const iso = `${dateKey}T${trimmed}:00.000Z`;
-  return Number.isNaN(Date.parse(iso)) ? undefined : iso;
-}
-
 function statusSemanticFor(status: string): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
   const s = status.toUpperCase();
   if (s === 'APPROVED' || s === 'COMPLETED') {
@@ -144,8 +138,8 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
   const [tab, setTab] = useState<'NEW' | 'MY'>(initialTab);
   const [kind, setKind] = useState<RequestKindOption>(() => normalizeInitialType(route.params?.initialType));
   const [targetDate, setTargetDate] = useState<string>(route.params?.targetDate ?? toDayKey(new Date()));
-  const [checkInHhmm, setCheckInHhmm] = useState('09:00');
-  const [checkOutHhmm, setCheckOutHhmm] = useState('18:00');
+  const [checkInHhmm, setCheckInHhmm] = useState('');
+  const [checkOutHhmm, setCheckOutHhmm] = useState('');
   const [disputeCategory, setDisputeCategory] = useState<(typeof DISPUTE_CATEGORIES)[number]>('MISSING_PUNCH');
   const [requestedWorkMode, setRequestedWorkMode] = useState<(typeof WORK_MODES)[number]>('REMOTE');
   const [otMinutes, setOtMinutes] = useState('120');
@@ -175,6 +169,16 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
   const [timePickerTarget, setTimePickerTarget] = useState<'in' | 'out' | null>(null);
   const [peerSearch, setPeerSearch] = useState('');
   const [showRawPayload, setShowRawPayload] = useState(false);
+
+  const unresolvedQ = useCachedScopedQuery<UnresolvedPunches>({
+    scope,
+    key: ['attendance', 'unresolved-punches'],
+    enabled: canView,
+    namespace: 'attendance.unresolved',
+    schema: UnresolvedPunchesSchema,
+    load: useCallback((signal: AbortSignal) => fetchUnresolvedPunches(scope, signal), [scope]),
+  });
+  const missingPunch = unresolvedQ.data?.items.find(i => i.dateKey === targetDate.trim()) ?? null;
 
   const unifiedQ = useCachedScopedQuery<MobileUnifiedApprovalsResponse>({
     scope,
@@ -268,8 +272,19 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
     try {
       const dateStr = targetDate.trim();
       const trimmedReason = reason.trim();
-      const reqCheckIn = toIsoAtTime(dateStr, checkInHhmm);
-      const reqCheckOut = toIsoAtTime(dateStr, checkOutHhmm);
+      const workspaceTz = unresolvedQ.data?.timezone ?? prefs.workspaceTimezone;
+      const reqCheckIn = wallTimeToUtcIso(dateStr, checkInHhmm, workspaceTz);
+      const reqCheckOut = wallTimeToUtcIso(dateStr, checkOutHhmm, workspaceTz, reqCheckIn ?? missingPunch?.checkInAt);
+      if (kind === 'REGULARIZATION' || kind === 'CORRECTION' || kind === 'DISPUTE') {
+        if ((checkInHhmm || checkOutHhmm) && workspaceTz == null) {
+          setSubmitFeedback({kind: 'error', text: 'The workspace timezone is not loaded yet. Try again in a moment.'});
+          return;
+        }
+        if (kind !== 'DISPUTE' && reqCheckIn == null && reqCheckOut == null) {
+          setSubmitFeedback({kind: 'error', text: 'Enter the check-in or check-out time that has to be corrected.'});
+          return;
+        }
+      }
 
       if (kind === 'REGULARIZATION' || kind === 'CORRECTION') {
         const res = await submitAttendanceCorrection(scope, {
@@ -494,7 +509,7 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
               >
                 <View>
                   <Text variant="caption" color="secondary">Check-in time</Text>
-                  <Text variant="numericTabular">{checkInHhmm}</Text>
+                  <Text variant="numericTabular">{checkInHhmm || 'Not changed'}</Text>
                 </View>
                 <Icon name="clock" size={16} color={tokens.textMuted} />
               </Pressable>
@@ -509,7 +524,7 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
               >
                 <View>
                   <Text variant="caption" color="secondary">Check-out time</Text>
-                  <Text variant="numericTabular">{checkOutHhmm}</Text>
+                  <Text variant="numericTabular">{checkOutHhmm || (missingPunch?.missing === 'CHECK_OUT' ? 'Enter time' : 'Not changed')}</Text>
                 </View>
                 <Icon name="clock" size={16} color={tokens.textMuted} />
               </Pressable>
@@ -729,7 +744,7 @@ export function AttendanceRequestsScreen({route}: Props): React.JSX.Element {
       <TimePickerSheet
         visible={timePickerTarget != null}
         title={timePickerTarget === 'in' ? 'Check-in time' : 'Check-out time'}
-        value={timePickerTarget === 'in' ? checkInHhmm : checkOutHhmm}
+        value={(timePickerTarget === 'in' ? checkInHhmm : checkOutHhmm) || (timePickerTarget === 'in' ? '09:00' : '18:00')}
         onSelect={next => {
           if (timePickerTarget === 'in') {
             setCheckInHhmm(next);

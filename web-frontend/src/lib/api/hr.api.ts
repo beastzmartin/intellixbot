@@ -281,9 +281,45 @@ export interface AttendanceGovernanceSummary {
   };
 }
 
+export interface UnresolvedPunches {
+  timezone: string;
+  policy: 'BLOCK_SAME_DAY' | 'BLOCK_UNTIL_SUBMITTED' | 'BLOCK_UNTIL_RESOLVED';
+  blocksCheckIn: boolean;
+  items: Array<{
+    recordId: string;
+    dateKey: string;
+    missing: 'CHECK_IN' | 'CHECK_OUT';
+    checkInAt: string | null;
+    checkOutAt: string | null;
+    workMode: string | null;
+    pendingRequestId: string | null;
+    pendingRequestStatus: string | null;
+    blocksCheckIn: boolean;
+  }>;
+}
+
+type AttendanceGrantState = { allowed: boolean; scope: string };
+/** What the signed-in person may do in each part of Attendance. Only for showing and hiding; the server checks again. */
+export interface AttendanceCapabilities {
+  personal: { allowed: boolean; canPunch: boolean };
+  team: { allowed: boolean };
+  department: { allowed: boolean };
+  workspace: { allowed: boolean };
+  reports: AttendanceGrantState;
+  operations: AttendanceGrantState;
+  fieldWorkforce: AttendanceGrantState;
+  settings: AttendanceGrantState;
+  approvals: AttendanceGrantState;
+  export: AttendanceGrantState;
+  evidenceView: AttendanceGrantState;
+  evidenceManage: AttendanceGrantState;
+  devices: AttendanceGrantState;
+}
+
 export interface AttendanceSettingsData {
   workspaceId: string;
   timezone: string;
+  unresolvedPunchPolicy?: UnresolvedPunches['policy'];
   workStartTime: string;
   workEndTime: string;
   workingDays: number[];
@@ -398,7 +434,8 @@ export interface AttendancePrivacyOverview {
     version: number;
     text: string;
   };
-  unpurgedCoordinatesCount: number;
+  unpurgedCoordinatesCount: number | null;
+  canPurgeEvidence?: boolean;
   lastPurgedAt: string | null;
 }
 
@@ -769,7 +806,7 @@ export const hrApi = {
         notes?: string;
       }>;
     }
-  ): Promise<{ processed: number; results: Array<{ employeeId: string; date: string; status: string; lockedByPayroll: boolean }> }> => {
+  ): Promise<{ processed: number; status?: string; results: Array<{ employeeId: string; date: string; status: string; lockedByPayroll: boolean }> }> => {
     return apiClient(`/workspaces/${workspaceId}/attendance/bulk-correct`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -926,6 +963,14 @@ export const hrApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  getUnresolvedPunches: async (workspaceId: string): Promise<UnresolvedPunches> => {
+    return apiClient<UnresolvedPunches>(`/workspaces/${workspaceId}/attendance/my/unresolved-punches`);
+  },
+
+  getAttendanceCapabilities: async (workspaceId: string): Promise<AttendanceCapabilities> => {
+    return apiClient<AttendanceCapabilities>(`/workspaces/${workspaceId}/attendance/capabilities`);
   },
 
   getAttendanceSettings: async (workspaceId: string): Promise<AttendanceSettingsData> => {
@@ -3171,6 +3216,9 @@ export interface MissingPunchQueueItem {
   discrepancyStatus: string;
   hasOpenBreak: boolean;
   hasOverlappingSessions: boolean;
+  timezone?: string;
+  pendingRequestId?: string | null;
+  pendingRequestStatus?: string | null;
   shiftName: string | null;
   suggestion: {
     isSuggestionOnly: true;

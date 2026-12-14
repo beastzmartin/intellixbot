@@ -47,6 +47,25 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ### Fixed
 - Fixed broken `Submit Proof` menu item in `web-frontend/src/components/tasks/TaskDetailDrawer.tsx` to open the real `TaskProofModal` workflow via `completionGate.openProofModal(task)` instead of showing a static notice.
+## [Unreleased] — 2026-12-13 — Attendance & HRMS security repair (`DEC-366`)
+
+### Security
+- Approval engine refusals end the operation in attendance, leave, workforce and period decisions; they used to be overridden.
+- `submitForApproval` can no longer switch off approval policies; older manual, bulk and approval endpoints follow the same policy.
+- Evidence, devices and workspace counts need their own permission; purging needs workspace-wide evidence management.
+- Pay, payslips, tax records and performance reviews follow the scope of the permission.
+- A role change can no longer be undone for a few seconds by a permission check that was already running.
+
+### Added
+- Five attendance permission keys, `GET attendance/capabilities`, `GET attendance/my/unresolved-punches`, `GET hrms/policies/:id`, setting `unresolvedPunchPolicy`.
+- Missing-punch notice and policy reader on Web and Mobile.
+
+### Fixed
+- Typed attendance times are converted from the workspace timezone instead of being marked as UTC.
+- Attendance requests with several approval levels stay pending until the last one, so closing, payroll checks and the next approver see them.
+- Offline break events use valid platform names; repeated or interrupted syncs neither duplicate nor lose punches.
+
+---
 
 ## [Unreleased] — 2026-12-13 — Enterprise Tenant Security, HRMS IDOR & IAM Standardization (`DEC-363`)
 

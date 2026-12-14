@@ -324,6 +324,19 @@ export interface DerivedAttendanceLiveState {
  */
 export const OPEN_CHECKIN_MAX_AGE_MS = 24 * 3600_000;
 
+/**
+ * When a missing punch stops the next check-in.
+ * - `BLOCK_SAME_DAY`: only on the day the punch is missing, so nobody can hide it behind a second check-in.
+ * - `BLOCK_UNTIL_SUBMITTED`: also on later days, until the person has sent the correct time for review.
+ * - `BLOCK_UNTIL_RESOLVED`: also on later days, until the correction is approved.
+ */
+export const UNRESOLVED_PUNCH_POLICIES = ['BLOCK_SAME_DAY', 'BLOCK_UNTIL_SUBMITTED', 'BLOCK_UNTIL_RESOLVED'] as const;
+export type UnresolvedPunchPolicy = (typeof UNRESOLVED_PUNCH_POLICIES)[number];
+export function normalizeUnresolvedPunchPolicy(raw: unknown): UnresolvedPunchPolicy {
+  const value = String(raw || '').toUpperCase();
+  return (UNRESOLVED_PUNCH_POLICIES as readonly string[]).includes(value) ? (value as UnresolvedPunchPolicy) : 'BLOCK_SAME_DAY';
+}
+
 export function deriveAttendanceLiveState(params: {
   record?: {
     status?: string | null;
@@ -379,14 +392,17 @@ export function deriveAttendanceLiveState(params: {
     params.now !== undefined &&
     openSince !== null &&
     params.now.getTime() - openSince >= OPEN_CHECKIN_MAX_AGE_MS;
+  // Someone already settled the missing punch: the day is over, whatever sessions were left open on it
+  const settledPunch =
+    rec?.discrepancyCode === 'MISSING_PUNCH' && ['RESOLVED', 'WAIVED'].includes(String(rec?.discrepancyStatus || ''));
   const isMissingPunch =
-    (rec?.discrepancyCode === 'MISSING_PUNCH' && rec?.discrepancyStatus === 'OPEN') || staleOpen;
+    !settledPunch && ((rec?.discrepancyCode === 'MISSING_PUNCH' && rec?.discrepancyStatus === 'OPEN') || staleOpen);
 
-  const hasLegacyOpen = legacyOpenRaw && !isMissingPunch;
-  const isWorking = (Boolean(openWork) || hasLegacyOpen) && !isMissingPunch;
+  const hasLegacyOpen = legacyOpenRaw && !isMissingPunch && !settledPunch;
+  const isWorking = (Boolean(openWork) || hasLegacyOpen) && !isMissingPunch && !settledPunch;
   const isOnBreak = Boolean(openBreak);
   const isCheckedOut =
-    !isOnBreak && !isWorking && !isMissingPunch && (closedWork.length > 0 || Boolean(rec?.checkOutAt));
+    !isOnBreak && !isWorking && !isMissingPunch && (settledPunch || closedWork.length > 0 || Boolean(rec?.checkOutAt));
 
   let liveState: AttendanceLiveState = 'NOT_CHECKED_IN';
   if (isMissingPunch) {
@@ -419,7 +435,7 @@ export function deriveAttendanceLiveState(params: {
           : null,
     sessionCount: sessions.length,
     closedWorkSessionCount: closedWork.length,
-    canCheckIn: !isOnBreak && !isWorking && (!isCheckedOut || allowMultiple),
+    canCheckIn: !isMissingPunch && !isOnBreak && !isWorking && (!isCheckedOut || allowMultiple),
     canCheckOut: isWorking || (isOnBreak && allowBreakCheckout),
     canStartBreak: isWorking && !isOnBreak,
     canEndBreak: isOnBreak,

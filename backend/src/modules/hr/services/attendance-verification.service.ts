@@ -3,13 +3,17 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleInit,
   Optional,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
+import { TX } from '../../approvals/services/approval-support';
+import { assertNotRequestMaker, decideLinkedApproval } from '../../approvals/services/linked-approval.helper';
 import { AuditService } from '../../audit/audit.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { formatDateKeyInTz } from '../../hrms/domain/workforce-calculator';
@@ -33,6 +37,7 @@ import {
 } from '../domain/attendance-verification.domain';
 import { AttendanceChannelsService } from './attendance-channels.service';
 import { AttendanceReconciliationService } from './attendance-reconciliation.service';
+import { assertAttendanceCapability, resolveEvidenceEmployeeIds } from './attendance-capabilities.helper';
 import { EmployeesService } from './employees.service';
 
 export interface RequestVerificationContext {
@@ -61,8 +66,16 @@ export interface EvaluatedDeviceResult {
   trustExpiresAt?: string | null;
 }
 
+type VerificationDecision = 'APPROVE' | 'REJECT' | 'REQUEST_MORE_EVIDENCE';
+const OPEN_REVIEW_STATUSES = ['PENDING', 'MORE_EVIDENCE_REQUESTED', 'APPEALED'];
+const REVIEW_STATUS_FOR: Record<VerificationDecision, string> = {
+  APPROVE: 'APPROVED',
+  REJECT: 'REJECTED',
+  REQUEST_MORE_EVIDENCE: 'MORE_EVIDENCE_REQUESTED',
+};
+
 @Injectable()
-export class AttendanceVerificationService {
+export class AttendanceVerificationService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly authz: AuthorizationService,
@@ -76,6 +89,32 @@ export class AttendanceVerificationService {
     @Optional() private readonly channels?: AttendanceChannelsService,
     @Optional() private readonly tenantSecurity?: TenantSecurityService,
   ) {}
+
+  private readonly logger = new Logger(AttendanceVerificationService.name);
+
+  /** A review decided in the general approval inbox has to reach the attendance record as well. */
+  onModuleInit() {
+    if (!this.outbox || typeof this.outbox.subscribe !== 'function') return;
+    const follow = (decision: 'APPROVE' | 'REJECT', status: string) => async (event: any) => {
+      const requestId = String(event.data?.approvalRequestId || '');
+      if (!requestId) return;
+      // Read again: the event only tells us where to look, the request says what was decided
+      const request = await this.prisma.approvalRequest.findFirst({
+        where: { id: requestId, entityType: 'ATTENDANCE_VERIFICATION_REVIEW', status },
+        select: { entityId: true, workspaceId: true, resolvedById: true },
+      });
+      if (!request?.entityId || !request.resolvedById) return;
+      await this.applyReviewDecision(
+        request.workspaceId,
+        request.entityId,
+        decision,
+        (event.data?.decision_reason as string) || (event.data?.reason as string) || 'Decided in the approval inbox.',
+        request.resolvedById,
+      ).catch((err) => this.logger.warn(`Verification review ${request.entityId} was not updated: ${err?.message}`));
+    };
+    this.outbox.subscribe('approval.approved', follow('APPROVE', 'APPROVED'));
+    this.outbox.subscribe('approval.rejected', follow('REJECT', 'REJECTED'));
+  }
 
   private async emitOutboxSafe(
     eventType: string,
@@ -567,8 +606,8 @@ export class AttendanceVerificationService {
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
     }
-    const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
-    const visibleEmployeeIds = await this.employeesService.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+    // `attendance.view` alone shows only the person's own devices
+    const visibleEmployeeIds = await resolveEvidenceEmployeeIds(this.authz, this.employeesService, actorId, workspaceId, ['devices', 'evidenceView']);
     if (query?.employeeId && visibleEmployeeIds !== null && !visibleEmployeeIds.includes(query.employeeId)) {
       throw new ForbiddenException({ code: 'DEVICE_SCOPE_FORBIDDEN', message: 'Employee is outside your authorized scope.' });
     }
@@ -641,8 +680,7 @@ export class AttendanceVerificationService {
     const ownEmp = await this.employeesService.resolveEmployeeForActor(workspaceId, actorId).catch(() => null);
     const isOwn = ownEmp?.id === dev.employeeId || dev.userId === actorId;
     if (!isOwn) {
-      const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
-      const visible = await this.employeesService.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+      const visible = await resolveEvidenceEmployeeIds(this.authz, this.employeesService, actorId, workspaceId, ['devices', 'evidenceView']);
       if (visible !== null && !visible.includes(dev.employeeId)) {
         throw new ForbiddenException({ code: 'DEVICE_SCOPE_FORBIDDEN', message: 'Device belongs to an employee outside your scope.' });
       }
@@ -715,7 +753,7 @@ export class AttendanceVerificationService {
     deviceId: string,
     dto: { decision: 'APPROVE' | 'REVOKE' | 'BLOCK'; reason?: string },
   ) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    const grant = await assertAttendanceCapability(this.authz, actorId, workspaceId, 'devices');
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
     }
@@ -724,6 +762,10 @@ export class AttendanceVerificationService {
     });
     if (!dev) {
       throw new NotFoundException({ code: 'DEVICE_NOT_FOUND', message: 'Registered device not found.' });
+    }
+    const manageable = await this.employeesService.getVisibleEmployeeIdsForScope(actorId, workspaceId, grant.scope);
+    if (manageable !== null && !manageable.includes(dev.employeeId)) {
+      throw new ForbiddenException({ code: 'DEVICE_SCOPE_FORBIDDEN', message: 'Device belongs to an employee outside your scope.' });
     }
     const decision = String(dto.decision || '').toUpperCase();
     const newStatus = decision === 'APPROVE' ? 'TRUSTED' : decision === 'BLOCK' ? 'BLOCKED' : 'REVOKED';
@@ -1001,8 +1043,7 @@ export class AttendanceVerificationService {
       throw new NotFoundException({ code: 'ATTENDANCE_NOT_FOUND', message: 'Attendance record not found.' });
     }
 
-    const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
-    const visibleEmployeeIds = await this.employeesService.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+    const visibleEmployeeIds = await resolveEvidenceEmployeeIds(this.authz, this.employeesService, actorId, workspaceId);
     const isOwn = record.employee?.userId === actorId;
     if (!isOwn && visibleEmployeeIds !== null && !visibleEmployeeIds.includes(record.employeeId)) {
       throw new ForbiddenException({ code: 'ATTENDANCE_SCOPE_FORBIDDEN', message: 'You cannot inspect verification evidence for this employee.' });
@@ -1096,8 +1137,7 @@ export class AttendanceVerificationService {
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
     }
-    const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
-    const visibleEmployeeIds = await this.employeesService.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+    const visibleEmployeeIds = await resolveEvidenceEmployeeIds(this.authz, this.employeesService, actorId, workspaceId);
     if (query?.employeeId && visibleEmployeeIds !== null && !visibleEmployeeIds.includes(query.employeeId)) {
       throw new ForbiddenException({ code: 'ATTENDANCE_SCOPE_FORBIDDEN', message: 'Employee is outside your scope.' });
     }
@@ -1146,123 +1186,170 @@ export class AttendanceVerificationService {
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
     }
-    if (!dto.reason || !dto.reason.trim()) {
+    const reason = dto.reason?.trim();
+    if (!reason) {
       throw new BadRequestException({ code: 'DECISION_REASON_REQUIRED', message: 'A mandatory decision reason is required.' });
+    }
+    const decision = String(dto.decision || '').toUpperCase();
+    if (!['APPROVE', 'REJECT', 'REQUEST_MORE_EVIDENCE'].includes(decision)) {
+      throw new BadRequestException({ code: 'INVALID_DECISION', message: 'Choose approve, reject or request more evidence.' });
     }
 
     const review = await this.prisma.attendanceVerificationReview.findFirst({
       where: { id: reviewId, workspaceId },
-      include: { attendanceRecord: true },
+      include: { employee: { select: { userId: true } } },
     });
     if (!review) {
       throw new NotFoundException({ code: 'VERIFICATION_REVIEW_NOT_FOUND', message: 'Verification review item not found.' });
     }
 
-    const permKey = canManage ? PermissionKey.ATTENDANCE_MANAGE : PermissionKey.ATTENDANCE_APPROVE;
-    const scope = await this.authz.getEffectiveScope(actorId, permKey, { workspaceId });
-    const visibleEmployeeIds = await this.employeesService.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+    const grant = await assertAttendanceCapability(this.authz, actorId, workspaceId, 'approvals');
+    const visibleEmployeeIds = await this.employeesService.getVisibleEmployeeIdsForScope(actorId, workspaceId, grant.scope);
     if (visibleEmployeeIds !== null && !visibleEmployeeIds.includes(review.employeeId)) {
       throw new ForbiddenException({ code: 'ATTENDANCE_SCOPE_FORBIDDEN', message: 'Employee is outside your approval scope.' });
     }
+    await assertNotRequestMaker(
+      this.prisma,
+      actorId,
+      { workspaceId, employeeUserId: review.employee?.userId, approvalRequestId: review.approvalRequestId },
+      'You cannot decide the verification review of your own attendance.',
+    );
+    this.assertReviewOpen(review.status);
+    await this.assertReviewNotLocked(workspaceId, review);
 
-    const rec = review.attendanceRecord;
-    const lockedPeriod = this.reconciliation
-      ? await this.reconciliation.isDatePeriodLocked(workspaceId, review.dateKey).catch(() => false)
-      : false;
+    if (decision !== 'REQUEST_MORE_EVIDENCE') {
+      // The approval engine decides first. Whatever it refuses stays undecided here as well.
+      const linked = await decideLinkedApproval(
+        { prisma: this.prisma, engine: this.approvalEngine },
+        {
+          actorId,
+          workspaceId,
+          approvalRequestId: review.approvalRequestId,
+          decision: decision as 'APPROVE' | 'REJECT',
+          comment: reason,
+        },
+      );
+      if (linked.outcome === 'IN_REVIEW') {
+        // Another approval level still has to decide: attendance keeps its status until then
+        return this.prisma.attendanceVerificationReview.findFirst({ where: { id: review.id, workspaceId } });
+      }
+    }
+
+    return this.applyReviewDecision(workspaceId, review.id, decision as VerificationDecision, reason, actorId);
+  }
+
+  private assertReviewOpen(status: string) {
+    if (!OPEN_REVIEW_STATUSES.includes(status)) {
+      throw new ConflictException({
+        code: 'VERIFICATION_REVIEW_ALREADY_DECIDED',
+        message: `This verification review is already ${status.toLowerCase().replace(/_/g, ' ')}. The employee can appeal it.`,
+      });
+    }
+  }
+
+  private async assertReviewNotLocked(
+    workspaceId: string,
+    review: { dateKey: string; attendanceRecordId?: string | null },
+    db: PrismaService = this.prisma,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const rec = review.attendanceRecordId
+      ? await db.attendanceRecord.findFirst({
+          where: { id: review.attendanceRecordId, workspaceId },
+          select: { payrollLockedAt: true, periodLockedAt: true },
+        })
+      : null;
+    const lockedPeriod = this.reconciliation ? await this.reconciliation.isDatePeriodLocked(workspaceId, review.dateKey, tx) : null;
     if (rec?.payrollLockedAt || rec?.periodLockedAt || lockedPeriod) {
       throw new ConflictException({
         code: rec?.payrollLockedAt ? 'PAYROLL_PERIOD_LOCKED' : 'ATTENDANCE_PERIOD_LOCKED',
         message: 'Cannot mutate verification status for a locked attendance or payroll period.',
       });
     }
+  }
 
-    const decision = String(dto.decision || '').toUpperCase();
-    const reviewStatus =
-      decision === 'APPROVE' ? 'APPROVED' : decision === 'REJECT' ? 'REJECTED' : 'MORE_EVIDENCE_REQUESTED';
-
-    if (review.approvalRequestId && this.approvalEngine && (decision === 'APPROVE' || decision === 'REJECT')) {
-      const ar = await this.prisma.approvalRequest.findFirst({
-        where: { id: review.approvalRequestId, workspaceId, status: { in: ['PENDING', 'IN_REVIEW'] } },
-      });
-      if (ar) {
-        try {
-          await this.approvalEngine.decide(actorId, ar.id, { decision, comment: dto.reason.trim() });
-        } catch {
-          await this.prisma.approvalRequest
-            .update({
-              where: { id: ar.id },
-              data: {
-                status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
-                resolvedAt: new Date(),
-                resolvedById: actorId,
-              },
-            })
-            .catch(() => null);
-        }
+  /**
+   * Writes a final decision to the review, the attendance record and the recalculated day in one transaction.
+   * Only the caller that closes the open review writes; a repeated click or a late approval event changes nothing.
+   */
+  private async applyReviewDecision(
+    workspaceId: string,
+    reviewId: string,
+    decision: VerificationDecision,
+    reason: string,
+    actorId: string,
+  ) {
+    const reviewStatus = REVIEW_STATUS_FOR[decision];
+    const now = new Date();
+    const result = await this.prisma.$transaction(async (rawTx) => {
+      const tx = rawTx as unknown as PrismaService;
+      const review = await tx.attendanceVerificationReview.findFirst({ where: { id: reviewId, workspaceId } });
+      if (!review) {
+        throw new NotFoundException({ code: 'VERIFICATION_REVIEW_NOT_FOUND', message: 'Verification review item not found.' });
       }
-    }
+      await rawTx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))`, `att:${workspaceId}:${review.employeeId}`);
+      await this.assertReviewNotLocked(workspaceId, review, tx, rawTx);
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const row = await tx.attendanceVerificationReview.update({
-        where: { id: review.id },
-        data: {
-          status: reviewStatus,
-          decisionReason: dto.reason.trim(),
-          decidedById: actorId,
-          decidedAt: new Date(),
-        },
+      const claimed = await tx.attendanceVerificationReview.updateMany({
+        where: { id: review.id, workspaceId, status: { in: OPEN_REVIEW_STATUSES } },
+        data: { status: reviewStatus, decisionReason: reason, decidedById: actorId, decidedAt: now },
       });
+      const row = await tx.attendanceVerificationReview.findUniqueOrThrow({ where: { id: review.id } });
+      if (claimed.count === 0) {
+        if (row.status !== reviewStatus) this.assertReviewOpen(row.status);
+        return { row, written: false };
+      }
 
       if (review.attendanceRecordId) {
-        const nextVerStatus =
-          decision === 'APPROVE' ? 'VERIFIED' : decision === 'REJECT' ? 'FAILED' : 'REVIEW_REQUIRED';
-        await tx.attendanceRecord.update({
-          where: { id: review.attendanceRecordId },
-          data: {
-            verificationStatus: nextVerStatus,
-            verificationReviewedById: actorId,
-            verificationReviewedAt: new Date(),
-            ...(decision === 'APPROVE' && rec?.discrepancyStatus === 'OPEN'
-              ? { discrepancyStatus: 'WAIVED', resolvedById: actorId, resolvedAt: new Date(), discrepancyResolutionNote: dto.reason.trim() }
-              : decision === 'REJECT'
-                ? { discrepancyCode: rec?.discrepancyCode || 'VERIFICATION_FAILED', discrepancyStatus: 'OPEN', discrepancyResolutionNote: dto.reason.trim() }
-                : {}),
-          },
-        });
+        const rec = await tx.attendanceRecord.findFirst({ where: { id: review.attendanceRecordId, workspaceId } });
+        if (rec) {
+          await tx.attendanceRecord.update({
+            where: { id: rec.id },
+            data: {
+              verificationStatus: decision === 'APPROVE' ? 'VERIFIED' : decision === 'REJECT' ? 'FAILED' : 'REVIEW_REQUIRED',
+              verificationReviewedById: actorId,
+              verificationReviewedAt: now,
+              // Approving the evidence says nothing about a check-out that is still missing
+              ...(decision === 'APPROVE' && rec.discrepancyStatus === 'OPEN' && rec.discrepancyCode !== 'MISSING_PUNCH'
+                ? { discrepancyStatus: 'WAIVED', resolvedById: actorId, resolvedAt: now, discrepancyResolutionNote: reason }
+                : decision === 'REJECT'
+                  ? { discrepancyCode: rec.discrepancyCode || 'VERIFICATION_FAILED', discrepancyStatus: 'OPEN', discrepancyResolutionNote: reason }
+                  : {}),
+            },
+          });
+          if (this.reconciliation && decision !== 'REQUEST_MORE_EVIDENCE') {
+            await this.reconciliation.recalculateEmployeeDay(workspaceId, review.employeeId, review.dateKey, { actorId, prismaTx: rawTx });
+          }
+        }
       }
-      return row;
-    });
-
-    if (this.reconciliation && (decision === 'APPROVE' || decision === 'REJECT')) {
-      await this.reconciliation.recalculateEmployeeDay(workspaceId, review.employeeId, review.dateKey, { actorId }).catch(() => null);
-    }
+      return { row, written: true };
+    }, TX);
+    if (!result.written) return result.row;
 
     await this.audit.logEvent({
       userId: actorId,
       workspaceId,
       action: `attendance.verification_review_${reviewStatus.toLowerCase()}`,
       resourceType: 'attendance_verification_review',
-      resourceId: review.id,
-      newValues: { status: reviewStatus, reason: dto.reason.trim(), attendanceRecordId: review.attendanceRecordId },
+      resourceId: result.row.id,
+      newValues: { status: reviewStatus, reason, attendanceRecordId: result.row.attendanceRecordId },
     });
-
     await this.emitOutboxSafe(
       'attendance.verification.decided',
       workspaceId,
       actorId,
       'ATTENDANCE_VERIFICATION_REVIEW',
-      review.id,
+      result.row.id,
       {
-        reviewId: review.id,
-        attendanceRecordId: review.attendanceRecordId,
-        employeeId: review.employeeId,
-        dateKey: review.dateKey,
+        reviewId: result.row.id,
+        attendanceRecordId: result.row.attendanceRecordId,
+        employeeId: result.row.employeeId,
+        dateKey: result.row.dateKey,
         status: reviewStatus,
         decision,
       },
     );
-
-    return updated;
+    return result.row;
   }
 
   async appealVerificationReview(actorId: string, workspaceId: string, reviewId: string, reason: string) {
@@ -1280,10 +1367,39 @@ export class AttendanceVerificationService {
     if (!review) {
       throw new NotFoundException({ code: 'VERIFICATION_REVIEW_NOT_FOUND', message: 'Verification review item not found.' });
     }
+    if (!['REJECTED', 'MORE_EVIDENCE_REQUESTED', 'PENDING'].includes(review.status)) {
+      throw new ConflictException({
+        code: 'VERIFICATION_REVIEW_NOT_APPEALABLE',
+        message: `This review is ${review.status.toLowerCase()} and cannot be appealed.`,
+      });
+    }
+
+    // A closed approval cannot decide the appeal, so the appeal starts a new one
+    let approvalRequestId = review.approvalRequestId;
+    if (approvalRequestId && this.approvalEngine) {
+      const linked = await this.prisma.approvalRequest.findFirst({ where: { id: approvalRequestId, workspaceId }, select: { status: true } });
+      if (!linked || !['PENDING', 'IN_REVIEW'].includes(linked.status)) {
+        const round = `att_ver_review:${review.id}:appeal:${crypto.randomUUID()}`;
+        const request = await this.approvalEngine.submit(actorId, {
+          workspaceId,
+          checkpoint: 'STATUS',
+          checkpointKey: round,
+          module: 'HRMS',
+          entityType: 'ATTENDANCE_VERIFICATION_REVIEW',
+          entityId: review.id,
+          departmentId: emp.departmentId || null,
+          title: `Verification appeal (${review.queueCategory}) - ${review.dateKey}`,
+          remarks: reason.trim().slice(0, 500),
+          idempotencyKey: round,
+        });
+        approvalRequestId = request?.id ?? null;
+      }
+    }
     return this.prisma.attendanceVerificationReview.update({
       where: { id: review.id },
       data: {
         status: 'APPEALED',
+        approvalRequestId,
         appealReason: reason.trim().slice(0, 1000),
         appealedAt: new Date(),
       },
@@ -1305,20 +1421,18 @@ export class AttendanceVerificationService {
       });
     }
     if (this.tenantSecurity) {
-      await this.tenantSecurity.assertAdministrativeAction(
-        actorId,
-        workspaceId,
-        [PermissionKey.ATTENDANCE_MANAGE],
-        {
-          action: 'attendance.selfie_retention_purge_triggered',
-          resourceType: 'stored_file_asset',
-          resourceId: workspaceId,
-        },
-      );
-    } else {
-      await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+      await this.tenantSecurity.assertActiveWorkspaceMembership(actorId, workspaceId, { disallowClient: true, disallowGuest: true });
     }
+    // Deletes evidence of everyone in the workspace, so the right has to cover everyone
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'evidenceManage', { workspaceWide: true });
     await this.entitlements?.assertAttendanceAccess(workspaceId, 'WRITE');
+    await this.audit.logEvent({
+      userId: actorId,
+      workspaceId,
+      action: 'attendance.selfie_retention_purge_triggered',
+      resourceType: 'stored_file_asset',
+      resourceId: workspaceId,
+    });
     return this.purgeExpiredSelfieEvidence(workspaceId, actorId);
   }
 
@@ -1327,11 +1441,15 @@ export class AttendanceVerificationService {
       return { purgedCount: 0, preservedHoldCount: 0 };
     }
     const now = new Date();
-    const platformPolicy = this.entitlements
-      ? await this.entitlements.getAttendancePlatformPolicy().catch(() => null)
-      : null;
-    const platformMaxSelfieDays = (platformPolicy as any)?.maxSelfieRetentionDays ?? 90;
-    const platformFallbackCutoff = new Date(now.getTime() - platformMaxSelfieDays * 86_400_000);
+    // Retention comes from the stored settings only. Without a readable policy nothing is deleted.
+    const platformPolicy = this.entitlements ? await this.entitlements.getAttendancePlatformPolicy() : null;
+    const platformMaxSelfieDays = Number((platformPolicy as any)?.maxSelfieRetentionDays ?? 90);
+    const workspaceSettings = workspaceId && this.reconciliation ? await this.reconciliation.getAttendanceSettings(workspaceId) : null;
+    const retentionDays = Number(workspaceSettings?.selfieRetentionDays ?? platformMaxSelfieDays);
+    if (!Number.isFinite(retentionDays) || retentionDays < 1) {
+      throw new ConflictException({ code: 'INVALID_RETENTION_POLICY', message: 'The selfie retention period is not valid. Nothing was deleted.' });
+    }
+    const platformFallbackCutoff = new Date(now.getTime() - retentionDays * 86_400_000);
 
     const expiredAssets = await this.prisma.storedFileAsset.findMany({
       where: {
@@ -1350,44 +1468,54 @@ export class AttendanceVerificationService {
     let preservedHoldCount = 0;
 
     for (const asset of expiredAssets) {
-      // Do not delete evidence while a verification review/appeal hold is open
-      const activeHold = await this.prisma.attendancePunchEvent
-        .findFirst({
-          where: {
-            workspaceId: asset.workspaceId || undefined,
-            selfieAssetId: asset.id,
-            attendanceRecord: {
-              verificationReviews: {
-                some: { status: { in: ['PENDING', 'MORE_EVIDENCE_REQUESTED', 'APPEALED'] } },
-              },
-            },
+      // Do not delete evidence while a verification review/appeal or an attendance request about that day is open
+      const punches = await this.prisma.attendancePunchEvent.findMany({
+        where: { ...(asset.workspaceId ? { workspaceId: asset.workspaceId } : {}), selfieAssetId: asset.id },
+        select: {
+          id: true,
+          workspaceId: true,
+          employeeId: true,
+          dateKey: true,
+          attendanceRecord: {
+            select: { verificationReviews: { where: { status: { in: OPEN_REVIEW_STATUSES } }, select: { id: true }, take: 1 } },
           },
-          select: { id: true },
-        })
-        .catch(() => null);
-
-      if (activeHold) {
+        },
+      });
+      const onHold =
+        punches.some((p) => (p.attendanceRecord?.verificationReviews || []).length > 0) ||
+        (punches.length > 0 &&
+          (await this.prisma.hrmsWorkforceRequest.count({
+            where: {
+              OR: punches.map((p) => ({
+                workspaceId: p.workspaceId,
+                employeeId: p.employeeId,
+                targetDate: new Date(`${p.dateKey}T00:00:00.000Z`),
+              })),
+              requestType: { startsWith: 'ATTENDANCE_' },
+              status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] },
+            },
+          })) > 0);
+      if (onHold) {
         preservedHoldCount++;
         continue;
       }
 
-      await this.storage
-        .deleteObject({
+      try {
+        await this.storage.deleteObject({
           providerKey: asset.providerKey,
           storageKey: asset.storageKey,
           bucketName: asset.bucketName,
           assetId: asset.id,
-        })
-        .catch(() => null);
-      await this.prisma.attendancePunchEvent
-        .updateMany({
-          where: {
-            selfieAssetId: asset.id,
-            ...(workspaceId ? { workspaceId } : asset.workspaceId ? { workspaceId: asset.workspaceId } : {}),
-          },
-          data: { selfiePurgedAt: now },
-        })
-        .catch(() => null);
+        });
+      } catch (err: any) {
+        // Still stored, so it is not reported as purged; the next run tries again
+        this.logger.warn(`Selfie ${asset.id} could not be deleted: ${err?.message}`);
+        continue;
+      }
+      await this.prisma.attendancePunchEvent.updateMany({
+        where: { selfieAssetId: asset.id, ...(asset.workspaceId ? { workspaceId: asset.workspaceId } : {}) },
+        data: { selfiePurgedAt: now },
+      });
       purgedCount++;
     }
 

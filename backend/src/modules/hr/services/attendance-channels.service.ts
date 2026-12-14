@@ -24,6 +24,7 @@ import {
   CreateQrTerminalDto,
   EnrollEmployeeCredentialDto,
 } from '../dto/hr.dto';
+import { assertAttendanceCapability, resolveEvidenceEmployeeIds } from './attendance-capabilities.helper';
 import { EmployeesService } from './employees.service';
 
 const ALLOWED_SELFIE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
@@ -90,7 +91,7 @@ export class AttendanceChannelsService {
   // ---------------------------------------------------------------------------
 
   async listQrTerminals(actorId: string, workspaceId: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'devices', { workspaceWide: true });
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
     }
@@ -114,7 +115,7 @@ export class AttendanceChannelsService {
   }
 
   async createQrTerminal(actorId: string, workspaceId: string, dto: CreateQrTerminalDto) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'devices', { workspaceWide: true });
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'attendance_qr');
     }
@@ -161,7 +162,7 @@ export class AttendanceChannelsService {
   }
 
   async setQrTerminalActive(actorId: string, workspaceId: string, terminalId: string, isActive: boolean) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'devices', { workspaceWide: true });
     const existing = await this.prisma.attendanceQrTerminal.findFirst({
       where: { id: terminalId, workspaceId },
     });
@@ -181,7 +182,7 @@ export class AttendanceChannelsService {
     terminalId: string,
     options?: { rotationSecondsOverride?: number; action?: 'CHECK_IN' | 'CHECK_OUT' | null },
   ) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'devices', { workspaceWide: true });
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'attendance_qr');
     }
@@ -398,8 +399,7 @@ export class AttendanceChannelsService {
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
     }
-    const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
-    const visibleEmployeeIds = await this.employeesService.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+    const visibleEmployeeIds = await resolveEvidenceEmployeeIds(this.authz, this.employeesService, actorId, workspaceId, ['devices', 'evidenceView']);
     const take = Math.min(200, Math.max(10, Number(options?.limit ?? 50)));
 
     const rows = await this.prisma.attendanceQrNonce.findMany({
@@ -815,9 +815,12 @@ export class AttendanceChannelsService {
       throw new NotFoundException({ code: 'SELFIE_NOT_FOUND', message: 'Attendance selfie not found.' });
     }
     if (asset.ownerUserId !== actorId) {
-      const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
-      const visibleUserIds = await this.employeesService.getVisibleUserIdsForScope(actorId, workspaceId, scope);
-      if (visibleUserIds !== null && (!asset.ownerUserId || !visibleUserIds.includes(asset.ownerUserId))) {
+      // Seeing that somebody was present does not include seeing their face: that needs evidence access for this employee
+      const visibleEmployeeIds = await resolveEvidenceEmployeeIds(this.authz, this.employeesService, actorId, workspaceId);
+      const owner = asset.ownerUserId
+        ? await this.prisma.employee.findFirst({ where: { workspaceId, userId: asset.ownerUserId }, select: { id: true } })
+        : null;
+      if (visibleEmployeeIds !== null && (!owner || !visibleEmployeeIds.includes(owner.id))) {
         throw new ForbiddenException({
           code: 'SELFIE_SCOPE_FORBIDDEN',
           message: 'You are not authorized to inspect this attendance selfie.',
@@ -1086,7 +1089,7 @@ export class AttendanceChannelsService {
   // ---------------------------------------------------------------------------
 
   async listDeviceAdapters(actorId: string, workspaceId: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'devices', { workspaceWide: true });
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
     }
@@ -1126,7 +1129,7 @@ export class AttendanceChannelsService {
   }
 
   async createDeviceAdapter(actorId: string, workspaceId: string, dto: CreateDeviceAdapterDto) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'devices', { workspaceWide: true });
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'fingerprint_devices');
       await this.entitlements.assertCapacity(workspaceId, 'attendance_devices', 1);
@@ -1174,8 +1177,7 @@ export class AttendanceChannelsService {
 
   async listEmployeeCredentials(actorId: string, workspaceId: string, employeeId?: string) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
-    const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
-    const visibleEmployeeIds = await this.employeesService.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+    const visibleEmployeeIds = await resolveEvidenceEmployeeIds(this.authz, this.employeesService, actorId, workspaceId, ['devices']);
     if (visibleEmployeeIds && visibleEmployeeIds.length === 0) return [];
     if (employeeId && visibleEmployeeIds !== null && !visibleEmployeeIds.includes(employeeId)) {
       throw new ForbiddenException({ code: 'EMPLOYEE_SCOPE_FORBIDDEN', message: 'Outside your scope.' });
@@ -1196,7 +1198,7 @@ export class AttendanceChannelsService {
   }
 
   async enrollEmployeeCredential(actorId: string, workspaceId: string, dto: EnrollEmployeeCredentialDto) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'devices', { workspaceWide: true });
     const emp = await this.prisma.employee.findFirst({
       where: { id: dto.employeeId, workspaceId, deletedAt: null },
       select: { id: true, fullName: true, employeeCode: true },
@@ -1242,7 +1244,7 @@ export class AttendanceChannelsService {
   }
 
   async revokeEmployeeCredential(actorId: string, workspaceId: string, credentialId: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'devices', { workspaceWide: true });
     const existing = await this.prisma.attendanceEmployeeCredential.findFirst({
       where: { id: credentialId, workspaceId },
     });

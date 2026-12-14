@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Clock, Check, MessageSquare, FileEdit } from 'lucide-react';
 import { hrApi, type MissingPunchQueueItem } from '@/lib/api/hr.api';
+import { wallTimeOf, wallTimeToUtcIso } from '@/lib/attendance/wallTime';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
@@ -63,17 +64,24 @@ export function MissingPunchResolutionPanel({
     action: 'APPLY_FIX' | 'REQUEST_CLARIFICATION' | 'SUBMIT_REGULARIZATION',
   ) => {
     const note = (notesByRecord[item.recordId] || '').trim() || 'Resolved via missing punch resolution center';
-    const overrideIso = timesByRecord[item.recordId] || item.suggestion.suggestedCheckOutAt || item.suggestion.suggestedCheckInAt;
+    const missesCheckIn = !item.checkInAt;
+    const timezone = item.timezone || null;
+    const typed = timesByRecord[item.recordId];
+    const punchAt = wallTimeToUtcIso(item.dateKey, typed, timezone, missesCheckIn ? null : item.checkInAt);
+    if (action !== 'REQUEST_CLARIFICATION' && !punchAt && (missesCheckIn || !item.checkOutAt)) {
+      onError(`Enter the ${missesCheckIn ? 'check-in' : 'check-out'} time of ${item.employeeCode}. The shift time is only a suggestion.`);
+      return;
+    }
     setBusyId(item.recordId);
     try {
-      await hrApi.resolveMissingPunch(workspaceId, item.recordId, {
+      const res = await hrApi.resolveMissingPunch(workspaceId, item.recordId, {
         action,
-        checkInAt: !item.checkInAt ? overrideIso || undefined : undefined,
-        checkOutAt: !item.checkOutAt ? overrideIso || undefined : undefined,
-        closeBreakAt: item.hasOpenBreak ? overrideIso || new Date().toISOString() : undefined,
+        checkInAt: action !== 'REQUEST_CLARIFICATION' && missesCheckIn ? punchAt : undefined,
+        checkOutAt: action !== 'REQUEST_CLARIFICATION' && !missesCheckIn ? punchAt : undefined,
         note,
       });
-      onSuccess(`Missing punch ${action === 'APPLY_FIX' ? 'resolved' : action === 'REQUEST_CLARIFICATION' ? 'flagged for clarification' : 'submitted for approval'} (${item.employeeCode}).`);
+      const outcome = res?.status === 'PENDING_APPROVAL' ? 'sent for approval' : action === 'REQUEST_CLARIFICATION' ? 'sent back to the employee' : 'resolved';
+      onSuccess(`Missing punch ${outcome} (${item.employeeCode}).`);
       await loadQueue();
     } catch (err: any) {
       onError(err?.message || 'Action failed.');
@@ -116,7 +124,10 @@ export function MissingPunchResolutionPanel({
         ) : (
           <div className="space-y-2.5" style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 320px' }}>
             {items.map((item) => {
-              const suggestedTime = item.suggestion.suggestedCheckOutAt || item.suggestion.suggestedCheckInAt || '';
+              const suggestedTime = wallTimeOf(
+                item.checkInAt ? item.suggestion.suggestedCheckOutAt : item.suggestion.suggestedCheckInAt,
+                item.timezone,
+              );
               return (
                 <div key={item.recordId} className="rounded-lg border border-border p-3 space-y-2 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -129,22 +140,31 @@ export function MissingPunchResolutionPanel({
                       {item.isAccountless && <Badge variant="outline">Accountless Worker</Badge>}
                     </div>
                     <span className="text-[11px] text-muted-foreground tabular-nums">
-                      In: {item.checkInAt ? new Date(item.checkInAt).toISOString().slice(11, 16) : '--:--'} · Out:{' '}
-                      {item.checkOutAt ? new Date(item.checkOutAt).toISOString().slice(11, 16) : '--:--'}
+                      In: {item.checkInAt ? wallTimeOf(item.checkInAt, item.timezone) : '--:--'} · Out:{' '}
+                      {item.checkOutAt ? wallTimeOf(item.checkOutAt, item.timezone) : '--:--'}
                     </span>
                   </div>
 
                   <p className="text-[11px] text-muted-foreground bg-muted/30 rounded px-2 py-1">
                     <strong>Suggested Only (Not Saved):</strong> {item.suggestion.basis}{' '}
-                    {suggestedTime && <span className="tabular-nums font-medium">[{suggestedTime.slice(0, 16)}Z]</span>}
+                    {suggestedTime && (
+                      <button
+                        type="button"
+                        className="tabular-nums font-medium underline underline-offset-2"
+                        onClick={() => setTimesByRecord((p) => ({ ...p, [item.recordId]: suggestedTime }))}
+                      >
+                        Use {suggestedTime}
+                      </button>
+                    )}
+                    {item.pendingRequestId && <span className="ml-2">A correction is already waiting for a decision.</span>}
                   </p>
 
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                     <Input
-                      aria-label={`Timestamp override for ${item.employeeCode}`}
-                      className="md:col-span-4 h-8 text-xs font-mono"
-                      placeholder="ISO timestamp (e.g. 2026-12-01T18:00:00Z)"
-                      value={timesByRecord[item.recordId] ?? suggestedTime}
+                      type="time"
+                      aria-label={`${item.checkInAt ? 'Check-out' : 'Check-in'} time of ${item.employeeCode}${item.timezone ? ` in ${item.timezone}` : ''}`}
+                      className="md:col-span-4 h-8 text-xs"
+                      value={timesByRecord[item.recordId] ?? ''}
                       onChange={(e) => setTimesByRecord((p) => ({ ...p, [item.recordId]: e.target.value }))}
                     />
                     <Input

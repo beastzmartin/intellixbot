@@ -70,7 +70,10 @@ export function EmployeeSelfServiceCommandWidget({
   }, [selfService?.serverTimestamp]);
 
   const liveState = selfService?.liveState || 'NOT_CHECKED_IN';
-  const isActiveTicker = liveState === 'WORKING' || liveState === 'ON_BREAK';
+  // A punch waiting for review does not stop the shift: the person still has to be able to check out
+  const isPendingOpen =
+    liveState === 'PENDING_VERIFICATION' && Boolean(selfService?.todayRecord?.checkInAt) && !selfService?.todayRecord?.checkOutAt;
+  const isActiveTicker = liveState === 'WORKING' || liveState === 'ON_BREAK' || isPendingOpen;
 
   useEffect(() => {
     if (!isActiveTicker) return;
@@ -124,7 +127,11 @@ export function EmployeeSelfServiceCommandWidget({
         ? 'warning'
         : liveState === 'CHECKED_OUT'
           ? 'secondary'
-          : 'outline';
+          : liveState === 'MISSING_PUNCH'
+            ? 'destructive'
+            : liveState === 'PENDING_VERIFICATION'
+              ? 'warning'
+              : 'outline';
 
   const statusLabel =
     liveState === 'WORKING'
@@ -133,7 +140,11 @@ export function EmployeeSelfServiceCommandWidget({
         ? `On break (${selfService.activeBreakSession?.breakCategory || 'Break'})`
         : liveState === 'CHECKED_OUT'
           ? 'Checked out'
-          : 'Not checked in';
+          : liveState === 'MISSING_PUNCH'
+            ? 'Check-out missing'
+            : liveState === 'PENDING_VERIFICATION'
+              ? 'Pending verification'
+              : 'Not checked in';
 
   return (
     <section
@@ -219,7 +230,14 @@ export function EmployeeSelfServiceCommandWidget({
             </div>
           )}
 
-          {liveState !== 'WORKING' && liveState !== 'ON_BREAK' && (
+          {liveState === 'MISSING_PUNCH' && onOpenRegularization && (
+            <Button type="button" variant="primary" onClick={onOpenRegularization}>
+              <Clock className="w-4 h-4" />
+              Enter the missing time
+            </Button>
+          )}
+
+          {liveState !== 'WORKING' && liveState !== 'ON_BREAK' && liveState !== 'MISSING_PUNCH' && !isPendingOpen && (
             <div className="flex items-center gap-2">
               <label htmlFor="att-self-mode" className="sr-only">Work mode</label>
               <select
@@ -247,7 +265,7 @@ export function EmployeeSelfServiceCommandWidget({
             </div>
           )}
 
-          {liveState === 'WORKING' && (
+          {(liveState === 'WORKING' || isPendingOpen) && (
             <div className="flex flex-wrap items-center gap-2">
               <label htmlFor="att-break-cat" className="sr-only">Break category</label>
               <select

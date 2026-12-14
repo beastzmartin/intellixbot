@@ -5,6 +5,7 @@ import { BookOpenCheck, CheckCircle2, History, Plus } from 'lucide-react';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { hrmsApi, type HrmsSubscriptionState } from '@/lib/api/hrms.api';
 import { HrmsAccessBanner, HrmsPageHeader } from '@/components/hrms/HrmsShell';
+import { PolicyReaderDialog } from '@/components/hrms/PolicyReaderDialog';
 import { Dialog } from '@/components/ui/Dialog';
 import { cn } from '@/lib/utils';
 
@@ -19,6 +20,7 @@ export default function HrmsPoliciesPage() {
   const [exceptionTarget, setExceptionTarget] = useState<any | null>(null);
   const [exceptionReason, setExceptionReason] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [readingId, setReadingId] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     policyGroupId: '',
@@ -62,13 +64,6 @@ export default function HrmsPoliciesPage() {
     });
     setModalOpen(false);
     setNotice('Workforce policy published.');
-    await load();
-  };
-
-  const handleAcknowledge = async (id: string) => {
-    if (!activeWorkspaceId) return;
-    await hrmsApi.acknowledgeWorkforcePolicy(activeWorkspaceId, id);
-    setNotice('Policy acknowledgment recorded.');
     await load();
   };
 
@@ -159,13 +154,22 @@ export default function HrmsPoliciesPage() {
                   </span>
                   <h2 className="mt-1 text-base font-medium text-foreground">{p.title}</h2>
                 </div>
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {p.acknowledgmentCount}/{p.totalActiveEmployees} ack
-                </span>
+                {p.acknowledgmentCount != null && (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {p.acknowledgmentCount}/{p.totalActiveEmployees} acknowledged
+                  </span>
+                )}
               </div>
 
               {p.summary && <p className="mt-2 text-xs text-muted-foreground">{p.summary}</p>}
-              <p className="mt-3 whitespace-pre-wrap text-xs text-foreground">{p.content}</p>
+              <p className="mt-3 line-clamp-4 whitespace-pre-wrap text-xs text-foreground">{p.content}</p>
+              <button
+                type="button"
+                onClick={() => setReadingId(p.id)}
+                className="mt-2 text-xs font-medium text-primary underline-offset-2 hover:underline"
+              >
+                Read the full policy
+              </button>
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs">
                 <span className="font-mono text-muted-foreground tabular-nums">
@@ -214,10 +218,10 @@ export default function HrmsPoliciesPage() {
                   {p.requiresAcknowledgment && p.appliesToMe && !p.acknowledgedByMe && (
                     <button
                       type="button"
-                      onClick={() => void handleAcknowledge(p.id)}
+                      onClick={() => setReadingId(p.id)}
                       className="inline-flex h-7 items-center gap-1 rounded bg-primary px-2.5 font-medium text-primary-foreground"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Acknowledge
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Read and acknowledge
                     </button>
                   )}
                   {p.acknowledgedByMe && (
@@ -230,6 +234,19 @@ export default function HrmsPoliciesPage() {
             </article>
           ))}
         </div>
+      )}
+
+      {activeWorkspaceId && (
+        <PolicyReaderDialog
+          workspaceId={activeWorkspaceId}
+          policyId={readingId}
+          onClose={() => setReadingId(null)}
+          onAcknowledged={(policy) => {
+            setReadingId(null);
+            setNotice(`You acknowledged ${policy.title}, version ${policy.version}.`);
+            void load();
+          }}
+        />
       )}
 
       <Dialog open={modalOpen} onClose={() => setModalOpen(false)} title={form.policyGroupId ? 'Publish new policy revision' : 'Create workforce policy'}>

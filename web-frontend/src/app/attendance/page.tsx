@@ -2,6 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { MissingPunchBanner } from '@/components/attendance/MissingPunchBanner';
+import type { UnresolvedPunches } from '@/lib/api/hr.api';
+import { TIMEZONE_NOT_LOADED } from '@/lib/attendance/useAttendanceTimezone';
+import { wallTimeToUtcIso } from '@/lib/attendance/wallTime';
 import {
     Activity,
     BarChart3,
@@ -124,6 +128,9 @@ export default function AttendanceCommandCenterPage() {
 
     // Quick Regularization Modal
     const [regModalOpen, setRegModalOpen] = useState(false);
+    const [regCheckIn, setRegCheckIn] = useState('');
+    const [regCheckOut, setRegCheckOut] = useState('');
+    const [unresolved, setUnresolved] = useState<UnresolvedPunches | null>(null);
     const [regDate, setRegDate] = useState(() => new Date().toISOString().slice(0, 10));
     const [regReason, setRegReason] = useState('');
 
@@ -163,6 +170,10 @@ export default function AttendanceCommandCenterPage() {
                 const ovRes = await hrApi.getAttendanceCommandCenterOverview(activeWorkspaceId, baseQuery);
                 if (loadAbortRef.current !== reqId) return;
                 setOverview(ovRes);
+                void hrApi
+                    .getUnresolvedPunches(activeWorkspaceId)
+                    .then((u) => loadAbortRef.current === reqId && setUnresolved(u))
+                    .catch(() => undefined);
                 const caps = ovRes.capabilities;
 
                 const analyticsQuery: AttendanceCommandCenterQuery = {
@@ -503,13 +514,30 @@ export default function AttendanceCommandCenterPage() {
     const handleSubmitQuickRegularization = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!activeWorkspaceId || !regReason.trim()) return;
+        const timezone = unresolved?.timezone || overview?.selfService?.timezone;
+        if (!timezone) {
+            setMsg({ type: 'error', text: TIMEZONE_NOT_LOADED });
+            return;
+        }
+        const openDay = unresolved?.items.find((i) => i.dateKey === regDate);
+        const checkInAt = wallTimeToUtcIso(regDate, regCheckIn, timezone);
+        const checkOutAt = wallTimeToUtcIso(regDate, regCheckOut, timezone, checkInAt || openDay?.checkInAt);
+        if (!checkInAt && !checkOutAt) {
+            setMsg({ type: 'error', text: 'Enter the check-in or check-out time that has to be corrected.' });
+            return;
+        }
         setActionLoading(true);
         try {
             await hrApi.submitCorrection(activeWorkspaceId, {
                 targetDate: regDate,
+                requestedCheckInAt: checkInAt,
+                requestedCheckOutAt: checkOutAt,
+                correctionCategory: openDay ? 'MISSED_PUNCH' : undefined,
                 reason: regReason.trim(),
             });
             setRegModalOpen(false);
+            setRegCheckIn('');
+            setRegCheckOut('');
             setRegReason('');
             setMsg({ type: 'success', text: 'Regularization request submitted for approval.' });
             await loadCommandCenterData({ fresh: true });
@@ -554,6 +582,16 @@ export default function AttendanceCommandCenterPage() {
             case 'my_attendance_card':
                 return (
                     <div className="space-y-2">
+                        <MissingPunchBanner
+                            data={unresolved}
+                            onFix={(item) => {
+                                setRegDate(item.dateKey);
+                                setRegCheckIn('');
+                                setRegCheckOut('');
+                                setMsg(null);
+                                setRegModalOpen(true);
+                            }}
+                        />
                         <EmployeeSelfServiceCommandWidget
                             selfService={overview?.selfService}
                             workMode={workMode}
@@ -565,7 +603,12 @@ export default function AttendanceCommandCenterPage() {
                             onEndBreak={handleEndBreak}
                             onOpenQrScanner={() => setQrScannerOpen(true)}
                             onOpenSelfieModal={() => setSelfieModalOpen(true)}
-                            onOpenRegularization={() => setRegModalOpen(true)}
+                            onOpenRegularization={() => {
+                                const open = unresolved?.items.find((i) => !i.pendingRequestId);
+                                if (open) setRegDate(open.dateKey);
+                                setMsg(null);
+                                setRegModalOpen(true);
+                            }}
                         />
                         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
                             <div className="flex flex-wrap items-center gap-2">
@@ -1031,7 +1074,7 @@ export default function AttendanceCommandCenterPage() {
     >
         <LiveSelfieCapturePanel
             workspaceId={activeWorkspaceId}
-            purpose={overview?.selfService?.liveState === 'WORKING' ? 'CHECK_OUT' : 'CHECK_IN'}
+            purpose={['WORKING', 'ON_BREAK', 'PENDING_VERIFICATION'].includes(overview?.selfService?.liveState || '') ? 'CHECK_OUT' : 'CHECK_IN'}
             requireLiveCapture={Boolean(overview?.selfService?.effectivePolicy?.verification?.requireLiveSelfie)}
             challengeRequired={Boolean(overview?.selfService?.effectivePolicy?.verification?.requireChallenge)}
             onCaptured={(res) => {
@@ -1056,13 +1099,27 @@ export default function AttendanceCommandCenterPage() {
         description="Submit a missed punch or timing correction through workspace approvals."
         className="max-w-md"
     >
-        <form onSubmit={handleSubmitQuickRegularization} className="space-y-3 text-xs">
+        <form onSubmit={handleSubmitQuickRegularization} className="space-y-3 p-5 text-xs">
+            {msg?.type === 'error' && <p role="alert" className="text-destructive">{msg.text}</p>}
             <div>
                 <label htmlFor="reg-date" className="block font-medium text-foreground mb-1">Attendance date</label>
                 <Input id="reg-date" type="date" value={regDate} onChange={(e) => setRegDate(e.target.value)} required />
             </div>
+            <div className="grid grid-cols-2 gap-3">
+                <div>
+                    <label htmlFor="reg-in" className="block font-medium text-foreground mb-1">Check-in</label>
+                    <Input id="reg-in" type="time" value={regCheckIn} onChange={(e) => setRegCheckIn(e.target.value)} />
+                </div>
+                <div>
+                    <label htmlFor="reg-out" className="block font-medium text-foreground mb-1">Check-out</label>
+                    <Input id="reg-out" type="time" value={regCheckOut} onChange={(e) => setRegCheckOut(e.target.value)} />
+                </div>
+                <p className="col-span-2 text-[11px] text-muted-foreground">
+                    Fill in only what was wrong or missing. Times are in {unresolved?.timezone || overview?.selfService?.timezone || 'the workspace timezone'}.
+                </p>
+            </div>
             <div>
-                <label htmlFor="reg-reason" className="block font-medium text-foreground mb-1">Reason &amp; time adjustment details</label>
+                <label htmlFor="reg-reason" className="block font-medium text-foreground mb-1">Reason</label>
                 <textarea
                     id="reg-reason"
                     rows={3}
@@ -1106,6 +1163,8 @@ export default function AttendanceCommandCenterPage() {
                     setResolvingRecordId(null);
                     setResolveNote('');
                     await loadCommandCenterData({ fresh: true });
+                } catch (err: any) {
+                    setMsg({ type: 'error', text: err?.message || 'The discrepancy was not resolved.' });
                 } finally {
                     setActionLoading(false);
                 }

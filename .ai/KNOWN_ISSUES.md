@@ -17,6 +17,11 @@
 
 - **TASK-SEC-MOB-NM**: `RESOLVED` (local symlink loop unlinked and `npm ci --prefer-offline --no-audit --no-fund --ignore-scripts` restored; see `§115 MOB-GIT-NM-INDEX` regarding tracked `mode 120000` index entry).
 - **TASK-SEC-PROJ-FILE-TEST**: `ProjectCollaborationService.downloadFile` `taskAttachment` visibility gate (`assertTaskReadable(..., ATTACHMENT_READ)`) is verified by `tsc` compilation and shares the tested `assertTaskReadable` helper, but was not directly exercised in an HTTP test.
+## 113. Attendance & HRMS security (`2026-12-13`, `DEC-366`)
+
+- Direct HRMS decisions on expenses, loans, requisitions, exits, appraisals, profile corrections, transfers and payroll runs do not ask a linked approval workflow first.
+- `prisma/migrations` holds `20270118000000_notification_command_center` and `20270119000000_notification_command_center`, which add the same column. `prisma migrate deploy` fails on a new database. Resolve before the next backend deploy.
+- `mobile-frontend/node_modules` was committed as a symlink to itself (`8fd1055`), which breaks the folder on checkout. Removed on this branch.
 
 ## 112. Enterprise Tenant Security & IAM Standardization (`2026-12-13`, `DEC-363`)
 

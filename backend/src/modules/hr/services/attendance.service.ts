@@ -13,6 +13,7 @@ import { Prisma } from '@prisma/client';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
+import { assertNotRequestMaker, decideLinkedApproval } from '../../approvals/services/linked-approval.helper';
 import { AuditService } from '../../audit/audit.service';
 import { resolveWorkspaceTimeBoundaries } from '../../dashboards/helpers/dashboard-metrics.helper';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -24,8 +25,9 @@ import { buildConditionalApprovalDefinition, formatDateKeyInTz } from '../../hrm
 import {
   deriveAttendanceLiveState,
   EffectiveAttendancePolicy,
+  normalizeUnresolvedPunchPolicy,
 } from '../domain/attendance-calculator';
-import { evaluateVerificationRequirements } from '../domain/attendance-policy.domain';
+import { evaluateVerificationRequirements, normalizeMakerCheckerConfig } from '../domain/attendance-policy.domain';
 import { computeAttendanceStateHash } from '../domain/attendance-operations.domain';
 import {
   BulkAttendanceCorrectionDto,
@@ -38,13 +40,17 @@ import {
   ResolveDiscrepancyDto,
   UpdateAttendanceSettingsDto,
 } from '../dto/hr.dto';
+import { assertAttendanceCapability, findAttendanceGrant, resolveEvidenceEmployeeIds } from './attendance-capabilities.helper';
 import { AttendanceChannelsService } from './attendance-channels.service';
+import { AttendanceOperationsService, MISSING_PUNCH_REQUEST_TYPES } from './attendance-operations.service';
 import { AttendanceReconciliationService } from './attendance-reconciliation.service';
 import { AttendanceVerificationService, RequestVerificationContext } from './attendance-verification.service';
 import { EmployeesService } from './employees.service';
 
 const VALID_WORK_MODES = ['ON_SITE', 'REMOTE', 'HYBRID', 'FIELD'] as const;
 const DEFAULT_MAX_LIVE_GPS_AGE_SECONDS = 900;
+const UNRESOLVED_PUNCH_LOOKBACK_DAYS = 31;
+const OPEN_REVIEW_STATUSES = ['PENDING', 'MORE_EVIDENCE_REQUESTED', 'APPEALED'];
 
 @Injectable()
 export class AttendanceService {
@@ -63,6 +69,7 @@ export class AttendanceService {
     @Optional() private readonly entitlements?: EntitlementsService,
     @Optional() private readonly outbox?: OutboxService,
     @Optional() private readonly verification?: AttendanceVerificationService,
+    @Optional() private readonly operations?: AttendanceOperationsService,
   ) { }
 
   private async emitAttendanceOutbox(
@@ -527,6 +534,7 @@ export class AttendanceService {
     workspaceId: string,
     idempotencyKey?: string,
     db: PrismaService = this.prisma,
+    employeeId?: string,
   ) {
     if (!idempotencyKey || !(db as any).attendancePunchEvent?.findUnique) return null;
     const existingEvt = await (db as any).attendancePunchEvent
@@ -535,6 +543,13 @@ export class AttendanceService {
       })
       .catch(() => null);
     if (!existingEvt) return null;
+    if (employeeId && existingEvt.employeeId && existingEvt.employeeId !== employeeId) {
+      // Keys are unique per workspace: somebody else's punch is neither returned nor counted as this person's duplicate
+      throw new ConflictException({
+        code: 'IDEMPOTENCY_KEY_REUSED',
+        message: 'This punch identifier was already used by someone else. Record the punch again.',
+      });
+    }
     if (existingEvt.attendanceRecordId) {
       const rec = await db.attendanceRecord.findUnique({
         where: { id: existingEvt.attendanceRecordId },
@@ -1084,6 +1099,7 @@ export class AttendanceService {
           : Promise.resolve([]),
       ]);
       const allowRawCoords = await this.canViewRawCoordinates(actorId, workspaceId, settings?.locationPolicy);
+      const evidenceFor = await resolveEvidenceEmployeeIds(this.authz, this.employeesService, actorId, workspaceId);
       const stampMap = new Map<string, any[]>();
       for (const s of stamps) {
         const sanitized = allowRawCoords
@@ -1100,14 +1116,29 @@ export class AttendanceService {
       }
 
       return records.map((r) => {
-        const isOwnOrRawAllowed = allowRawCoords || r.userId === actorId;
-        const redactedRecord = isOwnOrRawAllowed
+        const mayReadEvidence = r.userId === actorId || evidenceFor === null || evidenceFor.includes(r.employeeId);
+        const redactedRecord = mayReadEvidence
           ? { ...r, hasSelfie: Boolean(r.selfieAssetId) }
           : {
               ...r,
               selfieAssetId: null,
               hasSelfie: Boolean(r.selfieAssetId),
               rawEvidence: null,
+              riskFlags: null,
+              riskScore: null,
+              riskLevel: null,
+              deviceTrustStatus: null,
+              networkStatus: null,
+              verificationSummary: null,
+              sessions: r.sessions.map((session) => ({
+                ...session,
+                selfieAssetId: null,
+                deviceId: null,
+                deviceTrustStatus: null,
+                networkStatus: null,
+                verificationResults: null,
+                locationStampId: null,
+              })),
             };
         return this.withLiveState({
           ...redactedRecord,
@@ -1132,11 +1163,149 @@ export class AttendanceService {
     }
   }
 
+  private missingPunchError(unresolved: Array<{ recordId: string; dateKey: string; missing: 'CHECK_IN' | 'CHECK_OUT' }>) {
+    const first = unresolved[0];
+    return new ConflictException({
+      code: 'MISSING_PUNCH_UNRESOLVED',
+      message: `Your ${first.missing === 'CHECK_OUT' ? 'check-out' : 'check-in'} for ${first.dateKey} is missing. Submit the correct time before checking in again.`,
+      currentState: 'MISSING_PUNCH',
+      unresolved,
+      resolution: 'SUBMIT_CORRECTION',
+    });
+  }
+
+  /** Days of this person that still miss a punch, oldest first. Nothing is filled in here. */
+  private async loadUnresolvedPunches(db: PrismaService, workspaceId: string, employeeId: string, now: Date, beforeDateKey?: string) {
+    if (typeof (db as any).attendanceRecord?.findMany !== 'function') return [];
+    const since = new Date(now.getTime() - UNRESOLVED_PUNCH_LOOKBACK_DAYS * 86_400_000);
+    const rows = await db.attendanceRecord.findMany({
+      where: {
+        workspaceId,
+        employeeId,
+        payrollLockedAt: null,
+        periodLockedAt: null,
+        date: { gte: since, ...(beforeDateKey ? { lt: this.normalizeDateUtc(beforeDateKey) } : {}) },
+        OR: [
+          { checkInAt: { not: null }, checkOutAt: null },
+          { checkInAt: null, checkOutAt: { not: null } },
+          { discrepancyCode: 'MISSING_PUNCH', discrepancyStatus: 'OPEN' },
+        ],
+      },
+      include: { sessions: { orderBy: { startedAt: 'asc' } } },
+      orderBy: { date: 'asc' },
+      take: 31,
+    });
+    return (rows || []).map((row) => ({
+      record: row,
+      dateKey: row.date.toISOString().slice(0, 10),
+      liveState: this.withLiveState(row).liveState,
+      missing: (row.checkInAt ? 'CHECK_OUT' : 'CHECK_IN') as 'CHECK_IN' | 'CHECK_OUT',
+    }));
+  }
+
+  /**
+   * An earlier shift that is still running always blocks a second check-in. An earlier day with a missing punch blocks
+   * it as far as the workspace's `unresolvedPunchPolicy` says.
+   */
+  private async assertNoBlockingEarlierPunch(
+    db: PrismaService,
+    workspaceId: string,
+    employeeId: string,
+    dateKey: string,
+    now: Date,
+    wsSettings: any,
+    txClient?: Prisma.TransactionClient,
+  ) {
+    const earlier = await this.loadUnresolvedPunches(db, workspaceId, employeeId, now, dateKey);
+    const overdue: typeof earlier = [];
+    for (const item of earlier) {
+      if (['WORKING', 'ON_BREAK', 'PENDING_VERIFICATION'].includes(item.liveState) && item.missing === 'CHECK_OUT') {
+        // Not flagged yet. The shift rules say whether it is a running shift or a forgotten check-out.
+        const recalculated = await this.reconciliation.recalculateEmployeeDay(workspaceId, employeeId, item.dateKey, { now, prismaTx: txClient });
+        if (recalculated?.record?.discrepancyCode !== 'MISSING_PUNCH') {
+          throw new BadRequestException({
+            code: 'ALREADY_CHECKED_IN',
+            message: `You are still checked in from ${item.dateKey}. Check out first.`,
+            currentState: item.liveState === 'ON_BREAK' ? 'ON_BREAK' : 'WORKING',
+            openDateKey: item.dateKey,
+          });
+        }
+        overdue.push(item);
+      } else if (item.liveState === 'MISSING_PUNCH' || item.missing === 'CHECK_IN') {
+        overdue.push(item);
+      }
+    }
+    const policy = normalizeUnresolvedPunchPolicy(wsSettings?.unresolvedPunchPolicy);
+    if (policy === 'BLOCK_SAME_DAY' || overdue.length === 0) return;
+
+    let blocking = overdue;
+    if (policy === 'BLOCK_UNTIL_SUBMITTED') {
+      const open = await this.findPendingPunchFixes(db, workspaceId, employeeId, overdue.map((o) => o.record.date));
+      blocking = overdue.filter((o) => !open.has(o.dateKey));
+    }
+    if (blocking.length > 0) {
+      throw this.missingPunchError(blocking.map((b) => ({ recordId: b.record.id, dateKey: b.dateKey, missing: b.missing })));
+    }
+  }
+
+  private async findPendingPunchFixes(db: PrismaService, workspaceId: string, employeeId: string, dates: Date[]) {
+    const rows = dates.length
+      ? await db.hrmsWorkforceRequest.findMany({
+          where: {
+            workspaceId,
+            employeeId,
+            requestType: { in: [...MISSING_PUNCH_REQUEST_TYPES] },
+            status: { in: ['PENDING', 'IN_REVIEW'] },
+            targetDate: { in: dates },
+          },
+          select: { id: true, targetDate: true, status: true, requestType: true },
+        })
+      : [];
+    return new Map(rows.map((r) => [r.targetDate!.toISOString().slice(0, 10), r]));
+  }
+
+  /** What the signed-in person still has to settle, and whether it stops them from checking in. */
+  async getMyUnresolvedPunches(actorId: string, workspaceId: string) {
+    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
+    if (this.entitlements) {
+      await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
+    }
+    const [settings, emp] = await Promise.all([
+      this.reconciliation.getAttendanceSettings(workspaceId),
+      this.employeesService.resolveEmployeeForActor(workspaceId, actorId).catch(() => null),
+    ]);
+    const policy = normalizeUnresolvedPunchPolicy((settings as any).unresolvedPunchPolicy);
+    if (!emp) return { timezone: settings.timezone, policy, blocksCheckIn: false, items: [] };
+
+    const now = new Date();
+    const found = (await this.loadUnresolvedPunches(this.prisma, workspaceId, emp.id, now)).filter(
+      (x) => x.liveState === 'MISSING_PUNCH' || x.missing === 'CHECK_IN',
+    );
+    const fixes = await this.findPendingPunchFixes(this.prisma, workspaceId, emp.id, found.map((f) => f.record.date));
+    const today = await this.getWorkspaceTodayDateUtc(workspaceId);
+    const items = found.map((f) => {
+      const fix = fixes.get(f.dateKey);
+      const sameDay = f.dateKey === today.dateKey;
+      return {
+        recordId: f.record.id,
+        dateKey: f.dateKey,
+        missing: f.missing,
+        checkInAt: f.record.checkInAt,
+        checkOutAt: f.record.checkOutAt,
+        workMode: f.record.workMode,
+        pendingRequestId: fix?.id ?? null,
+        pendingRequestStatus: fix?.status ?? null,
+        blocksCheckIn: sameDay || policy === 'BLOCK_UNTIL_RESOLVED' || (policy === 'BLOCK_UNTIL_SUBMITTED' && !fix),
+      };
+    });
+    return { timezone: settings.timezone, policy, blocksCheckIn: items.some((i) => i.blocksCheckIn), items };
+  }
+
   async checkIn(actorId: string, workspaceId: string, dto: CheckInDto = {}, reqCtx?: RequestVerificationContext) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
 
-    const idemHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey);
+    const idemHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, undefined, emp.id);
     if (idemHit?.record) {
       return idemHit.record;
     }
@@ -1292,7 +1461,7 @@ export class AttendanceService {
     const { netRes, devRes, risk, queueCategory } = orch;
 
     const txOutcome = await this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
-      const innerIdem = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb);
+      const innerIdem = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb, emp.id);
       if (innerIdem?.record) {
         return { replayed: true, record: innerIdem.record };
       }
@@ -1313,6 +1482,9 @@ export class AttendanceService {
       const existingSessions = existing?.sessions || [];
       const openSession = existingSessions.find((s: any) => !s.endedAt);
       const isCurrentlyOpen = Boolean(openSession) || Boolean(existing?.checkInAt && !existing?.checkOutAt);
+      if (isCurrentlyOpen && this.withLiveState(existing as any).liveState === 'MISSING_PUNCH') {
+        throw this.missingPunchError([{ recordId: existing!.id, dateKey, missing: 'CHECK_OUT' }]);
+      }
       if (isCurrentlyOpen) {
         throw new BadRequestException({
           code: 'ALREADY_CHECKED_IN',
@@ -1324,6 +1496,8 @@ export class AttendanceService {
           openSessionType: openSession?.sessionType ?? 'WORK',
         });
       }
+
+      await this.assertNoBlockingEarlierPunch(txDb, workspaceId, emp.id, dateKey, now, wsSettings, txClient);
 
       const hadCompletedSessionToday =
         existingSessions.some((s: any) => s.sessionType !== 'BREAK' && Boolean(s.endedAt)) ||
@@ -1660,7 +1834,7 @@ export class AttendanceService {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
 
-    const idemHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey);
+    const idemHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, undefined, emp.id);
     if (idemHit?.record) {
       return idemHit.record;
     }
@@ -1711,7 +1885,7 @@ export class AttendanceService {
     });
 
     const txResult = await this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
-      const innerIdem = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb);
+      const innerIdem = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb, emp.id);
       if (innerIdem?.record) {
         return { replayed: true as const, record: innerIdem.record };
       }
@@ -2172,7 +2346,7 @@ export class AttendanceService {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
     if (dto.idempotencyKey) {
-      const hit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey);
+      const hit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, undefined, emp.id);
       if (hit?.record) return hit.record;
     }
 
@@ -2199,7 +2373,7 @@ export class AttendanceService {
 
     const txRes = await this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
       if (dto.idempotencyKey) {
-        const innerHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb);
+        const innerHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb, emp.id);
         if (innerHit?.record) return { replayed: true as const, record: innerHit.record };
       }
 
@@ -2458,7 +2632,7 @@ export class AttendanceService {
 
     return this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
       if (idempotencyKey) {
-        const hit = await this.findIdempotentPunchRecord(workspaceId, idempotencyKey, txDb);
+        const hit = await this.findIdempotentPunchRecord(workspaceId, idempotencyKey, txDb, emp.id);
         if (hit?.event?.attendanceRecordId) {
           const existingSess = await txDb.attendanceSession.findFirst({
             where: { workspaceId, idempotencyKey },
@@ -2623,6 +2797,16 @@ export class AttendanceService {
     const now = new Date();
 
     return this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
+      if (idempotencyKey) {
+        const hit = await this.findIdempotentPunchRecord(workspaceId, idempotencyKey, txDb, emp.id);
+        if (hit?.event?.attendanceRecordId) {
+          const ended = await txDb.attendanceSession.findFirst({
+            where: { workspaceId, attendanceRecordId: hit.event.attendanceRecordId, sessionType: 'BREAK', endedAt: { not: null } },
+            orderBy: { endedAt: 'desc' },
+          });
+          if (ended) return { ...ended, liveState: hit.record?.liveState ?? 'WORKING' };
+        }
+      }
       const activeBreak = await txDb.attendanceSession.findFirst({
         where: { workspaceId, employeeId: emp.id, sessionType: 'BREAK', endedAt: null },
         orderBy: { startedAt: 'desc' },
@@ -2743,6 +2927,20 @@ export class AttendanceService {
         code: 'INVALID_TIME_RANGE',
         message: 'Check-out timestamp must be later than check-in timestamp.',
       });
+    }
+
+    const gate = await this.operations?.evaluateDirectChange(actorId, workspaceId, 'MANUAL', employee, dateKey, { reason: dto.notes });
+    if (gate?.requiresApproval) {
+      // Same policy, same approval request as the manual entry screen: this older endpoint is no way around it
+      return this.operations!.submitManualAttendanceV3(actorId, workspaceId, {
+        employeeId: employee.id,
+        date: dateKey,
+        status: dto.status,
+        checkInAt: dto.checkInAt,
+        checkOutAt: dto.checkOutAt,
+        workMode: dto.workMode,
+        notes: dto.notes,
+      } as any);
     }
 
     const txOutcome = await this.runWithEmployeeLock(workspaceId, employee.id, async (txDb, txClient) => {
@@ -2875,6 +3073,33 @@ export class AttendanceService {
       { id: record.employeeId, userId: record.userId },
       'You cannot approve attendance outside your authorized reporting or department scope.',
     );
+    await this.assertNotOwnRecord(actorId, workspaceId, record, 'You cannot approve your own attendance.');
+
+    const openReviews =
+      typeof (this.prisma as any).attendanceVerificationReview?.findMany === 'function'
+        ? await this.prisma.attendanceVerificationReview.findMany({
+            where: { workspaceId, attendanceRecordId: record.id, status: { in: OPEN_REVIEW_STATUSES } },
+            select: { id: true },
+          })
+        : [];
+    if (openReviews.length > 0) {
+      // Flagged evidence goes through its own review and its own approval workflow
+      if (!this.verification) {
+        throw new ConflictException({ code: 'VERIFICATION_REVIEW_PENDING', message: 'Decide the open verification review first.' });
+      }
+      for (const review of openReviews) {
+        const decided = await this.verification.decideVerificationReview(actorId, workspaceId, review.id, {
+          decision: 'APPROVE',
+          reason: 'Approved with the attendance record.',
+        });
+        if (decided?.status !== 'APPROVED') {
+          throw new ConflictException({
+            code: 'APPROVAL_PENDING',
+            message: 'Your approval was recorded. Another approver still has to decide the verification review.',
+          });
+        }
+      }
+    }
 
     const updated = await this.prisma.attendanceRecord.update({
       where: { id: recordId },
@@ -2898,6 +3123,25 @@ export class AttendanceService {
     });
 
     return updated;
+  }
+
+  /** Deciding about yourself is blocked by default; a workspace may switch that off in its maker-checker policy. */
+  private async assertNotOwnRecord(
+    actorId: string,
+    workspaceId: string,
+    record: { employeeId: string; userId: string | null; date: Date },
+    message: string,
+  ) {
+    let ownerUserId = record.userId;
+    if (!ownerUserId) {
+      const emp = await this.prisma.employee.findFirst({ where: { id: record.employeeId, workspaceId }, select: { userId: true } });
+      ownerUserId = emp?.userId ?? null;
+    }
+    if (ownerUserId !== actorId) return;
+    const settings = await this.reconciliation.getAttendanceSettings(workspaceId);
+    if (normalizeMakerCheckerConfig((settings as any)?.makerChecker).blockSelfApproval) {
+      throw new ForbiddenException({ code: 'SELF_APPROVAL_DISALLOWED', message });
+    }
   }
 
   async resolveDiscrepancy(
@@ -2926,8 +3170,41 @@ export class AttendanceService {
       { id: record.employeeId, userId: record.userId },
       'You cannot resolve attendance discrepancies outside your authorized reporting or department scope.',
     );
+    await this.assertNotOwnRecord(actorId, workspaceId, record, 'You cannot resolve a discrepancy in your own attendance.');
 
     const discDateKey = record.date.toISOString().slice(0, 10);
+    const changesTimes = Boolean(dto.checkInAt || dto.checkOutAt);
+    const inAt = dto.checkInAt ? new Date(dto.checkInAt) : record.checkInAt;
+    const outAt = dto.checkOutAt ? new Date(dto.checkOutAt) : record.checkOutAt;
+    if (inAt && outAt && outAt.getTime() <= inAt.getTime()) {
+      throw new BadRequestException({ code: 'INVALID_TIME_RANGE', message: 'Check-out must be later than check-in.' });
+    }
+    if (record.discrepancyCode === 'MISSING_PUNCH' && dto.resolutionStatus === 'RESOLVED' && (!inAt || !outAt)) {
+      // "Resolved" without a time would leave a day that nobody can calculate and the employee still checked in
+      throw new BadRequestException({
+        code: 'PUNCH_TIME_REQUIRED',
+        message: `Enter the missing ${!inAt ? 'check-in' : 'check-out'} time, or waive the discrepancy.`,
+        missing: !inAt ? 'CHECK_IN' : 'CHECK_OUT',
+      });
+    }
+    if (changesTimes && this.operations) {
+      const gate = await this.operations.evaluateDirectChange(
+        actorId,
+        workspaceId,
+        'MISSING_PUNCH',
+        { id: record.employeeId, userId: record.userId },
+        discDateKey,
+        { reason: dto.note },
+      );
+      if (gate.requiresApproval) {
+        return this.operations.resolveMissingPunch(actorId, workspaceId, record.id, {
+          action: 'SUBMIT_REGULARIZATION',
+          checkInAt: dto.checkInAt,
+          checkOutAt: dto.checkOutAt,
+          note: dto.note,
+        });
+      }
+    }
     const resolvedRecord = await this.runWithEmployeeLock(workspaceId, record.employeeId, async (txDb, txClient) => {
       const fresh = await txDb.attendanceRecord.findUnique({ where: { id: record.id } });
       if (!fresh) throw new NotFoundException('Attendance record not found.');
@@ -2981,6 +3258,20 @@ export class AttendanceService {
             prismaTx: txClient,
           },
         );
+        if (fresh.discrepancyCode === 'MISSING_PUNCH' && recalc?.record && !recalc.record.checkOutAt) {
+          // Waived without a time: the decision has to stay on the record, or the next recalculation reports the day again
+          return txDb.attendanceRecord.update({
+            where: { id: fresh.id },
+            data: {
+              discrepancyCode: 'MISSING_PUNCH',
+              discrepancyStatus: dto.resolutionStatus,
+              discrepancyResolutionNote: dto.note,
+              resolvedById: actorId,
+              resolvedAt: new Date(),
+            },
+            include: { shift: true, sessions: { orderBy: { startedAt: 'asc' } } },
+          });
+        }
         return recalc?.record || fresh;
       }
 
@@ -3015,11 +3306,24 @@ export class AttendanceService {
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
     }
-    return this.reconciliation.getAttendanceSettings(workspaceId);
+    const settings = await this.reconciliation.getAttendanceSettings(workspaceId);
+    const [settingsGrant, operationsGrant] = await Promise.all([
+      findAttendanceGrant(this.authz, actorId, workspaceId, 'settings'),
+      findAttendanceGrant(this.authz, actorId, workspaceId, 'operations'),
+    ]);
+    if (settingsGrant || operationsGrant) return settings;
+    // Employees need the rules that apply to their punches, not how the workspace detects misuse
+    return {
+      ...settings,
+      allowedNetworkCidrs: [],
+      branchNetworkCidrs: {},
+      riskPolicy: undefined,
+      locationPolicy: { ...settings.locationPolicy, coordinateViewerRoles: [] },
+    };
   }
 
   async updateAttendanceSettings(actorId: string, workspaceId: string, dto: UpdateAttendanceSettingsDto) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'settings', { workspaceWide: true });
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
     }
@@ -3079,8 +3383,10 @@ export class AttendanceService {
         : Promise.resolve(null),
     ]);
     const canViewCoordinates = await this.canViewRawCoordinates(actorId, workspaceId, settings.locationPolicy);
+    const evidenceGrant = await findAttendanceGrant(this.authz, actorId, workspaceId, 'evidenceManage');
+    const seesWorkspaceTotals = evidenceGrant?.scope === PermissionScope.ALL;
     return {
-      locationPolicy: settings.locationPolicy,
+      locationPolicy: seesWorkspaceTotals ? settings.locationPolicy : { ...settings.locationPolicy, coordinateViewerRoles: [] },
       platformPolicy: settings.platformPolicy,
       canViewCoordinates,
       myConsent: {
@@ -3094,8 +3400,9 @@ export class AttendanceService {
           locCfg?.disclosureText ||
           'Location coordinates captured during attendance check-in/check-out are used strictly for workplace verification according to your workspace retention policy.',
       },
-      unpurgedCoordinatesCount: unpurgedPunchCount,
-      lastPurgedAt: lastPurgedPunch?.locationPurgedAt ?? null,
+      unpurgedCoordinatesCount: seesWorkspaceTotals ? unpurgedPunchCount : null,
+      lastPurgedAt: seesWorkspaceTotals ? lastPurgedPunch?.locationPurgedAt ?? null : null,
+      canPurgeEvidence: seesWorkspaceTotals,
     };
   }
 
@@ -3134,12 +3441,15 @@ export class AttendanceService {
   }
 
   async purgeExpiredLocationData(actorId: string, workspaceId: string) {
-    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
+    await assertAttendanceCapability(this.authz, actorId, workspaceId, 'evidenceManage', { workspaceWide: true });
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
     }
     const settings = await this.reconciliation.getAttendanceSettings(workspaceId);
     const retentionDays = settings.locationPolicy.retentionDays;
+    if (!Number.isFinite(retentionDays) || retentionDays < 1) {
+      throw new ConflictException({ code: 'INVALID_RETENTION_POLICY', message: 'The location retention period is not valid. Nothing was deleted.' });
+    }
     const now = new Date();
     const cutoff = new Date(now.getTime() - retentionDays * 86_400_000);
     const [punchRes, stampRes] = await Promise.all([
@@ -3250,6 +3560,12 @@ export class AttendanceService {
       }
     }
 
+    for (const requested of [dto.requestedCheckInAt, dto.requestedCheckOutAt]) {
+      if (requested && new Date(requested).getTime() > Date.now()) {
+        throw new BadRequestException({ code: 'INVALID_PUNCH_TIME', message: 'A punch time cannot be in the future.' });
+      }
+    }
+
     const targetDateKey = dto.targetDate.slice(0, 10);
     const targetDate = this.normalizeDateUtc(targetDateKey);
     const regPolicy = await this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, emp, targetDate);
@@ -3291,6 +3607,21 @@ export class AttendanceService {
     }
 
     const requestedCategory = (dto.correctionCategory || 'GENERAL').trim().toUpperCase();
+    const day = await this.prisma.attendanceRecord.findUnique({
+      where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: targetDate } },
+      include: { sessions: { orderBy: { startedAt: 'asc' } } },
+    });
+    if (day && this.withLiveState(day).liveState === 'MISSING_PUNCH') {
+      // Approving a request without the time would close the day with a number nobody stated
+      const missing = !day.checkInAt && !dto.requestedCheckInAt ? 'CHECK_IN' : !day.checkOutAt && !dto.requestedCheckOutAt ? 'CHECK_OUT' : null;
+      if (missing) {
+        throw new BadRequestException({
+          code: 'PUNCH_TIME_REQUIRED',
+          message: `Enter the missing ${missing === 'CHECK_IN' ? 'check-in' : 'check-out'} time for ${targetDateKey}.`,
+          missing,
+        });
+      }
+    }
     const existingPendingCorrections = await this.prisma.hrmsWorkforceRequest.findMany({
       where: {
         workspaceId,
@@ -3349,6 +3680,7 @@ export class AttendanceService {
           attachmentAssetId: dto.attachmentAssetId || null,
           proofUrl: dto.proofUrl || null,
           correctionCategory: requestedCategory,
+          submittedByUserId: actorId,
           source: 'ATTENDANCE_MODULE',
         } as Prisma.InputJsonValue,
         reason: dto.reason.trim(),
@@ -3466,7 +3798,13 @@ export class AttendanceService {
       { id: req.employeeId, userId: req.employee?.userId ?? req.userId },
       'You cannot approve or reject regularization requests outside your authorized scope.',
     );
-    if (!['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'].includes(req.status)) {
+    if (req.status === 'CHANGES_REQUESTED') {
+      throw new ConflictException({
+        code: 'APPROVAL_AWAITING_RESUBMISSION',
+        message: 'This request was sent back. It has to be submitted again before it can be decided.',
+      });
+    }
+    if (!['PENDING', 'IN_REVIEW'].includes(req.status)) {
       return req;
     }
 
@@ -3474,11 +3812,19 @@ export class AttendanceService {
       ? await this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, req.employee, req.targetDate || new Date()).catch(() => null)
       : null;
     const blockSelf = (effPolicy as any)?.makerChecker?.blockSelfApproval !== false;
-    if (blockSelf && (actorId === req.userId || actorId === req.employee?.userId)) {
-      throw new ForbiddenException({
-        code: 'SELF_APPROVAL_DISALLOWED',
-        message: 'Maker-checker policy prevents deciding your own attendance correction request.',
-      });
+    if (blockSelf) {
+      await assertNotRequestMaker(
+        this.prisma,
+        actorId,
+        {
+          workspaceId,
+          userId: req.userId,
+          employeeUserId: req.employee?.userId,
+          payload: req.payload,
+          approvalRequestId: req.approvalRequestId,
+        },
+        'Maker-checker policy prevents deciding your own attendance correction request.',
+      );
     }
 
     if (dto.decision === 'APPROVE' && (req as any).snapshotHash && req.targetDate) {
@@ -3498,36 +3844,19 @@ export class AttendanceService {
       }
     }
 
-    if (req.approvalRequestId && this.approvalEngine) {
-      const ar = await this.prisma.approvalRequest.findFirst({
-        where: { id: req.approvalRequestId, workspaceId, status: { in: ['PENDING', 'IN_REVIEW'] } },
+    // The approval engine has the final word: its refusals are never overridden here.
+    const linked = await decideLinkedApproval(
+      { prisma: this.prisma, engine: this.approvalEngine },
+      { actorId, workspaceId, approvalRequestId: req.approvalRequestId, decision: dto.decision, comment: dto.comment },
+    );
+    if (linked.outcome === 'IN_REVIEW') {
+      // This level is approved, the next one still has to decide: attendance stays as it is
+      // It stays PENDING until the last level: month closing, payroll checks, counts and both apps look for that
+      const waiting = await this.prisma.hrmsWorkforceRequest.update({
+        where: { id: req.id },
+        data: { status: 'PENDING', reviewComment: dto.comment || null },
       });
-      if (ar) {
-        try {
-          await this.approvalEngine.decide(actorId, ar.id, { decision: dto.decision, comment: dto.comment });
-        } catch (err: any) {
-          const code = err?.response?.code || err?.getResponse?.()?.code;
-          const canHrOverride = await this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }).catch(() => false);
-          if (
-            code === 'SELF_APPROVAL_DISALLOWED' ||
-            code === 'APPROVAL_STALE' ||
-            code === 'APPROVAL_ALREADY_RESOLVED' ||
-            !canHrOverride
-          ) {
-            throw err;
-          }
-          await this.prisma.approvalRequest
-            .update({
-              where: { id: ar.id },
-              data: {
-                status: dto.decision === 'APPROVE' ? 'APPROVED' : dto.decision === 'REJECT' ? 'REJECTED' : 'CHANGES_REQUESTED',
-                resolvedAt: new Date(),
-                resolvedById: actorId,
-              },
-            })
-            .catch(() => null);
-        }
-      }
+      return { ...waiting, status: 'IN_REVIEW' };
     }
 
     const outcome =
@@ -3537,8 +3866,9 @@ export class AttendanceService {
           ? 'REJECTED'
           : 'CHANGES_REQUESTED';
     const updated = await this.runWithEmployeeLock(workspaceId, req.employeeId, async (txDb, txClient) => {
-      const row = await txDb.hrmsWorkforceRequest.update({
-        where: { id: req.id },
+      // Whoever closes the open request applies it; the engine's own event may get here first
+      const claimed = await txDb.hrmsWorkforceRequest.updateMany({
+        where: { id: req.id, status: { in: ['PENDING', 'IN_REVIEW'] } },
         data: {
           status: outcome,
           reviewedById: actorId,
@@ -3546,6 +3876,8 @@ export class AttendanceService {
           reviewComment: dto.comment || null,
         },
       });
+      const row = await txDb.hrmsWorkforceRequest.findUniqueOrThrow({ where: { id: req.id } });
+      if (claimed.count === 0) return row;
 
       if (outcome === 'APPROVED' && req.targetDate) {
         const payload = (req.payload as Record<string, any> | null) || {};
@@ -3644,30 +3976,42 @@ export class AttendanceService {
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
     }
+    const viewScope = await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    const { visibleEmployeeIds } = await this.resolveVisibleScopeSets(actorId, workspaceId, viewScope);
+    // Counts cover only the people whose attendance the actor may see
+    const inScope = visibleEmployeeIds === null ? {} : { employeeId: { in: visibleEmployeeIds } };
+    const stampScope =
+      visibleEmployeeIds === null
+        ? {}
+        : { attendanceRecordId: { in: (await this.prisma.attendanceRecord.findMany({
+            where: { workspaceId, ...inScope, date: { gte: new Date(Date.now() - 31 * 86400_000) } },
+            select: { id: true },
+          })).map((r) => r.id) } };
+    const seesDevices = Boolean(await findAttendanceGrant(this.authz, actorId, workspaceId, 'devices'));
     const since30d = new Date(Date.now() - 30 * 86400_000);
     const [groupedSources, geofenceStamps, openDiscrepancies, qrActiveCount, adapterActiveCount, selfieCount, offlineCount] = await Promise.all([
       this.prisma.attendanceRecord.groupBy({
         by: ['source'],
-        where: { workspaceId, date: { gte: since30d } },
+        where: { workspaceId, ...inScope, date: { gte: since30d } },
         _count: { _all: true },
       }),
       this.prisma.locationAttendanceStamp.count({
-        where: { workspaceId, recordedAt: { gte: since30d } },
+        where: { workspaceId, ...stampScope, recordedAt: { gte: since30d } },
       }),
       this.prisma.attendanceRecord.count({
-        where: { workspaceId, discrepancyStatus: 'OPEN' },
+        where: { workspaceId, ...inScope, discrepancyStatus: 'OPEN' },
       }),
-      (this.prisma as any).attendanceQrTerminal?.count
+      seesDevices && (this.prisma as any).attendanceQrTerminal?.count
         ? (this.prisma as any).attendanceQrTerminal.count({ where: { workspaceId, isActive: true } }).catch(() => 0)
         : Promise.resolve(0),
-      (this.prisma as any).attendanceDeviceAdapter?.count
+      seesDevices && (this.prisma as any).attendanceDeviceAdapter?.count
         ? (this.prisma as any).attendanceDeviceAdapter.count({ where: { workspaceId, isActive: true } }).catch(() => 0)
         : Promise.resolve(0),
       (this.prisma as any).attendancePunchEvent?.count
-        ? (this.prisma as any).attendancePunchEvent.count({ where: { workspaceId, occurredAt: { gte: since30d }, selfieAssetId: { not: null } } }).catch(() => 0)
+        ? (this.prisma as any).attendancePunchEvent.count({ where: { workspaceId, ...inScope, occurredAt: { gte: since30d }, selfieAssetId: { not: null } } }).catch(() => 0)
         : Promise.resolve(0),
       (this.prisma as any).attendancePunchEvent?.count
-        ? (this.prisma as any).attendancePunchEvent.count({ where: { workspaceId, occurredAt: { gte: since30d }, isOffline: true } }).catch(() => 0)
+        ? (this.prisma as any).attendancePunchEvent.count({ where: { workspaceId, ...inScope, occurredAt: { gte: since30d }, isOffline: true } }).catch(() => 0)
         : Promise.resolve(0),
     ]);
 
@@ -3781,10 +4125,15 @@ export class AttendanceService {
       }),
     ]);
     const allowRawCoords = await this.canViewRawCoordinates(actorId, workspaceId, settings?.locationPolicy);
+    const evidenceFor = await resolveEvidenceEmployeeIds(this.authz, this.employeesService, actorId, workspaceId);
     return rows.map((p: any) => {
-      const canView = allowRawCoords || p.userId === actorId;
-      if (canView) {
-        return { ...p, hasSelfie: Boolean(p.selfieAssetId && !p.selfiePurgedAt) };
+      const isOwn = p.userId === actorId;
+      if (isOwn || evidenceFor === null || evidenceFor.includes(p.employeeId)) {
+        return {
+          ...p,
+          hasSelfie: Boolean(p.selfieAssetId && !p.selfiePurgedAt),
+          ...(isOwn || allowRawCoords ? {} : { ipHash: null, locationData: p.locationData ? { redacted: true, coordinatesMasked: true } : null }),
+        };
       }
       return {
         ...p,
@@ -3792,6 +4141,15 @@ export class AttendanceService {
         hasSelfie: Boolean(p.selfieAssetId && !p.selfiePurgedAt),
         ipHash: null,
         locationData: p.locationData ? { redacted: true, coordinatesMasked: true } : null,
+        deviceId: null,
+        deviceMeta: null,
+        deviceTrustStatus: null,
+        networkStatus: null,
+        rawPayload: null,
+        verificationResults: null,
+        riskLevel: null,
+        riskScore: null,
+        riskSignals: null,
       };
     });
   }
@@ -3813,6 +4171,23 @@ export class AttendanceService {
 
     if (!dto.items || dto.items.length === 0 || dto.items.length > 100) {
       throw new BadRequestException({ code: 'INVALID_BULK_BATCH', message: 'Provide between 1 and 100 correction items.' });
+    }
+
+    if (this.operations) {
+      // The bulk screen and this endpoint share one policy check: thresholds, own records, closing periods
+      const preview = await this.operations.previewBulkOperations(actorId, workspaceId, {
+        actionType: 'CORRECT_PUNCHES',
+        reason: dto.reason,
+        items: dto.items,
+      } as any, scopeSets);
+      if (preview.makerChecker.requiresApproval) {
+        const submitted = await this.operations.executeBulkOperations(actorId, workspaceId, {
+          actionType: 'CORRECT_PUNCHES',
+          reason: dto.reason,
+          items: dto.items,
+        } as any, scopeSets);
+        return { processed: 0, results: [], ...submitted };
+      }
     }
 
     const results: Array<{
@@ -3983,7 +4358,7 @@ export class AttendanceService {
     const outcomes: Array<{
       idempotencyKey: string;
       eventType: string;
-      outcome: 'SYNCED' | 'DUPLICATE_IDEMPOTENT' | 'CONFLICT' | 'REJECTED';
+      outcome: 'SYNCED' | 'DUPLICATE_IDEMPOTENT' | 'CONFLICT' | 'REJECTED' | 'RETRY';
       code?: string;
       message?: string;
       dateKey?: string;
@@ -3991,7 +4366,19 @@ export class AttendanceService {
     }> = [];
 
     for (const evt of sorted) {
-      const hit = await this.findIdempotentPunchRecord(workspaceId, evt.idempotencyKey);
+      let hit: Awaited<ReturnType<AttendanceService['findIdempotentPunchRecord']>> = null;
+      try {
+        hit = await this.findIdempotentPunchRecord(workspaceId, evt.idempotencyKey, undefined, emp.id);
+      } catch (err: any) {
+        outcomes.push({
+          idempotencyKey: evt.idempotencyKey,
+          eventType: evt.eventType,
+          outcome: 'REJECTED',
+          code: err?.getResponse?.()?.code || 'IDEMPOTENCY_KEY_REUSED',
+          message: err?.getResponse?.()?.message || 'This punch identifier was already used.',
+        });
+        continue;
+      }
       if (hit) {
         outcomes.push({
           idempotencyKey: evt.idempotencyKey,
@@ -4187,8 +4574,8 @@ export class AttendanceService {
           }
           : null;
 
-      const evtOutcome = await this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
-        const innerHit = await this.findIdempotentPunchRecord(workspaceId, evt.idempotencyKey, txDb);
+      const applyEvent = () => this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
+        const innerHit = await this.findIdempotentPunchRecord(workspaceId, evt.idempotencyKey, txDb, emp.id);
         if (innerHit) {
           return {
             outcome: 'DUPLICATE_IDEMPOTENT' as const,
@@ -4241,6 +4628,11 @@ export class AttendanceService {
             }) ||
             Boolean(existing?.checkOutAt && occurredAt.getTime() <= existing.checkOutAt.getTime());
 
+          const openConflictCode = !isCurrentlyOpen
+            ? null
+            : this.withLiveState(existing as any).liveState === 'MISSING_PUNCH'
+              ? 'MISSING_PUNCH_UNRESOLVED'
+              : 'ALREADY_CHECKED_IN';
           if (isCurrentlyOpen || overlapsExistingInterval) {
             await this.appendPunchEvent(
               {
@@ -4257,7 +4649,7 @@ export class AttendanceService {
                 clientEventId: evt.clientEventId,
                 isOffline: true,
                 conflictStatus: 'CONFLICT',
-                conflictReason: isCurrentlyOpen ? 'ALREADY_CHECKED_IN' : 'OVERLAPPING_SESSION',
+                conflictReason: openConflictCode || 'OVERLAPPING_SESSION',
                 createdById: actorId,
               },
               txDb,
@@ -4265,10 +4657,13 @@ export class AttendanceService {
             );
             return {
               outcome: 'CONFLICT' as const,
-              code: isCurrentlyOpen ? 'ALREADY_CHECKED_IN' : 'OVERLAPPING_SESSION',
-              message: isCurrentlyOpen
-                ? 'Server already has an open check-in session for this shift.'
-                : 'Offline check-in overlaps an already recorded shift session.',
+              code: openConflictCode || 'OVERLAPPING_SESSION',
+              message:
+                openConflictCode === 'MISSING_PUNCH_UNRESOLVED'
+                  ? `The check-out for ${op.dateKey} is missing. Submit the correct time before checking in again.`
+                  : openConflictCode
+                    ? 'Server already has an open check-in session for this shift.'
+                    : 'Offline check-in overlaps an already recorded shift session.',
             };
           }
 
@@ -4803,6 +5198,30 @@ export class AttendanceService {
 
         return { outcome: 'CONFLICT' as const, code: 'UNAPPLICABLE_EVENT', message: 'Event state mismatch against current server record.' };
       });
+
+      let evtOutcome: Awaited<ReturnType<typeof applyEvent>> | { outcome: 'DUPLICATE_IDEMPOTENT' | 'REJECTED' | 'RETRY'; code?: string; message?: string };
+      try {
+        evtOutcome = await applyEvent();
+      } catch (err: any) {
+        const response = (typeof err?.getResponse === 'function' ? err.getResponse() : null) as Record<string, any> | null;
+        if (err?.code === 'P2002') {
+          // The same event arrived twice at the same moment and the other copy won
+          evtOutcome = { outcome: 'DUPLICATE_IDEMPOTENT', code: 'DUPLICATE_IDEMPOTENT' };
+        } else if (response) {
+          evtOutcome = { outcome: 'REJECTED', code: response.code || 'PUNCH_REJECTED', message: response.message };
+        } else {
+          // Later events build on this one. Stop here and let the device send the rest of the queue again.
+          outcomes.push({
+            idempotencyKey: evt.idempotencyKey,
+            eventType: evt.eventType,
+            dateKey: op.dateKey,
+            outcome: 'RETRY',
+            code: 'SYNC_INTERRUPTED',
+            message: 'The server could not save this punch. It stays on the device and is sent again.',
+          });
+          break;
+        }
+      }
 
       outcomes.push({
         idempotencyKey: evt.idempotencyKey,

@@ -343,6 +343,10 @@ export const apiPaths = {
     `/workspaces/${enc(workspaceId)}/attendance/check-in`,
   workspaceAttendanceCheckOut: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/attendance/check-out`,
+  workspaceAttendanceUnresolvedPunches: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/my/unresolved-punches`,
+  workspaceAttendanceCapabilities: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/capabilities`,
   workspaceAttendanceBreakStart: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/attendance/break-start`,
   workspaceAttendanceBreakEnd: (workspaceId: string): string =>
@@ -731,6 +735,8 @@ export const apiPaths = {
   workspaceHrmsSchedulingConflicts: (w: string): string => `/workspaces/${enc(w)}/hrms/scheduling/conflicts`,
   workspaceHrmsHolidays: (w: string): string => `/workspaces/${enc(w)}/hrms/holiday-calendars`,
   workspaceHrmsPolicies: (w: string): string => `/workspaces/${enc(w)}/hrms/policies`,
+  workspaceHrmsPolicy: (w: string, policyId: string): string =>
+    `/workspaces/${enc(w)}/hrms/policies/${enc(policyId)}`,
   workspaceHrmsPolicyAcknowledge: (w: string, policyId: string): string =>
     `/workspaces/${enc(w)}/hrms/policies/${enc(policyId)}/acknowledge`,
   workspaceHrmsPayrollDashboard: (w: string): string => `/workspaces/${enc(w)}/hrms/payroll/dashboard`,

@@ -190,6 +190,25 @@ export interface HrmsDocumentItem {
   updatedAt: string;
 }
 
+export interface HrmsPolicyDetail {
+  id: string;
+  code: string;
+  title: string;
+  category: string;
+  version: number;
+  scopeType: string;
+  summary: string | null;
+  content: string;
+  contentHash: string;
+  hasContent: boolean;
+  effectiveFrom: string;
+  status: string;
+  requiresAcknowledgment: boolean;
+  acknowledgedByMe: boolean;
+  myAcknowledgedAt: string | null;
+  canAcknowledge: boolean;
+}
+
 export const hrmsApi = {
   getStatus: (workspaceId: string) =>
     apiClient<HrmsSubscriptionState>(`/workspaces/${workspaceId}/hrms/status`),
@@ -1017,10 +1036,18 @@ export const hrmsApi = {
       body: JSON.stringify(payload),
     }),
 
-  acknowledgeWorkforcePolicy: (workspaceId: string, policyId: string, note?: string) =>
+  getWorkforcePolicy: (workspaceId: string, policyId: string) =>
+    apiClient<HrmsPolicyDetail>(`/workspaces/${workspaceId}/hrms/policies/${policyId}`),
+
+  /** `policyVersion` and `contentHash` come from the text that was on screen; the server refuses any other version. */
+  acknowledgeWorkforcePolicy: (
+    workspaceId: string,
+    policyId: string,
+    read: { policyVersion: number; contentHash: string; note?: string },
+  ) =>
     apiClient<any>(`/workspaces/${workspaceId}/hrms/policies/${policyId}/acknowledge`, {
       method: 'POST',
-      body: JSON.stringify({ note }),
+      body: JSON.stringify(read),
     }),
 
   // --- Deep Attendance & Payroll Cut-off Reconciliation ---

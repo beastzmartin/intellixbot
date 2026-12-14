@@ -295,7 +295,7 @@ export class HrmsPerformanceService {
     const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
     if (visibleIds !== null && visibleIds.length === 0) return [];
 
-    return this.prisma.hrmsPerformanceReview.findMany({
+    const rows = await this.prisma.hrmsPerformanceReview.findMany({
       where: {
         workspaceId,
         ...(filters?.cycleId ? { cycleId: filters.cycleId } : {}),
@@ -312,6 +312,29 @@ export class HrmsPerformanceService {
       },
       orderBy: { updatedAt: 'desc' },
     });
+    const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
+    return rows.map((row) => {
+      if (row.employeeId !== actorEmp?.id) return row;
+      const published = ['PUBLISHED', 'ACKNOWLEDGED'].includes(row.status);
+      const peers = Array.isArray(row.peerFeedbackJson) ? (row.peerFeedbackJson as any[]) : [];
+      return {
+        ...row,
+        // Until it is published the employee sees only what they wrote; anonymous peers stay anonymous afterwards
+        finalRating: published ? row.finalRating : null,
+        managerAssessmentJson: published ? row.managerAssessmentJson : null,
+        peerFeedbackJson: published
+          ? peers.map((p) => (p?.anonymousToEmployee ? { ...p, providerUserId: null, providerName: 'Peer Reviewer (Anonymous)' } : p))
+          : null,
+      };
+    });
+  }
+
+  /** Only the person who is reviewed writes their own part of the review. */
+  private async assertOwnReview(actorId: string, workspaceId: string, review: { employeeId: string }) {
+    const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
+    if (!actorEmp || actorEmp.id !== review.employeeId) {
+      throw new ForbiddenException({ code: 'REVIEW_NOT_YOURS', message: 'Only the reviewed employee can do this.' });
+    }
   }
 
   async submitSelfAssessment(actorId: string, workspaceId: string, reviewId: string, dto: SubmitSelfAssessmentDto) {
@@ -325,6 +348,7 @@ export class HrmsPerformanceService {
       include: { cycle: true },
     });
     if (!review) throw new NotFoundException({ code: 'REVIEW_NOT_FOUND', message: 'Performance review not found.' });
+    await this.assertOwnReview(actorId, workspaceId, review);
 
     const criteria = (review.cycle.criteriaTemplateJson as Array<{ key: string; weightPct: number }>) || DEFAULT_CRITERIA_TEMPLATE;
     const weightedReferenceScore = computeWeightedReferenceScore(criteria, dto.criteriaScores);
@@ -361,6 +385,9 @@ export class HrmsPerformanceService {
       throw new BadRequestException({ code: 'PEER_FEEDBACK_DISABLED', message: '360-degree peer feedback is disabled for this cycle.' });
     }
     const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
+    if (actorEmp?.id === review.employeeId) {
+      throw new ForbiddenException({ code: 'PEER_FEEDBACK_OWN_REVIEW', message: 'You cannot give peer feedback on your own review.' });
+    }
     const existing = Array.isArray(review.peerFeedbackJson) ? [...(review.peerFeedbackJson as any[])] : [];
     existing.push({
       id: `peer-${Date.now()}`,
@@ -373,14 +400,16 @@ export class HrmsPerformanceService {
       anonymousToEmployee: Boolean(dto.anonymousToEmployee),
       submittedAt: new Date().toISOString(),
     });
-    return this.prisma.hrmsPerformanceReview.update({
+    await this.prisma.hrmsPerformanceReview.update({
       where: { id: review.id },
       data: { peerFeedbackJson: existing as Prisma.InputJsonValue },
     });
+    // A peer gives feedback; the rest of the review is not theirs to read
+    return { id: review.id, submitted: true };
   }
 
   async submitManagerAssessment(actorId: string, workspaceId: string, reviewId: string, dto: SubmitManagerAssessmentDto) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_VIEW, {
+    const auth = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_VIEW, {
       write: true,
       feature: 'hrms_performance',
     });
@@ -389,6 +418,12 @@ export class HrmsPerformanceService {
       include: { cycle: true, employee: { select: { id: true, fullName: true, userId: true } } },
     });
     if (!review) throw new NotFoundException({ code: 'REVIEW_NOT_FOUND', message: 'Performance review not found.' });
+    if (review.employee.userId === actorId) {
+      throw new ForbiddenException({ code: 'SELF_APPROVAL_DISALLOWED', message: 'You cannot rate your own performance.' });
+    }
+    const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
+    const isReviewer = Boolean(actorEmp && review.reviewerEmployeeId === actorEmp.id);
+    if (!isReviewer) await this.access.assertEmployeeInScope(actorId, workspaceId, auth.scope, review.employee, 'OUT_OF_SCOPE');
 
     const criteria = (review.cycle.criteriaTemplateJson as Array<{ key: string; weightPct: number }>) || DEFAULT_CRITERIA_TEMPLATE;
     const weightedReferenceScore = computeWeightedReferenceScore(criteria, dto.criteriaScores);
@@ -455,6 +490,10 @@ export class HrmsPerformanceService {
     });
     const review = await this.prisma.hrmsPerformanceReview.findFirst({ where: { id: reviewId, workspaceId } });
     if (!review) throw new NotFoundException({ code: 'REVIEW_NOT_FOUND', message: 'Performance review not found.' });
+    await this.assertOwnReview(actorId, workspaceId, review);
+    if (!['PUBLISHED', 'ACKNOWLEDGED'].includes(review.status)) {
+      throw new BadRequestException({ code: 'REVIEW_NOT_PUBLISHED', message: 'This review has not been published yet.' });
+    }
     return this.prisma.hrmsPerformanceReview.update({
       where: { id: review.id },
       data: {

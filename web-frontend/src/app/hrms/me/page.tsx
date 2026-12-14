@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { PolicyReaderDialog } from '@/components/hrms/PolicyReaderDialog';
 import Link from 'next/link';
 import {
   Bell,
@@ -44,6 +45,7 @@ export default function HrmsSelfServicePortalPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [readingPolicyId, setReadingPolicyId] = useState<string | null>(null);
 
   // Permitted profile edit state
   const [profileForm, setProfileForm] = useState({
@@ -328,17 +330,6 @@ export default function HrmsSelfServicePortalPage() {
     }
   };
 
-  const handleAcknowledgePolicy = async (policyId: string) => {
-    if (!wsId) return;
-    try {
-      await hrmsApi.acknowledgeWorkforcePolicy(wsId, policyId, 'Acknowledged via Employee Self-Service portal');
-      setNotice('Policy acknowledged.');
-      await loadPortal();
-    } catch (err: any) {
-      setError(err?.message || 'Could not acknowledge policy');
-    }
-  };
-
   const handleAcknowledgeDoc = async (docId: string) => {
     if (!wsId) return;
     try {
@@ -516,10 +507,10 @@ export default function HrmsSelfServicePortalPage() {
                           </div>
                           <button
                             type="button"
-                            onClick={() => void handleAcknowledgePolicy(p.id)}
+                            onClick={() => setReadingPolicyId(p.id)}
                             className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-xs font-medium transition-colors hover:bg-surface-hover"
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Acknowledge
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Read and acknowledge
                           </button>
                         </div>
                       ))}
@@ -1437,6 +1428,19 @@ export default function HrmsSelfServicePortalPage() {
           </div>
         </form>
       </NativeModalDialog>
+
+      {wsId && (
+        <PolicyReaderDialog
+          workspaceId={wsId}
+          policyId={readingPolicyId}
+          onClose={() => setReadingPolicyId(null)}
+          onAcknowledged={(policy) => {
+            setReadingPolicyId(null);
+            setNotice(`You acknowledged ${policy.title}, version ${policy.version}.`);
+            void loadPortal();
+          }}
+        />
+      )}
 
       {/* Custom Form Modal */}
       <NativeModalDialog open={Boolean(activeFormModal)} onClose={() => setActiveFormModal(null)} title={activeFormModal?.title || 'Complete HR form'}>

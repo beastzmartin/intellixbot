@@ -170,6 +170,9 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
   >();
   private readonly SEC_CTX_TTL_MS = 15_000;
   private readonly revisionCounterMap = new Map<string, number>();
+  /** Counts invalidations, so that a read started before one never puts outdated permissions back into the cache. */
+  private readonly invalidations = new Map<string, number>();
+  private globalInvalidations = 0;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -183,6 +186,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
       if (workspaceId) {
         this.invalidatePermissionCache(workspaceId, undefined, true);
       } else {
+        this.globalInvalidations++;
         this.matrixCache.clear();
         this.secCtxCache.clear();
       }
@@ -398,7 +402,12 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     return !Number.isNaN(exp.getTime()) && exp <= new Date();
   }
 
+  private cacheGeneration(workspaceId: string): string {
+    return `${this.globalInvalidations}:${this.invalidations.get(workspaceId) || 0}`;
+  }
+
   private applyLocalInvalidation(workspaceId: string, userId?: string): void {
+    this.invalidations.set(workspaceId, (this.invalidations.get(workspaceId) || 0) + 1);
     if (userId) {
       this.matrixCache.delete(`${workspaceId}:${userId}`);
       this.secCtxCache.delete(`${workspaceId}:${userId}`);
@@ -774,6 +783,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     workspaceId: string,
   ): Promise<EffectivePermissionMatrix> {
     const cacheKey = `${workspaceId}:${actorId}`;
+    const generation = this.cacheGeneration(workspaceId);
     const redisVers = await this.readRedisCacheVersions(workspaceId, actorId);
     const cached = this.matrixCache.get(cacheKey);
     if (
@@ -964,12 +974,14 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
         permissions,
         myWorkplaceConfig: parseMyWorkplaceConfig(workspace.workspaceSettings?.accessPolicy),
       };
-      this.matrixCache.set(cacheKey, {
-        expiresAt: Date.now() + 15_000,
-        wsVer: redisVers?.wsVer,
-        userVer: redisVers?.userVer,
-        data: ownerMatrix,
-      });
+      if (generation === this.cacheGeneration(workspaceId)) {
+        this.matrixCache.set(cacheKey, {
+          expiresAt: Date.now() + 15_000,
+          wsVer: redisVers?.wsVer,
+          userVer: redisVers?.userVer,
+          data: ownerMatrix,
+        });
+      }
       return ownerMatrix;
     }
 
@@ -1191,12 +1203,14 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
       myWorkplaceConfig: parseMyWorkplaceConfig(workspace.workspaceSettings?.accessPolicy),
     };
 
-    this.matrixCache.set(cacheKey, {
-      expiresAt: Date.now() + 15_000,
-      wsVer: redisVers?.wsVer,
-      userVer: redisVers?.userVer,
-      data: result,
-    });
+    if (generation === this.cacheGeneration(workspaceId)) {
+      this.matrixCache.set(cacheKey, {
+        expiresAt: Date.now() + 15_000,
+        wsVer: redisVers?.wsVer,
+        userVer: redisVers?.userVer,
+        data: result,
+      });
+    }
     return result;
   }
 
@@ -1501,6 +1515,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     workspaceId: string,
   ): Promise<UserWorkspaceSecurityContext> {
     const revKey = `${workspaceId}:${actorId}`;
+    const generation = this.cacheGeneration(workspaceId);
     const redisVers = await this.readRedisCacheVersions(workspaceId, actorId);
     const cachedCtx = this.secCtxCache.get(revKey);
     if (
@@ -1974,6 +1989,8 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
         permissionRevision,
       },
     };
+    // Changed while it was being built: give this answer once, but do not keep it
+    if (generation !== this.cacheGeneration(workspaceId)) return resolved;
     this.secCtxCache.set(revKey, {
       expiresAt: Date.now() + this.SEC_CTX_TTL_MS,
       wsVer: redisVers?.wsVer,

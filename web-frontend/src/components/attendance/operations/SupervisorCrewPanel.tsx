@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from 'react';
 import { Users, Clock, Coffee } from 'lucide-react';
 import { hrApi, type SupervisorCrewMember } from '@/lib/api/hr.api';
+import { TIMEZONE_NOT_LOADED, useAttendanceTimezone } from '@/lib/attendance/useAttendanceTimezone';
+import { wallTimeOf, wallTimeToUtcIso } from '@/lib/attendance/wallTime';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
@@ -16,6 +18,7 @@ export interface SupervisorCrewPanelProps {
 }
 
 export function SupervisorCrewPanel({ workspaceId, canEdit, onSuccess, onError }: SupervisorCrewPanelProps) {
+  const timezone = useAttendanceTimezone(workspaceId);
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [crew, setCrew] = useState<SupervisorCrewMember[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -59,8 +62,11 @@ export function SupervisorCrewPanel({ workspaceId, canEdit, onSuccess, onError }
     }
     setSubmitting(true);
     try {
-      const [hh, mm] = (time || '09:00').split(':').map(Number);
-      const occurredAt = `${date}T${String(Number.isFinite(hh) ? hh : 9).padStart(2, '0')}:${String(Number.isFinite(mm) ? mm : 0).padStart(2, '0')}:00.000Z`;
+      const occurredAt = wallTimeToUtcIso(date, time, timezone);
+      if (!occurredAt) {
+        onError(timezone ? 'Enter the time as hours and minutes.' : TIMEZONE_NOT_LOADED);
+        return;
+      }
       const res = await hrApi.markSupervisorCrew(workspaceId, {
         employeeIds: selectedIds,
         date,
@@ -70,7 +76,18 @@ export function SupervisorCrewPanel({ workspaceId, canEdit, onSuccess, onError }
         status,
         reason: reason.trim(),
       });
-      onSuccess(`Supervisor crew entry processed for ${res.processed} worker(s).`);
+      const rows: Array<{ status: string; employeeCode: string }> = res.results || [];
+      const pending = rows.filter((r) => r.status === 'PENDING_APPROVAL').length;
+      const skipped = rows.filter((r) => ['LOCKED_SKIPPED', 'NO_ACTIVE_CHECKIN', 'NO_ACTIVE_BREAK', 'BREAK_ALREADY_ACTIVE'].includes(r.status));
+      onSuccess(
+        [
+          `${rows.length - pending - skipped.length} recorded`,
+          pending ? `${pending} sent for approval` : null,
+          skipped.length ? `${skipped.length} skipped (${skipped.map((r) => r.employeeCode).join(', ')})` : null,
+        ]
+          .filter(Boolean)
+          .join(', ') + '.',
+      );
       setSelectedIds([]);
       await loadRoster();
     } catch (err: any) {
@@ -226,8 +243,8 @@ export function SupervisorCrewPanel({ workspaceId, canEdit, onSuccess, onError }
                       )}
                     </td>
                     <td className="py-2 px-3">
-                      {member.attendance?.checkInAt ? new Date(member.attendance.checkInAt).toISOString().slice(11, 16) : '--:--'} →{' '}
-                      {member.attendance?.checkOutAt ? new Date(member.attendance.checkOutAt).toISOString().slice(11, 16) : '--:--'}
+                      {member.attendance?.checkInAt ? wallTimeOf(member.attendance.checkInAt, timezone) : '--:--'} →{' '}
+                      {member.attendance?.checkOutAt ? wallTimeOf(member.attendance.checkOutAt, timezone) : '--:--'}
                     </td>
                     <td className="py-2 px-3">{member.attendance?.workMinutes ?? 0}m</td>
                   </tr>

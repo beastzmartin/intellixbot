@@ -1858,6 +1858,16 @@ export class HrmsController {
     return this.policies.listPolicies(userId, workspaceId, { category, scopeType, includeSuperseded });
   }
 
+  @Get('policies/:id')
+  @ApiOperation({ summary: 'Read the complete text of one policy version' })
+  async getWorkforcePolicy(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+  ) {
+    return this.policies.getPolicy(userId, workspaceId, id);
+  }
+
   @Get('policies/:groupId/revisions')
   @ApiOperation({ summary: 'List revision history for a workforce policy group' })
   async getWorkforcePolicyRevisions(

@@ -228,15 +228,16 @@ describe('Attendance 3.0 Part 07 — Workforce Operations, Imports, Maker-Checke
       .send({ reason: 'Wrong date selected by HR' })
       .expect(200);
     const rData = dataOf(revRes.body);
-    expect(rData.status).toBe('REVERSED');
-    expect(rData.reversalEntryId).toBeTruthy();
+    // Policy decides, not the flag the client leaves out: a reversal waits for a second person
+    expect(rData.status).toBe('PENDING_APPROVAL');
+    expect(await (fx.prisma as any).attendanceAdjustmentEntry.count({ where: { reversalOfId: adjId } })).toBe(0);
 
     const dupRev = await request(fx.app.getHttpServer())
       .post(`/api/v1/workspaces/${fx.wsA1Id}/attendance/adjustments/${adjId}/reverse`)
       .set('Authorization', `Bearer ${fx.actors.orgAOwner.token}`)
       .send({ reason: 'Duplicate reversal test' })
       .expect(409);
-    expect(errCode(dupRev.body)).toBe('ALREADY_REVERSED');
+    expect(errCode(dupRev.body)).toBe('REVERSAL_AWAITING_APPROVAL');
   });
 
   it('2. enforces maker-checker approval on manual entry for accountless workers & blocks self-approval', async () => {

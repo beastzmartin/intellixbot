@@ -408,6 +408,7 @@ describe('Enterprise Tenant Security & Authoritative IAM Unit Suite', () => {
         attendancePunchEvent: { updateMany: jest.fn() },
       };
       const authz: any = {
+        can: jest.fn().mockResolvedValue(false),
         assertPermission: jest.fn().mockRejectedValue(new ForbiddenException('NO_ATTENDANCE_MANAGE')),
       };
       const svc = new AttendanceVerificationService(

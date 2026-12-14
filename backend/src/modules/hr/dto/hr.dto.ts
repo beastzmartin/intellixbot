@@ -17,7 +17,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateEmployeeDto {
@@ -294,6 +294,13 @@ export class CheckInDto {
   clientId?: string;
 }
 
+const CLIENT_PLATFORMS = ['WEB', 'ANDROID', 'IOS', 'API'] as const;
+/** Upper-cases what devices report. An unknown value is dropped instead of failing the whole offline batch. */
+export function normalizeClientPlatform(value: unknown): (typeof CLIENT_PLATFORMS)[number] | undefined {
+  const upper = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  return (CLIENT_PLATFORMS as readonly string[]).includes(upper) ? (upper as (typeof CLIENT_PLATFORMS)[number]) : undefined;
+}
+
 export class OfflineAttendanceEventDto {
   @ApiProperty({ enum: ['CHECK_IN', 'CHECK_OUT', 'BREAK_START', 'BREAK_END', 'WORK_MODE_SWITCH', 'FIELD_VISIT_CHECK_IN', 'FIELD_VISIT_COMPLETE'] })
   @IsEnum(['CHECK_IN', 'CHECK_OUT', 'BREAK_START', 'BREAK_END', 'WORK_MODE_SWITCH', 'FIELD_VISIT_CHECK_IN', 'FIELD_VISIT_COMPLETE'])
@@ -365,11 +372,12 @@ export class OfflineAttendanceEventDto {
   @IsOptional()
   deviceId?: string;
 
-  @ApiPropertyOptional()
-  @IsString()
-  @MaxLength(20)
+  // App versions before DEC-364 queued `ios` / `android`; those events still have to sync
+  @ApiPropertyOptional({ enum: ['WEB', 'ANDROID', 'IOS', 'API'] })
+  @Transform(({ value }) => normalizeClientPlatform(value))
+  @IsIn(['WEB', 'ANDROID', 'IOS', 'API'])
   @IsOptional()
-  platform?: string;
+  platform?: 'WEB' | 'ANDROID' | 'IOS' | 'API';
 
   @ApiPropertyOptional()
   @IsDateString()
@@ -807,6 +815,14 @@ export class UpdateAttendanceSettingsDto {
   @IsIn(['AUTO_CLOSE_BREAK', 'BLOCK'])
   @IsOptional()
   checkoutDuringBreakPolicy?: 'AUTO_CLOSE_BREAK' | 'BLOCK';
+
+  @ApiPropertyOptional({
+    enum: ['BLOCK_SAME_DAY', 'BLOCK_UNTIL_SUBMITTED', 'BLOCK_UNTIL_RESOLVED'],
+    description: 'When a missing punch stops the next check-in.',
+  })
+  @IsIn(['BLOCK_SAME_DAY', 'BLOCK_UNTIL_SUBMITTED', 'BLOCK_UNTIL_RESOLVED'])
+  @IsOptional()
+  unresolvedPunchPolicy?: 'BLOCK_SAME_DAY' | 'BLOCK_UNTIL_SUBMITTED' | 'BLOCK_UNTIL_RESOLVED';
 
   @ApiPropertyOptional()
   @IsBoolean()

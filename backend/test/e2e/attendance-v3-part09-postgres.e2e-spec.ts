@@ -4,6 +4,7 @@ import { AuthorizationService } from '../../src/modules/rbac/services/authorizat
 import { EntitlementsService } from '../../src/modules/saas/core/entitlements.service';
 import { LocationAccessService } from '../../src/modules/location-intelligence/services/location-access.service';
 import { createHierarchyRbacFixture, HierarchyRbacFixture } from '../fixtures/hierarchy-rbac.fixture';
+import { decideAsAssignedApprovers } from '../fixtures/assigned-approvers';
 
 jest.setTimeout(360000);
 
@@ -340,10 +341,11 @@ describe('Attendance 3.0 Part 09 — Field Workforce & Location-Based Attendance
     });
     expect(preApprovalPunch.status).toBe(403);
 
-    // Owner/supervisor approves temporary geofence -> status becomes ACTIVE
-    const approvedAuth = await fx.ok(
-      fx.actors.orgAOwner.token,
-      'post',
+    // The assigned approver approves temporary geofence -> status becomes ACTIVE
+    const tempWorkforceRequest = await fx.prisma.hrmsWorkforceRequest.findUniqueOrThrow({ where: { id: tempReq.workforceRequestId } });
+    const approvedAuth = await decideAsAssignedApprovers(
+      fx,
+      tempWorkforceRequest.approvalRequestId!,
       `/workspaces/${fx.wsA1Id}/attendance/field/authorizations/${tempReq.id}/decide`,
       { decision: 'APPROVE', comment: 'Verified dispatch order #441' },
     );

@@ -86,7 +86,7 @@ export default function FieldWorkforcePage() {
   const [switching, setSwitching] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
 
-  const canManage = isOwner || hasPermission('attendance.manage') || hasPermission('location_intel.places_manage');
+  const canManage = isOwner || hasPermission('attendance.field.manage') || hasPermission('attendance.manage') || hasPermission('location_intel.places_manage');
   const canApprove = isOwner || hasPermission('attendance.approve') || hasPermission('attendance.manage');
 
   const loadAll = useCallback(async () => {

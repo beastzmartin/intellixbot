@@ -53,6 +53,12 @@
   - Backend Unit (`task-security-hardening`, `part08a-tasks-checklists-views`, `task-settings-engine`, `time-tracking.service`) -> **4/4 suites, 24/24 PASS** (`9.318 s`).
   - Web `npx tsc --noEmit && npm test` -> **296/296** across 65 suites PASS; `tests/task-ui-capabilities.test.ts` -> **4/4 PASS**.
   - Mobile `node ./scripts/sync-permissions.js --check` -> **OK (306 keys)**; `mobile-frontend` `tsc`/`jest`/`check:api-drift` could not run locally due to a circular `mobile-frontend/node_modules` symlink (`TASK-SEC-MOB-NM`).
+# AI Agent Handoff Brief — 2026-12-13 (Attendance & HRMS security, `DEC-366`)
+
+- **State**: implemented on `feat/attendance-security`, worktree `/Users/muzammil/Documents/tms-attendance-security`. Not merged, not deployed. Read `docs/security/ATTENDANCE_HRMS_SECURITY_REPORT.md` first.
+- **Rule**: attendance and HRMS code never writes `approval_requests` outcomes. Use `decideLinkedApproval()`; its errors end the operation.
+- **Verification**: New end-to-end suite for employee, supervisor, HR administrator and owner: 21/21 on real PostgreSQL. All 20 attendance, HRMS and cross-tenant suites pass. Web 301/301. Mobile 1333 pass, 2 fail (also without this work). Screens checked signed in on Web and in the phone-size preview. Failures that also exist on the base are listed in section 7 of the report.
+- **Next**: already on top of `origin/feat/mobile-app` (`5ade7b7`). Review, commit, merge.
 
 ---
 

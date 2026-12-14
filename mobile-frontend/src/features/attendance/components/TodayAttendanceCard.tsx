@@ -685,6 +685,8 @@ export function TodayAttendanceCard({
   }
 
   const record = state.kind === 'not-checked-in' ? null : state.record;
+  // A second check-in would hide the missing check-out, and the server refuses it anyway
+  const missingPunch = record?.liveState === 'MISSING_PUNCH';
   const checkInAt = record?.checkInAt ?? null;
   const checkOutAt = record?.checkOutAt ?? null;
   const hasQueuedCheckIn = today.offlinePunches.some(
@@ -703,7 +705,7 @@ export function TodayAttendanceCard({
         : state.kind === 'checked-out'
           ? t('attendance.checkedOut')
           : state.kind === 'recorded'
-            ? attendanceStatusLabel(state.record.status)
+            ? attendanceStatusLabel(missingPunch ? 'MISSING_PUNCH' : state.record.status)
             : t('attendance.notCheckedIn');
 
   const primarySemantic =
@@ -714,7 +716,7 @@ export function TodayAttendanceCard({
         : state.kind === 'checked-out'
           ? 'neutral'
           : state.kind === 'recorded'
-            ? attendanceStatusSemantic(state.record.status)
+            ? attendanceStatusSemantic(missingPunch ? 'MISSING_PUNCH' : state.record.status)
             : 'info';
 
   const shiftLabel = selfServiceOverview?.schedule
@@ -752,6 +754,7 @@ export function TodayAttendanceCard({
       : 0;
   const heroPrimaryButton =
     effectiveCanAct &&
+    !missingPunch &&
     (state.kind === 'not-checked-in' ||
       state.kind === 'recorded' ||
       state.kind === 'checked-out' ||

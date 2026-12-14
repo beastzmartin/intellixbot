@@ -40,6 +40,61 @@ export function dayKeyInTimeZone(d: Date = new Date(), timeZone?: string | null)
   return toDayKey(d);
 }
 
+function zoneOffsetMs(utcMs: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+  }).formatToParts(new Date(utcMs));
+  const at = (type: string): number => Number(parts.find(p => p.type === type)?.value ?? 0);
+  return (
+    Date.UTC(at('year'), at('month') - 1, at('day'), at('hour') % 24, at('minute'), at('second')) -
+    Math.floor(utcMs / 1000) * 1000
+  );
+}
+
+/**
+ * The instant at which a wall clock in `timeZone` shows `hhmm` on `dayKey`, as a UTC ISO string.
+ * Attendance times are always typed in the workspace's timezone, so neither the phone's own timezone nor a `Z`
+ * suffix may be used. Returns undefined when the input or the timezone is not usable: nothing is guessed.
+ *
+ * `notBefore` is the check-in of the same shift: a check-out that would precede it belongs to the next day.
+ */
+export function wallTimeToUtcIso(
+  dayKey: string,
+  hhmm: string,
+  timeZone: string | null | undefined,
+  notBefore?: string | null,
+): string | undefined {
+  const time = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm.trim());
+  if (time == null || !isValidDayKey(dayKey) || timeZone == null || timeZone.trim() === '') {
+    return undefined;
+  }
+  const toUtc = (key: string): number => {
+    const [y, m, d] = key.split('-').map(Number) as [number, number, number];
+    const wall = Date.UTC(y, m - 1, d, Number(time[1]), Number(time[2]));
+    // The offset depends on the instant itself, so it is read twice to be right on daylight-saving days
+    const guess = wall - zoneOffsetMs(wall, timeZone);
+    return wall - zoneOffsetMs(guess, timeZone);
+  };
+  try {
+    let at = toUtc(dayKey);
+    const floor = notBefore != null ? Date.parse(notBefore) : Number.NaN;
+    if (!Number.isNaN(floor) && at <= floor) {
+      const [y, m, d] = dayKey.split('-').map(Number) as [number, number, number];
+      at = toUtc(new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10));
+    }
+    return new Date(at).toISOString();
+  } catch {
+    return undefined;
+  }
+}
+
 /** A real calendar date (rejects 2026-02-30). */
 export function isValidDayKey(value: string): boolean {
   const m = DAY_RE.exec(value);

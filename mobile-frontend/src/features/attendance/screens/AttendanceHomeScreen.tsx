@@ -37,6 +37,7 @@ import {
   AttendanceCommandCenterOverviewSchema,
   AttendanceListSchema,
   AttendancePrivacySchema,
+  UnresolvedPunchesSchema,
   AttendanceSettingsSchema,
   MyAttendancePolicyAllowancesSchema,
   appealVerificationReview,
@@ -44,6 +45,7 @@ import {
   fetchAttendance,
   fetchAttendanceCommandCenterOverview,
   fetchAttendancePrivacy,
+  fetchUnresolvedPunches,
   fetchAttendanceSettings,
   fetchMyAttendancePolicyAllowances,
   fetchMyTrustedDevices,
@@ -55,11 +57,13 @@ import {
   updateAttendanceLocationConsent,
   type AttendanceCommandCenterOverview,
   type AttendancePrivacySummary,
+  type UnresolvedPunches,
   type AttendanceRecord,
   type AttendanceSettingsSummary,
   type MyAttendancePolicyAllowances,
 } from '../api';
 import {MobileFieldDutyPanel} from '../components/MobileFieldDutyPanel';
+import {MissingPunchNotice} from '../components/MissingPunchNotice';
 import {TodayAttendanceCard} from '../components/TodayAttendanceCard';
 import {formatHoursMinutes} from '../timer';
 import {useTodayAttendance} from '../useTodayAttendance';
@@ -128,6 +132,15 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
     namespace: 'attendance.settings',
     schema: AttendanceSettingsSchema,
     load: useCallback((signal: AbortSignal) => fetchAttendanceSettings(scope, signal), [scope]),
+  });
+
+  const unresolvedQ = useCachedScopedQuery<UnresolvedPunches>({
+    scope,
+    key: ['attendance', 'unresolved-punches'],
+    enabled: canView,
+    namespace: 'attendance.unresolved',
+    schema: UnresolvedPunchesSchema,
+    load: useCallback((signal: AbortSignal) => fetchUnresolvedPunches(scope, signal), [scope]),
   });
 
   const privacyQ = useCachedScopedQuery<AttendancePrivacySummary>({
@@ -420,6 +433,10 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
       </View>
 
       {/* Primary Hero Card: Timer, Break Toggle, Work Mode, Verification Checklist & Offline Queue */}
+      <MissingPunchNotice
+        data={unresolvedQ.data}
+        onFix={targetDate => navigation.navigate('AttendanceRequests', {initialType: 'REGULARIZATION', targetDate})}
+      />
       <View style={styles.heroWrap}>
         <TodayAttendanceCard
           scope={scope}
