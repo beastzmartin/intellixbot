@@ -44,14 +44,17 @@ function requireEnv(key: string, fallback?: string): string {
 }
 
 function buildEnvironment(): AppEnvironment {
-  const appEnvRaw = requireEnv('APP_ENV', __DEV__ ? 'development' : 'production');
+  const appEnvRaw = requireEnv(
+    'APP_ENV',
+    process.env.EXPO_PUBLIC_APP_ENV || (__DEV__ ? 'development' : 'production'),
+  );
   if (appEnvRaw !== 'development' && appEnvRaw !== 'staging' && appEnvRaw !== 'production') {
     throw new Error(`[ATMP] APP_ENV must be development | staging | production, got "${appEnvRaw}".`);
   }
 
   const apiOrigin = requireEnv(
     'API_BASE_URL',
-    __DEV__ ? 'http://localhost:3000' : '',
+    process.env.EXPO_PUBLIC_API_BASE_URL || (__DEV__ ? 'http://localhost:3000' : 'https://backend.intellix.bot'),
   );
   if (!apiOrigin.startsWith('http://') && !apiOrigin.startsWith('https://')) {
     throw new Error(`[ATMP] API_BASE_URL must include the scheme (https://…), got "${apiOrigin}".`);
@@ -59,7 +62,7 @@ function buildEnvironment(): AppEnvironment {
 
   const wsOrigin = requireEnv(
     'WS_BASE_URL',
-    apiOrigin.replace(/^http/, 'ws'),
+    process.env.EXPO_PUBLIC_WS_BASE_URL || apiOrigin.replace(/^http/, 'ws'),
   );
 
   const googleWebClientIdRaw = (globalThis as unknown as Record<string, unknown>).GOOGLE_WEB_CLIENT_ID as string | undefined;

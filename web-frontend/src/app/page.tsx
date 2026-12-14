@@ -13,12 +13,6 @@ export default function RootPage() {
   const { isAuthenticated, isLoading } = useAuth();
   const router = useRouter();
 
-  // Referral links point here (/?ref=CODE); the code is used at sign-up
-  useEffect(() => {
-    const code = new URLSearchParams(window.location.search).get('ref');
-    if (code && /^[A-Za-z0-9]{4,20}$/.test(code)) localStorage.setItem('atmp-referral', code);
-  }, []);
-
   useEffect(() => {
     if (isLoading) return;
     router.replace(isAuthenticated ? '/dashboard' : '/login');

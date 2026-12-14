@@ -1,14 +1,14 @@
-const {getDefaultConfig, mergeConfig} = require('@react-native/metro-config');
+const {getDefaultConfig} = require('expo/metro-config');
 
-const defaultConfig = getDefaultConfig(__dirname);
+const config = getDefaultConfig(__dirname);
 
-const config = {
-  resolver: {
-    sourceExts: [...defaultConfig.resolver.sourceExts, 'mjs'],
-    extraNodeModules: {
-      '@': `${__dirname}/src`,
-    },
+config.resolver = {
+  ...config.resolver,
+  sourceExts: [...(config.resolver?.sourceExts || []), 'mjs'],
+  extraNodeModules: {
+    ...(config.resolver?.extraNodeModules || {}),
+    '@': `${__dirname}/src`,
   },
 };
 
-module.exports = mergeConfig(defaultConfig, config);
+module.exports = config;
