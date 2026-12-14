@@ -68,7 +68,7 @@ export class ChannelRouterService implements WorkspaceChannelRouter, OnModuleIni
   }
 
   /**
-   * One deterministic routing decision, made before anything is sent (DEC-351):
+   * One deterministic routing decision, made before anything is sent (DEC-353):
    * - INTELLIX_OFFICIAL: the official sender carries it; the workspace connection is not used.
    * - WORKSPACE_OWN: only the workspace's own account; never the official sender.
    * - WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK: own account first; the official sender only after a failure, and only

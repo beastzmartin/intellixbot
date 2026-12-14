@@ -40,6 +40,29 @@ export class ExecutionsQueryDto extends PageQueryDto {
   @IsOptional() @IsIn(['OUTBOUND', 'INBOUND']) direction?: string;
 }
 
+/** What a workspace allows the WhatsApp assistant. Confirmation before creating is not a setting. */
+export class AssistantSettingsDto {
+  @IsOptional() @IsBoolean() enabled?: boolean;
+  @IsOptional() @IsBoolean() platformNumber?: boolean;
+  @IsOptional() @IsBoolean() workspaceNumber?: boolean;
+  @IsOptional() @IsBoolean() tasks?: boolean;
+  @IsOptional() @IsBoolean() ideas?: boolean;
+  @IsOptional() @IsBoolean() voice?: boolean;
+  @IsOptional() @IsInt() @Min(1) @Max(1000) textPerUserPerDay?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(200) voicePerUserPerDay?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(20000) requestsPerDay?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(100000) repliesPerMonth?: number;
+  @ApiPropertyOptional({ description: 'Days until message text is removed. Shorter than 90 is allowed, longer is not.' })
+  @IsOptional() @IsInt() @Min(7) @Max(90) retentionDays?: number;
+  @ApiPropertyOptional({ description: 'Required once before switching on: WhatsApp replies and AI use can cost money.' })
+  @IsOptional() @IsBoolean() acceptMessageCosts?: boolean;
+}
+
+export class AssistantPauseDto {
+  @IsBoolean() paused!: boolean;
+  @IsString() @IsNotEmpty() @MaxLength(300) reason!: string;
+}
+
 export class SetEnabledDto {
   @IsBoolean() enabled!: boolean;
 }

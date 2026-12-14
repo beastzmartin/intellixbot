@@ -10,6 +10,7 @@ import { MessageLogService } from '../../saas/core/message-log.service';
 import { parseJson } from '../core/hub-util';
 import {
   AssistantTransportFlags,
+  DEFAULT_MAX_CLOCK_SKEW_MS,
   WhatsAppAssistantPolicyService,
 } from './whatsapp-assistant-policy.service';
 import {
@@ -17,7 +18,9 @@ import {
   AssistantOutboundIntent,
   AssistantSendOutcome,
   Phase2ReplyTransport,
+  TRUSTED_AUTHENTICITY,
 } from './whatsapp-assistant.types';
+import { WhatsAppAssistantBillingService } from './whatsapp-assistant-billing.service';
 import { WhatsAppCloudService } from './whatsapp-cloud.service';
 
 const WINDOW_TTL_SECONDS = 48 * 3600;
@@ -50,6 +53,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     @Optional() private readonly phoneService?: PhoneService,
     @Optional() private readonly redis?: RedisService,
     @Optional() private readonly messageLog?: MessageLogService,
+    @Optional() private readonly billing?: WhatsAppAssistantBillingService,
   ) {}
 
   async recordTrustedInboundTimestamp(
@@ -61,7 +65,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     const digits = this.canonicalDigits(senderPhone);
     if (!digits) return null;
 
-    const existing = await this.getLastTrustedInboundTimestamp(channel, digits);
+    const existing = await this.lastInboundFor(channel, digits);
     const merged = this.policy.pickMonotonicInboundTimestamp(existing, inboundTimestamp, now);
     if (!merged) return existing;
 
@@ -79,8 +83,14 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     senderPhone: string,
   ): Promise<Date | null> {
     const digits = this.canonicalDigits(senderPhone);
-    if (!digits) return null;
+    return digits ? this.lastInboundFor(channel, digits) : null;
+  }
 
+  /** `digits` is already canonical. It must not be normalized again: bare digits would get a second country code. */
+  private async lastInboundFor(
+    channel: AssistantChannelContext,
+    digits: string,
+  ): Promise<Date | null> {
     const key = this.windowKey(channel, digits);
     let bestMs = this.memoryWindows.get(key) ?? null;
 
@@ -92,24 +102,24 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       }
     }
 
-    // For platform events, fall back to durable WhatsAppInboundEvent (MESSAGE rows only; never STATUS receipts).
-    if (channel.kind === 'PLATFORM') {
-      const row = await this.prisma.whatsAppInboundEvent
-        ?.findFirst({
-          where: {
-            kind: 'MESSAGE',
-            phoneNumberId: channel.receiverPhoneId,
-            fromPhone: digits,
-            providerTime: { not: null },
-          },
-          orderBy: { providerTime: 'desc' },
-          select: { providerTime: true },
-        })
-        .catch(() => null);
-      if (row?.providerTime) {
-        const dbMs = row.providerTime.getTime();
-        bestMs = bestMs === null ? dbMs : Math.max(bestMs, dbMs);
-      }
+    // Fall back to the durable inbox: authenticated MESSAGE rows of this very channel (never STATUS receipts).
+    const row = await this.prisma.whatsAppInboundEvent
+      ?.findFirst({
+        where: {
+          kind: 'MESSAGE',
+          phoneNumberId: channel.receiverPhoneId,
+          connectionId: channel.kind === 'WORKSPACE' ? channel.connectionId : null,
+          fromPhone: digits,
+          authenticity: { in: [...TRUSTED_AUTHENTICITY] },
+          providerTime: { not: null, lte: new Date(Date.now() + DEFAULT_MAX_CLOCK_SKEW_MS) },
+        },
+        orderBy: { providerTime: 'desc' },
+        select: { providerTime: true },
+      })
+      .catch(() => null);
+    if (row?.providerTime) {
+      const dbMs = row.providerTime.getTime();
+      bestMs = bestMs === null ? dbMs : Math.max(bestMs, dbMs);
     }
 
     if (bestMs === null) return null;
@@ -152,17 +162,14 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     }
 
     // 1. Resolve monotonic inbound timestamp from trusted source (never Date.now()).
-    const storedInbound = await this.getLastTrustedInboundTimestamp(intent.channel, digits);
+    const storedInbound = await this.lastInboundFor(intent.channel, digits);
     const lastInboundAt = this.policy.pickMonotonicInboundTimestamp(
       storedInbound,
       intent.inboundTimestamp,
       now,
     );
-    if (
-      lastInboundAt &&
-      (!storedInbound || lastInboundAt.getTime() > storedInbound.getTime())
-    ) {
-      await this.recordTrustedInboundTimestamp(intent.channel, digits, lastInboundAt, now);
+    if (lastInboundAt && (!storedInbound || lastInboundAt.getTime() > storedInbound.getTime())) {
+      await this.recordTrustedInboundTimestamp(intent.channel, `+${digits}`, lastInboundAt, now);
     }
 
     // 2. Check channel integrity, consent, and policy BEFORE claiming idempotency lock.
@@ -252,12 +259,42 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       };
     }
 
+    // 5. Reserve the monthly limit and the money before anything leaves
+    const reserved = await this.billing
+      ?.reserve({
+        logicalKey: intent.logicalReplyKey,
+        channel: intent.channel,
+        workspaceId:
+          intent.channel.kind === 'WORKSPACE'
+            ? intent.channel.workspaceId
+            : (intent.workspaceId ?? null),
+        userId: intent.userId ?? null,
+      })
+      .catch(async (err) => {
+        await this.releaseReplyClaim(intent.logicalReplyKey);
+        throw err;
+      });
+    if (reserved && !reserved.ok) {
+      if (!reserved.duplicate) await this.releaseReplyClaim(intent.logicalReplyKey);
+      return {
+        sent: false,
+        status: reserved.duplicate ? 'DUPLICATE_SUPPRESSED' : 'SUPPRESSED',
+        dispatchDecision: reserved.duplicate ? recheckPolicy.decision : 'SUPPRESS_BUDGET',
+        logicalReplyKey: intent.logicalReplyKey,
+        errorCode: reserved.code,
+        errorMessage: 'The reply was not authorized.',
+        templateCount: 0,
+      };
+    }
+
     // Interactive is disabled until verified; Phase 1 sends one text reply and never both.
     let outcome: AssistantSendOutcome;
 
     if (intent.channel.kind === 'PLATFORM') {
-      const res = await this.intellix.sendTextMessage(digits, bodyText, {
+      const res = await this.intellix.sendTextMessage(`+${digits}`, bodyText, {
         correlationId: intent.correlationId || 'wa-assistant',
+        // Always from the number the person wrote to
+        phoneNumberId: intent.channel.receiverPhoneId,
         previewUrl: intent.previewUrl,
         maxLength: flags.maxTextLength,
       });
@@ -273,6 +310,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
           errorCode: res.errorCode,
           errorMessage: res.errorMessage,
           workspaceId: intent.workspaceId ?? null,
+          settled: Boolean(reserved),
         })
         .catch(() => undefined);
 
@@ -314,7 +352,9 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       );
     }
 
-    // 5. Persist claim outcome: ACCEPTED and UNKNOWN lock against duplicate sends; definitive REJECTED/SUPPRESSED releases.
+    if (reserved?.ok) await this.billing!.settle(reserved.send, outcome);
+
+    // 6. Persist claim outcome: ACCEPTED and UNKNOWN lock against duplicate sends; definitive REJECTED/SUPPRESSED releases.
     if (outcome.status === 'ACCEPTED') {
       await this.finalizeReplyClaim(intent.logicalReplyKey, {
         status: 'ACCEPTED',
@@ -387,7 +427,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     connection?: IntegrationConnection;
   }> {
     if (channel.kind === 'PLATFORM') {
-      const configuredPhoneId = this.configService.get<string>('intellix.phoneNumberId', '');
+      const configuredPhoneId = this.policy.platformPhoneNumberId();
       if (!channel.receiverPhoneId?.trim()) {
         return { valid: false, reason: 'Platform receiverPhoneId is missing.' };
       }
@@ -411,7 +451,10 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       return { valid: false, reason: 'Connection is not a workspace WhatsApp Cloud channel.' };
     }
     if (conn.workspaceId !== channel.workspaceId) {
-      return { valid: false, reason: 'Workspace WhatsApp connection belongs to a different tenant.' };
+      return {
+        valid: false,
+        reason: 'Workspace WhatsApp connection belongs to a different tenant.',
+      };
     }
     if (!conn.isEnabled || conn.status !== 'CONNECTED') {
       return { valid: false, reason: `Workspace WhatsApp connection status is ${conn.status}.` };
@@ -428,10 +471,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     return { valid: true, connection: conn };
   }
 
-  private async isRecipientOptedOut(
-    digits: string,
-    workspaceId?: string | null,
-  ): Promise<boolean> {
+  private async isRecipientOptedOut(digits: string, workspaceId?: string | null): Promise<boolean> {
     const scopeKeys = workspaceId ? ['GLOBAL', workspaceId] : ['GLOBAL'];
     const row = await this.prisma.notificationConsent
       ?.findFirst({
@@ -451,7 +491,12 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     if (!rawPhone || typeof rawPhone !== 'string') return null;
     try {
       if (this.phoneService) {
-        const e164 = this.phoneService.normalizeToE164(rawPhone);
+        // WhatsApp reports senders as full international digits without "+"; PhoneService would read those as a
+        // national number and prefix the default country code again.
+        const bare = rawPhone.trim();
+        const e164 = this.phoneService.normalizeToE164(
+          /^[1-9]\d{10,14}$/.test(bare) ? `+${bare}` : bare,
+        );
         return this.phoneService.formatForIntellix(e164);
       }
     } catch {

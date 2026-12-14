@@ -19,6 +19,7 @@ import { PlatformStorageService } from '../integrations/platform-storage.service
 import { EmailService } from '../invitations/services/email.service';
 import { AuditService } from '../audit/audit.service';
 import { BackupMonitorService } from '../backups/backup-monitor.service';
+import { WhatsAppAssistantRetentionService } from '../integrations-hub/messaging/whatsapp-assistant-retention.service';
 import { PlatformActor, PlatformAuditService } from '../saas/core/platform-audit.service';
 import { CsvFileWriter } from './csv-file-writer';
 import {
@@ -45,6 +46,7 @@ const HOUR = 3_600_000;
 const MODE_SETTING_KEY = 'retention.mode';
 const LEASE_SETTING_KEY = 'retention.lease';
 const NOTIFICATION_CLEANUP_KEY = 'retention.notifications.lastRun';
+const WHATSAPP_CLEANUP_KEY = 'retention.whatsapp.lastRun';
 const FINISHED_DELIVERY_STATUSES = [
   'ACCEPTED',
   'SENT',
@@ -1113,6 +1115,9 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
       await this.cleanupNotifications(now, mode).catch((e: Error) =>
         this.logger.warn(`Notification cleanup failed: ${e.message}`),
       );
+      await this.cleanupWhatsAppAssistant(now, mode).catch((e: Error) =>
+        this.logger.warn(`WhatsApp assistant cleanup failed: ${e.message}`),
+      );
       await this.expireExports(now).catch((e: Error) =>
         this.logger.warn(`Export expiry failed: ${e.message}`),
       );
@@ -1120,6 +1125,27 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
       await this.releaseLease();
       this.ticking = false;
     }
+  }
+
+  /** Once a day: what people wrote to the WhatsApp assistant, after the workspace's own period (90 days at most). */
+  async cleanupWhatsAppAssistant(now: Date, mode: RetentionMode) {
+    const day = now.toISOString().slice(0, 10);
+    const last = await this.prisma.systemSetting.findUnique({ where: { key: WHATSAPP_CLEANUP_KEY } });
+    const prev = last ? (JSON.parse(last.value) as { day: string; mode: RetentionMode }) : null;
+    if (prev?.day === day && (prev.mode === 'APPLY' || mode === 'REPORT')) return prev;
+    const service = this.moduleRef?.get(WhatsAppAssistantRetentionService, { strict: false });
+    if (!service) return null;
+    const value = { day, mode, at: now.toISOString(), ...(await service.run(now, mode)) };
+    await this.prisma.systemSetting.upsert({
+      where: { key: WHATSAPP_CLEANUP_KEY },
+      create: {
+        key: WHATSAPP_CLEANUP_KEY,
+        value: JSON.stringify(value),
+        description: 'Last WhatsApp assistant cleanup.',
+      },
+      update: { value: JSON.stringify(value) },
+    });
+    return value;
   }
 
   /** Platform-wide: notifications, finished deliveries and published outbox events older than 90 days. Once per cycle. */

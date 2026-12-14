@@ -13,7 +13,7 @@ import type {ReactTestInstance} from 'react-test-renderer';
 
 import {evaluateCapability, type CapabilityId} from '../../src/access/capabilities';
 // jest.mock calls below are hoisted above these imports by babel-jest.
-import {formatMoney, modeMayCharge, parseAmount, routeLabel, topActions, visibleSections} from '../../src/features/notification-center/logic';
+import {deliveryDetail, deliveryErrorLabel, eventLabel, formatMoney, officialStatus, modeMayCharge, parseAmount, routeLabel, topActions, visibleSections} from '../../src/features/notification-center/logic';
 import {NotificationCommandCenterScreen} from '../../src/features/notification-center/NotificationCommandCenterScreen';
 import type {ChannelModes, Overview, SenderModes} from '../../src/features/notification-center/schemas';
 import {ScopeContext, type ConfirmedScope} from '../../src/features/workspaces';
@@ -185,5 +185,24 @@ describe('screen (permission-safe sections)', () => {
       fireEvent.press(view.getByText('Use this sender'));
     });
     expect(mockWrites[0]).toEqual({path: '/workspaces/ws_1/notifications/sender-modes', body: {channel: 'WHATSAPP', mode: 'INTELLIX_OFFICIAL', acknowledgeCharges: true}});
+  });
+});
+
+describe('failure rows use plain words', () => {
+  it('labels events, errors and hides address placeholders', () => {
+    expect(eventLabel('billing.wallet_low_balance')).toBe('Wallet low balance');
+    expect(deliveryErrorLabel('NO_EMAIL_ADDRESS')).toBe('No email address on file');
+    expect(deliveryErrorLabel('SOMETHING_NEW')).toBe('Something new');
+    expect(deliveryErrorLabel(null)).toBe('Failed');
+    expect(deliveryDetail('EMAIL', 'device-tokens', '2026-12-11T15:43:44Z')).not.toContain('device-tokens');
+    expect(deliveryDetail('EMAIL', 'qa***@example.com', '2026-12-11T15:43:44Z')).toContain('Email · qa***@example.com');
+  });
+});
+
+describe('official sender status matches the web', () => {
+  it('is available only when enabled and configured', () => {
+    expect(officialStatus({enabled: true, emergencyStopped: false, configured: false}).label).toBe('Unavailable');
+    expect(officialStatus({enabled: true, emergencyStopped: false, configured: true}).label).toBe('Available');
+    expect(officialStatus({enabled: true, emergencyStopped: true, configured: true}).label).toBe('Stopped by platform');
   });
 });

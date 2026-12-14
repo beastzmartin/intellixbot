@@ -1,4 +1,74 @@
 # AI Agent Handoff Brief — 2026-12-14 (My Workplace Employee Self-Service Experience, `DEC-367`)
+# AI Agent Handoff Brief — 2026-12-13 (assistant number, and web release overwritten)
+
+- **Two platform numbers**: members write to "IntellixBot" (ends 3323, id ends 9127); login codes leave from "IntellixAPI AI Automations" (ends 4880, id ends 3822 = `INTELLIX_PHONE_NUMBER_ID`). Do not swap that variable: the login template belongs to the second number. The assistant uses `WHATSAPP_ASSISTANT_PHONE_NUMBER_ID`.
+- **Web overwritten once**: about 16:34 to 16:56 UTC somebody force-pushed `beastzmartin/web-frontend` `main` from the `feat/mobile-app` checkout (Next 14), which has no WhatsApp assistant pages, so they returned 404. Restored on top as `d44ef7b`, without undoing that work. It will happen again until phase 4 is merged into `feat/mobile-app` and `main`. Never force-push that repository.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant open to all workspaces, Billing tab)
+
+- **Access**: at 15:43 UTC, on the owner's word, the server got `WHATSAPP_ASSISTANT_ENABLED`, `_PLATFORM_TEXT_ENABLED`, `_DRAFTING_ENABLED` = true and `_PILOT_WORKSPACE_IDS=*` (older `backend.env` kept in `/opt/intellixbot/backups/`). Each workspace still switches it on itself and accepts costs. Voice and workspace numbers stay off on the server. Emergency stop: Super Admin, Pause everywhere.
+- **Web live**: `c203229` in `beastzmartin/web-frontend`: Billing, WhatsApp assistant tab (`/billing?tab=whatsapp`).
+- **Backend**: `4af5fd3` adds the `billing` part of the settings answer. Check `DEPLOYED_COMMIT` on the server: until it is deployed the tab shows the price as "Not set", also when one is set. No migration.
+- **Price**: `whatsapp_messages` is 0 and inactive, so nothing is charged. The owner sets it in Super Admin; it also applies to other metered WhatsApp messages.
+- **Not checked**: the tab in a signed-in browser (owner asked to skip), and a real WhatsApp conversation.
+- **Webhook**: the newest message (15:26 UTC) came only through the keyed address.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant phase 4: backend and web live)
+
+- **Live backend**: `25b9b7f` from `feat/whatsapp-assistant-phase4`; backup `pre-deploy-20261213T151527Z.sql.gz`, migration `20270122000000` applied, health 200. All assistant switches off.
+- **Webhook**: the keyed address received its first real message at 14:52 UTC (`URL_KEY`). The old address is still registered in IntellixAPI as well (3 `UNSIGNED` messages at 14:53). While both exist, a message whose old copy arrives first is ignored: the old entry must be deleted there.
+- **Web live**: `da10aa6` in `beastzmartin/web-frontend` (synced from `chore/next16-cloudflare@421a36a`). A push to that repository's `main` is built and published by Cloudflare in about two minutes. This is the only way to release the web app: `cf:deploy` from the dev Mac goes to another account and left a stray Worker `web-frontend` there on 2026-12-13 (unused; delete once the owner agrees).
+- **Not merged**: `main` has none of the four phases. Do not deploy the backend from `main`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant phase 4, `DEC-365`)
+
+- **State**: phases 1 to 3 are deployed (`eacdc24`, all switches off). Phase 4 is pushed on `feat/whatsapp-assistant-phase4`, not deployed. Read `docs/architecture/WHATSAPP_PHASE4_CONTROLS.md`.
+- **Migration** waiting: `20270122000000_whatsapp_assistant_controls` (additive).
+- **Change in meaning**: `WHATSAPP_ASSISTANT_PILOT_WORKSPACE_IDS` now only allows a workspace to switch the assistant on; the workspace must still do it.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant backend deployed)
+
+- **Live**: backend `eacdc24` from `feat/whatsapp-assistant`. Migrations `20270120000000` and `20270121000000` applied after a database backup. All `WHATSAPP_ASSISTANT_*` flags off.
+- **Verified**: health 200; keyed webhook accepts the configured key and refuses a wrong one (403); the old address still answers; the backend log masks the key.
+- **Not merged**: `main` and `feat/mobile-app` are still at `45f87d5`. Merge before deploying from them, or this release is undone.
+- **Next**: owner registers the keyed URL in IntellixAPI; confirm a message with authenticity `URL_KEY`; then release `.private/remove-unkeyed-whatsapp-webhook.patch` and turn unsigned webhooks off.
+- The "uncommitted, not deployed" wording in the entries below was their state when written.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (Webhook URL key and permanent backend address)
+
+- **Backend address**: `https://backend.intellix.bot` is the only one. The temporary tunnel address is retired and removed from the docs and the deploy script.
+- **Webhook key**: the owner's `INTELLIX_WEBHOOK_URL_KEY` is in the git-ignored `backend/.env` of the main checkout only. Not set on the server, not registered in IntellixAPI. Only `feat/whatsapp-assistant` code reads it.
+- **Key**: the owner keeps the supplied value. Server `backend.env` checked 2026-12-13 (read-only): `API_PUBLIC_URL` is the permanent address, no old address; the old tunnel service is disabled; `INTELLIX_WEBHOOK_URL_KEY` is not set and `INTELLIX_WEBHOOK_ALLOW_UNSIGNED=true`. Live commit: `80f4b74`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant phase 3, `DEC-364`)
+
+- **State**: phases 1 to 3 are in worktree `/Users/muzammil/Documents/tms-whatsapp-assistant` (`feat/whatsapp-assistant`), uncommitted, not deployed, all flags off. Read `docs/architecture/WHATSAPP_PHASE3_DRAFTING.md`, then the phase 2 document.
+- **Two migrations** wait: `20270120000000_whatsapp_inbound_worker`, `20270121000000_whatsapp_assistant_actions` (both additive).
+- **Next**: owner decisions below, then phase 4.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-13 (WhatsApp assistant phase 2, `DEC-363`)
+
+- **State**: phases 1 and 2 are in worktree `/Users/muzammil/Documents/tms-whatsapp-assistant` (`feat/whatsapp-assistant`), uncommitted, not deployed, all flags off. Read `docs/architecture/WHATSAPP_PHASE2_INBOUND_WORKER.md` first. The phase 1 copy in the main checkout is outdated (it sends to wrong numbers): do not commit that one.
+- **Run the e2e suite**: `TEST_DATABASE_URL=<local>/task_management_whatsapp_test npx jest -i --config test/jest-e2e.json whatsapp-inbound-worker --forceExit` with `NODE_OPTIONS=--max-old-space-size=4096`. It truncates that database.
+- **Blocked on the owner**: push/deploy approval, keyed webhook registration, pilot workspace.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-12 (Premium UI upgrade released)
 
 - **State**: `DEC-367` implemented and verified cleanly across Backend, Web, and Mobile (uncommitted on `feat/mobile-app`, not deployed). Report: [docs/security/MY_WORKPLACE_SELF_SERVICE_REPORT.md](../docs/security/MY_WORKPLACE_SELF_SERVICE_REPORT.md).
 - **Key additions/fixes**:

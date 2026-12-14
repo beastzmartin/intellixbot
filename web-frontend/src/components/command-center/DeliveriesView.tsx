@@ -184,7 +184,7 @@ export function DeliveriesView({ ws, access }: { ws: string; access: Access }) {
                         {d.eventKey}
                       </button>
                     </td>
-                    <td className="px-3 py-2 text-muted-foreground">{d.recipientMasked}</td>
+                    <td className="px-3 py-2 text-muted-foreground">{recipientText(d.channel, d.recipientMasked)}</td>
                     <td className="px-3 py-2 text-foreground">{pretty(d.channel)}</td>
                     <td className="px-3 py-2 text-muted-foreground">{external ? (own ? 'Your account' : d.sentAt ? 'Official' : '—') : 'Platform'}</td>
                     <td className="px-3 py-2"><Badge variant={statusVariant(d.status)}>{pretty(d.status)}</Badge></td>
@@ -394,4 +394,12 @@ function DeliveryDrawer({ ws, id, onClose, onChanged, onError }: { ws: string; i
       </Dialog>
     </Dialog>
   );
+}
+
+/** Masked address, or a plain note when the delivery had none (the server stores a placeholder). */
+function recipientText(channel: string, masked: string | null | undefined): string {
+  if (masked === 'device-tokens' && channel === 'PUSH') return 'Registered devices';
+  if (!masked || masked === 'device-tokens' || masked === 'no-address') return 'No address';
+  if (masked === 'in-app-inbox') return 'In-app inbox';
+  return masked;
 }

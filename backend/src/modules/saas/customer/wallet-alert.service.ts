@@ -32,7 +32,7 @@ export interface WalletAlertView {
 }
 
 /**
- * Customer-managed low-balance alert (P0-3, DEC-351). WalletsService detects the crossing inside the debit and
+ * Customer-managed low-balance alert (P0-3, DEC-353). WalletsService detects the crossing inside the debit and
  * writes a `billing.alert` outbox event; this service turns that event into notifications for the chosen people.
  *
  * Recursion guard: the alert is a mandatory BILLING event with IN_APP always on. Paid channels (email/WhatsApp on

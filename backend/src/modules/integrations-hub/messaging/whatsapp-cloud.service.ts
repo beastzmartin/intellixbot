@@ -10,6 +10,7 @@ import { HubCoreService } from '../core/hub-core.service';
 import { HubJobsService } from '../core/hub-jobs.service';
 import { API_PUBLIC_URL, HubActor, maskPhone, parseJson, randomToken, sanitizeIntegrationError } from '../core/hub-util';
 import { fieldIssues } from '../core/hub-util';
+import { WhatsAppInboundService } from './whatsapp-inbound.service';
 
 export interface WhatsAppSettingsInput {
   name?: string;
@@ -44,6 +45,7 @@ export class WhatsAppCloudService implements OnModuleInit {
     private readonly jobs: HubJobsService,
     @Optional() private readonly registry?: NotificationRegistryService,
     @Optional() private readonly templates?: NotificationTemplateService,
+    @Optional() private readonly inbound?: WhatsAppInboundService,
   ) {}
 
   onModuleInit() {
@@ -695,6 +697,8 @@ export class WhatsAppCloudService implements OnModuleInit {
       throw new ForbiddenException({ code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Missing or invalid signature.' });
     }
     const cfg = parseJson<Record<string, any>>(c.configJson, {});
+    // Kept first: if storing fails, Meta sees an error and delivers the whole request again
+    await this.inbound?.storeWorkspaceMessages(c, cfg, payload);
     let statuses = 0;
     let consents = 0;
     for (const entry of payload?.entry || []) {
@@ -712,6 +716,13 @@ export class WhatsAppCloudService implements OnModuleInit {
     }
     await this.core.log({ connection: c, action: 'WEBHOOK', summary: `Webhook processed: ${statuses} status update(s), ${consents} consent change(s)` });
     return { statuses, consents };
+  }
+
+  /** Media lookup (GET /{media-id}) with this connection's own token. The token goes nowhere but the caller. */
+  async mediaLookup(c: IntegrationConnection, mediaId: string): Promise<{ meta: any; accessToken: string }> {
+    const rt = this.runtime(c);
+    const meta = await this.graph(c, `/${mediaId}?phone_number_id=${encodeURIComponent(String(rt.cfg.phoneNumberId || ''))}`, {}, 10_000);
+    return { meta, accessToken: rt.creds.accessToken };
   }
 
   private async applyStatus(c: IntegrationConnection, s: any): Promise<number> {

@@ -28,6 +28,14 @@
 - **SEC-TEST-DB-01**: An external rebase introduced duplicate notification command center migrations (`20270118000000_notification_command_center` and `20270119000000_notification_command_center`) with identical DDL (`whatsapp_sender_mode` etc.). On local `task_management_hierarchy_test`, `20270119000000_notification_command_center` had to be marked `--applied` before deploying `20270119000000_whatsapp_inbound_events`; fresh DBs or `task_management_test` may hit `P3018` (`42701`) / `P2022` until the duplicate migration is reconciled outside this task.
 - **SEC-E2E-DEC337**: `backend/test/e2e/module-switch-rbac-security-postgres.e2e-spec.ts:202` still asserts `200` for `MEMBER` on `GET /hrms/me/portal`, predating `DEC-337` which removed `hrms.view` and all `hrms.*` keys from `MEMBER`.
 - **SEC-TSC-FULL**: Post-final-edit standalone `tsc --noEmit` (2.5 GB cap) and `tsc -p tsconfig.build.json --noEmit` (2 GB cap) timed out at 180s / 90s under host RAM limits (8 GB Mac); compilation of all hardened services and test suites was verified via `ts-jest` (`isolatedModules: true`). Full `tsc` should be executed on a higher-memory build runner prior to merge/deploy.
+## 112. WhatsApp assistant phase 4 (`2026-12-13`, `DEC-365`)
+
+- **WA-3**, **WA-4**, **WA-9**: `RESOLVED` (retention; own worker pool).
+- **WA-10**: retention removes nothing while the platform is in REPORT mode.
+- **WA-11**: `RESOLVED` for web; the mobile app has no settings page.
+- **WA-6**, cause found: `WhatsAppCloudService.providedParamCount` counts the values of the notification template (2), but `sendWorkspaceInvitation` sends 4, so a 3 or 4 variable template cannot be mapped to invitations. Live bug.
+- **WA-12**: the price of service messages is not verified; without a rate it is shown as unknown.
+- **WA-13**: no separate spending cap in money for the assistant; it shares the notification wallet controls.
 
 ## 111. Webhook URL key and permanent backend address (`2026-12-13`)
 
@@ -42,6 +50,21 @@
 - **WA-P1-03**: Workspace inbound webhook (`/integrations/webhooks/whatsapp/:id` -> `WhatsAppCloudService.receiveWebhook`) still handles status receipts and STOP/START consent only and does not yet persist messages into `whatsapp_inbound_events` (Phase 2 scope).
 
 ## 101. Member lifecycle upgrade (`2026-12-11`, `DEC-350`)
+## 111. WhatsApp assistant phase 3 (`2026-12-13`, `DEC-364`)
+
+- **WA-7**: model quality on real messages is not measured; tests script the model's answers.
+- **WA-8**: if the server stops between saving a task and starting its approval, the task exists without the approval. Same for every client, from before this work.
+- **WA-9**: no retention for `whatsapp_assistant_actions` until phase 4.
+- **AI-CC-1**: `ai-control-center.e2e-spec.ts` has 2 failing tests from before this work (price ceiling model; the voice list lacks `tasks.ai_comment_transcribe`).
+
+## 110. WhatsApp assistant phase 2 (`2026-12-13`, `DEC-363`)
+
+- **WA-1**: production may accept unsigned webhooks (`INTELLIX_WEBHOOK_ALLOW_UNSIGNED`). They are never acted on, but anyone can add rows to the admin tab. Closed by the keyed URL.
+- **WA-2**: the media response and download host of IntellixAPI are not documented; first live voice note decides.
+- **WA-3**: no retention for `whatsapp_inbound_events` until phase 4.
+- **WA-4**: integration jobs run one at a time per process, so a slow transcription delays other integration jobs.
+- **WA-5**: `RedisService` gives up after three reconnects; WhatsApp sessions then fail until the backend restarts.
+- **WA-6**: `integrations-hub.e2e-spec.ts` has 4 failing WhatsApp tests on origin `45f87d5`: the invitation template test maps 4 values, the registry now provides 2.
 
 ## 109. Premium UI phase 7 (`2026-12-12`, `DEC-360`)
 

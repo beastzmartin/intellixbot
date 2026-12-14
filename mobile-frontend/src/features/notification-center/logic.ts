@@ -61,3 +61,49 @@ export function topActions(o: Overview, limit = 5): Overview['actions'] {
   const rank = {critical: 0, warning: 1, info: 2} as const;
   return [...o.actions].sort((a, b) => rank[a.severity] - rank[b.severity]).slice(0, limit);
 }
+
+const ERROR_TEXT: Record<string, string> = {
+  NO_EMAIL_ADDRESS: 'No email address on file',
+  NO_PHONE_NUMBER: 'No mobile number on file',
+  RECIPIENT_INVALID: 'Address was rejected',
+  RATE_LIMIT_EXCEEDED: 'Sending limit reached',
+  ROUTING_UNAVAILABLE: 'No sender was available',
+  IN_APP_CREATE_FAILED: 'Could not save the in-app notice',
+  WEB_PUSH_FAILED: 'Push could not be delivered',
+  RESOLVED_NOT_SENT: 'Closed without sending',
+  CHANNEL_DISABLED_AT_DELIVERY: 'Channel was turned off',
+  CHANNEL_EMERGENCY_DISABLED: 'Channel stopped by Intellix.Bot',
+  INSUFFICIENT_BALANCE: 'Wallet could not cover it',
+};
+
+/** Plain words for a delivery error code; unknown codes become sentence case, never a raw constant. */
+export function deliveryErrorLabel(code: string | null | undefined): string {
+  if (!code) return 'Failed';
+  const known = ERROR_TEXT[code];
+  if (known) return known;
+  const words = code.toLowerCase().replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** "billing.wallet_low_balance" -> "Wallet low balance": the last segment of an event key, in sentence case. */
+export function eventLabel(eventKey: string): string {
+  const last = eventKey.split('.').pop() ?? eventKey;
+  const words = last.replace(/_/g, ' ').trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : eventKey;
+}
+
+/** Channel and masked address for a delivery row; placeholders for a missing address are not shown. */
+export function deliveryDetail(channel: string, recipientMasked: string | null | undefined, createdAt: string): string {
+  const parts = [channel.charAt(0) + channel.slice(1).toLowerCase()];
+  if (recipientMasked && !['device-tokens', 'in-app-inbox', 'no-address'].includes(recipientMasked)) parts.push(recipientMasked);
+  else if (channel !== 'IN_APP' && channel !== 'PUSH') parts.push('no address');
+  parts.push(new Date(createdAt).toLocaleString());
+  return parts.join(' · ');
+}
+
+/** Official sender state, same rule as the web: available only when switched on AND configured on the platform. */
+export function officialStatus(o: {enabled: boolean; emergencyStopped: boolean; configured: boolean}): {tone: 'success' | 'danger' | 'neutral'; label: string} {
+  if (o.emergencyStopped) return {tone: 'danger', label: 'Stopped by platform'};
+  if (o.enabled && o.configured) return {tone: 'success', label: 'Available'};
+  return {tone: 'neutral', label: 'Unavailable'};
+}

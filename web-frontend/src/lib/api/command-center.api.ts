@@ -1,6 +1,6 @@
 import { apiClient } from '@/lib/api/client';
 
-/** Notification Command Center (DEC-351). Every section can be null: the server leaves out what the caller may not see. */
+/** Notification Command Center (DEC-353). Every section can be null: the server leaves out what the caller may not see. */
 
 export type SenderMode = 'INTELLIX_OFFICIAL' | 'WORKSPACE_OWN' | 'WORKSPACE_OWN_WITH_OFFICIAL_FALLBACK';
 export type ViewId = 'overview' | 'wallet' | 'channels' | 'policies' | 'automation' | 'templates' | 'deliveries' | 'analytics';

@@ -53,7 +53,7 @@ export interface EnqueueDeliveryInput {
   isFailover?: boolean;
 }
 
-/** How one official send was authorized before dispatch (DEC-351). */
+/** How one official send was authorized before dispatch (DEC-353). */
 interface OfficialAuthorization {
   kind: 'FREE' | 'INCLUDED' | 'HOLD';
   /** Hold reference (HOLD), included-allowance reference (INCLUDED) or usage reference (FREE). */
@@ -133,7 +133,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
 
   /**
    * Authorizes one official (Intellix.Bot) send before it is dispatched: free, included allowance, or a wallet hold.
-   * Nothing is sent on the official sender without one of these (DEC-351). Idempotent by `holdRef`.
+   * Nothing is sent on the official sender without one of these (DEC-353). Idempotent by `holdRef`.
    */
   private async authorizeOfficial(
     row: any,
@@ -232,7 +232,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
 
   /**
    * Decides, before anything is sent, who may carry this attempt and authorizes the official sender when it may be
-   * used (DEC-351, fixes the free-fallback bypass):
+   * used (DEC-353, fixes the free-fallback bypass):
    * - Own channel first: no charge. The official sender is allowed only as an explicit fallback AND only when its
    *   authorization succeeded here. A refused authorization never stops the own-channel send.
    * - Official sender: authorized here or the attempt is suppressed (with the in-app copy, as before).
@@ -506,7 +506,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
   }
 
   private maskAddress(channel: string, address?: string | null): string {
-    if (!address) return channel === 'IN_APP' ? 'in-app-inbox' : 'device-tokens';
+    if (!address) return channel === 'IN_APP' ? 'in-app-inbox' : channel === 'PUSH' ? 'device-tokens' : 'no-address';
     if (address.includes('@')) {
       const [local, dom] = address.split('@');
       return `${local.slice(0, 2)}***@${dom}`;
@@ -738,7 +738,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
 
     const sysSettings = await this.policy.getSystemSettings();
 
-    // Route first (DEC-351): who may carry this email/WhatsApp is decided before any limit, charge or send
+    // Route first (DEC-353): who may carry this email/WhatsApp is decided before any limit, charge or send
     let plan: RoutePlan | null = null;
     if ((row.channel === 'EMAIL' || row.channel === 'WHATSAPP') && row.workspaceId) {
       const router = channelRouterRegistry.router;

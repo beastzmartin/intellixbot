@@ -425,6 +425,19 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     requiredPermissions: ['integrations.manage'],
     order: 188,
   },
+  {
+    id: 'integrations-whatsapp-assistant',
+    label: 'WhatsApp Assistant',
+    href: '/integrations/whatsapp-assistant',
+    icon: 'MessageCircle',
+    group: 'integrations',
+    moduleGroup: 'tasks',
+    requiredModule: 'integrations',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    requiredPermissions: ['integrations.manage'],
+    order: 189,
+  },
 
   // Administration
   {

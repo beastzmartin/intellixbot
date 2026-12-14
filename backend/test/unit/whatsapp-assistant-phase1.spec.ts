@@ -282,7 +282,9 @@ describe('Phase 1: WhatsApp Assistant Dispatch Policy & Channel Reply Routing', 
       expect(wrongTenant.cloud.sendSessionText).not.toHaveBeenCalled();
 
       // Disabled / revoked connection -> SUPPRESS_POLICY, zero fallback
-      const disabled = buildSut({ connection: { ...validConn, isEnabled: false, status: 'DISABLED' } });
+      const disabled = buildSut({
+        connection: { ...validConn, isEnabled: false, status: 'DISABLED' },
+      });
       const deniedDisabled = await disabled.reply.sendReply({
         logicalReplyKey: 'evt-4:DRAFT_PREVIEW:ws',
         channel: workspaceChannel,
@@ -322,10 +324,20 @@ describe('Phase 1: WhatsApp Assistant Dispatch Policy & Channel Reply Routing', 
 
       await reply.recordTrustedInboundTimestamp(platformChannel, phone, freshPlat, now);
       // Out-of-order older webhook must NOT move platform window backwards
-      const afterStale = await reply.recordTrustedInboundTimestamp(platformChannel, phone, stalePlat, now);
+      const afterStale = await reply.recordTrustedInboundTimestamp(
+        platformChannel,
+        phone,
+        stalePlat,
+        now,
+      );
       expect(afterStale?.toISOString()).toBe(freshPlat.toISOString());
       // Future-invalid timestamp must be ignored
-      const afterFuture = await reply.recordTrustedInboundTimestamp(platformChannel, phone, futureInvalidPlat, now);
+      const afterFuture = await reply.recordTrustedInboundTimestamp(
+        platformChannel,
+        phone,
+        futureInvalidPlat,
+        now,
+      );
       expect(afterFuture?.toISOString()).toBe(freshPlat.toISOString());
 
       // Workspace channel has its own expired inbound timestamp
@@ -485,7 +497,11 @@ describe('Phase 1: WhatsApp Assistant Dispatch Policy & Channel Reply Routing', 
       }) as any;
       try {
         const otpRes = await otpService.sendAuthenticationOtp('919876543210', '123456', 'otp-1');
-        expect(otpRes).toMatchObject({ success: true, status: 'ACCEPTED', providerMessageId: 'wamid.otp.live' });
+        expect(otpRes).toMatchObject({
+          success: true,
+          status: 'ACCEPTED',
+          providerMessageId: 'wamid.otp.live',
+        });
       } finally {
         global.fetch = originalFetch;
       }

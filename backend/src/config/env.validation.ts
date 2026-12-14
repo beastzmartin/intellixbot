@@ -339,6 +339,59 @@ export class EnvironmentVariables {
   @IsOptional()
   WHATSAPP_ASSISTANT_MAX_TEXT_LENGTH: number = 4096;
 
+  // --- WhatsApp AI Assistant Phase 2 (inbound worker, default OFF) ---
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_DRAFTING_ENABLED?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_PLATFORM_VOICE_ENABLED?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_WORKSPACE_VOICE_ENABLED?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_PILOT_WORKSPACE_IDS?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_PHONE_NUMBER_ID?: string;
+
+  @IsString()
+  @IsOptional()
+  WHATSAPP_ASSISTANT_MEDIA_HOSTS?: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(32)
+  @IsOptional()
+  WHATSAPP_ASSISTANT_CONCURRENCY: number = 4;
+
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  @IsOptional()
+  WHATSAPP_ASSISTANT_MESSAGES_PER_MINUTE: number = 10;
+
+  @IsInt()
+  @Min(5)
+  @Max(600)
+  @IsOptional()
+  WHATSAPP_ASSISTANT_MAX_AUDIO_SECONDS: number = 120;
+
+  @IsInt()
+  @Min(65536)
+  @Max(16777216)
+  @IsOptional()
+  WHATSAPP_ASSISTANT_MAX_AUDIO_BYTES: number = 2097152;
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_WEBHOOK_URL_KEY?: string;
+
   /** Express "trust proxy" value (e.g. "1"). Required behind a proxy for correct per-IP limits. */
   @IsString()
   @IsOptional()

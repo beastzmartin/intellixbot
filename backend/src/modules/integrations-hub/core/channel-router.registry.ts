@@ -57,7 +57,7 @@ export const SENDER_MODES = ['INTELLIX_OFFICIAL', 'WORKSPACE_OWN', 'WORKSPACE_OW
 export type SenderMode = (typeof SENDER_MODES)[number];
 
 /**
- * The routing decision for one workspace and channel, made before anything is sent (DEC-351). Billing reads it to
+ * The routing decision for one workspace and channel, made before anything is sent (DEC-353). Billing reads it to
  * decide what to authorize; the router reads the same plan to send. Nothing here grants spending authority by
  * itself: an official send still needs a wallet authorization from the delivery service.
  */

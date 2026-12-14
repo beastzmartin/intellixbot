@@ -19,7 +19,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 type Tab = 'plan' | 'usage' | 'wallet' | 'payments' | 'details';
 const CYCLES: Array<[Cycle, string]> = [['MONTHLY', 'Monthly'], ['QUARTERLY', 'Quarterly'], ['YEARLY', 'Yearly']];
 
-const TABS: BillingTab[] = ['overview', 'plans', 'modules', 'seats', 'limits', 'usage', 'ai', 'wallet', 'payments', 'details'];
+const TABS: BillingTab[] = ['overview', 'plans', 'modules', 'seats', 'limits', 'usage', 'ai', 'whatsapp', 'wallet', 'payments', 'details'];
 
 export default function BillingPage() {
   // useSearchParams needs a Suspense boundary in the App Router.

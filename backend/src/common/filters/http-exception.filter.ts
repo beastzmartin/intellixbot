@@ -9,6 +9,7 @@ import {
 import { Response } from 'express';
 import { ApiErrorResponse } from '../interfaces/api-response.interface';
 import { ExtendedRequest } from '../middleware/request-id.middleware';
+import { safeLogUrl } from '../utils/safe-log-url.util';
 
 function isDatabaseUnavailable(err: unknown): boolean {
   const e = err as { errorCode?: string; code?: string; message?: string };
@@ -106,7 +107,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       status = HttpStatus.SERVICE_UNAVAILABLE;
       code = 'DATABASE_UNAVAILABLE';
       message = 'The database is not reachable right now. Nothing was changed. Please try again shortly.';
-      this.logger.error(`[${requestId || 'no-id'}] Database unavailable for ${request.method} ${request.path}`);
+      this.logger.error(`[${requestId || 'no-id'}] Database unavailable for ${request.method} ${safeLogUrl(request.path)}`);
     } else if (exception instanceof Error) {
       // Unhandled runtime error
       this.logger.error(

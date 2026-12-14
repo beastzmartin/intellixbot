@@ -85,8 +85,8 @@ export class IntellixService {
    * Constructs the full endpoint according to IntellixAPI WhatsApp specification:
    * POST https://crmapi.intellixapi.com/api/meta/v19.0/{phone_number_id}/messages
    */
-  getEndpointUrl(): string {
-    return `${this.apiUrl}/${this.apiVersion}/${this.phoneNumberId}/messages`;
+  getEndpointUrl(phoneNumberId = this.phoneNumberId): string {
+    return `${this.apiUrl}/${this.apiVersion}/${phoneNumberId}/messages`;
   }
 
   /** True when live WhatsApp OTP delivery is possible via .env configuration. */
@@ -933,7 +933,8 @@ export class IntellixService {
       };
     }
 
-    const payload = this.buildTextPayload(digits, bodyText, options.previewUrl);
+    // With "+": these digits are already international, and bare digits would get a second country code
+    const payload = this.buildTextPayload(`+${digits}`, bodyText, options.previewUrl);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
 
@@ -942,7 +943,7 @@ export class IntellixService {
         `[${correlationId}] Dispatching WhatsApp session text via IntellixAPI to ${this.maskRecipient(digits)}`,
       );
 
-      const response = await fetch(this.getEndpointUrl(), {
+      const response = await fetch(this.getEndpointUrl(options.phoneNumberId), {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${this.accessToken.trim()}`,
@@ -1002,7 +1003,8 @@ export class IntellixService {
 
   private normalizeRecipientDigits(rawPhone: string): string {
     if (this.phoneService) {
-      const e164 = this.phoneService.normalizeToE164(rawPhone);
+      const raw = String(rawPhone || '').trim();
+      const e164 = this.phoneService.normalizeToE164(/^[1-9]\d{10,14}$/.test(raw) ? `+${raw}` : raw);
       return this.phoneService.formatForIntellix(e164);
     }
     const cleaned = String(rawPhone || '').trim().replace(/[\s\-().]/g, '');

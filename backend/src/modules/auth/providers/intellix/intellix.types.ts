@@ -36,6 +36,8 @@ export interface IntellixSendTextOptions {
   correlationId?: string;
   previewUrl?: boolean;
   maxLength?: number;
+  /** Sending number. Default: the configured platform sender. */
+  phoneNumberId?: string;
 }
 
 export type IntellixSubmissionStatus = 'ACCEPTED' | 'REJECTED' | 'UNKNOWN' | 'CONFIGURATION_ERROR';

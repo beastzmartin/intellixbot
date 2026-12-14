@@ -46,7 +46,7 @@ export interface ActionItem {
 }
 
 /**
- * Read models and the sender-mode setting for the workspace Notification Command Center (DEC-351).
+ * Read models and the sender-mode setting for the workspace Notification Command Center (DEC-353).
  *
  * Every section is computed only for people allowed to see it: a notifications administrator without billing
  * rights gets no balances, prices paid or costs; someone without delivery-log rights gets no delivery numbers.

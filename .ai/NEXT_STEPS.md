@@ -36,6 +36,17 @@
 1. Reconcile the detached git rebase (`REBASE_HEAD`) and duplicate `20270118000000_notification_command_center` / `20270119000000_notification_command_center` migration before staging/committing `DEC-363` security hardening changes ([docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/security/BACKEND_RBAC_TENANT_SECURITY_AUDIT_REPORT.md)).
 2. Run full `cd backend && NODE_OPTIONS=--max-old-space-size=6144 npm run typecheck` on a higher-memory build machine and update `backend/test/e2e/module-switch-rbac-security-postgres.e2e-spec.ts:202` `MEMBER` `/hrms/me/portal` expectation to align with `DEC-337` (`403`).
 3. Run `cd backend && npm run openapi:export` and `cd mobile-frontend && npm run generate:api` if OpenAPI schema consumers need the extended `accessContract` / security fields exported.
+0. Merge `feat/whatsapp-assistant` (live backend `eacdc24`) into `main` and `feat/mobile-app`.
+
+## WhatsApp assistant phase 4 (`DEC-365`) — next
+
+1. Done 2026-12-13: backend and web released.
+2. Owner: delete the old webhook entry in IntellixAPI; name the pilot workspace. Then merge the four phases into `main`.
+3. Check the real price of WhatsApp service messages and set the `whatsapp_messages` rate.
+4. Decide when data retention moves from REPORT to APPLY; until then message text is counted, not removed.
+5. Pilot in the order of `docs/architecture/WHATSAPP_PHASE4_CONTROLS.md` section 7.
+6. Remove the un-keyed webhook address once IntellixAPI uses the keyed one; patches for both versions are listed in the phase 4 document, section 11.
+7. Fix the template check for WhatsApp invitations (KNOWN_ISSUES WA-6).
 
 ## Webhook URL key and permanent backend address (2026-12-13) — next
 
@@ -48,6 +59,14 @@
 1. Obtain and inspect exported IntellixAPI Postman collection JSON to verify `INTELLIX_API_KEY` auth scheme, free-form text, interactive buttons/lists, and media download contract.
 2. Execute **Phase 2** (`WhatsAppInboundEvent` durable worker via `HubJobsService`, workspace webhook persistence into `whatsapp_inbound_events`, canonical E.164 verified user resolution, workspace selection/pinning, scoped Redis session state, `fetchMedia` + `AiTaskCreatorService.transcribe` voice normalization) wiring into `Phase2ReplyTransport` (`WhatsAppAssistantReplyService`).
 3. Execute **Phase 3** (AI Tasks & Ideas drafting, mandatory human confirmation, idempotent domain execution) and **Phase 4** (workspace governance settings, rate limits, FinOps ledger, 90-day retention, rollout).
+## WhatsApp assistant (`DEC-363`) — next
+
+1. Owner: approve commit and push of `feat/whatsapp-assistant`, then deploy (additive migration).
+2. Owner: set `INTELLIX_WEBHOOK_URL_KEY`, register the keyed webhook URL in IntellixAPI, then turn unsigned webhooks off. Rotate the API key that was pasted into the phase document.
+3. After the keyed address has received a real message: apply `.private/remove-unkeyed-whatsapp-webhook.patch` as its own release (removes the un-keyed webhook address; order in the phase 2 document, section 8).
+4. Pilot with one workspace: text, then voice (`docs/architecture/WHATSAPP_PHASE2_INBOUND_WORKER.md` section 8).
+5. Phase 3 is done (`DEC-364`): after text and voice work in the pilot, set `WHATSAPP_ASSISTANT_DRAFTING_ENABLED=true` and check real Hindi, Hinglish and English messages.
+6. Phase 4: workspace settings, limits and budgets, 90-day retention (events and drafts), monitoring.
 
 ## Premium UI upgrade complete (`DEC-354`…`DEC-360`) — next
 

@@ -4,6 +4,8 @@
 **Scope:** Phase 1 Initial Setup (Backend Only) — Outbound Free-Form Reply, Channel Routing, Customer-Service Window & Dispatch Policy  
 **Status:** `IMPLEMENTED (Phase 1 Foundation & Tests)` · All assistant flags **OFF by default** · **No live sends / no DB migrations / Phases 2–4 not started**
 
+> **Updated by phase 2 (2026-12-13):** provider contract, media, API key and recipient numbers are now described in [WHATSAPP_PHASE2_INBOUND_WORKER.md](WHATSAPP_PHASE2_INBOUND_WORKER.md), which wins where the two differ.
+
 ---
 
 ## 1. Repository Baseline Verified in Source (Part 1A)

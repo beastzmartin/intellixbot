@@ -1,5 +1,5 @@
 /**
- * DEC-351 on REAL PostgreSQL: low-balance alerts raised inside wallet debits (P0-3), their idempotency and re-arming,
+ * DEC-353 on REAL PostgreSQL: low-balance alerts raised inside wallet debits (P0-3), their idempotency and re-arming,
  * concurrent settlement, and giving back unused included allowance.
  * Runs only against a database whose name ends in _test (default `task_management_walletholds_test`; create it with
  * `DATABASE_URL=<that url> npx prisma migrate deploy`). Never the development database.
@@ -54,7 +54,7 @@ async function spend(ref: string, amount: number) {
   return central.commit(ref, 1);
 }
 
-describe('Notification Command Center on PostgreSQL (DEC-351)', () => {
+describe('Notification Command Center on PostgreSQL (DEC-353)', () => {
   beforeAll(async () => {
     const user = await prisma.user.create({ data: { email: `${RUN}@example.com`, displayName: 'NCC test' } });
     ownerId = user.id;

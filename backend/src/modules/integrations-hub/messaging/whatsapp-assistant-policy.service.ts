@@ -47,8 +47,7 @@ export class WhatsAppAssistantPolicyService {
 
   getFlags(overrides?: Partial<AssistantTransportFlags>): AssistantTransportFlags {
     const enabled =
-      overrides?.enabled ??
-      this.configService.get<boolean>('intellix.assistant.enabled', false);
+      overrides?.enabled ?? this.configService.get<boolean>('intellix.assistant.enabled', false);
     const platformTextEnabled =
       overrides?.platformTextEnabled ??
       this.configService.get<boolean>('intellix.assistant.platformTextEnabled', false);
@@ -76,6 +75,65 @@ export class WhatsAppAssistantPolicyService {
       templateFallbackEnabled: Boolean(templateFallbackEnabled),
       sessionSafetyMarginSeconds: Math.max(0, Number(sessionSafetyMarginSeconds) || 0),
       maxTextLength: Math.min(4096, Math.max(64, Number(maxTextLength) || 4096)),
+    };
+  }
+
+  /** May this workspace's administrators switch the assistant on? An empty list means nobody, "*" everybody. */
+  inRollout(workspaceId: string): boolean {
+    const list = this.pilotWorkspaceIds();
+    return list.includes('*') || list.includes(workspaceId.toLowerCase());
+  }
+
+  /** The platform number members write to. It may differ from the one that sends login codes and notifications. */
+  platformPhoneNumberId(): string {
+    return (
+      this.configService.get<string>('intellix.assistant.phoneNumberId', '') ||
+      this.configService.get<string>('intellix.phoneNumberId', '')
+    );
+  }
+
+  /** Conversations one server handles at the same time. */
+  concurrency(): number {
+    return Math.max(
+      1,
+      Number(this.configService.get<number>('intellix.assistant.concurrency', 4)) || 4,
+    );
+  }
+
+  messagesPerMinute(): number {
+    return Math.max(
+      1,
+      Number(this.configService.get<number>('intellix.assistant.messagesPerMinute', 10)) || 10,
+    );
+  }
+
+  pilotWorkspaceIds(): string[] {
+    return this.configService.get<string[]>('intellix.assistant.pilotWorkspaceIds', []) || [];
+  }
+
+  draftingEnabled(): boolean {
+    return (
+      this.getFlags().enabled &&
+      Boolean(this.configService.get<boolean>('intellix.assistant.draftingEnabled', false))
+    );
+  }
+
+  voiceEnabled(kind: AssistantChannelContext['kind']): boolean {
+    const key = kind === 'PLATFORM' ? 'platformVoiceEnabled' : 'workspaceVoiceEnabled';
+    return (
+      this.getFlags().enabled &&
+      Boolean(this.configService.get<boolean>(`intellix.assistant.${key}`, false))
+    );
+  }
+
+  audioLimits(): { maxSeconds: number; maxBytes: number; extraHosts: string[] } {
+    return {
+      maxSeconds:
+        Number(this.configService.get<number>('intellix.assistant.maxAudioSeconds', 120)) || 120,
+      maxBytes:
+        Number(this.configService.get<number>('intellix.assistant.maxAudioBytes', 2_097_152)) ||
+        2_097_152,
+      extraHosts: this.configService.get<string[]>('intellix.assistant.mediaHosts', []) || [],
     };
   }
 

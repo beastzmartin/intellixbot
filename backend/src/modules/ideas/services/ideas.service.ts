@@ -432,9 +432,25 @@ export class IdeasService {
     }
   }
 
-  async create(userId: string, workspaceId: string, dto: CreateIdeaDto) {
+  /**
+   * `sourceKey` ties the idea to an outside action (for example one confirmed WhatsApp draft). It is unique in the
+   * database, so repeating the call returns the idea that exists instead of creating another.
+   */
+  async create(
+    userId: string,
+    workspaceId: string,
+    dto: CreateIdeaDto,
+    options: { sourceKey?: string } = {},
+  ) {
     const actor = await this.core.actor(userId, workspaceId);
     this.core.require(actor.permissions.create, 'You cannot create ideas in this workspace.');
+    if (options.sourceKey) {
+      const existing = await this.prisma.workspaceIdea.findFirst({
+        where: { sourceKey: options.sourceKey, workspaceId, authorId: userId },
+        include: IDEA_INCLUDE,
+      });
+      if (existing) return (await this.core.present(actor, [existing]))[0];
+    }
     const stages = await this.core.ensureStages(workspaceId);
     const visibility = dto.visibility || 'PRIVATE';
     if (visibility !== 'PRIVATE')
@@ -504,6 +520,7 @@ export class IdeasService {
         projectId: dto.projectId || null,
         requiresApproval,
         reviewerId: dto.reviewerId || null,
+        sourceKey: options.sourceKey || null,
         sharedDepartments: { create: shared.map((departmentId) => ({ departmentId })) },
         ...(schedule || {}),
       },

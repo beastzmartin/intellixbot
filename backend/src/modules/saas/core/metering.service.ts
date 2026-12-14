@@ -59,7 +59,7 @@ export class MeteringService {
         if (r === 'INSUFFICIENT') {
           this.logger.warn(`Usage ${reference} in ${workspaceId} was not covered by the wallet`);
         }
-        // Low-balance alerts are raised by WalletsService inside the debit itself (DEC-351)
+        // Low-balance alerts are raised by WalletsService inside the debit itself (DEC-353)
       }
     } catch (err) {
       if ((err as Prisma.PrismaClientKnownRequestError).code === 'P2002') return; // Already counted

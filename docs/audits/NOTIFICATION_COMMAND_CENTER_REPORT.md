@@ -1,4 +1,4 @@
-# Notification Command Center — Delivery Report (DEC-351)
+# Notification Command Center — Delivery Report (DEC-353)
 
 - **Date**: 2026-12-11
 - **Branch**: `feat/mobile-app` (uncommitted, mixed with other sessions' uncommitted work; not deployed)
@@ -46,7 +46,7 @@ executeSingleDelivery                                    executeSingleDelivery
 | P1-3 hardcoded WhatsApp events | **Confirmed** | `mappableEvents()` from `NotificationRegistryService` (WhatsApp-capable, no SECURITY/OTP) + legacy keys; save validates approval, language, parameter count; nothing saved if any row is invalid | unit tests 27, 27b, 28 |
 | P1-4 quota warnings dead | **Confirmed** | `warningTriggeredPct` and new `exhaustionAlertDue` (first refusal per period via `alerted_100_at`) dispatch `usage.limit_approaching` / `usage.quota_exceeded` to owner + admins; loop guard `quotaAlert`; reserved quota released when nothing goes out | unit tests 24, 25/26, loop guard, release |
 | P1-5 failover reuses payload | **Confirmed** | `renderForFallback` re-renders the target channel; source-channel fields stripped; private values redacted; no WhatsApp template => no failover; no chained failover | unit tests 29 (4 cases) |
-| P1-6 mobile admin | **Confirmed** | More → Workspace administration → Alerts & wallet: actions, wallet, pause/resume, low-balance threshold, sender modes, channel health, recent failures | mobile tests (9) |
+| P1-6 mobile admin | **Confirmed** | Built (not in this commit: ships with the uncommitted More hub, DEC-336) — More → Workspace administration → Alerts & wallet: actions, wallet, pause/resume, low-balance threshold, sender modes, channel health, recent failures | mobile tests (9) |
 | P2-1 analytics split | **Confirmed** | `GET /notifications/analytics`: trend, sender split, cost by channel (billing rights only), errors, median latency, fallback count, reconciliation against settled holds | web Analytics view |
 | P2-2 hidden pricing | **Confirmed** | Rates and allowances in the overview, sender cards and confirmation dialogs | web Wallet/Channels views |
 | P2-3 raw Meta setup | **Partially resolved** | Setup progress (7 steps from observed state), webhook status (6 states, quiet ≠ broken), dynamic mapping, rate-limited test message (`POST /integrations/whatsapp/:id/test-message`). Embedded signup with Meta is not added (needs a Meta app review; not invented) | web Channels/Templates views |
@@ -64,7 +64,7 @@ executeSingleDelivery                                    executeSingleDelivery
 | NCC-X7 | Router errors fell back to the official sender (unbilled) | Routing failure is now retryable and sends nothing |
 | NCC-X8 | Settlement read `hold.settledMinor` (not a column), so charged amounts fell back to the quote | Reads `committedMinor` |
 
-## 5. Database migration `20270118000000_notification_command_center`
+## 5. Database migration `20270119000000_notification_command_center`
 
 Additive only (rollback in `prisma/rollbacks/`):
 
@@ -91,7 +91,7 @@ New notification event `billing.wallet_low_balance` (mandatory, billing). New na
 
 ## 7. Verification (commands actually run)
 
-See `.ai/PROGRESS.md` (DEC-351) for the exact commands and counts. Not run: a signed-in browser walkthrough of `/alerts-wallet` and the mobile screen on a device; a live WhatsApp/Meta message (chargeable; not authorized); production deploy.
+See `.ai/PROGRESS.md` (DEC-353) for the exact commands and counts. Not run: a signed-in browser walkthrough of `/alerts-wallet` and the mobile screen on a device; a live WhatsApp/Meta message (chargeable; not authorized); production deploy.
 
 ## 8. Remaining limitations
 
@@ -103,4 +103,4 @@ See `.ai/PROGRESS.md` (DEC-351) for the exact commands and counts. Not run: a si
 
 ## 9. Deployment readiness
 
-Ready for review, **not** for production yet: commit (only DEC-351 files), push, deploy backend with `infrastructure/deploy/deploy-backend.sh` (backs up the DB, runs `prisma migrate deploy`). After deploy, check one official send and one own-account send per channel in a test workspace.
+Ready for review, **not** for production yet: commit (only DEC-353 files), push, deploy backend with `infrastructure/deploy/deploy-backend.sh` (backs up the DB, runs `prisma migrate deploy`). After deploy, check one official send and one own-account send per channel in a test workspace.

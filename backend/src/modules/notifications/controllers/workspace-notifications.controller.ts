@@ -63,7 +63,7 @@ export class WorkspaceNotificationsController {
     private readonly commandCenter: NotificationCommandCenterService,
   ) {}
 
-  // ---- Notification Command Center (DEC-351) ------------------------------------------------------------------
+  // ---- Notification Command Center (DEC-353) ------------------------------------------------------------------
 
   @Get('alerts-wallet-overview')
   @ApiOperation({ summary: 'Command center overview: only the sections the caller may see (wallet, delivery, channels, actions)' })

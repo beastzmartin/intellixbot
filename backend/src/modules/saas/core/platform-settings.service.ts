@@ -104,6 +104,9 @@ export const SETTING_DEFAULTS = {
   'billing.manual.enabled': true,
   'billing.manual.orderValidityDays': 7,
   'billing.renewalNoticeDays': 7,
+  /** Stops the WhatsApp assistant at once, without a restart. OTPs and notifications are not affected. */
+  'whatsappAssistant.paused': false as boolean,
+  'whatsappAssistant.pausedReason': '',
   'affiliate.enabled': false,
   'affiliate.defaultCommissionBps': 0,
   'affiliate.holdDays': 30,
