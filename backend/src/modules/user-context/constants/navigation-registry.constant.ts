@@ -60,6 +60,17 @@ export const NAVIGATION_GROUP_LABELS: Record<NavigationGroupKey, string> = {
 
 export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
   // Employee Self-Service Workspace (decoupled from administrative HRMS visibility)
+  // Personal Productivity Analytics: personal task/time telemetry without org analytics.read
+  {
+    id: 'personal-analytics',
+    label: 'My Analytics',
+    href: '/analytics',
+    icon: 'BarChart3',
+    group: 'overview',
+    moduleGroup: 'tasks',
+    excludeForGuest: true,
+    order: 35,
+  },
   {
     id: 'my-workplace',
     label: 'My Workplace',
@@ -494,7 +505,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     requiredAnyPermissions: ['notifications.manage', 'notifications.logs.view', 'billing.view', 'integrations.read'],
     order: 204,
   },
-  // Billing & Plan: modules, member and workspace slots, invoices. Hidden in personal space (no subscription there).
+  // Billing & Plan: org subscription administration in business/team workspaces, and private personal plan management in personal space.
   {
     id: 'billing',
     label: 'Billing & Plan',
@@ -502,7 +513,6 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'CreditCard',
     group: 'admin',
     moduleGroup: 'tasks',
-    excludeInPersonal: true,
     excludeForGuest: true,
     requiredPermissions: ['billing.view'],
     order: 205,
@@ -1031,6 +1041,13 @@ export function resolveAuthorizedNavigation(params: {
     }
     if (item.clientOnly) return false;
     if (item.id === 'my-workplace') return workplaceRes.workplaceAvailable;
+    if (item.id === 'billing') {
+      if (isGuest) return false;
+      if (isPersonal) {
+        return Boolean(params.isOwner);
+      }
+      return isModAllowed('billing') && (Boolean(params.isOwner) || permSet.has('billing.view'));
+    }
     if (isPersonal && item.excludeInPersonal) return false;
     if (isGuest && item.excludeForGuest) return false;
     if (item.ownerOnly && !params.isOwner) return false;
@@ -1053,14 +1070,18 @@ export function resolveAuthorizedNavigation(params: {
 
   const groupMap = new Map<NavigationGroupKey, NavigationRegistryItem[]>();
   for (const item of items) {
+    const resolvedItem: NavigationRegistryItem =
+      isPersonal && item.id === 'billing'
+        ? { ...item, label: 'Plan & Usage', group: 'personal' }
+        : item;
     const groupKey: NavigationGroupKey =
-      isPersonal && (item.group === 'overview' || item.group === 'work')
+      isPersonal && (resolvedItem.group === 'overview' || resolvedItem.group === 'work')
         ? 'personal'
-        : isGuest && item.group === 'overview'
+        : isGuest && resolvedItem.group === 'overview'
           ? 'guest'
-          : item.group;
+          : resolvedItem.group;
     const bucket = groupMap.get(groupKey) || [];
-    bucket.push(item);
+    bucket.push(resolvedItem);
     groupMap.set(groupKey, bucket);
   }
 

@@ -58,7 +58,19 @@ export class WalletAlertService implements OnModuleInit {
     this.outbox?.subscribe('billing.alert', (event) => this.onBillingAlert(event));
   }
 
+  private async assertOrgBillingScope(workspaceId: string): Promise<void> {
+    if (typeof (this.prisma as any).workspace?.findUnique !== 'function') return;
+    const ws = await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { type: true } });
+    if (ws && (ws.type || '').toUpperCase() === 'PERSONAL') {
+      throw new BadRequestException({
+        code: 'NO_SUBSCRIPTION',
+        message: 'Wallet alerts are only available for team or business workspaces.',
+      });
+    }
+  }
+
   async get(userId: string, workspaceId: string): Promise<WalletAlertView> {
+    await this.assertOrgBillingScope(workspaceId);
     await this.authz.assertPermission(userId, PermissionKey.BILLING_VIEW, { workspaceId });
     return this.view(workspaceId);
   }
@@ -92,6 +104,7 @@ export class WalletAlertService implements OnModuleInit {
     workspaceId: string,
     dto: { thresholdMinor?: number | null; recipientMode?: string; recipientUserIds?: string[]; channels?: string[] },
   ): Promise<WalletAlertView> {
+    await this.assertOrgBillingScope(workspaceId);
     await this.authz.assertPermission(userId, PermissionKey.BILLING_MANAGE, { workspaceId });
     const before = await this.prisma.walletAlertConfig.findUnique({ where: { workspaceId } });
     const issues: Array<{ field: string; message: string }> = [];

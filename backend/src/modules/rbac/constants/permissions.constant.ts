@@ -303,6 +303,9 @@ export enum PermissionKey {
   NOTIFICATIONS_LOGS_VIEW = 'notifications.logs.view',
   NOTIFICATIONS_RETRY = 'notifications.retry',
 
+  // Personal Workspace Subscription Management (strictly personal workspace owner; never grants org billing.*)
+  PERSONAL_BILLING_MANAGE = 'personal.billing.manage',
+
   // Billing
   BILLING_VIEW = 'billing.view',
   BILLING_MANAGE = 'billing.manage',
@@ -736,6 +739,9 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   def(PermissionKey.APPROVAL_AUDIT_VIEW, 'View Approval Audit', 'Read the approval audit trail and rule history', 'APPROVAL', 'Approvals', 'View'),
   def(PermissionKey.ORG_HIERARCHY_MANAGE, 'Manage Organizational Hierarchy', 'Set department positions and reporting lines', 'DEPARTMENT', 'Departments', 'Manage'),
 
+  // Personal Billing
+  def(PermissionKey.PERSONAL_BILLING_MANAGE, 'Manage Personal Subscription', 'View personal plan limits, AI credits and personal preferences in a personal workspace', 'PERSONAL', 'Billing', 'Manage'),
+
   // Billing
   def(PermissionKey.BILLING_VIEW, 'View Billing', 'View workspace plan, limits, usage, and invoices', 'BILLING', 'Billing', 'View'),
   def(PermissionKey.BILLING_MANAGE, 'Manage Billing', 'Manage subscription plans and billing preferences', 'BILLING', 'Billing', 'Manage'),
@@ -901,6 +907,7 @@ export enum SystemRoleKey {
 export const OWNER_ONLY_PERMISSIONS: PermissionKey[] = [
   PermissionKey.WORKSPACE_DELETE,
   PermissionKey.WORKSPACE_TRANSFER_OWNERSHIP,
+  PermissionKey.PERSONAL_BILLING_MANAGE,
   PermissionKey.ORGANIZATION_DELETE,
   PermissionKey.ORGANIZATION_TRANSFER_OWNERSHIP,
 ];

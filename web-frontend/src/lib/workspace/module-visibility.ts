@@ -77,7 +77,6 @@ export const ROUTE_TO_MODULE: Array<{ prefix: string; module: WorkspaceModuleKey
   { prefix: '/approvals', module: 'approvals' },
   { prefix: '/automations', module: 'automation' },
   { prefix: '/reports', module: 'reports' },
-  { prefix: '/analytics', module: 'reports' },
   { prefix: '/activity', module: 'activity' },
   { prefix: '/ideas', module: 'ideas' },
   { prefix: '/calendar', module: 'calendar' },

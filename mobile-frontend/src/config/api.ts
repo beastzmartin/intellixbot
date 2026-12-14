@@ -618,7 +618,8 @@ export const apiPaths = {
       | 'comments'
       | 'comments/mark-read'
       | 'folders'
-      | 'approval-structure',
+      | 'approval-structure'
+      | 'membership-request',
   ): string => `/projects/${enc(projectId)}/${sub}`,
   projectMember: (projectId: string, userId: string): string => `/projects/${enc(projectId)}/members/${enc(userId)}`,
   projectMemberRole: (projectId: string, userId: string): string => `/projects/${enc(projectId)}/members/${enc(userId)}/role`,

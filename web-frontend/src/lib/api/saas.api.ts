@@ -94,6 +94,12 @@ export const saasApi = {
   plans: () => open<PublicPlans>('/public/plans'),
 
   billing: (w: string) => get<any>(`/workspaces/${w}/billing`),
+  personalBilling: (w: string) => get<any>(`/workspaces/${w}/billing/personal`),
+  setPersonalConsent: (w: string, category: string, channel: string, on: boolean) =>
+    apiClient<Array<{ channel: string; category: string; enabled: boolean }>>(`/workspaces/${w}/billing/personal/consents`, {
+      method: 'PUT',
+      body: JSON.stringify({ category, channel, state: on ? 'ON' : 'OFF' }),
+    }),
   quote: (w: string, d: PlanChoice) => post<Quote>(`/workspaces/${w}/billing/quote`, d),
   checkout: (w: string, d: PlanChoice, key: string) => post<Checkout>(`/workspaces/${w}/billing/checkout`, d, key),
   seatQuote: (w: string, seats: number) => post<Quote>(`/workspaces/${w}/billing/seats/quote`, { seats }),

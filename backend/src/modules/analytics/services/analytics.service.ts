@@ -64,9 +64,55 @@ export class AnalyticsService {
 
   /**
    * Personal productivity statistics for the current user.
+   * Requires an authenticated session (and active non-guest/non-client workspace membership when workspaceId is given),
+   * never requiring organization-wide `analytics.read`.
    */
   async getPersonalAnalytics(userId: string, query: AnalyticsQueryDto) {
+    if (query.workspaceId) {
+      await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, {
+        workspaceId: query.workspaceId,
+      });
+      const secCtx = await this.authz.resolveUserSecurityContext?.(userId, query.workspaceId).catch(() => null);
+      const mType = String(secCtx?.memberType || '').toUpperCase();
+      if (
+        secCtx?.guestAccess?.isGuest ||
+        secCtx?.accessRestrictions?.isClient ||
+        mType === 'GUEST' ||
+        ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(mType)
+      ) {
+        throw new ForbiddenException({
+          code: 'PERSONAL_ANALYTICS_FORBIDDEN',
+          message: 'Personal workspace analytics are not available for guest or external client accounts.',
+        });
+      }
+    }
+
     const dateFilter = this.resolveDateFilter(query.range, query.startDate, query.endDate);
+
+    let scopedWorkspaceIds: string[] | undefined;
+    if (!query.workspaceId && typeof (this.prisma as any).workspace?.findMany === 'function') {
+      const activeWorkspaces = await this.prisma.workspace.findMany({
+        where: {
+          deletedAt: null,
+          status: 'ACTIVE',
+          OR: [
+            { ownerId: userId },
+            {
+              members: {
+                some: {
+                  userId,
+                  status: 'ACTIVE',
+                  memberType: { notIn: ['GUEST', 'CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'] },
+                  OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+                },
+              },
+            },
+          ],
+        },
+        select: { id: true },
+      });
+      scopedWorkspaceIds = activeWorkspaces.map((w) => w.id);
+    }
 
     const taskWhere: Prisma.TaskWhereInput = {
       deletedAt: null,
@@ -75,7 +121,11 @@ export class AnalyticsService {
         { assignments: { some: { userId } } },
         { ownerId: userId },
       ],
-      ...(query.workspaceId ? { workspaceId: query.workspaceId } : {}),
+      ...(query.workspaceId
+        ? { workspaceId: query.workspaceId }
+        : scopedWorkspaceIds
+          ? { workspaceId: { in: scopedWorkspaceIds } }
+          : {}),
     };
 
     const tasks = await this.prisma.task.findMany({

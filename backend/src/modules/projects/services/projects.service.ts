@@ -1199,6 +1199,26 @@ export class ProjectsService {
         : Promise.resolve(0),
     ]);
 
+    const isExplicitMember = Boolean(
+      project.ownerId === userId ||
+        evaluated?.isWorkspaceOwner ||
+        (project.members || []).some((m: any) => m.userId === userId),
+    );
+    const pendingReq =
+      !isExplicitMember && this.accessService.normalizeVisibility(project.visibility) === 'PUBLIC'
+        ? await this.prisma.projectActivity
+            .findFirst({
+              where: {
+                projectId,
+                actorId: userId,
+                activityType: 'project.membership_requested',
+                createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+              },
+              select: { id: true },
+            })
+            .catch(() => null)
+        : null;
+
     return {
       ...project,
       visibility: this.accessService.normalizeVisibility(project.visibility),
@@ -1213,6 +1233,8 @@ export class ProjectsService {
         milestones: project._count?.milestones ?? project.milestones?.length ?? 0,
         activity: (project._count as any)?.activities ?? 0,
       },
+      isExplicitMember,
+      membershipPendingRequest: Boolean(pendingReq),
       currentUserRole: evaluated?.projectRole || 'VIEWER',
       currentUserPermissions: evaluated?.permissions || {},
     };

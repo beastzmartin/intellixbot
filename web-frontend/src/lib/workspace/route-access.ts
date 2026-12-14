@@ -81,7 +81,7 @@ const ROUTE_PERMISSIONS: RouteAccessRule[] = [
   },
   { prefix: '/reports/analytics', permission: 'reports.view', requiredModule: 'reports', excludeForGuest: true, scope: 'WORKSPACE', section: 'Live analytics' },
   { prefix: '/reports', permission: 'reports.view', orPermission: 'reports.view_own', requiredModule: 'reports', excludeForGuest: true, scope: 'WORKSPACE', section: 'Reports & Analytics' },
-  { prefix: '/analytics', permission: 'analytics.read', requiredModule: 'reports', excludeForGuest: true, scope: 'WORKSPACE', section: 'Analytics' },
+  { prefix: '/analytics', permission: 'workspace.read', excludeForGuest: true, scope: 'OWN', section: 'Personal Analytics' },
   { prefix: '/approvals', permission: 'approval.read', requiredModule: 'approvals', excludeInPersonal: true, excludeForGuest: true, scope: 'TEAM', section: 'Approvals' },
   { prefix: '/ideas', permission: 'idea.read', requiredModule: 'ideas', excludeForGuest: true, scope: 'OWN', section: 'Ideas' },
   { prefix: '/clients', permission: 'clients.read', requiredModule: 'clients', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Clients' },
@@ -114,7 +114,7 @@ const ROUTE_PERMISSIONS: RouteAccessRule[] = [
   { prefix: '/settings/notifications', permission: 'workspace.read', scope: 'WORKSPACE', section: 'Notification Settings' },
   { prefix: '/settings/locations', permission: 'workspace.read', excludeForGuest: true, scope: 'WORKSPACE', section: 'Saved Locations' },
   { prefix: '/settings', permission: 'settings.update', orPermission: 'workspace.update', excludeForGuest: true, scope: 'WORKSPACE', section: 'Workspace Settings' },
-  { prefix: '/billing', permission: 'billing.view', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Billing' },
+  { prefix: '/billing', permission: 'billing.view', orPermissions: ['billing.manage', 'billing.subscription.manage', 'billing.seats.manage', 'billing.payments.make', 'billing.invoices.download', 'billing.details.update', 'billing.ai.request', 'personal.billing.manage'], excludeForGuest: true, scope: 'WORKSPACE', section: 'Billing & Plan' },
   { prefix: '/workspaces', permission: 'workspaces.view', excludeForGuest: true, scope: 'WORKSPACE', section: 'Workspaces' },
   // Account-level routes: retain legitimate signed-in account access without workspace admin privileges
   { prefix: '/notifications', permission: 'notifications.view', orPermissions: ['notifications.manage', 'workspace.read'], accountLevel: true, scope: 'ACCOUNT', section: 'Notifications' },
@@ -239,6 +239,35 @@ export function evaluateRouteAccess(params: {
             isModuleVisible: params.isModuleVisible,
           }).workplaceAvailable;
     if (!allowedWorkplace) {
+      return { allowed: false, section, scope, reason: 'permission_denied', redirectTo: '/dashboard' };
+    }
+    return { allowed: true, section, scope, redirectTo: '/dashboard' };
+  }
+  if (rule?.prefix === '/billing') {
+    if (isGuest || isClient) {
+      return { allowed: false, section, scope, reason: isGuest ? 'guest_excluded' : 'client_only', redirectTo: '/dashboard' };
+    }
+    if (isPersonal) {
+      const canManagePersonal =
+        Boolean(params.isOwner) || params.hasPermission('personal.billing.manage');
+      if (!canManagePersonal) {
+        return { allowed: false, section: 'Plan & Usage', scope: 'OWN', reason: 'permission_denied', redirectTo: '/dashboard' };
+      }
+      return { allowed: true, section: 'Plan & Usage', scope: 'OWN', redirectTo: '/dashboard' };
+    }
+    if (params.isModuleVisible && !params.isModuleVisible('billing')) {
+      return { allowed: false, section, scope, reason: 'module_disabled', redirectTo: '/dashboard' };
+    }
+    const canOrgBilling =
+      params.hasPermission('billing.view') ||
+      params.hasPermission('billing.manage') ||
+      params.hasPermission('billing.subscription.manage') ||
+      params.hasPermission('billing.seats.manage') ||
+      params.hasPermission('billing.payments.make') ||
+      params.hasPermission('billing.invoices.download') ||
+      params.hasPermission('billing.details.update') ||
+      params.hasPermission('billing.ai.request');
+    if (!canOrgBilling) {
       return { allowed: false, section, scope, reason: 'permission_denied', redirectTo: '/dashboard' };
     }
     return { allowed: true, section, scope, redirectTo: '/dashboard' };

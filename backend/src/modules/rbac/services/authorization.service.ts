@@ -42,6 +42,7 @@ import {
   getDefaultRolePermissionScope,
   getModuleForPermissionKey,
   resolveDefaultWorkspaceModules,
+  ORGANIZATIONAL_ONLY_MODULES,
   ALL_WORKSPACE_MODULES,
 } from '../constants/permissions.constant';
 import {
@@ -373,16 +374,28 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     membership: any,
     isOwner: boolean,
   ): boolean {
+    const isPersonal = (workspace?.type || '').toUpperCase() === 'PERSONAL';
+    if (permission === PermissionKey.PERSONAL_BILLING_MANAGE) {
+      return isPersonal && isOwner;
+    }
+
     const moduleKey = getModuleForPermissionKey(permission);
     if (!moduleKey) return true;
+
+    if (isPersonal && ORGANIZATIONAL_ONLY_MODULES.includes(moduleKey)) {
+      return false;
+    }
 
     const explicitEnabled = this.parseJsonArray(
       workspace?.enabledModules || workspace?.workspaceSettings?.enabledModules || null,
     );
-    const isPersonal = (workspace?.type || '').toUpperCase() === 'PERSONAL';
     const effectiveEnabled = explicitEnabled || (isPersonal ? resolveDefaultWorkspaceModules('PERSONAL') : null);
 
-    if (effectiveEnabled && !effectiveEnabled.includes(moduleKey)) {
+    if (
+      effectiveEnabled &&
+      !ALWAYS_ALLOWED_MODULES.includes(moduleKey) &&
+      !effectiveEnabled.includes(moduleKey)
+    ) {
       return false;
     }
 
@@ -1142,6 +1155,14 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     const selfServicePermissions: Record<string, EffectivePermissionEntry> = {};
 
     for (const key of Object.keys(permissions)) {
+      if (key === PermissionKey.PERSONAL_BILLING_MANAGE) {
+        permissions[key] = {
+          granted: false,
+          scope: PermissionScope.NO_ACCESS,
+          source: 'OVERRIDE_DENY',
+        };
+        continue;
+      }
       if (isClientMember && !CLIENT_PORTAL_SAFE_KEYS.has(key)) {
         permissions[key] = {
           granted: false,

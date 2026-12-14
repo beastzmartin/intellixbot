@@ -237,6 +237,9 @@ export function removeMember(scope: ConfirmedScope, projectId: string, userId: s
   const path = apiPaths.projectMember(projectId, userId) + (transferTasksToUserId != null ? `?transferTasksToUserId=${encodeURIComponent(transferTasksToUserId)}` : '');
   return scopedWrite(scope, path, AckSchema, {method: 'DELETE'});
 }
+export function requestProjectMembership(scope: ConfirmedScope, projectId: string, body?: {note?: string; requestedRole?: 'MEMBER' | 'TEAM_LEAD'}) {
+  return scopedWrite(scope, P(projectId, 'membership-request'), z.object({status: z.string()}).passthrough(), {method: 'POST', body: body ?? {}});
+}
 export function fetchMemberHistory(scope: ConfirmedScope, projectId: string, signal: Signal) {
   return scopedRead(scope, P(projectId, 'members/history'), MemberHistorySchema, {signal});
 }

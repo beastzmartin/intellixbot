@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { generateStructuredPdfUnicode } from '../../reports/services/report-export.helper';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
@@ -31,8 +31,33 @@ export class ModularPortalService {
     private readonly allowanceService: AllowancesService,
   ) {}
 
-  view = (u: string, w: string) => this.authz.assertPermission(u, PermissionKey.BILLING_VIEW, { workspaceId: w });
-  manage = (u: string, w: string) => this.authz.assertPermission(u, PermissionKey.BILLING_MANAGE, { workspaceId: w });
+  private async assertOrgBillingScope(workspaceId: string): Promise<void> {
+    if (typeof (this.prisma as any).workspace?.findUnique !== 'function') return;
+    const ws = await this.prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { id: true, type: true },
+    });
+    if (ws && (ws.type || '').toUpperCase() === 'PERSONAL') {
+      throw new BadRequestException({
+        code: 'NO_SUBSCRIPTION',
+        message: 'Personal workspaces do not need an organizational subscription.',
+      });
+    }
+  }
+
+  private async assertOrgAction(userId: string, workspaceId: string, action: Parameters<typeof assertBillingAction>[3]) {
+    await this.assertOrgBillingScope(workspaceId);
+    await assertBillingAction(this.authz, userId, workspaceId, action);
+  }
+
+  view = async (u: string, w: string) => {
+    await this.assertOrgBillingScope(w);
+    return this.authz.assertPermission(u, PermissionKey.BILLING_VIEW, { workspaceId: w });
+  };
+  manage = async (u: string, w: string) => {
+    await this.assertOrgBillingScope(w);
+    return this.authz.assertPermission(u, PermissionKey.BILLING_MANAGE, { workspaceId: w });
+  };
 
   async overview(userId: string, workspaceId: string) {
     await this.view(userId, workspaceId);
@@ -154,12 +179,12 @@ export class ModularPortalService {
   }
 
   async quote(userId: string, workspaceId: string, d: ModularRequest) {
-    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
+    await this.assertOrgAction(userId, workspaceId, 'subscription');
     return this.modularBilling.quote(workspaceId, d);
   }
 
   async checkout(userId: string, workspaceId: string, d: ModularRequest & { provider: 'MANUAL' | 'ONLINE' }, key?: string) {
-    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
+    await this.assertOrgAction(userId, workspaceId, 'subscription');
     const intent = await this.modularBilling.quote(workspaceId, d);
     return this.modularBilling.checkout(userId, workspaceId, intent, { provider: d.provider, idempotencyKey: key });
   }
@@ -178,47 +203,47 @@ export class ModularPortalService {
   }
 
   async allowanceQuote(userId: string, workspaceId: string, d: { kind: AllowanceKind; quantity: number; mode?: 'ADD' | 'RENEW' }) {
-    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
+    await this.assertOrgAction(userId, workspaceId, 'subscription');
     return this.modularBilling.allowanceQuote(workspaceId, { ...d, mode: d.mode || 'ADD', ownerId: userId });
   }
 
   async allowanceCheckout(userId: string, workspaceId: string, d: { kind: AllowanceKind; quantity: number; mode?: 'ADD' | 'RENEW'; provider: 'MANUAL' | 'ONLINE' }, key?: string) {
-    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
+    await this.assertOrgAction(userId, workspaceId, 'subscription');
     const intent = await this.modularBilling.allowanceQuote(workspaceId, { kind: d.kind, quantity: d.quantity, mode: d.mode || 'ADD', ownerId: userId });
     return this.modularBilling.checkout(userId, workspaceId, intent, { provider: d.provider, idempotencyKey: key });
   }
 
   async renewalQuote(userId: string, workspaceId: string) {
-    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
+    await this.assertOrgAction(userId, workspaceId, 'subscription');
     return this.modularBilling.renewalQuote(workspaceId);
   }
 
   async renew(userId: string, workspaceId: string, provider: 'MANUAL' | 'ONLINE', key?: string) {
-    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
+    await this.assertOrgAction(userId, workspaceId, 'subscription');
     const intent = await this.modularBilling.renewalQuote(workspaceId);
     return this.modularBilling.checkout(userId, workspaceId, intent, { provider, idempotencyKey: key });
   }
 
   async trial(userId: string, workspaceId: string, codes?: string[]) {
-    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
+    await this.assertOrgAction(userId, workspaceId, 'subscription');
     await this.modularBilling.startTrial(userId, workspaceId, codes);
     return this.overview(userId, workspaceId);
   }
 
   async schedule(userId: string, workspaceId: string, d: { cycle?: ModularCycle; modules?: ModuleChoice[]; remove?: string[]; keep?: string[] }) {
-    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
+    await this.assertOrgAction(userId, workspaceId, 'subscription');
     await this.modularBilling.scheduleRenewal(userId, workspaceId, d);
     return this.overview(userId, workspaceId);
   }
 
   async cancelOrder(userId: string, workspaceId: string, paymentId: string) {
-    await assertBillingAction(this.authz, userId, workspaceId, 'payments');
+    await this.assertOrgAction(userId, workspaceId, 'payments');
     await this.modularBilling.cancelOrder(userId, workspaceId, paymentId);
     return this.overview(userId, workspaceId);
   }
 
   async submit(userId: string, workspaceId: string, paymentId: string, d: SubmissionInput, file?: ProofFile) {
-    await assertBillingAction(this.authz, userId, workspaceId, 'payments');
+    await this.assertOrgAction(userId, workspaceId, 'payments');
     return this.manual.submit(userId, workspaceId, paymentId, d, file);
   }
 
@@ -266,7 +291,7 @@ export class ModularPortalService {
   }
 
   async assign(userId: string, workspaceId: string, code: string, userIds: string[], on: boolean) {
-    await assertBillingAction(this.authz, userId, workspaceId, 'seats');
+    await this.assertOrgAction(userId, workspaceId, 'seats');
     if (on) await this.modular.assign(workspaceId, code.toUpperCase(), userIds, userId);
     else await this.modular.unassign(workspaceId, code.toUpperCase(), userIds);
     this.entitlements.invalidate(workspaceId);
@@ -283,7 +308,7 @@ export class ModularPortalService {
   // -------------------------------------------------------------- Documents
 
   async receiptPdf(userId: string, workspaceId: string, id: string) {
-    await assertBillingAction(this.authz, userId, workspaceId, 'invoices');
+    await this.assertOrgAction(userId, workspaceId, 'invoices');
     const r = await this.prisma.paymentReceipt.findFirst({ where: { id, workspaceId }, include: { payment: true } });
     if (!r) throw new NotFoundException({ code: 'RECEIPT_NOT_FOUND', message: 'Receipt not found.' });
     const invoice = r.invoiceId ? await this.prisma.workspaceInvoice.findUnique({ where: { id: r.invoiceId } }) : null;

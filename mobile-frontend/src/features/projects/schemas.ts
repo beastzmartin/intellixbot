@@ -70,6 +70,8 @@ export const ProjectRowSchema = z.object({
   memberCount: nnum,
   isBookmarked: nbool,
   lastViewedAt: nstr,
+  isExplicitMember: nbool,
+  membershipPendingRequest: nbool,
   currentUserRole: nstr,
   currentUserPermissions: ProjectPermissionsSchema.optional(),
 });

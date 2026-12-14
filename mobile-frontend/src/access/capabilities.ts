@@ -897,7 +897,7 @@ export function evaluateCapability(
   }
   if (cap.scope === 'workspace') {
     if (cap.allowInPersonal === true && scope.isPersonal) {
-      return 'allowed';
+      return scope.isOwner ? 'allowed' : 'denied';
     }
     if (cap.notInPersonal === true && scope.isPersonal) {
       return 'denied';

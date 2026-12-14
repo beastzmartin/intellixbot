@@ -62,7 +62,7 @@ export function requiredCapabilityForTarget(target: DeepLinkTarget): CapabilityI
     case 'project':
       return 'projects.read';
     case 'analytics_home':
-      return 'analytics.read';
+      return 'analytics.personal';
     case 'workload_home':
       return 'workload.read';
     case 'attendance_home':

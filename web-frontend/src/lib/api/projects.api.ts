@@ -282,6 +282,8 @@ export interface Project {
   accessRoles?: Array<{ roleId: string; role: { id: string; name: string; key: string } }>;
   currentUserRole?: ProjectRole;
   currentUserPermissions?: Record<string, boolean>;
+  isExplicitMember?: boolean;
+  membershipPendingRequest?: boolean;
   createdAt?: string;
   updatedAt?: string;
   archivedAt?: string | null;
@@ -882,5 +884,15 @@ export const projectsApi = {
 
   markCommentsRead: async (projectId: string) => {
     return apiClient(`/projects/${projectId}/comments/mark-read`, { method: 'POST' });
+  },
+
+  requestMembership: async (
+    projectId: string,
+    payload?: { note?: string; requestedRole?: 'MEMBER' | 'TEAM_LEAD' },
+  ): Promise<{ status: string; projectId: string; requestedRole: string; requestedAt: string; alreadyRequested?: boolean }> => {
+    return apiClient(`/projects/${projectId}/membership-request`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
   },
 };

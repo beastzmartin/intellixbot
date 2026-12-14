@@ -108,10 +108,11 @@ describe('capabilities added for the More hub (DEC-336)', () => {
     expect(evaluateCapability('workload.read', scope({grants: new Set(['workload.read'])}), NO_ORG_ANSWERS)).toBe('allowed');
   });
 
-  it('billing.read: billing.view or billing.manage; always in a personal workspace; never for guests', () => {
+  it('billing.read: billing.view or billing.manage; personal workspace owner only; never for guests or non-owners', () => {
     expect(evaluateCapability('billing.read', scope({grants: new Set(['billing.manage'])}), NO_ORG_ANSWERS)).toBe('allowed');
     expect(evaluateCapability('billing.read', scope(), NO_ORG_ANSWERS)).toBe('denied');
-    expect(evaluateCapability('billing.read', scope({isPersonal: true, organizationId: null}), NO_ORG_ANSWERS)).toBe('allowed');
+    expect(evaluateCapability('billing.read', scope({isPersonal: true, organizationId: null, isOwner: true}), NO_ORG_ANSWERS)).toBe('allowed');
+    expect(evaluateCapability('billing.read', scope({isPersonal: true, organizationId: null, isOwner: false}), NO_ORG_ANSWERS)).toBe('denied');
     expect(evaluateCapability('billing.read', scope({memberType: 'GUEST', grants: new Set(['billing.view'])}), NO_ORG_ANSWERS)).toBe('denied');
   });
 

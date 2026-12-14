@@ -109,7 +109,7 @@ export default function ProjectDetailPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { user } = useAuth();
-  const { activeWorkspaceId, workspaceEpoch, hasPermission } = useWorkspace();
+  const { activeWorkspaceId, workspaceEpoch, hasPermission, activePermissionMatrix, isExternalClientOnly } = useWorkspace();
   const projectId = params.projectId as string;
 
   const [project, setProject] = useState<Project | null>(null);
@@ -167,6 +167,8 @@ export default function ProjectDetailPage() {
     tone: 'success' | 'error';
     message: string;
   } | null>(null);
+  const [requestingAccess, setRequestingAccess] = useState(false);
+  const [membershipRequested, setMembershipRequested] = useState(false);
 
   useEffect(() => {
     if (!actionNotice) return;
@@ -748,6 +750,61 @@ export default function ProjectDetailPage() {
           })}
         </div>
       </Card>
+
+      {project.visibility === 'PUBLIC' && !canEditProject && !canCreateEditTasks && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-xs">
+          <div className="flex items-center gap-2 text-muted-foreground">
+            <Globe className="h-4 w-4 text-emerald-600 shrink-0" />
+            <span>
+              <strong className="font-medium text-foreground">View-only public project.</strong>{' '}
+              Workspace visibility lets you inspect progress without editing rights unless you are added as a project member.
+            </span>
+          </div>
+          {(() => {
+            const memberType = (activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key || '').toUpperCase();
+            const isGuestOrClient =
+              isExternalClientOnly ||
+              memberType === 'GUEST' ||
+              ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(memberType);
+            if (isGuestOrClient || project.isExplicitMember) return null;
+            if (project.membershipPendingRequest || membershipRequested) {
+              return (
+                <span className="rounded-md border border-border bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                  Membership requested
+                </span>
+              );
+            }
+            return (
+              <Button
+                size="sm"
+                variant="outline"
+                loading={requestingAccess}
+                onClick={async () => {
+                  try {
+                    setRequestingAccess(true);
+                    await projectsApi.requestMembership(project.id);
+                    setMembershipRequested(true);
+                    setActionNotice({
+                      tone: 'success',
+                      message: 'Contributor access request sent to the project owner and managers.',
+                    });
+                  } catch (e: any) {
+                    setActionNotice({
+                      tone: 'error',
+                      message: e?.message || 'Unable to submit membership request.',
+                    });
+                  } finally {
+                    setRequestingAccess(false);
+                  }
+                }}
+                className="h-7 text-xs"
+              >
+                Request contributor access
+              </Button>
+            );
+          })()}
+        </div>
+      )}
 
       {/* ==================== TAB WORKSPACES ==================== */}
 

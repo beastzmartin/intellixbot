@@ -8,6 +8,7 @@ export const FALLBACK_NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
   { id: 'dashboards', label: 'Custom Dashboards', href: '/dashboards', icon: 'LayoutGrid', group: 'overview', moduleGroup: 'tasks', excludeForGuest: true, requiredAnyPermissions: ['dashboard.view', 'dashboard.manage'], order: 15 },
   { id: 'inbox', label: 'Inbox', href: '/inbox', icon: 'Inbox', group: 'overview', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, requiredPermissions: ['task.read'], order: 20, badgeSource: 'inbox' },
   { id: 'notifications', label: 'Notifications', href: '/notifications', icon: 'Bell', group: 'overview', moduleGroup: 'tasks', order: 30, badgeSource: 'notifications' },
+  { id: 'personal-analytics', label: 'My Analytics', href: '/analytics', icon: 'BarChart3', group: 'overview', moduleGroup: 'tasks', excludeForGuest: true, order: 35 },
   { id: 'activity', label: 'Activity', href: '/activity', icon: 'Activity', group: 'overview', moduleGroup: 'tasks', requiredModule: 'activity', excludeForGuest: true, requiredPermissions: ['activity.view'], order: 40 },
   { id: 'tasks', label: 'Tasks', href: '/tasks', icon: 'CheckSquare', group: 'work', moduleGroup: 'tasks', requiredModule: 'tasks', requiredAnyPermissions: ['task.read'], order: 48 },
   { id: 'my-tasks', label: 'My Tasks', href: '/my-tasks', icon: 'CheckSquare', group: 'work', moduleGroup: 'tasks', requiredModule: 'tasks', requiredPermissions: ['task.read'], order: 50, badgeSource: 'myTasks' },
@@ -36,7 +37,7 @@ export const FALLBACK_NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
   { id: 'workspaces', label: 'Workspaces', href: '/workspaces', icon: 'Layers', group: 'admin', moduleGroup: 'tasks', excludeForGuest: true, requiredPermissions: ['workspaces.view'], order: 190 },
   { id: 'settings', label: 'Workspace Settings', href: '/settings', icon: 'Settings', group: 'admin', moduleGroup: 'tasks', excludeForGuest: true, requiredAnyPermissions: ['settings.update', 'workspace.update'], order: 200 },
   { id: 'alerts-wallet', label: 'Notification Command Center', href: '/alerts-wallet', icon: 'BellRing', group: 'admin', moduleGroup: 'tasks', excludeInPersonal: true, excludeForGuest: true, requiredAnyPermissions: ['notifications.manage', 'notifications.logs.view', 'billing.view', 'integrations.read'], order: 204 },
-  { id: 'billing', label: 'Billing & Plan', href: '/billing', icon: 'CreditCard', group: 'admin', moduleGroup: 'tasks', excludeInPersonal: true, excludeForGuest: true, requiredPermissions: ['billing.view'], order: 205 },
+  { id: 'billing', label: 'Billing & Plan', href: '/billing', icon: 'CreditCard', group: 'admin', moduleGroup: 'tasks', excludeForGuest: true, requiredPermissions: ['billing.view'], order: 205 },
   { id: 'task-settings', label: 'Tasks Settings', href: '/settings/tasks', icon: 'SlidersHorizontal', group: 'admin', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, requiredAnyPermissions: ['settings.update', 'workspace.update', 'task_settings.reminders.manage', 'task_settings.approvals.manage', 'task_settings.checklists.manage', 'task_settings.filters.manage', 'task_settings.workload.manage', 'task_settings.time_tracking.manage', 'task_settings.fields.manage'], order: 210 },
   { id: 'attendance-home', label: 'Attendance Dashboard', href: '/attendance', icon: 'Clock', group: 'attendance', moduleGroup: 'attendance', requiredPermissions: ['attendance.view'], requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, order: 220 },
   { id: 'attendance-calendar', label: 'Calendar & Matrix', href: '/attendance/calendar', icon: 'CalendarDays', group: 'attendance', moduleGroup: 'attendance', requiredPermissions: ['attendance.view'], requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, order: 225 },
@@ -143,6 +144,18 @@ export function filterFallbackNavigationGroups(
     if (params.isExternalClientOnly) return Boolean(item.clientOnly);
     if (item.clientOnly) return false;
     if (item.id === 'my-workplace') return workplaceAvailable;
+    if (item.id === 'billing') {
+      if (isGuest) return false;
+      if (isPersonal) return Boolean(params.isOwner);
+      const billingVisible = isModuleVisible({
+        moduleKey: 'billing',
+        workspaceType: params.workspaceType,
+        enabledModules: params.enabledModules || null,
+        memberModuleAccess: params.memberModuleAccess || null,
+        isOwner: params.isOwner,
+      });
+      return billingVisible && (params.isOwner || params.hasPermission('billing.view'));
+    }
     if (isPersonal && item.excludeInPersonal) return false;
     if (isGuest && item.excludeForGuest) return false;
     if (item.requiredModule) {
@@ -168,14 +181,18 @@ export function filterFallbackNavigationGroups(
 
   const buckets = new Map<string, NavigationRegistryItem[]>();
   for (const item of items) {
+    const resolvedItem =
+      isPersonal && item.id === 'billing'
+        ? { ...item, label: 'Plan & Usage', group: 'personal' as const }
+        : item;
     const gk =
-      isPersonal && (item.group === 'overview' || item.group === 'work')
+      isPersonal && (resolvedItem.group === 'overview' || resolvedItem.group === 'work')
         ? 'personal'
-        : isGuest && item.group === 'overview'
+        : isGuest && resolvedItem.group === 'overview'
           ? 'guest'
-          : item.group;
+          : resolvedItem.group;
     const arr = buckets.get(gk) || [];
-    arr.push(item);
+    arr.push(resolvedItem);
     buckets.set(gk, arr);
   }
 

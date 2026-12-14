@@ -72,3 +72,17 @@ export function canMutateCustomDashboard(params: {
       (params.hasPermission('dashboard.view') || params.hasPermission('dashboard.manage')),
   );
 }
+
+export function canPromoteDashboardToWorkspace(params: {
+  dashboard?: CustomDashboardLike | null;
+  currentUserId?: string | null;
+  hasResolvedContext: boolean;
+  isGuest?: boolean;
+  isExternalClientOnly?: boolean;
+  workspaceType?: string | null;
+  hasPermission: (key: string) => boolean;
+}): boolean {
+  if (!params.dashboard || isSharedCustomDashboard(params.dashboard)) return false;
+  if (!canCreateSharedDashboard(params)) return false;
+  return Boolean(params.currentUserId && params.dashboard.ownerId === params.currentUserId);
+}

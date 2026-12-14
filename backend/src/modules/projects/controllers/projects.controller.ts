@@ -32,6 +32,7 @@ import {
   UpdateTaskGroupDto,
   ReorderTaskGroupsDto,
   DeleteTaskGroupDto,
+  RequestProjectMembershipDto,
   CreateMilestoneDto,
   UpdateMilestoneDto,
   ReorderMilestonesDto,
@@ -352,6 +353,17 @@ export class ProjectsController {
     @Body() dto: AddProjectMembersDto,
   ) {
     return this.collaborationService.addMembers(userId, projectId, dto);
+  }
+
+  @Post('projects/:projectId/membership-request')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Request contributor membership on a public workspace project' })
+  async requestMembership(
+    @CurrentUser('id') userId: string,
+    @Param('projectId') projectId: string,
+    @Body() dto: RequestProjectMembershipDto,
+  ) {
+    return this.collaborationService.requestMembership(userId, projectId, dto);
   }
 
   @Patch('projects/:projectId/members/:userId/role')

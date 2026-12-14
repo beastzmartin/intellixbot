@@ -116,14 +116,30 @@ export class DashboardsService {
   }
 
   async createDashboard(userId: string, workspaceId: string, dto: CreateDashboardDto) {
-    const requestedVisibility = (dto.visibility || 'WORKSPACE').toUpperCase();
-    const requestedScopeType =
-      dto.scopeType || (requestedVisibility === 'PRIVATE' ? 'PERSONAL' : 'WORKSPACE');
-    const isSharedTarget = this.isSharedDashboardTarget(
-      requestedVisibility,
-      requestedScopeType,
-      dto.isDefault,
-    );
+    const ws = await this.prisma.workspace
+      ?.findUnique?.({ where: { id: workspaceId }, select: { type: true } })
+      .catch(() => null);
+    const isPersonal = (ws?.type || '').toUpperCase() === 'PERSONAL';
+
+    if (
+      isPersonal &&
+      (dto.visibility?.toUpperCase() === 'WORKSPACE' || dto.scopeType?.toUpperCase() === 'WORKSPACE')
+    ) {
+      throw new ForbiddenException({
+        code: 'SHARED_DASHBOARD_FORBIDDEN_IN_PERSONAL',
+        message: 'Personal workspaces only support private personal dashboards.',
+      });
+    }
+
+    const requestedVisibility = isPersonal
+      ? 'PRIVATE'
+      : (dto.visibility || 'PRIVATE').toUpperCase();
+    const requestedScopeType = isPersonal
+      ? 'PERSONAL'
+      : dto.scopeType || (requestedVisibility === 'PRIVATE' ? 'PERSONAL' : 'WORKSPACE');
+    const isSharedTarget =
+      !isPersonal &&
+      this.isSharedDashboardTarget(requestedVisibility, requestedScopeType, dto.isDefault);
 
     if (isSharedTarget) {
       await this.authz.assertPermission(userId, PermissionKey.DASHBOARD_MANAGE, { workspaceId });
@@ -194,6 +210,19 @@ export class DashboardsService {
   async updateDashboard(userId: string, dashboardId: string, dto: UpdateDashboardDto) {
     const dashboard = await this.prisma.dashboard.findUnique({ where: { id: dashboardId } });
     if (!dashboard) throw new NotFoundException({ code: 'DASHBOARD_NOT_FOUND', message: 'Dashboard not found.' });
+
+    const ws = await this.prisma.workspace
+      ?.findUnique?.({ where: { id: dashboard.workspaceId }, select: { type: true } })
+      .catch(() => null);
+    if (
+      (ws?.type || '').toUpperCase() === 'PERSONAL' &&
+      (dto.visibility?.toUpperCase() === 'WORKSPACE' || Boolean(dto.isDefault))
+    ) {
+      throw new ForbiddenException({
+        code: 'SHARED_DASHBOARD_FORBIDDEN_IN_PERSONAL',
+        message: 'Personal dashboards cannot be shared at workspace scope inside a personal workspace.',
+      });
+    }
 
     await this.assertCanMutateDashboard(userId, dashboard, {
       visibility: dto.visibility,
