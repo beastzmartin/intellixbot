@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import {
   dateKeyToUtcDate,
   formatDateKeyInTz,
@@ -28,7 +30,7 @@ export function resolveShiftDailyMinutes(
  */
 export function resolveLeaveDurationUnits(params: {
   durationMode?: string | null;
-  totalHours?: number | null;
+  totalHours?: Prisma.Decimal.Value | number | null;
   startTime?: string | null;
   endTime?: string | null;
   shiftMinWorkMinutes?: number | null;
@@ -40,8 +42,9 @@ export function resolveLeaveDurationUnits(params: {
   if (mode === 'HOURLY') {
     const dailyMins = resolveShiftDailyMinutes(params.shiftMinWorkMinutes, params.standardDailyHours);
     let mins = 0;
-    if (typeof params.totalHours === 'number' && Number.isFinite(params.totalHours) && params.totalHours > 0) {
-      mins = params.totalHours * 60;
+    const rawHours = params.totalHours != null ? Number(params.totalHours) : NaN;
+    if (Number.isFinite(rawHours) && rawHours > 0) {
+      mins = rawHours * 60;
     } else if (params.startTime && params.endTime) {
       const s = parseHhMmMinutes(params.startTime);
       const e = parseHhMmMinutes(params.endTime);
@@ -50,7 +53,8 @@ export function resolveLeaveDurationUnits(params: {
       }
     }
     if (mins <= 0) mins = 60;
-    return Number(Math.min(1, Math.max(0, mins / Math.max(60, dailyMins))).toFixed(4));
+    const ratio = dec(mins).dividedBy(Math.max(60, dailyMins));
+    return roundDec(Prisma.Decimal.min(dec(1), Prisma.Decimal.max(dec(0), ratio)), 4).toNumber();
   }
   return 1;
 }
@@ -821,7 +825,7 @@ export function evaluateCompOffLotsFifo(params: {
   entries: Array<{
     id: string;
     entryType: string;
-    deltaDays: number;
+    deltaDays: Prisma.Decimal.Value | number;
     effectiveDate: Date;
     expiresAt?: Date | null;
     expiredAt?: Date | null;
@@ -832,7 +836,7 @@ export function evaluateCompOffLotsFifo(params: {
 }): CompOffFifoSummary {
   const now = params.asOfDate || new Date();
   const creditEntries = params.entries
-    .filter((e) => e.entryType === 'COMP_OFF_CREDIT' && Number(e.deltaDays) > 0)
+    .filter((e) => e.entryType === 'COMP_OFF_CREDIT' && dec(e.deltaDays).greaterThan(0))
     .sort((a, b) => {
       const ae = a.expiresAt ? a.expiresAt.getTime() : Number.MAX_SAFE_INTEGER;
       const be = b.expiresAt ? b.expiresAt.getTime() : Number.MAX_SAFE_INTEGER;
@@ -842,53 +846,51 @@ export function evaluateCompOffLotsFifo(params: {
 
   // Positive manual adjustments / carry-forward can top up pool, debits consume oldest lots first
   const otherCredits = params.entries
-    .filter((e) => !['COMP_OFF_CREDIT'].includes(e.entryType) && Number(e.deltaDays) > 0)
-    .reduce((s, e) => s + Number(e.deltaDays), 0);
+    .filter((e) => !['COMP_OFF_CREDIT'].includes(e.entryType) && dec(e.deltaDays).greaterThan(0))
+    .reduce((s, e) => s.plus(dec(e.deltaDays)), dec(0));
 
-  let debitsRemaining = Math.max(
-    0,
-    params.entries
-      .filter((e) => Number(e.deltaDays) < 0)
-      .reduce((s, e) => s + Math.abs(Number(e.deltaDays)), 0) - otherCredits,
-  );
+  const totalDebits = params.entries
+    .filter((e) => dec(e.deltaDays).isNegative())
+    .reduce((s, e) => s.plus(dec(e.deltaDays).abs()), dec(0));
+  let debitsRemaining = Prisma.Decimal.max(dec(0), totalDebits.minus(otherCredits));
 
   const lots: CompOffFifoSummary['lots'] = [];
-  let activeDays = 0;
-  let expiredUnprocessedDays = 0;
+  let activeDays = dec(0);
+  let expiredUnprocessedDays = dec(0);
   let nextExpiryDate: string | null = null;
-  let nextExpiringDays = 0;
+  let nextExpiringDays = dec(0);
 
   for (const c of creditEntries) {
-    let rem = Number(c.deltaDays);
-    if (debitsRemaining > 0) {
-      const usedFromLot = Math.min(rem, debitsRemaining);
-      rem = Number((rem - usedFromLot).toFixed(4));
-      debitsRemaining = Number((debitsRemaining - usedFromLot).toFixed(4));
+    let rem = dec(c.deltaDays);
+    if (debitsRemaining.greaterThan(0)) {
+      const usedFromLot = Prisma.Decimal.min(rem, debitsRemaining);
+      rem = roundDec(rem.minus(usedFromLot), 4);
+      debitsRemaining = roundDec(debitsRemaining.minus(usedFromLot), 4);
     }
     const alreadyExpiredProcessed = Boolean(c.expiredAt);
     const isExpired = Boolean(c.expiresAt && c.expiresAt <= now);
 
     if (alreadyExpiredProcessed) {
-      rem = 0;
+      rem = dec(0);
     } else if (isExpired) {
-      expiredUnprocessedDays = Number((expiredUnprocessedDays + rem).toFixed(4));
-    } else if (rem > 0) {
-      activeDays = Number((activeDays + rem).toFixed(4));
+      expiredUnprocessedDays = roundDec(expiredUnprocessedDays.plus(rem), 4);
+    } else if (rem.greaterThan(0)) {
+      activeDays = roundDec(activeDays.plus(rem), 4);
       if (c.expiresAt) {
         const iso = c.expiresAt.toISOString();
         if (!nextExpiryDate || iso < nextExpiryDate) {
           nextExpiryDate = iso;
           nextExpiringDays = rem;
         } else if (iso === nextExpiryDate) {
-          nextExpiringDays = Number((nextExpiringDays + rem).toFixed(4));
+          nextExpiringDays = roundDec(nextExpiringDays.plus(rem), 4);
         }
       }
     }
 
     lots.push({
       ledgerId: c.id,
-      creditedDays: Number(c.deltaDays),
-      remainingDays: isExpired && !alreadyExpiredProcessed ? rem : isExpired ? 0 : rem,
+      creditedDays: roundDec(c.deltaDays, 4).toNumber(),
+      remainingDays: isExpired && !alreadyExpiredProcessed ? rem.toNumber() : isExpired ? 0 : rem.toNumber(),
       expiresAt: c.expiresAt ? c.expiresAt.toISOString() : null,
       isExpired,
       attendanceRecordId: c.attendanceRecordId || null,
@@ -897,10 +899,10 @@ export function evaluateCompOffLotsFifo(params: {
   }
 
   return {
-    activeDays: Number(activeDays.toFixed(2)),
-    expiredUnprocessedDays: Number(expiredUnprocessedDays.toFixed(2)),
+    activeDays: roundDec(activeDays, 2).toNumber(),
+    expiredUnprocessedDays: roundDec(expiredUnprocessedDays, 2).toNumber(),
     nextExpiryDate,
-    nextExpiringDays: Number(nextExpiringDays.toFixed(2)),
+    nextExpiringDays: roundDec(nextExpiringDays, 2).toNumber(),
     lots,
   };
 }
@@ -950,30 +952,30 @@ export function computeUnifiedPayableAndLop(params: {
     scheduledWorkingDays: params.scheduledWorkingDays,
   });
 
-  const lateDed = Math.max(0, Number(params.lateDeductionDays || 0));
+  const lateDed = Prisma.Decimal.max(dec(0), dec(params.lateDeductionDays));
 
   if (basis === 'WORKING_DAYS') {
     const activeScheduled = Math.min(basisDays, Math.max(0, params.scheduledWorkingDays || basisDays));
     const paidFromWorkAndLeave =
       params.workedOnScheduledDays !== undefined
-        ? Math.min(activeScheduled, Math.max(0, params.workedOnScheduledDays + Number(params.paidLeaveDays || 0)))
-        : Math.max(0, Math.min(activeScheduled, params.rawCalendarPayableDays - Number(params.paidOffsAndHolidays || 0)));
-    const lop = Number(Math.min(activeScheduled, Math.max(0, params.rawLopDays + lateDed)).toFixed(2));
-    const payable = Number(Math.max(0, Math.min(basisDays, paidFromWorkAndLeave - lateDed)).toFixed(2));
-    return { basisDays, payableDays: payable, lopDays: lop, lateDeductionDays: lateDed };
+        ? Math.min(activeScheduled, Math.max(0, dec(params.workedOnScheduledDays).plus(dec(params.paidLeaveDays)).toNumber()))
+        : Math.max(0, Math.min(activeScheduled, dec(params.rawCalendarPayableDays).minus(dec(params.paidOffsAndHolidays)).toNumber()));
+    const lop = roundDec(Prisma.Decimal.min(dec(activeScheduled), Prisma.Decimal.max(dec(0), dec(params.rawLopDays).plus(lateDed))), 2).toNumber();
+    const payable = roundDec(Prisma.Decimal.max(dec(0), Prisma.Decimal.min(dec(basisDays), dec(paidFromWorkAndLeave).minus(lateDed))), 2).toNumber();
+    return { basisDays, payableDays: payable, lopDays: lop, lateDeductionDays: lateDed.toNumber() };
   }
 
   if (basis === 'FIXED_30_DAYS') {
-    const ratio = params.calendarDaysInPeriod > 0 ? 30 / params.calendarDaysInPeriod : 1;
-    const totalLop = Number(Math.max(0, params.rawLopDays * ratio + lateDed).toFixed(2));
-    const baseCap = Math.min(30, Number((params.activeDaysInPeriod * ratio).toFixed(2)));
-    const payable = Number(Math.max(0, Math.min(baseCap, params.rawCalendarPayableDays * ratio - lateDed)).toFixed(2));
-    return { basisDays: 30, payableDays: payable, lopDays: totalLop, lateDeductionDays: lateDed };
+    const ratio = params.calendarDaysInPeriod > 0 ? dec(30).dividedBy(params.calendarDaysInPeriod) : dec(1);
+    const totalLop = roundDec(Prisma.Decimal.max(dec(0), dec(params.rawLopDays).times(ratio).plus(lateDed)), 2).toNumber();
+    const baseCap = Prisma.Decimal.min(dec(30), roundDec(dec(params.activeDaysInPeriod).times(ratio), 2));
+    const payable = roundDec(Prisma.Decimal.max(dec(0), Prisma.Decimal.min(baseCap, dec(params.rawCalendarPayableDays).times(ratio).minus(lateDed))), 2).toNumber();
+    return { basisDays: 30, payableDays: payable, lopDays: totalLop, lateDeductionDays: lateDed.toNumber() };
   }
 
-  const totalLop = Number(Math.min(params.activeDaysInPeriod, Math.max(0, params.rawLopDays + lateDed)).toFixed(2));
-  const payable = Number(Math.max(0, Math.min(params.activeDaysInPeriod, params.rawCalendarPayableDays - lateDed)).toFixed(2));
-  return { basisDays, payableDays: payable, lopDays: totalLop, lateDeductionDays: lateDed };
+  const totalLop = roundDec(Prisma.Decimal.min(dec(params.activeDaysInPeriod), Prisma.Decimal.max(dec(0), dec(params.rawLopDays).plus(lateDed))), 2).toNumber();
+  const payable = roundDec(Prisma.Decimal.max(dec(0), Prisma.Decimal.min(dec(params.activeDaysInPeriod), dec(params.rawCalendarPayableDays).minus(lateDed))), 2).toNumber();
+  return { basisDays, payableDays: payable, lopDays: totalLop, lateDeductionDays: lateDed.toNumber() };
 }
 
 export interface ReadinessIssueItem {

@@ -315,7 +315,7 @@ describe('Attendance 3.0 Part 07 — Workforce Operations, Imports, Maker-Checke
     });
     expect(saved).toBeTruthy();
     expect(saved?.workMinutes).toBe(480);
-    expect(saved?.payableUnits).toBe(1);
+    expect(Number(saved?.payableUnits)).toBe(1);
   });
 
   it('3. handles employee disputes, discussion comments, clarification loop (REQUEST_CHANGES -> resubmit), and stale drift invalidation', async () => {

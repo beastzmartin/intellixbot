@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { NotificationRegistryService } from '../../notifications/services/notification-registry.service';
 import { NotificationTemplateService } from '../../notifications/services/notification-template.service';
@@ -29,7 +30,7 @@ export interface TemplateMapping {
 }
 
 const graphBase = () =>
-  (process.env.NODE_ENV === 'production' ? 'https://graph.facebook.com' : process.env.WHATSAPP_GRAPH_API_BASE || 'https://graph.facebook.com').replace(/\/+$/, '');
+  (!isLocalRuntime() ? 'https://graph.facebook.com' : process.env.WHATSAPP_GRAPH_API_BASE || 'https://graph.facebook.com').replace(/\/+$/, '');
 
 const ID_RE = /^\d{5,25}$/;
 const VERSION_RE = /^v\d{1,2}\.\d$/;

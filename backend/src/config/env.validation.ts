@@ -20,9 +20,11 @@ export enum Environment {
 }
 
 export class EnvironmentVariables {
-  @IsEnum(Environment)
-  @IsOptional()
-  NODE_ENV: Environment = Environment.Development;
+  /** Required: a process that does not say where it runs must not start with development behaviour. */
+  @IsEnum(Environment, {
+    message: 'NODE_ENV must be set to development, test, staging or production',
+  })
+  NODE_ENV!: Environment;
 
   @IsString()
   @IsNotEmpty()
@@ -54,8 +56,10 @@ export class EnvironmentVariables {
   @IsOptional()
   CORS_CREDENTIALS: boolean = true;
 
+  /** Request-limit window in seconds (not milliseconds). */
   @IsInt()
   @Min(1)
+  @Max(3600)
   @IsOptional()
   THROTTLE_TTL: number = 60;
 
@@ -424,15 +428,15 @@ export function validateEnvironment(config: Record<string, unknown>) {
     );
   }
 
-  // Security check for production: Enforce strong secrets
-  if (validatedConfig.NODE_ENV === Environment.Production) {
+  // Security check for every deployed mode: enforce strong secrets (PRODUCTION_DEPLOYMENT_RUNBOOK.md, section 2)
+  if ([Environment.Production, Environment.Staging].includes(validatedConfig.NODE_ENV)) {
     if (
       !validatedConfig.OTP_HASH_SECRET ||
       validatedConfig.OTP_HASH_SECRET.includes('default_insecure') ||
       validatedConfig.OTP_HASH_SECRET.length < 32
     ) {
       throw new Error(
-        'SECURITY INVARIANT VIOLATION: Production requires a dedicated, cryptographically strong OTP_HASH_SECRET (min 32 characters).',
+        'SECURITY INVARIANT VIOLATION: Production and staging require a dedicated, cryptographically strong OTP_HASH_SECRET (min 32 characters).',
       );
     }
     if (
@@ -441,7 +445,7 @@ export function validateEnvironment(config: Record<string, unknown>) {
       validatedConfig.AUTH_ACCESS_TOKEN_SECRET.length < 32
     ) {
       throw new Error(
-        'SECURITY INVARIANT VIOLATION: Production requires a dedicated, cryptographically strong AUTH_ACCESS_TOKEN_SECRET (min 32 characters).',
+        'SECURITY INVARIANT VIOLATION: Production and staging require a dedicated, cryptographically strong AUTH_ACCESS_TOKEN_SECRET (min 32 characters).',
       );
     }
   }

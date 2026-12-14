@@ -1,6 +1,8 @@
 import {
+  Inject,
   Injectable,
   Optional,
+  forwardRef,
 } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -10,6 +12,12 @@ import {
   PLATFORM_DEFAULT_TASK_POLICY,
   classifyWorkloadTier,
 } from '../../task-settings/task-settings.constants';
+import { ProjectAccessService } from '../../projects/services/project-access.service';
+import {
+  TASK_READ_PARENT_SELECT,
+  isTaskEligibleForReadScope,
+  resolveTaskReadContext,
+} from '../../tasks/services/task-read-policy.helper';
 import {
   EvaluateAssignmentWorkloadDto,
   UpdateCapacityDto,
@@ -22,6 +30,7 @@ export class WorkloadService {
     private readonly prisma: PrismaService,
     private readonly authz: AuthorizationService,
     @Optional() private readonly configService?: TaskConfigurationService,
+    @Optional() @Inject(forwardRef(() => ProjectAccessService)) private readonly projectAccess?: ProjectAccessService,
   ) {}
 
   /** Whose workload the reader's role covers; null means the whole workspace. */
@@ -180,41 +189,78 @@ export class WorkloadService {
         ? { id: { in: resolvedPolicy.workloadIncludedStatusIds } }
         : { status: { category: { in: includedCategories } } };
 
-    const tasks = await this.prisma.task.findMany({
-      where: {
-        workspaceId,
-        deletedAt: null,
-        isArchived: false,
-        ...(resolvedPolicy.workloadIncludeSubtasks ? {} : { parentTaskId: null }),
-        ...(resolvedPolicy.workloadIncludedStatusIds?.length
-          ? { statusId: { in: resolvedPolicy.workloadIncludedStatusIds } }
-          : statusFilter),
-        ...(query.projectId ? { projectId: query.projectId } : {}),
-        ...(limit
-          ? {
+    // PHX-004: the same read predicate as the task list (TASK_READ scope + project boundary,
+    // projectless tasks by their own scope policy) is applied to every row before estimates,
+    // logged time, counts or per-person totals are summed. Missing read context fails closed.
+    const readContext = this.projectAccess
+      ? await resolveTaskReadContext(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess },
+          userId,
+          workspaceId,
+          { permission: PermissionKey.TASK_READ },
+        )
+      : null;
+    const readScope = readContext?.readScope ?? PermissionScope.NO_ACCESS;
+    const accessibleProjectIds = readContext?.accessibleProjectIds ?? [];
+
+    const candidateTasks =
+      readScope === PermissionScope.NO_ACCESS
+        ? []
+        : await this.prisma.task.findMany({
+            where: {
+              workspaceId,
+              deletedAt: null,
+              isArchived: false,
+              ...(resolvedPolicy.workloadIncludeSubtasks ? {} : { parentTaskId: null }),
+              ...(resolvedPolicy.workloadIncludedStatusIds?.length
+                ? { statusId: { in: resolvedPolicy.workloadIncludedStatusIds } }
+                : statusFilter),
+              // An empty project filter (or no accessible project) must not broaden scope: the
+              // explicit filter is intersected with accessible projects, projectless tasks excepted.
+              ...(query.projectId ? { projectId: query.projectId } : {}),
               AND: [
-                limit.projectIds
-                  ? { projectId: { in: limit.projectIds } }
-                  : { assignments: { some: { userId: { in: limit.userIds } } } },
+                { OR: [{ projectId: null }, { projectId: { in: accessibleProjectIds } }] },
+                ...(limit
+                  ? [
+                      limit.projectIds
+                        ? { projectId: { in: limit.projectIds } }
+                        : { assignments: { some: { userId: { in: limit.userIds } } } },
+                    ]
+                  : []),
+                ...(query.departmentId
+                  ? [
+                      {
+                        OR: [
+                          { departmentId: query.departmentId },
+                          { departments: { some: { departmentId: query.departmentId } } },
+                        ],
+                      },
+                    ]
+                  : []),
               ],
-            }
-          : {}),
-        ...(query.departmentId
-          ? {
-              OR: [
-                { departmentId: query.departmentId },
-                { departments: { some: { departmentId: query.departmentId } } },
-              ],
-            }
-          : {}),
-      },
-      include: {
-        assignments: { select: { userId: true } },
-        departments: { select: { departmentId: true } },
-        timeEntries: { where: { deletedAt: null }, select: { durationSeconds: true } },
-        status: { select: { id: true, name: true, color: true, category: true } },
-      },
-    });
+            },
+            include: {
+              assignments: { select: { userId: true } },
+              departments: { select: { departmentId: true } },
+              watchers: { select: { userId: true } },
+              parentTask: { select: TASK_READ_PARENT_SELECT },
+              timeEntries: { where: { deletedAt: null }, select: { durationSeconds: true } },
+              status: { select: { id: true, name: true, color: true, category: true } },
+            },
+          });
+
+    const tasks = readContext
+      ? candidateTasks.filter((task) =>
+          isTaskEligibleForReadScope({
+            task,
+            userId,
+            readScope: readContext.readScope,
+            myDeptSet: readContext.myDeptSet,
+            teamReportUserSet: readContext.teamReportUserSet,
+            accessibleProjectSet: readContext.accessibleProjectSet,
+          }),
+        )
+      : [];
 
     const calendars = await this.prisma.workingCalendar.findMany({ where: { workspaceId } });
     const defaultCal = calendars.find((c) => !c.userId) || { dailyCapacityMinutes: 480 };

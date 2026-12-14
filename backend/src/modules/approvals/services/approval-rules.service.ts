@@ -451,7 +451,7 @@ export class ApprovalRulesService {
   async select(ctx: TaskContext, checkpoint: Checkpoint, o: { key?: string; workflowId?: string; explicit?: boolean; db?: Db; draft?: { id: string; name: string; def: RuleDefinition } } = {}): Promise<Selection> {
     const db = o.db || this.prisma;
     const settings = await this.context.settings(ctx.workspaceId, db);
-    const fields = await this.context.fields(ctx.workspaceId);
+    const fields = await this.context.fields(ctx.workspaceId, false, db);
     const rules = (await this.published(ctx.workspaceId, db)).map((r) => ({ ...r, version: r.version as any }));
     if (o.draft) {
       const at = rules.findIndex((r) => r.row.id === o.draft!.id);

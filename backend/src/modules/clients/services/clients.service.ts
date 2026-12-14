@@ -1,5 +1,6 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { BadRequestException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { refreshSignOffsOfClient } from './client-signoff.helper';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -258,6 +259,7 @@ export class ClientsService {
         where: { clientId, workspaceId, status: 'ACTIVE' },
         data: { status: 'SUSPENDED' },
       });
+      await refreshSignOffsOfClient(this.prisma, clientId);
     }
 
     await this.audit.logEvent({
@@ -328,6 +330,7 @@ export class ClientsService {
       where: { clientId, contactId },
       data: { status: 'REVOKED' },
     });
+    await refreshSignOffsOfClient(this.prisma, clientId);
 
     await this.prisma.clientContact.update({
       where: { id: contactId },

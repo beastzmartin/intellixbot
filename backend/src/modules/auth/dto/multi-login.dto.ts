@@ -307,7 +307,18 @@ export class GoogleNativeDto extends ClientFields {
   @MaxLength(4096)
   idToken!: string;
 
-  @ApiPropertyOptional({ description: 'Optional OIDC nonce used by mobile client' })
+  @ApiPropertyOptional({
+    description: 'Required to sign in: challengeToken from POST /auth/google/native/start',
+  })
+  @IsString()
+  @MaxLength(256)
+  @IsOptional()
+  challengeToken?: string;
+
+  @ApiPropertyOptional({
+    description: 'Ignored. The expected nonce is the one the server issued with the challenge.',
+    deprecated: true,
+  })
   @IsString()
   @MaxLength(256)
   @IsOptional()

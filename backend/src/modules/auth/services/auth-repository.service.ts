@@ -681,6 +681,53 @@ export class AuthRepository {
     );
   }
 
+  /**
+   * PHX-017: exactly one caller may replace a challenge. The resend time and the age limit are part of the write,
+   * so parallel retries cannot each send a code. A consumed or already replaced challenge is never claimed.
+   */
+  claimChallengeForResend(id: string, maxAgeMs: number): Promise<boolean> {
+    const now = new Date();
+    const oldest = new Date(now.getTime() - maxAgeMs);
+    return this.run(
+      async () => {
+        const res = await this.prisma.otpChallenge.updateMany({
+          where: {
+            id,
+            status: { notIn: ['CONSUMED', 'INVALIDATED'] },
+            resendAvailableAt: { lte: now },
+            createdAt: { gte: oldest },
+          },
+          data: { status: 'INVALIDATED', invalidatedAt: now },
+        });
+        return res.count === 1;
+      },
+      () => {
+        const c = mem.challenges.get(id);
+        if (!c || ['CONSUMED', 'INVALIDATED'].includes(c.status)) return false;
+        if (c.resendAvailableAt > now || c.createdAt < oldest) return false;
+        c.status = 'INVALIDATED';
+        c.invalidatedAt = now;
+        return true;
+      },
+    );
+  }
+
+  /** Records the delivery result, unless the challenge was used or replaced while the provider answered. */
+  async markChallengeSubmitted(
+    id: string,
+    data: { status: string; providerMessageId: string | null },
+  ): Promise<void> {
+    await this.run(
+      async () => {
+        await this.prisma.otpChallenge.updateMany({ where: { id, status: 'PENDING_SEND' }, data });
+      },
+      () => {
+        const c = mem.challenges.get(id);
+        if (c?.status === 'PENDING_SEND') Object.assign(c, data);
+      },
+    );
+  }
+
   /** Atomically spends one verification attempt *before* the code is compared. */
   spendChallengeAttempt(id: string, maxAttempts: number): Promise<boolean> {
     return this.run(

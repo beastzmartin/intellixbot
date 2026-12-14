@@ -219,6 +219,8 @@ export interface TaskItem {
   requiresClientApproval?: boolean;
   clientApprovalStatus?: string;
   requiresApproval?: boolean;
+  /** 'CREATION' while the task itself waits for approval: nobody can start, finish or book time on it */
+  approvalHold?: string | null;
   approvalStatus?: string;
   approvalWorkflowId?: string | null;
   approvalRequestId?: string | null;
@@ -310,6 +312,8 @@ export interface TaskActionCapabilities {
   canApproveTask: boolean;
   canSubmitProof: boolean;
   canReviewProof: boolean;
+  /** Whether the stored proof, location and client sign-off rules may be changed */
+  canChangeCompletionRules?: boolean;
 }
 
 export interface CreateUnifiedTaskPayload {
@@ -860,6 +864,8 @@ export const tasksApi = {
     includeSubtasks?: boolean;
     includeChecklists?: boolean;
     includeAssignees?: boolean;
+    /** Names one copy: sending the same request again returns that copy instead of making another */
+    idempotencyKey?: string;
   }): Promise<TaskItem> => {
     return apiClient<TaskItem>(`/tasks/${id}/duplicate`, {
       method: 'POST',

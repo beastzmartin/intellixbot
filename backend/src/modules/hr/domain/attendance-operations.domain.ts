@@ -1,5 +1,7 @@
 import * as crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import * as ExcelJS from 'exceljs';
+import { dec, decToNum, roundDec } from '../../../common/utils/decimal.util';
 import { localDateTimeInTzToUtc } from '../../hrms/domain/workforce-calculator';
 import {
   DEFAULT_MAKER_CHECKER_CONFIG,
@@ -379,7 +381,7 @@ export function buildBeforeAfterDiff(
   before: AttendanceComparisonState,
   after: AttendanceComparisonState,
 ): BeforeAfterDiffResult {
-  const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+  const round2 = (n: number) => roundDec(n, 2).toNumber();
   const payrollDelta =
     before.payrollImpactEstimate && after.payrollImpactEstimate
       ? round2(after.payrollImpactEstimate.estimatedPay - before.payrollImpactEstimate.estimatedPay)
@@ -399,7 +401,7 @@ export function buildBeforeAfterDiff(
       earlyLeaveMinutesDelta: after.earlyLeaveMinutes - before.earlyLeaveMinutes,
       undertimeMinutesDelta: after.undertimeMinutes - before.undertimeMinutes,
       overtimeMinutesDelta: after.overtimeMinutes - before.overtimeMinutes,
-      payableUnitsDelta: round2(after.payableUnits - before.payableUnits),
+      payableUnitsDelta: roundDec(dec(after.payableUnits).minus(dec(before.payableUnits)), 4).toNumber(),
       payrollImpactDelta: payrollDelta,
     },
   };
@@ -412,7 +414,7 @@ export function computeAttendanceStateHash(record: {
   checkOutAt?: Date | string | null;
   workMinutes?: number | null;
   overtimeMinutes?: number | null;
-  payableUnits?: number | null;
+  payableUnits?: Prisma.Decimal.Value | number | null;
   discrepancyStatus?: string | null;
   discrepancyCode?: string | null;
   periodLockedAt?: Date | string | null;
@@ -433,7 +435,7 @@ export function computeAttendanceStateHash(record: {
         checkOutAt: normDate(record.checkOutAt),
         workMinutes: Number(record.workMinutes || 0),
         overtimeMinutes: Number(record.overtimeMinutes || 0),
-        payableUnits: Number(record.payableUnits ?? 0),
+        payableUnits: decToNum(record.payableUnits, 4),
         discrepancyStatus: record.discrepancyStatus || 'NONE',
         discrepancyCode: record.discrepancyCode || null,
         periodLockedAt: normDate(record.periodLockedAt),

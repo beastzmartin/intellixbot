@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional, Inject, forwardRef } from '@nestjs/common';
 import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -13,6 +14,7 @@ import {
   isTaskEligibleForReadScope,
   resolveTaskReadContext,
 } from '../../tasks/services/task-read-policy.helper';
+import { resolveVisibleEmployeeUserIds } from '../../hr/services/employee-scope.helper';
 import {
   StartTimerDto,
   StopTimerDto,
@@ -22,12 +24,57 @@ import {
 } from '../dto/time-tracking.dto';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 
+/** WHERE fragment matching every entry except those a reviewer approved (see assertNotApprovedByReviewer). */
+const NOT_APPROVED_BY_REVIEWER: Prisma.TimeEntryWhereInput = {
+  NOT: { approvalStatus: 'APPROVED', approvedAt: { not: null } },
+};
+
 @Injectable()
 export class TimeTrackingService {
   @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
   @Optional() @Inject(forwardRef(() => ProjectAccessService)) private readonly projectAccess?: ProjectAccessService;
 
   private readonly logger = new Logger(TimeTrackingService.name);
+
+  /**
+   * PHX-009: the people whose time the actor may see under TIME_TRACKING_READ (OWN, TEAM, DEPARTMENT,
+   * or ALL). Returns null for an unrestricted scope. The actor always sees their own entries.
+   */
+  async resolveVisibleTimeUserIds(actorId: string, workspaceId: string): Promise<Set<string> | null> {
+    const scope =
+      typeof this.authz.getEffectiveScope === 'function'
+        ? await this.authz.getEffectiveScope(actorId, PermissionKey.TIME_TRACKING_READ, { workspaceId })
+        : PermissionScope.NO_ACCESS;
+    const visible = await resolveVisibleEmployeeUserIds(this.prisma, actorId, workspaceId, scope, this.devStore);
+    return visible === null ? null : new Set([...visible, actorId]);
+  }
+
+  /**
+   * PHX-009: only an entry a reviewer approved is locked. Timers and manual entries that need no review are
+   * stored as APPROVED with no `approvedAt`; their authors may still correct them.
+   */
+  private assertNotApprovedByReviewer(
+    entry: { approvalStatus: string; approvedAt: Date | null },
+    action: 'edited' | 'deleted',
+  ): void {
+    if (entry.approvalStatus !== 'APPROVED' || !entry.approvedAt) return;
+    throw new ConflictException({
+      code: 'TIME_ENTRY_LOCKED',
+      message: `This time entry was approved by a reviewer and can no longer be ${action}.`,
+    });
+  }
+
+  /** Throws when the entry's author is outside the actor's time-reporting scope. */
+  private async assertTimeEntryAuthorVisible(actorId: string, workspaceId: string, authorUserId: string): Promise<void> {
+    if (authorUserId === actorId) return;
+    const visible = await this.resolveVisibleTimeUserIds(actorId, workspaceId);
+    if (visible !== null && !visible.has(authorUserId)) {
+      throw new ForbiddenException({
+        code: 'TIME_ENTRY_ACCESS_DENIED',
+        message: 'You cannot access time entries outside your authorized scope.',
+      });
+    }
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -179,7 +226,7 @@ export class TimeTrackingService {
       throw new ForbiddenException({ code: 'TIME_TRACKING_DISABLED', message: 'Time tracking is disabled in this workspace.' });
     }
 
-    if (task.approvalHold === 'CREATION') {
+    if (task.approvalHold === 'CREATION' || (await this.approvalGate?.holdOf(task.id, undefined, task)) === 'CREATION') {
       throw new ConflictException({
         code: 'APPROVAL_PENDING',
         message: 'Time cannot be tracked until task creation is approved.',
@@ -582,7 +629,7 @@ export class TimeTrackingService {
     if (policy.timeTrackingEnabled === false) {
       throw new ForbiddenException({ code: 'TIME_TRACKING_DISABLED', message: 'Time tracking is disabled in this workspace.' });
     }
-    if (task.approvalHold === 'CREATION') {
+    if (task.approvalHold === 'CREATION' || (await this.approvalGate?.holdOf(task.id, undefined, task)) === 'CREATION') {
       throw new ConflictException({
         code: 'APPROVAL_PENDING',
         message: 'Time cannot be logged until task creation is approved.',
@@ -657,6 +704,9 @@ export class TimeTrackingService {
       },
     );
 
+    await this.assertTimeEntryAuthorVisible(userId, entry.workspaceId, entry.userId);
+    this.assertNotApprovedByReviewer(entry, 'edited');
+
     const policy = await this.getTimePolicy(entry.workspaceId);
     const canApproveDirectly =
       entry.userId !== userId &&
@@ -685,8 +735,10 @@ export class TimeTrackingService {
 
     const needsApproval = policy.requireApprovalForManualEdits && !canApproveDirectly;
 
-    const updated = await this.prisma.timeEntry.update({
-      where: { id: entryId },
+    // Conditional write: the approved lock is part of the WHERE clause, so an approval that lands
+    // after the read above wins and this edit changes nothing.
+    const written = await this.prisma.timeEntry.updateMany({
+      where: { id: entryId, workspaceId: entry.workspaceId, deletedAt: null, ...NOT_APPROVED_BY_REVIEWER },
       data: {
         ...(dto.durationSeconds !== undefined ? { durationSeconds: dto.durationSeconds } : {}),
         ...(dto.startedAt !== undefined ? { startedAt: new Date(dto.startedAt) } : {}),
@@ -695,7 +747,20 @@ export class TimeTrackingService {
         ...(dto.isBillable !== undefined ? { isBillable: dto.isBillable } : {}),
         revisionHistory: JSON.stringify(history),
         approvalStatus: needsApproval ? 'PENDING_APPROVAL' : 'APPROVED',
+        // An edit starts a new review: an earlier (rejected) decision no longer describes this entry.
+        approvedById: null,
+        approvedAt: null,
+        rejectionReason: null,
       },
+    });
+    if (written.count === 0) {
+      throw new ConflictException({
+        code: 'TIME_ENTRY_LOCKED',
+        message: 'This time entry was approved while you were editing it and can no longer be changed.',
+      });
+    }
+    const updated = await this.prisma.timeEntry.findUniqueOrThrow({
+      where: { id: entryId },
       include: {
         user: { select: { id: true, displayName: true, avatarUrl: true } },
       },
@@ -752,6 +817,7 @@ export class TimeTrackingService {
       entry.task,
       { permission: canApprove ? PermissionKey.TIME_TRACKING_APPROVE : PermissionKey.TIME_TRACKING_MANAGE },
     );
+    await this.assertTimeEntryAuthorVisible(userId, entry.workspaceId, entry.userId);
 
     if (entry.userId === userId) {
       const policy = await this.getTimePolicy(entry.workspaceId);
@@ -766,8 +832,9 @@ export class TimeTrackingService {
       }
     }
 
-    const updated = await this.prisma.timeEntry.update({
-      where: { id: entryId },
+    // Only a pending entry can be decided; the condition is part of the write so two decisions cannot both land.
+    const decided = await this.prisma.timeEntry.updateMany({
+      where: { id: entryId, workspaceId: entry.workspaceId, deletedAt: null, approvalStatus: 'PENDING_APPROVAL' },
       data: {
         approvalStatus: dto.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
         approvedById: userId,
@@ -775,8 +842,14 @@ export class TimeTrackingService {
         rejectionReason: dto.decision === 'REJECT' ? dto.rejectionReason || null : null,
       },
     });
+    if (decided.count === 0) {
+      throw new ConflictException({
+        code: 'TIME_ENTRY_NOT_PENDING',
+        message: 'This time entry is no longer pending approval.',
+      });
+    }
 
-    return updated;
+    return this.prisma.timeEntry.findUniqueOrThrow({ where: { id: entryId } });
   }
 
   /**
@@ -794,7 +867,10 @@ export class TimeTrackingService {
         devTask,
         { permission: PermissionKey.TIME_TRACKING_READ },
       );
-      return (this.devStore.timeEntries.get(taskId) || []).filter((e) => !e.deletedAt);
+      const devVisible = await this.resolveVisibleTimeUserIds(userId, devTask.workspaceId);
+      return (this.devStore.timeEntries.get(taskId) || []).filter(
+        (e) => !e.deletedAt && (devVisible === null || devVisible.has(e.userId)),
+      );
     }
 
     try {
@@ -823,13 +899,17 @@ export class TimeTrackingService {
         { permission: PermissionKey.TIME_TRACKING_READ },
       );
 
-      return await this.prisma.timeEntry.findMany({
+      const rows = await this.prisma.timeEntry.findMany({
         where: { taskId, deletedAt: null },
         include: {
           user: { select: { id: true, displayName: true, avatarUrl: true } },
         },
         orderBy: { startedAt: 'desc' },
       });
+      // PHX-009: task readability is necessary but not sufficient; other people's entries follow the
+      // actor's TIME_TRACKING_READ scope (OWN, TEAM, DEPARTMENT or ALL).
+      const visibleUserIds = await this.resolveVisibleTimeUserIds(userId, task.workspaceId);
+      return visibleUserIds === null ? rows : rows.filter((row) => visibleUserIds.has(row.userId));
     } catch (err: any) {
       if (err instanceof NotFoundException || err instanceof ForbiddenException) throw err;
       if (this.devStore?.isDevModeActive()) return [];
@@ -885,7 +965,10 @@ export class TimeTrackingService {
       take: 200,
     });
 
+    // PHX-009: entries of people outside the actor's TIME_TRACKING_READ scope are excluded before any total is built.
+    const visibleUserIds = await this.resolveVisibleTimeUserIds(userId, workspaceId);
     return rows.filter((entry) => {
+      if (visibleUserIds !== null && !visibleUserIds.has(entry.userId)) return false;
       if (!entry.task) return entry.userId === userId;
       return isTaskEligibleForReadScope({
         task: entry.task,
@@ -935,10 +1018,20 @@ export class TimeTrackingService {
       },
     );
 
-    await this.prisma.timeEntry.update({
-      where: { id: entryId },
+    await this.assertTimeEntryAuthorVisible(userId, entry.workspaceId, entry.userId);
+    this.assertNotApprovedByReviewer(entry, 'deleted');
+
+    // Conditional write: approval after the read above blocks the deletion in the same statement.
+    const removed = await this.prisma.timeEntry.updateMany({
+      where: { id: entryId, workspaceId: entry.workspaceId, deletedAt: null, ...NOT_APPROVED_BY_REVIEWER },
       data: { deletedAt: new Date() },
     });
+    if (removed.count === 0) {
+      throw new ConflictException({
+        code: 'TIME_ENTRY_LOCKED',
+        message: 'This time entry was approved while you were deleting it and can no longer be removed.',
+      });
+    }
 
     return { success: true, message: 'Time entry deleted.' };
   }

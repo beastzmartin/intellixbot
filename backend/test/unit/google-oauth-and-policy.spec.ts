@@ -189,7 +189,7 @@ describe('Google Sign-In', () => {
           name: 'Mobile User',
           picture: 'https://lh3.googleusercontent.com/avatar.png',
         }),
-        nonce: 'n',
+        challengeToken: 'native-challenge',
         clientPlatform: 'ANDROID',
       },
       meta,
@@ -207,6 +207,27 @@ describe('Google Sign-In', () => {
       }),
       LoginMethod.GOOGLE,
     );
+  });
+
+  it('signs a native client in only with its own single-use challenge (PHX-017)', async () => {
+    const good = { email: 'mobile@example.com', email_verified: true, name: 'M' };
+    // No challenge: refused even though Google signed the token
+    expect(await codeOf(google().svc.nativeLogin({ idToken: token(good) }, meta))).toBe(
+      'GOOGLE_CHALLENGE_INVALID',
+    );
+    // The token was issued for another session's nonce, or carries none
+    for (const nonce of ['other-session', undefined]) {
+      expect(
+        await codeOf(
+          google().svc.nativeLogin({ idToken: token({ ...good, nonce }), challengeToken: 'c' }, meta),
+        ),
+      ).toBe('GOOGLE_SIGN_IN_FAILED');
+    }
+    // The same token and challenge cannot be used twice
+    const { svc } = google();
+    const input = { idToken: token(good), challengeToken: 'c' };
+    expect(await codeOf(svc.nativeLogin(input, meta))).toBe('OK');
+    expect(await codeOf(svc.nativeLogin(input, meta))).toBe('GOOGLE_CHALLENGE_INVALID');
   });
 
   it('refuses unverified Google emails and sends new people to registration', async () => {

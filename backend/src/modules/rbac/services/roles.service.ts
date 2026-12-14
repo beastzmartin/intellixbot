@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   BadRequestException, Optional } from '@nestjs/common';
 import { memberTypeForRole, SCOPED_ACCOUNT_PERMISSIONS } from '../../people/people.constants';
+import { RESTRICTED_MEMBER_TYPES, SCOPED_MEMBER_TYPES, isRestrictedMemberType } from '../../people/member-types';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuthorizationService } from './authorization.service';
 import { CreateRoleDto, RolePermissionConfigDto } from '../dto/create-role.dto';
@@ -75,6 +76,22 @@ export class RolesService {
     return [];
   }
 
+  /**
+   * Key of a custom role. System keys carry meaning of their own (an ADMIN key opens restricted projects and is
+   * exempt from section rules), so a custom role can never take one.
+   */
+  private customRoleKey(dto: { key?: string; name: string }): string {
+    const isSystemKey = (k: string) => k.trim().toUpperCase() in SystemRoleKey;
+    if (dto.key && isSystemKey(dto.key)) {
+      throw new BadRequestException({
+        code: 'ROLE_KEY_RESERVED',
+        message: `The role key '${dto.key}' is reserved for a system role. Choose another key.`,
+      });
+    }
+    const key = dto.key || dto.name.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    return isSystemKey(key) ? `custom_${key}` : key;
+  }
+
   async listOrganizationRoles(userId: string, organizationId: string) {
     await this.authz.assertPermission(userId, PermissionKey.ORGANIZATION_ROLES_READ, {
       organizationId,
@@ -113,21 +130,9 @@ export class RolesService {
       throw new BadRequestException('One or more specified permissions are invalid.');
     }
 
-    const creatorPermissions = await this.authz.getUserEffectivePermissions(userId, {
-      organizationId,
-    });
-    const creatorPermSet = new Set(creatorPermissions);
+    await this.authz.assertCanDelegateOrganizationPermissions(userId, organizationId, configs);
 
-    for (const c of configs) {
-      if (c.granted && !creatorPermSet.has(c.key)) {
-        throw new ForbiddenException({
-          code: 'PERMISSION_DELEGATION_DENIED',
-          message: `You cannot create a role with permission '${c.key}' because you do not hold it yourself.`,
-        });
-      }
-    }
-
-    const key = dto.key || dto.name.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    const key = this.customRoleKey(dto);
     const permByKey = new Map(permissions.map((p) => [p.key, p.id]));
 
     const role = await this.prisma.$transaction(async (tx) => {
@@ -200,19 +205,7 @@ export class RolesService {
 
     const configs = this.normalizePermissionConfigs(dto.permissions, dto.permissionConfigs);
     if (configs.length > 0) {
-      const creatorPermissions = await this.authz.getUserEffectivePermissions(userId, {
-        organizationId,
-      });
-      const creatorPermSet = new Set(creatorPermissions);
-
-      for (const c of configs) {
-        if (c.granted && !creatorPermSet.has(c.key)) {
-          throw new ForbiddenException({
-            code: 'PERMISSION_DELEGATION_DENIED',
-            message: `You cannot grant permission '${c.key}' because you do not hold it yourself.`,
-          });
-        }
-      }
+      await this.authz.assertCanDelegateOrganizationPermissions(userId, organizationId, configs);
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -243,6 +236,9 @@ export class RolesService {
 
       return res;
     });
+
+    // Organization roles grant inherited rights in every workspace of the organization (PHX-016)
+    await this.authz.invalidateOrganizationCache?.(organizationId, undefined, userId, 'ROLE_UPDATED');
 
     await this.audit.logEvent({
       userId,
@@ -355,7 +351,7 @@ export class RolesService {
 
     await this.authz.assertCanDelegatePermissions(userId, workspaceId, configs);
 
-    const baseKey = dto.key || dto.name.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    const baseKey = this.customRoleKey(dto);
     const existingWithKey = await this.prisma.role.findFirst({
       where: { workspaceId, key: baseKey, scope: 'WORKSPACE' },
     });
@@ -606,17 +602,15 @@ export class RolesService {
       throw new NotFoundException('Source role not found.');
     }
 
-    // Strip owner-only permissions when cloning OWNER
+    // Owner-only permissions never leave the OWNER role. Explicit denials are copied as denials.
     const cloneablePerms = (source.permissions as any[]).filter(
-      (rp) =>
-        rp.granted !== false &&
-        !OWNER_ONLY_PERMISSIONS.includes(rp.permission.key as PermissionKey),
+      (rp) => !OWNER_ONLY_PERMISSIONS.includes(rp.permission.key as PermissionKey),
     );
 
     const configs = cloneablePerms.map((rp) => ({
       key: rp.permission.key,
       scope: (rp.scope as PermissionScope) || PermissionScope.ALL,
-      granted: true,
+      granted: rp.granted !== false,
     }));
 
     await this.authz.assertCanDelegatePermissions(userId, workspaceId, configs);
@@ -643,7 +637,7 @@ export class RolesService {
             roleId: created.id,
             permissionId: rp.permissionId,
             scope: rp.scope || PermissionScope.ALL,
-            granted: true,
+            granted: rp.granted !== false,
           },
         });
       }
@@ -678,13 +672,31 @@ export class RolesService {
     if (!role) {
       throw new NotFoundException('Workspace role override not found.');
     }
+    if (role.key === SystemRoleKey.OWNER) {
+      throw new ForbiddenException({
+        code: 'OWNER_ROLE_PROTECTED',
+        message: 'The Workspace Owner role is strictly protected and cannot be modified.',
+      });
+    }
 
     const defaultKeys =
       WORKSPACE_ROLE_PERMISSIONS[role.key as SystemRoleKey] ||
       WORKSPACE_ROLE_PERMISSIONS[SystemRoleKey.MEMBER];
 
+    // A reset hands out the default grants, so it needs the same authority as granting them one by one
+    const grantableKeys = defaultKeys.filter((k) => !OWNER_ONLY_PERMISSIONS.includes(k));
+    await this.authz.assertCanDelegatePermissions(
+      userId,
+      workspaceId,
+      grantableKeys.map((k) => ({
+        key: k,
+        scope: getDefaultRolePermissionScope(role.key, k),
+        granted: true,
+      })),
+    );
+
     const perms = await this.prisma.permission.findMany({
-      where: { key: { in: defaultKeys } },
+      where: { key: { in: grantableKeys } },
     });
 
     await this.prisma.$transaction(async (tx) => {
@@ -741,7 +753,6 @@ export class RolesService {
       throw new BadRequestException('The selected role does not belong to this workspace.');
     }
     const memberType = memberTypeForRole(role?.key);
-    const restricted = ['GUEST', 'PROJECT_COLLABORATOR'];
     const isOwner = workspace.ownerId === userId;
     const updated = await this.prisma.workspaceMembership.updateMany({
       where: {
@@ -750,9 +761,10 @@ export class RolesService {
         userId: { notIn: [workspace.ownerId, userId] },
         // Only the owner manages administrators; guests change type through conversion
         ...(isOwner ? {} : { role: { key: { not: 'ADMIN' } } }),
-        memberType: restricted.includes(memberType || '')
-          ? { in: restricted }
-          : { notIn: restricted },
+        // and external clients never take a workspace role here
+        memberType: SCOPED_MEMBER_TYPES.includes(memberType || '')
+          ? { in: [...SCOPED_MEMBER_TYPES] }
+          : { notIn: [...RESTRICTED_MEMBER_TYPES] },
       },
       data: { roleId, ...(memberType ? { memberType, accountType: null } : {}) },
     });
@@ -859,6 +871,34 @@ export class RolesService {
     };
   }
 
+  /**
+   * Removing a personal DENY hands the role's grant back to the member, which is a grant like any other: the
+   * person removing it must be able to give that permission themselves.
+   */
+  private liftedDenials(
+    membership: { role?: any; permissionOverrides?: any[] },
+    next: Array<{ permissionKey: string; effect: string }>,
+  ): Array<{ key: string; scope: PermissionScope; granted: boolean }> {
+    const stillDenied = new Set(next.filter((o) => o.effect === 'DENY').map((o) => o.permissionKey));
+    const lifted = new Set(
+      (membership.permissionOverrides || [])
+        .filter((o) => o.effect === 'DENY' && !stillDenied.has(o.permission?.key))
+        .map((o) => o.permission?.key),
+    );
+    return (membership.role?.permissions || [])
+      .filter(
+        (rp: any) =>
+          rp.granted !== false &&
+          lifted.has(rp.permission?.key) &&
+          !OWNER_ONLY_PERMISSIONS.includes(rp.permission.key as PermissionKey),
+      )
+      .map((rp: any) => ({
+        key: rp.permission.key,
+        scope: (rp.scope as PermissionScope) || PermissionScope.ALL,
+        granted: true,
+      }));
+  }
+
   async setMemberPermissionOverrides(
     userId: string,
     workspaceId: string,
@@ -871,7 +911,11 @@ export class RolesService {
 
     const membership = await this.prisma.workspaceMembership.findFirst({
       where: { id: memberId, workspaceId },
-      include: { workspace: true },
+      include: {
+        workspace: true,
+        role: { include: { permissions: { include: { permission: true } } } },
+        permissionOverrides: { include: { permission: true } },
+      },
     });
 
     if (!membership) {
@@ -891,7 +935,7 @@ export class RolesService {
         message: 'You cannot change your own permissions.',
       });
     }
-    if (['GUEST', 'PROJECT_COLLABORATOR'].includes(membership.memberType)) {
+    if (isRestrictedMemberType(membership.memberType)) {
       const blocked = dto.overrides.find(
         (o) => o.effect === 'ALLOW' && !SCOPED_ACCOUNT_PERMISSIONS.test(o.permissionKey),
       );
@@ -919,7 +963,10 @@ export class RolesService {
         scope: o.scope || PermissionScope.ALL,
         granted: true,
       }));
-    await this.authz.assertCanDelegatePermissions(userId, workspaceId, allowItems);
+    await this.authz.assertCanDelegatePermissions(userId, workspaceId, [
+      ...allowItems,
+      ...this.liftedDenials(membership, dto.overrides),
+    ]);
 
     const permByKey = new Map(perms.map((p) => [p.key, p.id]));
 

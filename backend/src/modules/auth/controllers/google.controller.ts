@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import {
   Body,
   Controller,
@@ -54,7 +55,7 @@ export class GoogleController {
   private stateCookie(res: Response, state: string): void {
     res.cookie(STATE_COOKIE, state, {
       httpOnly: true,
-      secure: !['development', 'test'].includes(process.env.NODE_ENV || 'development'),
+      secure: !isLocalRuntime(),
       sameSite: 'lax',
       path: '/api/v1/auth/google',
       maxAge: 600_000,
@@ -103,6 +104,17 @@ export class GoogleController {
       return { ...result, tokens: publicTokens(result.tokens, opts.clientPlatform) };
     }
     return result;
+  }
+
+  @Post('native/start')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Begin Native Google Sign-In',
+    description:
+      'Returns a nonce for the Google SDK and a challenge token the app keeps and sends with the ID token. Single use, valid for 10 minutes.',
+  })
+  startNative() {
+    return this.google.startNative();
   }
 
   @Post('native')

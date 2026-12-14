@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Download, FileSpreadsheet, Upload, AlertTriangle } from 'lucide-react';
 import { hrApi } from '@/lib/api/hr.api';
+import { triggerBrowserBlobDownload } from '@/lib/api/client';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
@@ -156,23 +157,13 @@ export function ImportWizardPanel({ workspaceId, canEdit, onSuccess, onError }: 
     }
   };
 
-  const downloadWithAuth = async (urlPath: string, downloadName: string) => {
+  const runAuthenticatedDownload = async (
+    fetcher: () => Promise<{ blob: Blob; filename?: string }>,
+    fallbackName: string,
+  ) => {
     try {
-      const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') || '' : '';
-      const base = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
-      const resp = await fetch(`${base}${urlPath}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (!resp.ok) throw new Error('Download failed');
-      const blob = await resp.blob();
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = objUrl;
-      a.download = downloadName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(objUrl);
+      const { blob, filename } = await fetcher();
+      triggerBrowserBlobDownload(blob, filename || fallbackName);
     } catch (err: any) {
       onError(err?.message || 'Unable to download file.');
     }
@@ -198,7 +189,10 @@ export function ImportWizardPanel({ workspaceId, canEdit, onSuccess, onError }: 
                 size="sm"
                 variant="outline"
                 onClick={() =>
-                  downloadWithAuth(`/workspaces/${workspaceId}/attendance/import/template?format=xlsx`, 'attendance-import-template.xlsx')
+                  runAuthenticatedDownload(
+                    () => hrApi.downloadAttendanceImportTemplate(workspaceId, 'xlsx'),
+                    'attendance-import-template.xlsx',
+                  )
                 }
               >
                 <Download className="h-3.5 w-3.5 mr-1.5" />
@@ -209,7 +203,10 @@ export function ImportWizardPanel({ workspaceId, canEdit, onSuccess, onError }: 
                 size="sm"
                 variant="outline"
                 onClick={() =>
-                  downloadWithAuth(`/workspaces/${workspaceId}/attendance/import/template?format=csv`, 'attendance-import-template.csv')
+                  runAuthenticatedDownload(
+                    () => hrApi.downloadAttendanceImportTemplate(workspaceId, 'csv'),
+                    'attendance-import-template.csv',
+                  )
                 }
               >
                 <Download className="h-3.5 w-3.5 mr-1.5" />
@@ -454,7 +451,10 @@ export function ImportWizardPanel({ workspaceId, canEdit, onSuccess, onError }: 
                         size="sm"
                         variant="ghost"
                         onClick={() =>
-                          downloadWithAuth(`/workspaces/${workspaceId}/attendance/import/batches/${b.id}/errors?format=csv`, `import-report-${b.id.slice(0, 8)}.csv`)
+                          runAuthenticatedDownload(
+                            () => hrApi.downloadImportBatchErrors(workspaceId, b.id, 'csv'),
+                            `import-report-${b.id.slice(0, 8)}.csv`,
+                          )
                         }
                       >
                         CSV
@@ -464,7 +464,10 @@ export function ImportWizardPanel({ workspaceId, canEdit, onSuccess, onError }: 
                         size="sm"
                         variant="ghost"
                         onClick={() =>
-                          downloadWithAuth(`/workspaces/${workspaceId}/attendance/import/batches/${b.id}/errors?format=xlsx`, `import-report-${b.id.slice(0, 8)}.xlsx`)
+                          runAuthenticatedDownload(
+                            () => hrApi.downloadImportBatchErrors(workspaceId, b.id, 'xlsx'),
+                            `import-report-${b.id.slice(0, 8)}.xlsx`,
+                          )
                         }
                       >
                         XLSX

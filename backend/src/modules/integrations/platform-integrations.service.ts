@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../config/runtime-mode';
 import {
   BadRequestException,
   ConflictException,
@@ -1086,7 +1087,7 @@ export class PlatformIntegrationsService {
       } else if (key === 'GOOGLE_CALENDAR_OAUTH') {
         // Google checks the client before the code: invalid_grant proves the ID and secret belong together
         const tokenUrl =
-          process.env.NODE_ENV === 'production'
+          !isLocalRuntime()
             ? 'https://oauth2.googleapis.com/token'
             : process.env.GOOGLE_OAUTH_TOKEN_URL || 'https://oauth2.googleapis.com/token';
         const res = await fetch(tokenUrl, {

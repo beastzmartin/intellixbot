@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { Prisma } from '@prisma/client';
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -90,8 +91,8 @@ export interface ComputedEmployeePeriodMetrics {
   rowHash: string;
 }
 
-function round2(n: number): number {
-  return Math.round((n + Number.EPSILON) * 100) / 100;
+function round2(n: number | Prisma.Decimal.Value): number {
+  return roundDec(n, 2).toNumber();
 }
 
 function canonicalStringify(val: unknown): string {
@@ -525,10 +526,14 @@ export class HrmsAttendancePeriodService {
       }
 
       const compOffDaysEarned = round2(
-        compOffLedgerRows.filter((l) => l.employeeId === emp.id).reduce((s, l) => s + Math.max(0, l.deltaDays), 0),
+        compOffLedgerRows
+          .filter((l) => l.employeeId === emp.id)
+          .reduce((s, l) => s.plus(Prisma.Decimal.max(dec(0), dec(l.deltaDays))), dec(0)),
       );
       const approvedAdjustmentDays = round2(
-        retroRows.filter((r) => r.employeeId === emp.id).reduce((s, r) => s + Number(r.deltaPayableDays || 0), 0),
+        retroRows
+          .filter((r) => r.employeeId === emp.id)
+          .reduce((s, r) => s.plus(dec(r.deltaPayableDays || 0)), dec(0)),
       );
 
       const joinKey = emp.joiningDate ? new Date(emp.joiningDate).toISOString().slice(0, 10) : null;
@@ -536,19 +541,19 @@ export class HrmsAttendancePeriodService {
 
       let activeDaysInPeriod = 0;
       let scheduledDays = 0;
-      let workedOnScheduledDays = 0;
+      let workedOnScheduledDays = dec(0);
       let paidOffsAndHolidays = 0;
       let presentDays = 0;
       let halfDays = 0;
       let wfhDays = 0;
       let onDutyDays = 0;
-      let paidLeaveDays = 0;
-      let unpaidLeaveDays = 0;
+      let paidLeaveDays = dec(0);
+      let unpaidLeaveDays = dec(0);
       let holidayDays = 0;
       let weeklyOffDays = 0;
       let absentDays = 0;
-      let lopDays = 0;
-      let payableDays = 0;
+      let lopDays = dec(0);
+      let payableDays = dec(0);
       let expectedMinutes = 0;
       let totalWorkMinutes = 0;
       let paidBreakMinutes = 0;
@@ -697,15 +702,19 @@ export class HrmsAttendancePeriodService {
           else if (['PRESENT', 'LATE', 'REMOTE'].includes(rec.status)) presentDays += 1;
           else if (rec.status === 'ABSENT') absentDays += 1;
 
-          const pUnits = Number(rec.payableUnits ?? 1);
-          payableDays += pUnits;
+          const pUnits = dec(rec.payableUnits ?? 1);
+          payableDays = payableDays.plus(pUnits);
           if (!isHoliday && !isWeeklyOff) {
-            const pLeaveDay = rec.paidLeaveMinutes ? Math.min(1, rec.paidLeaveMinutes / Math.max(1, recExpectedMins)) : 0;
-            const uLeaveDay = rec.unpaidLeaveMinutes ? Math.min(1, rec.unpaidLeaveMinutes / Math.max(1, recExpectedMins)) : 0;
-            paidLeaveDays += pLeaveDay;
-            unpaidLeaveDays += uLeaveDay;
-            lopDays += Math.max(0, 1 - pUnits);
-            workedOnScheduledDays += Math.max(0, pUnits - pLeaveDay);
+            const pLeaveDay = rec.paidLeaveMinutes
+              ? Prisma.Decimal.min(dec(1), dec(rec.paidLeaveMinutes).dividedBy(Math.max(1, recExpectedMins)))
+              : dec(0);
+            const uLeaveDay = rec.unpaidLeaveMinutes
+              ? Prisma.Decimal.min(dec(1), dec(rec.unpaidLeaveMinutes).dividedBy(Math.max(1, recExpectedMins)))
+              : dec(0);
+            paidLeaveDays = paidLeaveDays.plus(pLeaveDay);
+            unpaidLeaveDays = unpaidLeaveDays.plus(uLeaveDay);
+            lopDays = lopDays.plus(Prisma.Decimal.max(dec(0), dec(1).minus(pUnits)));
+            workedOnScheduledDays = workedOnScheduledDays.plus(Prisma.Decimal.max(dec(0), pUnits.minus(pLeaveDay)));
           }
         } else {
           // Check approved OT request on dates without AttendanceRecord
@@ -733,51 +742,51 @@ export class HrmsAttendancePeriodService {
           if (isHoliday) {
             holidayDays += 1;
             paidOffsAndHolidays += 1;
-            payableDays += 1;
+            payableDays = payableDays.plus(1);
           } else if (isWeeklyOff) {
             weeklyOffDays += 1;
             paidOffsAndHolidays += 1;
-            payableDays += 1;
+            payableDays = payableDays.plus(1);
           } else if (dayOnDuty) {
             onDutyDays += 1;
             presentDays += 1;
-            workedOnScheduledDays += 1;
-            payableDays += 1;
+            workedOnScheduledDays = workedOnScheduledDays.plus(1);
+            payableDays = payableDays.plus(1);
           } else if (dayLeave && !seenFallbackLeaves.has(dk)) {
             seenFallbackLeaves.add(dk);
             const isPaid = dayLeave.leaveTypeConfig ? dayLeave.leaveTypeConfig.isPaid : dayLeave.leaveType !== 'UNPAID';
             const mode = (dayLeave.durationMode || 'FULL_DAY').toUpperCase();
             const rosterShift = explicitRoster?.shiftId ? shiftsById.get(explicitRoster.shiftId) : null;
-            const units = resolveLeaveDurationUnits({
+            const units = dec(resolveLeaveDurationUnits({
               durationMode: mode,
               totalHours: (dayLeave as any).totalHours,
               startTime: (dayLeave as any).startTime,
               endTime: (dayLeave as any).endTime,
               shiftMinWorkMinutes: rosterShift?.minWorkMinutes ?? null,
               standardDailyHours: stdDailyHours,
-            });
+            }));
             if (isPaid) {
-              paidLeaveDays += units;
-              payableDays += mode === 'FULL_DAY' ? 1 : state.features.attendanceModuleSubscribed ? units : 1;
+              paidLeaveDays = paidLeaveDays.plus(units);
+              payableDays = payableDays.plus(mode === 'FULL_DAY' ? dec(1) : state.features.attendanceModuleSubscribed ? units : dec(1));
               if (state.features.attendanceModuleSubscribed && mode !== 'FULL_DAY' && dk <= todayKey) {
-                lopDays += Math.max(0, 1 - units);
+                lopDays = lopDays.plus(Prisma.Decimal.max(dec(0), dec(1).minus(units)));
               }
             } else {
-              unpaidLeaveDays += units;
-              payableDays += Math.max(0, 1 - units);
-              lopDays += units;
+              unpaidLeaveDays = unpaidLeaveDays.plus(units);
+              payableDays = payableDays.plus(Prisma.Decimal.max(dec(0), dec(1).minus(units)));
+              lopDays = lopDays.plus(units);
             }
           } else if (state.features.attendanceModuleSubscribed) {
             if (dk <= todayKey) {
               absentDays += 1;
-              lopDays += 1;
+              lopDays = lopDays.plus(1);
             } else {
-              workedOnScheduledDays += 1;
-              payableDays += 1;
+              workedOnScheduledDays = workedOnScheduledDays.plus(1);
+              payableDays = payableDays.plus(1);
             }
           } else {
-            workedOnScheduledDays += 1;
-            payableDays += 1;
+            workedOnScheduledDays = workedOnScheduledDays.plus(1);
+            payableDays = payableDays.plus(1);
           }
         }
       }
@@ -800,26 +809,26 @@ export class HrmsAttendancePeriodService {
         activeDaysInPeriod: activeDaysInPeriod || calendarDays,
         scheduledWorkingDays: scheduledDays || stdWorkingDays,
         standardWorkingDays: stdWorkingDays,
-        rawCalendarPayableDays: Math.max(0, payableDays),
-        rawLopDays: lopDays,
+        rawCalendarPayableDays: Prisma.Decimal.max(dec(0), payableDays).toNumber(),
+        rawLopDays: lopDays.toNumber(),
         lateDeductionDays: lateRes.lateDeductionDays,
-        workedOnScheduledDays,
-        paidLeaveDays,
+        workedOnScheduledDays: workedOnScheduledDays.toNumber(),
+        paidLeaveDays: paidLeaveDays.toNumber(),
         paidOffsAndHolidays,
       });
-      payableDays = unified.payableDays;
-      lopDays = unified.lopDays;
+      let finalPayableDays = unified.payableDays;
+      let finalLopDays = unified.lopDays;
 
       // Apply manual HrmsPayrollInput overrides when Attendance module isn't authoritative
       const empInput = inputMap.get(emp.id);
       if (empInput && !state.features.attendanceModuleSubscribed) {
         if (empInput.lopDays !== null && empInput.lopDays !== undefined) {
-          lopDays = Number(empInput.lopDays);
-          payableDays = Math.max(0, unified.basisDays - lopDays);
+          finalLopDays = Number(empInput.lopDays);
+          finalPayableDays = round2(Math.max(0, unified.basisDays - finalLopDays));
         }
         if (empInput.payableDays !== null && empInput.payableDays !== undefined) {
-          payableDays = Number(empInput.payableDays);
-          lopDays = Math.max(0, unified.basisDays - payableDays);
+          finalPayableDays = Number(empInput.payableDays);
+          finalLopDays = round2(Math.max(0, unified.basisDays - finalPayableDays));
         }
         if (empInput.paidHours !== null && empInput.paidHours !== undefined) {
           totalWorkMinutes = Math.round(Number(empInput.paidHours) * 60);
@@ -883,8 +892,8 @@ export class HrmsAttendancePeriodService {
         weeklyOffDays: round2(weeklyOffDays),
         compOffDaysEarned,
         absentDays: round2(absentDays),
-        lopDays: round2(lopDays),
-        payableDays: round2(Math.max(0, payableDays)),
+        lopDays: round2(finalLopDays),
+        payableDays: round2(Math.max(0, finalPayableDays)),
         approvedAdjustmentDays,
         expectedMinutes,
         totalWorkMinutes,
@@ -957,8 +966,8 @@ export class HrmsAttendancePeriodService {
       openDiscrepancyCount,
       pendingLeaveCount,
       pendingWorkforceRequestCount,
-      totalPayableDays: round2(rows.reduce((s, r) => s + r.payableDays, 0)),
-      totalLopDays: round2(rows.reduce((s, r) => s + r.lopDays, 0)),
+      totalPayableDays: round2(rows.reduce((s, r) => s.plus(dec(r.payableDays)), dec(0))),
+      totalLopDays: round2(rows.reduce((s, r) => s.plus(dec(r.lopDays)), dec(0))),
       totalApprovedOvertimeHours,
       totalOvertimePayHours: totalApprovedOvertimeHours,
       weekdayOvertimeHours: round2(rows.reduce((s, r) => s + r.weekdayOvertimeMinutes, 0) / 60),

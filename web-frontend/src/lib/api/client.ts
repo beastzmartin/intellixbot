@@ -416,7 +416,37 @@ export async function apiUploadWithProgress<T>(
   });
 }
 
-export async function apiDownloadBlob(endpoint: string): Promise<{ blob: Blob; contentType: string }> {
+function parseContentDispositionFilename(header: string | null): string | undefined {
+  if (!header) return undefined;
+  const starMatch = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header);
+  if (starMatch?.[1]) {
+    try {
+      return decodeURIComponent(starMatch[1].trim().replace(/^["']|["']$/g, ''));
+    } catch {
+      // fall through
+    }
+  }
+  const plainMatch = /filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;]+)/i.exec(header);
+  const raw = plainMatch?.[1] || plainMatch?.[2];
+  return raw ? raw.trim().replace(/^["']|["']$/g, '') : undefined;
+}
+
+export function triggerBrowserBlobDownload(blob: Blob, filename: string): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function apiDownloadBlob(
+  endpoint: string,
+  attempt: { refreshed?: boolean } = {},
+): Promise<{ blob: Blob; contentType: string; filename?: string }> {
   const url = `${API_CONFIG.baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
   const token = await ensureFreshToken();
   const res = await fetch(url, {
@@ -425,14 +455,30 @@ export async function apiDownloadBlob(endpoint: string): Promise<{ blob: Blob; c
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!res.ok) {
+    if (res.status === 401 && !attempt.refreshed && typeof window !== 'undefined') {
+      if (await refreshAccessToken()) {
+        return apiDownloadBlob(endpoint, { refreshed: true });
+      }
+      if (!getAccessToken()) {
+        window.dispatchEvent(new CustomEvent('atmp:session-expired'));
+      }
+    }
+    let errData: any = null;
+    if (res.headers.get('content-type')?.includes('application/json')) {
+      errData = await res.json().catch(() => null);
+    }
     throw new ApiError({
       status: res.status,
-      title: res.statusText || 'Download failed',
-      code: 'DOWNLOAD_FAILED',
-      detail: 'Unable to fetch binary attachment.',
+      title: errData?.title || res.statusText || 'Download failed',
+      code: errData?.code || errData?.error?.code || 'DOWNLOAD_FAILED',
+      detail: errData?.detail || errData?.message || 'Unable to fetch binary attachment.',
     });
   }
   const blob = await res.blob();
-  return { blob, contentType: res.headers.get('content-type') || blob.type || 'application/octet-stream' };
+  return {
+    blob,
+    contentType: res.headers.get('content-type') || blob.type || 'application/octet-stream',
+    filename: parseContentDispositionFilename(res.headers.get('content-disposition')),
+  };
 }
 

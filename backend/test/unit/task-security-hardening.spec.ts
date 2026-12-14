@@ -273,6 +273,7 @@ describe('Task Security Hardening Unit Tests', () => {
           count: jest.fn().mockResolvedValue(0),
           create: jest.fn().mockResolvedValue({ id: 'sub-1', status: 'SUBMITTED' }),
         },
+        $queryRaw: jest.fn().mockResolvedValue([]),
         $transaction: jest.fn(async (fn: any) => fn(prisma)),
         workspace: { findUnique: jest.fn().mockResolvedValue({ ownerId: 'owner-1' }) },
       };
@@ -299,7 +300,12 @@ describe('Task Security Hardening Unit Tests', () => {
         ForbiddenException,
       );
 
-      // 2. CHECKLIST_SUBMIT_PROOF alone can submit proof, CANNOT toggle isCompleted or review/approve
+      // 2. CHECKLIST_SUBMIT_PROOF alone submits proof for the person's own item only (PHX-023), and CANNOT toggle
+      // isCompleted or review/approve
+      await expect(
+        checklists.submitItemProof(proofOnlyUser, 'ci-1', { proofType: 'COMMENT', comment: 'proof' }),
+      ).rejects.toThrow(ForbiddenException);
+      itemAssignedToOther.assignedUserId = proofOnlyUser;
       const subRes = await checklists.submitItemProof(proofOnlyUser, 'ci-1', { proofType: 'COMMENT', comment: 'proof' });
       expect(subRes.submission).toBeDefined();
       await expect(checklists.updateItem(proofOnlyUser, 'ci-1', { isCompleted: true })).rejects.toThrow(
@@ -361,6 +367,12 @@ describe('Task Security Hardening Unit Tests', () => {
       });
 
       const entryUpdate = jest.fn().mockImplementation(async ({ data }) => ({ id: 'te-1', ...data }));
+      // Conditional write (PHX-009): the stored row is what a read-back returns.
+      let lastEntryWrite: Record<string, unknown> = {};
+      const entryUpdateMany = jest.fn().mockImplementation(async ({ data }) => {
+        lastEntryWrite = { ...lastEntryWrite, ...data };
+        return { count: 1 };
+      });
       const prisma: any = {
         task: { findUnique: jest.fn().mockResolvedValue(privTask) },
         workspace: { findUnique: jest.fn().mockResolvedValue({ ownerId: 'owner-1' }) },
@@ -376,6 +388,8 @@ describe('Task Security Hardening Unit Tests', () => {
             task: privTask,
           }),
           update: entryUpdate,
+          updateMany: entryUpdateMany,
+          findUniqueOrThrow: jest.fn().mockImplementation(async () => ({ id: 'te-1', ...lastEntryWrite })),
         },
       };
       const configService: any = {

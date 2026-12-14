@@ -419,6 +419,20 @@ export class TaskSettingsService {
       workspaceId,
       PermissionKey.TASK_SETTINGS_APPROVALS_MANAGE,
     );
+    // PHX-006: a default approval workflow must be an active workflow of this workspace (null clears it).
+    if (dto.defaultApprovalWorkflowId) {
+      const workflow = await (this.prisma as any).approvalWorkflow.findFirst({
+        where: { id: dto.defaultApprovalWorkflowId, workspaceId, status: 'ACTIVE' },
+        select: { id: true },
+      });
+      if (!workflow) {
+        throw new BadRequestException({
+          code: 'INVALID_TASK_REFERENCE',
+          message: 'The default approval workflow does not belong to this workspace.',
+          field: 'defaultApprovalWorkflowId',
+        });
+      }
+    }
     const { policy: before } = await this.configService.ensureWorkspacePolicyRecord(workspaceId);
 
     const updated = await (this.prisma as any).workspaceTaskPolicy.upsert({

@@ -7,6 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -920,8 +921,12 @@ export class HrmsWorkforceIntegrationService {
         },
       });
 
-      const available =
-        bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (bal.used + bal.encashed + bal.expired);
+      const availableDec = dec(bal.allocated)
+        .plus(dec(bal.accrued))
+        .plus(dec(bal.carriedForward))
+        .plus(dec(bal.adjusted))
+        .minus(dec(bal.used).plus(dec(bal.encashed)).plus(dec(bal.expired)));
+      const available = availableDec.toNumber();
       if (available < -0.001) {
         throw new ConflictException({
           code: 'INSUFFICIENT_COMPOFF_BALANCE',
@@ -937,7 +942,7 @@ export class HrmsWorkforceIntegrationService {
           year,
           entryType: dto.action === 'CREDIT' ? 'COMP_OFF_CREDIT' : dto.action === 'EXPIRE' ? 'COMP_OFF_EXPIRED' : 'REVERSAL',
           deltaDays: delta,
-          balanceAfter: Math.round(available * 100) / 100,
+          balanceAfter: roundDec(availableDec, 4),
           effectiveDate,
           expiresAt: defaultExpiry,
           remainingDays: !isDebit ? Math.abs(dto.days) : null,
@@ -1068,17 +1073,19 @@ export class HrmsWorkforceIntegrationService {
             },
           });
           if (bal) {
-            const releaseDays = Math.abs(Number(item.metadata.deltaDays || 0));
+            const releaseDays = dec(Math.abs(Number(item.metadata.deltaDays || 0)));
             const updatedBal = await tx.hrmsLeaveBalance.update({
               where: { id: bal.id },
-              data: { pending: Math.max(0, bal.pending - releaseDays) },
+              data: { pending: Prisma.Decimal.max(dec(0), dec(bal.pending).minus(releaseDays)) },
             });
-            const avail =
-              updatedBal.allocated +
-              updatedBal.accrued +
-              updatedBal.carriedForward +
-              updatedBal.adjusted -
-              (updatedBal.used + updatedBal.encashed + updatedBal.expired);
+            const avail = roundDec(
+              dec(updatedBal.allocated)
+                .plus(dec(updatedBal.accrued))
+                .plus(dec(updatedBal.carriedForward))
+                .plus(dec(updatedBal.adjusted))
+                .minus(dec(updatedBal.used).plus(dec(updatedBal.encashed)).plus(dec(updatedBal.expired))),
+              4,
+            );
             await tx.hrmsLeaveLedger.create({
               data: {
                 workspaceId,
@@ -1089,7 +1096,7 @@ export class HrmsWorkforceIntegrationService {
                 year: item.metadata.year,
                 entryType: 'RELEASE_HOLD',
                 deltaDays: releaseDays,
-                balanceAfter: Math.round(avail * 100) / 100,
+                balanceAfter: avail,
                 effectiveDate: new Date(),
                 note: `Consistency repair released orphaned DEBIT_HOLD for ${item.metadata.leaveStatus} leave`,
                 actorId,
@@ -1240,12 +1247,17 @@ export class HrmsWorkforceIntegrationService {
     const ledgerByEmpType = new Map<string, number>();
     for (const l of ledgers) {
       const k = `${l.employeeId}:${l.leaveTypeId}:${l.year}`;
-      ledgerByEmpType.set(k, Math.round(((ledgerByEmpType.get(k) || 0) + Number(l.deltaDays || 0)) * 100) / 100);
+      ledgerByEmpType.set(k, roundDec(dec(ledgerByEmpType.get(k) || 0).plus(dec(l.deltaDays || 0)), 4).toNumber());
     }
     for (const b of balances) {
-      const net = Math.round(
-        (b.allocated + b.accrued + b.carriedForward + b.adjusted - (b.used + b.encashed + b.expired) - b.pending) * 100,
-      ) / 100;
+      const net = roundDec(
+        dec(b.allocated)
+          .plus(dec(b.accrued))
+          .plus(dec(b.carriedForward))
+          .plus(dec(b.adjusted))
+          .minus(dec(b.used).plus(dec(b.encashed)).plus(dec(b.expired)).plus(dec(b.pending))),
+        4,
+      ).toNumber();
       const ledgerNet = ledgerByEmpType.get(`${b.employeeId}:${b.leaveTypeId}:${b.year}`);
       if (ledgerNet !== undefined && Math.abs(net - ledgerNet) > 0.05) {
         findings.push({

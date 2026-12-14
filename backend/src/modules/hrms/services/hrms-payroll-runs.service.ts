@@ -1072,15 +1072,16 @@ export class HrmsPayrollRunsService {
           if (pLeaveUnits > 0) {
             paidLeaveDays = paidLeaveDays.plus(D(pLeaveUnits).toDecimalPlaces(2));
           }
-          const units = Number(a.payableUnits ?? (a.status === 'ABSENT' ? 0 : a.status === 'HALF_DAY' ? 0.5 : 1));
+          const unitsDec = a.payableUnits != null ? D(a.payableUnits) : D(a.status === 'ABSENT' ? 0 : a.status === 'HALF_DAY' ? 0.5 : 1);
+          const units = unitsDec.toNumber();
           const isDayOff = Boolean(a.isHoliday || a.isWeeklyOff || a.status === 'HOLIDAY' || a.status === 'WEEKLY_OFF');
           if (isDayOff) {
             paidOffsAndHolidaysEmp += 1;
           } else {
             scheduledWorkingDaysEmp += 1;
             workedOnScheduledDaysEmp += Math.max(0, units - pLeaveUnits);
-            if (units < 1) {
-              lopDays = lopDays.plus(D(1 - units).toDecimalPlaces(2));
+            if (unitsDec.lessThan(1)) {
+              lopDays = lopDays.plus(D(1).minus(unitsDec).toDecimalPlaces(2));
             }
           }
           if (a.discrepancyStatus === 'OPEN') {
@@ -1401,7 +1402,12 @@ export class HrmsPayrollRunsService {
             })
             .reduce((acc, b) => {
               const pol = policyByType.get(b.leaveTypeId);
-              const available = Math.max(0, (b.allocated + b.accrued + b.carriedForward + b.adjusted) - (b.used + b.encashed + b.expired));
+              const availDec = D(b.allocated)
+                .plus(D(b.accrued))
+                .plus(D(b.carriedForward))
+                .plus(D(b.adjusted))
+                .minus(D(b.used).plus(D(b.encashed)).plus(D(b.expired)));
+              const available = Math.max(0, availDec.toNumber());
               const cap = pol && Number(pol.maxEncashmentDays || 0) > 0 ? Math.min(available, Number(pol.maxEncashmentDays)) : available;
               return acc + cap;
             }, 0);

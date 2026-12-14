@@ -1,5 +1,7 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, HttpException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, HttpException, forwardRef } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -21,6 +23,8 @@ import {
 import { ProjectAccessService } from './project-access.service';
 import { ProjectProgressService } from './project-progress.service';
 import { ProjectCollaborationService } from './project-collaboration.service';
+import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
+import { checklistItemOf, completionRulesOf } from '../../tasks/services/task-completion-rules-policy.helper';
 
 @Injectable()
 export class ProjectsService {
@@ -28,6 +32,7 @@ export class ProjectsService {
   private readonly progressService: ProjectProgressService;
 
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
+  @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -44,6 +49,16 @@ export class ProjectsService {
     this.progressService = progressService || new ProjectProgressService(prisma, outboxService);
   }
 
+  /** Tasks that come with a project follow the approval rules for new work: each is written together with its hold. */
+  private async writeGovernedTask(userId: string, workspaceId: string, work: (tx: Prisma.TransactionClient) => Promise<{ id: string }>): Promise<void> {
+    const gate = this.approvalGate;
+    if (!gate) {
+      await work(this.prisma as unknown as Prisma.TransactionClient);
+      return;
+    }
+    await gate.write(workspaceId, async (tx) => gate.created(userId, (await work(tx)).id, tx), (outcome) => [outcome]);
+  }
+
   /**
    * Dev-fallback IDs for when PostgreSQL is offline in development mode.
    */
@@ -51,7 +66,7 @@ export class ProjectsService {
   private readonly DEV_WORKSPACE_IDS = new Set(['ws_dev_admin_1', 'personal_ws_dev_1']);
 
   private isDevFallback(userId: string, workspaceId: string): boolean {
-    if (process.env.NODE_ENV === 'production') return false;
+    if (!isLocalRuntime()) return false;
     if (
       this.DEV_USER_IDS.has(userId) &&
       (this.DEV_WORKSPACE_IDS.has(workspaceId) ||
@@ -233,7 +248,8 @@ export class ProjectsService {
           }
         }
 
-        const managerSet = new Set(dto.managerIds || []);
+        // A creator who hands the project to another owner stays on as a manager until removed
+        const managerSet = new Set([...(dto.managerIds || []), ...(ownerId !== userId ? [userId] : [])]);
         for (const managerId of managerSet) {
           if (managerId === ownerId) continue;
           await this.prisma.projectMember.upsert({
@@ -558,34 +574,37 @@ export class ProjectsService {
         let counter = 0;
         for (const t of data.tasks) {
           counter++;
-          const createdTask = await this.prisma.task.create({
-            data: {
-              workspaceId,
-              projectId,
-              taskListId: taskList.id,
-              taskGroupId: t.groupName ? groupIdByName.get(t.groupName) || null : null,
-              taskNumber: counter,
-              taskKey: `${prefix}-${counter}`,
-              title: t.title,
-              description: t.description,
-              statusId: defaultStatus.id,
-              priority: t.priority || 'MEDIUM',
-              estimatedMinutes: t.estimatedMinutes || null,
-              createdBy: userId,
-              ownerId: userId,
-            },
-          });
-
-          for (const cl of t.checklists || []) {
-            const createdCl = await this.prisma.checklist.create({
-              data: { workspaceId, taskId: createdTask.id, title: cl.title },
+          await this.writeGovernedTask(userId, workspaceId, async (tx) => {
+            const createdTask = await tx.task.create({
+              data: {
+                workspaceId,
+                projectId,
+                taskListId: taskList.id,
+                taskGroupId: t.groupName ? groupIdByName.get(t.groupName) || null : null,
+                taskNumber: counter,
+                taskKey: `${prefix}-${counter}`,
+                title: t.title,
+                description: t.description,
+                statusId: defaultStatus.id,
+                priority: t.priority || 'MEDIUM',
+                estimatedMinutes: t.estimatedMinutes || null,
+                createdBy: userId,
+                ownerId: userId,
+              },
             });
-            for (const item of cl.items || []) {
-              await this.prisma.checklistItem.create({
-                data: { checklistId: createdCl.id, title: item.title },
+
+            for (const cl of t.checklists || []) {
+              const createdCl = await tx.checklist.create({
+                data: { workspaceId, taskId: createdTask.id, title: cl.title },
               });
+              for (const item of cl.items || []) {
+                await tx.checklistItem.create({
+                  data: { checklistId: createdCl.id, title: item.title },
+                });
+              }
             }
-          }
+            return createdTask;
+          });
         }
         await this.prisma.project.update({
           where: { id: projectId },
@@ -1067,7 +1086,7 @@ export class ProjectsService {
   async getProject(userId: string, projectId: string) {
     // DEV-FALLBACK: Check in-memory store first for dev projects
     const devProject = this.devProjects.get(projectId);
-    if (devProject && process.env.NODE_ENV !== 'production') {
+    if (devProject && isLocalRuntime()) {
       const members = this.devStore?.projectMembers.get(projectId) || [
         { userId: devProject.ownerId, role: 'OWNER', user: { id: devProject.ownerId, displayName: 'Muzammil Khan', avatarUrl: null, phoneNumber: '+919876543210' } },
       ];
@@ -1561,7 +1580,7 @@ export class ProjectsService {
         take: 50,
       });
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         return [];
       }
       throw err;
@@ -1581,7 +1600,7 @@ export class ProjectsService {
         ),
       };
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         return { members: [], departments: [] };
       }
       throw err;
@@ -1617,7 +1636,7 @@ export class ProjectsService {
         events: existing.eventsJson ? JSON.parse(existing.eventsJson) : {},
       };
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         return {
           projectId,
           workspaceId: 'ws_dev_admin_1',
@@ -1704,7 +1723,7 @@ export class ProjectsService {
         activity,
       };
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         const fullProject = await this.getProject(userId, projectId).catch(() => null);
         return {
           exportedAt: new Date().toISOString(),
@@ -1979,7 +1998,7 @@ export class ProjectsService {
       recentActivities: showActivity ? activities : [],
     };
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         const project = this.devProjects.get(projectId) || { progress: 0 };
         return {
           summary: {
@@ -2167,7 +2186,7 @@ export class ProjectsService {
       departmentWorkload,
     };
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         return {
           employees: [],
           unassignedTasks: [],
@@ -2334,7 +2353,7 @@ export class ProjectsService {
 
     return reportData;
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         const project = this.devProjects.get(projectId) || { name: 'Project', slug: 'project', progress: 0 };
         return {
           metrics: {
@@ -2586,51 +2605,52 @@ export class ProjectsService {
       let counter = 0;
       for (const t of origTasks) {
         counter++;
-        const newTask = await this.prisma.task.create({
-          data: {
-            workspaceId: original.workspaceId,
-            projectId: duplicated.id,
-            taskListId: t.taskListId ? listMap.get(t.taskListId) || null : null,
-            taskGroupId: t.taskGroupId ? groupMap.get(t.taskGroupId) || null : null,
-            milestoneId: t.milestoneId ? milestoneMap.get(t.milestoneId) || null : null,
-            departmentId: t.departmentId,
-            taskNumber: counter,
-            taskKey: `${duplicated.identifierPrefix}-${counter}`,
-            title: t.title,
-            description: t.description,
-            descriptionFormat: t.descriptionFormat,
-            statusId: defaultStatus?.id || t.statusId,
-            priority: t.priority,
-            estimatedMinutes: t.estimatedMinutes,
-            progress: 0,
-            sortOrder: t.sortOrder,
-            createdBy: userId,
-            ownerId: userId,
-          },
-        });
+        // A copied task is new work under the same rules: its proof definitions come along and its hold with it
+        await this.writeGovernedTask(userId, original.workspaceId, async (tx) => {
+          const newTask = await tx.task.create({
+            data: {
+              ...completionRulesOf(t),
+              requiresClientApproval: t.requiresClientApproval,
+              instructions: t.instructions,
+              workspaceId: original.workspaceId,
+              projectId: duplicated.id,
+              taskListId: t.taskListId ? listMap.get(t.taskListId) || null : null,
+              taskGroupId: t.taskGroupId ? groupMap.get(t.taskGroupId) || null : null,
+              milestoneId: t.milestoneId ? milestoneMap.get(t.milestoneId) || null : null,
+              departmentId: t.departmentId,
+              taskNumber: counter,
+              taskKey: `${duplicated.identifierPrefix}-${counter}`,
+              title: t.title,
+              description: t.description,
+              descriptionFormat: t.descriptionFormat,
+              statusId: defaultStatus?.id || t.statusId,
+              priority: t.priority,
+              estimatedMinutes: t.estimatedMinutes,
+              progress: 0,
+              sortOrder: t.sortOrder,
+              createdBy: userId,
+              ownerId: userId,
+            },
+          });
 
-        if (opts.includeChecklists !== false) {
-          for (const cl of t.checklists || []) {
-            const newCl = await this.prisma.checklist.create({
-              data: {
-                workspaceId: original.workspaceId,
-                taskId: newTask.id,
-                title: cl.title,
-                sortOrder: cl.sortOrder,
-              },
-            });
-            for (const item of cl.items || []) {
-              await this.prisma.checklistItem.create({
+          if (opts.includeChecklists !== false) {
+            for (const cl of t.checklists || []) {
+              const newCl = await tx.checklist.create({
                 data: {
-                  checklistId: newCl.id,
-                  title: item.title,
-                  isCompleted: false,
-                  sortOrder: item.sortOrder,
+                  workspaceId: original.workspaceId,
+                  taskId: newTask.id,
+                  title: cl.title,
+                  sortOrder: cl.sortOrder,
                 },
               });
+              for (const item of (cl.items || []).filter((i) => !i.isArchived)) {
+                // The people of a project are not copied with its tasks, so neither are those of an item
+                await tx.checklistItem.create({ data: { checklistId: newCl.id, ...checklistItemOf(item, null) } });
+              }
             }
           }
-        }
+          return newTask;
+        });
       }
 
       if (counter > 0) {
@@ -2659,7 +2679,7 @@ export class ProjectsService {
 
       return { taskCount, memberCount, milestoneCount, fileCount };
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         return { taskCount: 0, memberCount: 1, milestoneCount: 0, fileCount: 0 };
       }
       throw err;

@@ -22,6 +22,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { DecimalNumberInterceptor } from '../../../common/interceptors/decimal-number.interceptor';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
@@ -111,6 +112,7 @@ import {
 @ApiTags('HRMS')
 @Controller('workspaces/:workspaceId/hrms')
 @UseGuards(JwtAuthGuard)
+@UseInterceptors(DecimalNumberInterceptor)
 @ApiBearerAuth('JWT-Auth')
 export class HrmsController {
   constructor(

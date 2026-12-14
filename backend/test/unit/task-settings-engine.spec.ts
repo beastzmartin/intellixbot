@@ -371,7 +371,9 @@ describe('Part 23: Advanced Task Settings & Centralized Configuration Engine', (
         }),
       };
 
-      const workloadService = new WorkloadService(mockPrisma, mockAuthz, mockConfig);
+      // PHX-004: workload reads require a project-access resolver (fail closed without it).
+      const projectAccess: any = { getAccessibleProjectIds: jest.fn().mockResolvedValue([]) };
+      const workloadService = new WorkloadService(mockPrisma, mockAuthz, mockConfig, projectAccess);
       const evaluation = await workloadService.evaluateAssignmentWorkload('u-admin', 'ws-1', {
         assigneeIds: ['u-busy'],
       });

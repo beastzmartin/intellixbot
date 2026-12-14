@@ -9,7 +9,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { OutboxService } from '../../events/services/outbox.service';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import {
   computeDocumentExpiryStatus,
   renderDocumentTemplate,
@@ -146,6 +146,25 @@ export class HrmsDocumentsService {
   }
 
   /** Uploads a categorized employee document (v1) to private storage with expiry & acknowledgment metadata. */
+  /**
+   * PHX-005: document writes use the same visible-employee decision as reads (resolved from the
+   * manage permission's scope). Evaluated before any storage or metadata mutation.
+   */
+  private async assertEmployeeInWriteScope(
+    actorId: string,
+    workspaceId: string,
+    scope: PermissionScope,
+    employeeId: string,
+  ): Promise<void> {
+    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
+    if (visibleIds !== null && !visibleIds.includes(employeeId)) {
+      throw new ForbiddenException({
+        code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+        message: 'You cannot manage documents for employees outside your authorized scope.',
+      });
+    }
+  }
+
   async uploadDocument(
     actorId: string,
     workspaceId: string,
@@ -153,7 +172,7 @@ export class HrmsDocumentsService {
     dto: CreateEmployeeDocumentDto,
     file?: { originalname: string; mimetype: string; size: number; buffer: Buffer },
   ) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
+    const { scope } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
       write: true,
       feature: 'hrms_documents',
     });
@@ -162,11 +181,14 @@ export class HrmsDocumentsService {
       where: { id: employeeId, workspaceId, deletedAt: null },
     });
     if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
+    // PHX-005: the target employee must be inside the actor's visible scope before any storage write.
+    await this.assertEmployeeInWriteScope(actorId, workspaceId, scope, emp.id);
 
     let assetId: string | null = null;
     let fileName = `${dto.title.replace(/[^a-zA-Z0-9._-]+/g, '_')}.txt`;
     let mimeType = 'text/plain';
     let sizeBytes = 0;
+    let uploadedAsset: { assetId: string; providerKey?: string | null; storageKey: string; bucketName?: string | null } | null = null;
 
     if (file?.buffer) {
       if (!this.storage) {
@@ -183,6 +205,7 @@ export class HrmsDocumentsService {
         isPrivate: true,
       });
       assetId = uploaded.assetId;
+      uploadedAsset = uploaded;
       fileName = file.originalname || 'document.pdf';
       mimeType = file.mimetype || 'application/octet-stream';
       sizeBytes = file.size || file.buffer.byteLength;
@@ -234,6 +257,19 @@ export class HrmsDocumentsService {
         where: { id: doc.id },
         include: { versions: { orderBy: { versionNumber: 'desc' } } },
       });
+    }).catch(async (err: unknown) => {
+      // Metadata was not written: withdraw the stored object so no accessible orphan remains.
+      if (uploadedAsset && this.storage) {
+        await this.storage
+          .deleteObject({
+            providerKey: uploadedAsset.providerKey,
+            storageKey: uploadedAsset.storageKey,
+            bucketName: uploadedAsset.bucketName,
+            assetId: uploadedAsset.assetId,
+          })
+          .catch(() => undefined);
+      }
+      throw err;
     });
 
     await this.audit.log({
@@ -266,7 +302,7 @@ export class HrmsDocumentsService {
     changeNote?: string,
     expiryDate?: string,
   ) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
+    const { scope } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
       write: true,
       feature: 'hrms_documents',
     });
@@ -276,6 +312,7 @@ export class HrmsDocumentsService {
       include: { employee: { select: { id: true, fullName: true, employeeCode: true } } },
     });
     if (!doc) throw new NotFoundException({ code: 'DOCUMENT_NOT_FOUND', message: 'Employee document not found.' });
+    await this.assertEmployeeInWriteScope(actorId, workspaceId, scope, doc.employeeId);
     if (!this.storage) {
       throw new BadRequestException({ code: 'STORAGE_UNAVAILABLE', message: 'File storage service is unavailable.' });
     }
@@ -493,7 +530,7 @@ export class HrmsDocumentsService {
   }
 
   async deleteDocument(actorId: string, workspaceId: string, documentId: string) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
+    const { scope } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
       write: true,
       feature: 'hrms_documents',
     });
@@ -502,6 +539,7 @@ export class HrmsDocumentsService {
       include: { employee: { select: { fullName: true, employeeCode: true } } },
     });
     if (!doc) throw new NotFoundException({ code: 'DOCUMENT_NOT_FOUND', message: 'Document not found.' });
+    await this.assertEmployeeInWriteScope(actorId, workspaceId, scope, doc.employeeId);
 
     await this.prisma.hrmsEmployeeDocument.update({
       where: { id: doc.id },

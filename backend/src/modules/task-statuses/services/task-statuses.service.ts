@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import { Injectable, NotFoundException, BadRequestException, Optional, HttpException, Inject, forwardRef } from '@nestjs/common';
 import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
 import { PrismaService } from '../../../core/database/prisma.service';
@@ -47,7 +48,7 @@ export class TaskStatusesService {
     } catch (err: any) {
       if (
         !(err instanceof HttpException) &&
-        (this.devStore?.isDatabaseConnectionError(err) || process.env.NODE_ENV !== 'production')
+        (this.devStore?.isDatabaseConnectionError(err) || isLocalRuntime())
       ) {
         this.devStore?.ensureStatuses(workspaceId);
         return;
@@ -77,7 +78,7 @@ export class TaskStatusesService {
     } catch (err: any) {
       if (
         !(err instanceof HttpException) &&
-        (this.devStore?.isDatabaseConnectionError(err) || process.env.NODE_ENV !== 'production')
+        (this.devStore?.isDatabaseConnectionError(err) || isLocalRuntime())
       ) {
         this.devStore?.warnFallback('listStatuses');
         return this.devStore?.ensureStatuses(workspaceId) || DEFAULT_STATUSES.map((s, idx) => ({ id: `dev_status_${idx}`, ...s, workspaceId }));

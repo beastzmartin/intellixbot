@@ -10,9 +10,11 @@ import {
   Post,
   Query,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { DecimalNumberInterceptor } from '../../../common/interceptors/decimal-number.interceptor';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import {
   CreateFieldAuthorizationDto,
@@ -33,6 +35,7 @@ import { FieldWorkforceService } from '../services/field-workforce.service';
 @ApiTags('Field Workforce & Location Attendance')
 @Controller('workspaces/:workspaceId/attendance/field')
 @UseGuards(JwtAuthGuard)
+@UseInterceptors(DecimalNumberInterceptor)
 @ApiBearerAuth('JWT-Auth')
 export class FieldWorkforceController {
   constructor(private readonly fieldWorkforce: FieldWorkforceService) {}

@@ -1446,6 +1446,12 @@ export class DuplicateTaskDto {
   @IsOptional()
   @IsBoolean()
   includeAssignees?: boolean;
+
+  @ApiPropertyOptional({ description: 'Identifies one logical copy: repeating the request with the same key returns the copy it already made' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  idempotencyKey?: string;
 }
 
 export class AssignTaskDto {

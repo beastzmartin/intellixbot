@@ -225,9 +225,13 @@ describe('AuthorizationService Unit Tests', () => {
         permissions: [{ permission: { key: PermissionKey.WORKSPACE_READ } }],
       });
 
-      jest
-        .spyOn(service, 'getUserEffectivePermissions')
-        .mockResolvedValue([PermissionKey.WORKSPACE_READ, PermissionKey.WORKSPACE_UPDATE]);
+      const entry = (scope: string) => ({ granted: true, scope, source: 'ROLE' });
+      jest.spyOn(service, 'resolveEffectivePermissionMatrix').mockResolvedValue({
+        permissions: {
+          [PermissionKey.WORKSPACE_READ]: entry('ALL'),
+          [PermissionKey.WORKSPACE_UPDATE]: entry('ALL'),
+        },
+      } as any);
 
       await expect(
         service.validateDelegationCeiling('actor_1', 'role_target', {

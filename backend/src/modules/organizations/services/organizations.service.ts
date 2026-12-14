@@ -1,4 +1,5 @@
 import {
+  Inject,
   Injectable,
   NotFoundException,
   ForbiddenException,
@@ -10,6 +11,8 @@ import { AuthorizationService } from '../../rbac/services/authorization.service'
 import { AuditService } from '../../audit/audit.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
+import { EntitlementsService } from '../../saas/core/entitlements.service';
+import { resolveWorkspaceSeatLimit, seatIsFree } from '../../workspaces/services/seat-capacity.helper';
 import { CreateOrganizationDto } from '../dto/create-organization.dto';
 import { UpdateOrganizationDto } from '../dto/update-organization.dto';
 import { CreateWorkspaceDto } from '../../workspaces/dto/create-workspace.dto';
@@ -22,6 +25,8 @@ import {
 
 @Injectable()
 export class OrganizationsService {
+  @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly authz: AuthorizationService,
@@ -685,7 +690,29 @@ export class OrganizationsService {
 
     const now = new Date();
     const restoredWorkspaceIds: string[] = [];
+    /** Still suspended because the workspace has no free seat. A workspace administrator can reactivate them later. */
+    const seatBlockedWorkspaceIds: string[] = [];
     const orgWorkspaceIds: string[] = [];
+    // Seat limits are read before the transaction and enforced inside it (PHX-015)
+    const seatLimits = new Map<string, number | null>();
+    const suspendedIn = await this.prisma.workspaceMembership.findMany({
+      where: {
+        userId: membership.userId,
+        status: 'SUSPENDED',
+        suspensionReason: 'ORG_SUSPENDED',
+        workspace: { organizationId, deletedAt: null },
+      },
+      select: { workspaceId: true },
+    });
+    for (const { workspaceId } of suspendedIn) {
+      seatLimits.set(
+        workspaceId,
+        await resolveWorkspaceSeatLimit(
+          { entitlements: this.entitlements, prisma: this.prisma },
+          workspaceId,
+        ),
+      );
+    }
 
     const reactivated = await this.prisma.$transaction(async (tx) => {
       const p = tx as any;
@@ -699,6 +726,8 @@ export class OrganizationsService {
           ?.findMany?.({
             where: { organizationId, deletedAt: null },
             select: { id: true },
+            // One lock order for everybody, so two reactivations cannot block each other
+            orderBy: { id: 'asc' },
           })
           ?.catch?.(() => [])) || [];
 
@@ -718,22 +747,26 @@ export class OrganizationsService {
           wsMem.suspensionReason === 'ORG_SUSPENDED' &&
           isNotExpired
         ) {
-          await p.workspaceMembership.update({
-            where: { id: wsMem.id },
-            data: {
-              status: 'ACTIVE',
-              suspendedAt: null,
-              suspensionReason: null,
-              permissionRevision: { increment: 1 },
-            },
-          });
-          await p.employee
-            ?.updateMany?.({
-              where: { workspaceId: ws.id, userId: membership.userId, status: 'SUSPENDED' },
-              data: { status: 'ACTIVE' },
-            })
-            ?.catch?.(() => null);
-          restoredWorkspaceIds.push(ws.id);
+          if (await seatIsFree(tx, ws.id, seatLimits.get(ws.id) ?? null)) {
+            await p.workspaceMembership.update({
+              where: { id: wsMem.id },
+              data: {
+                status: 'ACTIVE',
+                suspendedAt: null,
+                suspensionReason: null,
+                permissionRevision: { increment: 1 },
+              },
+            });
+            await p.employee
+              ?.updateMany?.({
+                where: { workspaceId: ws.id, userId: membership.userId, status: 'SUSPENDED' },
+                data: { status: 'ACTIVE' },
+              })
+              ?.catch?.(() => null);
+            restoredWorkspaceIds.push(ws.id);
+          } else {
+            seatBlockedWorkspaceIds.push(ws.id);
+          }
         }
 
         if (this.outboxService && typeof p.outboxEvent?.create === 'function') {
@@ -773,10 +806,11 @@ export class OrganizationsService {
       metadata: {
         targetUserId: membership.userId,
         restoredWorkspaceIds,
+        seatBlockedWorkspaceIds,
       },
     });
 
-    return { ...reactivated, restoredWorkspaceIds };
+    return { ...reactivated, restoredWorkspaceIds, seatBlockedWorkspaceIds };
   }
 
   async removeMember(userId: string, organizationId: string, memberId: string) {

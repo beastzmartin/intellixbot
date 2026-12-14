@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { storageProviderUnavailable } from '../../integrations/storage-errors';
@@ -219,7 +220,7 @@ export class ProjectCollaborationService {
         return true;
       });
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         return [
           {
             userId,
@@ -743,7 +744,7 @@ export class ProjectCollaborationService {
         orderBy: { createdAt: 'asc' },
       });
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         return this.devStore?.projectDepartments.get(projectId) || [];
       }
       throw err;
@@ -1384,7 +1385,7 @@ export class ProjectCollaborationService {
         return true;
       });
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         return [];
       }
       throw err;
@@ -1780,7 +1781,7 @@ export class ProjectCollaborationService {
         lastReadAt: readCursor?.lastReadAt || null,
       };
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         return { comments: [], lastReadAt: null };
       }
       throw err;
@@ -1990,7 +1991,7 @@ export class ProjectCollaborationService {
         take: Math.min(opts.limit || 100, 300),
       });
     } catch (err: any) {
-      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || process.env.NODE_ENV !== 'production')) {
+      if (!(err instanceof HttpException) && (err.code === 'P1001' || err.message?.includes('database server') || isLocalRuntime())) {
         return [];
       }
       throw err;

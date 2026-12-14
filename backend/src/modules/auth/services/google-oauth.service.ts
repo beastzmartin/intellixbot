@@ -53,6 +53,7 @@ interface Jwk extends crypto.JsonWebKey {
 }
 
 export const GOOGLE = 'GOOGLE';
+const NATIVE_CHALLENGE_TTL_SECONDS = 600;
 
 export interface GoogleLinkRequired {
   kind: 'LINK_REQUIRED';
@@ -237,18 +238,21 @@ export class GoogleOAuthService {
   }
 
   /**
-   * Mobile native Google Sign-In SDK flow (Android / iOS / Web One-Tap) using verified ID token.
+   * PHX-017: starts a native sign-in. The app gives `nonce` to the Google SDK, so Google signs it into the ID
+   * token, and keeps `challengeToken` to itself. The nonce is readable inside the ID token; the challenge token
+   * is not, so someone who only obtains the ID token cannot sign in with it.
    */
-  async nativeLogin(
-    input: {
-      idToken: string;
-      nonce?: string;
-      clientPlatform?: string;
-      deviceId?: string;
-      rememberMe?: boolean;
-    },
-    meta: RequestMeta,
-  ): Promise<GoogleCallbackOutcome> {
+  async startNative(): Promise<{ challengeToken: string; nonce: string; expiresIn: number }> {
+    await this.assertNativeAvailable();
+    const nonce = crypto.randomBytes(32).toString('base64url');
+    const challengeToken = await this.repo.issueTicket(TicketType.OAUTH_NATIVE_NONCE, {
+      ttlSeconds: NATIVE_CHALLENGE_TTL_SECONDS,
+      payload: { nonce },
+    });
+    return { challengeToken, nonce, expiresIn: NATIVE_CHALLENGE_TTL_SECONDS };
+  }
+
+  private async assertNativeAvailable(): Promise<void> {
     const allowed = await this.settings?.get('auth.methods.googleEnabled').catch(() => true);
     if (allowed === false) {
       throw new ForbiddenException({
@@ -257,16 +261,43 @@ export class GoogleOAuthService {
       });
     }
     const cfg = await this.resolveCfg();
-    const hasAnyAudience = Boolean(cfg.clientId || cfg.androidClientId || cfg.iosClientId);
-    if (!hasAnyAudience) {
+    if (!cfg.clientId && !cfg.androidClientId && !cfg.iosClientId) {
       throw new ServiceUnavailableException({
         code: 'GOOGLE_NOT_CONFIGURED',
         message: 'Google sign-in is not set up on this server.',
       });
     }
-    const claims = await this.verifyIdToken(input.idToken, input.nonce, {
-      allowMissingNonce: !input.nonce,
+  }
+
+  private nativeChallengeInvalid(): BadRequestException {
+    return new BadRequestException({
+      code: 'GOOGLE_CHALLENGE_INVALID',
+      message: 'Google sign-in expired. Please try again.',
     });
+  }
+
+  /**
+   * Mobile native Google Sign-In SDK flow (Android / iOS / Web One-Tap) using verified ID token. The token must
+   * carry the nonce of the single-use challenge this app requested with startNative().
+   */
+  async nativeLogin(
+    input: {
+      idToken: string;
+      challengeToken?: string;
+      clientPlatform?: string;
+      deviceId?: string;
+      rememberMe?: boolean;
+    },
+    meta: RequestMeta,
+  ): Promise<GoogleCallbackOutcome> {
+    await this.assertNativeAvailable();
+    const ticket = input.challengeToken
+      ? await this.repo.findTicket(TicketType.OAUTH_NATIVE_NONCE, input.challengeToken)
+      : null;
+    const nonce = ticket ? (JSON.parse(ticket.payload || '{}') as { nonce?: string }).nonce : null;
+    if (!ticket || !nonce) throw this.nativeChallengeInvalid();
+    const claims = await this.verifyIdToken(input.idToken, nonce);
+    if (!(await this.repo.consumeTicket(ticket.id))) throw this.nativeChallengeInvalid();
     return this.resolveLoginOrRegistration(claims, null, meta, {
       clientPlatform: input.clientPlatform,
       deviceId: input.deviceId,
@@ -607,11 +638,7 @@ export class GoogleOAuthService {
     return find();
   }
 
-  async verifyIdToken(
-    idToken: string,
-    nonce?: string,
-    opts: { allowMissingNonce?: boolean } = {},
-  ): Promise<GoogleClaims> {
+  async verifyIdToken(idToken: string, nonce: string): Promise<GoogleClaims> {
     const fail = (why: string) => {
       this.logger.warn(`Rejected Google ID token: ${why}`);
       return new UnauthorizedException({
@@ -647,8 +674,7 @@ export class GoogleOAuthService {
     const validAudiences = [c.clientId, c.androidClientId, c.iosClientId].filter(Boolean);
     if (!validAudiences.includes(claims.aud)) throw fail('audience');
     if (!(claims.exp > now - 60) || claims.iat > now + 300) throw fail('expired');
-    if (!opts.allowMissingNonce && claims.nonce !== nonce) throw fail('nonce');
-    if (opts.allowMissingNonce && nonce && claims.nonce !== nonce) throw fail('nonce');
+    if (!nonce || claims.nonce !== nonce) throw fail('nonce');
     if (!claims.sub) throw fail('subject');
     return claims;
   }

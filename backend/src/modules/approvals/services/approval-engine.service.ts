@@ -235,18 +235,23 @@ export class ApprovalEngineService implements OnModuleInit {
       });
   }
 
-  /** Creates the request and activates its first steps. `null` when no rule asks for an approval. */
-  async submit(userId: string, input: SubmitInput): Promise<ApprovalRequest | null> {
+  /**
+   * Creates the request and activates its first steps. `null` when no rule asks for an approval.
+   * `outer`: the transaction that also writes the held work, so neither exists without the other. Its caller runs
+   * `applyQueued` after the commit.
+   */
+  async submit(userId: string, input: SubmitInput, outer?: Tx): Promise<ApprovalRequest | null> {
     const { workspaceId } = input;
+    const db = outer || this.prisma;
     await this.authz.assertPermission(userId, PermissionKey.APPROVAL_SUBMIT, { workspaceId });
     if (input.idempotencyKey) {
-      const same = await this.prisma.approvalRequest.findUnique({ where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey: input.idempotencyKey } } });
+      const same = await db.approvalRequest.findUnique({ where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey: input.idempotencyKey } } });
       if (same) return same;
     }
-    const settings = await this.context.settings(workspaceId);
+    const settings = await this.context.settings(workspaceId, db);
     if (!settings.enabled) throw bad('APPROVALS_DISABLED', 'Approvals are turned off in this workspace.');
     const checkpoint: Checkpoint = input.checkpoint || 'COMPLETION';
-    const ctx = input.taskId ? await this.context.load(input.taskId, this.prisma, settings.materialFields) : null;
+    const ctx = input.taskId ? await this.context.load(input.taskId, db, settings.materialFields) : null;
     if (input.taskId && (!ctx || ctx.workspaceId !== workspaceId)) throw notFound('TASK_NOT_FOUND', 'Task not found.');
     if (ctx?.task.isArchived) throw bad('TASK_ARCHIVED', 'Archived tasks cannot be submitted.');
     if (checkpoint === 'COMPLETION' && ctx?.statusCategory === 'DONE') throw bad('TASK_ALREADY_DONE', 'The task is already completed.');
@@ -267,9 +272,10 @@ export class ApprovalEngineService implements OnModuleInit {
         key: input.checkpointKey,
         workflowId: input.workflowId,
         explicit: !ctx || Boolean(ctx.task.requiresApproval) || Boolean(input.workflowId),
+        db,
       }));
     if (!selection.definition) {
-      await this.rules.logExecution(workspaceId, selection, { taskId: input.taskId, actorId: userId, checkpoint });
+      await this.rules.logExecution(workspaceId, selection, { taskId: input.taskId, actorId: userId, checkpoint }, db);
       return null;
     }
     const def = selection.definition;
@@ -285,7 +291,7 @@ export class ApprovalEngineService implements OnModuleInit {
 
     const performers = [...new Set([userId, ...(checkpoint === 'COMPLETION' ? where.assigneeIds : [])])];
     try {
-      const request = await this.transact(async (tx) => {
+      const write = async (tx: Tx) => {
         const created = await tx.approvalRequest.create({
           data: {
             workspaceId,
@@ -339,11 +345,17 @@ export class ApprovalEngineService implements OnModuleInit {
           metadata: { rule: selection.name, workflowId: selection.workflowId, version: selection.version, outcome: selection.outcome, checkpoint },
         });
         return this.begin(tx, created, userId);
-      });
+      };
+      if (outer) {
+        const held = await write(outer);
+        return outer.approvalRequest.findUniqueOrThrow({ where: { id: held.id } });
+      }
+      const request = await this.transact(write);
       await this.actions.drain(request.id);
       return this.prisma.approvalRequest.findUniqueOrThrow({ where: { id: request.id } });
     } catch (e: any) {
-      if (e?.code === 'P2002') {
+      // A failed statement ends the caller's transaction: nothing can be looked up in it any more
+      if (e?.code === 'P2002' && !outer) {
         const live = await this.prisma.approvalRequest.findFirst({
           where: { ...(input.taskId ? { taskId: input.taskId } : { entityType: input.entityType, entityId: input.entityId }), checkpoint, status: { in: ACTIVE_REQUEST }, engineVersion: { gte: 2 } },
         });
@@ -351,6 +363,15 @@ export class ApprovalEngineService implements OnModuleInit {
       }
       throw e;
     }
+  }
+
+  maySubmit(userId: string, workspaceId: string): Promise<boolean> {
+    return this.authz.can(userId, PermissionKey.APPROVAL_SUBMIT, { workspaceId });
+  }
+
+  /** Runs what a request decided inside somebody else's transaction has queued. Call it after that commit. */
+  async applyQueued(requestId: string): Promise<void> {
+    await this.actions.drain(requestId);
   }
 
   private titleFor(checkpoint: Checkpoint, ctx: TaskContext | null) {
@@ -708,7 +729,7 @@ export class ApprovalEngineService implements OnModuleInit {
       await this.setTask(tx, request, { approvalStatus: 'APPROVED', approvedAt: now, version: { increment: 1 }, ...(def.statuses.approved && !def.completeOnApprove ? { statusId: def.statuses.approved } : {}) });
       if (def.completeOnApprove) await this.queue(tx, request, '000:complete', 'COMPLETE_TASK', { statusId: def.statuses.approved || null }, run.actorId);
     }
-    if (request.checkpoint === 'CREATION' && request.taskId) await this.setTask(tx, request, { approvalHold: null });
+    if (request.checkpoint === 'CREATION' && request.taskId) await this.release(tx, request, run.actorId);
     if (request.pendingChange) await this.queue(tx, request, '001:apply', 'APPLY_CHANGE', request.pendingChange, request.requestedById);
     let i = 10;
     for (const a of def.actions.approved) await this.queue(tx, request, `${String(i++).padStart(3, '0')}:approved`, a.type, a.config || {}, run.actorId);
@@ -722,6 +743,40 @@ export class ApprovalEngineService implements OnModuleInit {
     await this.notify(tx, updated, 'approval.approved', [request.requestedById, ...request.performerIds], run.actorId, { status: 'APPROVED', decision: 'APPROVE' });
     await this.notify(tx, updated, 'approval.workflow.completed', [request.requestedById], run.actorId, { approval_status: 'Approved' });
     return updated;
+  }
+
+  /**
+   * The task may begin now. Its people, and those of the subtasks created with it, hear about their work here and
+   * not while it was held. Written with the decision, so it happens exactly once.
+   */
+  private async release(tx: Tx, request: ApprovalRequest, actorId: string) {
+    const task = await this.setTask(tx, request, { approvalHold: null });
+    if (!task) return;
+    const subtree = await tx.$queryRaw<Array<{ id: string }>>`
+      WITH RECURSIVE tree AS (
+        SELECT id, approval_hold FROM tasks WHERE id = ${task.id}
+        UNION ALL
+        SELECT c.id, c.approval_hold FROM tasks c JOIN tree p ON c.parent_task_id = p.id
+        WHERE c.deleted_at IS NULL AND c.approval_hold IS NULL
+      ) SELECT id FROM tree`;
+    const assigned = await tx.taskAssignment.findMany({
+      where: { taskId: { in: subtree.map((t) => t.id) } },
+      select: { userId: true, assignedBy: true, task: { select: { id: true, taskKey: true, title: true, version: true } } },
+      orderBy: { assignedAt: 'asc' },
+    });
+    for (const a of assigned)
+      await this.outbox.recordEvent(
+        {
+          eventType: 'task.assignee.added',
+          workspaceId: request.workspaceId,
+          actorId: a.assignedBy || actorId,
+          resourceType: 'task',
+          resourceId: a.task.id,
+          resourceVersion: a.task.version,
+          data: { assignedUserId: a.userId, taskId: a.task.id, taskKey: a.task.taskKey, taskTitle: a.task.title, releasedByApprovalId: request.id },
+        },
+        tx,
+      );
   }
 
   private async finishRejected(run: Run): Promise<ApprovalRequest> {

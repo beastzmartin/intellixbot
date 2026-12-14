@@ -212,7 +212,8 @@ export function reparentTask(scope: ConfirmedScope, taskId: string, newParentTas
 export function duplicateTask(
   scope: ConfirmedScope,
   taskId: string,
-  body: {title?: string; includeSubtasks?: boolean; includeChecklists?: boolean; includeAssignees?: boolean},
+  /** idempotencyKey names one copy: the same request again returns that copy. */
+  body: {title?: string; includeSubtasks?: boolean; includeChecklists?: boolean; includeAssignees?: boolean; idempotencyKey?: string},
 ) {
   return scopedWrite(scope, apiPaths.taskDuplicate(taskId), TaskIdOnlySchema, {method: 'POST', body});
 }

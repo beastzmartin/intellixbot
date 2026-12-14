@@ -20,12 +20,30 @@ import {
   AssignDepartmentManagerDto,
   DepartmentQueryDto,
 } from '../dto/department.dto';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { Prisma } from '@prisma/client';
 import {
   MAX_HIERARCHY_DEPTH,
   acquireHierarchyLock,
 } from '../../hr/hierarchy-graph.helper';
+import {
+  TASK_READ_PARENT_SELECT,
+  isTaskEligibleForReadScope,
+  resolveTaskReadContext,
+} from '../../tasks/services/task-read-policy.helper';
+
+/** Relations needed by the canonical task read predicate plus the department task surface fields. */
+const DEPARTMENT_TASK_INCLUDE = {
+  status: true,
+  project: { select: { id: true, name: true, identifierPrefix: true } },
+  taskList: { select: { id: true, name: true } },
+  assignments: {
+    include: { user: { select: { id: true, displayName: true, avatarUrl: true } } },
+  },
+  watchers: { select: { userId: true } },
+  departments: { select: { departmentId: true } },
+  parentTask: { select: TASK_READ_PARENT_SELECT },
+} satisfies Prisma.TaskInclude;
 
 @Injectable()
 export class DepartmentsService {
@@ -1233,21 +1251,50 @@ export class DepartmentsService {
       workspaceId: dept.workspaceId,
     });
 
-    return this.prisma.task.findMany({
+    const rows = await this.loadReadableDepartmentTasks(userId, dept);
+    // Strip read-policy projections that are only used for the visibility decision.
+    return rows.map(({ watchers: _w, departments: _d, parentTask: _p, ...visibleTask }) => visibleTask);
+  }
+
+  /**
+   * PHX-003: one read predicate for every department task surface (list, counters, progress,
+   * overdue stats and member totals). A row is returned only when it belongs to the active
+   * workspace and department, and passes the actor's TASK_READ scope and project boundary
+   * (`isTaskEligibleForReadScope`). Projectless tasks follow their own scope policy. Filtering
+   * happens before any aggregation; DB ordering is preserved.
+   */
+  private async loadReadableDepartmentTasks(userId: string, dept: { id: string; workspaceId: string }) {
+    // Fail closed: without project access the project boundary cannot be evaluated.
+    if (!this.projectAccess) return [];
+
+    const ctx = await resolveTaskReadContext(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      dept.workspaceId,
+      { permission: PermissionKey.TASK_READ },
+    );
+    if (ctx.readScope === PermissionScope.NO_ACCESS) return [];
+
+    const rows = await this.prisma.task.findMany({
       where: {
-        departmentId,
+        workspaceId: dept.workspaceId,
+        departmentId: dept.id,
         deletedAt: null,
       },
-      include: {
-        status: true,
-        project: { select: { id: true, name: true, identifierPrefix: true } },
-        taskList: { select: { id: true, name: true } },
-        assignments: {
-          include: { user: { select: { id: true, displayName: true, avatarUrl: true } } },
-        },
-      },
+      include: DEPARTMENT_TASK_INCLUDE,
       orderBy: [{ dueDate: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'desc' }],
     });
+
+    return rows.filter((task) =>
+      isTaskEligibleForReadScope({
+        task,
+        userId,
+        readScope: ctx.readScope,
+        myDeptSet: ctx.myDeptSet,
+        teamReportUserSet: ctx.teamReportUserSet,
+        accessibleProjectSet: ctx.accessibleProjectSet,
+      }),
+    );
   }
 
   /**
@@ -1268,83 +1315,60 @@ export class DepartmentsService {
 
     const now = new Date();
 
-    const [
-      totalTasks,
-      completedTasks,
-      overdueTasks,
-      urgentTasks,
-      highTasks,
-      mediumTasks,
-      lowTasks,
-      members,
-    ] = await Promise.all([
-      this.prisma.task.count({ where: { departmentId, deletedAt: null } }),
-      this.prisma.task.count({
-        where: { departmentId, deletedAt: null, status: { category: 'DONE' } },
-      }),
-      this.prisma.task.count({
-        where: {
-          departmentId,
-          deletedAt: null,
-          dueDate: { lt: now },
-          status: { category: { notIn: ['DONE', 'CANCELLED'] } },
-        },
-      }),
-      this.prisma.task.count({ where: { departmentId, priority: 'URGENT', deletedAt: null } }),
-      this.prisma.task.count({ where: { departmentId, priority: 'HIGH', deletedAt: null } }),
-      this.prisma.task.count({ where: { departmentId, priority: 'MEDIUM', deletedAt: null } }),
-      this.prisma.task.count({ where: { departmentId, priority: 'LOW', deletedAt: null } }),
-      this.prisma.departmentMember.findMany({
-        where: { departmentId },
-        include: {
-          user: { select: { id: true, displayName: true, avatarUrl: true } },
-        },
-      }),
-    ]);
+    // PHX-003: every count below is computed from the same readable-row set as the task list.
+    const visibleTasks = await this.loadReadableDepartmentTasks(userId, dept);
+    const isDone = (task: { status?: { category?: string | null } | null }) =>
+      task.status?.category === 'DONE';
+    const isOverdue = (task: {
+      dueDate?: Date | string | null;
+      status?: { category?: string | null } | null;
+    }) => {
+      const category = task.status?.category;
+      return (
+        Boolean(task.dueDate) &&
+        new Date(task.dueDate as Date | string) < now &&
+        category != null &&
+        category !== 'DONE' &&
+        category !== 'CANCELLED'
+      );
+    };
+
+    const members = await this.prisma.departmentMember.findMany({
+      where: { departmentId },
+      include: {
+        user: { select: { id: true, displayName: true, avatarUrl: true } },
+      },
+    });
+
+    const totalTasks = visibleTasks.length;
+    const completedTasks = visibleTasks.filter(isDone).length;
+    const overdueTasks = visibleTasks.filter(isOverdue).length;
+    const urgentTasks = visibleTasks.filter((task) => task.priority === 'URGENT').length;
+    const highTasks = visibleTasks.filter((task) => task.priority === 'HIGH').length;
+    const mediumTasks = visibleTasks.filter((task) => task.priority === 'MEDIUM').length;
+    const lowTasks = visibleTasks.filter((task) => task.priority === 'LOW').length;
 
     const pendingTasks = Math.max(0, totalTasks - completedTasks);
     const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
-    // Workload breakdown per member
-    const memberWorkload = await Promise.all(
-      members.map(async (m) => {
-        const [memberTotal, memberCompleted, memberOverdue] = await Promise.all([
-          this.prisma.task.count({
-            where: {
-              departmentId,
-              assignments: { some: { userId: m.userId } },
-              deletedAt: null,
-            },
-          }),
-          this.prisma.task.count({
-            where: {
-              departmentId,
-              assignments: { some: { userId: m.userId } },
-              deletedAt: null,
-              status: { category: 'DONE' },
-            },
-          }),
-          this.prisma.task.count({
-            where: {
-              departmentId,
-              assignments: { some: { userId: m.userId } },
-              deletedAt: null,
-              dueDate: { lt: now },
-              status: { category: { notIn: ['DONE', 'CANCELLED'] } },
-            },
-          }),
-        ]);
+    // Workload breakdown per member, over visible tasks only (zero when none are readable)
+    const memberWorkload = members.map((m) => {
+      const memberTasks = visibleTasks.filter((task) =>
+        (task.assignments || []).some((assignment) => assignment.userId === m.userId),
+      );
+      const memberTotal = memberTasks.length;
+      const memberCompleted = memberTasks.filter(isDone).length;
+      const memberOverdue = memberTasks.filter(isOverdue).length;
 
-        return {
-          user: m.user,
-          departmentRole: m.departmentRole,
-          totalAssigned: memberTotal,
-          active: Math.max(0, memberTotal - memberCompleted),
-          completed: memberCompleted,
-          overdue: memberOverdue,
-        };
-      }),
-    );
+      return {
+        user: m.user,
+        departmentRole: m.departmentRole,
+        totalAssigned: memberTotal,
+        active: Math.max(0, memberTotal - memberCompleted),
+        completed: memberCompleted,
+        overdue: memberOverdue,
+      };
+    });
 
     return {
       summary: {

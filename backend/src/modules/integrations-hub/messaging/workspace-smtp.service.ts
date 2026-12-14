@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import { BadRequestException, ConflictException, Injectable, OnModuleInit } from '@nestjs/common';
 import type { IntegrationConnection } from '@prisma/client';
 import { SmtpConnectionConfig, SmtpEncryptionMode, SmtpTransportService } from '../../notifications/services/smtp-transport.service';
@@ -103,7 +104,7 @@ export class WorkspaceSmtpService implements OnModuleInit {
       senderName: cfg.senderName || undefined,
       replyToEmail: cfg.replyTo || undefined,
       timeoutMs: 15_000,
-      rejectUnauthorized: process.env.NODE_ENV === 'production' || process.env.INTEGRATIONS_SMTP_ALLOW_SELF_SIGNED !== 'true',
+      rejectUnauthorized: !isLocalRuntime() || process.env.INTEGRATIONS_SMTP_ALLOW_SELF_SIGNED !== 'true',
     };
   }
 

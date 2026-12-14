@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { Payment } from '@prisma/client';
 import * as crypto from 'crypto';
@@ -33,7 +34,7 @@ function baseUrl(envName: string, official: string): string {
   const override = process.env[envName];
   if (!override) return official;
   // Overrides exist for provider sandboxes and tests; production only ever talks to an HTTPS host
-  if (process.env.NODE_ENV === 'production' && !override.startsWith('https://')) return official;
+  if (!isLocalRuntime() && !override.startsWith('https://')) return official;
   return override.replace(/\/$/, '');
 }
 

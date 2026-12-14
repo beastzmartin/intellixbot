@@ -510,6 +510,26 @@ export class EmployeesService {
     }));
   }
 
+  /**
+   * PHX-005: document writes must pass the same employee visibility decision that reads use, in
+   * addition to the operation permission. Runs before any storage or metadata mutation. The
+   * employee's own record (self-service) is governed by the permission alone.
+   */
+  private async assertEmployeeInManageScope(actorId: string, workspaceId: string, emp: { id: string; userId?: string | null }) {
+    if (emp.userId === actorId) return;
+    const scope =
+      typeof (this.authz as any).getEffectiveScope === 'function'
+        ? await this.authz.getEffectiveScope(actorId, PermissionKey.EMPLOYEES_VIEW, { workspaceId })
+        : PermissionScope.NO_ACCESS;
+    const visibleEmpIds = await this.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+    if (visibleEmpIds !== null && !visibleEmpIds.includes(emp.id)) {
+      throw new ForbiddenException({
+        code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+        message: 'You cannot manage employee documents outside your authorized reporting or department scope.',
+      });
+    }
+  }
+
   async uploadEmployeeDocument(
     actorId: string,
     workspaceId: string,
@@ -517,10 +537,13 @@ export class EmployeesService {
     file: { originalname: string; mimetype: string; size: number; buffer: Buffer },
   ) {
     await this.authz.assertPermission(actorId, PermissionKey.EMPLOYEES_MANAGE, { workspaceId });
-    await this.resolveEmployeeForDocuments(workspaceId, employeeId);
+    const emp = await this.resolveEmployeeForDocuments(workspaceId, employeeId);
+    await this.assertEmployeeInManageScope(actorId, workspaceId, emp);
     if (!this.platformStorage) {
       throw new BadRequestException({ code: 'STORAGE_UNAVAILABLE', message: 'Storage service unavailable.' });
     }
+    // The storage adapter binds the object to this workspace and employee and removes it again if the
+    // metadata row cannot be written, so a failed upload leaves neither a file nor an accessible asset.
     const uploaded = await this.platformStorage.uploadFile({
       workspaceId,
       ownerUserId: actorId,
@@ -530,6 +553,15 @@ export class EmployeesService {
       mimeType: file.mimetype || 'application/octet-stream',
       buffer: file.buffer,
       isPrivate: true,
+    });
+    // Audit only after the asset is stored. Identifiers only: no file name or content.
+    await this.audit.logEvent({
+      userId: actorId,
+      workspaceId,
+      action: 'employee.document.uploaded',
+      resourceType: 'employee',
+      resourceId: employeeId,
+      newValues: { assetId: uploaded.assetId, mimeType: uploaded.mimeType, sizeBytes: uploaded.sizeBytes },
     });
     return {
       ...uploaded,
@@ -569,20 +601,31 @@ export class EmployeesService {
     documentId: string,
   ) {
     await this.authz.assertPermission(actorId, PermissionKey.EMPLOYEES_MANAGE, { workspaceId });
-    await this.resolveEmployeeForDocuments(workspaceId, employeeId);
+    const emp = await this.resolveEmployeeForDocuments(workspaceId, employeeId);
+    await this.assertEmployeeInManageScope(actorId, workspaceId, emp);
     if (!this.platformStorage) {
       throw new BadRequestException({ code: 'STORAGE_UNAVAILABLE', message: 'Storage service unavailable.' });
     }
     const asset = await this.platformStorage.getAssetById(documentId);
     this.platformStorage.assertWorkspaceIsolation(asset.workspaceId, workspaceId);
-    if (asset.entityType !== 'EMPLOYEE_DOCUMENT' || asset.entityId !== employeeId) {
+    // A document already removed by an earlier request is reported as not found; the repeat changes nothing.
+    if (asset.entityType !== 'EMPLOYEE_DOCUMENT' || asset.entityId !== employeeId || asset.deletedAt) {
       throw new NotFoundException({ code: 'DOCUMENT_NOT_FOUND', message: 'Employee document not found.' });
     }
+    // Metadata is marked first; the object is removed afterwards by the storage adapter.
     await this.platformStorage.deleteObject({
       providerKey: asset.providerKey,
       storageKey: asset.storageKey,
       bucketName: asset.bucketName,
       assetId: asset.id,
+    });
+    await this.audit.logEvent({
+      userId: actorId,
+      workspaceId,
+      action: 'employee.document.deleted',
+      resourceType: 'employee',
+      resourceId: employeeId,
+      newValues: { assetId: asset.id },
     });
     return { success: true };
   }

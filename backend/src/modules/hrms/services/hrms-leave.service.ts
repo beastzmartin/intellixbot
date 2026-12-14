@@ -8,6 +8,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
@@ -265,7 +266,7 @@ export class HrmsLeaveService {
     employee: { id: string; joiningDate: Date | null; departmentId: string | null; branchId: string | null; designationId: string | null; employmentType: string | null; categoryId: string | null; status: string },
     leaveTypeId: string,
     year: number,
-    policy?: { id: string; annualQuotaDays: number; accrualFrequency: string; prorateOnJoin: boolean } | null,
+    policy?: { id: string; annualQuotaDays: Prisma.Decimal.Value | number; accrualFrequency: string; prorateOnJoin: boolean } | null,
     actorId?: string | null,
   ) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_lb:${workspaceId}:${employee.id}:${leaveTypeId}:${year}`}))`;
@@ -824,7 +825,7 @@ export class HrmsLeaveService {
       for (const emp of employees) {
         for (const lt of leaveTypes) {
           const policy = matchLeavePolicy(policies, emp, lt.id, now);
-          if (!policy || policy.annualQuotaDays <= 0) continue;
+          if (!policy || dec(policy.annualQuotaDays).lessThanOrEqualTo(0)) continue;
           const bal = await this.ensureBalanceTx(tx, workspaceId, emp, lt.id, year, policy, actorId);
           if (policy.accrualFrequency === 'UPFRONT' || policy.accrualFrequency === 'YEARLY' || policy.accrualFrequency === 'NONE') {
             continue;
@@ -837,8 +838,8 @@ export class HrmsLeaveService {
             year,
             prorateOnJoin: policy.prorateOnJoin,
           });
-          const alreadyCredited = bal.allocated + bal.accrued;
-          const delta = Math.round((expectedYtd - alreadyCredited) * 100) / 100;
+          const alreadyCredited = dec(bal.allocated).plus(dec(bal.accrued));
+          const delta = roundDec(dec(expectedYtd).minus(alreadyCredited), 4).toNumber();
           if (delta <= 0) continue;
 
           const idemKey = `accrual:${emp.id}:${lt.id}:${year}:m${month}`;
@@ -927,9 +928,9 @@ export class HrmsLeaveService {
         if (existingCf) continue;
 
         const policy = matchLeavePolicy(policies, prev.employee, prev.leaveTypeId);
-        const carryCap = policy?.carryForwardEnabled ? Math.max(0, policy.maxCarryForwardDays) : 0;
-        const carryDays = Math.min(available, carryCap);
-        const expireDays = Math.round((available - carryDays) * 100) / 100;
+        const carryCap = policy?.carryForwardEnabled ? Math.max(0, Number(policy.maxCarryForwardDays)) : 0;
+        const carryDays = roundDec(Prisma.Decimal.min(dec(available), dec(carryCap)), 4).toNumber();
+        const expireDays = roundDec(dec(available).minus(dec(carryDays)), 4).toNumber();
 
         if (expireDays > 0) {
           const updatedPrev = await tx.hrmsLeaveBalance.update({
@@ -1192,7 +1193,7 @@ export class HrmsLeaveService {
     const res = await this.prisma.$transaction(async (tx) => {
       const bal = await this.ensureBalanceTx(tx, workspaceId, emp, dto.leaveTypeId, year, policy, actorId);
       const available = calculateAvailableBalance(bal);
-      if (bal.encashed + dto.days > policy.maxEncashmentDays) {
+      if (dec(bal.encashed).plus(dec(dto.days)).greaterThan(dec(policy.maxEncashmentDays))) {
         throw new BadRequestException(`Encashment exceeds annual policy limit of ${policy.maxEncashmentDays} days.`);
       }
       if (dto.days > available) {
@@ -1451,12 +1452,12 @@ export class HrmsLeaveService {
         blackoutHits: breakdown.blackoutHits,
       });
     }
-    if (policy?.maxConsecutiveDays != null && breakdown.totalDays > policy.maxConsecutiveDays) {
+    if (policy?.maxConsecutiveDays != null && dec(breakdown.totalDays).greaterThan(dec(policy.maxConsecutiveDays))) {
       throw new BadRequestException(`Requested duration (${breakdown.totalDays}d) exceeds max consecutive limit of ${policy.maxConsecutiveDays} days.`);
     }
     if (
       leaveType.requiresDocument &&
-      (leaveType.documentRequiredAfterDays == null || breakdown.totalDays >= leaveType.documentRequiredAfterDays) &&
+      (leaveType.documentRequiredAfterDays == null || dec(breakdown.totalDays).greaterThanOrEqualTo(dec(leaveType.documentRequiredAfterDays))) &&
       (!dto.documentIds || dto.documentIds.length === 0)
     ) {
       throw new BadRequestException({
@@ -1489,7 +1490,7 @@ export class HrmsLeaveService {
     const createdLeave = await this.prisma.$transaction(async (tx) => {
       const bal = await this.ensureBalanceTx(tx, workspaceId, emp, leaveType.id, yearStart, policy, actorId);
       const available = calculateAvailableBalance(bal);
-      const floor = leaveType.negativeBalanceAllowed ? -Math.abs(leaveType.maxNegativeBalance) : 0;
+      const floor = leaveType.negativeBalanceAllowed ? -Math.abs(Number(leaveType.maxNegativeBalance)) : 0;
       if (available - breakdown.totalDays < floor) {
         throw new BadRequestException({
           code: 'INSUFFICIENT_LEAVE_BALANCE',
@@ -1752,6 +1753,7 @@ export class HrmsLeaveService {
         });
 
         if (bal) {
+          const leaveTotalDec = dec(leave.totalDays);
           if (outcome === 'APPROVED' && leave.status === 'PENDING') {
             const idem = `final:${leave.id}`;
             const exists = await tx.hrmsLeaveLedger.findUnique({
@@ -1761,8 +1763,8 @@ export class HrmsLeaveService {
               const updatedBal = await tx.hrmsLeaveBalance.update({
                 where: { id: bal.id },
                 data: {
-                  pending: Math.max(0, bal.pending - leave.totalDays),
-                  used: { increment: leave.totalDays },
+                  pending: Prisma.Decimal.max(dec(0), dec(bal.pending).minus(leaveTotalDec)),
+                  used: { increment: leaveTotalDec },
                   version: { increment: 1 },
                 },
               });
@@ -1793,8 +1795,8 @@ export class HrmsLeaveService {
               const updatedBal = await tx.hrmsLeaveBalance.update({
                 where: { id: bal.id },
                 data: {
-                  pending: wasApproved ? bal.pending : Math.max(0, bal.pending - leave.totalDays),
-                  used: wasApproved ? Math.max(0, bal.used - leave.totalDays) : bal.used,
+                  pending: wasApproved ? bal.pending : Prisma.Decimal.max(dec(0), dec(bal.pending).minus(leaveTotalDec)),
+                  used: wasApproved ? Prisma.Decimal.max(dec(0), dec(bal.used).minus(leaveTotalDec)) : bal.used,
                   version: { increment: 1 },
                 },
               });

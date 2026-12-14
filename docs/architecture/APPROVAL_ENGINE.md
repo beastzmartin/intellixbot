@@ -36,6 +36,8 @@ Ascending `priority`, then creation, then ID; the first match wins. Cumulative m
 ## Checkpoints
 `COMPLETION` (default), `CREATION`, `ASSIGNMENT`, `START`, `STATUS`, `MILESTONE`, `REOPEN`. All but completion hold the change in `pending_change`, answer `409 APPROVAL_SUBMITTED`, and apply it after approval. Guarded: task update, complete, bulk, assign, reopen, create, subtask, duplicate, checklist auto-completion, automations, timer start, milestone update, deleting or re-categorizing a status.
 
+New work and its hold are one transaction: `ApprovalGateService.write` runs the write and `created(userId, taskId, tx)` inside it, and the steps an approval queued run after the commit. Every path that creates a task for a person goes through it (`createTask`, `createSubtask`, `duplicateTask`, project copies and project templates). A subtask of a held task is held with it (`holdOf` walks up the parents) and asks for nothing of its own. The release (`ApprovalEngineService.release`) clears the hold and records `task.assignee.added` in the same transaction; creators skip that event while `CreationOutcome.announced` is set. A withdrawn or cancelled CREATION request leaves the hold in place, and the next attempt to move the task asks again. Client requests are held too, submitted for the project owner (`submitterFor`). Not held, by owner decision: HR onboarding tasks, recurring occurrences and handovers.
+
 ## Permissions
 `approval.read|submit|decide|manage|export` stay. New: `approval.view_department|view_all|bulk|delegate|reassign|escalate|override|cancel`, `approval_rule.create|edit|publish|archive`, `approval_report.view|export`, `approval_audit.view`, `org_hierarchy.manage`. The manager role no longer holds `approval.manage`.
 

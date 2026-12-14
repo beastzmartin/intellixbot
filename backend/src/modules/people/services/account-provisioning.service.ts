@@ -508,9 +508,17 @@ export class AccountProvisioningService {
       avatarUrl: dto.avatarUrl?.trim() || null,
     };
 
+    const seatLimit = draft
+      ? null
+      : await resolveWorkspaceSeatLimit(
+          { entitlements: this.entitlements, prisma: this.prisma as never },
+          workspaceId,
+        );
     const write = async (employeeCode: string | null) =>
       this.prisma.$transaction(
         async (tx) => {
+          // An INVITED account reserves a seat; a draft takes one later, in promoteDraft (PHX-015)
+          if (!draft) await assertSeatAvailableTx(tx, { workspaceId, limit: seatLimit });
           const userId = await this.pendingUserId(tx, contact, fullName);
           const membership = await tx.workspaceMembership.create({
             data: {

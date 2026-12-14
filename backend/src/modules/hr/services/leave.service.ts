@@ -7,7 +7,9 @@ import {
   Optional,
   forwardRef,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
@@ -330,26 +332,36 @@ export class LeaveService {
           },
         });
         if (bal) {
-          const available =
-            bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (bal.used + bal.encashed + bal.expired + bal.pending);
-          if (!matchedType.negativeBalanceAllowed && available < totalDays) {
+          const totalDaysDec = dec(totalDays);
+          const availableDec = dec(bal.allocated)
+            .plus(dec(bal.accrued))
+            .plus(dec(bal.carriedForward))
+            .plus(dec(bal.adjusted))
+            .minus(dec(bal.used).plus(dec(bal.encashed)).plus(dec(bal.expired)).plus(dec(bal.pending)));
+          const available = availableDec.toNumber();
+          if (!matchedType.negativeBalanceAllowed && availableDec.lessThan(totalDaysDec)) {
             throw new BadRequestException(
               `Insufficient ${matchedType.name} balance (${available.toFixed(1)} available, ${totalDays} requested).`,
             );
           }
+          const nextPendingDec = roundDec(dec(bal.pending).plus(totalDaysDec), 4);
           const updatedBal = await this.prisma.hrmsLeaveBalance.update({
             where: { id: bal.id },
-            data: { pending: bal.pending + totalDays },
+            data: { pending: nextPendingDec },
           });
-          holdBalanceAfter =
-            (updatedBal?.allocated ?? bal.allocated) +
-            (updatedBal?.accrued ?? bal.accrued) +
-            (updatedBal?.carriedForward ?? bal.carriedForward) +
-            (updatedBal?.adjusted ?? bal.adjusted) -
-            ((updatedBal?.used ?? bal.used) +
-              (updatedBal?.encashed ?? bal.encashed) +
-              (updatedBal?.expired ?? bal.expired) +
-              (updatedBal?.pending ?? bal.pending + totalDays));
+          holdBalanceAfter = roundDec(
+            dec(updatedBal?.allocated ?? bal.allocated)
+              .plus(dec(updatedBal?.accrued ?? bal.accrued))
+              .plus(dec(updatedBal?.carriedForward ?? bal.carriedForward))
+              .plus(dec(updatedBal?.adjusted ?? bal.adjusted))
+              .minus(
+                dec(updatedBal?.used ?? bal.used)
+                  .plus(dec(updatedBal?.encashed ?? bal.encashed))
+                  .plus(dec(updatedBal?.expired ?? bal.expired))
+                  .plus(dec(updatedBal?.pending ?? nextPendingDec)),
+              ),
+            4,
+          ).toNumber();
         }
       }
 
@@ -435,7 +447,7 @@ export class LeaveService {
             employee_name: employee.fullName,
             leave_type: dto.leaveType,
             date_range: `${startDate.toISOString().slice(0, 10)} to ${endDate.toISOString().slice(0, 10)}`,
-            total_days: request.totalDays,
+            total_days: Number(request.totalDays),
           },
         })
         .catch(() => null);
@@ -580,14 +592,21 @@ export class LeaveService {
             },
           });
           if (bal) {
-            const nextPending = Math.max(0, bal.pending - leave.totalDays);
-            const nextUsed = bal.used + leave.totalDays;
+            const leaveDaysDec = dec(leave.totalDays);
+            const nextPending = Prisma.Decimal.max(dec(0), dec(bal.pending).minus(leaveDaysDec));
+            const nextUsed = dec(bal.used).plus(leaveDaysDec);
             await tx.hrmsLeaveBalance.update({
               where: { id: bal.id },
               data: { pending: nextPending, used: nextUsed },
             });
-            const balanceAfter =
-              bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (nextUsed + bal.encashed + bal.expired + nextPending);
+            const balanceAfter = roundDec(
+              dec(bal.allocated)
+                .plus(dec(bal.accrued))
+                .plus(dec(bal.carriedForward))
+                .plus(dec(bal.adjusted))
+                .minus(nextUsed.plus(dec(bal.encashed)).plus(dec(bal.expired)).plus(nextPending)),
+              4,
+            );
             const hasHoldEntry =
               typeof tx.hrmsLeaveLedger?.findFirst === 'function'
                 ? await tx.hrmsLeaveLedger
@@ -602,7 +621,7 @@ export class LeaveService {
                   leaveTypeId: leave.leaveTypeId,
                   year,
                   entryType: 'DEBIT_FINAL',
-                  deltaDays: hasHoldEntry ? 0 : -leave.totalDays,
+                  deltaDays: hasHoldEntry ? 0 : leaveDaysDec.negated(),
                   balanceAfter,
                   referenceType: 'LEAVE_REQUEST',
                   referenceId: leave.id,
@@ -746,14 +765,21 @@ export class LeaveService {
           },
         });
         if (bal) {
-          const nextPending = Math.max(0, bal.pending - leave.totalDays);
+          const leaveDaysDec = dec(leave.totalDays);
+          const nextPending = Prisma.Decimal.max(dec(0), dec(bal.pending).minus(leaveDaysDec));
           await this.prisma.hrmsLeaveBalance.update({
             where: { id: bal.id },
             data: { pending: nextPending },
           });
           if (typeof (this.prisma as any).hrmsLeaveLedger?.create === 'function') {
-            const balAfter =
-              bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (bal.used + bal.encashed + bal.expired + nextPending);
+            const balAfter = roundDec(
+              dec(bal.allocated)
+                .plus(dec(bal.accrued))
+                .plus(dec(bal.carriedForward))
+                .plus(dec(bal.adjusted))
+                .minus(dec(bal.used).plus(dec(bal.encashed)).plus(dec(bal.expired)).plus(nextPending)),
+              4,
+            );
             await this.prisma.hrmsLeaveLedger
               .create({
                 data: {
@@ -762,7 +788,7 @@ export class LeaveService {
                   leaveTypeId: leave.leaveTypeId,
                   year,
                   entryType: 'RELEASE_HOLD',
-                  deltaDays: leave.totalDays,
+                  deltaDays: leaveDaysDec,
                   balanceAfter: balAfter,
                   referenceType: 'LEAVE_REQUEST',
                   referenceId: leave.id,
@@ -865,14 +891,21 @@ export class LeaveService {
           },
         });
         if (bal) {
+          const leaveDaysDec = dec(leave.totalDays);
           if (wasApproved) {
-            const nextUsed = Math.max(0, bal.used - leave.totalDays);
+            const nextUsed = Prisma.Decimal.max(dec(0), dec(bal.used).minus(leaveDaysDec));
             await tx.hrmsLeaveBalance.update({
               where: { id: bal.id },
               data: { used: nextUsed },
             });
-            const balanceAfter =
-              bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (nextUsed + bal.encashed + bal.expired + bal.pending);
+            const balanceAfter = roundDec(
+              dec(bal.allocated)
+                .plus(dec(bal.accrued))
+                .plus(dec(bal.carriedForward))
+                .plus(dec(bal.adjusted))
+                .minus(nextUsed.plus(dec(bal.encashed)).plus(dec(bal.expired)).plus(dec(bal.pending))),
+              4,
+            );
             if (typeof tx.hrmsLeaveLedger?.create === 'function') {
               await tx.hrmsLeaveLedger.create({
                 data: {
@@ -881,7 +914,7 @@ export class LeaveService {
                   leaveTypeId: leave.leaveTypeId,
                   year,
                   entryType: 'REVERSAL',
-                  deltaDays: leave.totalDays,
+                  deltaDays: leaveDaysDec,
                   balanceAfter,
                   referenceType: 'LEAVE_REQUEST',
                   referenceId: leave.id,
@@ -892,14 +925,20 @@ export class LeaveService {
               });
             }
           } else {
-            const nextPending = Math.max(0, bal.pending - leave.totalDays);
+            const nextPending = Prisma.Decimal.max(dec(0), dec(bal.pending).minus(leaveDaysDec));
             await tx.hrmsLeaveBalance.update({
               where: { id: bal.id },
               data: { pending: nextPending },
             });
             if (typeof tx.hrmsLeaveLedger?.create === 'function') {
-              const balanceAfter =
-                bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (bal.used + bal.encashed + bal.expired + nextPending);
+              const balanceAfter = roundDec(
+                dec(bal.allocated)
+                  .plus(dec(bal.accrued))
+                  .plus(dec(bal.carriedForward))
+                  .plus(dec(bal.adjusted))
+                  .minus(dec(bal.used).plus(dec(bal.encashed)).plus(dec(bal.expired)).plus(nextPending)),
+                4,
+              );
               await tx.hrmsLeaveLedger
                 .create({
                   data: {
@@ -908,7 +947,7 @@ export class LeaveService {
                     leaveTypeId: leave.leaveTypeId,
                     year,
                     entryType: 'RELEASE_HOLD',
-                    deltaDays: leave.totalDays,
+                    deltaDays: leaveDaysDec,
                     balanceAfter,
                     referenceType: 'LEAVE_REQUEST',
                     referenceId: leave.id,

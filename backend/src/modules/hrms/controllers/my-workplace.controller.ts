@@ -10,10 +10,12 @@ import {
   Req,
   Res,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { DecimalNumberInterceptor } from '../../../common/interceptors/decimal-number.interceptor';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import {
   AcknowledgeMyItemDto,
@@ -37,6 +39,7 @@ import { MyWorkplaceService } from '../services/my-workplace.service';
 @ApiTags('My Workplace (Employee Self-Service)')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
+@UseInterceptors(DecimalNumberInterceptor)
 @Controller('workspaces/:workspaceId/my-workplace')
 export class MyWorkplaceController {
   constructor(private readonly myWorkplace: MyWorkplaceService) {}

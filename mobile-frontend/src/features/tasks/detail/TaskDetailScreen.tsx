@@ -11,7 +11,8 @@
  */
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React, {useCallback, useEffect, useLayoutEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {generateUuidV4} from '../../../infrastructure/offline/outboxQueue';
 import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
@@ -100,6 +101,8 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   const tokens = useTheme();
   const scope = useScope();
   const [acting, setActing] = useState<string | null>(null);
+  // Kept until a copy arrived: tapping again after a lost answer returns that copy instead of making another
+  const duplicateKey = useRef<string | null>(null);
 
   const canRead = useCapability('tasks.read');
   const canComplete = useCapability('tasks.complete');
@@ -356,12 +359,14 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
 
   const duplicate = async (): Promise<void> => {
     setActing('duplicate');
+    duplicateKey.current = duplicateKey.current ?? generateUuidV4();
     try {
-      const {result, stillCurrent} = await duplicateTask(scope, taskId, {includeChecklists: true, includeAssignees: true, includeSubtasks: false});
+      const {result, stillCurrent} = await duplicateTask(scope, taskId, {includeChecklists: true, includeAssignees: true, includeSubtasks: false, idempotencyKey: duplicateKey.current});
       if (!stillCurrent) {
         return;
       }
       if (result.ok) {
+        duplicateKey.current = null;
         invalidateScoped(['me-tasks'], scope);
         (navigation as unknown as {push: (n: string, p: object) => void}).push('TaskDetail', {taskId: result.data.id, workspaceId: scope.workspaceId});
       } else {

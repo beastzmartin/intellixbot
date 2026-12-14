@@ -250,7 +250,7 @@ describe('Deep HRMS + Attendance 2.0 Integration, Rotational Shifts, Period Clos
     const compBal = await fx.prisma.hrmsLeaveBalance.findUnique({
       where: { workspaceId_employeeId_leaveTypeId_year: { workspaceId: fx.wsA1Id, employeeId: empId, leaveTypeId: compLeaveTypeId, year: 2026 } },
     });
-    expect(compBal?.accrued).toBe(1);
+    expect(Number(compBal?.accrued)).toBe(1);
   });
 
   it('reconciles approved ON_DUTY requests into attendance, ESS portal, Manager Hub, and Attendance 2.0 employee summaries', async () => {
@@ -273,7 +273,7 @@ describe('Deep HRMS + Attendance 2.0 Integration, Rotational Shifts, Period Clos
     });
     expect(rec?.status).toBe('PRESENT');
     expect(rec?.isOnDuty).toBe(true);
-    expect(rec?.payableUnits).toBe(1);
+    expect(Number(rec?.payableUnits)).toBe(1);
 
     // Plain members never see HRMS (DEC-337); people whose role includes it open their own page
     expect((await fx.call(empTok, 'get', `/workspaces/${fx.wsA1Id}/hrms/me/portal`)).status).toBe(403);

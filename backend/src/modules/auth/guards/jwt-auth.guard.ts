@@ -100,9 +100,7 @@ export class JwtAuthGuard implements CanActivate {
     await this.assertNotInMaintenance(request, session.user.id);
 
     const params = request.params || {};
-    if (params.taskId || params.checklistId || params.itemId) {
-      await this.restrictedScope?.assertRoute(session.user.id, params);
-    }
+    await this.restrictedScope?.assertRoute(session.user.id, params);
 
     const hinted =
       request.params?.workspaceId ||

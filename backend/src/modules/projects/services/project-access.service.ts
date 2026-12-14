@@ -1,5 +1,6 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { isClientMemberType, isRestrictedMemberType } from '../../people/member-types';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -167,7 +168,27 @@ export class ProjectAccessService {
   ) {}
 
   private isRestrictedMember(member?: { memberType?: string | null } | null): boolean {
-    return ['GUEST', 'PROJECT_COLLABORATOR'].includes(member?.memberType || '');
+    return isRestrictedMemberType(member?.memberType);
+  }
+
+  /**
+   * PHX-019: the one answer to "may this person open every RESTRICTED project of the workspace?", used by lists,
+   * detail and batch checks. It takes the right to manage project members: for administrators as granted, for any
+   * other role across the whole workspace. Editing all projects alone does not open restricted ones.
+   */
+  private async canAdministerRestrictedProjects(
+    userId: string,
+    workspaceId: string,
+    roleKey?: string | null,
+  ): Promise<boolean> {
+    const can = (key: PermissionKey) => this.authz.can(userId, key, { workspaceId }).catch(() => false);
+    if (!(await can(PermissionKey.PROJECT_READ))) return false;
+    if (!(await can(PermissionKey.PROJECT_MANAGE_MEMBERS))) return false;
+    if (roleKey === 'ADMIN') return true;
+    const scope = await this.authz
+      .getEffectiveScope?.(userId, PermissionKey.PROJECT_MANAGE_MEMBERS, { workspaceId })
+      .catch(() => null);
+    return scope === PermissionScope.ALL;
   }
 
   private scopedProjects(member?: { scopedProjectIds?: string | null } | null): string[] {
@@ -447,7 +468,7 @@ export class ProjectAccessService {
       }
       const vis = this.normalizeVisibility(proj.visibility);
       if (vis === 'PUBLIC') return true;
-      if (proj.ownerId === userId || proj.createdBy === userId || isExplicit) return true;
+      if (proj.ownerId === userId || isExplicit) return true;
       if (vis === 'RESTRICTED' && devMem?.role?.key === 'ADMIN') return true;
       return false;
     });
@@ -483,8 +504,6 @@ export class ProjectAccessService {
         role = devMem?.role?.key === 'ADMIN' ? 'MANAGER' : 'MEMBER';
       } else if (visibility === 'RESTRICTED') {
         if (devMem?.role?.key === 'ADMIN') role = 'MANAGER';
-      } else if (visibility === 'PRIVATE') {
-        if (devProj.createdBy === userId) role = 'MANAGER';
       }
 
       const roleMatrix = role ? { ...PROJECT_PERMISSION_MATRIX[role] } : this.emptyProjectPermissions();
@@ -575,6 +594,9 @@ export class ProjectAccessService {
     let projectRole: ProjectRoleType | null = null;
     if (isProjectOwner || isWorkspaceOwner) {
       projectRole = 'OWNER';
+    } else if (isClientMemberType(workspaceMember?.memberType)) {
+      // The internal project shows internal work. Clients open what was shared with them in the client portal.
+      projectRole = null;
     } else if (explicitMembership) {
       projectRole = (explicitMembership.role as ProjectRoleType) || 'MEMBER';
     } else if (this.isRestrictedMember(workspaceMember)) {
@@ -585,9 +607,7 @@ export class ProjectAccessService {
       workspaceMember &&
       this.seesAssignedOnly(workspace as any, workspaceMember)
     ) {
-      if (project.createdBy === userId) {
-        projectRole = 'MANAGER';
-      } else if (
+      if (
         (await this.prisma.project.count({
           where: { id: projectId, OR: this.connectedProjectWhere(userId) },
         })) > 0
@@ -616,25 +636,16 @@ export class ProjectAccessService {
       const hasRoleAccess =
         workspaceMember?.roleId &&
         project.accessRoles?.some((ar: any) => ar.roleId === workspaceMember.roleId);
-      const canAdminWorkspaceProjects =
-        workspaceMember?.role?.key === 'ADMIN' &&
-        (await this.authz.can(userId, PermissionKey.PROJECT_MANAGE_MEMBERS, { workspaceId: project.workspaceId }).catch(() => false));
-      const canUpdateAllProjects =
-        (await this.authz.getEffectiveScope?.(userId, PermissionKey.PROJECT_UPDATE, { workspaceId: project.workspaceId }).catch(() => null)) === 'ALL';
       if (hasRoleAccess) {
         projectRole = 'MEMBER';
-      } else if (canAdminWorkspaceProjects || canUpdateAllProjects) {
-        // Workspace admins can administer restricted projects only when workspace project management permission holds
-        projectRole = 'MANAGER';
-      }
-    } else if (visibility === 'PRIVATE') {
-      // Private: strictly project owner, explicit project members/managers, or creator (if still active)
-      // Also check if user is directly assigned a task in this project as fallback? No: prompt strictly states:
-      // "Accessible only to explicitly authorized project members, owners and managers."
-      if (project.createdBy === userId && !explicitMembership) {
+      } else if (
+        await this.canAdministerRestrictedProjects(userId, project.workspaceId, workspaceMember?.role?.key)
+      ) {
         projectRole = 'MANAGER';
       }
     }
+    // PRIVATE: only the owner and explicit members, handled above. Having created a project gives no access by
+    // itself: a creator is added as a member, and loses access when that membership is removed.
 
     const roleMatrix = projectRole ? { ...PROJECT_PERMISSION_MATRIX[projectRole] } : this.emptyProjectPermissions();
     const ceilings = projectRole
@@ -721,17 +732,10 @@ export class ProjectAccessService {
 
       const isWorkspaceOwner = workspace.ownerId === userId;
       const workspaceMember = workspace.members?.[0];
-      const hasAllProjectManagePerm =
-        (await this.authz
-          .can(userId, PermissionKey.PROJECT_MANAGE_MEMBERS, { workspaceId })
-          .catch(() => false)) &&
-        (await this.authz
-          .getEffectiveScope?.(userId, PermissionKey.PROJECT_READ, { workspaceId })
-          .catch(() => null)) === 'ALL';
-      const isWorkspaceAdmin =
-        (workspaceMember?.role?.key === 'ADMIN' &&
-          (await this.authz.can(userId, PermissionKey.PROJECT_READ, { workspaceId }).catch(() => false))) ||
-        hasAllProjectManagePerm;
+      const opensRestricted =
+        !isWorkspaceOwner &&
+        !this.isRestrictedMember(workspaceMember) &&
+        (await this.canAdministerRestrictedProjects(userId, workspaceId, workspaceMember?.role?.key));
 
       const where: any = {
         workspaceId,
@@ -739,7 +743,9 @@ export class ProjectAccessService {
         ...(options?.includeArchived ? {} : { status: { not: 'ARCHIVED' } }),
       };
 
-      if (!isWorkspaceOwner && this.isRestrictedMember(workspaceMember)) {
+      if (!isWorkspaceOwner && isClientMemberType(workspaceMember?.memberType)) {
+        where.ownerId = userId;
+      } else if (!isWorkspaceOwner && this.isRestrictedMember(workspaceMember)) {
         where.OR = [
           { id: { in: this.scopedProjects(workspaceMember) } },
           { members: { some: { userId } } },
@@ -750,9 +756,8 @@ export class ProjectAccessService {
             ? [{ visibility: { in: ['PUBLIC', 'WORKSPACE'] }, OR: this.connectedProjectWhere(userId) }]
             : [{ visibility: { in: ['PUBLIC', 'WORKSPACE'] } }]),
           { ownerId: userId },
-          { createdBy: userId },
           { members: { some: { userId } } },
-          ...(isWorkspaceAdmin
+          ...(opensRestricted
             ? [{ visibility: 'RESTRICTED' }]
             : workspaceMember?.roleId
             ? [
@@ -1380,6 +1385,11 @@ export class ProjectAccessService {
     const memberByProject = new Map(userMemberships.map((m) => [m.projectId, m]));
     const scopedProjectSet = new Set(this.scopedProjects(workspaceMember));
     const restrictedMember = this.isRestrictedMember(workspaceMember);
+    const opensRestricted =
+      !isWorkspaceOwner &&
+      !restrictedMember &&
+      projects.some((p) => this.normalizeVisibility(p.visibility) === 'RESTRICTED') &&
+      (await this.canAdministerRestrictedProjects(userId, workspaceId, workspaceMember?.role?.key));
     const assignedOnly = workspaceMember ? this.seesAssignedOnly(workspace as any, workspaceMember) : false;
     const connectedSet =
       assignedOnly && projects.length > 0 && typeof this.prisma.project?.findMany === 'function'
@@ -1403,14 +1413,14 @@ export class ProjectAccessService {
       let projectRole: ProjectRoleType | null = null;
       if (isProjectOwner || isWorkspaceOwner) {
         projectRole = 'OWNER';
+      } else if (isClientMemberType(workspaceMember?.memberType)) {
+        projectRole = null;
       } else if (explicitMembership) {
         projectRole = (explicitMembership.role as ProjectRoleType) || 'MEMBER';
       } else if (restrictedMember) {
         projectRole = scopedProjectSet.has(project.id) ? 'VIEWER' : null;
       } else if (visibility === 'PUBLIC' && assignedOnly) {
-        if (project.createdBy === userId) {
-          projectRole = 'MANAGER';
-        } else if (connectedSet.has(project.id)) {
+        if (connectedSet.has(project.id)) {
           projectRole = 'VIEWER';
         }
       } else if (visibility === 'PUBLIC') {
@@ -1427,11 +1437,9 @@ export class ProjectAccessService {
           project.accessRoles?.some((ar) => ar.roleId === workspaceMember.roleId);
         if (hasRoleAccess) {
           projectRole = 'MEMBER';
-        } else if (canWsUpdate && workspaceMember?.role?.key === 'ADMIN') {
+        } else if (opensRestricted) {
           projectRole = 'MANAGER';
         }
-      } else if (visibility === 'PRIVATE' && project.createdBy === userId) {
-        projectRole = 'MANAGER';
       }
 
       if (!projectRole) {

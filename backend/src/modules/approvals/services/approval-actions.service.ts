@@ -211,6 +211,8 @@ export class ApprovalActionsService {
         return { statusId: c.statusId };
       case 'ASSIGN':
         await this.tasks.assignUsers(actor, request.taskId!, { userIds: c.userIds });
+        // Ownership that waited with the assignment, unless somebody else took the task over since
+        if (c.ownerId && c.userIds.includes(c.ownerId)) await this.prisma.task.updateMany({ where: { id: request.taskId!, ownerId: request.requestedById }, data: { ownerId: c.ownerId } });
         return { userIds: c.userIds };
       case 'REOPEN':
         await this.tasks.reopenTask(actor, request.taskId!);

@@ -237,6 +237,10 @@ export class PlatformStorageService {
       isPrivate: input.isPrivate ?? true,
       visibility: input.visibility || 'INTERNAL_ONLY',
       expiresAt: input.expiresAt ?? null,
+    }).catch(async (err: unknown) => {
+      // No metadata row means no reachable asset: withdraw the object so it is not left orphaned.
+      await driver.deleteObject(uploaded.storageKey, uploaded.bucketName).catch(() => undefined);
+      throw err;
     });
 
     return {
@@ -504,8 +508,9 @@ export class PlatformStorageService {
     bucketName?: string | null;
     assetId?: string | null;
   }): Promise<void> {
-    const { driver } = await this.getDriverByProviderKey(params.providerKey);
-    await driver.deleteObject(params.storageKey, params.bucketName).catch(() => null);
+    // Metadata first: the asset stops being served before its object is removed. If the metadata
+    // update fails for a reason other than DB offline, the object is kept so the record never points
+    // at a missing file. An object left behind after a later storage error is no longer reachable.
     if (params.assetId) {
       try {
         await this.prisma.storedFileAsset.update({
@@ -516,9 +521,13 @@ export class PlatformStorageService {
         if (this.isDbOffline(err) && this.devStore) {
           const item = this.devStore.storedFileAssets.get(params.assetId);
           if (item) item.deletedAt = new Date();
+        } else if ((err as { code?: string })?.code !== 'P2025') {
+          throw err; // P2025 (already gone) is not a failure: the object is still removed below
         }
       }
     }
+    const { driver } = await this.getDriverByProviderKey(params.providerKey);
+    await driver.deleteObject(params.storageKey, params.bucketName).catch(() => null);
   }
 
   async getAssetById(assetId: string) {

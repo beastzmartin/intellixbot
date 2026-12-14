@@ -364,20 +364,81 @@ export class AttendanceReconciliationService {
       this.resolveEffectiveShift(workspaceId, employee, yesterdayKey, wsMeta, db),
     ]);
 
-    const todayShift = todayShiftRes.shift;
-    const yesterdayResKey = resolveOperationalDateKey(timestamp, wsMeta.timezone, yesterdayShiftRes.shift);
+    const roughYesterdayTz = resolveTimeZone(yesterdayShiftRes.shift.timezone || wsMeta.timezone);
+    const keepRoughOpenOvernight =
+      action !== 'CHECK_IN' &&
+      Boolean(openYesterday?.checkInAt && !openYesterday?.checkOutAt) &&
+      (yesterdayShiftRes.shift.isOvernight
+        ? resolveOperationalDateKey(timestamp, roughYesterdayTz, yesterdayShiftRes.shift) === yesterdayKey
+        : true);
+
+    const primaryShiftTz = resolveTimeZone(todayShiftRes.shift.timezone || wsMeta.timezone);
+    const shiftCalKey = keepRoughOpenOvernight ? roughDateKey : formatDateKeyInTz(timestamp, primaryShiftTz);
+
+    let calKey = roughDateKey;
+    let prevKey = yesterdayKey;
+    let calShiftRes = todayShiftRes;
+    let prevShiftRes = yesterdayShiftRes;
+    let openPrevRec = openYesterday;
+    let calRec = todayRecord;
+
+    if (shiftCalKey !== roughDateKey) {
+      const sCalUtc = dateKeyToUtcDate(shiftCalKey);
+      const sPrevUtc = dateKeyToUtcDate(shiftCalKey);
+      sPrevUtc.setUTCDate(sPrevUtc.getUTCDate() - 1);
+      const sPrevKey = sPrevUtc.toISOString().slice(0, 10);
+
+      calKey = shiftCalKey;
+      prevKey = sPrevKey;
+
+      if (shiftCalKey === yesterdayKey) {
+        calShiftRes = yesterdayShiftRes;
+        calRec = openYesterday;
+        const [prevRecFetched, prevShiftFetched] = await Promise.all([
+          db.attendanceRecord.findUnique({
+            where: { workspaceId_employeeId_date: { workspaceId, employeeId: employee.id, date: sPrevUtc } },
+            select: { id: true, checkInAt: true, checkOutAt: true, shiftId: true },
+          }),
+          this.resolveEffectiveShift(workspaceId, employee, sPrevKey, wsMeta, db),
+        ]);
+        openPrevRec = prevRecFetched;
+        prevShiftRes = prevShiftFetched;
+      } else {
+        const [prevRecFetched, calRecFetched, calShiftFetched, prevShiftFetched] = await Promise.all([
+          db.attendanceRecord.findUnique({
+            where: { workspaceId_employeeId_date: { workspaceId, employeeId: employee.id, date: sPrevUtc } },
+            select: { id: true, checkInAt: true, checkOutAt: true, shiftId: true },
+          }),
+          db.attendanceRecord.findUnique({
+            where: { workspaceId_employeeId_date: { workspaceId, employeeId: employee.id, date: sCalUtc } },
+            select: { id: true, checkInAt: true, checkOutAt: true },
+          }),
+          this.resolveEffectiveShift(workspaceId, employee, shiftCalKey, wsMeta, db),
+          this.resolveEffectiveShift(workspaceId, employee, sPrevKey, wsMeta, db),
+        ]);
+        openPrevRec = prevRecFetched;
+        calRec = calRecFetched;
+        calShiftRes = calShiftFetched;
+        prevShiftRes = prevShiftFetched;
+      }
+    }
+
+    const todayShift = calShiftRes.shift;
+    const prevShiftTz = resolveTimeZone(prevShiftRes.shift.timezone || wsMeta.timezone);
+    const todayShiftTz = resolveTimeZone(todayShift.timezone || wsMeta.timezone);
+    const yesterdayResKey = resolveOperationalDateKey(timestamp, prevShiftTz, prevShiftRes.shift);
 
     let mapToYesterday = false;
     if (action === 'CHECK_IN') {
       mapToYesterday =
-        yesterdayShiftRes.shift.isOvernight &&
-        yesterdayResKey === yesterdayKey &&
-        !(openYesterday && openYesterday.checkInAt && openYesterday.checkOutAt);
+        prevShiftRes.shift.isOvernight &&
+        yesterdayResKey === prevKey &&
+        !(openPrevRec && openPrevRec.checkInAt && openPrevRec.checkOutAt);
     } else {
-      if (yesterdayResKey === yesterdayKey && yesterdayShiftRes.shift.isOvernight) {
+      if (yesterdayResKey === prevKey && prevShiftRes.shift.isOvernight) {
         mapToYesterday = true;
-      } else if (openYesterday && openYesterday.checkInAt && !openYesterday.checkOutAt && !todayRecord?.checkInAt) {
-        const yAnchors = buildShiftWindowAnchors(yesterdayShiftRes.shift, yesterdayKey);
+      } else if (openPrevRec && openPrevRec.checkInAt && !openPrevRec.checkOutAt && !calRec?.checkInAt) {
+        const yAnchors = buildShiftWindowAnchors(prevShiftRes.shift, prevKey);
         const lateContinuationDeadlineMs = yAnchors.endAnchor.getTime() + 8 * 3600_000;
         if (timestamp.getTime() <= lateContinuationDeadlineMs) {
           mapToYesterday = true;
@@ -385,21 +446,20 @@ export class AttendanceReconciliationService {
       }
     }
 
-    const activeShift = mapToYesterday ? yesterdayShiftRes.shift : todayShift;
     const dateKey = mapToYesterday
-      ? yesterdayKey
-      : resolveOperationalDateKey(timestamp, wsMeta.timezone, todayShift);
+      ? prevKey
+      : resolveOperationalDateKey(timestamp, todayShiftTz, todayShift);
 
     const finalShiftRes =
-      dateKey === roughDateKey
+      dateKey === calKey
         ? { shift: todayShift }
-        : yesterdayShiftRes;
+        : prevShiftRes;
 
     return {
       dateKey,
       dateUtc: dateKeyToUtcDate(dateKey),
       shift: finalShiftRes.shift,
-      timeZone: wsMeta.timezone,
+      timeZone: resolveTimeZone(finalShiftRes.shift.timezone || wsMeta.timezone),
     };
   }
 
@@ -953,7 +1013,7 @@ export class AttendanceReconciliationService {
 
     const calc = calculateAttendanceOutcomeWithPolicy({
       dateKey,
-      timeZone: wsMeta.timezone,
+      timeZone: resolveTimeZone(shift.timezone || wsMeta.timezone),
       now: options?.now || new Date(),
       rawCheckInAt: rawIn,
       rawCheckOutAt: rawOut,
@@ -1292,7 +1352,7 @@ export class AttendanceReconciliationService {
       const idempKey = `retro:${existing?.id || `${employeeId}:${dateKey}`}:v${nextCalcVer}:${deltaPayable}:${deltaOt}`;
 
       if (Math.abs(deltaPayable) > 0.001 || Math.abs(deltaOt) > 0.01) {
-        const retroRepo = (this.prisma as any).hrmsPayrollRetroAdjustment;
+        const retroRepo = (db as any).hrmsPayrollRetroAdjustment;
         if (typeof retroRepo?.findFirst === 'function') {
           const existingPending = existing?.id
             ? await retroRepo

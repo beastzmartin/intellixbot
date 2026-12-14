@@ -26,6 +26,7 @@ import { ProjectClientsService } from '../../clients/services/project-clients.se
 import { OutboxService } from '../../events/services/outbox.service';
 import {
   assertSeatAvailableTx,
+  isSerializationFailure,
   resolveWorkspaceSeatLimit,
   withSerializableRetry,
 } from '../../workspaces/services/seat-capacity.helper';
@@ -1363,6 +1364,21 @@ export class InvitationsService {
       });
     }
 
+    // Editing an invitation grants rights just like creating one does (PHX-013)
+    if (dto.customPermissions?.length && invitation.workspaceId) {
+      await this.authz.assertCanDelegatePermissions(
+        userId,
+        invitation.workspaceId,
+        dto.customPermissions
+          .filter((p) => p.effect === 'ALLOW')
+          .map((p) => ({
+            key: p.permissionKey,
+            scope: (p.scope as PermissionScope) || PermissionScope.ALL,
+            granted: true,
+          })),
+      );
+    }
+
     const permissionScopeChanged =
       (dto.roleId !== undefined && dto.roleId !== invitation.roleId) ||
       dto.departmentIds !== undefined ||
@@ -1642,6 +1658,49 @@ export class InvitationsService {
       ?.catch?.(() => null);
   }
 
+  /** Nobody joins a workspace or organization that is closed, or a workspace whose organization is. */
+  private async assertScopeOpen(invitation: {
+    organization?: { status: string; deletedAt?: Date | null } | null;
+    workspace?: { status: string; deletedAt?: Date | null; organizationId?: string | null } | null;
+  }): Promise<void> {
+    const closed = (x?: { status: string; deletedAt?: Date | null } | null) =>
+      Boolean(x && (x.deletedAt || ['SUSPENDED', 'ARCHIVED', 'DELETED'].includes(x.status)));
+    const parentId = invitation.workspace?.organizationId;
+    const parent = parentId
+      ? await this.prisma.organization?.findUnique?.({
+          where: { id: parentId },
+          select: { status: true, deletedAt: true },
+        })
+      : null;
+    if (closed(invitation.organization) || closed(invitation.workspace) || closed(parent)) {
+      throw new ForbiddenException({
+        code: 'INVITATION_SCOPE_CLOSED',
+        message: 'This organization or workspace is not active. Contact an administrator.',
+      });
+    }
+  }
+
+  private async activeMembershipId(
+    tx: Prisma.TransactionClient,
+    invitation: { organizationId: string | null; workspaceId: string | null },
+    userId: string,
+  ): Promise<string | null> {
+    const row = invitation.organizationId
+      ? await tx.organizationMembership.findUnique({
+          where: {
+            organizationId_userId: { organizationId: invitation.organizationId, userId },
+          },
+          select: { id: true, status: true },
+        })
+      : invitation.workspaceId
+        ? await tx.workspaceMembership?.findUnique?.({
+            where: { workspaceId_userId: { workspaceId: invitation.workspaceId, userId } },
+            select: { id: true, status: true },
+          })
+        : null;
+    return row?.status === 'ACTIVE' ? row.id : null;
+  }
+
   async acceptInvitation(
     userId: string,
     userPhoneNumber: string | null,
@@ -1719,6 +1778,8 @@ export class InvitationsService {
       });
     }
 
+    await this.assertScopeOpen(invitation);
+
     const isReusable = Boolean((invitation as any).isReusableLink);
     if (
       isReusable &&
@@ -1746,7 +1807,12 @@ export class InvitationsService {
         )
       : null;
 
-    let result: { membershipId: string; employeeId?: string; invitation: any };
+    let result: {
+      membershipId: string;
+      employeeId?: string;
+      invitation: any;
+      alreadyMember?: boolean;
+    };
     try {
       result = await this.serializableTransaction(
         async (tx) => {
@@ -1760,6 +1826,13 @@ export class InvitationsService {
               code: 'INVITATION_ALREADY_PROCESSED',
               message: 'This invitation has already been accepted or revoked.',
             });
+          }
+
+          // An open link is for people who are not in yet. It never changes the access of an active member, in
+          // either direction, and does not count as a use (PHX-016).
+          if (isReusable) {
+            const active = await this.activeMembershipId(tx, invitation!, userId);
+            if (active) return { membershipId: active, invitation, alreadyMember: true };
           }
 
           // 1. Atomic claim (single-use marks ACCEPTED; reusable increments useCount until exhausted)
@@ -1786,6 +1859,26 @@ export class InvitationsService {
           let createdEmployeeId: string | undefined;
 
           if (invitation!.organizationId) {
+            // An invitation must never demote the owner or undo an administrator's suspension
+            if (invitation!.organization?.ownerId === userId) {
+              throw new BadRequestException({
+                code: 'ALREADY_ORGANIZATION_OWNER',
+                message: 'You already own this organization.',
+              });
+            }
+            const currentOrgMember = await tx.organizationMembership.findUnique({
+              where: {
+                organizationId_userId: { organizationId: invitation!.organizationId, userId },
+              },
+              select: { status: true },
+            });
+            if (currentOrgMember?.status === 'SUSPENDED') {
+              throw new ForbiddenException({
+                code: 'MEMBERSHIP_SUSPENDED',
+                message:
+                  'Your access to this organization is suspended. Contact an organization administrator.',
+              });
+            }
             const mem = await tx.organizationMembership.upsert({
               where: {
                 organizationId_userId: {
@@ -1950,8 +2043,8 @@ export class InvitationsService {
             });
             createdMembershipId = mem.id;
 
-            // Per-member overrides from a former membership must not come back with the person
-            if (returning && !adopted) {
+            // Access is rebuilt from this invitation, so overrides granted under an earlier role do not survive it
+            if (current && !adopted) {
               await tx.memberPermissionOverride.deleteMany({ where: { membershipId: mem.id } });
             }
 
@@ -2166,7 +2259,7 @@ export class InvitationsService {
         { isolationLevel: 'Serializable' },
       );
     } catch (err: any) {
-      if (err?.code === 'P2025' || err?.code === 'P2034') {
+      if (err?.code === 'P2025' || isSerializationFailure(err)) {
         throw new ConflictException({
           code: 'INVITATION_ALREADY_PROCESSED',
           message: 'This invitation has already been accepted or revoked.',
@@ -2175,8 +2268,36 @@ export class InvitationsService {
       throw err;
     }
 
+    if (result.alreadyMember) {
+      return {
+        message: 'You are already a member. Your access has not changed.',
+        alreadyMember: true,
+        membershipId: result.membershipId,
+        employeeId: undefined,
+        invitationType: (invitation as any).invitationType || 'EMPLOYEE',
+        workspaceId: invitation.workspaceId,
+        organizationId: invitation.organizationId,
+        invitationId: invitation.id,
+      };
+    }
+
+    // Awaited: the caller's next request, on any instance, must see the committed membership (PHX-016)
+    if (invitation.organizationId) {
+      await this.authz.invalidateOrganizationCache?.(
+        invitation.organizationId,
+        userId,
+        userId,
+        'ORG_MEMBERSHIP_CHANGED',
+      );
+    }
     if (invitation.workspaceId) {
-      this.authz.invalidatePermissionCache?.(invitation.workspaceId, userId);
+      await this.authz.invalidateAndNotify?.(
+        invitation.workspaceId,
+        userId,
+        userId,
+        'MEMBERSHIP_ACTIVATED',
+        true,
+      );
       void this.notices?.send({
         kind: 'WELCOME',
         userId,

@@ -62,8 +62,8 @@ import {
   type AttendanceSettingsSummary,
   type MyAttendancePolicyAllowances,
 } from '../api';
-import {MobileFieldDutyPanel} from '../components/MobileFieldDutyPanel';
 import {MissingPunchNotice} from '../components/MissingPunchNotice';
+import {MobileFieldDutyPanel} from '../components/MobileFieldDutyPanel';
 import {TodayAttendanceCard} from '../components/TodayAttendanceCard';
 import {formatHoursMinutes} from '../timer';
 import {useTodayAttendance} from '../useTodayAttendance';

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Download, RotateCcw, Shield } from 'lucide-react';
 import { hrApi, type AttendanceAdjustmentLedgerEntry } from '@/lib/api/hr.api';
+import { triggerBrowserBlobDownload } from '@/lib/api/client';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
@@ -48,21 +49,8 @@ export function AdjustmentLedgerPanel({
 
   const handleExportCsv = async () => {
     try {
-      const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') || '' : '';
-      const base = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
-      const resp = await fetch(`${base}/workspaces/${workspaceId}/attendance/adjustments/export?source=${source}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (!resp.ok) throw new Error('Export failed');
-      const blob = await resp.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `attendance-adjustments-${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const { blob, filename } = await hrApi.exportAdjustmentLedgerCsv(workspaceId, { source });
+      triggerBrowserBlobDownload(blob, filename || `attendance-adjustments-${new Date().toISOString().slice(0, 10)}.csv`);
     } catch (err: any) {
       onError(err?.message || 'Unable to export ledger CSV.');
     }

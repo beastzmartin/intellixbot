@@ -1,5 +1,7 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import { Injectable, Logger, NotFoundException, ForbiddenException, Optional, Inject } from '@nestjs/common';
 import { maskFieldActivity } from '../../custom-fields/custom-field-visibility';
+import { sanitizeCsvCell } from '../../hrms/constants/hrms.constants';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -377,7 +379,7 @@ export class ActivityFeedService {
             userId,
             status: 'ACTIVE',
             client: { status: 'ACTIVE', deletedAt: null },
-            project: { deletedAt: null, isArchived: false, clientPortalEnabled: true },
+            project: { deletedAt: null, status: { not: 'ARCHIVED' }, clientPortalEnabled: true },
           },
           select: { projectId: true, clientId: true },
         })
@@ -954,11 +956,20 @@ export class ActivityFeedService {
     workspaceId: string,
     query: ExportActivityDto,
   ): Promise<{ data: string; contentType: string; filename: string }> {
-    const { items } = await this.getWorkspaceActivity(userId, workspaceId, {
+    // Same rows as the feed: project, task and employee visibility are applied by getWorkspaceActivity.
+    const { items: feedItems } = await this.getWorkspaceActivity(userId, workspaceId, {
       ...query,
       limit: 1000,
       offset: 0,
     });
+
+    // PHX-008: contact details (actor email / phone) are not part of any export audience. No separate
+    // contact-data entitlement exists in the permission registry yet, so the conservative policy is to
+    // redact them for every export. Exports stay gated by ACTIVITY_VIEW (checked above).
+    const items: ActivityFeedItem[] = feedItems.map((item) => ({
+      ...item,
+      actor: { ...item.actor, email: undefined, phoneNumber: undefined },
+    }));
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 
@@ -970,54 +981,34 @@ export class ActivityFeedService {
       };
     }
 
-    // Generate clean CSV
-    const headers = [
-      'Timestamp',
-      'Actor Name',
-      'Actor Phone/Email',
-      'Category',
-      'Action Type',
-      'Title',
-      'Description',
-      'Entity Type',
-      'Entity ID',
-      'Project Name',
-      'Task Title',
-      'Field Changed',
-      'Previous Value',
-      'New Value',
-      'Source',
+    // Explicit column allowlist. Every cell is text and goes through the workbook-safe sanitizer, which
+    // neutralises formula markers (after leading whitespace or control characters) and applies CSV quoting.
+    const columns: Array<{ header: string; value: (i: ActivityFeedItem) => unknown }> = [
+      { header: 'Timestamp', value: (i) => i.createdAt },
+      { header: 'Actor Name', value: (i) => i.actor.displayName },
+      // Redacted column: kept for import compatibility, always blank under the current policy.
+      { header: 'Actor Phone/Email', value: () => null },
+      { header: 'Category', value: (i) => i.category },
+      { header: 'Action Type', value: (i) => i.activityType },
+      { header: 'Title', value: (i) => i.title },
+      { header: 'Description', value: (i) => i.description },
+      { header: 'Entity Type', value: (i) => i.entityType },
+      { header: 'Entity ID', value: (i) => i.entityId },
+      { header: 'Project Name', value: (i) => i.projectName },
+      { header: 'Task Title', value: (i) => i.taskTitle },
+      { header: 'Field Changed', value: (i) => i.fieldChanged },
+      { header: 'Previous Value', value: (i) => i.previousValue },
+      { header: 'New Value', value: (i) => i.newValue },
+      { header: 'Source', value: (i) => i.activitySource },
     ];
 
-    const escapeCsv = (val?: string | null) => {
-      if (val === undefined || val === null) return '""';
-      const str = String(val).replace(/"/g, '""');
-      return `"${str}"`;
-    };
-
-    const rows = items.map((i) => [
-      escapeCsv(i.createdAt),
-      escapeCsv(i.actor.displayName),
-      escapeCsv(i.actor.email || i.actor.phoneNumber),
-      escapeCsv(i.category),
-      escapeCsv(i.activityType),
-      escapeCsv(i.title),
-      escapeCsv(i.description),
-      escapeCsv(i.entityType),
-      escapeCsv(i.entityId),
-      escapeCsv(i.projectName),
-      escapeCsv(i.taskTitle),
-      escapeCsv(i.fieldChanged),
-      escapeCsv(i.previousValue),
-      escapeCsv(i.newValue),
-      escapeCsv(i.activitySource),
-    ]);
-
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
+    const headerLine = columns.map((c) => sanitizeCsvCell(c.header)).join(',');
+    const rows = items.map((item) => columns.map((c) => sanitizeCsvCell(c.value(item))).join(','));
+    const csvContent = [headerLine, ...rows].join('\r\n');
 
     return {
       data: csvContent,
-      contentType: 'text/csv',
+      contentType: 'text/csv; charset=utf-8',
       filename: `workspace-activity-${timestamp}.csv`,
     };
   }
@@ -1041,7 +1032,7 @@ export class ActivityFeedService {
    * Verify workspace authorization
    */
   private async assertWorkspaceAccess(userId: string, workspaceId: string): Promise<{ isClientOnly: boolean }> {
-    const isDevMode = process.env.NODE_ENV !== 'production';
+    const isDevMode = isLocalRuntime();
 
     try {
       const membership = await this.prisma.workspaceMembership.findFirst({

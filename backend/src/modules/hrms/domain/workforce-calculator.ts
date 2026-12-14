@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import { RuleDefinition, normalizeDefinition } from '../../approvals/engine/definition';
 
 export interface DefaultLeaveTypeSeed {
@@ -489,18 +491,18 @@ export interface PolicyMatchCandidate {
   minTenureMonths?: number | null;
   maxTenureMonths?: number | null;
   priority: number;
-  annualQuotaDays: number;
+  annualQuotaDays: Prisma.Decimal.Value | number;
   accrualFrequency: string;
   accrualDayOfMonth: number;
   prorateOnJoin: boolean;
   probationAllowed: boolean;
   probationWaitDays: number;
   carryForwardEnabled: boolean;
-  maxCarryForwardDays: number;
+  maxCarryForwardDays: Prisma.Decimal.Value | number;
   carryForwardExpiryDays?: number | null;
   encashmentEnabled: boolean;
-  maxEncashmentDays: number;
-  maxConsecutiveDays?: number | null;
+  maxEncashmentDays: Prisma.Decimal.Value | number;
+  maxConsecutiveDays?: Prisma.Decimal.Value | number | null;
   noticeDaysRequired: number;
   allowCancellation: boolean;
   allowExtension: boolean;
@@ -580,23 +582,23 @@ export function matchLeavePolicy(
 }
 
 export function calculateAvailableBalance(b: {
-  allocated: number;
-  accrued: number;
-  carriedForward: number;
-  adjusted: number;
-  encashed: number;
-  used: number;
-  pending: number;
-  expired: number;
+  allocated: Prisma.Decimal.Value | number;
+  accrued: Prisma.Decimal.Value | number;
+  carriedForward: Prisma.Decimal.Value | number;
+  adjusted: Prisma.Decimal.Value | number;
+  encashed: Prisma.Decimal.Value | number;
+  used: Prisma.Decimal.Value | number;
+  pending: Prisma.Decimal.Value | number;
+  expired: Prisma.Decimal.Value | number;
 }): number {
-  const totalCredits = b.allocated + b.accrued + b.carriedForward + b.adjusted;
-  const totalDebits = b.used + b.pending + b.encashed + b.expired;
-  return Math.round((totalCredits - totalDebits) * 100) / 100;
+  const totalCredits = dec(b.allocated).plus(dec(b.accrued)).plus(dec(b.carriedForward)).plus(dec(b.adjusted));
+  const totalDebits = dec(b.used).plus(dec(b.pending)).plus(dec(b.encashed)).plus(dec(b.expired));
+  return roundDec(totalCredits.minus(totalDebits), 4).toNumber();
 }
 
 /** Computes prorated annual quota for a given year & joining date rounded to nearest 0.5 day. */
 export function calculateProratedQuota(params: {
-  annualQuotaDays: number;
+  annualQuotaDays: Prisma.Decimal.Value | number;
   joinDate?: Date | null;
   year: number;
   prorateOnJoin: boolean;
@@ -613,7 +615,7 @@ export function calculateProratedQuota(params: {
 
 /** Computes expected YTD accrued days for MONTHLY / QUARTERLY / YEARLY / UPFRONT policies. */
 export function calculateExpectedAccrualYtd(params: {
-  annualQuotaDays: number;
+  annualQuotaDays: Prisma.Decimal.Value | number;
   accrualFrequency: string;
   monthIndex1To12: number;
   joinDate?: Date | null;
@@ -643,7 +645,7 @@ export function calculateExpectedAccrualYtd(params: {
     return Math.round((effectiveAnnual * (elapsedQuarters / totalQuarters)) * 2) / 2;
   }
   // MONTHLY
-  return Math.round((effectiveAnnual * (elapsedMonths / activeMonthsCount)) * 100) / 100;
+  return roundDec(dec(effectiveAnnual).times(elapsedMonths).dividedBy(activeMonthsCount), 4).toNumber();
 }
 
 export interface ApprovalChainRuleConfig {

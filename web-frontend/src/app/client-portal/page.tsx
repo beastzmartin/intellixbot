@@ -214,6 +214,7 @@ function ClientPortalContent() {
     try {
       await clientsApi.decidePortalApproval(selectedProjectId, decidingApproval.id, {
         decision: decisionType,
+        submissionCount: decidingApproval.submissionCount,
         feedback: decisionFeedback.trim() || undefined,
       });
       setPortalNotice({
@@ -760,6 +761,9 @@ function ClientPortalContent() {
                             <span className="font-mono text-muted-foreground">{t.taskKey}</span>
                             <span className="font-bold text-foreground">{t.title}</span>
                             {t.isClientRequest && <Badge variant="outline" className="text-[9px]">Client Request</Badge>}
+                            {t.awaitingTeamApproval && t.status?.category !== 'CANCELLED' && (
+                              <Badge variant="outline" className="text-[9px]">Waiting for the team to accept</Badge>
+                            )}
                           </div>
                           {t.description && <p className="text-muted-foreground line-clamp-2">{t.description}</p>}
                         </div>

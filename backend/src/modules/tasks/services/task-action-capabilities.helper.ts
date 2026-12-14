@@ -3,6 +3,7 @@ import {
   resolveLedWorkspaceTeamMemberIds,
   resolvePrimaryReportSubtreeUserIds,
 } from '../../hr/hierarchy-graph.helper';
+import { mayChangeCompletionRules } from './task-completion-rules-policy.helper';
 import {
   TaskReadPolicyDeps,
   isTaskEligibleForReadScope,
@@ -39,6 +40,8 @@ export interface TaskActionCapabilities {
   canApproveTask: boolean;
   canSubmitProof: boolean;
   canReviewProof: boolean;
+  /** Proof, location and client sign-off rules; everything else falls under canUpdate */
+  canChangeCompletionRules: boolean;
 }
 
 export function emptyTaskActionCapabilities(): TaskActionCapabilities {
@@ -71,6 +74,7 @@ export function emptyTaskActionCapabilities(): TaskActionCapabilities {
     canApproveTask: false,
     canSubmitProof: false,
     canReviewProof: false,
+    canChangeCompletionRules: false,
   };
 }
 
@@ -160,7 +164,8 @@ export async function resolveTaskActionCapabilities(
   const isDeleted = Boolean(task.deletedAt);
   const isArchived = Boolean(task.isArchived);
   const isActive = !isDeleted && !isArchived;
-  const heldOnCreation = task.approvalHold === 'CREATION';
+  // Work inside a held task is held with it
+  const heldOnCreation = task.approvalHold === 'CREATION' || task.parentTask?.approvalHold === 'CREATION';
   const statusCategory = task.status?.category;
   const isDone = statusCategory === 'DONE';
 
@@ -247,6 +252,7 @@ export async function resolveTaskActionCapabilities(
     canApproveTask: isActive && (hasApprovalDecide || hasTaskApprove),
     canSubmitProof: isActive && projectCanEdit && (hasChecklistSubmitProof || canTaskComplete || canTaskUpdate),
     canReviewProof: isActive && (hasChecklistReview || hasTaskApprove || hasApprovalDecide),
+    canChangeCompletionRules: isActive && projectCanEdit && canTaskUpdate && (await mayChangeCompletionRules(hasPerm, userId, task)),
   };
 }
 
