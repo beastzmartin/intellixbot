@@ -9,6 +9,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { dec } from '../../../common/utils/decimal.util';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
@@ -2327,7 +2328,7 @@ export class HrmsShiftsHolidaysService {
               });
             }
           }
-          if (req.grantCompOff && !req.compOffGranted && req.compOffDays > 0) {
+          if (req.grantCompOff && !req.compOffGranted && dec(req.compOffDays).greaterThan(0)) {
             const compType = await tx.hrmsLeaveType.findFirst({
               where: { workspaceId: req.workspaceId, code: 'COMPENSATORY', deletedAt: null },
             });

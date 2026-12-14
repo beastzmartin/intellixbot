@@ -10,6 +10,8 @@ import {
   ValidateNested,
   MaxLength,
   IsObject,
+  IsInt,
+  Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -370,6 +372,12 @@ export class CreateClientApprovalRequestDto {
 export class DecideClientApprovalDto {
   @IsIn(['APPROVED', 'CHANGES_REQUESTED', 'REJECTED'])
   decision!: 'APPROVED' | 'CHANGES_REQUESTED' | 'REJECTED';
+
+  /** The version the client looked at (`submissionCount`); an answer to an older one is refused. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  submissionCount?: number;
 
   @IsOptional()
   @IsString()

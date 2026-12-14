@@ -1,3 +1,4 @@
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import { resolveSplitSegmentAnchors } from './attendance-calculator';
 import {
   addDaysToDateKey,
@@ -779,7 +780,7 @@ export function summarizeEmployeeCalendarPeriod(
     totalRawOvertimeMinutes += c.hours.rawOvertimeMinutes;
     totalApprovedOvertimeMinutes += c.hours.approvedOvertimeMinutes;
     totalUndertimeMinutes += c.hours.undertimeMinutes;
-    payableUnits += c.payroll.payableUnits;
+    payableUnits = roundDec(dec(payableUnits).plus(dec(c.payroll.payableUnits)), 4).toNumber();
   }
 
   const effectiveAttendanceDenominator = Math.max(

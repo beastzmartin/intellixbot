@@ -206,13 +206,16 @@ describe('Multi-Workspace Isolation, Lifecycle & Unified Invitations Unit Tests'
         workspaceId: 'ws_1',
         userId: 'user_guest',
         memberType: 'GUEST',
+        status: 'ACTIVE',
         expiresAt: new Date(Date.now() + 86_400_000),
         user: { id: 'user_guest', displayName: 'Guest User', phoneNumber: '+919999999999' },
         workspace: { id: 'ws_1', type: 'ORGANIZATION' },
       });
 
       const txMock = {
+        memberPermissionOverride: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
         workspaceMembership: {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
           update: jest.fn().mockResolvedValue({
             id: 'mem_guest',
             memberType: 'EMPLOYEE',

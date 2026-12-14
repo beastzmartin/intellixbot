@@ -199,6 +199,40 @@
     --shadow-card: none;
     --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.45);
   }
+
+  /* The sidebar is navy in both themes. Pair with `dark`, which supplies the light-on-dark text tokens. */
+  .sidebar-midnight {
+    --surface: #131728;
+    --surface-rgb: 19 23 40;
+    --surface-elevated: #171c30;
+    --surface-elevated-rgb: 23 28 48;
+    --surface-hover: #1f2540;
+    --surface-hover-rgb: 31 37 64;
+    --surface-active: #222742;
+    --surface-active-rgb: 34 39 66;
+    --background: #0f1221;
+    --background-rgb: 15 18 33;
+    --input: #0f1221;
+    --input-rgb: 15 18 33;
+    --input-border: #2b3150;
+    --input-border-rgb: 43 49 80;
+    --muted: #1b2036;
+    --muted-rgb: 27 32 54;
+    --muted-foreground: #94a3b8;
+    --muted-foreground-rgb: 148 163 184;
+    --border: #262c47;
+    --border-rgb: 38 44 71;
+    --border-strong: #363d5e;
+    --border-strong-rgb: 54 61 94;
+    --sidebar: #0f1221;
+    --sidebar-rgb: 15 18 33;
+    --sidebar-hover: #1a1f36;
+    --sidebar-hover-rgb: 26 31 54;
+    --sidebar-active: #222742;
+    --sidebar-active-rgb: 34 39 66;
+    --sidebar-border: #1d2136;
+    --sidebar-border-rgb: 29 33 54;
+  }
 }
 
 html {
@@ -404,4 +438,24 @@ dialog::backdrop {
     animation-duration: 3s;
   }
   .atmp-loader-bar__fill { width: 100%; animation: none; opacity: 0.6; }
+}
+
+/* Rounded indigo checkbox for the task table. Native input, so keyboard and screen readers are unchanged. */
+@layer components {
+  .task-checkbox {
+    @apply h-4 w-4 shrink-0 cursor-pointer appearance-none rounded-[5px] border border-border-strong bg-surface align-middle transition-colors duration-150 hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring;
+  }
+  .task-checkbox:checked,
+  .task-checkbox:indeterminate {
+    @apply border-primary bg-primary;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 12px 12px;
+  }
+  .task-checkbox:checked {
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 12 12' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M2.5 6.2 5 8.6l4.5-5' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  .task-checkbox:indeterminate {
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 12 12' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M3 6h6' stroke='white' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+  }
 }

@@ -186,7 +186,7 @@ export class ChallengeService {
       providerMessageId = r.providerMessageId || null;
       submissionStatus = await this.settle(challenge.id, r.success, false);
     }
-    await this.repo.updateChallenge(challenge.id, {
+    await this.repo.markChallengeSubmitted(challenge.id, {
       status: submissionStatus === 'accepted' ? 'SENT' : 'DELIVERY_UNKNOWN',
       providerMessageId,
     });
@@ -256,23 +256,45 @@ export class ChallengeService {
     );
   }
 
-  /** Replaces a challenge with a fresh code for the same purpose, recipient, and account. */
+  /** A challenge can only be refreshed for a bounded time, so a leaked id is not reusable forever. */
+  private static readonly RESEND_MAX_AGE_MS = 60 * 60 * 1000;
+
+  /**
+   * Replaces a challenge with a fresh code for the same purpose, recipient, and account. Parallel requests for
+   * one challenge lead to one new code: the first claims it, the others are told it was replaced.
+   */
   async resend(challengeId: string, meta: RequestMeta): Promise<ChallengeResponse> {
     const old = await this.repo.findChallenge(challengeId);
     if (!old || old.status === 'CONSUMED') throw this.unknownChallenge();
     const wait = Math.ceil((old.resendAvailableAt.getTime() - Date.now()) / 1000);
     if (wait > 0) throw this.cooldownError(wait);
-    // A challenge can only be refreshed for a bounded time, so a leaked id is not reusable forever.
-    if (Date.now() - old.createdAt.getTime() > 60 * 60 * 1000) throw this.unknownChallenge();
-    await this.repo.updateChallenge(old.id, { status: 'INVALIDATED', invalidatedAt: new Date() });
-    return this.issue({
-      channel: old.channel as ChallengeChannel,
-      identifier: (old.channel === 'EMAIL' ? old.email : old.phoneNumber) as string,
-      purpose: old.purpose as ChallengePurpose,
-      userId: old.userId,
-      payload: old.payload ? JSON.parse(old.payload) : undefined,
-      meta,
-      enforceCooldown: false,
+    if (Date.now() - old.createdAt.getTime() > ChallengeService.RESEND_MAX_AGE_MS) {
+      throw this.unknownChallenge();
+    }
+    if (!(await this.repo.claimChallengeForResend(old.id, ChallengeService.RESEND_MAX_AGE_MS))) {
+      throw this.replacedChallenge();
+    }
+    try {
+      return await this.issue({
+        channel: old.channel as ChallengeChannel,
+        identifier: (old.channel === 'EMAIL' ? old.email : old.phoneNumber) as string,
+        purpose: old.purpose as ChallengePurpose,
+        userId: old.userId,
+        payload: old.payload ? JSON.parse(old.payload) : undefined,
+        meta,
+        enforceCooldown: false,
+      });
+    } catch (err) {
+      // No replacement reached the person. FAILED codes cannot be verified, but the person may ask again.
+      await this.repo.updateChallenge(old.id, { status: 'FAILED' }).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  private replacedChallenge(): BadRequestException {
+    return new BadRequestException({
+      code: 'OTP_REPLACED',
+      message: 'This code was replaced by a newer one. Use the most recent code.',
     });
   }
 
@@ -312,10 +334,7 @@ export class ChallengeService {
       });
     }
     if (c.status === 'INVALIDATED' || c.status === 'FAILED') {
-      throw new BadRequestException({
-        code: 'OTP_REPLACED',
-        message: 'This code was replaced by a newer one. Use the most recent code.',
-      });
+      throw this.replacedChallenge();
     }
     if (new Date() > c.expiresAt || c.status === 'EXPIRED') {
       await this.repo.updateChallenge(c.id, { status: 'EXPIRED' });

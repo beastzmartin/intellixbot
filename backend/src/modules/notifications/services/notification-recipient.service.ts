@@ -1,3 +1,4 @@
+import { RESTRICTED_MEMBER_TYPES as RESTRICTED_TYPES } from '../../people/member-types';
 import { forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { PrismaService } from '../../../core/database/prisma.service';
@@ -70,7 +71,7 @@ export interface RecipientResolutionResult {
   truncated: boolean;
 }
 
-const RESTRICTED_MEMBER_TYPES = new Set(['GUEST', 'PROJECT_COLLABORATOR']);
+const RESTRICTED_MEMBER_TYPES = new Set<string>(RESTRICTED_TYPES);
 
 const PERSONAL_ACCOUNT_EVENT_KEYS = new Set([
   'account.security_alert',

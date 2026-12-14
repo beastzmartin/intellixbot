@@ -897,7 +897,8 @@ describe('Task approvals (PostgreSQL)', () => {
     await ok('post', `/approval-rules/${st}/archive`);
 
     const asg = await rule('Assign', { trigger: { type: 'ASSIGNMENT' }, levels: [L('l1', [M('hugo')])] });
-    expect((await as('mia', () => call('post', `/tasks/${id}/assignees`, { userIds: [u.evan.id] }))).status).toBe(409);
+    // Evan is outside Mia's department, so the owner assigns him
+    expect((await as('owner', () => call('post', `/tasks/${id}/assignees`, { userIds: [u.evan.id] }))).status).toBe(409);
     const a = await prisma.approvalRequest.findFirstOrThrow({ where: { taskId: id, checkpoint: 'ASSIGNMENT' } });
     await decide(a.id, 'hugo');
     expect((await t(id)).assignments.map((x) => x.userId)).toContain(u.evan.id);

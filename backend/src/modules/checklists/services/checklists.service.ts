@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -8,6 +9,7 @@ import {
   Optional,
   forwardRef,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -19,7 +21,8 @@ import { NotificationsService } from '../../notifications/services/notifications
 import { ProjectAccessService } from '../../projects/services/project-access.service';
 import { ProjectProgressService } from '../../projects/services/project-progress.service';
 import { TaskCompletionEngineService } from '../../tasks/services/task-completion-engine.service';
-import { assertTaskReadable, isTaskEligibleForReadScope, resolveTaskReadContext } from '../../tasks/services/task-read-policy.helper';
+import { assertTaskReadable, isTaskEligibleForReadScope, resolveTaskReadContext, taskReadScopeWhere } from '../../tasks/services/task-read-policy.helper';
+import { assertTaskReferencesInWorkspace } from '../../tasks/services/task-reference-policy.helper';
 import {
   CreateChecklistDto,
   CreateChecklistItemDto,
@@ -30,6 +33,17 @@ import {
 } from '../dto/checklist.dto';
 
 const MAX_PROOF_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB limit per proof item
+
+/** Handing somebody else's item on, for example to oneself, is not an ordinary edit: it decides whose proof counts. */
+const takesFromOther = (item: { assignedUserId?: string | null }, dto: { assignedUserId?: string | null }, userId: string) =>
+  dto.assignedUserId !== undefined && Boolean(item.assignedUserId) && item.assignedUserId !== userId && (dto.assignedUserId || null) !== item.assignedUserId;
+
+const REVIEW_PERMISSIONS: PermissionKey[] = [
+  PermissionKey.CHECKLIST_REVIEW,
+  PermissionKey.CHECKLIST_MANAGE,
+  PermissionKey.CHECKLIST_CONFIGURE,
+  PermissionKey.TASK_APPROVE,
+];
 
 @Injectable()
 export class ChecklistsService {
@@ -93,6 +107,54 @@ export class ChecklistsService {
     return false;
   }
 
+  private async lockItem(tx: Prisma.TransactionClient, itemId: string): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM checklist_items WHERE id = ${itemId} FOR UPDATE`;
+  }
+
+  /** Seeing a task is not enough to review it: one of the permissions to review has to reach it as well. */
+  private async assertReviewScope(userId: string, task: any): Promise<void> {
+    let denied: unknown = null;
+    for (const permission of REVIEW_PERMISSIONS) {
+      try {
+        await assertTaskReadable(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          userId,
+          task,
+          { permission, errorCode: 'CHECKLIST_REVIEW_OUT_OF_SCOPE', errorMessage: 'This task is outside the people whose work you review.' },
+        );
+        return;
+      } catch (err) {
+        if (!(err instanceof ForbiddenException)) throw err;
+        if (!denied || (err.getResponse() as any)?.code === 'CHECKLIST_REVIEW_OUT_OF_SCOPE') denied = err;
+      }
+    }
+    throw denied;
+  }
+
+  /**
+   * PHX-023: whose work an item is. An assigned item belongs to that person. Proof for an unassigned one comes from
+   * the people on its task; with nobody on the task, from everybody who may work on it. Checklist managers may always
+   * act for others.
+   */
+  private async assertItemIsTheirs(userId: string, workspaceId: string, task: any, item: any, proof: boolean): Promise<void> {
+    if (item?.assignedUserId === userId || (!item?.assignedUserId && !proof)) return;
+    if (!item?.assignedUserId) {
+      const people: string[] = task?.assignments
+        ? task.assignments.map((a: any) => a.userId)
+        : task?.id && typeof this.prisma.taskAssignment?.findMany === 'function'
+          ? (await this.prisma.taskAssignment.findMany({ where: { taskId: task.id }, select: { userId: true } })).map((a) => a.userId)
+          : [];
+      if (!people.length || people.includes(userId) || task.ownerId === userId || task.createdBy === userId) return;
+    }
+    if (await this.hasAnyPermission(userId, workspaceId, [PermissionKey.CHECKLIST_MANAGE, PermissionKey.CHECKLIST_CONFIGURE])) return;
+    throw new ForbiddenException({
+      code: 'CHECKLIST_ASSIGNED_TO_OTHER',
+      message: item?.assignedUserId
+        ? 'Only checklist managers can complete items assigned to another user.'
+        : 'Only the people on this task can submit proof for its checklist.',
+    });
+  }
+
   private async assertChecklistPermission(
     userId: string,
     workspaceId: string,
@@ -137,18 +199,7 @@ export class ChecklistsService {
           message: 'Missing permission to complete checklist items.',
         });
       }
-      if (context?.item?.assignedUserId && context.item.assignedUserId !== userId) {
-        const canManageOthers = await this.hasAnyPermission(userId, workspaceId, [
-          PermissionKey.CHECKLIST_MANAGE,
-          PermissionKey.CHECKLIST_CONFIGURE,
-        ]);
-        if (!canManageOthers) {
-          throw new ForbiddenException({
-            code: 'CHECKLIST_ASSIGNED_TO_OTHER',
-            message: 'Only checklist managers can complete items assigned to another user.',
-          });
-        }
-      }
+      if (context?.item) await this.assertItemIsTheirs(userId, workspaceId, resolvedTask, context.item, false);
     } else if (mode === 'submit_proof') {
       const ok = await this.hasAnyPermission(userId, workspaceId, [
         PermissionKey.CHECKLIST_SUBMIT_PROOF,
@@ -161,6 +212,7 @@ export class ChecklistsService {
           message: 'Missing permission to submit checklist proof.',
         });
       }
+      if (context?.item) await this.assertItemIsTheirs(userId, workspaceId, resolvedTask, context.item, true);
     } else if (mode === 'edit') {
       const ok = await this.hasAnyPermission(userId, workspaceId, [
         PermissionKey.CHECKLIST_MANAGE,
@@ -188,12 +240,7 @@ export class ChecklistsService {
         });
       }
     } else if (mode === 'review' || mode === 'approve') {
-      const ok = await this.hasAnyPermission(userId, workspaceId, [
-        PermissionKey.CHECKLIST_REVIEW,
-        PermissionKey.CHECKLIST_MANAGE,
-        PermissionKey.CHECKLIST_CONFIGURE,
-        PermissionKey.TASK_APPROVE,
-      ]);
+      const ok = await this.hasAnyPermission(userId, workspaceId, REVIEW_PERMISSIONS);
       if (!ok) {
         throw new ForbiddenException({
           code: 'CHECKLIST_REVIEW_FORBIDDEN',
@@ -211,6 +258,7 @@ export class ChecklistsService {
         userId,
         resolvedTask,
       );
+      if (mode === 'review' || mode === 'approve') await this.assertReviewScope(userId, resolvedTask);
     } else if (projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, projectId, 'view');
     }
@@ -1380,6 +1428,10 @@ export class ChecklistsService {
       { task: checklist.task },
     );
 
+    if (dto.assignedUserId) {
+      await assertTaskReferencesInWorkspace(this.prisma, { workspaceId: checklist.workspaceId, checklistAssigneeIds: [dto.assignedUserId] });
+    }
+
     const policy = await this.getEffectiveChecklistPolicy(
       checklist.task || { workspaceId: checklist.workspaceId },
     );
@@ -1704,11 +1756,13 @@ export class ChecklistsService {
     const requiresApproval =
       dto.submitForReview !== false && this.isApprovalRequiredForItem(item, policy);
 
-    const submission = await this.prisma.$transaction(async (tx) => {
+    // The proof and the state of its item are one change, and the item is locked so versions follow each other
+    const { submission, updatedItem } = await this.prisma.$transaction(async (tx) => {
+      await this.lockItem(tx, itemId);
       const prevCount = await (tx as any).checklistItemSubmission.count({
         where: { checklistItemId: itemId },
       });
-      return (tx as any).checklistItemSubmission.create({
+      const submission = await (tx as any).checklistItemSubmission.create({
         data: {
           workspaceId: item.checklist.workspaceId,
           checklistItemId: itemId,
@@ -1725,22 +1779,22 @@ export class ChecklistsService {
           submittedBy: { select: { id: true, displayName: true, avatarUrl: true } },
         },
       });
-    });
-
-    const updatedItem = await this.prisma.checklistItem.update({
-      where: { id: itemId },
-      data: requiresApproval
-        ? {
-          approvalStatus: 'SUBMITTED_FOR_REVIEW',
-          isCompleted: false,
-          completedBy: userId,
-        }
-        : {
-          approvalStatus: item.approvalRequired ? 'APPROVED' : 'NOT_REQUIRED',
-          isCompleted: true,
-          completedBy: userId,
-          completedAt: new Date(),
-        },
+      const updatedItem = await tx.checklistItem.update({
+        where: { id: itemId },
+        data: requiresApproval
+          ? {
+            approvalStatus: 'SUBMITTED_FOR_REVIEW',
+            isCompleted: false,
+            completedBy: userId,
+          }
+          : {
+            approvalStatus: item.approvalRequired ? 'APPROVED' : 'NOT_REQUIRED',
+            isCompleted: true,
+            completedBy: userId,
+            completedAt: new Date(),
+          },
+      });
+      return { submission, updatedItem };
     });
 
     await this.updateTaskProgressIfChecklistBased(item.checklist.taskId);
@@ -1888,33 +1942,53 @@ export class ChecklistsService {
     const now = new Date();
     const isApproved = dto.decision === 'APPROVE';
 
-    if (latestSub) {
-      await (this.prisma as any).checklistItemSubmission.update({
-        where: { id: latestSub.id },
+    const outcome = isApproved ? 'APPROVED' : 'CHANGES_REQUESTED';
+
+    // One decision per submission: of several reviews at once the first counts, and a resent one changes nothing
+    const decided = await this.prisma.$transaction(async (tx) => {
+      await this.lockItem(tx, itemId);
+      const current = await tx.checklistItem.findUnique({
+        where: { id: itemId },
+        include: { submissions: { orderBy: { version: 'desc' }, take: 1 }, reviewer: { select: { id: true, displayName: true, avatarUrl: true } } },
+      });
+      const sub = current?.submissions?.[0];
+      const settled = sub ? sub.status !== 'SUBMITTED' : ['APPROVED', 'CHANGES_REQUESTED'].includes(current?.approvalStatus || '');
+      if (!current || sub?.id !== latestSub?.id) {
+        throw new ConflictException({ code: 'CHECKLIST_REVIEW_STALE', message: 'A newer submission exists. Reload the checklist.' });
+      }
+      if (settled && ['APPROVED', 'CHANGES_REQUESTED'].includes(current.approvalStatus)) {
+        if (current.approvalStatus === outcome && current.reviewedById === userId) return { item: current, repeated: true };
+        throw new ConflictException({
+          code: 'CHECKLIST_ITEM_ALREADY_REVIEWED',
+          message: 'This submission was already reviewed. Reload the checklist to see the result.',
+          approvalStatus: current.approvalStatus,
+        });
+      }
+      if (sub) {
+        await tx.checklistItemSubmission.update({
+          where: { id: sub.id },
+          data: { status: outcome, reviewedById: userId, reviewedAt: now, reviewNotes: dto.rejectionReason || dto.comment || null },
+        });
+      }
+      const item = await tx.checklistItem.update({
+        where: { id: itemId },
         data: {
-          status: isApproved ? 'APPROVED' : 'CHANGES_REQUESTED',
+          isCompleted: isApproved,
+          completedAt: isApproved ? now : null,
+          approvalStatus: isApproved ? 'APPROVED' : 'CHANGES_REQUESTED',
           reviewedById: userId,
           reviewedAt: now,
-          reviewNotes: dto.rejectionReason || dto.comment || null,
+          reviewComment: dto.comment || null,
+          rejectionReason: isApproved ? null : (dto.rejectionReason || dto.comment || null),
+        },
+        include: {
+          reviewer: { select: { id: true, displayName: true, avatarUrl: true } },
         },
       });
-    }
-
-    const updated = await this.prisma.checklistItem.update({
-      where: { id: itemId },
-      data: {
-        isCompleted: isApproved,
-        completedAt: isApproved ? now : null,
-        approvalStatus: isApproved ? 'APPROVED' : 'CHANGES_REQUESTED',
-        reviewedById: userId,
-        reviewedAt: now,
-        reviewComment: dto.comment || null,
-        rejectionReason: isApproved ? null : (dto.rejectionReason || dto.comment || null),
-      },
-      include: {
-        reviewer: { select: { id: true, displayName: true, avatarUrl: true } },
-      },
+      return { item, repeated: false };
     });
+    const updated = decided.item;
+    if (decided.repeated) return { item: this.normalizeItemShape(updated), autoCompletedTask: null };
 
     if (submitterId && submitterId !== userId && this.notificationsService) {
       await this.notificationsService
@@ -1998,7 +2072,8 @@ export class ChecklistsService {
       dto.proofType !== undefined ||
       dto.proofTypes !== undefined ||
       dto.proofPrompt !== undefined ||
-      (dto.isArchived === true && ((item as any).isRequired !== false || Boolean(item.approvalRequired)));
+      (dto.isArchived === true && ((item as any).isRequired !== false || Boolean(item.approvalRequired))) ||
+      takesFromOther(item, dto, userId);
     const hasStructureEdit =
       dto.title !== undefined ||
       dto.instructions !== undefined ||
@@ -2025,7 +2100,9 @@ export class ChecklistsService {
         'edit',
         { task: item.checklist.task, item },
       );
-    } else if (hasCompletionToggle) {
+    }
+    // A tick or proof sent along with an edit is still a tick or proof
+    if (hasCompletionToggle) {
       await this.assertChecklistPermission(
         userId,
         item.checklist.workspaceId,
@@ -2050,6 +2127,10 @@ export class ChecklistsService {
         code: 'WORKSPACE_FLOOR_RESTRICTED',
         message: 'Checklist proof is mandatory at the workspace/project level.',
       });
+    }
+
+    if (dto.assignedUserId && dto.assignedUserId !== item.assignedUserId) {
+      await assertTaskReferencesInWorkspace(this.prisma, { workspaceId: item.checklist.workspaceId, checklistAssigneeIds: [dto.assignedUserId] });
     }
 
     // Apply all metadata & rule updates cleanly FIRST so early completion/proof branches never drop them
@@ -2265,7 +2346,8 @@ export class ChecklistsService {
       dto.proofType !== undefined ||
       dto.proofTypes !== undefined ||
       dto.proofPrompt !== undefined ||
-      (dto.isArchived === true && (item.isRequired !== false || Boolean(item.approvalRequired)));
+      (dto.isArchived === true && (item.isRequired !== false || Boolean(item.approvalRequired))) ||
+      takesFromOther(item, dto, userId);
     const hasStructureEdit =
       dto.title !== undefined ||
       dto.instructions !== undefined ||
@@ -2282,6 +2364,9 @@ export class ChecklistsService {
       hasGovernanceEdit ? 'configure' : hasStructureEdit ? 'edit' : 'complete',
       { task, item },
     );
+    if ((hasGovernanceEdit || hasStructureEdit) && (dto.isCompleted !== undefined || dto.proofSubmission !== undefined)) {
+      await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'complete', { task, item });
+    }
 
     const policy = await this.getEffectiveChecklistPolicy(task);
     if (dto.approvalRequired === false && policy.checklistRequireApprovalItem) {
@@ -2492,14 +2577,12 @@ export class ChecklistsService {
               isArchived: false,
               ...(query?.projectId ? { projectId: query.projectId } : {}),
               ...(query?.departmentId ? { departmentId: query.departmentId } : {}),
-              ...(readCtx.accessibleProjectSet
-                ? {
-                    OR: [
-                      { projectId: null },
-                      { projectId: { in: Array.from(readCtx.accessibleProjectSet) } },
-                    ],
-                  }
-                : {}),
+              AND: [
+                taskReadScopeWhere(readCtx, userId),
+                ...(readCtx.accessibleProjectSet
+                  ? [{ OR: [{ projectId: null }, { projectId: { in: Array.from(readCtx.accessibleProjectSet) } }] }]
+                  : []),
+              ],
             },
           },
           ...(query?.status && query.status !== 'ALL' ? { approvalStatus: query.status } : {}),
@@ -2562,6 +2645,7 @@ export class ChecklistsService {
             userId,
             readScope: readCtx.readScope,
             myDeptSet: readCtx.myDeptSet,
+            teamReportUserSet: readCtx.teamReportUserSet,
             accessibleProjectSet: readCtx.accessibleProjectSet,
           }),
         )
@@ -2585,6 +2669,7 @@ export class ChecklistsService {
             userId,
             readScope: readCtx.readScope,
             myDeptSet: readCtx.myDeptSet,
+            teamReportUserSet: readCtx.teamReportUserSet,
             accessibleProjectSet: readCtx.accessibleProjectSet,
           })
         ) {

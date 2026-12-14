@@ -521,18 +521,30 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       await this.engine.resolveUserReportScope(workspaceId, userId, PermissionKey.REPORT_MANAGE);
     }
 
-    const shareToken = dto.generateShareLink
-      ? existing.shareToken || crypto.randomBytes(16).toString('hex')
-      : existing.shareToken;
+    // PHX-039: a link exists only for a SHARED report. Enabling a link sets SHARED visibility (an explicit
+    // non-SHARED visibility in the same request is rejected). Disabling the link (generateShareLink: false)
+    // revokes the token. Leaving the flag out keeps the current link state.
+    if (dto.generateShareLink && dto.visibility && dto.visibility !== 'SHARED') {
+      throw new BadRequestException({
+        code: 'SHARE_REQUIRES_SHARED_VISIBILITY',
+        message: 'A share link can only be enabled for a report with SHARED visibility.',
+      });
+    }
+    const shareToken: string | null | undefined =
+      dto.generateShareLink === undefined
+        ? existing.shareToken
+        : dto.generateShareLink
+          ? existing.shareToken || crypto.randomBytes(16).toString('hex')
+          : null;
 
     const updated = await this.db.reportDefinition.update({
       where: { id: reportId },
       data: {
-        ...(dto.visibility ? { visibility: dto.visibility } : {}),
+        ...(dto.generateShareLink ? { visibility: 'SHARED' } : dto.visibility ? { visibility: dto.visibility } : {}),
         ...(dto.sharedWithUserIds !== undefined
           ? { sharedWithUserIds: JSON.stringify(dto.sharedWithUserIds) }
           : {}),
-        ...(shareToken ? { shareToken } : {}),
+        ...(dto.generateShareLink !== undefined ? { shareToken } : {}),
       } as any,
     });
 
@@ -570,15 +582,18 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
 
   async getSharedReportByToken(workspaceId: string, shareToken: string, userId: string) {
     await this.engine.resolveUserReportScope(workspaceId, userId, PermissionKey.REPORT_READ);
+    // PHX-039: the token alone is not enough. The report must still be SHARED right now (a private or
+    // workspace-only report, or a revoked link, matches nothing). Every refusal returns the same neutral
+    // response, so the link holder cannot tell a private report from a missing one.
     const report = await this.db.reportDefinition.findFirst({
-      where: { workspaceId, shareToken },
+      where: { workspaceId, shareToken, visibility: 'SHARED' },
     });
-    if (!report) {
-      throw new NotFoundException({
+    const neutralUnavailable = () =>
+      new NotFoundException({
         code: 'SHARED_REPORT_NOT_FOUND',
         message: 'Shared report not found in this workspace.',
       });
-    }
+    if (!report) throw neutralUnavailable();
     const formatted = this.formatSavedReport(report);
     if (
       formatted.visibility === 'SHARED' &&
@@ -586,10 +601,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       formatted.sharedWithUserIds.length > 0 &&
       !formatted.sharedWithUserIds.includes(userId)
     ) {
-      throw new ForbiddenException({
-        code: 'REPORT_NOT_SHARED_WITH_USER',
-        message: 'You are not authorized to open this shared report.',
-      });
+      throw neutralUnavailable();
     }
     const executed = await this.runReport(workspaceId, formatted.id, userId);
     return { report: formatted, execution: executed };

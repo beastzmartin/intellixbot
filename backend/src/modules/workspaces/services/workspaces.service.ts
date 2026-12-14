@@ -25,6 +25,8 @@ import { HierarchyService } from '../../approvals/hierarchy/hierarchy.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AccountNoticeService, NoticeKind } from '../../auth/services/account-notice.service';
 import { memberTypeForRole } from '../../people/people.constants';
+import { RESTRICTED_MEMBER_TYPES, SCOPED_MEMBER_TYPES, isRestrictedMemberType } from '../../people/member-types';
+import { assertSeatAvailableTx, resolveWorkspaceSeatLimit } from './seat-capacity.helper';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { AuditService } from '../../audit/audit.service';
@@ -1067,7 +1069,7 @@ export class WorkspacesService {
       });
     }
     // Guests, project collaborators and client accounts are scoped outsiders, never owners
-    const ineligibleOwnerTypes = ['GUEST', 'PROJECT_COLLABORATOR', 'EXTERNAL_CLIENT'];
+    const ineligibleOwnerTypes = [...RESTRICTED_MEMBER_TYPES];
     if (ineligibleOwnerTypes.includes(String(recipientMembership.memberType || ''))) {
       throw new BadRequestException({
         code: 'RECIPIENT_NOT_ELIGIBLE_OWNER',
@@ -1830,6 +1832,21 @@ export class WorkspacesService {
 
   // --- Billing & Subscription (Extensible Architecture) ---
 
+  private seatLimit(workspaceId: string): Promise<number | null> {
+    return resolveWorkspaceSeatLimit(
+      { entitlements: this.entitlements, prisma: this.prisma },
+      workspaceId,
+    );
+  }
+
+  private memberChanged(): ConflictException {
+    return new ConflictException({
+      code: 'MEMBER_CHANGED',
+      message: 'This member changed while you were working. Refresh and try again.',
+    });
+  }
+
+  /** For display and early refusals. The binding decision is `assertSeatAvailableTx`, inside the write. */
   async checkSubscriptionSeatAvailability(workspaceId: string): Promise<{
     allowed: boolean;
     activeMembers: number;
@@ -2305,9 +2322,10 @@ export class WorkspacesService {
       });
     }
     const nextType = memberTypeForRole(nextRole?.key);
-    const restricted = ['GUEST', 'PROJECT_COLLABORATOR'];
-    const isRestricted = restricted.includes((membership as any).memberType);
-    if (nextType && isRestricted !== restricted.includes(nextType)) {
+    const isRestricted = isRestrictedMemberType((membership as any).memberType);
+    // A custom role has no member type of its own and is always an internal role
+    const nextIsScoped = SCOPED_MEMBER_TYPES.includes(nextType || '');
+    if (isRestricted !== nextIsScoped) {
       throw new BadRequestException({
         code: 'USE_CONVERSION',
         message: isRestricted
@@ -2529,26 +2547,23 @@ export class WorkspacesService {
       }
     }
 
-    if (membership.status !== 'SUSPENDED') {
-      const seat = await this.checkSubscriptionSeatAvailability(workspaceId);
-      if (!seat.allowed) {
-        throw new BadRequestException({
-          code: 'SUBSCRIPTION_SEAT_LIMIT_REACHED',
-          message: `This workspace allows ${seat.memberLimit} members. Add member slots in Billing & Plan or remove a member first.`,
-        });
-      }
-    }
-
-    const reactivated = await this.prisma.workspaceMembership.update({
-      where: { id: memberId },
-      data: {
-        status: 'ACTIVE',
-        suspendedAt: null,
-        suspensionReason: null,
-        deactivatedAt: null,
-        removedAt: null,
-        permissionRevision: { increment: 1 },
-      } as any,
+    // A suspended, deactivated or expired person holds no seat, so coming back always competes for one (PHX-015)
+    const limit = await this.seatLimit(workspaceId);
+    const reactivated = await this.prisma.$transaction(async (tx) => {
+      await assertSeatAvailableTx(tx, { workspaceId, limit });
+      const claimed = await tx.workspaceMembership.updateMany({
+        where: { id: memberId, workspaceId, status: membership.status },
+        data: {
+          status: 'ACTIVE',
+          suspendedAt: null,
+          suspensionReason: null,
+          deactivatedAt: null,
+          removedAt: null,
+          permissionRevision: { increment: 1 },
+        },
+      });
+      if (claimed.count === 0) throw this.memberChanged();
+      return tx.workspaceMembership.findUniqueOrThrow({ where: { id: memberId } });
     });
 
     if ((this.prisma as any).employee?.updateMany) {
@@ -3065,11 +3080,19 @@ export class WorkspacesService {
       throw new NotFoundException('Workspace member not found.');
     }
 
-    const seatCheck = await this.checkSubscriptionSeatAvailability(workspaceId);
-    if (!seatCheck.allowed && membership.status !== 'ACTIVE') {
+    await this.assertCanManageMember(userId, workspaceId, membership as any);
+    if (!SCOPED_MEMBER_TYPES.includes(membership.memberType)) {
       throw new BadRequestException({
-        code: 'SUBSCRIPTION_SEAT_LIMIT_REACHED',
-        message: `This workspace allows ${seatCheck.memberLimit} members. Add member slots in Billing & Plan or remove a member first.`,
+        code: 'NOT_A_GUEST',
+        message: 'Only guests and project collaborators can be converted to members.',
+      });
+    }
+    // An active guest already holds a seat, so a conversion never adds one. Anyone else must first come back
+    // through activation or reactivation, where identity and the seat are checked (PHX-015).
+    if (membership.status !== 'ACTIVE') {
+      throw new BadRequestException({
+        code: 'MEMBER_NOT_ACTIVE',
+        message: 'Only an active guest can be converted. Activate or reactivate this person first.',
       });
     }
 
@@ -3083,12 +3106,19 @@ export class WorkspacesService {
     await this.authz.validateDelegationCeiling(userId, targetRoleId, { workspaceId });
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.workspaceMembership.updateMany({
+        where: { id: memberId, workspaceId, status: 'ACTIVE', memberType: membership.memberType },
+        data: { permissionRevision: { increment: 1 } },
+      });
+      if (claimed.count === 0) throw this.memberChanged();
+      // Rights given to the guest one by one do not follow them into the new role
+      await tx.memberPermissionOverride.deleteMany({ where: { membershipId: memberId } });
       const mem = await tx.workspaceMembership.update({
         where: { id: memberId },
         data: {
           roleId: targetRoleId,
           memberType: dto.memberType || 'EMPLOYEE',
-          status: 'ACTIVE',
+          accountType: null,
           departmentId: dto.departmentId ?? (membership as any).departmentId,
           designation: dto.designation ?? (membership as any).designation,
           expiresAt: null,

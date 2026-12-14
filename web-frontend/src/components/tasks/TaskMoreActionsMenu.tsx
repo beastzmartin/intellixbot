@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Archive,
   ArchiveRestore,
@@ -16,7 +17,7 @@ import {
   FolderInput,
   GitBranch,
   ListChecks,
-  MoreVertical,
+  MoreHorizontal,
   Play,
   Repeat,
   RotateCcw,
@@ -86,17 +87,75 @@ export function TaskMoreActionsMenu({
   const [subMenu, setSubMenu] = useState<'none' | 'status' | 'priority' | 'dueDate'>('none');
   const [quickDue, setQuickDue] = useState(task.dueDate ? String(task.dueDate).slice(0, 10) : '');
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [portalTarget, setPortalTarget] = useState<Element | null>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
+
+  // The dropdown is portalled to <body> with fixed positioning so that
+  // overflow-hidden list cards and neighbouring rows cannot clip it. It opens
+  // downward by default and flips upward when there is not enough room below.
+  const computeMenuPos = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger || typeof window === 'undefined') return;
+    const MENU_WIDTH = 240; // matches w-60
+    const GAP = 6;
+    const EDGE = 8;
+    const rect = trigger.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const rawLeft = align === 'left' ? rect.left : rect.right - MENU_WIDTH;
+    const left = Math.min(Math.max(rawLeft, EDGE), Math.max(EDGE, vw - MENU_WIDTH - EDGE));
+    const spaceBelow = vh - rect.bottom - GAP - EDGE;
+    const spaceAbove = rect.top - GAP - EDGE;
+    const openUp = spaceBelow < 260 && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(160, openUp ? spaceAbove : spaceBelow);
+    setMenuPos(
+      openUp
+        ? { left, bottom: vh - rect.top + GAP, maxHeight }
+        : { left, top: rect.bottom + GAP, maxHeight },
+    );
+  }, [align]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuPos(null);
+      return;
+    }
+    // Inside an open native modal, nothing outside it can be seen or clicked
+    const modals = document.querySelectorAll('dialog:modal');
+    setPortalTarget(modals[modals.length - 1] || document.body);
+    computeMenuPos();
+    window.addEventListener('resize', computeMenuPos);
+    window.addEventListener('scroll', computeMenuPos, true);
+    return () => {
+      window.removeEventListener('resize', computeMenuPos);
+      window.removeEventListener('scroll', computeMenuPos, true);
+    };
+  }, [open, computeMenuPos]);
 
   useEffect(() => {
     if (!open) return;
     const onDocClick = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-        setSubMenu('none');
-      }
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+      setSubMenu('none');
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      // This Escape is for the menu; the task drawer or dialog behind it stays open
+      e.preventDefault();
+      setOpen(false);
+      setSubMenu('none');
+      triggerRef.current?.focus();
     };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [open]);
 
   const notify = (msg: string) => {
@@ -162,26 +221,33 @@ export function TaskMoreActionsMenu({
   return (
     <div ref={rootRef} className="relative inline-block">
       <button
+        ref={triggerRef}
         type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
         onClick={(e) => {
           e.stopPropagation();
           setOpen((v) => !v);
           setSubMenu('none');
         }}
-        className={
+        className={`${
           triggerClassName ||
           'h-7 w-7 rounded-lg border border-border bg-card flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
-        }
+        }${open ? ' !bg-primary/10 !text-primary-ink' : ''}`}
         aria-label="More task actions"
         title="More actions"
       >
-        <MoreVertical className="h-3.5 w-3.5" />
+        <MoreHorizontal className="h-3.5 w-3.5" />
       </button>
 
-      {open && (
+      {open && menuPos && portalTarget && createPortal(
         <div
+          ref={menuRef}
+          role="dialog"
+          aria-label={`Actions for ${task.title}`}
           onClick={(e) => e.stopPropagation()}
-          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 w-60 max-h-[75vh] overflow-y-auto rounded-xl border border-border bg-card p-1.5 shadow-2xl z-50 text-xs`}
+          style={{ left: menuPos.left, top: menuPos.top, bottom: menuPos.bottom, maxHeight: menuPos.maxHeight }}
+          className="animate-menu-in fixed z-[70] w-60 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-1.5 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.06),0_8px_24px_-6px_rgba(0,0,0,0.16),0_24px_48px_-12px_rgba(0,0,0,0.22)]"
         >
           {/* 1. Open Details */}
           {onOpenDetails && (
@@ -207,9 +273,10 @@ export function TaskMoreActionsMenu({
               }}
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted font-medium"
             >
-              <Edit3 className="h-3.5 w-3.5 text-primary" /> Edit Task Properties
+              <Edit3 className="h-3.5 w-3.5 text-muted-foreground" /> Edit Task Properties
             </button>
           )}
+          {(onOpenDetails || (onOpenEditModal && canUpdate)) && <div className="my-1 border-t border-border" />}
 
           {/* 3. Rename Task */}
           {canUpdate && (
@@ -493,9 +560,9 @@ export function TaskMoreActionsMenu({
                 onOpenDuplicateModal(task);
               } else {
                 runAction(async () => {
-                  const copy = await tasksApi.duplicateTask(task.id, {});
+                  const copy = await tasksApi.duplicateTask(task.id, { idempotencyKey: crypto.randomUUID() });
                   emitUpdated(copy);
-                  notify(`Duplicated task as ${copy.taskKey || 'copy'}.`);
+                  notify(`Duplicated task as ${copy.taskKey || 'copy'}.${copy.approvalHold ? ' It is waiting for approval.' : ''}`);
                 });
               }
             }}
@@ -587,7 +654,7 @@ export function TaskMoreActionsMenu({
               }
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
             >
-              <Repeat className="h-3.5 w-3.5 text-primary" /> Generate Next Occurrence
+              <Repeat className="h-3.5 w-3.5 text-muted-foreground" /> Generate Next Occurrence
             </button>
           )}
 
@@ -695,12 +762,13 @@ export function TaskMoreActionsMenu({
                 notify('Task moved to trash.');
               });
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-destructive hover:bg-destructive/10 font-medium"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-destructive/80 hover:bg-destructive/10 hover:text-destructive font-medium"
           >
             <Trash2 className="h-3.5 w-3.5" /> Move to Trash
           </button>
           )}
-        </div>
+        </div>,
+        portalTarget,
       )}
       {completionGate.renderGateModals()}
     </div>

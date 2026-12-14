@@ -56,9 +56,9 @@ export function seatLimitReached(limit: number): BadRequestException {
  * Does nothing when the person (or the pending membership being adopted) already holds a seat,
  * so converting a reservation into an occupied seat never counts twice.
  *
- * Concurrency: a transaction-scoped advisory lock per workspace serialises seat decisions for
- * READ COMMITTED callers. SERIALIZABLE callers are additionally protected by PostgreSQL's
- * serialization checks and must retry on P2034 (see `withSerializableRetry`).
+ * Concurrency: a transaction-scoped advisory lock per workspace queues seat decisions, and a write to the workspace
+ * row keeps READ COMMITTED and SERIALIZABLE callers consistent with each other. SERIALIZABLE callers must retry
+ * (see `withSerializableRetry`).
  */
 export async function assertSeatAvailableTx(
   tx: Prisma.TransactionClient,
@@ -77,6 +77,9 @@ export async function assertSeatAvailableTx(
   };
   if (typeof t.$executeRaw === 'function') {
     await t.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`ws_seats:${workspaceId}`}))`;
+    // A SERIALIZABLE caller fixed its snapshot before it waited for the lock and would count old seats. Writing the
+    // workspace row (unchanged) makes PostgreSQL reject such a snapshot (40001), and the caller retries with fresh data.
+    await t.$executeRaw`UPDATE workspaces SET updated_at = updated_at WHERE id = ${workspaceId}`;
   }
   const holderFilters: Prisma.WorkspaceMembershipWhereInput[] = [];
   if (userId) holderFilters.push({ userId });
@@ -91,6 +94,28 @@ export async function assertSeatAvailableTx(
     where: { workspaceId, status: { in: [...SEAT_HOLDING_STATUSES] } },
   });
   if (used >= limit) throw seatLimitReached(limit);
+}
+
+/** Same decision as assertSeatAvailableTx, for callers that skip a full workspace instead of failing. */
+export async function seatIsFree(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+  limit: number | null,
+): Promise<boolean> {
+  try {
+    await assertSeatAvailableTx(tx, { workspaceId, limit });
+    return true;
+  } catch (err) {
+    const code = (err as { getResponse?: () => { code?: string } }).getResponse?.()?.code;
+    if (code === 'SUBSCRIPTION_SEAT_LIMIT_REACHED') return false;
+    throw err;
+  }
+}
+
+/** Prisma reports a serialization failure as P2034, or as P2010 with SQLSTATE 40001 when a raw statement hit it. */
+export function isSerializationFailure(err: unknown): boolean {
+  const e = err as { code?: string; meta?: { code?: string } } | undefined;
+  return e?.code === 'P2034' || (e?.code === 'P2010' && e.meta?.code === '40001');
 }
 
 /**
@@ -108,8 +133,7 @@ export async function withSerializableRetry<T>(
     try {
       return await run();
     } catch (err) {
-      const code = (err as { code?: string }).code;
-      if (code !== 'P2034' || attempt >= attempts) throw err;
+      if (!isSerializationFailure(err) || attempt >= attempts) throw err;
       const delay = base * 2 ** (attempt - 1) + Math.floor(Math.random() * base);
       await new Promise((r) => setTimeout(r, delay));
     }

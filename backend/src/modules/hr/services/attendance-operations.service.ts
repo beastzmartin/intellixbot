@@ -20,7 +20,7 @@ import { assertNotRequestMaker, decideLinkedApproval, resolveRequestMakers } fro
 import { normalizeDefinition, RuleDefinition } from '../../approvals/engine/definition';
 import { AuditService } from '../../audit/audit.service';
 import { OutboxService } from '../../events/services/outbox.service';
-import { formatDateKeyInTz, dateKeyToUtcDate, eachDateKey } from '../../hrms/domain/workforce-calculator';
+import { formatDateKeyInTz, dateKeyToUtcDate, eachDateKey, resolveTimeZone } from '../../hrms/domain/workforce-calculator';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -2864,6 +2864,7 @@ export class AttendanceOperationsService implements OnModuleInit {
       }
       const hasOfflineConflict = offlineConflicts.some((o: any) => o.attendanceRecordId === rec.id || (o.employeeId === rec.employeeId && o.dateKey === dateKey));
 
+      const recTz = resolveTimeZone(rec.shift?.timezone || timezone);
       const suggestion = generateMissingPunchSuggestion({
         dateKey,
         checkInAt: rec.checkInAt,
@@ -2875,11 +2876,11 @@ export class AttendanceOperationsService implements OnModuleInit {
         hasOpenBreak,
         hasOverlappingSessions: hasOverlapping,
         hasOfflineConflict,
-        timeZone: timezone,
+        timeZone: recTz,
       });
 
       return {
-        timezone,
+        timezone: recTz,
         pendingRequestId: pendingFix?.id ?? null,
         pendingRequestStatus: pendingFix?.status ?? null,
         recordId: rec.id,

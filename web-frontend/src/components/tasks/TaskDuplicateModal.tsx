@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -28,6 +28,8 @@ export function TaskDuplicateModal({
   const [includeAssignees, setIncludeAssignees] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Trying again after a lost answer asks for the same copy; a changed form asks for another one
+  const attempt = useRef({ form: '', key: '' });
 
   const handleDuplicate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,12 +40,11 @@ export function TaskDuplicateModal({
     try {
       setIsSubmitting(true);
       setError(null);
-      const duplicated = await tasksApi.duplicateTask(taskId, {
-        title: newTitle.trim(),
-        includeSubtasks,
-        includeChecklists,
-        includeAssignees,
-      });
+      const payload = { title: newTitle.trim(), includeSubtasks, includeChecklists, includeAssignees };
+      const form = JSON.stringify([taskId, payload]);
+      if (attempt.current.form !== form) attempt.current = { form, key: crypto.randomUUID() };
+      const duplicated = await tasksApi.duplicateTask(taskId, { ...payload, idempotencyKey: attempt.current.key });
+      attempt.current = { form: '', key: '' };
       onDuplicated(duplicated);
       onClose();
     } catch (err: any) {

@@ -607,6 +607,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/google/native/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin Native Google Sign-In
+         * @description Returns a nonce for the Google SDK and a challenge token the app keeps and sends with the ID token. Single use, valid for 10 minutes.
+         */
+        post: operations["GoogleController_startNative"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/google/native": {
         parameters: {
             query?: never;
@@ -7048,6 +7068,23 @@ export interface paths {
         put?: never;
         /** Add single or multiple Project members */
         post: operations["ProjectsController_addMembers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/membership-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request contributor membership on a public workspace project */
+        post: operations["ProjectsController_requestMembership"];
         delete?: never;
         options?: never;
         head?: never;
@@ -19509,6 +19546,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/team-access/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Team Tiers, Lead Roles, And Custom Roles Available For Access Preview */
+        get: operations["TeamAccessController_roles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/team-access/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read-Only Non-Impersonating Effective Access Preview For Tiers, Roles, Or Members */
+        get: operations["TeamAccessController_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/team-access/members/{memberId}": {
         parameters: {
             query?: never;
@@ -21826,6 +21897,40 @@ export interface paths {
         /** View platform notification configuration & admin audit trail */
         get: operations["PlatformNotificationsController_listAuditLogs"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/billing/personal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Personal workspace plan, usage limits, workspace quota and preferences (owner only) */
+        get: operations["BillingController_personalOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/billing/personal/consents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update notification consent preferences from personal workspace billing */
+        put: operations["BillingController_setPersonalConsent"];
         post?: never;
         delete?: never;
         options?: never;
@@ -26370,7 +26475,12 @@ export interface components {
             deviceId?: string;
             /** @description Google OIDC ID token issued by Google Sign-In SDK */
             idToken: string;
-            /** @description Optional OIDC nonce used by mobile client */
+            /** @description Required to sign in: challengeToken from POST /auth/google/native/start */
+            challengeToken?: string;
+            /**
+             * @deprecated
+             * @description Ignored. The expected nonce is the one the server issued with the challenge.
+             */
             nonce?: string;
         };
         GoogleLinkChallengeDto: {
@@ -29243,6 +29353,8 @@ export interface components {
              * @default true
              */
             includeAssignees?: boolean;
+            /** @description Identifies one logical copy: repeating the request with the same key returns the copy it already made */
+            idempotencyKey?: string;
         };
         UpsertTaskRecurrenceDto: {
             /**
@@ -29698,6 +29810,7 @@ export interface components {
         DuplicateProjectDto: Record<string, never>;
         SaveProjectTemplateDto: Record<string, never>;
         AddProjectMembersDto: Record<string, never>;
+        RequestProjectMembershipDto: Record<string, never>;
         UpdateProjectMemberRoleDto: Record<string, never>;
         UpdateMemberCustomPermissionsDto: Record<string, never>;
         AssignProjectDepartmentsDto: Record<string, never>;
@@ -34435,6 +34548,23 @@ export interface operations {
         responses: {
             /** @description REAUTH_REQUIRED: step-up verification needed. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GoogleController_startNative: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -44535,6 +44665,29 @@ export interface operations {
         };
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_requestMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestProjectMembershipDto"];
+            };
+        };
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -64289,6 +64442,44 @@ export interface operations {
             };
         };
     };
+    TeamAccessController_roles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TeamAccessController_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     TeamAccessController_member: {
         parameters: {
             query?: never;
@@ -67144,9 +67335,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                channel: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -67167,9 +67356,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                channel: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -67863,6 +68050,48 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BillingController_personalOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BillingController_setPersonalConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsentDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {

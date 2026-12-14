@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
+import { isLocalRuntime } from '../../../config/runtime-mode';
 
 /** AES-256-GCM encryption for secrets that must be recoverable server-side (TOTP seeds). */
 @Injectable()
@@ -8,8 +9,12 @@ export class SecretBoxService {
   private readonly key: Buffer;
 
   constructor(config: ConfigService) {
+    const dedicated = config.get<string>('auth.encryptionKey', '');
+    if (!dedicated && !isLocalRuntime()) {
+      throw new Error('AUTH_ENCRYPTION_KEY is required outside local development.');
+    }
     const secret =
-      config.get<string>('auth.encryptionKey', '') ||
+      dedicated ||
       config.get<string>(
         'auth.otp.hashSecret',
         'dev_test_otp_hash_secret_strictly_32_characters_long',

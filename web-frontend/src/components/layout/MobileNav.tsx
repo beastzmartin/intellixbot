@@ -224,7 +224,7 @@ export function MobileNav({
             onClick={() => setDrawerOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-sidebar-border bg-sidebar text-foreground shadow-popover">
+          <div className="dark sidebar-midnight relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-sidebar-border bg-sidebar text-foreground shadow-popover">
             <div className="flex h-14 items-center justify-between border-b border-sidebar-border px-4">
               <div className="min-w-0">
                 <div className="truncate text-sm font-medium text-foreground">
@@ -256,14 +256,14 @@ export function MobileNav({
 
             {(attendanceAvailable || hrmsAvailable) && (
               <div className="border-b border-sidebar-border p-3">
-                <ModuleSwitcher />
+                <ModuleSwitcher variant="midnight" />
               </div>
             )}
 
             <nav aria-label="Mobile workspace navigation" className="flex-1 overflow-y-auto p-3">
               {resolvedGroups.map((group, idx) => (
                 <div key={group.key} className={cn(idx > 0 && 'mt-5')}>
-                  <div className="mb-1.5 px-2 text-xs font-medium text-muted-foreground">
+                  <div className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                     {formatGroupLabel(group.label)}
                   </div>
                   <ul className="space-y-0.5">
@@ -279,18 +279,12 @@ export function MobileNav({
                             aria-current={active ? 'page' : undefined}
                             onClick={() => setDrawerOpen(false)}
                             className={cn(
-                              'relative flex min-h-10 items-center gap-2.5 rounded-lg border px-2.5 py-2 text-sm transition-colors duration-150',
+                              'relative flex min-h-10 items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-sm transition-colors duration-150',
                               active
-                                ? 'bg-sidebar-active border-border text-foreground font-medium shadow-card'
-                                : 'border-transparent text-muted-foreground hover:bg-sidebar-hover hover:text-foreground',
+                                ? 'bg-brand-gradient font-medium text-white'
+                                : 'text-muted-foreground hover:bg-sidebar-hover hover:text-foreground',
                             )}
                           >
-                            {active && (
-                              <span
-                                aria-hidden="true"
-                                className="absolute left-0 top-2 bottom-2 w-0.5 rounded-full bg-primary"
-                              />
-                            )}
                             <span className="flex h-4 w-4 shrink-0 items-center justify-center [&_svg]:stroke-[1.5]">
                               <Icon className="h-4 w-4" aria-hidden />
                             </span>
@@ -315,7 +309,7 @@ export function MobileNav({
                   className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
                 >
                   <UserPlus className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} />
-                  <span>Add person</span>
+                  <span>Add member</span>
                 </button>
               </div>
             )}

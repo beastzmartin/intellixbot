@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import * as dns from 'dns';
 import * as net from 'net';
 
@@ -16,7 +17,7 @@ export class NetGuardError extends Error {
 }
 
 export function privateNetworkAllowed(): boolean {
-  return process.env.NODE_ENV !== 'production' && process.env.INTEGRATIONS_ALLOW_PRIVATE_NETWORK === 'true';
+  return isLocalRuntime() && process.env.INTEGRATIONS_ALLOW_PRIVATE_NETWORK === 'true';
 }
 
 function ipv4ToInt(ip: string): number {

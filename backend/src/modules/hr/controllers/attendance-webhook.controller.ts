@@ -1,5 +1,6 @@
-import { Body, Controller, Headers, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Headers, HttpCode, HttpStatus, Param, Post, Req, UseInterceptors } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { DecimalNumberInterceptor } from '../../../common/interceptors/decimal-number.interceptor';
 import { IngestDeviceWebhookDto } from '../dto/hr.dto';
 import { AttendanceService } from '../services/attendance.service';
 
@@ -10,6 +11,7 @@ import { AttendanceService } from '../services/attendance.service';
  */
 @ApiTags('Attendance Device Webhooks')
 @Controller('webhooks/attendance')
+@UseInterceptors(DecimalNumberInterceptor)
 export class AttendanceWebhookController {
   constructor(private readonly attendanceService: AttendanceService) {}
 

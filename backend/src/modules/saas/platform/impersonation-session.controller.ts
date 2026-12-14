@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import { Body, Controller, ForbiddenException, Get, HttpCode, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -14,7 +15,7 @@ const REFRESH_PATH = '/api/v1/auth/refresh';
 const ADMIN_PARK_COOKIE = 'admin_refresh_token';
 const cookieBase = (): CookieOptions => ({
   httpOnly: true,
-  secure: !['development', 'test'].includes(process.env.NODE_ENV || 'development'),
+  secure: !isLocalRuntime(),
   sameSite: 'lax',
   path: REFRESH_PATH,
 });

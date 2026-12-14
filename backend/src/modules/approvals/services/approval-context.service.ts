@@ -51,10 +51,11 @@ export class ApprovalContextService {
   constructor(private readonly prisma: PrismaService) {}
 
   async settings(workspaceId: string, db: Db = this.prisma) {
-    return (
-      (await db.approvalSettings.findUnique({ where: { workspaceId } })) ||
-      (await db.approvalSettings.upsert({ where: { workspaceId }, create: { workspaceId }, update: {} }))
-    );
+    const there = await db.approvalSettings.findUnique({ where: { workspaceId } });
+    if (there) return there;
+    // Two first uses at once: the slower one finds the row instead of failing on it
+    await db.approvalSettings.createMany({ data: [{ workspaceId }], skipDuplicates: true });
+    return db.approvalSettings.findUniqueOrThrow({ where: { workspaceId } });
   }
 
   async calendar(workspaceId: string, db: Db = this.prisma): Promise<Calendar> {

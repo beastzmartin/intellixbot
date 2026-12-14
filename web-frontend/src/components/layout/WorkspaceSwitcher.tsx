@@ -231,6 +231,11 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
   };
 
   const activeColor = activeWorkspace?.brandColor || '#4f46e5';
+  // Workspaces on the default brand colour get the indigo-purple tile; a colour they chose is kept
+  const activeTile: React.CSSProperties =
+    activeColor.toLowerCase() === '#4f46e5'
+      ? { backgroundImage: 'linear-gradient(135deg, #4F46E5, #7C3AED)' }
+      : { backgroundColor: activeColor };
   const activeTypeLabel = resolveWorkspaceTypeLabel(activeWorkspace?.type);
   const clientWorkspaces = Array.isArray(clientPortalAccess) ? clientPortalAccess : [];
 
@@ -376,7 +381,7 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
               aria-haspopup={canOpen ? 'listbox' : undefined}
               aria-label={canOpen ? 'Switch workspace' : activeWorkspace?.name || 'Workspace'}
               className="mx-auto flex h-9 w-9 items-center justify-center rounded-lg text-xs font-medium text-white transition-opacity duration-150 hover:opacity-90 disabled:cursor-default cursor-pointer"
-              style={{ backgroundColor: activeColor }}
+              style={activeTile}
             >
               {isSwitching ? (
                 <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
@@ -402,8 +407,8 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
             className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors duration-150 enabled:hover:bg-sidebar-hover enabled:cursor-pointer"
           >
             <div
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-medium text-white"
-              style={{ backgroundColor: activeColor }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-semibold text-white"
+              style={activeTile}
             >
               {isSwitching ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.5} />

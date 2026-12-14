@@ -704,10 +704,19 @@ export class TaskUnifiedService {
     return { ...updated, parsedTemplate: this.safeParseJson(updated.templateData, {}) };
   }
 
+  /**
+   * PHX-010: deletion follows the same personal-template policy as updates. A PERSONAL template can be
+   * removed only by its creator; shared templates keep the workspace TASK_DELETE rule. Deletion is a
+   * soft deactivation, so tasks already created from the template keep their history. Repeating the
+   * deletion of an already-deactivated template is a no-op success (the established contract).
+   */
   async deleteTaskTemplate(userId: string, templateId: string) {
     if (this.devStore?.taskTemplates.has(templateId)) {
       const t = this.devStore.taskTemplates.get(templateId)!;
       await this.authz.assertPermission(userId, PermissionKey.TASK_DELETE, { workspaceId: t.workspaceId });
+      if (t.scopeType === 'PERSONAL' && t.createdBy !== userId) {
+        throw new ForbiddenException({ code: 'TEMPLATE_ACCESS_DENIED', message: 'Personal templates belong to their creator.' });
+      }
       this.devStore.taskTemplates.delete(templateId);
       return { success: true };
     }
@@ -717,7 +726,21 @@ export class TaskUnifiedService {
       throw new NotFoundException({ code: 'TEMPLATE_NOT_FOUND', message: 'Task template not found.' });
     }
     await this.authz.assertPermission(userId, PermissionKey.TASK_DELETE, { workspaceId: existing.workspaceId });
-    await this.prisma.taskTemplate.update({ where: { id: templateId }, data: { isActive: false } });
+    if (existing.scopeType === 'PERSONAL' && existing.createdBy !== userId) {
+      throw new ForbiddenException({ code: 'TEMPLATE_ACCESS_DENIED', message: 'Personal templates belong to their creator.' });
+    }
+    // The write repeats the tenant, scope and creator conditions so a concurrent ownership change cannot slip through.
+    const result = await this.prisma.taskTemplate.updateMany({
+      where: {
+        id: templateId,
+        workspaceId: existing.workspaceId,
+        ...(existing.scopeType === 'PERSONAL' ? { scopeType: 'PERSONAL', createdBy: userId } : {}),
+      },
+      data: { isActive: false },
+    });
+    if (result.count === 0) {
+      throw new ForbiddenException({ code: 'TEMPLATE_ACCESS_DENIED', message: 'Task template could not be removed.' });
+    }
     return { success: true };
   }
 

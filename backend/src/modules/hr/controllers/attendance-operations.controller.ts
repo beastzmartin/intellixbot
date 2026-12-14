@@ -17,6 +17,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { DecimalNumberInterceptor } from '../../../common/interceptors/decimal-number.interceptor';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import {
   BulkAttendanceOperationDto,
@@ -38,6 +39,7 @@ import { AttendanceOperationsService } from '../services/attendance-operations.s
 @ApiTags('Attendance Operations & Approvals')
 @Controller('workspaces/:workspaceId/attendance')
 @UseGuards(JwtAuthGuard)
+@UseInterceptors(DecimalNumberInterceptor)
 @ApiBearerAuth('JWT-Auth')
 export class AttendanceOperationsController {
   constructor(private readonly operationsService: AttendanceOperationsService) {}

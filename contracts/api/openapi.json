@@ -882,6 +882,22 @@
         ]
       }
     },
+    "/api/v1/auth/google/native/start": {
+      "post": {
+        "operationId": "GoogleController_startNative",
+        "summary": "Begin Native Google Sign-In",
+        "description": "Returns a nonce for the Google SDK and a challenge token the app keeps and sends with the ID token. Single use, valid for 10 minutes.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Authentication & Sessions"
+        ]
+      }
+    },
     "/api/v1/auth/google/native": {
       "post": {
         "operationId": "GoogleController_nativeLogin",
@@ -22266,6 +22282,45 @@
         },
         "responses": {
           "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/membership-request": {
+      "post": {
+        "operationId": "ProjectsController_requestMembership",
+        "summary": "Request contributor membership on a public workspace project",
+        "parameters": [
+          {
+            "name": "projectId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestProjectMembershipDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
             "description": ""
           }
         },
@@ -57282,6 +57337,64 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/team-access/roles": {
+      "get": {
+        "operationId": "TeamAccessController_roles",
+        "summary": "List Team Tiers, Lead Roles, And Custom Roles Available For Access Preview",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Team Access"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/team-access/preview": {
+      "get": {
+        "operationId": "TeamAccessController_preview",
+        "summary": "Read-Only Non-Impersonating Effective Access Preview For Tiers, Roles, Or Members",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Team Access"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/team-access/members/{memberId}": {
       "get": {
         "operationId": "TeamAccessController_member",
@@ -63494,16 +63607,7 @@
       "put": {
         "operationId": "PlatformNotificationsController_updateChannel",
         "summary": "Update global notification channel availability, limits & routing",
-        "parameters": [
-          {
-            "name": "channel",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        "parameters": [],
         "requestBody": {
           "required": true,
           "content": {
@@ -63533,16 +63637,7 @@
       "post": {
         "operationId": "PlatformNotificationsController_emergencyKillSwitch",
         "summary": "Toggle emergency channel disable switch across entire platform",
-        "parameters": [
-          {
-            "name": "channel",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        "parameters": [],
         "requestBody": {
           "required": true,
           "content": {
@@ -64778,6 +64873,74 @@
         },
         "tags": [
           "Platform Notification Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/personal": {
+      "get": {
+        "operationId": "BillingController_personalOverview",
+        "summary": "Personal workspace plan, usage limits, workspace quota and preferences (owner only)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/personal/consents": {
+      "put": {
+        "operationId": "BillingController_setPersonalConsent",
+        "summary": "Update notification consent preferences from personal workspace billing",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
         ],
         "security": [
           {
@@ -74424,9 +74587,14 @@
             "type": "string",
             "description": "Google OIDC ID token issued by Google Sign-In SDK"
           },
+          "challengeToken": {
+            "type": "string",
+            "description": "Required to sign in: challengeToken from POST /auth/google/native/start"
+          },
           "nonce": {
             "type": "string",
-            "description": "Optional OIDC nonce used by mobile client"
+            "description": "Ignored. The expected nonce is the one the server issued with the challenge.",
+            "deprecated": true
           }
         },
         "required": [
@@ -81956,6 +82124,11 @@
             "type": "boolean",
             "description": "Copy assignees",
             "default": true
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Identifies one logical copy: repeating the request with the same key returns the copy it already made"
           }
         }
       },
@@ -83002,6 +83175,10 @@
         "properties": {}
       },
       "AddProjectMembersDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "RequestProjectMembershipDto": {
         "type": "object",
         "properties": {}
       },

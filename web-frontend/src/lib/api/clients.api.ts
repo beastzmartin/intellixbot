@@ -166,6 +166,7 @@ export interface ClientApprovalRecord {
   description?: string | null;
   status: 'AWAITING_CLIENT_APPROVAL' | 'APPROVED' | 'CHANGES_REQUESTED' | 'REJECTED';
   feedback?: string | null;
+  submissionCount?: number;
   requestedAt: string;
   reviewedAt?: string | null;
   requester?: { id: string; displayName?: string | null; avatarUrl?: string | null } | null;
@@ -485,6 +486,8 @@ export const clientsApi = {
     approvalId: string,
     payload: {
       decision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REJECTED';
+      /** The version being answered, so a late or repeated answer never lands on a newer one */
+      submissionCount?: number;
       feedback?: string;
       supportingFileIds?: string[];
     },

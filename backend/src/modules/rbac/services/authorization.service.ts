@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import {
   SECTION_PERMISSIONS,
   isFullAccessRole,
@@ -5,6 +6,7 @@ import {
   teamAccessDecision,
 } from '../constants/team-access.constant';
 import {
+  BadRequestException,
   Injectable,
   ForbiddenException,
   NotFoundException,
@@ -18,6 +20,7 @@ import type Redis from 'ioredis';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { RedisService } from '../../../core/cache/redis.service';
+import { isClientMemberType } from '../../people/member-types';
 import { OutboxService } from '../../events/services/outbox.service';
 import {
   resolveLedWorkspaceTeamMemberIds,
@@ -33,7 +36,6 @@ import { ALWAYS_ALLOWED_MODULES } from '../../saas/core/catalog';
 import {
   PermissionKey,
   PermissionScope,
-  PERMISSION_SCOPE_RANK,
   canDelegatePermissionScope,
   OWNER_ONLY_PERMISSIONS,
   ORG_INHERITED_WORKSPACE_CAPABILITIES,
@@ -163,11 +165,11 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
   private redisSub: Redis | null = null;
   private readonly matrixCache = new Map<
     string,
-    { expiresAt: number; wsVer?: number; userVer?: number; data: EffectivePermissionMatrix }
+    { expiresAt: number; wsVer?: string; userVer?: string; data: EffectivePermissionMatrix }
   >();
   private readonly secCtxCache = new Map<
     string,
-    { expiresAt: number; wsVer?: number; userVer?: number; data: UserWorkspaceSecurityContext }
+    { expiresAt: number; wsVer?: string; userVer?: string; data: UserWorkspaceSecurityContext }
   >();
   private readonly SEC_CTX_TTL_MS = 15_000;
   private readonly revisionCounterMap = new Map<string, number>();
@@ -234,18 +236,37 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async readRedisCacheVersions(
+  /**
+   * Version of the access data behind a cached entry. Redis is the fast path. When Redis is configured but down,
+   * the revisions stored in PostgreSQL are read instead, so another instance still notices a committed change
+   * (PHX-016). The prefix keeps the two sources from ever comparing equal.
+   */
+  private async readCacheVersions(
     workspaceId: string,
     userId: string,
-  ): Promise<{ wsVer: number; userVer: number } | null> {
-    if (!this.redis?.isReady?.()) return null;
+  ): Promise<{ wsVer: string; userVer: string } | null> {
+    if (!this.redis) return null;
+    if (this.redis.isReady?.()) {
+      try {
+        const raw = await this.redis
+          .getClient()
+          .mget(`authz:wsver:${workspaceId}`, `authz:uver:${workspaceId}:${userId}`);
+        return { wsVer: `redis:${raw?.[0] || 0}`, userVer: `redis:${raw?.[1] || 0}` };
+      } catch {
+        // Fall through to the database revisions
+      }
+    }
     try {
-      const raw = await this.redis
-        .getClient()
-        .mget(`authz:wsver:${workspaceId}`, `authz:uver:${workspaceId}:${userId}`);
+      const row = await this.prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: {
+          permissionRevision: true,
+          members: { where: { userId }, select: { permissionRevision: true } },
+        },
+      });
       return {
-        wsVer: Number(raw?.[0] || 0),
-        userVer: Number(raw?.[1] || 0),
+        wsVer: `db:${row?.permissionRevision ?? 0}`,
+        userVer: `db:${row?.members?.[0]?.permissionRevision ?? 0}`,
       };
     } catch {
       return null;
@@ -503,14 +524,18 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     const nextRev = this.revisionCounterMap.get(revKey) || 2;
 
     try {
+      let revised = 0;
       if (userId && typeof (this.prisma.workspaceMembership as any)?.updateMany === 'function') {
-        await this.prisma.workspaceMembership
+        const res = await this.prisma.workspaceMembership
           .updateMany({
             where: { workspaceId, userId },
             data: { permissionRevision: { increment: 1 } } as any,
           })
           .catch(() => null);
-      } else if (typeof (this.prisma.workspace as any)?.update === 'function') {
+        revised = res?.count ?? 1;
+      }
+      // Organization members can have inherited access without a membership row: revise the workspace instead
+      if (!revised && typeof (this.prisma.workspace as any)?.update === 'function') {
         await this.prisma.workspace
           .update({
             where: { id: workspaceId },
@@ -552,7 +577,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
    * these IDs get auto-granted all permissions so the app remains functional.
    */
   private isDevFallbackGranted(actorId: string, workspaceId?: string): boolean {
-    if (process.env.NODE_ENV === 'production') return false;
+    if (!isLocalRuntime()) return false;
     const DEV_USER_IDS = new Set(['admin_dev_id_001']);
     const DEV_WORKSPACE_IDS = new Set(['ws_dev_admin_1', 'personal_ws_dev_1']);
     if (!DEV_USER_IDS.has(actorId)) return false;
@@ -794,7 +819,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
   ): Promise<EffectivePermissionMatrix> {
     const cacheKey = `${workspaceId}:${actorId}`;
     const generation = this.cacheGeneration(workspaceId);
-    const redisVers = await this.readRedisCacheVersions(workspaceId, actorId);
+    const redisVers = await this.readCacheVersions(workspaceId, actorId);
     const cached = this.matrixCache.get(cacheKey);
     if (
       cached &&
@@ -1130,9 +1155,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Enforce workspace enabled modules, per-member moduleAccess & external/client portal isolation
-    const isClientMember = ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(
-      String((membership as any)?.memberType || ''),
-    );
+    const isClientMember = isClientMemberType((membership as any)?.memberType);
     const CLIENT_PORTAL_SAFE_KEYS = new Set<string>([
       PermissionKey.WORKSPACE_READ,
       PermissionKey.DASHBOARD_VIEW,
@@ -1170,6 +1193,15 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
           source: 'OVERRIDE_DENY',
         };
         continue;
+      }
+      // A client never sees internal records through a wide role scope; shared work comes from the client portal
+      if (
+        isClientMember &&
+        permissions[key].granted &&
+        /^(task|project|task_list|folder|comment|attachment|approval)\./.test(key) &&
+        permissions[key].scope !== PermissionScope.OWN
+      ) {
+        permissions[key] = { ...permissions[key], scope: PermissionScope.ASSIGNED };
       }
       if (isGuestMember && key.startsWith('workplace.')) {
         permissions[key] = {
@@ -1222,8 +1254,9 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     };
 
     if (generation === this.cacheGeneration(workspaceId)) {
+      const accessEnds = (membership as any)?.expiresAt ? new Date((membership as any).expiresAt).getTime() : Infinity;
       this.matrixCache.set(cacheKey, {
-        expiresAt: Date.now() + 15_000,
+        expiresAt: Math.min(Date.now() + 15_000, accessEnds),
         wsVer: redisVers?.wsVer,
         userVer: redisVers?.userVer,
         data: result,
@@ -1345,6 +1378,18 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
+    if (
+      (context.workspaceId && targetRole.workspaceId && targetRole.workspaceId !== context.workspaceId) ||
+      (context.organizationId &&
+        targetRole.organizationId &&
+        targetRole.organizationId !== context.organizationId)
+    ) {
+      throw new BadRequestException({
+        code: context.workspaceId ? 'INVALID_WORKSPACE_REFERENCE' : 'INVALID_ORGANIZATION_REFERENCE',
+        message: 'The selected role belongs to another workspace or organization.',
+      });
+    }
+
     if (targetRole.key === SystemRoleKey.OWNER) {
       throw new ForbiddenException({
         code: 'OWNER_ROLE_PROTECTED',
@@ -1352,72 +1397,81 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
+    const items = (targetRole.permissions as any[]).map((rp) => ({
+      key: rp.permission.key as string,
+      scope: (rp.scope as PermissionScope) || PermissionScope.ALL,
+      granted: rp.granted !== false,
+    }));
     if (context.workspaceId) {
-      let ws: any = null;
-      try {
-        ws = await this.prisma.workspace.findUnique({ where: { id: context.workspaceId } });
-      } catch (err) {
-        if (!this.devStore?.isDatabaseConnectionError(err) || !this.devStore?.isDevModeActive()) {
-          throw err;
-        }
-      }
-      if (!ws && this.devStore?.isDevModeActive()) {
-        ws = this.devStore.workspaces.get(context.workspaceId) || null;
-      }
-      if (ws?.ownerId === actorId) return;
-
-      // Also verify permission matrix when permissions exist on targetRole
-      const actorPermissions = await this.getUserEffectivePermissions(actorId, context);
-      const actorPermSet = new Set(actorPermissions);
-
-      for (const rp of targetRole.permissions as any[]) {
-        if (rp.granted === false) continue;
-        const key = rp.permission.key;
-        if (OWNER_ONLY_PERMISSIONS.includes(key as PermissionKey)) {
-          throw new ForbiddenException({
-            code: 'OWNER_ONLY_PERMISSION_PROTECTED',
-            message: `Cannot delegate owner-only permission '${key}'.`,
-          });
-        }
-        if (!actorPermSet.has(key)) {
-          throw new ForbiddenException({
-            code: 'PERMISSION_DELEGATION_DENIED',
-            message: `Privilege escalation blocked: You cannot assign or create a role with permission '${key}' because you do not hold it yourself.`,
-          });
-        }
-        if (rp.scope) {
-          const actorScope = await this.getEffectiveScope(actorId, key, context);
-          const targetRank = PERMISSION_SCOPE_RANK[rp.scope as PermissionScope] ?? 6;
-          const actorRank = PERMISSION_SCOPE_RANK[actorScope] ?? 0;
-          if (actorRank > 0 && targetRank > actorRank) {
-            throw new ForbiddenException({
-              code: 'SCOPE_DELEGATION_DENIED',
-              message: `Privilege escalation blocked: You cannot grant scope '${rp.scope}' for '${key}' beyond your own scope '${actorScope}'.`,
-            });
-          }
-        }
-      }
-      return;
-    }
-
-    if (context.organizationId) {
-      const org = await this.prisma.organization.findUnique({
-        where: { id: context.organizationId },
+      await this.assertCanDelegatePermissions(actorId, context.workspaceId, items);
+    } else if (context.organizationId) {
+      await this.assertCanDelegateOrganizationPermissions(actorId, context.organizationId, items);
+    } else {
+      throw new ForbiddenException({
+        code: 'PERMISSION_DELEGATION_DENIED',
+        message: 'A workspace or organization is required to assign a role.',
       });
-      if (org?.ownerId === actorId) return;
     }
+  }
 
-    const actorPermissions = await this.getUserEffectivePermissions(actorId, context);
-    const actorPermSet = new Set(actorPermissions);
-
-    for (const rp of targetRole.permissions) {
-      if (!actorPermSet.has(rp.permission.key)) {
+  /**
+   * The one delegation rule (PHX-013): a person can pass on only what they hold, at most as widely as they hold
+   * it. Denied items grant nothing and are always allowed. A scope that is left out means ALL. `held` returns
+   * the actor's own scope, or null when they do not hold the permission.
+   */
+  private assertWithinCeiling(
+    items: Array<{ key: string; scope?: PermissionScope; granted?: boolean }>,
+    held: (key: string) => PermissionScope | null,
+  ): void {
+    for (const item of items) {
+      const scope = item.scope || PermissionScope.ALL;
+      if (item.granted === false || scope === PermissionScope.NO_ACCESS) continue;
+      if (OWNER_ONLY_PERMISSIONS.includes(item.key as PermissionKey)) {
+        throw new ForbiddenException({
+          code: 'OWNER_ONLY_PERMISSION_PROTECTED',
+          message: `Only the owner can hold or grant '${item.key}'.`,
+        });
+      }
+      const own = held(item.key);
+      if (!own || own === PermissionScope.NO_ACCESS) {
         throw new ForbiddenException({
           code: 'PERMISSION_DELEGATION_DENIED',
-          message: `Privilege escalation blocked: You cannot assign or create a role with permission '${rp.permission.key}' because you do not hold it yourself.`,
+          message: `You cannot grant permission '${item.key}' because you do not hold it yourself.`,
+        });
+      }
+      if (!canDelegatePermissionScope(own, scope)) {
+        throw new ForbiddenException({
+          code: 'SCOPE_DELEGATION_DENIED',
+          message: `You cannot grant scope '${scope}' for '${item.key}' beyond your own scope '${own}'.`,
         });
       }
     }
+  }
+
+  /** Delegation ceiling for organization roles. */
+  async assertCanDelegateOrganizationPermissions(
+    actorId: string,
+    organizationId: string,
+    items: Array<{ key: string; scope?: PermissionScope; granted?: boolean }>,
+  ): Promise<void> {
+    const org = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      include: {
+        members: {
+          where: { userId: actorId, status: 'ACTIVE' },
+          include: { role: { include: { permissions: { include: { permission: true } } } } },
+        },
+      },
+    });
+    const active = org && !org.deletedAt && !['DELETED', 'SUSPENDED'].includes(org.status);
+    if (active && org.ownerId === actorId) return;
+    const own = new Map<string, PermissionScope>();
+    for (const rp of (active ? org.members?.[0]?.role?.permissions : []) || []) {
+      if (rp.granted !== false) {
+        own.set(rp.permission.key, (rp.scope as PermissionScope) || PermissionScope.ALL);
+      }
+    }
+    this.assertWithinCeiling(items, (key) => own.get(key) || null);
   }
 
   /**
@@ -1442,29 +1496,10 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     if (ws?.ownerId === actorId) return;
 
     const matrix = await this.resolveEffectivePermissionMatrix(actorId, workspaceId);
-
-    for (const item of items) {
-      if (item.granted === false) continue;
-      if (OWNER_ONLY_PERMISSIONS.includes(item.key as PermissionKey)) {
-        throw new ForbiddenException({
-          code: 'OWNER_ONLY_PERMISSION_PROTECTED',
-          message: `Only the workspace owner can hold or grant '${item.key}'.`,
-        });
-      }
-      const actorEntry = matrix.permissions[item.key];
-      if (!actorEntry || !actorEntry.granted) {
-        throw new ForbiddenException({
-          code: 'PERMISSION_DELEGATION_DENIED',
-          message: `You cannot grant permission '${item.key}' because you do not hold it yourself.`,
-        });
-      }
-      if (item.scope && !canDelegatePermissionScope(actorEntry.scope, item.scope)) {
-        throw new ForbiddenException({
-          code: 'SCOPE_DELEGATION_DENIED',
-          message: `You cannot grant scope '${item.scope}' for '${item.key}' beyond your own scope '${actorEntry.scope}'.`,
-        });
-      }
-    }
+    this.assertWithinCeiling(items, (key) => {
+      const entry = matrix.permissions[key];
+      return entry?.granted ? entry.scope : null;
+    });
   }
 
   /**
@@ -1534,7 +1569,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
   ): Promise<UserWorkspaceSecurityContext> {
     const revKey = `${workspaceId}:${actorId}`;
     const generation = this.cacheGeneration(workspaceId);
-    const redisVers = await this.readRedisCacheVersions(workspaceId, actorId);
+    const redisVers = await this.readCacheVersions(workspaceId, actorId);
     const cachedCtx = this.secCtxCache.get(revKey);
     if (
       cachedCtx &&

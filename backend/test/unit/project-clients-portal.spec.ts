@@ -453,7 +453,10 @@ describe('Advanced Projects, Task Assignment Rules, External Clients & Client Po
     it('updates task clientApprovalStatus and triggers progress recalculation when client decides deliverable approval', async () => {
       const txMock: any = {
         clientApproval: {
-          update: jest.fn().mockResolvedValue({}),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          findMany: jest.fn().mockResolvedValue([
+            { clientId: 'cli_1', status: 'APPROVED', approvalStageId: null, reviewedByUserId: 'u_client', reviewedAt: new Date(), requestedAt: new Date() },
+          ]),
           findUnique: jest.fn().mockResolvedValue({
             id: 'ca_1',
             status: 'APPROVED',
@@ -461,6 +464,8 @@ describe('Advanced Projects, Task Assignment Rules, External Clients & Client Po
           }),
         },
         clientApprovalHistory: { create: jest.fn().mockResolvedValue({}) },
+        $executeRaw: jest.fn().mockResolvedValue(1),
+        projectClient: { findMany: jest.fn().mockResolvedValue([{ clientId: 'cli_1', userId: 'u_client', status: 'ACTIVE', client: { status: 'ACTIVE' } }]) },
         task: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
         milestone: { updateMany: jest.fn() },
       };

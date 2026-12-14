@@ -18,6 +18,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { DecimalNumberInterceptor } from '../../../common/interceptors/decimal-number.interceptor';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import {
   AddPayrollAdjustmentDto,
@@ -444,6 +445,7 @@ export class HrmsPayrollController {
   }
 
   @Get('retro-adjustments')
+  @UseInterceptors(DecimalNumberInterceptor)
   @ApiOperation({ summary: 'List post-finalization attendance retro payroll adjustments' })
   listRetroAdjustments(
     @CurrentUser('id') userId: string,
@@ -454,6 +456,7 @@ export class HrmsPayrollController {
   }
 
   @Get('retro-adjustments/:adjustmentId/preview')
+  @UseInterceptors(DecimalNumberInterceptor)
   @ApiOperation({ summary: 'Preview exact compensation-based monetary valuation of a retro payroll adjustment' })
   previewRetroAdjustment(
     @CurrentUser('id') userId: string,
@@ -464,6 +467,7 @@ export class HrmsPayrollController {
   }
 
   @Post('retro-adjustments/:adjustmentId/decide')
+  @UseInterceptors(DecimalNumberInterceptor)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Approve or reject a post-finalization retro payroll adjustment' })
   decideRetroAdjustment(
@@ -476,6 +480,7 @@ export class HrmsPayrollController {
   }
 
   @Post('retro-adjustments/:adjustmentId/reverse')
+  @UseInterceptors(DecimalNumberInterceptor)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Reverse a retro payroll adjustment with audit trail and counter-entry if already applied' })
   reverseRetroAdjustment(

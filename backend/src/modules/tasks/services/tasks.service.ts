@@ -45,6 +45,8 @@ import {
   assertProjectInWorkspace,
   validateActiveInternalWorkspaceAssignees,
 } from './task-write-policy.helper';
+import { assertTaskReferencesInWorkspace } from './task-reference-policy.helper';
+import { asJsonText, checklistItemOf, changedCompletionRules, completionRulesLocked, completionRulesOf, mayChangeCompletionRules } from './task-completion-rules-policy.helper';
 import { ChecklistsService } from '../../checklists/services/checklists.service';
 import { CustomFieldsService, FieldChange, TaskFieldContext } from '../../custom-fields/services/custom-fields.service';
 import { compareValues, matchesFilter, FieldShape, DisplayLookups } from '../../custom-fields/custom-field-types';
@@ -53,7 +55,7 @@ import { ResolvedDeadline, TaskDeadlineService } from '../../task-settings/servi
 import { TimeTrackingService } from '../../time-tracking/services/time-tracking.service';
 import { WorkloadService } from '../../workload/services/workload.service';
 import { ApprovalsService } from '../../approvals/services/approvals.service';
-import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
+import { ApprovalGateService, CreationOutcome } from '../../approvals/services/approval-gate.service';
 import { nextCompletionCycleData } from '../domain/completion-lifecycle';
 import {
   CreateTaskDto,
@@ -109,6 +111,18 @@ function copyEvidenceRules(value: unknown): string | null {
   return rules ? JSON.stringify(rules) : null;
 }
 
+const CREATED_TASK_INCLUDE = {
+  status: true,
+  project: { select: { id: true, name: true, identifierPrefix: true } },
+  taskList: { select: { id: true, name: true } },
+  owner: { select: { id: true, displayName: true, phoneNumber: true } },
+  department: { select: { id: true, name: true, code: true, icon: true, color: true } },
+  assignments: { include: { user: { select: { id: true, displayName: true, avatarUrl: true } } } },
+} satisfies Prisma.TaskInclude;
+
+/** More than this is a project, not a task: the copy would hold its transaction open for too long. */
+const MAX_COPIED_SUBTASKS = 300;
+
 @Injectable()
 export class TasksService implements OnModuleInit, OnModuleDestroy {
   @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
@@ -120,13 +134,49 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     return s && ['DONE', 'CANCELLED'].includes(s.category) ? this.resolveStatus(original.workspaceId) : original.statusId;
   }
 
-  /** Tasks cannot be born completed when their completion needs an approval. */
-  private async keepOpenIfApprovalNeeded(taskId: string) {
-    if (!this.approvalGate) return;
-    const t = await this.prisma.task.findUnique({ where: { id: taskId }, select: { workspaceId: true, status: { select: { category: true } } } });
-    if (t?.status.category !== 'DONE' || (await this.approvalGate.mayStartDone(taskId))) return;
-    const open = await this.prisma.taskStatus.findFirst({ where: { workspaceId: t.workspaceId, category: { in: ['NOT_STARTED', 'ACTIVE'] } }, orderBy: [{ isDefault: 'desc' }, { sortOrder: 'asc' }] });
-    if (open) await this.prisma.task.update({ where: { id: taskId }, data: { statusId: open.id, completedAt: null, progress: 0 } });
+  /**
+   * Every new task is written through here, together with whatever holds it: the work and its hold are committed
+   * or rolled back as one.
+   */
+  private writeNewWork<T extends { outcomes: CreationOutcome[] }>(
+    workspaceId: string,
+    work: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    return this.approvalGate
+      ? this.approvalGate.write(workspaceId, work, (r) => r.outcomes)
+      : this.prisma.$transaction(work);
+  }
+
+  /**
+   * The task an earlier delivery of the same request created. The key belongs to the person who used it: somebody
+   * else's task is never handed out for a guessed or reused key.
+   */
+  private async findCreatedWithKey(userId: string, workspaceId: string, idempotencyKey: string): Promise<any | null> {
+    if (typeof this.prisma.task?.findFirst !== 'function') return null;
+    const existing = await this.prisma.task.findFirst({
+      where: { workspaceId, idempotencyKey },
+      include: CREATED_TASK_INCLUDE,
+    });
+    if (!existing) return null;
+    if (existing.createdBy && existing.createdBy !== userId) {
+      throw new ConflictException({ code: 'IDEMPOTENCY_KEY_REUSED', message: 'This request key was already used by somebody else. Send a new one.' });
+    }
+    if (existing.deletedAt) {
+      throw new ConflictException({ code: 'IDEMPOTENCY_KEY_REUSED', message: 'The task this request created was deleted since. Send a new request to create another one.' });
+    }
+    return existing;
+  }
+
+  /** Of two deliveries at once the slower one ends here, after the faster one has committed. */
+  private async resolveKeyRace(err: any, userId: string, workspaceId: string, idempotencyKey?: string | null) {
+    const target = JSON.stringify(err?.meta?.target || '');
+    if (err?.code !== 'P2002' || !idempotencyKey || !/idempotency/i.test(target)) return null;
+    return this.findCreatedWithKey(userId, workspaceId, idempotencyKey);
+  }
+
+  /** While a task is held, its people are told about it by the release and not before. */
+  private async hearsOnRelease(taskId: string): Promise<boolean> {
+    return Boolean(await this.approvalGate?.holdOf?.(taskId));
   }
 
   /** Taking the approval off a task is a decision about the policy, not about the work. */
@@ -135,6 +185,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     const doing = await this.prisma.taskAssignment.count({ where: { taskId: task.id, userId } });
     if (task.createdBy === userId && !doing) return;
     throw new ForbiddenException({ code: 'APPROVAL_LOCKED', message: 'Only an approval administrator can change the approval of this task.' });
+  }
+
+  /** PHX-021: the stored proof, location and client rules stay what they are for the people who do the work. */
+  private async assertCompletionRulesKept(userId: string, task: any, dto: UpdateTaskDto): Promise<void> {
+    const changed = changedCompletionRules(task, dto as Parameters<typeof changedCompletionRules>[1]);
+    if (!changed.length) return;
+    const can = (key: PermissionKey) => this.authz.can(userId, key, { workspaceId: task.workspaceId });
+    if (!(await mayChangeCompletionRules(can, userId, task))) throw completionRulesLocked(changed);
   }
 
   private readonly logger = new Logger(TasksService.name);
@@ -717,22 +775,10 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     });
     await this.assertPlanOptions(taskList.workspaceId, dto);
 
-    // Idempotency check prevents duplicate task creation on rapid double-click / retries
-    if (dto.idempotencyKey && typeof this.prisma.task?.findFirst === 'function') {
-      const existing = await this.prisma.task.findFirst({
-        where: { workspaceId: taskList.workspaceId, idempotencyKey: dto.idempotencyKey, deletedAt: null },
-        include: {
-          status: true,
-          project: { select: { id: true, name: true, identifierPrefix: true } },
-          taskList: { select: { id: true, name: true } },
-          owner: { select: { id: true, displayName: true, phoneNumber: true } },
-          department: { select: { id: true, name: true, code: true, icon: true, color: true } },
-          assignments: { include: { user: { select: { id: true, displayName: true, avatarUrl: true } } } },
-        },
-      });
-      if (existing) {
-        return { ...existing, deduplicated: true };
-      }
+    // The same request delivered again returns what it created the first time
+    if (dto.idempotencyKey) {
+      const existing = await this.findCreatedWithKey(userId, taskList.workspaceId, dto.idempotencyKey);
+      if (existing) return { ...existing, deduplicated: true };
     }
 
     const targetProjectId = dto.projectId || taskList.projectId || null;
@@ -746,6 +792,23 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         await this.projectAccess.assertProjectAction(userId, targetProjectId, 'create_edit_tasks');
       }
     }
+
+    // PHX-006: every relation ID is checked against the task's workspace (and project-bound relations against
+    // the target project) before anything is written.
+    await assertTaskReferencesInWorkspace(this.prisma, {
+      workspaceId: taskList.workspaceId,
+      projectId: targetProjectId,
+      taskGroupId: dto.taskGroupId,
+      milestoneId: dto.milestoneId,
+      approvalWorkflowId: dto.approvalWorkflowId,
+      labelIds: dto.labelIds,
+      watcherIds: dto.watcherIds,
+      visibleClientIds: dto.visibleClientIds,
+      ownerId: dto.ownerId,
+      requestedByClientId: dto.requestedByClientId,
+      checklistAssigneeIds: (dto.checklists || []).flatMap((cl) => (cl.items || []).map((i) => i.assignedUserId)).filter((id): id is string => Boolean(id)),
+      attachments: dto.attachmentIds?.length ? { ids: dto.attachmentIds, uploadedBy: userId } : undefined,
+    });
 
     const createDependencies = await this.validateCreateDependencies(userId, taskList.workspaceId, dto.dependencies);
 
@@ -849,8 +912,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         : uniqueAssigneeIds[0] || null;
     const ownerId = dto.ownerId || primaryAssigneeId || userId;
     const assignedAtNow = uniqueAssigneeIds.length > 0 ? new Date() : null;
+    const subtaskStatusIds = this.approvalGate
+      ? await Promise.all((dto.subtasks || []).map((sub) => this.openStatusFor({ workspaceId: taskList.workspaceId, statusId: sub.statusId || statusId })))
+      : (dto.subtasks || []).map((sub) => sub.statusId || statusId);
 
-    const task = await this.prisma.$transaction(async (tx) => {
+    const writeTask = async (tx: Prisma.TransactionClient) => {
+      const subtaskIds: string[] = [];
       const created = await tx.task.create({
         data: {
           workspaceId: taskList.workspaceId,
@@ -1023,7 +1090,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         for (let i = 0; i < dto.subtasks.length; i++) {
           const sub = dto.subtasks[i];
           if (!sub.title?.trim()) continue;
-          const subStatusId = this.approvalGate ? await this.openStatusFor({ workspaceId: taskList.workspaceId, statusId: sub.statusId || statusId }) : sub.statusId || statusId;
+          const subStatusId = subtaskStatusIds[i];
           const subKeyNum = `${taskKey}.${i + 1}`;
           const subRec = await tx.task.create({
             data: {
@@ -1046,6 +1113,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
               version: 1,
             },
           });
+          subtaskIds.push(subRec.id);
           if (sub.assigneeId) {
             await tx.taskAssignment.create({
               data: {
@@ -1095,8 +1163,36 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
-      return created;
-    });
+      // PHX-020: the hold is part of the same commit. Checklists are saved after it, so what rules may ask about
+      // them is passed along.
+      if (!this.approvalGate) return { task: created as any, outcomes: [] as CreationOutcome[], kept: uniqueAssigneeIds };
+      const items = (dto.checklists || []).flatMap((cl) => cl.items || []);
+      const outcomes = [
+        await this.approvalGate.created(userId, created.id, tx, {
+          facts: items.length ? { checklistComplete: false, checklistPercent: 0 } : undefined,
+        }),
+      ];
+      for (const id of subtaskIds) outcomes.push(await this.approvalGate.created(userId, id, tx));
+      const gated = await tx.task.findUniqueOrThrow({ where: { id: created.id }, include: CREATED_TASK_INCLUDE });
+      const { assignments, ...task } = gated;
+      return { task: task as any, outcomes, kept: assignments.map((a) => a.userId) };
+    };
+
+    let written: { task: any; outcomes: CreationOutcome[]; kept: string[] };
+    try {
+      written = await this.writeNewWork(taskList.workspaceId, writeTask);
+    } catch (err) {
+      const existing = await this.resolveKeyRace(err, userId, taskList.workspaceId, dto.idempotencyKey);
+      if (existing) return { ...existing, deduplicated: true };
+      throw err;
+    }
+    const outcome = written.outcomes[0];
+    // Only the people who are on the task now; those whose assignment waits are told when it is approved
+    const keptAssigneeIds = uniqueAssigneeIds.filter((id) => written.kept.includes(id));
+    // Automatic approvals ran after the commit and may have changed it
+    const task = outcome?.requestIds.length
+      ? await this.prisma.task.findUniqueOrThrow({ where: { id: written.task.id }, include: { status: true, project: CREATED_TASK_INCLUDE.project, taskList: CREATED_TASK_INCLUDE.taskList, owner: CREATED_TASK_INCLUDE.owner, department: CREATED_TASK_INCLUDE.department } })
+      : written.task;
 
     if (createDependencies.length > 0 && typeof (this.prisma as any).taskDependency?.create === 'function') {
       // Every reference was checked (workspace, existence, access, cycles) before the task was written.
@@ -1234,14 +1330,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         .catch(() => null);
     }
 
-    if (this.approvalGate) {
-      await this.keepOpenIfApprovalNeeded(task.id);
-      await this.approvalGate.created(userId, task.id);
-      const kept = new Set((await this.prisma.taskAssignment.findMany({ where: { taskId: task.id }, select: { userId: true } })).map((a) => a.userId));
-      for (let i = uniqueAssigneeIds.length - 1; i >= 0; i--) if (!kept.has(uniqueAssigneeIds[i])) uniqueAssigneeIds.splice(i, 1);
-    }
-
-    for (const assigneeId of uniqueAssigneeIds) {
+    for (const assigneeId of outcome?.announced ? [] : keptAssigneeIds) {
       await this.outboxService
         ?.recordEvent({
           eventType: 'task.assignee.added',
@@ -1260,7 +1349,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         .catch(() => null);
     }
 
-    if (this.timeTrackingService && (task as any).status?.category === 'ACTIVE') {
+    if (this.timeTrackingService && !outcome?.held && (task as any).status?.category === 'ACTIVE') {
       await this.timeTrackingService
         .handleTaskStatusTransition(task.id, userId, null, 'ACTIVE')
         .catch(() => null);
@@ -1294,7 +1383,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       title: task.title,
       projectId: targetProjectId,
       departmentId: primaryDepartmentId,
-      assigneeIds: uniqueAssigneeIds,
+      assigneeIds: keptAssigneeIds,
+      ...(outcome?.held ? { approvalRequestId: outcome.held.id, approvalCheckpoint: outcome.held.checkpoint } : {}),
     });
 
     return this.hydrateMutationResult(userId, task.id, task);
@@ -1959,6 +2049,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
               createdBy: true,
               ownerId: true,
               departmentId: true,
+              approvalHold: true,
               assignments: { select: { userId: true } },
               watchers: { select: { userId: true } },
               departments: { select: { departmentId: true } },
@@ -2096,13 +2187,6 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
             },
             orderBy: { createdAt: 'desc' },
           },
-          timeEntries: {
-            include: {
-              user: { select: { id: true, displayName: true, avatarUrl: true } },
-            },
-            orderBy: { startedAt: 'desc' },
-            take: 20,
-          },
           approvalRequests: {
             include: {
               decisions: true,
@@ -2142,6 +2226,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         );
         task.customValues = task.customValues.filter((v: any) => visible.has(v.customFieldId));
       }
+
+      // PHX-009: reading a task does not include reading everybody's time on it
+      task.timeEntries = await this.visibleTimeEntries(userId, task);
 
       let clientApprovals: any[] = [];
       if (typeof (this.prisma as any).clientApproval?.findMany === 'function') {
@@ -2226,6 +2313,18 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       }
       throw err;
     }
+  }
+
+  /** The latest time entries on a task by the people whose time the caller may see; always their own. */
+  private async visibleTimeEntries(userId: string, task: { id: string; workspaceId: string }): Promise<any[]> {
+    if (typeof this.prisma.timeEntry?.findMany !== 'function') return [];
+    const visible = this.timeTrackingService ? await this.timeTrackingService.resolveVisibleTimeUserIds(userId, task.workspaceId) : new Set([userId]);
+    return this.prisma.timeEntry.findMany({
+      where: { taskId: task.id, deletedAt: null, ...(visible === null ? {} : { userId: { in: [...visible] } }) },
+      include: { user: { select: { id: true, displayName: true, avatarUrl: true } } },
+      orderBy: { startedAt: 'desc' },
+      take: 20,
+    });
   }
 
   private async syncChecklistsForTask(
@@ -2810,6 +2909,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const hydratedBefore = this.hydrateDevTask(devTask);
       const changedFields: string[] = [];
+      await this.assertCompletionRulesKept(userId, hydratedBefore, dto);
 
       if (dto.requiresApproval === false && devTask.requiresApproval) await this.assertMayDropApproval(userId, devTask);
       if (dto.approvalWorkflowId !== undefined && dto.approvalWorkflowId !== devTask.approvalWorkflowId && devTask.requiresApproval) {
@@ -3255,6 +3355,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       task,
       { permission: PermissionKey.TASK_UPDATE },
     );
+    // Compared as it was sent: preparing the location below may look a saved place up again
+    await this.assertCompletionRulesKept(userId, task, dto);
     await this.assertPlanOptions(task.workspaceId, dto, task);
 
     if (task.projectId && this.projectAccess) {
@@ -3267,6 +3369,19 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         code: 'TASK_VERSION_CONFLICT',
         message: `Task version conflict: expected version ${dto.expectedVersion}, but current version is ${task.version}. Refresh and try again.`,
         currentVersion: task.version,
+      });
+    }
+
+    const currentAssigneeIds: string[] = (task.assignments || []).map((a: any) => a.userId);
+    if (dto.primaryAssigneeId && !(dto.assigneeIds ?? currentAssigneeIds).includes(dto.primaryAssigneeId)) {
+      throw new BadRequestException({ code: 'INVALID_TASK_REFERENCE', message: 'The main assignee must be one of the people assigned to the task.', field: 'primaryAssigneeId' });
+    }
+    if ((dto.ownerId && dto.ownerId !== task.ownerId) || dto.checklists) {
+      const known = new Set((task.checklists || []).flatMap((cl: any) => (cl.items || []).map((i: any) => i.assignedUserId)).filter(Boolean));
+      await assertTaskReferencesInWorkspace(this.prisma, {
+        workspaceId: task.workspaceId,
+        ownerId: dto.ownerId !== task.ownerId ? dto.ownerId : undefined,
+        checklistAssigneeIds: (dto.checklists || []).flatMap((cl) => (cl.items || []).map((i) => i.assignedUserId)).filter((id): id is string => Boolean(id) && !known.has(id)),
       });
     }
 
@@ -3593,6 +3708,18 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     // Set when this edit also completed the task inside the transaction below
     let completedInEdit: { completedTask: any; previousCategory: string } | null = null;
+    // PHX-006: relation IDs in this update are validated against the workspace and the resulting project before the write.
+    await assertTaskReferencesInWorkspace(this.prisma, {
+      workspaceId: task.workspaceId,
+      projectId: dto.projectId !== undefined ? dto.projectId : task.projectId,
+      taskGroupId: dto.taskGroupId,
+      milestoneId: dto.milestoneId,
+      approvalWorkflowId: dto.approvalWorkflowId,
+      labelIds: dto.labelIds,
+      watcherIds: dto.watcherIds,
+      visibleClientIds: dto.visibleClientIds,
+    });
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const res = await tx.task.update({
         where: { id: taskId },
@@ -3862,7 +3989,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         .catch(() => null);
     }
 
-    if (validatedAssigneeIds) {
+    if (validatedAssigneeIds && !(await this.hearsOnRelease(taskId))) {
       const addedIds = validatedAssigneeIds.filter((id) => !existingAssigneeIds.has(id));
       const removedIds = Array.from(existingAssigneeIds).filter((id) => !validatedAssigneeIds.includes(id));
       if (removedIds.length > 0 && addedIds.length > 0) {
@@ -4613,7 +4740,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     const statusId = await this.resolveStatus(parent.workspaceId, dto.statusId);
     const { taskNumber, taskKey } = await this.generateTaskKey(parent.workspaceId, parent.projectId);
 
-    const subtask = await this.prisma.$transaction(async (tx) => {
+    const { task: subtask } = await this.writeNewWork(parent.workspaceId, async (tx) => {
       const created = await tx.task.create({
         data: {
           workspaceId: parent.workspaceId,
@@ -4670,10 +4797,19 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
-      return created;
+      if (!this.approvalGate) return { task: created, outcomes: [] as CreationOutcome[] };
+      const outcome = await this.approvalGate.created(userId, created.id, tx);
+      const gated = await tx.task.findUniqueOrThrow({
+        where: { id: created.id },
+        include: {
+          status: true,
+          owner: { select: { id: true, displayName: true } },
+          assignments: { include: { user: { select: { id: true, displayName: true } } } },
+        },
+      });
+      return { task: gated, outcomes: [outcome] };
     });
 
-    await this.keepOpenIfApprovalNeeded(subtask.id);
     await this.updateParentProgressIfSubtaskBased(parentTaskId);
     await this.emitTaskEvent('task.updated', parent.workspaceId, userId, parentTaskId, 1, {
       changedFields: ['subtasks'],
@@ -4880,10 +5016,10 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       projectId: task.projectId,
     });
 
-    if (this.approvalGate) {
-      const there = new Set((await this.prisma.taskAssignment.findMany({ where: { taskId }, select: { userId: true } })).map((a) => a.userId));
-      await this.approvalGate.assign(userId, taskId, uniqueUserIds.filter((id) => !there.has(id) && id !== userId));
-    }
+    const there = new Set(
+      ((await this.prisma.taskAssignment.findMany?.({ where: { taskId }, select: { userId: true } })) || []).map((a) => a.userId),
+    );
+    await this.approvalGate?.assign(userId, taskId, uniqueUserIds.filter((id) => !there.has(id) && id !== userId));
 
     // Insert assignments avoiding duplicates
     for (const assigneeId of uniqueUserIds) {
@@ -4911,7 +5047,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
-    for (const assigneeId of uniqueUserIds) {
+    const announce = (await this.hearsOnRelease(taskId)) ? [] : uniqueUserIds.filter((id) => !there.has(id));
+    for (const assigneeId of announce) {
       await this.outboxService?.recordEvent({
         eventType: 'task.assignee.added',
         workspaceId: task.workspaceId,
@@ -5530,6 +5667,138 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   /**
    * Duplicates a task with its subcomponents.
    */
+  /**
+   * PHX-001: loads a task list only inside the given workspace. Deleted or foreign lists are
+   * indistinguishable (null) so no cross-workspace existence signal leaks.
+   */
+  private async findTaskListForDuplicate(
+    listId: string,
+    workspaceId: string,
+  ): Promise<{ id: string; projectId: string | null; status: string; archivedAt: Date | null } | null> {
+    const devList: any = this.devStore?.isDevModeActive() ? this.devStore.taskLists.get(listId) : undefined;
+    if (devList) {
+      if (devList.workspaceId !== workspaceId || devList.deletedAt) return null;
+      return {
+        id: listId,
+        projectId: devList.projectId ?? null,
+        status: devList.status ?? 'ACTIVE',
+        archivedAt: devList.archivedAt ?? null,
+      };
+    }
+    return this.prisma.taskList.findFirst({
+      where: { id: listId, workspaceId, deletedAt: null },
+      select: { id: true, projectId: true, status: true, archivedAt: true },
+    });
+  }
+
+  /**
+   * PHX-001: resolves the active destination of a duplicate under the source task's workspace.
+   * An omitted destination reuses the source list under the same rules. The copy's project is
+   * derived from the list (workspace-level lists are projectless) and must pass the same checks
+   * as createTask: project membership in the workspace and `create_edit_tasks`.
+   */
+  private async resolveDuplicateDestination(
+    userId: string,
+    original: { workspaceId: string; taskListId?: string | null },
+    targetTaskListId?: string,
+  ): Promise<{ listId: string; projectId: string | null }> {
+    const listId = targetTaskListId || original.taskListId || null;
+    const list = listId ? await this.findTaskListForDuplicate(listId, original.workspaceId) : null;
+    if (!list) {
+      throw new BadRequestException({
+        code: 'INVALID_TARGET_LIST',
+        message: 'Target task list not found or belongs to another workspace.',
+      });
+    }
+    if (list.status !== 'ACTIVE' || list.archivedAt) {
+      throw new ConflictException({
+        code: 'TASK_LIST_ARCHIVED',
+        message: 'The target task list is archived. Choose an active task list for the copy.',
+      });
+    }
+
+    const projectId = list.projectId || null;
+    if (projectId) {
+      await assertProjectInWorkspace(
+        { prisma: this.prisma, devStore: this.devStore },
+        original.workspaceId,
+        projectId,
+      );
+      if (this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, projectId, 'create_edit_tasks');
+      }
+    }
+    return { listId: list.id, projectId };
+  }
+
+  /** The open tree below a task, level by level, as far as the caller may see it. */
+  private async loadSubtasksToCopy(userId: string, root: { id: string; workspaceId: string; projectId: string | null }): Promise<any[]> {
+    if (typeof this.prisma.task?.findMany !== 'function') return [];
+    const all: any[] = [];
+    let readable: Set<string> | null = null;
+    let parents = [root.id];
+    while (parents.length) {
+      const level: any[] = await this.prisma.task.findMany({
+        where: { workspaceId: root.workspaceId, parentTaskId: { in: parents }, deletedAt: null, isArchived: false },
+        include: {
+          status: { select: { category: true } },
+          assignments: { select: { userId: true } },
+          labels: { select: { labelId: true } },
+          departments: { select: { departmentId: true } },
+          checklists: { include: { items: { where: { isArchived: false }, orderBy: { sortOrder: 'asc' } } }, orderBy: { sortOrder: 'asc' } },
+        },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      });
+      if (this.projectAccess && level.some((t) => t.projectId && t.projectId !== root.projectId)) {
+        readable = readable || new Set(await this.projectAccess.getAccessibleProjectIds(userId, root.workspaceId, { includeArchived: true }));
+      }
+      const visible = level.filter((t) => !t.projectId || t.projectId === root.projectId || readable!.has(t.projectId));
+      all.push(...visible);
+      if (all.length > MAX_COPIED_SUBTASKS) {
+        throw new BadRequestException({
+          code: 'DUPLICATE_TOO_LARGE',
+          message: `A task with more than ${MAX_COPIED_SUBTASKS} subtasks cannot be copied at once. Copy it without its subtasks.`,
+        });
+      }
+      parents = visible.map((t) => t.id);
+    }
+    return all;
+  }
+
+  /**
+   * Who of the people on the subtasks the caller may put on the copy. A subtask whose person left, or whom the caller
+   * may not assign, is copied without that person instead of failing the whole copy.
+   */
+  private async assignableForCopy(userId: string, workspaceId: string, projectId: string | null, candidates: string[]): Promise<Set<string>> {
+    const ok = new Set<string>();
+    for (const id of new Set(candidates)) {
+      try {
+        await assertCanAssignTaskTargets(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          { actorId: userId, workspaceId, projectId, candidateAssigneeIds: [id], requireAssignPermissionForSelf: false },
+        );
+        ok.add(id);
+      } catch (err: any) {
+        if (!(err instanceof ForbiddenException || err instanceof BadRequestException)) throw err;
+      }
+    }
+    return ok;
+  }
+
+  /** Checklists start over: the items and what they ask for, without ticks, proof or reviews. */
+  private async copyChecklists(tx: Prisma.TransactionClient, workspaceId: string, taskId: string, checklists: any[], mayHold: (userId: string) => boolean) {
+    for (const cl of checklists) {
+      const copy = await tx.checklist.create({ data: { workspaceId, taskId, title: cl.title, sortOrder: cl.sortOrder } });
+      if (!cl.items?.length) continue;
+      await tx.checklistItem.createMany({
+        data: cl.items.map((item: any) => ({
+          checklistId: copy.id,
+          ...checklistItemOf(item, item.assignedUserId && mayHold(item.assignedUserId) ? item.assignedUserId : null),
+        })),
+      });
+    }
+  }
+
   async duplicateTask(userId: string, taskId: string, dto: DuplicateTaskDto) {
     const original: any = await this.getTask(userId, taskId);
 
@@ -5540,6 +5809,19 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       await this.projectAccess.assertProjectAction(userId, original.projectId, 'create_edit_tasks');
     }
 
+    // One logical copy per key and source: a repeated delivery returns the copy it already made
+    const idempotencyKey = dto.idempotencyKey ? `duplicate:${taskId}:${dto.idempotencyKey}` : null;
+    const replay = async (copy: any) => ({ ...(await this.getTask(userId, copy.id)), deduplicated: true });
+    if (idempotencyKey && !this.devStore?.isDevModeActive()) {
+      const existing = await this.findCreatedWithKey(userId, original.workspaceId, idempotencyKey);
+      if (existing) return replay(existing);
+    }
+
+    // PHX-001: the destination decides the copy's list and project; it is validated before any
+    // assignee check or write. Project-bound fields only carry over into the same project.
+    const destination = await this.resolveDuplicateDestination(userId, original, dto.targetTaskListId);
+    const sameProject = destination.projectId === (original.projectId || null);
+
     const copiedAssigneeIds =
       dto.includeAssignees !== false
         ? ((original.assignments || []).map((a: any) => a.userId).filter(Boolean) as string[])
@@ -5549,7 +5831,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       {
         actorId: userId,
         workspaceId: original.workspaceId,
-        projectId: original.projectId || null,
+        projectId: destination.projectId,
         candidateAssigneeIds: copiedAssigneeIds,
         requireAssignPermissionForSelf: false,
       },
@@ -5557,15 +5839,18 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const devOrig = this.devStore?.tasks.get(taskId);
     if (devOrig && this.devStore?.isDevModeActive()) {
-      const targetListId = dto.targetTaskListId || original.taskListId;
-      const targetList =
-        this.devStore.taskLists.get(targetListId) ||
-        this.devStore.ensureInbox(original.workspaceId, userId);
+      const targetList = this.devStore.taskLists.get(destination.listId);
+      if (!targetList) {
+        throw new BadRequestException({
+          code: 'INVALID_TARGET_LIST',
+          message: 'Target task list not found or belongs to another workspace.',
+        });
+      }
 
       const copy = await this.createTaskInDevStore(userId, targetList, {
-        projectId: original.projectId || undefined,
-        taskGroupId: original.taskGroupId || undefined,
-        milestoneId: original.milestoneId || undefined,
+        projectId: destination.projectId || undefined,
+        taskGroupId: sameProject ? original.taskGroupId || undefined : undefined,
+        milestoneId: sameProject ? original.milestoneId || undefined : undefined,
         departmentId: original.departmentId || undefined,
         departmentIds: (original.departments || []).map((d: any) => d.departmentId).filter(Boolean),
         title: dto.title || `${original.title} (Copy)`,
@@ -5591,11 +5876,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         untilDone: original.untilDone,
         estimatedMinutes: original.estimatedMinutes || undefined,
         progressStrategy: original.progressStrategy,
-        visibility: original.visibility,
+        visibility: destination.projectId ? original.visibility : 'INTERNAL_ONLY',
         requiresApproval: original.requiresApproval,
         approvalWorkflowId: original.approvalWorkflowId || undefined,
+        requiresClientApproval: Boolean(destination.projectId && original.requiresClientApproval),
         requiresCompletionProof: original.requiresCompletionProof,
+        completionProofMode: original.completionProofMode || undefined,
         completionProofType: original.completionProofType || undefined,
+        completionProofTypes: Array.isArray(original.completionProofTypes) && original.completionProofTypes.length ? original.completionProofTypes : undefined,
+        completionProofMinAttachments: original.completionProofMinAttachments ?? undefined,
         completionProofPrompt: original.completionProofPrompt || undefined,
         completionEvidenceRules: readEvidenceRules(original.completionEvidenceRules) as Record<string, unknown> | null,
         requiresLocationVerification: original.requiresLocationVerification,
@@ -5645,25 +5934,62 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       return copy;
     }
 
-    const { taskNumber, taskKey } = await this.generateTaskKey(original.workspaceId, original.projectId);
-    const targetListId = dto.targetTaskListId || original.taskListId;
+    const { taskNumber, taskKey } = await this.generateTaskKey(original.workspaceId, destination.projectId);
+    const targetListId = destination.listId;
     const copiedDepartments: string[] = Array.from(
       new Set([original.departmentId, ...(original.departments || []).map((d: any) => d.departmentId)].filter(Boolean)),
     );
     const copyContext: TaskFieldContext = {
-      projectId: original.projectId,
+      projectId: destination.projectId,
       departmentIds: copiedDepartments,
       taskType: original.taskType,
     };
 
-    const duplicated = await this.prisma.$transaction(async (tx) => {
+    const includeAssignees = dto.includeAssignees !== false;
+    const primaryAssigneeId: string | null = validatedCopiedAssignees.includes(original.primaryAssigneeId)
+      ? original.primaryAssigneeId
+      : validatedCopiedAssignees[0] || null;
+    const subtasks = dto.includeSubtasks !== false ? await this.loadSubtasksToCopy(userId, original) : [];
+    const itemAssignees = dto.includeChecklists !== false
+      ? [original, ...subtasks].flatMap((t: any) => (t.checklists || []).flatMap((cl: any) => (cl.items || []).map((i: any) => i.assignedUserId)))
+      : [];
+    const assignable = includeAssignees
+      ? await this.assignableForCopy(
+          userId,
+          original.workspaceId,
+          destination.projectId,
+          [...subtasks.flatMap((t: any) => t.assignments.map((a: any) => a.userId)), ...itemAssignees].filter(Boolean),
+        )
+      : new Set<string>();
+    const mayHold = (id: string) => assignable.has(id) || validatedCopiedAssignees.includes(id);
+    const statusIds = new Map<string, string>();
+    for (const t of [original, ...subtasks]) if (!statusIds.has(t.statusId)) statusIds.set(t.statusId, await this.openStatusFor({ workspaceId: original.workspaceId, statusId: t.statusId }));
+    // A client can only sign off work of a project
+    const clientRules = (t: any) => ({ requiresClientApproval: Boolean(destination.projectId && t.requiresClientApproval), clientApprovalStatus: 'NOT_REQUESTED' });
+
+    const writeCopy = async (tx: Prisma.TransactionClient) => {
+      // Consistency boundary: the destination is re-read under a shared row lock inside the same
+      // transaction as the insert, so a concurrent archive or delete cannot land between them.
+      const [lockedList] = await tx.$queryRaw<Array<{ id: string; project_id: string | null }>>(
+        Prisma.sql`SELECT id, project_id FROM task_lists
+          WHERE id = ${targetListId} AND workspace_id = ${original.workspaceId}
+            AND deleted_at IS NULL AND status = 'ACTIVE'
+          FOR SHARE`,
+      );
+      if (!lockedList || (lockedList.project_id || null) !== destination.projectId) {
+        throw new ConflictException({
+          code: 'TASK_LIST_CHANGED',
+          message: 'The target task list changed while the copy was being created. Please try again.',
+        });
+      }
+
       const copy = await tx.task.create({
         data: {
           workspaceId: original.workspaceId,
-          projectId: original.projectId,
+          projectId: destination.projectId,
           taskListId: targetListId,
-          taskGroupId: original.taskGroupId || null,
-          milestoneId: original.milestoneId || null,
+          taskGroupId: sameProject ? original.taskGroupId || null : null,
+          milestoneId: sameProject ? original.milestoneId || null : null,
           departmentId: original.departmentId || null,
           parentTaskId: null,
           taskNumber,
@@ -5673,12 +5999,17 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           descriptionFormat: original.descriptionFormat,
           instructions: original.instructions ?? null,
           links: original.links ?? null,
-          statusId: await this.openStatusFor(original),
+          statusId: statusIds.get(original.statusId)!,
           priority: original.priority,
           taskType: original.taskType,
           category: original.category,
           createdBy: userId,
-          ownerId: userId,
+          // As for a new task: it belongs to the person it is assigned to first, or else to whoever made it
+          ownerId: primaryAssigneeId || userId,
+          assignmentMode: original.assignmentMode || 'COLLABORATIVE',
+          primaryAssigneeId,
+          assignedById: validatedCopiedAssignees.length ? userId : null,
+          assignedAt: validatedCopiedAssignees.length ? new Date() : null,
           startDate: original.startDate,
           dueDate: original.dueDate,
           dueTimezone: original.dueTimezone,
@@ -5688,16 +6019,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           estimatedMinutes: original.estimatedMinutes,
           progress: 0,
           progressStrategy: original.progressStrategy,
-          visibility: original.visibility,
-          visibleClientIds: original.visibleClientIds,
-          requiresApproval: original.requiresApproval,
-          approvalWorkflowId: original.approvalWorkflowId,
-          requiresCompletionProof: original.requiresCompletionProof,
-          completionProofType: original.completionProofType,
-          completionProofPrompt: original.completionProofPrompt,
-          requiresLocationVerification: original.requiresLocationVerification ?? false,
-          locationVerificationConfig: original.locationVerificationConfig ?? null,
+          // Product rule (same as detaching a task to a workspace-level list): projectless tasks are internal only.
+          visibility: destination.projectId ? original.visibility : 'INTERNAL_ONLY',
+          visibleClientIds: destination.projectId ? asJsonText(original.visibleClientIds) : null,
+          ...completionRulesOf(original),
+          ...clientRules(original),
+          weight: original.weight ?? 1,
           sortOrder: (original.sortOrder || 0) + 10,
+          idempotencyKey,
           version: 1,
         },
       });
@@ -5723,40 +6052,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         });
       }
 
-      if (dto.includeChecklists !== false && original.checklists && original.checklists.length > 0) {
-        for (const cl of original.checklists) {
-          const newCl = await tx.checklist.create({
-            data: {
-              workspaceId: original.workspaceId,
-              taskId: copy.id,
-              title: cl.title,
-              sortOrder: cl.sortOrder,
-            },
-          });
-          if (cl.items && cl.items.length > 0) {
-            await tx.checklistItem.createMany({
-              data: cl.items.map((item: any) => ({
-                checklistId: newCl.id,
-                title: item.title,
-                instructions: item.instructions ?? null,
-                isRequired: item.isRequired ?? true,
-                isCompleted: false,
-                assignedUserId: item.assignedUserId ?? null,
-                dueDate: item.dueDate ?? null,
-                approvalRequired: item.approvalRequired ?? null,
-                approvalStatus: item.approvalRequired ? 'PENDING' : 'NOT_REQUIRED',
-                proofRequired: item.proofRequired ?? null,
-                proofType: item.proofType ?? null,
-                proofTypes: Array.isArray(item.proofTypes)
-                  ? JSON.stringify(item.proofTypes)
-                  : item.proofTypes ?? null,
-                proofPrompt: item.proofPrompt ?? null,
-                sortOrder: item.sortOrder,
-              })),
-            });
-          }
-        }
-      }
+      if (dto.includeChecklists !== false) await this.copyChecklists(tx, original.workspaceId, copy.id, original.checklists || [], mayHold);
 
       if (copiedDepartments.length > 0 && (tx as any).taskDepartment?.createMany) {
         await tx.taskDepartment.createMany({
@@ -5772,14 +6068,149 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       if (this.customFieldsService) {
         await this.customFieldsService.copyValues(tx, original.workspaceId, taskId, copy.id, copyContext, userId);
       }
-      return copy;
+
+      // The tree below, parents first. Every copy keeps its place, its definitions and its people, and starts over.
+      const copies = new Map<string, { id: string; taskKey: string; children: number }>([[taskId, { id: copy.id, taskKey, children: 0 }]]);
+      for (const sub of subtasks) {
+        const parent = copies.get(sub.parentTaskId)!;
+        const position = ++parent.children;
+        const departmentIds: string[] = Array.from(new Set([sub.departmentId, ...sub.departments.map((d: any) => d.departmentId)].filter(Boolean)));
+        const people: string[] = includeAssignees ? sub.assignments.map((a: any) => a.userId).filter(mayHold) : [];
+        const lead: string | null = people.includes(sub.primaryAssigneeId) ? sub.primaryAssigneeId : people[0] || null;
+        const row = await tx.task.create({
+          data: {
+            workspaceId: original.workspaceId,
+            projectId: destination.projectId,
+            taskListId: targetListId,
+            parentTaskId: parent.id,
+            departmentId: sub.departmentId || null,
+            taskNumber: taskNumber * 100 + position,
+            taskKey: `${parent.taskKey}.${position}`,
+            title: sub.title,
+            description: sub.description,
+            descriptionFormat: sub.descriptionFormat,
+            instructions: sub.instructions ?? null,
+            links: sub.links ?? null,
+            statusId: statusIds.get(sub.statusId)!,
+            priority: sub.priority,
+            taskType: sub.taskType,
+            category: sub.category,
+            createdBy: userId,
+            ownerId: lead || userId,
+            assignmentMode: sub.assignmentMode || 'COLLABORATIVE',
+            primaryAssigneeId: lead,
+            assignedById: people.length ? userId : null,
+            assignedAt: people.length ? new Date() : null,
+            startDate: sub.startDate,
+            dueDate: sub.dueDate,
+            dueTimezone: sub.dueTimezone,
+            defaultDueTimeApplied: sub.defaultDueTimeApplied,
+            isAllDay: sub.isAllDay,
+            untilDone: sub.untilDone,
+            estimatedMinutes: sub.estimatedMinutes,
+            weight: sub.weight ?? 1,
+            progress: 0,
+            progressStrategy: sub.progressStrategy,
+            visibility: destination.projectId ? sub.visibility : 'INTERNAL_ONLY',
+            visibleClientIds: destination.projectId ? sub.visibleClientIds : null,
+            ...completionRulesOf(sub),
+            ...clientRules(sub),
+            sortOrder: sub.sortOrder,
+            version: 1,
+          },
+        });
+        copies.set(sub.id, { id: row.id, taskKey: row.taskKey, children: 0 });
+        if (people.length) {
+          await tx.taskAssignment.createMany({
+            data: people.map((uid) => ({ workspaceId: original.workspaceId, taskId: row.id, userId: uid, assignedBy: userId })),
+          });
+        }
+        if (sub.labels.length) {
+          await tx.taskLabel.createMany({ data: sub.labels.map((l: any) => ({ taskId: row.id, labelId: l.labelId })), skipDuplicates: true });
+        }
+        if (departmentIds.length) {
+          await tx.taskDepartment.createMany({
+            data: departmentIds.map((departmentId) => ({ workspaceId: original.workspaceId, taskId: row.id, departmentId, assignedBy: userId })),
+            skipDuplicates: true,
+          });
+        }
+        if (dto.includeChecklists !== false) await this.copyChecklists(tx, original.workspaceId, row.id, sub.checklists, mayHold);
+        await this.customFieldsService?.copyValues(
+          tx,
+          original.workspaceId,
+          sub.id,
+          row.id,
+          { projectId: destination.projectId, departmentIds, taskType: sub.taskType },
+          userId,
+        );
+      }
+
+      await tx.taskActivity.create({
+        data: {
+          workspaceId: original.workspaceId,
+          taskId: copy.id,
+          actorId: userId,
+          activityType: 'task.created',
+          newValue: copy.title,
+          metadata: JSON.stringify({ taskKey: copy.taskKey, duplicatedFromTaskId: taskId, subtasks: subtasks.length }),
+        },
+      });
+
+      // PHX-020: a copy is a new creation. The same rules as for createTask hold it, in the same commit.
+      if (!this.approvalGate) return { copy, outcomes: [] as CreationOutcome[], kept: validatedCopiedAssignees };
+      const outcomes = [await this.approvalGate.created(userId, copy.id, tx)];
+      for (const [from, to] of copies) if (from !== taskId) outcomes.push(await this.approvalGate.created(userId, to.id, tx));
+      const kept = (await tx.taskAssignment.findMany({ where: { taskId: copy.id }, select: { userId: true } })).map((a) => a.userId);
+      return { copy, outcomes, kept };
+    };
+
+    let written: { copy: { id: string; taskKey: string; title: string }; outcomes: CreationOutcome[]; kept: string[] };
+    try {
+      written = await this.writeNewWork(original.workspaceId, writeCopy);
+    } catch (err) {
+      const existing = await this.resolveKeyRace(err, userId, original.workspaceId, idempotencyKey);
+      if (existing) return replay(existing);
+      throw err;
+    }
+    const { copy: duplicated, kept } = written;
+    const outcome = written.outcomes[0];
+
+    for (const assigneeId of outcome?.announced ? [] : kept) {
+      await this.emitTaskEvent('task.assignee.added', original.workspaceId, userId, duplicated.id, 1, {
+        assignedUserId: assigneeId,
+        taskKey: duplicated.taskKey,
+        taskTitle: duplicated.title,
+      });
+    }
+    await this.audit?.logEvent({
+      userId,
+      workspaceId: original.workspaceId,
+      action: 'task.created',
+      resourceType: 'task',
+      resourceId: duplicated.id,
+      metadata: { taskKey: duplicated.taskKey, title: duplicated.title, duplicatedFromTaskId: taskId, subtasks: subtasks.length },
     });
+    if (destination.projectId) {
+      await this.projectProgress?.recalculateProjectProgress(destination.projectId);
+      await this.projectCollaboration?.logProjectActivity({
+        workspaceId: original.workspaceId,
+        projectId: destination.projectId,
+        actorId: userId,
+        activityType: 'project.task.created',
+        entityType: 'task',
+        entityId: duplicated.id,
+        newValue: `${duplicated.taskKey}: ${duplicated.title}`,
+      });
+    }
 
     await this.emitTaskEvent('task.created', original.workspaceId, userId, duplicated.id, 1, {
       taskId: duplicated.id,
       taskKey: duplicated.taskKey,
       title: duplicated.title,
+      projectId: destination.projectId,
+      assigneeIds: kept,
       duplicatedFromTaskId: taskId,
+      ...(outcome?.held ? { approvalRequestId: outcome.held.id, approvalCheckpoint: outcome.held.checkpoint } : {}),
     });
 
     return this.getTask(userId, duplicated.id);

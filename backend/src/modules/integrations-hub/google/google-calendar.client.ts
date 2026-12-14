@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 /**
  * Minimal Google OAuth 2.0 and Calendar v3 client over fetch. Endpoints are fixed Google hosts; tests may point
  * them at a local server with GOOGLE_CALENDAR_API_BASE / GOOGLE_OAUTH_TOKEN_URL (never set in production).
@@ -9,7 +10,7 @@
 export const GOOGLE_CALENDAR_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/calendar.app.created'];
 export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.app.created';
 
-const env = (k: string, d: string) => (process.env.NODE_ENV === 'production' ? d : process.env[k] || d);
+const env = (k: string, d: string) => (!isLocalRuntime() ? d : process.env[k] || d);
 export const googleEndpoints = () => ({
   authorize: env('GOOGLE_OAUTH_AUTHORIZE_URL', 'https://accounts.google.com/o/oauth2/v2/auth'),
   token: env('GOOGLE_OAUTH_TOKEN_URL', 'https://oauth2.googleapis.com/token'),

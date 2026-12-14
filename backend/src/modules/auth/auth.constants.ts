@@ -1,3 +1,5 @@
+import { isLocalRuntime } from '../../config/runtime-mode';
+
 export enum LoginMethod {
   PASSWORD = 'PASSWORD',
   WHATSAPP_OTP = 'WHATSAPP_OTP',
@@ -23,6 +25,7 @@ export enum TicketType {
   PASSWORD_RESET = 'PASSWORD_RESET',
   REGISTRATION = 'REGISTRATION',
   OAUTH_STATE = 'OAUTH_STATE',
+  OAUTH_NATIVE_NONCE = 'OAUTH_NATIVE_NONCE',
   IDENTIFIER_CONFLICT = 'IDENTIFIER_CONFLICT',
   PHONE_VERIFY_GATE = 'PHONE_VERIFY_GATE',
   OAUTH_LINK_CHALLENGE = 'OAUTH_LINK_CHALLENGE',
@@ -71,8 +74,7 @@ export const RECENT_AUTH_WINDOW_MS = 10 * 60 * 1000;
 
 /** In-memory fallbacks are restricted to local development and automated tests (never staging). */
 export function isLocalDevEnvironment(): boolean {
-  const env = process.env.NODE_ENV || 'development';
-  return env === 'development' || env === 'test';
+  return isLocalRuntime();
 }
 
 export function isDatabaseConnectionError(err: unknown): boolean {

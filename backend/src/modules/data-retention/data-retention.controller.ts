@@ -9,10 +9,12 @@ import {
   Put,
   Res,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { DecimalNumberInterceptor } from '../../common/interceptors/decimal-number.interceptor';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { DataRetentionService } from './data-retention.service';
 import { LegalHoldDto, RetentionOverridesDto } from './data-retention.dto';
@@ -21,6 +23,7 @@ import { LegalHoldDto, RetentionOverridesDto } from './data-retention.dto';
 @ApiTags('Data retention')
 @Controller('workspaces/:workspaceId/data-retention')
 @UseGuards(JwtAuthGuard)
+@UseInterceptors(DecimalNumberInterceptor)
 @ApiBearerAuth('JWT-Auth')
 export class DataRetentionController {
   constructor(private readonly retention: DataRetentionService) {}

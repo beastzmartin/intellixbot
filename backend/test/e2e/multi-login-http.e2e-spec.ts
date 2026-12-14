@@ -1295,6 +1295,15 @@ describe('Unified multi-login authentication (HTTP)', () => {
       const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
       const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'e2e-k1', alg: 'RS256' };
       const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+      // PHX-017: each native sign-in needs its own challenge, whose nonce Google signs into the ID token
+      const nativeSignIn = async (claims: object, extra: object = {}) => {
+        const start = (await post('/auth/google/native/start', {}).expect(200)).body.data;
+        return post('/auth/google/native', {
+          idToken: makeGoogleJwt({ ...claims, nonce: start.nonce }),
+          challengeToken: start.challengeToken,
+          ...extra,
+        });
+      };
       const makeGoogleJwt = (claims: object) => {
         const now = Math.floor(Date.now() / 1000);
         const body = `${b64({ alg: 'RS256', kid: 'e2e-k1' })}.${b64({
@@ -1335,16 +1344,13 @@ describe('Unified multi-login authentication (HTTP)', () => {
 
       try {
         // 1. New Google user must verify WhatsApp mobile OTP before session is issued
-        const gRes = await post('/auth/google/native', {
-          idToken: makeGoogleJwt({
+        const gRes = await nativeSignIn({
             sub: 'g-sub-unified-1',
             email: 'gnew@example.com',
             email_verified: true,
             name: 'Google Newbie',
             picture: 'https://lh3.googleusercontent.com/gnew.png',
-          }),
-          clientPlatform: 'ANDROID',
-        }).expect(200);
+          }, { clientPlatform: 'ANDROID' });
         expect(gRes.body.data).toMatchObject({
           kind: 'REGISTER',
           email: 'gnew@example.com',
@@ -1379,30 +1385,25 @@ describe('Unified multi-login authentication (HTTP)', () => {
         expect(pv.body.data.tokens.refreshToken).toBeTruthy();
 
         // 2. Subsequent Google native sign-in logs into SAME unified account directly
-        const gAgain = await post('/auth/google/native', {
-          idToken: makeGoogleJwt({
+        const gAgain = await nativeSignIn({
             sub: 'g-sub-unified-1',
             email: 'gnew@example.com',
             email_verified: true,
             name: 'Google Newbie',
             picture: 'https://lh3.googleusercontent.com/gnew.png',
-          }),
-          clientPlatform: 'ANDROID',
-        }).expect(200);
+          }, { clientPlatform: 'ANDROID' });
         expect(gAgain.body.data.user.id).toBe(pv.body.data.user.id);
         expect(gAgain.body.data.isNewUser).toBe(false);
 
         // 3. Google sign-in with an email matching an EXISTING account triggers guided link challenge
         const existingTarget = await register('ana-google-link@example.com', PW, 'Ana Link Target', '+14155558951');
-        const linkStep = await post('/auth/google/native', {
-          idToken: makeGoogleJwt({
+        const linkStep = await nativeSignIn({
             sub: 'g-sub-ana-link',
             email: 'ana-google-link@example.com',
             email_verified: true,
             name: 'Ana Google',
             picture: 'https://lh3.googleusercontent.com/ana.png',
-          }),
-        }).expect(200);
+          });
         expect(linkStep.body.data).toMatchObject({
           kind: 'LINK_REQUIRED',
           errorCode: 'ACCOUNT_EXISTS_LINK_REQUIRED',

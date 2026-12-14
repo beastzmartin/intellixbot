@@ -23,6 +23,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { DecimalNumberInterceptor } from '../../../common/interceptors/decimal-number.interceptor';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { EmployeesService } from '../services/employees.service';
 import { AttendanceAutomationService } from '../services/attendance-automation.service';
@@ -76,6 +77,7 @@ function readIdempotencyKey(value: unknown): string | undefined {
 @ApiTags('Employees, Attendance & Leave')
 @Controller('workspaces/:workspaceId')
 @UseGuards(JwtAuthGuard)
+@UseInterceptors(DecimalNumberInterceptor)
 @ApiBearerAuth('JWT-Auth')
 export class HrController {
   constructor(

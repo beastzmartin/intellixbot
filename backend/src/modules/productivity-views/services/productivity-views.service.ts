@@ -533,6 +533,21 @@ export class ProductivityViewsService {
                 ? { id: '__no_access__' }
                 : {};
 
+      // Projects shared with the actor as a client (same rule as the file access controller)
+      const clientLinks: Array<{ projectId: string; clientId: string }> =
+        typeof this.prisma.projectClient?.findMany === 'function'
+          ? await this.prisma.projectClient.findMany({
+              where: {
+                workspaceId,
+                userId,
+                status: 'ACTIVE',
+                client: { status: 'ACTIVE', deletedAt: null },
+                project: { deletedAt: null, status: { not: 'ARCHIVED' }, clientPortalEnabled: true },
+              },
+              select: { projectId: true, clientId: true },
+            })
+          : [];
+
       const [tasks, projects, taskLists, ideas, employees, departments, clients, taskFiles, projectFiles] =
         await Promise.all([
           canReadTasks
@@ -572,8 +587,16 @@ export class ProductivityViewsService {
                 where: {
                   workspaceId,
                   deletedAt: null,
-                  ...projectFilter,
                   name: { contains: q, mode: 'insensitive' },
+                  // PHX-007: project lists follow project access. Projectless (workspace-level) lists are
+                  // visible to their creator, and to whoever holds the workspace-wide task scope.
+                  OR: [
+                    { projectId: { in: accessibleProjectIds ?? [] } },
+                    {
+                      projectId: null,
+                      ...(taskScope === PermissionScope.ALL ? {} : { createdBy: userId }),
+                    },
+                  ],
                 },
                 take: 10,
               })
@@ -676,7 +699,21 @@ export class ProductivityViewsService {
                     workspaceId,
                     deletedAt: null,
                     originalFileName: { contains: q, mode: 'insensitive' },
-                    ...(accessibleProjectIds ? { projectId: { in: accessibleProjectIds } } : {}),
+                    // PHX-007: every file of the projects the actor works in, plus the files shared with them as a client
+                    OR: [
+                      { projectId: { in: accessibleProjectIds ?? [] } },
+                      ...clientLinks.map((link) => ({
+                        projectId: link.projectId,
+                        downloadEnabled: true,
+                        OR: [
+                          { visibility: 'CLIENT_VISIBLE' },
+                          {
+                            visibility: 'SELECTED_CLIENTS',
+                            visibleClientIds: { contains: `"${link.clientId}"` },
+                          },
+                        ],
+                      })),
+                    ],
                   },
                   select: { id: true, originalFileName: true, projectId: true, mimeType: true, sizeBytes: true },
                   take: 10,

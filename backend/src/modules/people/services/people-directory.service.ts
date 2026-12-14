@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
@@ -10,6 +10,8 @@ import { InvitationsService } from '../../invitations/services/invitations.servi
 import { ProjectAccessService } from '../../projects/services/project-access.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { EntitlementsService } from '../../saas/core/entitlements.service';
+import { assertSeatAvailableTx, resolveWorkspaceSeatLimit } from '../../workspaces/services/seat-capacity.helper';
 import { WorkspacesService } from '../../workspaces/services/workspaces.service';
 import {
   SetMemberDepartmentsDto,
@@ -77,6 +79,8 @@ export interface PendingInfo {
 
 @Injectable()
 export class PeopleDirectoryService {
+  @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly authz: AuthorizationService,
@@ -659,14 +663,21 @@ export class PeopleDirectoryService {
       throw new BadRequestException('Task scoping applies to guests and collaborators.');
     }
     await this.invitations.assertWorkspaceReferences(workspaceId, { taskIds: dto.taskIds });
-    await this.prisma.workspaceMembership.update({
-      where: { id: memberId },
+    // Extending an expired access reopens it and takes a seat; every other state is left alone
+    const reopens = dto.accessExpiresAt !== undefined && m.status === 'EXPIRED';
+    const limit = reopens
+      ? await resolveWorkspaceSeatLimit(
+          { entitlements: this.entitlements, prisma: this.prisma },
+          workspaceId,
+        )
+      : null;
+    await this.prisma.$transaction(async (tx) => {
+      if (reopens) await assertSeatAvailableTx(tx, { workspaceId, limit });
+      const written = await tx.workspaceMembership.updateMany({
+      where: { id: memberId, workspaceId, status: m.status },
       data: {
         ...(dto.accessExpiresAt !== undefined ? { expiresAt: expires } : {}),
-        // Extending an expired access reopens it; every other state is left alone
-        ...(dto.accessExpiresAt !== undefined && m.status === 'EXPIRED'
-          ? { status: 'ACTIVE' }
-          : {}),
+        ...(reopens ? { status: 'ACTIVE' } : {}),
         ...(dto.allowedLoginMethods !== undefined
           ? {
               allowedLoginMethods: dto.allowedLoginMethods
@@ -679,6 +690,13 @@ export class PeopleDirectoryService {
           : {}),
         ...(dto.guestPermissions ? { guestPermissions: JSON.stringify(dto.guestPermissions) } : {}),
       },
+      });
+      if (written.count === 0) {
+        throw new ConflictException({
+          code: 'MEMBER_CHANGED',
+          message: 'This member changed while you were working. Refresh and try again.',
+        });
+      }
     });
     await this.changed(actorId, workspaceId, m.userId, memberId, 'membership.access.updated', {
       ...dto,

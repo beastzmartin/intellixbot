@@ -1160,6 +1160,7 @@ export function ProjectPeopleTab({
                       <div className="flex items-center gap-2 flex-wrap">
                         <Badge variant="outline" className="text-[10px]">{app.entityType}</Badge>
                         <span className="font-bold text-foreground">{app.title}</span>
+                        {app.client?.name && <span className="text-muted-foreground">{app.client.name}</span>}
                         <Badge
                           variant={
                             app.status === 'APPROVED'
@@ -1719,7 +1720,7 @@ export function ProjectPeopleTab({
                   onChange={(e) => setApprovalClientId(e.target.value)}
                   className="w-full h-9 rounded-xl border border-border bg-input px-2"
                 >
-                  <option value="">All Project Clients</option>
+                  <option value="">All project clients (each must approve)</option>
                   {projectClients.map((pc) => (
                     <option key={pc.clientId} value={pc.clientId}>{pc.client.name}</option>
                   ))}

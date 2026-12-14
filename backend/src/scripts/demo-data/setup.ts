@@ -458,7 +458,7 @@ export async function loadContext(
         code: lt.code,
         name: lt.name,
         isPaid: lt.isPaid,
-        annualQuota: p?.annualQuotaDays ?? 0,
+        annualQuota: Number(p?.annualQuotaDays ?? 0),
         prorate: p?.prorateOnJoin ?? true,
         accrualFrequency: p?.accrualFrequency ?? 'NONE',
       };

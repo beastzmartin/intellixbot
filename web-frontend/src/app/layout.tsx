@@ -12,13 +12,11 @@ import { LoaderProvider } from '@/components/loading/LoaderProvider';
 import { RouteProgress } from '@/components/loading/RouteProgress';
 import { ImpersonationBanner } from '@/components/impersonation/ImpersonationBanner';
 
-const ibmPlexSans = localFont({
-  src: [
-    { path: './fonts/ibm-plex-sans-latin-400-normal.woff2', weight: '400', style: 'normal' },
-    { path: './fonts/ibm-plex-sans-latin-500-normal.woff2', weight: '500', style: 'normal' },
-    { path: './fonts/ibm-plex-sans-latin-600-normal.woff2', weight: '600', style: 'normal' },
-    { path: './fonts/ibm-plex-sans-latin-700-normal.woff2', weight: '700', style: 'normal' },
-  ],
+// Inter variable font, one file for every weight (SIL OFL 1.1, see fonts/INTER-LICENSE.txt)
+const inter = localFont({
+  src: './fonts/inter-latin-wght-normal.woff2',
+  weight: '100 900',
+  style: 'normal',
   variable: '--font-sans',
   display: 'swap',
   adjustFontFallback: 'Arial',
@@ -57,7 +55,7 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${ibmPlexSans.variable} ${jetbrainsMono.variable}`}
+      className={`${inter.variable} ${jetbrainsMono.variable}`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />

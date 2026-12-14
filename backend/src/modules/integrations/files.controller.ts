@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Get,
   HttpCode,
+  HttpException,
   HttpStatus,
   Optional,
   Param,
@@ -173,35 +174,42 @@ export class FilesController {
     const projectAccess = this.getProjectAccess();
     if (!projectId) this.denyAsset();
 
-    if (projectAccess) {
-      // Check external client portal authorization cleanly when user is a ProjectClient
-      const clientLink = await (this.prisma as any)?.projectClient
-        ?.findFirst?.({
-          where: {
-            workspaceId: asset.workspaceId,
-            projectId,
-            userId,
-            status: 'ACTIVE',
-            client: { status: 'ACTIVE', deletedAt: null },
-            project: { deletedAt: null, isArchived: false, clientPortalEnabled: true },
-          },
-        })
-        ?.catch?.(() => null);
-      if (clientLink) {
-        const file = await this.prisma?.projectAttachment
-          ?.findFirst?.({
+    if (projectAccess && this.prisma) {
+      // People who work in the project use its internal rules
+      const internal = await projectAccess.assertProjectAction(userId, projectId, 'view').then(
+        () => true,
+        (err: unknown) => {
+          if (err instanceof HttpException) return false;
+          throw err;
+        },
+      );
+      if (internal) return;
+      // Everyone else needs an active client link, and only reaches files shared with that client
+      const links = await this.prisma.projectClient.findMany({
+        where: {
+          workspaceId: asset.workspaceId,
+          projectId,
+          userId,
+          status: 'ACTIVE',
+          client: { status: 'ACTIVE', deletedAt: null },
+          project: { deletedAt: null, status: { not: 'ARCHIVED' }, clientPortalEnabled: true },
+        },
+        select: { clientId: true },
+      });
+      const file = links.length
+        ? await this.prisma.projectAttachment.findFirst({
             where: { projectId, storageKey: asset.storageKey, deletedAt: null },
           })
-          ?.catch?.(() => null);
-        if (!file || !file.downloadEnabled) this.denyAsset();
+        : null;
+      if (file?.downloadEnabled) {
         if (file.visibility === 'CLIENT_VISIBLE') return;
-        if (file.visibility === 'SELECTED_CLIENTS' && String(file.visibleClientIds || '').includes(clientLink.clientId)) {
+        if (
+          file.visibility === 'SELECTED_CLIENTS' &&
+          links.some((l) => String(file.visibleClientIds || '').includes(`"${l.clientId}"`))
+        ) {
           return;
         }
-        this.denyAsset();
       }
-      await projectAccess.assertProjectAction(userId, projectId, 'view');
-      return;
     }
 
     // Fail closed if project access resolver is unavailable

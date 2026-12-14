@@ -1,7 +1,10 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, forwardRef } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
+import { Prisma } from '@prisma/client';
+import { SignOffTarget, lockSignOff, refreshSignOff, refreshSignOffsOfClient } from './client-signoff.helper';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -211,6 +214,7 @@ export class ProjectClientsService {
           take: 30,
           include: {
             history: { orderBy: { createdAt: 'desc' } },
+            client: { select: { id: true, name: true } },
             requester: { select: { id: true, displayName: true } },
             reviewer: { select: { id: true, displayName: true } },
           },
@@ -236,7 +240,7 @@ export class ProjectClientsService {
       if (
         err.code === 'P1001' ||
         err.message?.includes('database server') ||
-        process.env.NODE_ENV !== 'production'
+        isLocalRuntime()
       ) {
         return {
           clients: [],
@@ -997,6 +1001,8 @@ export class ProjectClientsService {
       newValues: { status: updated.status, projectRole: nextRole },
     });
 
+    if (updated.status !== existing.status) await refreshSignOffsOfClient(this.prisma, existing.clientId, projectId);
+
     return { ...updated, permissions: nextPermissions };
   }
 
@@ -1029,6 +1035,7 @@ export class ProjectClientsService {
         data: { status: 'REVOKED' },
       }),
     ]);
+    await refreshSignOffsOfClient(this.prisma, existing.clientId, projectId);
 
     await this.projectCollaboration?.logProjectActivity({
       workspaceId: project.workspaceId,
@@ -1344,83 +1351,111 @@ export class ProjectClientsService {
         });
     }
 
-    // Ensure underlying Task or Milestone becomes visible to clients and records AWAITING_CLIENT_APPROVAL
-    if (dto.entityType === 'TASK') {
-      const task = await this.prisma.task.findUnique({ where: { id: dto.entityId } });
-      if (!task || task.projectId !== projectId) {
-        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Project task not found.' });
-      }
-      await this.prisma.task.update({
-        where: { id: task.id },
-        data: {
-          requiresClientApproval: true,
-          clientApprovalStatus: 'AWAITING_CLIENT_APPROVAL',
-          visibility: task.visibility === 'INTERNAL_ONLY' ? 'CLIENT_VISIBLE' : task.visibility,
-        },
+    if (dto.clientId) {
+      const linked = await this.prisma.projectClient.count({
+        where: { projectId, clientId: dto.clientId, status: { in: ['ACTIVE', 'INVITED'] }, client: { status: 'ACTIVE' } },
       });
-    } else if (dto.entityType === 'MILESTONE') {
-      const ms = await this.prisma.milestone.findUnique({ where: { id: dto.entityId } });
-      if (!ms || ms.projectId !== projectId) {
-        throw new NotFoundException({
-          code: 'MILESTONE_NOT_FOUND',
-          message: 'Project milestone not found.',
-        });
-      }
-      await this.prisma.milestone.update({
-        where: { id: ms.id },
-        data: {
-          requiresClientApproval: true,
-          clientApprovalStatus: 'AWAITING_CLIENT_APPROVAL',
-          visibility: ms.visibility === 'INTERNAL_ONLY' ? 'CLIENT_VISIBLE' : ms.visibility,
-        },
-      });
-    } else if (dto.entityType === 'FILE') {
-      const file = await this.prisma.projectAttachment.findUnique({ where: { id: dto.entityId } });
-      if (file && file.projectId === projectId) {
-        await this.prisma.projectAttachment.update({
-          where: { id: file.id },
-          data: {
-            visibility: file.visibility === 'INTERNAL_ONLY' ? 'CLIENT_VISIBLE' : file.visibility,
-          },
-        });
+      if (!linked) {
+        throw new BadRequestException({ code: 'CLIENT_NOT_ON_PROJECT', message: 'This client is not on the project, so they could not answer.' });
       }
     }
 
-    const approval = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.clientApproval.create({
-        data: {
-          workspaceId: project.workspaceId,
-          projectId,
-          clientId: dto.clientId || null,
-          entityType: dto.entityType,
-          entityId: dto.entityId,
-          title: dto.title.trim(),
-          description: dto.description?.trim() || null,
-          status: 'AWAITING_CLIENT_APPROVAL',
-          requestedById: userId,
-          supportingFileIds: dto.supportingFileIds?.length
-            ? JSON.stringify(dto.supportingFileIds)
-            : null,
-        },
-      });
-
-      await tx.clientApprovalHistory.create({
-        data: {
-          approvalId: created.id,
-          actorId: userId,
-          action: 'REQUESTED',
-          comment: dto.description?.trim() || null,
-          supportingFileIds: dto.supportingFileIds?.length
-            ? JSON.stringify(dto.supportingFileIds)
-            : null,
-        },
-      });
-
-      return tx.clientApproval.findUnique({
-        where: { id: created.id },
+    const target = { projectId, entityType: dto.entityType, entityId: dto.entityId };
+    const { approvals, asked } = await this.prisma.$transaction(async (tx) => {
+      await lockSignOff(tx, target);
+      // "All clients" asks each of them, so one answer never speaks for the others. One open question per client:
+      // a second delivery of the same request finds the first one.
+      const reviewers: Array<string | null> = dto.clientId ? [dto.clientId] : await this.clientsWhoMayApprove(tx, target);
+      if (!reviewers.length) reviewers.push(null);
+      const open = await tx.clientApproval.findMany({
+        where: { ...target, approvalStageId: null, status: 'AWAITING_CLIENT_APPROVAL' },
         include: { history: true, requester: { select: { id: true, displayName: true } } },
+        orderBy: { requestedAt: 'asc' },
       });
+      const missing = reviewers.filter((id) => !open.some((o) => o.clientId === id));
+      const standing = open.filter((o) => reviewers.includes(o.clientId));
+      if (!missing.length) return { approvals: standing, asked: [] as typeof open };
+
+      // Ensure underlying Task or Milestone becomes visible to clients and records AWAITING_CLIENT_APPROVAL
+      if (dto.entityType === 'TASK') {
+        const task = await tx.task.findUnique({ where: { id: dto.entityId } });
+        if (!task || task.projectId !== projectId) {
+          throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Project task not found.' });
+        }
+        await tx.task.update({
+          where: { id: task.id },
+          data: {
+            requiresClientApproval: true,
+            visibility: task.visibility === 'INTERNAL_ONLY' ? 'CLIENT_VISIBLE' : task.visibility,
+          },
+        });
+      } else if (dto.entityType === 'MILESTONE') {
+        const ms = await tx.milestone.findUnique({ where: { id: dto.entityId } });
+        if (!ms || ms.projectId !== projectId) {
+          throw new NotFoundException({
+            code: 'MILESTONE_NOT_FOUND',
+            message: 'Project milestone not found.',
+          });
+        }
+        await tx.milestone.update({
+          where: { id: ms.id },
+          data: {
+            requiresClientApproval: true,
+            visibility: ms.visibility === 'INTERNAL_ONLY' ? 'CLIENT_VISIBLE' : ms.visibility,
+          },
+        });
+      } else if (dto.entityType === 'FILE') {
+        const file = await tx.projectAttachment.findUnique({ where: { id: dto.entityId } });
+        if (file && file.projectId === projectId) {
+          await tx.projectAttachment.update({
+            where: { id: file.id },
+            data: {
+              visibility: file.visibility === 'INTERNAL_ONLY' ? 'CLIENT_VISIBLE' : file.visibility,
+            },
+          });
+        }
+      }
+
+      const asked: typeof open = [];
+      for (const clientId of missing) {
+        const created = await tx.clientApproval.create({
+          data: {
+            workspaceId: project.workspaceId,
+            projectId,
+            clientId,
+            entityType: dto.entityType,
+            entityId: dto.entityId,
+            title: dto.title.trim(),
+            description: dto.description?.trim() || null,
+            status: 'AWAITING_CLIENT_APPROVAL',
+            requestedById: userId,
+            supportingFileIds: dto.supportingFileIds?.length ? JSON.stringify(dto.supportingFileIds) : null,
+          },
+        });
+        await tx.clientApprovalHistory.create({
+          data: {
+            approvalId: created.id,
+            actorId: userId,
+            action: 'REQUESTED',
+            comment: dto.description?.trim() || null,
+            supportingFileIds: dto.supportingFileIds?.length ? JSON.stringify(dto.supportingFileIds) : null,
+          },
+        });
+        asked.push(
+          await tx.clientApproval.findUniqueOrThrow({
+            where: { id: created.id },
+            include: { history: true, requester: { select: { id: true, displayName: true } } },
+          }),
+        );
+      }
+      await refreshSignOff(tx, target);
+      return { approvals: [...standing, ...asked], asked };
     });
+    // One request in the answer, as before; `approvals` lists one per client
+    const answer = { ...(asked[0] || approvals[0]), approvals };
+
+    // Everybody was already asked, and has not answered yet
+    if (!asked.length) return answer;
 
     await this.projectCollaboration?.logProjectActivity({
       workspaceId: project.workspaceId,
@@ -1436,19 +1471,44 @@ export class ProjectClientsService {
     await this.projectProgress?.recalculateProjectProgress(projectId);
 
     // Dispatch authorized notification to client users (in-app + configured WhatsApp/Email)
-    await this.notifyProjectClients({
-      workspaceId: project.workspaceId,
-      projectId,
-      projectName: project.name,
-      clientId: dto.clientId || null,
-      eventType: 'client.approval.requested',
-      title: `Approval Requested: ${dto.title}`,
-      body: `Please review and respond to ${dto.entityType.toLowerCase()} deliverable "${dto.title}" on ${project.name}.`,
-      deduplicationPrefix: `approval_req:${approval?.id}`,
-      isImportant: true,
-    });
+    for (const approval of asked)
+      await this.notifyProjectClients({
+        workspaceId: project.workspaceId,
+        projectId,
+        projectName: project.name,
+        clientId: approval.clientId,
+        eventType: 'client.approval.requested',
+        title: `Approval Requested: ${dto.title}`,
+        body: `Please review and respond to ${dto.entityType.toLowerCase()} deliverable "${dto.title}" on ${project.name}.`,
+        deduplicationPrefix: `approval_req:${approval.id}`,
+        isImportant: true,
+      });
 
-    return approval;
+    return answer;
+  }
+
+  /** The clients of a project who can open a deliverable in the portal and sign it off. */
+  private async clientsWhoMayApprove(tx: Prisma.TransactionClient, t: SignOffTarget): Promise<string[]> {
+    const links = await tx.projectClient.findMany({
+      where: { projectId: t.projectId, status: 'ACTIVE', userId: { not: null }, client: { status: 'ACTIVE', deletedAt: null } },
+      select: { clientId: true, projectRole: true, permissionsJson: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const select = { visibility: true, visibleClientIds: true } as const;
+    const shared =
+      t.entityType === 'TASK'
+        ? await tx.task.findUnique({ where: { id: t.entityId }, select })
+        : t.entityType === 'MILESTONE'
+          ? await tx.milestone.findUnique({ where: { id: t.entityId }, select })
+          : null;
+    const only: string[] | null = shared?.visibility === 'SELECTED_CLIENTS' && shared.visibleClientIds ? JSON.parse(shared.visibleClientIds) : null;
+    return [
+      ...new Set(
+        links
+          .filter((l) => this.mergeClientPermissions(l.permissionsJson, l.projectRole).approveDeliverables && (!only || only.includes(l.clientId)))
+          .map((l) => l.clientId),
+      ),
+    ];
   }
 
   async resubmitClientApproval(
@@ -1471,18 +1531,29 @@ export class ProjectClientsService {
     if (this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, projectId, 'create_edit_tasks');
     }
+    if (approval.approvalStageId) {
+      throw new ConflictException({ code: 'CLIENT_APPROVAL_IN_WORKFLOW', message: 'This belongs to an approval request. Submit that request again instead.' });
+    }
+    const pendingWithClient = () =>
+      new ConflictException({ code: 'CLIENT_APPROVAL_PENDING', message: 'The client has not answered the last version yet.', approvalId });
+    if (approval.status === 'AWAITING_CLIENT_APPROVAL') throw pendingWithClient();
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      const next = await tx.clientApproval.update({
-        where: { id: approvalId },
+      await lockSignOff(tx, approval);
+      // The next review cycle starts once, and only after the last one was answered
+      const started = await tx.clientApproval.updateMany({
+        where: { id: approvalId, status: approval.status, submissionCount: approval.submissionCount },
         data: {
           status: 'AWAITING_CLIENT_APPROVAL',
+          reviewedByUserId: null,
+          reviewedAt: null,
           submissionCount: { increment: 1 },
           supportingFileIds: dto.supportingFileIds?.length
             ? JSON.stringify(dto.supportingFileIds)
             : approval.supportingFileIds,
         },
       });
+      if (!started.count) throw pendingWithClient();
 
       await tx.clientApprovalHistory.create({
         data: {
@@ -1496,17 +1567,7 @@ export class ProjectClientsService {
         },
       });
 
-      if (approval.entityType === 'TASK') {
-        await tx.task.updateMany({
-          where: { id: approval.entityId, projectId },
-          data: { clientApprovalStatus: 'AWAITING_CLIENT_APPROVAL' },
-        });
-      } else if (approval.entityType === 'MILESTONE') {
-        await tx.milestone.updateMany({
-          where: { id: approval.entityId, projectId },
-          data: { clientApprovalStatus: 'AWAITING_CLIENT_APPROVAL' },
-        });
-      }
+      await refreshSignOff(tx, approval);
 
       return tx.clientApproval.findUnique({
         where: { id: approvalId },

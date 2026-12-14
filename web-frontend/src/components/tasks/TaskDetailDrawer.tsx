@@ -3205,6 +3205,12 @@ export function TaskDetailDrawer({
                             <span className="text-xs text-muted-foreground font-medium">Client Sign-off</span>
                             <button
                               type="button"
+                              disabled={Boolean(task.requiresClientApproval) && actionCaps?.canChangeCompletionRules === false}
+                              title={
+                                task.requiresClientApproval && actionCaps?.canChangeCompletionRules === false
+                                  ? 'Only a lead or the person who set this task up can remove the client sign-off.'
+                                  : undefined
+                              }
                               onClick={async () => {
                                 const updated = await tasksApi.updateTask(task.id, {
                                   requiresClientApproval: !task.requiresClientApproval,
@@ -3213,7 +3219,7 @@ export function TaskDetailDrawer({
                                 setTask(updated);
                                 onTaskUpdated?.(updated);
                               }}
-                              className={`h-7 rounded-lg border px-2.5 text-xs font-semibold ${
+                              className={`h-7 rounded-lg border px-2.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-70 ${
                                 task.requiresClientApproval
                                   ? 'border-amber-500/40 bg-amber-500/10 text-amber-600'
                                   : 'border-border bg-background text-muted-foreground'

@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../config/runtime-mode';
 import * as crypto from 'crypto';
 
 export function maskSecret(value?: string | null): string {
@@ -33,7 +34,7 @@ export function normalizeR2Endpoint(accountId?: string | null, explicitEndpoint?
   if (raw) {
     const parsed = new URL(raw);
     const isLocalHost = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
-    if (parsed.protocol !== 'https:' && !(process.env.NODE_ENV !== 'production' && isLocalHost)) {
+    if (parsed.protocol !== 'https:' && !(isLocalRuntime() && isLocalHost)) {
       throw new Error('Storage endpoint must use HTTPS.');
     }
     return raw;

@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
+import { dec, roundDec } from '../../common/utils/decimal.util';
 import { PrismaService } from '../../core/database/prisma.service';
 import { PlatformStorageService } from '../integrations/platform-storage.service';
 import { EmailService } from '../invitations/services/email.service';
@@ -109,7 +110,7 @@ export function addToAttendanceSummary(
     workMinutes?: number | null;
     overtimeMinutes?: number | null;
     lateMinutes?: number | null;
-    payableUnits?: number | null;
+    payableUnits?: Prisma.Decimal.Value | number | null;
   },
 ) {
   const month = monthKey(r.date.getUTCFullYear(), r.date.getUTCMonth() + 1);
@@ -142,7 +143,7 @@ export function addToAttendanceSummary(
   s.workMinutes += r.workMinutes || 0;
   s.overtimeMinutes += r.overtimeMinutes || 0;
   s.lateMinutes += r.lateMinutes || 0;
-  s.payableUnits += r.payableUnits || 0;
+  s.payableUnits = roundDec(dec(s.payableUnits).plus(dec(r.payableUnits ?? 0)), 4).toNumber();
 }
 
 /**
@@ -747,9 +748,12 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
           const { employeeId, month, userId, ...totals } = s;
           await tx.attendanceMonthlySummary.upsert({
             where: { workspaceId_employeeId_month: { workspaceId, employeeId, month } },
-            create: { workspaceId, employeeId, userId, month, ...totals },
+            create: { workspaceId, employeeId, userId, month, ...totals, payableUnits: roundDec(totals.payableUnits, 4) },
             update: Object.fromEntries(
-              Object.entries(totals).map(([k, v]) => [k, { increment: v }]),
+              Object.entries(totals).map(([k, v]) => [
+                k,
+                { increment: k === 'payableUnits' ? roundDec(v as number, 4) : v },
+              ]),
             ),
           });
         }

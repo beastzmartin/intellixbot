@@ -1612,6 +1612,14 @@ export const hrApi = {
     return `${base}/workspaces/${workspaceId}/attendance/import/template?format=${format}`;
   },
 
+  downloadAttendanceImportTemplate: async (workspaceId: string, format: 'csv' | 'xlsx' = 'xlsx') => {
+    return apiDownloadBlob(`/workspaces/${workspaceId}/attendance/import/template?format=${format}`);
+  },
+
+  downloadImportBatchErrors: async (workspaceId: string, batchId: string, format: 'csv' | 'xlsx' = 'csv') => {
+    return apiDownloadBlob(`/workspaces/${workspaceId}/attendance/import/batches/${encodeURIComponent(batchId)}/errors?format=${format}`);
+  },
+
   listImportTemplates: async (workspaceId: string): Promise<any[]> => {
     return apiClient<any[]>(`/workspaces/${workspaceId}/attendance/import/templates`);
   },
@@ -1806,6 +1814,19 @@ export const hrApi = {
     if (query?.limit) qs.set('limit', query.limit);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return apiClient<AttendanceAdjustmentLedgerEntry[]>(`/workspaces/${workspaceId}/attendance/adjustments${suffix}`);
+  },
+
+  exportAdjustmentLedgerCsv: async (
+    workspaceId: string,
+    query?: { employeeId?: string; source?: string; from?: string; to?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    if (query?.employeeId) qs.set('employeeId', query.employeeId);
+    if (query?.source) qs.set('source', query.source);
+    if (query?.from) qs.set('from', query.from);
+    if (query?.to) qs.set('to', query.to);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiDownloadBlob(`/workspaces/${workspaceId}/attendance/adjustments/export${suffix}`);
   },
 
   reverseAdjustmentEntry: async (workspaceId: string, entryId: string, reason: string, submitForApproval = false): Promise<any> => {

@@ -1,6 +1,7 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { SessionThrottlerGuard } from './common/guards/session-throttler.guard';
 import { APP_GUARD } from '@nestjs/core';
 
 import { appConfig } from './config/app.config';
@@ -76,7 +77,7 @@ import { AiModule } from './modules/ai/ai.module';
       inject: [ConfigService],
       useFactory: (config: ConfigService) => [
         {
-          ttl: config.get<number>('app.throttle.ttl', 60),
+          ttl: config.get<number>('app.throttle.ttlMs', 60_000),
           limit: config.get<number>('app.throttle.limit', 120),
         },
       ],
@@ -135,7 +136,7 @@ import { AiModule } from './modules/ai/ai.module';
   providers: [
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: SessionThrottlerGuard,
     },
   ],
 })

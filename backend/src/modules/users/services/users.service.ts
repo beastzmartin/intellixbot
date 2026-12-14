@@ -1,3 +1,4 @@
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
@@ -236,7 +237,7 @@ export class UsersService {
         },
       });
     } catch (err) {
-      if (process.env.NODE_ENV !== 'production') {
+      if (isLocalRuntime()) {
         const devUser = AuthService.getDevUser(userId);
         if (devUser) {
           return {
@@ -260,7 +261,7 @@ export class UsersService {
     }
 
     if (!user) {
-      if (process.env.NODE_ENV !== 'production') {
+      if (isLocalRuntime()) {
         const devUser = AuthService.getDevUser(userId);
         if (devUser) {
           return {

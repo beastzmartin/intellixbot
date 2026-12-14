@@ -247,7 +247,7 @@ describe('Deep Integration: Attendance Module with HRMS (PostgreSQL 16)', () => 
     expect(afterCancel).not.toBeNull();
     expect(afterCancel!.status).toBe('PRESENT');
     expect(afterCancel!.discrepancyCode).toBeNull();
-    expect(afterCancel!.payableUnits).toBe(1);
+    expect(Number(afterCancel!.payableUnits)).toBe(1);
   });
 
   it('enforces payroll attendance cut-off reconciliation, locks finalized attendance, and creates retro adjustments for post-finalization edits', async () => {

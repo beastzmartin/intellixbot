@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import {
   DEFAULT_FIELD_POLICY_CONFIG,
   FieldPolicyConfig,
@@ -253,7 +255,7 @@ export interface ApprovedLeaveSlice {
   isPaid: boolean;
   durationMode: string; // FULL_DAY, HALF_DAY, HOURLY
   halfDaySlot?: string | null; // FIRST_HALF, SECOND_HALF
-  totalHours?: number | null;
+  totalHours?: Prisma.Decimal.Value | number | null;
   startTime?: string | null;
   endTime?: string | null;
 }
@@ -926,7 +928,8 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
     }
   } else if (hourlyLeaves.length > 0) {
     for (const hr of hourlyLeaves) {
-      let hours = typeof hr.totalHours === 'number' && Number.isFinite(hr.totalHours) && hr.totalHours > 0 ? hr.totalHours : 0;
+      const rawHrs = hr.totalHours != null ? Number(hr.totalHours) : 0;
+      let hours = Number.isFinite(rawHrs) && rawHrs > 0 ? rawHrs : 0;
       if (hours <= 0 && hr.startTime && hr.endTime) {
         const sMins = parseHhMmMinutes(hr.startTime);
         const eMins = parseHhMmMinutes(hr.endTime);
@@ -1004,7 +1007,7 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
       nightWorkMinutes: 0,
       paidLeaveMinutes: Math.min(minWorkMinutes, paidLeaveMinutes),
       unpaidLeaveMinutes: Math.min(minWorkMinutes, unpaidLeaveMinutes),
-      payableUnits: Number(leaveUnits.toFixed(2)),
+      payableUnits: roundDec(leaveUnits, 4).toNumber(),
       isHoliday: input.isHoliday,
       isWeeklyOff: input.isWeeklyOff,
       isWfh,
@@ -1238,7 +1241,7 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
       approvedOvertimeMinutes: 0,
       paidLeaveMinutes,
       unpaidLeaveMinutes,
-      payableUnits: Number((paidLeaveMinutes / minWorkMinutes).toFixed(2)),
+      payableUnits: roundDec(dec(paidLeaveMinutes).dividedBy(minWorkMinutes), 4).toNumber(),
       isHoliday: input.isHoliday,
       isWeeklyOff: input.isWeeklyOff,
       isWfh,
@@ -1527,7 +1530,7 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
     approvedOvertimeMinutes,
     paidLeaveMinutes,
     unpaidLeaveMinutes,
-    payableUnits: Number(workedUnits.toFixed(2)),
+    payableUnits: roundDec(workedUnits, 4).toNumber(),
     fieldWorkMinutes: fieldBreakdown.fieldWorkMinutes,
     travelMinutes: fieldBreakdown.payableTravelMinutes,
     officeMinutes: fieldBreakdown.officeMinutes,
