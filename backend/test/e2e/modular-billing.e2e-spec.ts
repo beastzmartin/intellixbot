@@ -181,9 +181,9 @@ describe('Modular billing (PostgreSQL)', () => {
   });
 
   describe('platform configuration', () => {
-    it('seeds the two modules as unpriced drafts that nobody can buy yet', async () => {
+    it('seeds the three modules as unpriced drafts that nobody can buy yet', async () => {
       const mods = await ok(call('get', '/platform/billing/modules', owner.token));
-      expect(mods.map((m: any) => [m.code, m.status])).toEqual([['TASK_MANAGEMENT', 'DRAFT'], ['ATTENDANCE_MANAGEMENT', 'DRAFT']]);
+      expect(mods.map((m: any) => [m.code, m.status])).toEqual([['TASK_MANAGEMENT', 'DRAFT'], ['ATTENDANCE_MANAGEMENT', 'DRAFT'], ['HRMS', 'DRAFT']]);
       tasksId = mods[0].id;
       attId = mods[1].id;
       expect(await err(call('post', `/platform/billing/modules/${tasksId}/status`, owner.token, { status: 'PUBLISHED', reason: REASON }))).toEqual([400, 'PRICE_REQUIRED']);

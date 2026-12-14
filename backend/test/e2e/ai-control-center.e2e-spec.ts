@@ -1744,6 +1744,7 @@ describe('AI Management & Control Center (PostgreSQL)', () => {
       expect(voice.features.map((f: any) => f.key).sort()).toEqual([
         'ideas.ai_voice',
         'reports.ai_voice',
+        'tasks.ai_comment_transcribe',
         'tasks.ai_voice',
       ]);
       expect(

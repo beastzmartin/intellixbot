@@ -35,6 +35,16 @@ const ID_RE = /^\d{5,25}$/;
 const VERSION_RE = /^v\d{1,2}\.\d$/;
 
 /** Meta error codes that mean the request, not the network, is wrong. */
+/**
+ * These messages are not built from the notification texts: IntellixService.viaWorkspace() passes a fixed list of values.
+ * Keep the numbers equal to its `texts` lists.
+ */
+const DIRECT_SEND_PARAM_COUNTS: Record<string, number> = {
+  'workspace.invitation': 4,
+  'project.status.changed': 4,
+  'task.reminder.triggered': 6,
+  'report.ready_for_download': 6,
+};
 const PERMANENT_META_CODES = new Set([100, 131008, 131009, 131026, 131047, 131051, 132000, 132001, 132005, 132007, 132012, 132015, 132016, 133010, 470]);
 
 @Injectable()
@@ -317,6 +327,8 @@ export class WhatsAppCloudService implements OnModuleInit {
 
   /** How many body values a notification of this event provides to a WhatsApp template (what will be sent). */
   async providedParamCount(workspaceId: string, eventKey: string): Promise<number | null> {
+    const direct = DIRECT_SEND_PARAM_COUNTS[eventKey];
+    if (direct !== undefined) return direct;
     if (!this.templates) return null;
     const desc = this.registry?.getDescriptor(eventKey);
     const vars = Object.fromEntries((desc?.availableVariables || []).map((v) => [v, 'x']));

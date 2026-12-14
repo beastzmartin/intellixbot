@@ -131,7 +131,7 @@ describe('Tasks (PostgreSQL)', () => {
     const g = one(await create('Gated', { checklists: [{ title: 'C', items: [{ title: 'Must', isRequired: true }] }] }));
     const r = await ok('get', `/tasks/${g.id}/completion-readiness`);
     expect(JSON.stringify(r)).toMatch(/checklist/i);
-    const proof = one(await create('Proof', { completionProofTypes: ['COMMENT'], completionProofType: 'COMMENT' }));
+    const proof = one(await create('Proof', { requiresCompletionProof: true, completionProofTypes: ['COMMENT'], completionProofType: 'COMMENT' }));
     await call('post', `/tasks/${proof.id}/complete`, {});
     await ok('post', `/tasks/${proof.id}/completion-proof`, { notes: 'Done it', proofType: 'COMMENT' });
     await ok('get', `/tasks/${proof.id}/completion-proofs`);
@@ -288,10 +288,10 @@ describe('Tasks (PostgreSQL)', () => {
     expect((await prisma.workspaceMembership.findUniqueOrThrow({ where: { id: g.memberId } })).memberType).toBe('GUEST');
   });
 
-  it('creates new accounts from a mobile number only', async () => {
+  it('creates no account from an email until a mobile number is verified', async () => {
     const { AuthService } = await import('../../src/modules/auth/services/auth.service');
     const svc = app.get(AuthService) as any;
-    await expect(svc.registrationRequired({ email: 'new@example.com' }, 'EMAIL_OTP')).rejects.toMatchObject({ response: { code: 'PHONE_REGISTRATION_ONLY' } });
+    expect(await svc.registrationRequired({ email: 'new@example.com' }, 'EMAIL_OTP')).toMatchObject({ registrationRequired: true, nextStep: 'VERIFY_PHONE_OTP' });
     await expect(svc.resolveProvenContact('EMAIL', 'new2@example.com', { displayName: 'N' }, { ipAddress: '1', userAgent: 'x' })).rejects.toMatchObject({ response: { code: 'PHONE_REGISTRATION_ONLY' } });
     expect(await prisma.user.count({ where: { email: { contains: 'new' } } })).toBe(0);
   });

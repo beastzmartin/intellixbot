@@ -94,6 +94,17 @@ All notable changes, architectural decisions, and project milestones are recorde
 - Deployment docs and `deploy-backend.sh` use `https://backend.intellix.bot`; the retired temporary tunnel address is removed.
 
 ## [Unreleased]
+
+### Changed — one merged release (`2026-12-14`)
+
+- The site root opens the login page (dashboard when signed in). The landing page is removed and `/home` redirects to `/login`.
+- My Workplace, attendance and HRMS security, WhatsApp assistant, Next 16 and the Android build are on one code line.
+
+### Fixed
+
+- Personal and read-only workspaces, and skipping onboarding, no longer fail with 403.
+- WhatsApp template mapping accepts invitation templates with up to four values.
+
 ### Added
 - WhatsApp AI Tasks & Ideas Phase 1 foundation (`DEC-362`): default-OFF `WHATSAPP_ASSISTANT_*` config gates, `IntellixService.sendTextMessage()` (isolated from OTP), `WhatsAppCloudService.sendSessionText()` (workspace-pinned), `WhatsAppAssistantPolicyService` (24h customer-service window + 60s safety margin, fail-closed timestamps, zero automatic template fallback), `WhatsAppAssistantReplyService` (`Phase2ReplyTransport` with channel isolation and idempotent reply claims), and contract matrix/handoff (`docs/architecture/WHATSAPP_PHASE1_CONTRACT_MATRIX.md`).
 - Platform WhatsApp inbound webhook (`/integrations/webhooks/whatsapp`) with signature verification and a durable, idempotent event inbox; WhatsApp integration audit doc.

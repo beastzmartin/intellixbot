@@ -609,11 +609,8 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     if (workspaceId) {
       try {
         const matrix = await this.resolveEffectivePermissionMatrix(actorId, workspaceId);
-        const allowed = Boolean(matrix.permissions[permission]?.granted);
-        if (!allowed) {
-          await this.explainPlanDenial(actorId, workspaceId, permission);
-        }
-        return allowed;
+        // Only yes or no: many callers use this to show or hide something. assertPermission() explains a denial.
+        return Boolean(matrix.permissions[permission]?.granted);
       } catch (dbError: any) {
         if (this.isDevFallbackGranted(actorId, workspaceId)) {
           this.logger.warn(

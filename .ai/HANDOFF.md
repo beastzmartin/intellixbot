@@ -1,3 +1,16 @@
+# AI Agent Handoff Brief — 2026-12-14 (everything merged; one code line again)
+
+- **Merged**: My Workplace and authorization (`c2135b6`), attendance/HRMS security (`1cdfa89`), WhatsApp assistant phases 1 to 4, Next 16 + OpenNext, Android APK build. `main` and `feat/mobile-app` are the same commit. Branch from there.
+- **Decision numbers**: `DEC-365` and `DEC-366` were each used by two sessions (WhatsApp phase 4 and Web authorization; attendance security and Mobile authorization). Tell them apart by title.
+- **Restored**: an earlier merge (`e98d1f0`) had replaced deployed WhatsApp webhook and notification wording code with older copies. Merging: never resolve a whole file to one side without comparing it with the other.
+- **Fixed**: `AuthorizationService.can()` threw plan errors instead of answering no, so personal workspaces, read-only workspaces and onboarding skip returned 403. `assertPermission()` explains denials.
+- **Fixed**: WhatsApp template mapping now knows how many values invitations, project updates, reminders and reports send.
+- **Migrations**: the stale `20270118000000_notification_command_center` copy is removed (same SQL as `20270119000000`). The live database has both recorded; `migrate deploy` ignores that.
+- **Web**: `/` goes to login or dashboard; there is no landing page, `/home` redirects to `/login`. Run `npm ci` in `web-frontend` (Next 16, React 19).
+- **Tests**: backend unit 1232, web 319, mobile 1373 pass. Run database suites with the connection in UTC (`options=-c TimeZone=UTC`). Still failing, also before this merge: `approvals.e2e` "holds starting..." (assigning returns 403) and `ai-control-center.e2e` "drops models above a price ceiling".
+
+---
+
 # AI Agent Handoff Brief — 2026-12-14 (My Workplace Employee Self-Service Experience, `DEC-367`)
 # AI Agent Handoff Brief — 2026-12-13 (assistant number, and web release overwritten)
 

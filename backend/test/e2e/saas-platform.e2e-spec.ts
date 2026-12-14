@@ -297,14 +297,21 @@ describe('SaaS platform (PostgreSQL)', () => {
       expect(await err(call('patch', `/workspaces/${a.ws}/subscription`, a.token, { planCode: 'ENTERPRISE' }))).toEqual([400, 'USE_BILLING_PORTAL']);
       expect((await billing(a.ws, a.token)).subscription.planCode).toBe('FREE');
     });
-    it('keeps workspaces that existed before plans, unlimited and unpaid', async () => {
+    it('keeps workspaces that existed before plans, unpaid, with the platform member allowance', async () => {
       const c = await customer('+14155570020', 'Olly Old', 'Old Co');
       await prisma.workspaceSubscription.deleteMany({ where: { workspaceId: c.ws } });
       await prisma.workspace.update({ where: { id: c.ws }, data: { createdAt: new Date('2025-01-01') } });
       clear();
       const x = await billing(c.ws, c.token);
       expect(x.subscription).toMatchObject({ planCode: 'GRANDFATHERED', status: 'COMPLIMENTARY', access: 'FULL' });
-      expect(x.usage.find((u: any) => u.key === 'seats').limit).toBeNull();
+      expect(x.usage.find((u: any) => u.key === 'seats').limit).toBe(await settings.get('billing.allowance.freeMembers'));
+    });
+    it('asking whether something is allowed answers no; only asserting it explains the plan', async () => {
+      const { AuthorizationService } = await import('../../src/modules/rbac/services/authorization.service');
+      const authz = app.get(AuthorizationService);
+      const m = await prisma.workspace.findUniqueOrThrow({ where: { id: a.personal } });
+      expect(await authz.can(m.ownerId, 'employees.view', { workspaceId: a.personal })).toBe(false);
+      await expect(authz.assertPermission(m.ownerId, 'employees.view', { workspaceId: a.personal })).rejects.toMatchObject({ response: { code: 'FEATURE_NOT_AVAILABLE' } });
     });
     it('gives personal workspaces no subscription and full access', async () => {
       await ok(call('get', `/workspaces/${a.personal}`, a.token));
