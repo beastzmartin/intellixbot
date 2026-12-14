@@ -1,5 +1,5 @@
 /**
- * WhatsApp assistant phase 4 on a REAL PostgreSQL test database: settings, limits, cost ledger, retention, pause,
+ * WhatsApp assistant phase 4 on a REAL PostgreSQL test database: settings, limits, send ledger, retention, pause,
  * monitoring and load. Same harness and the same stand-ins as whatsapp-drafting-postgres.e2e-spec.ts (NOT live evidence).
  * Run with TEST_DATABASE_URL pointing to a *_whatsapp_test database; it is truncated.
  */
@@ -410,12 +410,7 @@ jest.setTimeout(180_000);
         tasks: true,
         ideas: true,
         voice: true,
-        textPerUserPerDay: 100,
-        voicePerUserPerDay: 20,
-        requestsPerDay: 500,
-        repliesPerMonth: 1000,
         retentionDays: 90,
-        costsAcceptedAt: new Date(),
         ...over,
       },
     });
@@ -458,6 +453,11 @@ jest.setTimeout(180_000);
     if (diff > 0) await wallets.credit(w.acme, entry);
     if (diff < 0) await wallets.debit(w.acme, entry);
   };
+  /** Replies counted against Acme's month. */
+  const used = async () =>
+    (await prisma.whatsAppAssistantUsage.findFirst({
+      where: { subject: `ws:${w.acme}`, metric: 'REPLY' },
+    }))!.value;
   const balance = async () =>
     (
       await prisma.wallet.aggregate({
@@ -466,16 +466,33 @@ jest.setTimeout(180_000);
       })
     )._sum.balanceMinor ?? 0;
 
+  const DEFAULT_LIMITS = {
+    textPerUserPerDay: 100,
+    voicePerUserPerDay: 20,
+    requestsPerDay: 500,
+    repliesPerMonth: 1000,
+  };
+  const platformSet = async (values: object) =>
+    (await svc('saas/core/platform-settings.service', 'PlatformSettingsService')).set(values);
+  const limits = (over: Partial<typeof DEFAULT_LIMITS> = {}) =>
+    platformSet(
+      Object.fromEntries(
+        Object.entries({ ...DEFAULT_LIMITS, ...over }).map(([k, v]) => [
+          `whatsappAssistant.${k}`,
+          v,
+        ]),
+      ),
+    );
+
   beforeEach(async () => {
     await settingsRow();
     await rate(0);
-    await (
-      await svc('saas/core/platform-settings.service', 'PlatformSettingsService')
-    ).set({ 'whatsappAssistant.paused': false });
+    await limits();
+    await platformSet({ 'whatsappAssistant.paused': false });
   });
 
   describe('workspace settings', () => {
-    it('is off without a row, and only an administrator can switch it on, after choosing a number and accepting costs', async () => {
+    it('is off without a row, and only an administrator can switch it on, after choosing a number', async () => {
       await prisma.whatsAppAssistantSettings.deleteMany({ where: { workspaceId: w.acme } });
       const s = await settings();
       expect(await say(ANA, 'task fix it')).toContain('not available for your account');
@@ -490,21 +507,18 @@ jest.setTimeout(180_000);
         response: {
           fieldIssues: expect.arrayContaining([
             expect.objectContaining({ field: 'platformNumber' }),
-            expect.objectContaining({ field: 'acceptMessageCosts' }),
           ]),
         },
       });
       const v = await s.update(actor(), w.acme, {
         enabled: true,
         platformNumber: true,
-        acceptMessageCosts: true,
       });
       expect(v.settings).toMatchObject({
         enabled: true,
         tasks: true,
         ideas: false,
         voice: false,
-        messageCostsAccepted: true,
       });
       expect(v.status).toMatchObject({
         assistant: 'ENABLED',
@@ -592,10 +606,12 @@ jest.setTimeout(180_000);
 
   describe('limits', () => {
     it('stops AI work at the daily limit, says so once, and leaves answers and lists working', async () => {
-      await settingsRow({ textPerUserPerDay: 2 });
+      await limits({ textPerUserPerDay: 2 });
       await say(ANA, 'task one thing');
       const second = await say(ANA, 'task two things');
-      expect(await say(ANA, 'task three things')).toContain("today's limit of 2 requests");
+      expect(await say(ANA, 'task three things')).toBe(
+        "You have reached today's limit for requests. You can continue tomorrow, or use the app now.",
+      );
       expect(await say(ANA, 'task four things')).toBeNull();
       expect([(await last()).processNote, calls('task_drafts')]).toEqual([
         'LIMIT_USER_TEXT_LIMIT',
@@ -608,10 +624,10 @@ jest.setTimeout(180_000);
 
     it('the personal limit spans numbers and workspaces; voice has its own', async () => {
       pilot = [w.acme, w.beta];
-      await settingsRow({ textPerUserPerDay: 1, voicePerUserPerDay: 1 });
+      await limits({ textPerUserPerDay: 1, voicePerUserPerDay: 1 });
       await say(ANA, 'task one', { workspace: true });
       await say(ANA, 'task two');
-      await say(ANA, '1'); // Acme Corp, where the limit is 1
+      await say(ANA, '1'); // Acme Corp, where AI work would start
       expect(calls('task_drafts')).toBe(1);
       transcribe.mockResolvedValue({ text: 'task by voice' });
       await send(ANA, { type: 'audio', audio: { id: 'm1' } });
@@ -620,7 +636,7 @@ jest.setTimeout(180_000);
     });
 
     it('the workspace limit covers everybody, and a refused message does not use up the personal limit', async () => {
-      await settingsRow({ requestsPerDay: 1 });
+      await limits({ requestsPerDay: 1 });
       await say(ANA, 'task one thing');
       expect(await say(TIM, 'task another')).toContain('Your workspace has reached');
       const mine = await prisma.whatsAppAssistantUsage.findFirstOrThrow({
@@ -661,79 +677,59 @@ jest.setTimeout(180_000);
     });
   });
 
-  describe('cost', () => {
-    it('without a configured rate the price is recorded as unknown, not as free', async () => {
+  describe('replies: not charged, only limited', () => {
+    it('charges nobody: with a rate set and an empty wallet it still answers, and the wallet and allowance stay as they are', async () => {
+      await rate(50);
+      await fund(0);
       await say(ANA, 'task fix it');
-      expect(await sends()).toEqual([
-        expect.objectContaining({
-          status: 'ACCEPTED',
-          authorization: 'NO_RATE',
-          priceStatus: 'UNKNOWN',
-          amountMinor: null,
-          billingOwner: 'PLATFORM',
-          workspaceId: w.acme,
-        }),
+      expect(await say(ANA, '1')).toContain('created');
+      expect((await sends()).map((s) => [s.status, s.priceStatus, s.amountMinor])).toEqual([
+        ['ACCEPTED', 'NOT_CHARGED', null],
+        ['ACCEPTED', 'NOT_CHARGED', null],
       ]);
+      expect([
+        await balance(),
+        await prisma.walletHold.count(),
+        await prisma.usageRecord.count({ where: { metric: 'whatsapp_messages' } }),
+      ]).toEqual([0, 0, 0]);
+    });
+
+    it('a customer sees no price, limit or usage, and cannot set a limit', async () => {
       const v = await (await settings()).view(u.ana, w.acme);
-      expect(v.usage.thisMonth).toMatchObject({
-        replies: 1,
-        cost: [{ priceStatus: 'UNKNOWN', amountMinor: null, messages: 1 }],
+      expect(JSON.stringify(v)).not.toMatch(
+        /limit|price|cost|billing|wallet|PerDay|PerMonth|replies/i,
+      );
+      const { AssistantSettingsDto } =
+        await import('../../src/modules/integrations-hub/dto/hub.dto');
+      const { validate } = await import('class-validator');
+      const dto = Object.assign(new AssistantSettingsDto(), { enabled: true, repliesPerMonth: 9 });
+      expect(await validate(dto, { whitelist: true, forbidNonWhitelisted: true })).toHaveLength(1);
+    });
+
+    it('platform staff set the limits for everybody, with a reason that is audited', async () => {
+      const s = await settings();
+      const admin = { id: crypto.randomUUID(), userId: u.ana, label: 'Ana', ip: null } as any;
+      await expect(s.setLimits(admin, { ...DEFAULT_LIMITS, reason: 'x' })).rejects.toMatchObject({
+        response: { code: 'REASON_REQUIRED' },
       });
-    });
-
-    it('with a rate the money is reserved before and charged once; a workspace number is never charged here', async () => {
-      await rate(50);
-      await fund(120);
-      await say(ANA, 'task fix it');
-      await say(ANA, '1');
-      expect((await sends()).map((s) => [s.authorization, s.status, s.amountMinor])).toEqual([
-        ['HOLD', 'ACCEPTED', 50],
-        ['HOLD', 'ACCEPTED', 50],
-      ]);
-      expect(await balance()).toBe(20);
-      await say(ANA, 'help', { workspace: true });
-      expect((await sends())[2]).toMatchObject({
-        billingOwner: 'WORKSPACE',
-        authorization: 'NONE',
-        priceStatus: 'UNKNOWN',
-        amountMinor: null,
-      });
-      expect(await balance()).toBe(20);
-    });
-
-    it('tells Billing the price and who pays the next reply, and never calls a missing price free', async () => {
-      const billing = async () => (await (await settings()).view(u.ana, w.acme)).billing;
-      expect(await billing()).toEqual({ price: null, nextReply: 'NO_PRICE', walletCovers: true });
-      await rate(50);
-      await fund(49);
-      const price = { amountMinor: 50, unitSize: 1, currency: 'INR' };
-      expect(await billing()).toEqual({ price, nextReply: 'WALLET', walletCovers: false });
-      await fund(50);
-      expect(await billing()).toEqual({ price, nextReply: 'WALLET', walletCovers: true });
-      // Looking at the page reserves and charges nothing
-      expect([await balance(), await prisma.walletHold.count()]).toEqual([50, 0]);
-    });
-
-    it('with an empty wallet no AI is bought and nothing is sent; a confirmed draft is still created', async () => {
-      await rate(50);
-      await fund(50);
-      await say(ANA, 'task fix it');
-      expect(await say(ANA, '1')).toBeNull();
-      expect([(await count())[0], (await last()).replyStatus, await balance()]).toEqual([
-        1,
-        'SUPPRESSED:INSUFFICIENT_FUNDS',
-        0,
-      ]);
-      const before = structured.mock.calls.length;
-      expect(await say(ANA, 'task another')).toBeNull();
-      expect([(await last()).processNote, structured.mock.calls.length]).toEqual([
-        'NO_REPLY_INSUFFICIENT_FUNDS',
-        before,
-      ]);
+      expect(
+        await s.setLimits(admin, {
+          ...DEFAULT_LIMITS,
+          textPerUserPerDay: 1,
+          reason: 'Smaller pilot',
+        }),
+      ).toEqual({ ...DEFAULT_LIMITS, textPerUserPerDay: 1 });
+      await say(ANA, 'task one thing');
+      expect(await say(ANA, 'task two things')).toContain("today's limit");
+      const monitor = await svc(
+        `${M}/whatsapp-assistant-monitor.service`,
+        'WhatsAppAssistantMonitorService',
+      );
+      expect((await monitor.overview(1)).limits).toMatchObject({ textPerUserPerDay: 1 });
     });
 
     it('the monthly reply limit holds', async () => {
-      await settingsRow({ repliesPerMonth: 1 });
+      await limits({ repliesPerMonth: 1 });
       await say(ANA, 'task fix it');
       expect(await say(ANA, 'my tasks')).toBeNull();
       expect((await sends()).map((s) => [s.status, s.reason])).toEqual([
@@ -742,9 +738,7 @@ jest.setTimeout(180_000);
       ]);
     });
 
-    it('a delivery receipt is recorded once, with what Meta says about billing; undelivered is refunded once', async () => {
-      await rate(50);
-      await fund(100);
+    it('a delivery receipt is recorded once, with what Meta says about billing; an undelivered reply is given back once', async () => {
       await say(ANA, 'task fix it');
       const [s] = await sends();
       const receipt = async (status: string, secret = SIGN) => {
@@ -781,45 +775,43 @@ jest.setTimeout(180_000);
           .send(body);
       };
       expect((await receipt('failed', 'wrong')).status).toBe(403);
-      expect(await balance()).toBe(50);
+      expect(await used()).toBe(1);
       await Promise.all([receipt('failed'), receipt('failed')]);
       expect((await sends())[0]).toMatchObject({
         status: 'FAILED',
         providerBillable: true,
         providerCategory: 'service',
       });
-      expect(await balance()).toBe(100);
+      expect(await used()).toBe(0);
       await receipt('delivered');
       expect((await sends())[0].status).toBe('FAILED');
     });
 
-    it('an unclear send keeps its reservation; a refused one gives everything back', async () => {
-      await rate(50);
-      await fund(100);
-      const billing = await svc(
-        `${M}/whatsapp-assistant-billing.service`,
-        'WhatsAppAssistantBillingService',
+    it('an unclear send keeps counting; a refused one is given back; the last one goes to one of two', async () => {
+      await limits({ repliesPerMonth: 2 });
+      const ledger = await svc(
+        `${M}/whatsapp-assistant-sends.service`,
+        'WhatsAppAssistantSendsService',
       );
-      const wallet = await svc('saas/core/central-wallet.service', 'CentralWalletService');
       const reserve = (k: string) =>
-        billing.reserve({
+        ledger.reserve({
           logicalKey: k,
           channel: { kind: 'PLATFORM', receiverPhoneId: PLATFORM_ID },
           workspaceId: w.acme,
           userId: u.ana,
         });
       const a = await reserve('a');
-      await billing.settle(a.send, { status: 'UNKNOWN', errorCode: 'PROVIDER_TIMEOUT' });
-      expect([await wallet.available(w.acme), (await sends())[0].status]).toEqual([50, 'UNKNOWN']);
+      await ledger.settle(a.send, { status: 'UNKNOWN', errorCode: 'PROVIDER_TIMEOUT' });
+      expect([await used(), (await sends())[0].status]).toEqual([1, 'UNKNOWN']);
       expect(await reserve('a')).toMatchObject({ ok: false, duplicate: true });
       const b = await reserve('b');
-      await billing.settle(b.send, { status: 'REJECTED', errorCode: 'META_131026' });
-      expect([await wallet.available(w.acme), await balance()]).toEqual([50, 100]);
+      await ledger.settle(b.send, { status: 'REJECTED', errorCode: 'META_131026' });
+      expect(await used()).toBe(1);
       const both = await Promise.all([reserve('c'), reserve('d')]);
       expect(both.filter((x: any) => x.ok)).toHaveLength(1);
     });
 
-    it("an answer about another workspace's draft is paid by that workspace", async () => {
+    it("an answer about another workspace's draft counts for that workspace", async () => {
       pilot = [w.acme, w.beta];
       await say(ANA, 'task fix it');
       await say(ANA, '1'); // Acme Corp
@@ -852,7 +844,11 @@ jest.setTimeout(180_000);
       expect((await count())[0]).toBe(1);
       expect(
         await prisma.platformAuditLog.count({
-          where: { action: { startsWith: 'integrations_hub.assistant_' } },
+          where: {
+            action: {
+              in: ['integrations_hub.assistant_paused', 'integrations_hub.assistant_resumed'],
+            },
+          },
         }),
       ).toBe(2);
     });
@@ -1038,7 +1034,7 @@ jest.setTimeout(180_000);
   });
 
   describe('monitoring', () => {
-    it('shows health, funnel and cost without any words, names or phone numbers', async () => {
+    it('shows health, funnel and limits without any words, names or phone numbers', async () => {
       await say(ANA, 'task call the secret client');
       await say(ANA, '1');
       const monitor = await svc(

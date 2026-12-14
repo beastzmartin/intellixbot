@@ -10,7 +10,6 @@ import { apiDownload } from '@/components/saas/download';
 import { label, money, toMinor } from '@/lib/admin/format';
 import { cn } from '@/lib/utils';
 import { AiUsageBilling } from '@/components/settings/AiUsageBilling';
-import { WhatsAppAssistantBilling } from './WhatsAppAssistantBilling';
 import {
   AllowanceKind,
   AllowanceMode,
@@ -29,7 +28,7 @@ import {
 import { saasApi } from '@/lib/api/saas.api';
 import { ProtectedFile, SeatStrip, Statement, dateOnly, daysUntil } from './parts';
 
-export type BillingTab = 'overview' | 'modules' | 'seats' | 'limits' | 'ai' | 'whatsapp' | 'wallet' | 'payments' | 'details' | 'plans' | 'usage';
+export type BillingTab = 'overview' | 'modules' | 'seats' | 'limits' | 'ai' | 'wallet' | 'payments' | 'details' | 'plans' | 'usage';
 type Tab = BillingTab;
 export type LegacySection = 'plan' | 'usage' | 'wallet' | 'details';
 type Note = { tone: 'success' | 'info' | 'error'; text: string } | null;
@@ -123,7 +122,6 @@ export function ModularBilling({
                 ['limits', 'Workspaces & members'],
                 ['usage', 'Usage and limits'],
                 ...(billingCan(b, 'ai') || b.permissions?.view || b.canManage ? ([['ai', 'AI credits']] as Array<[Tab, string]>) : []),
-                ['whatsapp', 'WhatsApp assistant'],
                 ['wallet', 'Wallet'],
                 ['payments', 'Payments and invoices'],
                 ['details', 'Billing details'],
@@ -181,7 +179,6 @@ export function ModularBilling({
             {tab === 'wallet' && legacy('wallet')}
             {tab === 'details' && legacy('details')}
             {tab === 'ai' && <AiUsageBilling workspaceId={workspaceId} />}
-            {tab === 'whatsapp' && <WhatsAppAssistantBilling workspaceId={workspaceId} onWallet={() => setTab('wallet')} />}
           </div>
         )}
       </LoadState>

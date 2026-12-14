@@ -1,3 +1,12 @@
+# AI Agent Handoff Brief — 2026-12-14 (WhatsApp assistant: no prices, limits only for platform staff)
+
+- **Owner decision**: no pricing for the assistant; limits set by the platform, hidden from customers. Details: the note at the top of `docs/architecture/WHATSAPP_PHASE4_CONTROLS.md`.
+- **Code**: `WhatsAppAssistantBillingService` became `WhatsAppAssistantSendsService` (one row per reply plus the monthly limit). `WhatsAppAssistantSettingsService.limits()` is the only source of limits. No migration.
+- **Not changed**: AI credits and the price of other WhatsApp notifications.
+- Release backend and web together.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-14 (everything merged; one code line again)
 
 - **Merged**: My Workplace and authorization (`c2135b6`), attendance/HRMS security (`1cdfa89`), WhatsApp assistant phases 1 to 4, Next 16 + OpenNext, Android APK build. `main` and `feat/mobile-app` are the same commit. Branch from there.

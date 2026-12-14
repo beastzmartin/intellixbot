@@ -15,7 +15,8 @@ import {
   WHATSAPP_ASSISTANT_INPUT_HANDLER,
 } from './whatsapp-assistant.types';
 import { WhatsAppAssistantPolicyService } from './whatsapp-assistant-policy.service';
-import { WhatsAppAssistantBillingService } from './whatsapp-assistant-billing.service';
+import { WhatsAppAssistantSendsService } from './whatsapp-assistant-sends.service';
+import { WhatsAppAssistantSettingsService } from './whatsapp-assistant-settings.service';
 import { WhatsAppAssistantDraftingService } from './whatsapp-assistant-drafting.service';
 import { WhatsAppAssistantQuotaService } from './whatsapp-assistant-quota.service';
 import { EligibleWorkspace, WhatsAppIdentityService } from './whatsapp-identity.service';
@@ -77,7 +78,8 @@ export class WhatsAppAssistantConversationService {
     private readonly media: WhatsAppMediaService,
     private readonly policy: WhatsAppAssistantPolicyService,
     private readonly quota: WhatsAppAssistantQuotaService,
-    private readonly billing: WhatsAppAssistantBillingService,
+    private readonly sends: WhatsAppAssistantSendsService,
+    private readonly settings: WhatsAppAssistantSettingsService,
     private readonly drafts: WhatsAppAssistantDraftingService,
     @Optional()
     @Inject(WHATSAPP_ASSISTANT_INPUT_HANDLER)
@@ -427,8 +429,8 @@ export class WhatsAppAssistantConversationService {
   }
 
   /**
-   * Limits and money, checked before anything that costs something. Commands, answers and task lists are free of both.
-   * A limit is explained once a day; after that the assistant stays silent rather than paying for the same sentence.
+   * Limits, checked before any AI work. Commands, answers and task lists do not count.
+   * A limit is explained once a day, without its number: limits are set by the platform and not shown to customers.
    */
   private async refuseAiWork(
     event: WhatsAppInboundEvent,
@@ -445,17 +447,13 @@ export class WhatsAppAssistantConversationService {
         : !this.drafting()
     )
       return null;
-    const blocked = await this.billing.replyBlocked(workspace.id, channel.kind);
-    if (blocked) return this.done(`NO_REPLY_${blocked}`, workspace, null);
-    const over = await this.quota.admitRequest(event, userId, workspace.settings, voice);
+    if (!(await this.sends.repliesLeft(workspace.id)))
+      return this.done('NO_REPLY_REPLY_LIMIT', workspace, null);
+    const limits = await this.settings.limits();
+    const over = await this.quota.admitRequest(event, userId, workspace.id, limits, voice);
     if (!over) return null;
     const text =
-      over.code === 'WORKSPACE_LIMIT'
-        ? REPLIES.workspaceLimit
-        : REPLIES.dailyLimit(
-            voice,
-            voice ? workspace.settings.voicePerUserPerDay : workspace.settings.textPerUserPerDay,
-          );
+      over.code === 'WORKSPACE_LIMIT' ? REPLIES.workspaceLimit : REPLIES.dailyLimit(voice);
     return this.done(`LIMIT_${over.code}`, workspace, over.tell ? say('ERROR', text) : null);
   }
 

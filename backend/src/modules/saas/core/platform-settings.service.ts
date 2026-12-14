@@ -107,6 +107,11 @@ export const SETTING_DEFAULTS = {
   /** Stops the WhatsApp assistant at once, without a restart. OTPs and notifications are not affected. */
   'whatsappAssistant.paused': false as boolean,
   'whatsappAssistant.pausedReason': '',
+  /** The same for every workspace. Set in Super Admin, Integrations Hub; customers do not see them. */
+  'whatsappAssistant.textPerUserPerDay': 100 as number,
+  'whatsappAssistant.voicePerUserPerDay': 20 as number,
+  'whatsappAssistant.requestsPerDay': 500 as number,
+  'whatsappAssistant.repliesPerMonth': 1000 as number,
   'affiliate.enabled': false,
   'affiliate.defaultCommissionBps': 0,
   'affiliate.holdDays': 30,

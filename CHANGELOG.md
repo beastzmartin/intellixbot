@@ -95,6 +95,12 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Changed — WhatsApp assistant without prices (`2026-12-14`)
+
+- Assistant replies are not charged. The price, wallet, cost confirmation and the Billing tab are removed.
+- Limits apply to every workspace and are set in Super Admin, Integrations Hub, WhatsApp assistant. Customers do not see them.
+
+
 ### Changed — one merged release (`2026-12-14`)
 
 - The site root opens the login page (dashboard when signed in). The landing page is removed and `/home` redirects to `/login`.

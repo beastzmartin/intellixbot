@@ -48,14 +48,15 @@ export class AssistantSettingsDto {
   @IsOptional() @IsBoolean() tasks?: boolean;
   @IsOptional() @IsBoolean() ideas?: boolean;
   @IsOptional() @IsBoolean() voice?: boolean;
-  @IsOptional() @IsInt() @Min(1) @Max(1000) textPerUserPerDay?: number;
-  @IsOptional() @IsInt() @Min(0) @Max(200) voicePerUserPerDay?: number;
-  @IsOptional() @IsInt() @Min(1) @Max(20000) requestsPerDay?: number;
-  @IsOptional() @IsInt() @Min(1) @Max(100000) repliesPerMonth?: number;
-  @ApiPropertyOptional({ description: 'Days until message text is removed. Shorter than 90 is allowed, longer is not.' })
-  @IsOptional() @IsInt() @Min(7) @Max(90) retentionDays?: number;
-  @ApiPropertyOptional({ description: 'Required once before switching on: WhatsApp replies and AI use can cost money.' })
-  @IsOptional() @IsBoolean() acceptMessageCosts?: boolean;
+}
+
+/** Platform staff only: the same limits for every workspace. */
+export class AssistantLimitsDto {
+  @IsInt() @Min(1) @Max(1000) textPerUserPerDay!: number;
+  @IsInt() @Min(0) @Max(200) voicePerUserPerDay!: number;
+  @IsInt() @Min(1) @Max(20000) requestsPerDay!: number;
+  @IsInt() @Min(1) @Max(100000) repliesPerMonth!: number;
+  @IsString() @IsNotEmpty() @MaxLength(300) reason!: string;
 }
 
 export class AssistantPauseDto {

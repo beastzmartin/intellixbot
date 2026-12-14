@@ -69373,7 +69373,7 @@
     "/api/v1/platform/integrations-hub/whatsapp-assistant": {
       "get": {
         "operationId": "PlatformHubController_assistantOverview",
-        "summary": "WhatsApp assistant health, queue, drafts, replies and cost (no message content)",
+        "summary": "WhatsApp assistant health, queue, drafts, replies and limits (no message content)",
         "parameters": [
           {
             "name": "days",
@@ -69410,6 +69410,36 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AssistantPauseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Integrations Hub"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/integrations-hub/whatsapp-assistant/limits": {
+      "put": {
+        "operationId": "PlatformHubController_assistantLimits",
+        "summary": "Set the WhatsApp assistant limits that apply to every workspace",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantLimitsDto"
               }
             }
           }
@@ -94454,16 +94484,7 @@
       },
       "AssistantSettingsDto": {
         "type": "object",
-        "properties": {
-          "retentionDays": {
-            "type": "number",
-            "description": "Days until message text is removed. Shorter than 90 is allowed, longer is not."
-          },
-          "acceptMessageCosts": {
-            "type": "boolean",
-            "description": "Required once before switching on: WhatsApp replies and AI use can cost money."
-          }
-        }
+        "properties": {}
       },
       "WhatsAppSettingsDto": {
         "type": "object",
@@ -94540,6 +94561,10 @@
         }
       },
       "AssistantPauseDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AssistantLimitsDto": {
         "type": "object",
         "properties": {}
       },

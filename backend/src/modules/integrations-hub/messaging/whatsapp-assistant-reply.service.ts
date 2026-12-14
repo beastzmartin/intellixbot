@@ -20,7 +20,7 @@ import {
   Phase2ReplyTransport,
   TRUSTED_AUTHENTICITY,
 } from './whatsapp-assistant.types';
-import { WhatsAppAssistantBillingService } from './whatsapp-assistant-billing.service';
+import { WhatsAppAssistantSendsService } from './whatsapp-assistant-sends.service';
 import { WhatsAppCloudService } from './whatsapp-cloud.service';
 
 const WINDOW_TTL_SECONDS = 48 * 3600;
@@ -53,7 +53,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     @Optional() private readonly phoneService?: PhoneService,
     @Optional() private readonly redis?: RedisService,
     @Optional() private readonly messageLog?: MessageLogService,
-    @Optional() private readonly billing?: WhatsAppAssistantBillingService,
+    @Optional() private readonly sends?: WhatsAppAssistantSendsService,
   ) {}
 
   async recordTrustedInboundTimestamp(
@@ -259,8 +259,8 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       };
     }
 
-    // 5. Reserve the monthly limit and the money before anything leaves
-    const reserved = await this.billing
+    // 5. Count it against the monthly limit before anything leaves
+    const reserved = await this.sends
       ?.reserve({
         logicalKey: intent.logicalReplyKey,
         channel: intent.channel,
@@ -310,7 +310,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
           errorCode: res.errorCode,
           errorMessage: res.errorMessage,
           workspaceId: intent.workspaceId ?? null,
-          settled: Boolean(reserved),
+          settled: true, // Assistant replies are never charged or metered
         })
         .catch(() => undefined);
 
@@ -352,7 +352,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       );
     }
 
-    if (reserved?.ok) await this.billing!.settle(reserved.send, outcome);
+    if (reserved?.ok) await this.sends!.settle(reserved.send, outcome);
 
     // 6. Persist claim outcome: ACCEPTED and UNKNOWN lock against duplicate sends; definitive REJECTED/SUPPRESSED releases.
     if (outcome.status === 'ACCEPTED') {

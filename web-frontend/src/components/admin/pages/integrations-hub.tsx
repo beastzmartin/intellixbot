@@ -7,6 +7,7 @@ import { BrandMark, StatusLamp, when } from '@/components/integrations/kit';
 import { Button } from '@/components/ui/Button';
 import { apiDownloadBlob } from '@/lib/api/client';
 import type { Health, ProviderKey } from '@/lib/api/integrations.api';
+import { LIMITS, LIMIT_KEYS, parseLimits, type AssistantLimits, type LimitKey } from '@/lib/integrations/assistant-settings';
 import { cn } from '@/lib/utils';
 
 interface Provider {
@@ -531,11 +532,12 @@ interface AssistantOverview {
   warnings: string[];
   switches: Record<'enabled' | 'drafting' | 'platformText' | 'workspaceText' | 'platformVoice' | 'workspaceVoice', boolean>;
   workspacesEnabled: number;
+  limits: AssistantLimits;
   inbound: { outcomes: Array<{ status: string; code: string | null; count: number }> };
   queue: { waiting: number; oldestSeconds: number | null; retrying: number };
   secondsToAnswer: { p50: number | null; p95: number | null };
   drafts: { created: number; byState: Array<{ type: string; state: string; count: number }> };
-  replies: { sent: number; perCreatedItem: number | null; byStatus: Array<{ channel: string; status: string; reason: string | null; priceStatus: string; currency: string | null; count: number; amountMinor: number | null }> };
+  replies: { sent: number; perCreatedItem: number | null; byStatus: Array<{ channel: string; status: string; reason: string | null; count: number }> };
   retention: { mode: 'REPORT' | 'APPLY'; at: string; eventsCleared: number; draftsCleared: number } | null;
 }
 
@@ -563,6 +565,7 @@ function WhatsAppAssistantTab({ canManage }: { canManage: boolean }) {
   const [days, setDays] = useState('7');
   const { data: d, error, loading, reload } = useAdmin<AssistantOverview>(`/integrations-hub/whatsapp-assistant?days=${days}`);
   const [asking, setAsking] = useState(false);
+  const [limiting, setLimiting] = useState(false);
   const paused = d?.state === 'PAUSED';
   const seconds = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${v} s`);
   return (
@@ -602,6 +605,18 @@ function WhatsAppAssistantTab({ canManage }: { canManage: boolean }) {
             <p className="mt-3 text-xs text-muted-foreground">These switches are set on the server. Pausing works at once and does not affect login codes or notifications.</p>
           </Panel>
 
+          <Panel
+            title="Limits"
+            hint="The same for every workspace. Customers do not see them; at a limit they are only told to try again later. Days and months are in UTC."
+            actions={canManage ? <Button variant="outline" onClick={() => setLimiting(true)}>Change limits</Button> : undefined}
+          >
+            <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+              {LIMIT_KEYS.map((k) => (
+                <div key={k} className="flex justify-between gap-3"><dt className="text-muted-foreground">{LIMITS[k].label}</dt><dd className="font-mono tabular-nums">{num(d.limits[k])}</dd></div>
+              ))}
+            </dl>
+          </Panel>
+
           <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             {[
               ['Created items', num(d.drafts.created)],
@@ -629,7 +644,7 @@ function WhatsAppAssistantTab({ canManage }: { canManage: boolean }) {
                 ]}
               />
             </Panel>
-            <Panel title="Replies and cost" hint="A missing rate is shown as unknown, not as free">
+            <Panel title="Replies">
               <PlainTable
                 empty="No replies in this period."
                 rows={d.replies.byStatus.map((s, i) => ({ id: String(i), ...s })) as unknown as Row[]}
@@ -637,7 +652,6 @@ function WhatsAppAssistantTab({ canManage }: { canManage: boolean }) {
                   { key: 'status', name: 'Reply', render: (r) => (r.reason ? `${words(r.status)}: ${words(r.reason)}` : words(r.status)) },
                   { key: 'channel', name: 'Number', render: (r) => (r.channel === 'PLATFORM' ? 'Platform' : 'Workspace') },
                   { key: 'count', name: 'Count', right: true, render: (r) => num(r.count) },
-                  { key: 'cost', name: 'Cost', right: true, render: (r) => (['REFUSED', 'FAILED'].includes(r.status) ? '—' : r.amountMinor === null ? 'Unknown' : money(r.amountMinor * 10_000, r.currency || 'INR')) },
                 ]}
               />
             </Panel>
@@ -651,6 +665,7 @@ function WhatsAppAssistantTab({ canManage }: { canManage: boolean }) {
           </p>
         </div>
       )}
+      {limiting && d && <AssistantLimitsDialog current={d.limits} onClose={() => setLimiting(false)} onDone={reload} />}
       {asking && (
         <ActionDialog
           title={paused ? 'Resume the WhatsApp assistant?' : 'Pause the WhatsApp assistant everywhere?'}
@@ -665,6 +680,28 @@ function WhatsAppAssistantTab({ canManage }: { canManage: boolean }) {
         />
       )}
     </LoadState>
+  );
+}
+
+function AssistantLimitsDialog({ current, onClose, onDone }: { current: AssistantLimits; onClose: () => void; onDone: () => Promise<unknown> | void }) {
+  const [text, setText] = useState(() => Object.fromEntries(LIMIT_KEYS.map((k) => [k, String(current[k])])) as Record<LimitKey, string>);
+  const limits = parseLimits(text);
+  return (
+    <ActionDialog
+      title="WhatsApp assistant limits"
+      description="Applies to every workspace within about ten seconds."
+      confirm="Save limits"
+      disabled={!limits}
+      onClose={onClose}
+      onConfirm={async (reason) => {
+        await adminSend('PUT', '/integrations-hub/whatsapp-assistant/limits', { ...limits, reason });
+        await onDone();
+      }}
+    >
+      {LIMIT_KEYS.map((k) => (
+        <Field key={k} name={LIMITS[k].label} type="number" value={text[k]} onChange={(v) => setText((t) => ({ ...t, [k]: v }))} hint={`${num(LIMITS[k].min)} to ${num(LIMITS[k].max)}`} />
+      ))}
+    </ActionDialog>
   );
 }
 

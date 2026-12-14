@@ -3,7 +3,7 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { HubJobsService } from '../core/hub-jobs.service';
 import { API_PUBLIC_URL } from '../core/hub-util';
 import { ConversationKey, conversationId, enqueueConversation } from './whatsapp-conversation';
-import { DeliveryReceipt, WhatsAppAssistantBillingService } from './whatsapp-assistant-billing.service';
+import { DeliveryReceipt, WhatsAppAssistantSendsService } from './whatsapp-assistant-sends.service';
 import { WhatsAppAssistantSettingsService } from './whatsapp-assistant-settings.service';
 import { WhatsAppAssistantPolicyService } from './whatsapp-assistant-policy.service';
 import { InboundAuthenticity } from './whatsapp-assistant.types';
@@ -119,7 +119,7 @@ export class WhatsAppInboundService {
     @Optional() private readonly jobs?: HubJobsService,
     @Optional() private readonly policy?: WhatsAppAssistantPolicyService,
     @Optional() private readonly settings?: WhatsAppAssistantSettingsService,
-    @Optional() private readonly billing?: WhatsAppAssistantBillingService,
+    @Optional() private readonly sends?: WhatsAppAssistantSendsService,
   ) {}
 
   /** Meta's GET handshake. Returns the challenge only when the shared verify token matches. */
@@ -208,7 +208,7 @@ export class WhatsAppInboundService {
 
   /** The ledger is bookkeeping: trouble there must not make the provider send the whole webhook again. */
   private async receipts(payload: unknown, connectionId: string | null): Promise<void> {
-    await this.billing
+    await this.sends
       ?.applyReceipts(parseDeliveryReceipts(payload), connectionId)
       .catch((err) => this.logger.warn(`Delivery receipts were not recorded: ${err?.message}`));
   }

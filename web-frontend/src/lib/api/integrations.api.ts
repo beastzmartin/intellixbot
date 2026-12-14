@@ -163,26 +163,6 @@ export interface AssistantSettings {
   tasks: boolean;
   ideas: boolean;
   voice: boolean;
-  textPerUserPerDay: number;
-  voicePerUserPerDay: number;
-  requestsPerDay: number;
-  repliesPerMonth: number;
-  retentionDays: number;
-  messageCostsAccepted: boolean;
-}
-
-export interface AssistantCost {
-  priceStatus: 'CONFIGURED' | 'UNKNOWN';
-  currency: string | null;
-  messages: number;
-  amountMinor: number | null;
-}
-
-export interface AssistantBilling {
-  /** Null while the platform has not set a price. */
-  price: { amountMinor: number; unitSize: number; currency: string } | null;
-  nextReply: 'INCLUDED' | 'WALLET' | 'NO_PRICE';
-  walletCovers: boolean;
 }
 
 export interface AssistantView {
@@ -192,15 +172,10 @@ export interface AssistantView {
   ownNumberConnected: boolean;
   /** Display name or number of the workspace's own connected number. */
   ownNumber: string | null;
-  usage: {
-    today: { requests: number; voiceNotes: number };
-    thisMonth: { replies: number; tasksCreated: number; ideasCreated: number; cost: AssistantCost[] };
-  };
-  /** Replies from the platform's number. Missing on a server older than this page. */
-  billing?: AssistantBilling;
+  usage: { thisMonth: { tasksCreated: number; ideasCreated: number } };
 }
 
-export type AssistantChange = Partial<Omit<AssistantSettings, 'messageCostsAccepted'>> & { acceptMessageCosts?: boolean };
+export type AssistantChange = Partial<AssistantSettings>;
 
 export interface TestResult {
   ok: boolean;
