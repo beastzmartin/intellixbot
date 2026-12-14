@@ -23,7 +23,7 @@ import {
 } from './whatsapp-assistant.types';
 import { WhatsAppAssistantSendsService } from './whatsapp-assistant-sends.service';
 import { WhatsAppCloudService } from './whatsapp-cloud.service';
-import { INTERACTIVE_REFUSED, toInteractive } from './whatsapp-message';
+import { INTERACTIVE_REFUSED, INTERACTIVE_UNSUPPORTED, toInteractive } from './whatsapp-message';
 
 const WINDOW_TTL_SECONDS = 48 * 3600;
 const REPLY_LOCK_TTL_SECONDS = 24 * 3600;
@@ -45,6 +45,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
   private readonly logger = new Logger(WhatsAppAssistantReplyService.name);
   private readonly memoryWindows = new Map<string, number>();
   private readonly interactiveOffUntil = new Map<string, number>();
+  private readonly refusedInARow = new Map<string, number>();
   private readonly memoryReplies = new Map<string, StoredReplyRecord>();
 
   constructor(
@@ -309,13 +310,19 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       );
     let outcome = await send(rich);
     if (rich && outcome.status !== 'ACCEPTED' && INTERACTIVE_REFUSED.has(outcome.errorCode || '')) {
-      // A definite refusal: nothing went out. Say the same as text, and do not try buttons again for a while.
-      this.interactiveOffUntil.set(intent.channel.receiverPhoneId, Date.now() + 3600_000);
+      // A definite refusal: nothing went out, so say the same as text. One refusal may be about that one message;
+      // an unknown type, or the third refusal in a row, turns buttons off for a while.
+      const from = intent.channel.receiverPhoneId;
+      const refused = (this.refusedInARow.get(from) ?? 0) + 1;
+      const off = refused >= 3 || INTERACTIVE_UNSUPPORTED.has(outcome.errorCode || '');
+      this.refusedInARow.set(from, off ? 0 : refused);
+      if (off) this.interactiveOffUntil.set(from, Date.now() + 3600_000);
       this.logger.warn(
-        `Interactive messages refused (${outcome.errorCode}); using text for an hour.`,
+        `Interactive message (${String(rich.type)}) refused (${outcome.errorCode}); sent as text${off ? ', and text only for an hour' : ''}.`,
       );
       outcome = await send(null);
-    }
+    } else if (rich && outcome.status === 'ACCEPTED')
+      this.refusedInARow.delete(intent.channel.receiverPhoneId);
 
     if (reserved?.ok) await this.sends!.settle(reserved.send, outcome);
 

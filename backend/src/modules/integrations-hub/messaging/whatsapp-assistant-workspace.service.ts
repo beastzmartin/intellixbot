@@ -9,6 +9,7 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { WEB_URL } from '../core/hub-util';
 import { dateLocale, tr } from './whatsapp-assistant-language';
+import { menuOption, MenuItem, offer } from './whatsapp-assistant-preview';
 import {
   plainName,
   REPLIES,
@@ -35,7 +36,14 @@ export interface TaskRow {
   priority: string;
   project: string | null;
 }
-type Option = { id: string; title: string; description?: string };
+interface Option {
+  id: string;
+  title: string;
+  description?: string;
+  /** Like `description`, for lists only: in the numbered text it would be noise. */
+  hint?: string;
+  section?: string;
+}
 
 /** Who is asking, where, and through which number. */
 export interface Place {
@@ -67,23 +75,41 @@ export class WhatsAppAssistantWorkspaceService {
   /** Only what this person can do here. Button ids are commands that show something; none of them changes data. */
   private options(p: Place, drafting: boolean, several: boolean): Option[] {
     const can = p.workspace.capabilities;
+    const work = tr('Tasks', 'टास्क', 'Tasks');
+    const thoughts = tr('Ideas', 'आइडिया', 'Ideas');
+    const more = tr('More', 'और', 'Aur');
+    const item = (id: MenuItem, section: string, hint?: string): Option[] => [
+      { ...menuOption(id), section, hint },
+    ];
     return [
       ...(drafting && can.createTask
-        ? [{ id: 'm:new-task', title: tr('Create task', 'टास्क बनाएँ', 'Task banayein') }]
+        ? item(
+            'new-task',
+            work,
+            tr('Write it in your own words', 'अपने शब्दों में लिखें', 'Apne shabdon mein likhein'),
+          )
         : []),
-      { id: 'm:tasks', title: tr('My tasks', 'मेरे टास्क', 'Mere tasks') },
-      { id: 'm:today', title: tr("Today's priorities", 'आज के काम', 'Aaj ke kaam') },
-      { id: 'm:overdue', title: tr('Overdue tasks', 'समय निकल चुके टास्क', 'Overdue tasks') },
+      ...item(
+        'tasks',
+        work,
+        tr('All your open tasks', 'आपके सभी खुले टास्क', 'Aapke saare open tasks'),
+      ),
+      ...item(
+        'today',
+        work,
+        tr('Due today and overdue', 'आज के और छूटे हुए', 'Aaj ke aur chhoote hue'),
+      ),
+      ...item('overdue', work, tr('Past the due date', 'समय निकल चुका है', 'Jinka time nikal gaya')),
       ...(drafting && can.createIdea
-        ? [{ id: 'm:new-idea', title: tr('Capture idea', 'आइडिया लिखें', 'Idea likhein') }]
+        ? item(
+            'new-idea',
+            thoughts,
+            tr('Save a thought for later', 'बाद के लिए सहेजें', 'Baad ke liye save karein'),
+          )
         : []),
-      ...(can.createIdea
-        ? [{ id: 'm:ideas', title: tr('My ideas', 'मेरे आइडिया', 'Mere ideas') }]
-        : []),
-      ...(several
-        ? [{ id: 'm:workspace', title: tr('Switch workspace', 'वर्कस्पेस बदलें', 'Workspace badlein') }]
-        : []),
-      { id: 'm:help', title: tr('Help and commands', 'मदद', 'Help') },
+      ...(can.createIdea ? item('ideas', thoughts) : []),
+      ...(several ? item('workspace', more) : []),
+      ...item('help', more),
     ];
   }
 
@@ -127,7 +153,7 @@ export class WhatsAppAssistantWorkspaceService {
     const name = (user?.displayName || '').trim().split(/\s+/)[0];
     const open = await this.load(p, 'OPEN');
     const lines = [
-      `${hello}${name ? `, ${plainName(name)}` : ''}!`,
+      `*${hello}${name ? `, ${plainName(name)}` : ''}!*`,
       `*${plainName(p.workspace.name)}*`,
     ];
     if (open) {
@@ -183,6 +209,14 @@ export class WhatsAppAssistantWorkspaceService {
     }
     const from = offset < wanted.length ? offset : 0;
     const page = wanted.slice(from, from + PAGE);
+    const group = (t: TaskRow): string | undefined =>
+      filter === 'DONE'
+        ? undefined
+        : overdue.includes(t)
+          ? tr('Overdue', 'समय निकल चुका', 'Overdue')
+          : today.includes(t)
+            ? tr('Due today', 'आज तक', 'Aaj due')
+            : tr('Later', 'बाद में', 'Baad mein');
     const more = wanted.length > from + PAGE;
     const id = await this.sessions.rememberTasks(p.channel, p.userId, {
       workspaceId: p.workspace.id,
@@ -208,9 +242,16 @@ export class WhatsAppAssistantWorkspaceService {
           id: `t:${id}:${i + 1}`,
           title: plainName(t.title),
           description: this.when(t, zone),
+          section: group(t),
         })),
         ...(more
-          ? [{ id: `t:${id}:more`, title: tr('Show more', 'और दिखाएँ', 'Aur dikhayein') }]
+          ? [
+              {
+                id: `t:${id}:more`,
+                title: tr('Show more', 'और दिखाएँ', 'Aur dikhayein'),
+                section: tr('More', 'और', 'Aur'),
+              },
+            ]
           : []),
       ],
       tr(
@@ -260,7 +301,7 @@ export class WhatsAppAssistantWorkspaceService {
       ...(verbs.includes('COMPLETE')
         ? [{ id: `x:complete:${id}:1`, title: tr('Mark as done', 'पूरा हुआ', 'Complete karein') }]
         : []),
-      { id: 'm:tasks', title: tr('My tasks', 'मेरे टास्क', 'Mere tasks') },
+      menuOption('tasks'),
     ];
     return numbered('ACTION_RESULT', body, options);
   }
@@ -419,7 +460,11 @@ export class WhatsAppAssistantWorkspaceService {
           `${name} में अभी आपका कोई आइडिया नहीं है। "idea" लिखकर कभी भी भेजें।`,
           `${name} mein abhi aapka koi idea nahi hai. "idea" likhkar kabhi bhi bhejein.`,
         );
-    return { purpose: 'ACTION_RESULT', text };
+    return offer({ purpose: 'ACTION_RESULT', text }, [
+      ...(p.workspace.capabilities.createIdea ? (['new-idea'] as const) : []),
+      'tasks',
+      'menu',
+    ]);
   }
 
   // ---- reading --------------------------------------------------------------------------------------------------
@@ -518,7 +563,24 @@ function numbered(
       ...options.map((o, i) => `${i + 1}. ${o.title}${o.description ? ` (${o.description})` : ''}`),
       ...(footer ? [footer] : []),
     ].join('\n'),
-    interactive: { kind: listButton ? 'LIST' : 'BUTTONS', bodyText: body, listButton, options },
+    interactive: {
+      kind: listButton ? 'LIST' : 'BUTTONS',
+      bodyText: body,
+      listButton,
+      ...(listButton
+        ? {
+            footer: tr(
+              'Or just type what you need',
+              'या जो चाहिए वह लिखें',
+              'Ya jo chahiye woh likhein',
+            ),
+          }
+        : {}),
+      options: options.map(({ hint, description, ...o }) => ({
+        ...o,
+        description: description ?? hint,
+      })),
+    },
   };
 }
 

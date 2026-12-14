@@ -301,6 +301,20 @@ const MENU_TAPS: Record<string, AssistantRoute> = {
   ideas: { type: 'MY_IDEAS' },
   workspace: { type: 'WORKSPACE' },
   help: { type: 'HELP' },
+  resume: { type: 'RESUME' },
+  // Also ends a question that was waiting for an answer
+  menu: { type: 'BACK' },
+};
+/** Ready-made corrections of a task draft: what the person would otherwise type. None of them needs AI. */
+const QUICK_EDITS: Record<string, string> = {
+  today: 'deadline today',
+  tomorrow: 'deadline tomorrow',
+  nodue: 'no deadline',
+  urgent: 'urgent priority',
+  high: 'high priority',
+  medium: 'medium priority',
+  low: 'low priority',
+  me: 'assign to me',
 };
 /**
  * What a tapped button or list row stands for. Only its id counts, never its title. Null: not one of ours. An id is
@@ -317,6 +331,14 @@ export function routeTap(id: string): AssistantRoute | null {
     if (what === 'edit') return { type: 'EDIT', code, text: '' };
     if (what === 'task') return { type: 'TO_TASK', code };
     return { type: 'NUMBER', value: Number(what), code };
+  }
+  const quick = id.match(/^d:([A-Z]\d[A-Z]\d):(show|e-([a-z]{2,10}))$/);
+  if (quick) {
+    const [, code, what, change] = quick;
+    if (what === 'show') return { type: 'STATUS', code };
+    return Object.hasOwn(QUICK_EDITS, change)
+      ? { type: 'EDIT', code, text: QUICK_EDITS[change] }
+      : null;
   }
   const row = id.match(/^t:([\w-]{6,40}):([1-9]|more)$/);
   if (row) return { type: 'PICK', list: row[1], pick: row[2], verb: 'DETAILS' };

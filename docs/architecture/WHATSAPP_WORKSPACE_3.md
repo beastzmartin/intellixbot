@@ -20,12 +20,12 @@ Changed: router, conversation, drafting, preview, reply, session, worker, settin
 | Capability | State |
 |---|---|
 | Free-form text on the platform number | Enabled on the server; no real assistant conversation confirmed yet |
-| Reply buttons, lists, quoted replies | Documented by the vendor as standard Meta payloads; `TESTED` with a stand-in; off (`WHATSAPP_ASSISTANT_INTERACTIVE_ENABLED=false`) |
+| Reply buttons, lists with sections, link button (`cta_url`), headers, footers, quoted replies | In the vendor's public API documentation with the same payloads; `TESTED` with a stand-in; switched on for the live number by the owner's decision of 2026-12-14 (`DEC-370`) |
 | Voice on either number | `TESTED`; off; the vendor does not document its media answer |
 | WhatsApp Flows, outgoing media | Not built: no flow needs them |
 | Templates | Never used by the assistant |
 
-If the provider definitely refuses a button message (HTTP 400, 404, 415, 422, 501 or Meta 100, 131008, 131009, 131051), the same answer goes out once as text and buttons are skipped for that number for an hour. After a timeout, a network error or HTTP 5xx nothing is sent again, because the first message may have arrived.
+If the provider definitely refuses a button message (HTTP 400, 404, 415, 422, 501 or Meta 100, 131008, 131009, 131051), the same answer goes out once as text. Three refusals in a row, or one that says the type is unknown (404, 415, 501, 131051), turn buttons off for that number for an hour. An error body with HTTP 200 counts as a refusal. After a timeout, a network error or HTTP 5xx nothing is sent again, because the first message may have arrived.
 
 ```json
 { "messaging_product": "whatsapp", "recipient_type": "individual", "to": "<digits>",
@@ -36,6 +36,17 @@ If the provider definitely refuses a button message (HTTP 400, 404, 415, 422, 50
       { "type": "reply", "reply": { "id": "d:K7P4:edit", "title": "Edit details" } },
       { "type": "reply", "reply": { "id": "d:K7P4:no", "title": "Cancel" } } ] } } }
 ```
+
+### What people see (`DEC-370`)
+
+- A first line in bold becomes the header of the message (up to 60 characters); previews also have a footer.
+- The menu and task lists are grouped: Tasks, Ideas, More; Overdue, Due today, Later.
+- "Edit details" on a task draft opens a list of ready-made changes (deadline, priority, assign to me). They use the same rules as typed corrections: no AI call and no daily request.
+- A button message may hold 1,024 characters. A longer preview goes out as a list (4,096), so it keeps its answers and every word.
+- Every answer without choices of its own gets up to three next steps, by permission: create, my tasks, menu. Expired and failed drafts offer "Open draft again"; several open drafts become a list.
+- An unknown number gets its one hint a day with a button that opens the sign-in page.
+
+Documented by the vendor but not used: Flows (a form must first be published in the WhatsApp account), reactions, location and address requests, catalogue messages.
 
 ## 3. Conversation states
 
@@ -118,8 +129,9 @@ Migration `20270123000000_whatsapp_conversational_workspace`: five nullable or d
 
 ## 9. Open points
 
+0. IntellixAPI has two webhooks for the IntellixBot number, one without the key. Both may stay: a proven copy of a message replaces an unproven one. Removing the one without the key would let `INTELLIX_WEBHOOK_ALLOW_UNSIGNED` be switched off.
 1. The owner must check in IntellixAPI that no chatbot, keyword trigger or default reply answers on the IntellixBot number. Two systems would both answer.
-2. One real test of buttons on the platform number before enabling them for everybody.
+2. Buttons have not yet been confirmed on a real phone. Super Admin shows refused messages.
 3. Messages of the task rules and AI notes ("You cannot assign tasks to ...") are English in every language.
 4. Hindi and Hinglish wordings need a reading by a native speaker.
 5. Not built: WhatsApp Flows, outgoing media, a default project setting, asking again about only the unclear part of a voice note, the settings page in the mobile app.
