@@ -9,6 +9,8 @@ import { Choice, Drawer, Field, LoadState, PlainTable, Status, Tabs } from '@/co
 import { apiDownload } from '@/components/saas/download';
 import { label, money, toMinor } from '@/lib/admin/format';
 import { cn } from '@/lib/utils';
+import { CalendarClock, CreditCard as CardIcon, ShieldCheck, Users as UsersIcon } from 'lucide-react';
+import { ProgressTrack, TONE, gradientCta, premiumCard, type PremiumTone } from '@/components/premium/kit';
 import { AiUsageBilling } from '@/components/settings/AiUsageBilling';
 import {
   AllowanceKind,
@@ -219,7 +221,7 @@ function Allowances({ b, workspaceId, onOrdered, onError }: { b: ModularOverview
           const ends = a.periodEnd ? new Date(a.periodEnd) : null;
           const running = Boolean(ends && ends > new Date() && a.paid > 0);
           return (
-            <section key={kind} className="space-y-3 rounded-2xl border border-border bg-surface p-5">
+            <section key={kind} className="space-y-3 rounded-2xl border border-border/80 bg-surface/95 p-5 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)]">
               <div className="flex items-baseline justify-between gap-3">
                 <h2 className="text-sm font-semibold">{title}</h2>
                 <span className={cn('font-mono text-lg tabular-nums', full && 'text-amber-600 dark:text-amber-400')}>
@@ -360,19 +362,35 @@ function Ledger({ b }: { b: ModularOverview }) {
     ['Seats in use', b.items.length ? `${assigned} of ${seats}` : '—', `${s.members} active member${s.members === 1 ? '' : 's'}`],
   ];
   return (
-    <section aria-label="Subscription summary" className="rounded-xl border border-border bg-surface">
-      <dl className="grid grid-cols-2 divide-border lg:grid-cols-4 lg:divide-x [&>div:nth-child(n+3)]:border-t [&>div:nth-child(n+3)]:border-border lg:[&>div:nth-child(n+3)]:border-t-0">
-        {cells.map(([name, value, hint]) => (
-          <div key={name} className="min-w-0 px-5 py-4">
-            <dt className="text-xs text-muted-foreground">{name}</dt>
-            <dd className="mt-1 truncate text-lg font-medium tabular-nums text-foreground">{value}</dd>
-            {hint && <dd className="mt-0.5 truncate text-xs text-muted-foreground">{hint}</dd>}
-          </div>
-        ))}
+    <section aria-label="Subscription summary">
+      <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {cells.map(([name, value, hint], i) => {
+          const tone = LEDGER_TONES[i] || 'neutral';
+          const Icon = LEDGER_ICONS[i] || ShieldCheck;
+          return (
+            <div key={name} className={cn('relative min-w-0 overflow-hidden rounded-2xl border p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:p-5', TONE[tone].wash, TONE[tone].border)}>
+              <span aria-hidden className={cn('pointer-events-none absolute -bottom-4 -right-3 select-none opacity-[0.08]', TONE[tone].text)}>
+                <Icon className="h-24 w-24" strokeWidth={1.25} />
+              </span>
+              <dt className="relative flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                <span aria-hidden className={cn('inline-flex h-7 w-7 items-center justify-center rounded-lg ring-1 ring-inset', TONE[tone].badge)}>
+                  <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </span>
+                {name}
+              </dt>
+              <dd className="relative mt-3 truncate text-xl font-bold tabular-nums tracking-tight text-foreground sm:text-2xl">{value}</dd>
+              {i === 3 && seats > 0 && <dd className="relative mt-2"><ProgressTrack value={assigned / seats} tone="info" label="Seats in use" className="max-w-[160px]" /></dd>}
+              {hint && <dd className="relative mt-1.5 truncate text-xs text-muted-foreground">{hint}</dd>}
+            </div>
+          );
+        })}
       </dl>
     </section>
   );
 }
+
+const LEDGER_TONES: PremiumTone[] = ['success', 'primary', 'warning', 'info'];
+const LEDGER_ICONS = [ShieldCheck, CalendarClock, CardIcon, UsersIcon];
 
 const hasPaidPeriod = (s: string) => ['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD', 'COMPLIMENTARY'].includes(s);
 
@@ -381,7 +399,7 @@ function OpenOrderBar({ order, b, onPay }: { order: Order; b: ModularOverview; o
   const due = daysUntil(order.expiresAt);
   const inv = b.invoices.find((i) => i.paymentId === order.id);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-5 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning/25 bg-warning/[0.05] px-5 py-3.5">
       <div className="min-w-0 text-sm">
         <span className="font-medium">{order.status === 'UNDER_REVIEW' ? 'Payment being verified' : sub ? 'Correction requested' : order.mode === 'RENEW' ? 'Renewal invoice due' : 'Order waiting for payment'}</span>
         <span className="text-muted-foreground">
@@ -392,7 +410,7 @@ function OpenOrderBar({ order, b, onPay }: { order: Order; b: ModularOverview; o
         </span>
         {sub?.reviewNote && <p className="mt-0.5 text-xs text-muted-foreground">“{sub.reviewNote}”</p>}
       </div>
-      {billingCan(b, 'payments') && order.status === 'PENDING' && <Button size="sm" onClick={onPay}>Pay and submit reference</Button>}
+      {billingCan(b, 'payments') && order.status === 'PENDING' && <Button size="sm" onClick={onPay} className={gradientCta}>Pay and submit reference</Button>}
     </div>
   );
 }
@@ -406,15 +424,16 @@ function Overview({ b, onTrial, onBrowse, onSeats, onSchedule, onRenew }: { b: M
   const renewable = running && !s.cancelAtPeriodEnd && !b.orders.some((o) => OPEN.includes(o.status) && o.mode === 'RENEW');
   if (!b.items.length) {
     return (
-      <section className="grid gap-8 rounded-xl border border-border bg-surface p-6 lg:grid-cols-[1fr_minmax(0,360px)]">
-        <div>
-          <h2 className="text-lg font-medium">Pay only for the modules your team uses</h2>
+      <section className={cn(premiumCard, 'relative grid gap-8 overflow-hidden p-6 lg:grid-cols-[1fr_minmax(0,360px)]')}>
+        <span aria-hidden className="pointer-events-none absolute -left-20 -top-24 h-64 w-96 rounded-full bg-indigo-500/[0.07] blur-3xl" />
+        <div className="relative">
+          <h2 className="text-xl font-semibold tracking-tight">Pay only for the modules your team uses</h2>
           <p className="mt-2 max-w-xl text-sm text-muted-foreground">
             Each module has its own base fee and a price per member. Choose monthly or yearly billing, assign seats to the people who need them, and pay by UPI or bank transfer.
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
             {b.trial.available && billingCan(b, 'subscription') && (
-              <Button loading={busy} onClick={async () => { setBusy(true); await onTrial(); setBusy(false); }}>
+              <Button loading={busy} onClick={async () => { setBusy(true); await onTrial(); setBusy(false); }} className={gradientCta}>
                 Start {b.trial.days}-day free trial
               </Button>
             )}
@@ -423,7 +442,7 @@ function Overview({ b, onTrial, onBrowse, onSeats, onSchedule, onRenew }: { b: M
           {b.trial.available && <p className="mt-3 text-xs text-muted-foreground">No payment needed. Up to {b.trial.memberLimit} members. One trial per account.</p>}
           {!b.trial.available && b.trial.used && <p className="mt-3 text-xs text-muted-foreground">The free trial has been used for this account.</p>}
         </div>
-        <ul className="divide-y divide-border self-start rounded-lg border border-border">
+        <ul className="relative divide-y divide-border/60 self-start overflow-hidden rounded-xl border border-border/80 bg-surface">
           {b.marketplace.length === 0 && <li className="p-4 text-sm text-muted-foreground">No modules are on sale yet.</li>}
           {b.marketplace.map((m) => (
             <li key={m.code} className="flex items-baseline justify-between gap-4 px-4 py-3 text-sm">
@@ -438,7 +457,7 @@ function Overview({ b, onTrial, onBrowse, onSeats, onSchedule, onRenew }: { b: M
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <h2 className="text-base font-medium">Your modules</h2>
+        <h2 className="text-[15px] font-semibold tracking-tight">Your modules</h2>
         {billingCan(b, 'subscription') && (
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" onClick={onBrowse}>Add modules or seats</Button>
@@ -448,7 +467,7 @@ function Overview({ b, onTrial, onBrowse, onSeats, onSchedule, onRenew }: { b: M
           </div>
         )}
       </div>
-      <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+      <div className="overflow-x-auto rounded-2xl border border-border/80 bg-surface/95 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)]">
         <table className="w-full min-w-[640px] text-sm">
           <thead>
             <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -549,7 +568,7 @@ function Marketplace({ b, workspaceId, onOrdered }: { b: ModularOverview; worksp
           {running && <p className="text-xs text-muted-foreground">Additions are charged for the {daysUntil(b.subscription.currentPeriodEnd)} days left in this period. To remove a module or lower seats, use Change at renewal.</p>}
         </div>
 
-        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+        <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border/80 bg-surface/95 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)]">
           {b.marketplace.map((m) => {
             const on = picked[m.code] !== undefined;
             const mine = owned(m.code);
@@ -835,7 +854,7 @@ function Seats({ workspaceId, onChanged, onError }: { workspaceId: string; onCha
         <section className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {v.modules.map((m) => (
-              <div key={m.code} className="rounded-xl border border-border bg-surface px-5 py-4">
+              <div key={m.code} className="rounded-2xl border border-border/80 bg-surface/95 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)] px-5 py-4">
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="text-sm font-medium">{m.name}</span>
                   <span className="text-xs tabular-nums text-muted-foreground">{m.assigned} of {m.seats}</span>
@@ -849,7 +868,7 @@ function Seats({ workspaceId, onChanged, onError }: { workspaceId: string; onCha
             <p className="text-sm text-muted-foreground">People without a seat keep their account but cannot open that module.</p>
             <input aria-label="Filter members" placeholder="Filter members" value={filter} onChange={(e) => setFilter(e.target.value)} className="h-9 w-56 rounded-lg border border-border bg-input px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/30" />
           </div>
-          <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+          <div className="overflow-x-auto rounded-2xl border border-border/80 bg-surface/95 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)]">
             <table className="w-full min-w-[560px] text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -904,8 +923,8 @@ function Payments({ b, workspaceId, onPay, onCancel, onError }: { b: ModularOver
   return (
     <div className="space-y-8">
       <section>
-        <h2 className="mb-3 text-base font-medium">Orders and payments</h2>
-        <div className="rounded-xl border border-border bg-surface">
+        <h2 className="mb-3 text-[15px] font-semibold tracking-tight">Orders and payments</h2>
+        <div className="rounded-2xl border border-border/80 bg-surface/95 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)]">
           <PlainTable
             rows={b.orders}
             empty="No orders yet."
@@ -934,8 +953,8 @@ function Payments({ b, workspaceId, onPay, onCancel, onError }: { b: ModularOver
       </section>
       <div className="grid gap-8 xl:grid-cols-2">
         <section>
-          <h2 className="mb-3 text-base font-medium">Invoices</h2>
-          <div className="rounded-xl border border-border bg-surface">
+          <h2 className="mb-3 text-[15px] font-semibold tracking-tight">Invoices</h2>
+          <div className="rounded-2xl border border-border/80 bg-surface/95 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)]">
             <PlainTable
               rows={b.invoices}
               empty="No invoices yet."
@@ -949,8 +968,8 @@ function Payments({ b, workspaceId, onPay, onCancel, onError }: { b: ModularOver
           </div>
         </section>
         <section>
-          <h2 className="mb-3 text-base font-medium">Receipts</h2>
-          <div className="rounded-xl border border-border bg-surface">
+          <h2 className="mb-3 text-[15px] font-semibold tracking-tight">Receipts</h2>
+          <div className="rounded-2xl border border-border/80 bg-surface/95 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)]">
             <PlainTable
               rows={b.receipts}
               empty="Receipts appear here once a payment is confirmed."
@@ -966,8 +985,8 @@ function Payments({ b, workspaceId, onPay, onCancel, onError }: { b: ModularOver
       </div>
       {b.submissions.length > 0 && (
         <section>
-          <h2 className="mb-3 text-base font-medium">Submitted payment references</h2>
-          <div className="rounded-xl border border-border bg-surface">
+          <h2 className="mb-3 text-[15px] font-semibold tracking-tight">Submitted payment references</h2>
+          <div className="rounded-2xl border border-border/80 bg-surface/95 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)]">
             <PlainTable
               rows={b.submissions}
               empty=""
@@ -1099,7 +1118,7 @@ function MethodCard({ workspaceId, method }: { workspaceId: string; method: impo
     ] as Array<[string, string | undefined]>
   ).filter((r): r is [string, string] => Boolean(r[1]));
   return (
-    <div className="grid gap-4 rounded-xl border border-border bg-surface p-5 sm:grid-cols-[minmax(0,1fr)_auto]">
+    <div className="grid gap-4 rounded-2xl border border-border/80 bg-surface/95 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)] p-5 sm:grid-cols-[minmax(0,1fr)_auto]">
       <div className="min-w-0 space-y-3">
         <dl className="space-y-2 text-sm">
           {rows.map(([k, v]) => (

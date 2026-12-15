@@ -7,6 +7,15 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { integrationsApi, type ActivityItem, type Paged, type ProviderKey } from '@/lib/api/integrations.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
+import { ChevronDown, CircleCheck, CircleX, History, Info, ScrollText } from 'lucide-react';
+import { EmptyState, PageHero, PremiumPage, SegmentedTabs, premiumCard } from '@/components/premium/kit';
+
+const OUTCOMES: Array<{ id: string; label: string }> = [
+  { id: '', label: 'Any outcome' },
+  { id: 'SUCCESS', label: 'Succeeded' },
+  { id: 'FAILED', label: 'Failed' },
+  { id: 'INFO', label: 'Information' },
+];
 
 const PROVIDERS: Array<[string, string]> = [
   ['', 'All integrations'],
@@ -44,70 +53,114 @@ export default function IntegrationActivityPage() {
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 sm:px-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-medium tracking-tight text-foreground">Activity logs</h1>
-          <p className="mt-1 text-[13px] text-muted-foreground">Connections, tests, syncs, webhooks and tool runs. Secrets are never written here.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <select aria-label="Integration" value={provider} onChange={(e) => { setPage(1); setProvider(e.target.value); }} className={cn(control, 'h-9 w-auto')}>
-            {PROVIDERS.map(([v, l]) => (
-              <option key={v} value={v}>
-                {l}
-              </option>
-            ))}
-          </select>
-          <select aria-label="Outcome" value={status} onChange={(e) => { setPage(1); setStatus(e.target.value); }} className={cn(control, 'h-9 w-auto')}>
-            <option value="">Any outcome</option>
-            <option value="SUCCESS">Succeeded</option>
-            <option value="FAILED">Failed</option>
-            <option value="INFO">Information</option>
-          </select>
-        </div>
-      </header>
+    <PremiumPage width="max-w-5xl">
+      <PageHero
+        icon={ScrollText}
+        tone="info"
+        crumbs={[{ label: 'Integrations', href: '/integrations' }, { label: 'Activity logs' }]}
+        title="Activity logs"
+        description="Connections, tests, syncs, webhooks and tool runs. Secrets are never written here."
+        meta={
+          data ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">
+              <History className="h-3 w-3" strokeWidth={1.75} aria-hidden />
+              {data.total} {data.total === 1 ? 'entry' : 'entries'}
+            </span>
+          ) : null
+        }
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedTabs
+          label="Outcome"
+          value={status}
+          onChange={(v) => {
+            setPage(1);
+            setStatus(v);
+          }}
+          items={OUTCOMES}
+        />
+        <select aria-label="Integration" value={provider} onChange={(e) => { setPage(1); setProvider(e.target.value); }} className={cn(control, 'h-10 w-full bg-surface sm:w-56')}>
+          {PROVIDERS.map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </select>
+      </div>
 
       {error && <InlineNotice tone="error">{error}</InlineNotice>}
       {!data ? (
-        !error && <Skeleton className="h-64 rounded-xl" />
+        !error && <Skeleton className="h-64 rounded-2xl" />
       ) : data.items.length === 0 ? (
-        <div className="rounded-xl border border-border px-6 py-12 text-center">
-          <p className="text-sm text-foreground">No activity{provider || status ? ' for these filters' : ' yet'}</p>
-          <p className="mt-1 text-[13px] text-muted-foreground">Everything that happens with a connection is recorded here.</p>
-        </div>
+        <EmptyState
+          icon={ScrollText}
+          tone="info"
+          title={`No activity${provider || status ? ' for these filters' : ' yet'}`}
+          description="Everything that happens with a connection is recorded here."
+          action={
+            provider || status ? (
+              <Button variant="outline" onClick={() => { setPage(1); setProvider(''); setStatus(''); }}>
+                Clear filters
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
-        <ol className="divide-y divide-border rounded-xl border border-border bg-surface">
-          {data.items.map((a) => (
-            <li key={a.id} className="px-4 py-3">
-              <div className="flex items-start gap-3">
-                {KNOWN.has(a.providerKey) ? <BrandMark provider={a.providerKey as ProviderKey} size={28} /> : <span className="h-7 w-7" />}
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="text-[13px] font-medium text-foreground">{ACTION_LABEL[a.action] || a.action.toLowerCase().replace(/_/g, ' ')}</span>
-                    <span className={cn('text-xs', a.status === 'FAILED' ? 'text-destructive' : 'text-muted-foreground')}>
-                      {a.status === 'FAILED' ? 'Failed' : a.status === 'INFO' ? 'Info' : 'Done'}
+        <ol className={cn(premiumCard, 'divide-y divide-border/60 overflow-hidden')}>
+          {data.items.map((a) => {
+            const failed = a.status === 'FAILED';
+            const info = a.status === 'INFO';
+            const OutcomeIcon = failed ? CircleX : info ? Info : CircleCheck;
+            return (
+              <li key={a.id} className="px-5 py-3.5 transition-colors hover:bg-muted/30">
+                <div className="flex items-start gap-3.5">
+                  <span className="relative shrink-0">
+                    {KNOWN.has(a.providerKey) ? <BrandMark provider={a.providerKey as ProviderKey} size={34} /> : <span className="block h-[34px] w-[34px] rounded-[10px] bg-muted" />}
+                    <span
+                      aria-hidden
+                      className={cn(
+                        'absolute -bottom-1 -right-1 inline-flex h-4 w-4 items-center justify-center rounded-full ring-2 ring-surface',
+                        failed ? 'bg-destructive text-white' : info ? 'bg-info text-white' : 'bg-success text-white',
+                      )}
+                    >
+                      <OutcomeIcon className="h-2.5 w-2.5" strokeWidth={2.5} />
                     </span>
-                  </div>
-                  <p className="mt-0.5 break-words text-[13px] text-muted-foreground">{a.summary}</p>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    {a.actorLabel || 'System'}
-                    {a.durationMs !== null && <span className="font-mono"> · {a.durationMs} ms</span>}
-                    {a.detail !== null && a.detail !== undefined && (
-                      <button type="button" className="ml-2 underline" onClick={() => setOpenId(openId === a.id ? null : a.id)} aria-expanded={openId === a.id}>
-                        {openId === a.id ? 'Hide details' : 'Details'}
-                      </button>
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="text-[13px] font-semibold text-foreground">{ACTION_LABEL[a.action] || a.action.toLowerCase().replace(/_/g, ' ')}</span>
+                      <span
+                        className={cn(
+                          'rounded-full px-2 py-px text-[11px] font-medium ring-1 ring-inset',
+                          failed ? 'bg-destructive/10 text-destructive-ink ring-destructive/15' : info ? 'bg-info/10 text-info-ink ring-info/15' : 'bg-success/10 text-success-ink ring-success/15',
+                        )}
+                      >
+                        {failed ? 'Failed' : info ? 'Info' : 'Done'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 break-words text-[13px] text-muted-foreground">{a.summary}</p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                      <span>{a.actorLabel || 'System'}</span>
+                      {a.durationMs !== null && <span className="rounded-md bg-muted px-1.5 font-mono tabular-nums">{a.durationMs} ms</span>}
+                      {a.detail !== null && a.detail !== undefined && (
+                        <button type="button" className="inline-flex items-center gap-0.5 font-medium text-primary-ink hover:underline" onClick={() => setOpenId(openId === a.id ? null : a.id)} aria-expanded={openId === a.id}>
+                          {openId === a.id ? 'Hide details' : 'Details'}
+                          <ChevronDown className={cn('h-3 w-3 transition-transform', openId === a.id && 'rotate-180')} strokeWidth={1.75} aria-hidden />
+                        </button>
+                      )}
+                    </div>
+                    {openId === a.id && (
+                      <pre className="mt-2 max-h-56 overflow-auto rounded-xl border border-border/70 bg-muted/40 p-3 font-mono text-[11px] text-foreground">{JSON.stringify(a.detail, null, 2)}</pre>
                     )}
                   </div>
-                  {openId === a.id && (
-                    <pre className="mt-2 max-h-56 overflow-auto rounded-lg border border-border bg-background p-2 font-mono text-[11px] text-foreground">{JSON.stringify(a.detail, null, 2)}</pre>
-                  )}
+                  <time className="shrink-0 text-xs tabular-nums text-muted-foreground" dateTime={a.createdAt} title={new Date(a.createdAt).toLocaleString()}>
+                    {when(a.createdAt)}
+                  </time>
                 </div>
-                <time className="shrink-0 text-xs text-muted-foreground" dateTime={a.createdAt} title={new Date(a.createdAt).toLocaleString()}>
-                  {when(a.createdAt)}
-                </time>
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ol>
       )}
 
@@ -126,6 +179,6 @@ export default function IntegrationActivityPage() {
           </div>
         </div>
       )}
-    </div>
+    </PremiumPage>
   );
 }

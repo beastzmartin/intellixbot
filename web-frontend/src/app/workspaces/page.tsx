@@ -19,7 +19,12 @@ import {
   Pin,
   Copy,
   Users,
+  Crown,
+  Inbox,
+  SearchX,
 } from 'lucide-react';
+import { EmptyState, PageHero, PremiumPage, SegmentedTabs, StatCard, gradientCta, premiumCard, premiumControl, premiumLift } from '@/components/premium/kit';
+import { cn } from '@/lib/utils';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { resolveWorkspaceTypeLabel } from '@/lib/workspace/module-visibility';
 import { workspacesApi, Workspace, WorkspaceMember } from '@/lib/api/workspaces.api';
@@ -194,6 +199,9 @@ export default function WorkspacesPage() {
     }
   };
 
+  const activeCount = workspaces.filter((w) => w.status !== 'ARCHIVED').length;
+  const archivedCount = workspaces.filter((w) => w.status === 'ARCHIVED').length;
+
   const visibleWorkspaces = workspaces.filter((w) => {
     if (tab === 'archived' && w.status !== 'ARCHIVED') return false;
     if (tab === 'all' && w.status === 'ARCHIVED') return false;
@@ -207,67 +215,70 @@ export default function WorkspacesPage() {
   });
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-foreground tracking-tight flex items-center gap-2.5">
-            <Layers className="w-6 h-6 text-primary" />
-            <span>Workspaces Management</span>
-          </h1>
-          <p className="text-xs text-muted-foreground mt-1">
-            Switch between organizations, create workspaces, transfer ownership, or manage workspace lifecycle.
-          </p>
-        </div>
+    <PremiumPage flush width="max-w-none">
+      <PageHero
+        icon={Layers}
+        crumbs={[{ label: 'Administration' }, { label: 'Workspaces' }]}
+        title="Workspaces"
+        description="Switch between organizations, create workspaces, transfer ownership, or manage workspace lifecycle."
+        actions={
+          <Button onClick={() => setCreateOpen(true)} className={cn('gap-1.5', gradientCta)}>
+            <Plus className="h-4 w-4" strokeWidth={1.75} />
+            <span>Create workspace</span>
+          </Button>
+        }
+      />
 
-        <Button size="sm" onClick={() => setCreateOpen(true)} className="gap-1.5 text-xs font-semibold">
-          <Plus className="w-4 h-4" />
-          <span>Create Workspace</span>
-        </Button>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Active workspaces" value={activeCount} icon={Layers} tone="primary" hint="You can switch into these" onClick={() => setTab('all')} active={tab === 'all'} />
+        <StatCard label="You own" value={workspaces.filter((w) => w.isOwner).length} icon={Crown} tone="info" hint="Including your personal space" />
+        <StatCard label="Archived" value={archivedCount} icon={Archive} tone="neutral" hint="Restorable by owners and admins" onClick={() => setTab('archived')} active={tab === 'archived'} />
+        <StatCard
+          label="Pending invitations"
+          value={pendingInvitations.length}
+          icon={Mail}
+          tone={pendingInvitations.length > 0 ? 'warning' : 'neutral'}
+          hint={pendingInvitations.length > 0 ? 'Waiting for your answer' : 'Nothing waiting'}
+          onClick={() => setTab('invitations')}
+          active={tab === 'invitations'}
+        />
       </div>
 
       {statusMsg && (
         <div
-          className={`p-3 rounded-xl border text-xs font-medium ${
-            statusMsg.type === 'success'
-              ? 'bg-success/10 border-success/20 text-success'
-              : 'bg-destructive/10 border-destructive/20 text-destructive'
-          }`}
+          role={statusMsg.type === 'error' ? 'alert' : 'status'}
+          className={cn(
+            'rounded-xl border px-3.5 py-2.5 text-[13px] font-medium',
+            statusMsg.type === 'success' ? 'border-success/20 bg-success/[0.06] text-success-ink' : 'border-destructive/20 bg-destructive/[0.06] text-destructive-ink',
+          )}
         >
           {statusMsg.text}
         </div>
       )}
 
       {/* Tabs & Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-3">
-        <div className="flex items-center gap-2">
-          {[
-            { id: 'all', label: `Active Workspaces (${workspaces.filter((w) => w.status !== 'ARCHIVED').length})` },
-            { id: 'archived', label: `Archived (${workspaces.filter((w) => w.status === 'ARCHIVED').length})` },
-            { id: 'invitations', label: `Pending Invitations (${pendingInvitations.length})` },
-          ].map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id as any)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
-                tab === t.id
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <SegmentedTabs
+          label="Workspace views"
+          value={tab}
+          onChange={setTab}
+          items={[
+            { id: 'all', label: 'Active', count: activeCount, icon: Layers },
+            { id: 'archived', label: 'Archived', count: archivedCount, icon: Archive },
+            { id: 'invitations', label: 'Invitations', count: pendingInvitations.length, icon: Inbox },
+          ]}
+        />
 
         {tab !== 'invitations' && (
-          <div className="relative w-full sm:w-64">
-            <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+          <div className="relative w-full sm:w-72">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.75} />
             <input
               type="text"
+              aria-label="Search workspaces"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search workspaces..."
-              className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-border bg-input text-xs focus:outline-hidden focus:ring-2 focus:ring-primary/40"
+              placeholder="Search workspaces"
+              className={cn(premiumControl, 'h-10 bg-surface pl-9')}
             />
           </div>
         )}
@@ -276,18 +287,14 @@ export default function WorkspacesPage() {
       {tab === 'invitations' ? (
         <div className="space-y-3">
           {pendingInvitations.length === 0 ? (
-            <Card>
-              <CardContent className="p-10 text-center text-xs text-muted-foreground">
-                You have no pending workspace invitations.
-              </CardContent>
-            </Card>
+            <EmptyState icon={Inbox} tone="neutral" title="No pending invitations" description="When someone invites you to their workspace, it appears here to accept or decline." />
           ) : (
             pendingInvitations.map((inv) => (
-              <Card key={inv.id}>
-                <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <Card key={inv.id} className={cn(premiumCard, 'border-warning/25 bg-warning/[0.03]')}>
+                <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:p-5">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold">
-                      <Mail className="w-5 h-5" />
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-warning/10 text-warning-ink ring-1 ring-inset ring-warning/20">
+                      <Mail className="h-[18px] w-[18px]" strokeWidth={1.75} />
                     </div>
                     <div>
                       <div className="font-bold text-sm text-foreground">
@@ -304,7 +311,7 @@ export default function WorkspacesPage() {
                     <Button size="sm" variant="secondary" onClick={() => handleDeclineInvite(inv.id)}>
                       Decline
                     </Button>
-                    <Button size="sm" onClick={() => handleAcceptInvite(inv.id)}>
+                    <Button size="sm" onClick={() => handleAcceptInvite(inv.id)} className={gradientCta}>
                       Accept & Join
                     </Button>
                   </div>
@@ -314,13 +321,22 @@ export default function WorkspacesPage() {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 2xl:grid-cols-3">
           {visibleWorkspaces.length === 0 ? (
-            <Card className="md:col-span-2">
-              <CardContent className="p-10 text-center text-xs text-muted-foreground">
-                No workspaces found in this view.
-              </CardContent>
-            </Card>
+            <EmptyState
+              className="md:col-span-2 2xl:col-span-3"
+              icon={search.trim() ? SearchX : tab === 'archived' ? Archive : Layers}
+              tone="neutral"
+              title={search.trim() ? `No workspace matches “${search}”` : tab === 'archived' ? 'No archived workspaces' : 'No workspaces in this view'}
+              description={search.trim() ? 'Try a different name or slug.' : 'Workspaces you archive stay here until an owner restores or deletes them.'}
+              action={
+                search.trim() ? (
+                  <Button variant="outline" onClick={() => setSearch('')}>
+                    Clear search
+                  </Button>
+                ) : undefined
+              }
+            />
           ) : (
             visibleWorkspaces.map((ws) => {
               const isActive = ws.id === activeWorkspaceId;
@@ -332,7 +348,8 @@ export default function WorkspacesPage() {
               const color = ws.brandColor || ws.color || '#4f46e5';
 
               return (
-                <Card key={ws.id} className={isActive ? 'border-primary ring-1 ring-primary/30' : ''}>
+                <Card key={ws.id} className={cn(premiumCard, premiumLift, 'relative overflow-hidden hover:translate-y-0 sm:hover:-translate-y-0.5', isActive && 'border-primary/40 ring-1 ring-primary/25')}>
+                  <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-0.5" style={{ background: `linear-gradient(90deg, ${color}, transparent 75%)`, opacity: isActive ? 0.9 : 0.45 }} />
                   <CardHeader className="p-5 pb-3 flex flex-row items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       {ws.logoUrl ? (
@@ -363,7 +380,12 @@ export default function WorkspacesPage() {
                           <Badge variant="outline" className="text-[10px]">
                             {resolveWorkspaceTypeLabel(ws.type)}
                           </Badge>
-                          {isActive && <Badge variant="default">Active</Badge>}
+                          {isActive && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-px text-[10px] font-semibold text-success-ink ring-1 ring-inset ring-success/20">
+                              <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden />
+                              Active
+                            </span>
+                          )}
                         </CardTitle>
                         <CardDescription className="truncate">
                           {ws.slug}
@@ -393,9 +415,15 @@ export default function WorkspacesPage() {
                       >
                         <Pin className={`w-4 h-4 ${(ws as any).isPinned ? 'fill-primary/20 text-primary' : ''}`} />
                       </button>
-                      <Badge variant={roleKey === 'OWNER' ? 'destructive' : 'secondary'}>
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ring-1 ring-inset',
+                          roleKey === 'OWNER' ? 'bg-primary/10 text-primary-ink ring-primary/20' : 'bg-muted text-muted-foreground ring-border',
+                        )}
+                      >
+                        {roleKey === 'OWNER' && <Crown className="h-3 w-3" strokeWidth={1.75} aria-hidden />}
                         {roleKey}
-                      </Badge>
+                      </span>
                     </div>
                   </CardHeader>
 
@@ -407,7 +435,7 @@ export default function WorkspacesPage() {
                     {Array.isArray((ws as any).enabledModules) && (ws as any).enabledModules.length > 0 && (
                       <div className="flex flex-wrap gap-1">
                         {((ws as any).enabledModules as string[]).slice(0, 5).map((mod) => (
-                          <Badge key={mod} variant="secondary" className="text-[10px] capitalize">
+                          <Badge key={mod} variant="secondary" className="rounded-full bg-primary/[0.06] px-2 text-[10px] capitalize text-primary-ink ring-0 border-primary/15">
                             {mod.replace('_', ' ')}
                           </Badge>
                         ))}
@@ -419,7 +447,7 @@ export default function WorkspacesPage() {
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border">
+                    <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3.5">
                       {!isActive && ws.status === 'ACTIVE' && (
                         <Button
                           size="sm"
@@ -427,7 +455,7 @@ export default function WorkspacesPage() {
                             await switchWorkspace(ws.id);
                             router.push('/dashboard');
                           }}
-                          className="text-xs gap-1"
+                          className={cn('text-xs gap-1', gradientCta)}
                         >
                           <Check className="w-3.5 h-3.5" />
                           <span>Switch Here</span>
@@ -737,6 +765,6 @@ export default function WorkspacesPage() {
           </div>
         </form>
       </Dialog>
-    </div>
+    </PremiumPage>
   );
 }

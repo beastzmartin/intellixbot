@@ -611,6 +611,7 @@ export function TaskDetailDrawer({
       setTimeEntries(entries);
     } catch (err: any) {
       setGovernanceNotice(err?.detail || err?.message || 'Failed to review time log.');
+      await tasksApi.getTaskTimeEntries(task.id).then(setTimeEntries).catch(() => {});
     }
   };
 

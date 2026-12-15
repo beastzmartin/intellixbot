@@ -15,6 +15,8 @@ import { BillingTab, ModularBilling } from '@/components/billing/ModularBilling'
 import { PersonalBilling } from '@/components/billing/PersonalBilling';
 import { billingCan } from '@/lib/api/billing.api';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { CreditCard } from 'lucide-react';
+import { PremiumPage } from '@/components/premium/kit';
 
 type Tab = 'plan' | 'usage' | 'wallet' | 'payments' | 'details';
 const CYCLES: Array<[Cycle, string]> = [['MONTHLY', 'Monthly'], ['QUARTERLY', 'Quarterly'], ['YEARLY', 'Yearly']];
@@ -36,7 +38,7 @@ function BillingPageInner() {
   const params = useSearchParams();
   const asked = params?.get('tab') as BillingTab | null;
   const initialTab: BillingTab = asked && TABS.includes(asked) ? asked : 'overview';
-  if (!activeWorkspaceId) return <PageHeader title="Billing" />;
+  if (!activeWorkspaceId) return <PageHeader icon={CreditCard} title="Billing" />;
   if ((activeWorkspace?.type || '').toUpperCase() === 'PERSONAL') {
     if (!activeWorkspace?.isOwner && !hasPermission('personal.billing.manage')) {
       return (
@@ -48,8 +50,8 @@ function BillingPageInner() {
     return <PersonalBilling key={activeWorkspaceId} workspaceId={activeWorkspaceId} />;
   }
   return (
-    <>
-      <PageHeader title="Billing & Plan" hint={activeWorkspace?.name} />
+    <PremiumPage flush width="max-w-none" className="space-y-0">
+      <PageHeader icon={CreditCard} title="Billing & Plan" hint={activeWorkspace?.name} />
       {/* key: a workspace switch drops the previous workspace's billing data */}
       <ModularBilling
         key={activeWorkspaceId}
@@ -59,7 +61,7 @@ function BillingPageInner() {
         onTabChange={(t) => router.replace(t === 'overview' ? '/billing' : `/billing?tab=${t}`, { scroll: false })}
         legacy={(section) => <LegacyBilling embedded only={section} />}
       />
-    </>
+    </PremiumPage>
   );
 }
 
@@ -129,7 +131,7 @@ function LegacyBilling({ embedded = false, only }: { embedded?: boolean; only?: 
   const view: Tab = only ?? ((tab === 'plan' && modular) || (tab === 'payments' && embedded) ? 'usage' : tab);
   return (
     <>
-      {!embedded && <PageHeader title="Billing & Subscription" hint={activeWorkspace?.name} />}
+      {!embedded && <PageHeader icon={CreditCard} title="Billing & Subscription" hint={activeWorkspace?.name} />}
       {note && <Notice tone={note.tone} className="mb-4">{note.text}</Notice>}
       <LoadState error={error} loading={!b} has={Boolean(b)} onRetry={load}>
         {b && s && (

@@ -59,21 +59,32 @@ export function BrandMark({ provider, size = 36, className }: { provider: Provid
   );
 }
 
-const HEALTH: Record<Health, { label: string; dot: string; text: string }> = {
-  HEALTHY: { label: 'Healthy', dot: 'bg-success', text: 'text-success' },
-  DEGRADED: { label: 'Degraded', dot: 'bg-warning', text: 'text-warning' },
-  FAILING: { label: 'Failing', dot: 'bg-destructive', text: 'text-destructive' },
-  NEEDS_ATTENTION: { label: 'Needs attention', dot: 'bg-warning', text: 'text-warning' },
-  PAUSED: { label: 'Paused', dot: 'bg-muted-foreground/50', text: 'text-muted-foreground' },
-  UNKNOWN: { label: 'Not checked', dot: 'bg-muted-foreground/50', text: 'text-muted-foreground' },
+const HEALTH: Record<Health, { label: string; dot: string; text: string; pill: string }> = {
+  HEALTHY: { label: 'Healthy', dot: 'bg-success', text: 'text-success-ink', pill: 'bg-success/10 ring-success/20' },
+  DEGRADED: { label: 'Degraded', dot: 'bg-warning', text: 'text-warning-ink', pill: 'bg-warning/10 ring-warning/25' },
+  FAILING: { label: 'Failing', dot: 'bg-destructive', text: 'text-destructive-ink', pill: 'bg-destructive/10 ring-destructive/20' },
+  NEEDS_ATTENTION: { label: 'Needs attention', dot: 'bg-warning', text: 'text-warning-ink', pill: 'bg-warning/10 ring-warning/25' },
+  PAUSED: { label: 'Paused', dot: 'bg-muted-foreground/50', text: 'text-muted-foreground', pill: 'bg-muted ring-border' },
+  UNKNOWN: { label: 'Not checked', dot: 'bg-muted-foreground/50', text: 'text-muted-foreground', pill: 'bg-muted ring-border' },
 };
 
-/** The hub's signal lamp: one dot and one word, used for every connection's health. */
+/** The hub's signal lamp: a compact pill with a status dot, used for every connection's health. Healthy pulses. */
 export function StatusLamp({ health, className, quiet }: { health: Health; className?: string; quiet?: boolean }) {
   const h = HEALTH[health] || HEALTH.UNKNOWN;
+  if (quiet) {
+    return (
+      <span className={cn('inline-flex items-center gap-1.5 text-xs text-muted-foreground', className)}>
+        <span className={cn('h-1.5 w-1.5 rounded-full', h.dot)} aria-hidden />
+        {h.label}
+      </span>
+    );
+  }
   return (
-    <span className={cn('inline-flex items-center gap-1.5 text-xs', quiet ? 'text-muted-foreground' : h.text, className)}>
-      <span className={cn('h-2 w-2 rounded-full', h.dot)} aria-hidden />
+    <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset', h.pill, h.text, className)}>
+      <span className="relative inline-flex h-1.5 w-1.5" aria-hidden>
+        {health === 'HEALTHY' && <span className={cn('absolute inline-flex h-full w-full animate-ping rounded-full opacity-50 motion-reduce:hidden', h.dot)} />}
+        <span className={cn('relative inline-flex h-1.5 w-1.5 rounded-full', h.dot)} />
+      </span>
       {h.label}
     </span>
   );
@@ -90,7 +101,7 @@ const STATUS_TEXT: Record<Connection['status'], string> = {
 export const statusText = (s: Connection['status']) => STATUS_TEXT[s] || s;
 
 export const control =
-  'w-full rounded-lg border border-input-border bg-input px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-primary disabled:opacity-60';
+  'w-full rounded-xl border border-input-border bg-input px-3 text-sm text-foreground shadow-[inset_0_1px_2px_rgba(15,23,42,0.04)] placeholder:text-muted-foreground transition-[border-color,box-shadow] duration-150 focus:outline-none focus:ring-4 focus:ring-primary/10 focus:border-primary disabled:opacity-60';
 
 export function HubField({
   label,
@@ -132,7 +143,7 @@ export function HubField({
         aria-invalid={Boolean(error)}
         aria-describedby={error || hint ? `${id}-d` : undefined}
         onChange={(e) => onChange(e.target.value)}
-        className={cn(control, 'h-9', mono && 'font-mono text-[13px]', error && 'border-destructive focus:ring-destructive/40')}
+        className={cn(control, 'h-9', mono && 'font-mono text-[13px]', error && 'border-destructive focus:ring-destructive/15')}
       />
       {(error || hint) && (
         <p id={`${id}-d`} className={cn('mt-1 text-xs', error ? 'text-destructive' : 'text-muted-foreground')}>
@@ -177,8 +188,8 @@ export function Toggle({ checked, onChange, label, hint, disabled }: { checked: 
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
-          'relative mt-0.5 h-5 w-9 shrink-0 rounded-full border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          checked ? 'border-primary bg-primary' : 'border-border bg-surface-active',
+          'relative mt-0.5 h-5 w-9 shrink-0 rounded-full border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          checked ? 'border-transparent bg-brand-gradient shadow-sm shadow-indigo-500/25' : 'border-border bg-surface-active',
         )}
       >
         <span className={cn('absolute left-0 top-0.5 h-3.5 w-3.5 rounded-full bg-background shadow-sm transition-transform duration-150', checked ? 'translate-x-[18px]' : 'translate-x-0.5')} />
@@ -192,7 +203,7 @@ export function Section({ title, hint, actions, children }: { title: string; hin
     <section className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h3 className="text-sm font-medium text-foreground">{title}</h3>
+          <h3 className="text-sm font-semibold tracking-tight text-foreground">{title}</h3>
           {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
         </div>
         {actions}
@@ -207,11 +218,11 @@ export function InlineNotice({ tone = 'neutral', children }: { tone?: 'neutral' 
     <div
       role={tone === 'error' ? 'alert' : 'status'}
       className={cn(
-        'rounded-lg border px-3 py-2 text-[13px]',
-        tone === 'error' && 'border-destructive/25 bg-destructive/5 text-destructive',
-        tone === 'success' && 'border-success/25 bg-success/5 text-success',
-        tone === 'warning' && 'border-warning/25 bg-warning/5 text-foreground',
-        tone === 'neutral' && 'border-border bg-surface text-muted-foreground',
+        'rounded-xl border px-3.5 py-2.5 text-[13px]',
+        tone === 'error' && 'border-destructive/20 bg-destructive/[0.05] text-destructive-ink',
+        tone === 'success' && 'border-success/20 bg-success/[0.05] text-success-ink',
+        tone === 'warning' && 'border-warning/25 bg-warning/[0.06] text-foreground',
+        tone === 'neutral' && 'border-border/80 bg-muted/40 text-muted-foreground',
       )}
     >
       {children}

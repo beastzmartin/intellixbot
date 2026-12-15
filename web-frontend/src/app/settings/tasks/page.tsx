@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import Link from 'next/link';
 import {
   Sliders,
   Bell,
@@ -13,7 +12,6 @@ import {
   Timer,
   Clock,
   Columns3,
-  ArrowLeft,
   History,
   CheckCircle2,
   Loader2,
@@ -24,6 +22,8 @@ import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { IconBadge, PageHero, PremiumPage, SegmentedTabs, premiumCard, premiumControl } from '@/components/premium/kit';
+import { cn } from '@/lib/utils';
 import {
   taskSettingsApi,
   WorkspaceTaskSettingsBundle,
@@ -153,63 +153,56 @@ function TasksSettingsInner() {
   };
 
   return (
-    <div className="space-y-6 max-w-6xl">
+    <PremiumPage flush width="max-w-6xl" className="mx-0">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-5">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1.5">
-            <Link href="/settings" className="hover:text-foreground inline-flex items-center gap-1">
-              <ArrowLeft className="w-3.5 h-3.5" /> Settings
-            </Link>
-            <span>/</span>
-            <span className="text-foreground font-medium">
-              {activeWorkspace?.name || 'Workspace'}
-            </span>
-          </div>
-          <h1 className="text-2xl font-extrabold text-foreground tracking-tight flex items-center gap-2.5">
-            <Sliders className="w-6 h-6 text-primary" />
-            <span>Tasks Settings</span>
-          </h1>
-          <p className="text-xs text-muted-foreground mt-1">
-            {manager
-              ? 'Configure task fields, workload rules, approvals, reminders, checklists, time tracking, saved filters and default due times.'
-              : 'Your own defaults for new tasks.'}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {saveState === 'saving' && (
-            <Badge variant="outline" className="gap-1.5 text-xs">
-              <Loader2 className="w-3 h-3 animate-spin" /> Saving...
-            </Badge>
-          )}
-          {saveState === 'saved' && (
-            <Badge role="status" variant="success" className="gap-1.5 text-xs">
-              <CheckCircle2 className="w-3 h-3" /> {statusMessage || 'Saved'}
-            </Badge>
-          )}
-          {saveState === 'error' && (
-            <Badge role="alert" variant="destructive" className="gap-1.5 text-xs">
-              <AlertCircle className="w-3 h-3" /> {statusMessage || 'Save error'}
-            </Badge>
-          )}
-          {manager && (
-            <Button variant="outline" size="sm" onClick={openAuditHistory} className="text-xs gap-1.5">
-              <History className="w-3.5 h-3.5" /> Audit History
-            </Button>
-          )}
-        </div>
-      </div>
+      <PageHero
+        icon={Sliders}
+        crumbs={[{ label: 'Settings', href: '/settings' }, { label: activeWorkspace?.name || 'Workspace' }, { label: 'Tasks settings' }]}
+        title="Tasks settings"
+        description={
+          manager
+            ? 'Configure task fields, workload rules, approvals, reminders, checklists, time tracking, saved filters and default due times.'
+            : 'Your own defaults for new tasks.'
+        }
+        actions={
+          <>
+            {saveState === 'saving' && (
+              <span role="status" className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                <Loader2 className="h-3 w-3 animate-spin" /> Saving…
+              </span>
+            )}
+            {saveState === 'saved' && (
+              <span role="status" className="inline-flex items-center gap-1.5 rounded-full bg-success/10 px-2.5 py-1 text-xs font-medium text-success-ink ring-1 ring-inset ring-success/20">
+                <CheckCircle2 className="h-3 w-3" /> {statusMessage || 'Saved'}
+              </span>
+            )}
+            {saveState === 'error' && (
+              <span role="alert" className="inline-flex items-center gap-1.5 rounded-full bg-destructive/10 px-2.5 py-1 text-xs font-medium text-destructive-ink ring-1 ring-inset ring-destructive/20">
+                <AlertCircle className="h-3 w-3" /> {statusMessage || 'Save error'}
+              </span>
+            )}
+            {manager && (
+              <Button variant="outline" size="sm" onClick={openAuditHistory} className="gap-1.5 text-xs">
+                <History className="h-3.5 w-3.5" strokeWidth={1.75} /> Audit history
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {/* Hierarchy Scope Preview Bar */}
       {manager && shownTab !== 'fields' && shownTab !== 'due-time' && (
-      <div className="p-3.5 rounded-2xl border border-border bg-muted/20 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className={cn(premiumCard, 'flex flex-wrap items-center justify-between gap-3 border-primary/15 bg-primary/[0.025] p-4 text-xs')}>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-foreground">Configuration Context Preview:</span>
+          <span className="inline-flex items-center gap-2 font-semibold text-foreground">
+            <IconBadge icon={Filter} size="sm" />
+            Configuration context preview
+          </span>
           <select
             value={scopeDeptId}
             onChange={(e) => setScopeDeptId(e.target.value)}
-            className="h-8 px-2.5 rounded-lg border border-border bg-card text-foreground"
+            aria-label="Department scope"
+            className={cn(premiumControl, 'h-9 w-auto bg-surface text-xs')}
           >
             <option value="">All Departments (Workspace Default)</option>
             {departments.map((d) => (
@@ -221,7 +214,8 @@ function TasksSettingsInner() {
           <select
             value={scopeProjectId}
             onChange={(e) => setScopeProjectId(e.target.value)}
-            className="h-8 px-2.5 rounded-lg border border-border bg-card text-foreground"
+            aria-label="Project scope"
+            className={cn(premiumControl, 'h-9 w-auto bg-surface text-xs')}
           >
             <option value="">All Projects (Workspace Default)</option>
             {projects.map((p) => (
@@ -257,33 +251,19 @@ function TasksSettingsInner() {
       )}
 
       {/* Navigation Tabs */}
-      <div className="border-b border-border flex space-x-2 overflow-x-auto pb-0.5">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = shownTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              ref={active ? (el) => el?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) : undefined}
-              aria-current={active ? 'page' : undefined}
-              onClick={() => handleTabSelect(tab.id)}
-              className={`py-3 px-3 text-xs font-semibold border-b-2 flex items-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-                active
-                  ? 'border-primary text-primary'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      <SegmentedTabs
+        label="Tasks settings sections"
+        mode="nav"
+        value={shownTab}
+        onChange={(id) => handleTabSelect(id)}
+        items={tabs.map((t) => ({ id: t.id, label: t.label, icon: t.icon }))}
+      />
 
       {/* Active Tab Content */}
       {loading || !bundle || !activeWorkspaceId ? (
-        <div className="py-16 text-center text-xs text-muted-foreground">
-          Loading centralized workspace task settings...
+        <div className={cn(premiumCard, 'flex items-center justify-center gap-2 py-16 text-xs text-muted-foreground')} aria-busy="true">
+          <Loader2 className="h-4 w-4 animate-spin text-primary-ink" />
+          Loading centralized workspace task settings…
         </div>
       ) : (
         <div>
@@ -354,7 +334,7 @@ function TasksSettingsInner() {
               <p className="py-6 text-center text-muted-foreground">No task settings changes logged yet.</p>
             ) : (
               auditLogs.map((log) => (
-                <div key={log.id} className="p-3 rounded-xl border border-border bg-surface space-y-1">
+                <div key={log.id} className="space-y-1 rounded-xl border border-border/70 bg-surface p-3.5 transition-colors hover:bg-muted/30">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <Badge variant="outline" className="text-[10px]">
@@ -375,7 +355,7 @@ function TasksSettingsInner() {
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </PremiumPage>
   );
 }
 

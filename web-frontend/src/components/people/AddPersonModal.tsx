@@ -14,6 +14,8 @@ import { BulkAccountsForm } from './BulkAccountsForm';
 import { CreateAccountForm } from './CreateAccountForm';
 import { Sheet } from './parts';
 import { usePeopleOptions } from './usePeopleOptions';
+import { TONE, type PremiumTone } from '@/components/premium/kit';
+import { cn } from '@/lib/utils';
 
 type Step = 'choose' | 'create' | 'existing' | 'invite' | 'bulk';
 
@@ -67,12 +69,12 @@ function AddPerson(props: AddPersonModalProps) {
   };
   const type = defaultInvitationType ? TYPE_OF[defaultInvitationType] : undefined;
 
-  const METHODS = [
-    { id: 'create' as const, Icon: UserPlus, title: 'Add now', text: 'Only a name and mobile number. No invitation; they can sign in at once.' },
-    { id: 'invite' as const, Icon: MailPlus, title: 'Send invitation', text: 'They sign in or register themselves. Includes shareable links.' },
-    { id: 'existing' as const, Icon: UserCheck, title: 'Add existing user', text: 'Someone who already has an account. Added with their number.' },
+  const METHODS: Array<{ id: Exclude<Step, 'choose'>; Icon: typeof UserPlus; title: string; text: string; tone: PremiumTone; tag?: string }> = [
+    { id: 'create', Icon: UserPlus, title: 'Add now', text: 'Only a name and mobile number. No invitation; they can sign in at once.', tone: 'primary', tag: 'Fastest' },
+    { id: 'invite', Icon: MailPlus, title: 'Send invitation', text: 'They sign in or register themselves. Includes shareable links.', tone: 'info' },
+    { id: 'existing', Icon: UserCheck, title: 'Add existing user', text: 'Someone who already has an account. Added with their number.', tone: 'success' },
     ...(hasPermission('invitation.import')
-      ? [{ id: 'bulk' as const, Icon: FileSpreadsheet, title: 'Add several people', text: 'Type a list or import a CSV, checked before anything is created.' }]
+      ? [{ id: 'bulk' as const, Icon: FileSpreadsheet, title: 'Add several people', text: 'Type a list or import a CSV, checked before anything is created.', tone: 'warning' as const }]
       : []),
   ];
 
@@ -98,7 +100,7 @@ function AddPerson(props: AddPersonModalProps) {
       wide={step !== 'choose'}
     >
       {step === 'choose' ? (
-        <div className="overflow-y-auto p-4">
+        <div className="space-y-2.5 overflow-y-auto p-4 sm:p-5">
           {personal ? (
             <div className="space-y-3 p-2">
               <Notice tone="info">Personal workspaces are private to you. Switch to a team or business workspace to add people.</Notice>
@@ -116,16 +118,24 @@ function AddPerson(props: AddPersonModalProps) {
                 key={m.id}
                 type="button"
                 onClick={() => setStep(m.id)}
-                className="flex w-full items-center gap-4 rounded-xl px-3 py-3.5 text-left hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring"
+                className={cn(
+                  'group relative flex w-full items-center gap-4 overflow-hidden rounded-2xl border border-border/80 bg-surface px-4 py-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)]',
+                  'transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-[0_10px_28px_-10px_rgba(15,23,42,0.14)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none motion-reduce:hover:translate-y-0',
+                  'hover:border-border-strong',
+                )}
               >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                  <m.Icon className="h-5 w-5" aria-hidden />
+                <span aria-hidden className={cn('pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-200 group-hover:opacity-100', TONE[m.tone].wash)} />
+                <span className={cn('relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset', TONE[m.tone].badge)}>
+                  <m.Icon className="h-5 w-5" strokeWidth={1.75} aria-hidden />
                 </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold">{m.title}</span>
-                  <span className="block text-sm text-muted-foreground">{m.text}</span>
+                <span className="relative min-w-0 flex-1">
+                  <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    {m.title}
+                    {m.tag && <span className="rounded-full bg-brand-gradient px-2 py-px text-[10px] font-semibold text-white shadow-sm shadow-indigo-500/25">{m.tag}</span>}
+                  </span>
+                  <span className="mt-0.5 block text-[13px] leading-5 text-muted-foreground">{m.text}</span>
                 </span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                <ChevronRight className="relative h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-foreground" aria-hidden />
               </button>
             ))
           )}

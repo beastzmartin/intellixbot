@@ -3,8 +3,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { User } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { BarChart3, BellRing, FileText, LayoutDashboard, MessagesSquare, Search as SearchIcon, ShieldCheck, User, Wallet, Workflow } from 'lucide-react';
+import { PageHero, PremiumPage, SegmentedTabs, type SegmentItem } from '@/components/premium/kit';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { commandCenterApi, type Overview, type ViewId } from '@/lib/api/command-center.api';
 import { WorkspaceNotificationSettings } from '@/components/settings/WorkspaceNotificationSettings';
@@ -16,15 +16,15 @@ import { TemplatesView } from './TemplatesView';
 import { DeliveriesView } from './DeliveriesView';
 import { AnalyticsView } from './AnalyticsView';
 
-const VIEWS: Array<{ id: ViewId; label: string }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'wallet', label: 'Wallet & Spend' },
-  { id: 'channels', label: 'Messaging Channels' },
-  { id: 'policies', label: 'Notification Policies' },
-  { id: 'automation', label: 'Rules & Automation' },
-  { id: 'templates', label: 'Template Studio' },
-  { id: 'deliveries', label: 'Delivery Explorer' },
-  { id: 'analytics', label: 'Usage & Analytics' },
+const VIEWS: Array<{ id: ViewId; label: string; icon: SegmentItem<ViewId>['icon'] }> = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'wallet', label: 'Wallet & Spend', icon: Wallet },
+  { id: 'channels', label: 'Messaging Channels', icon: MessagesSquare },
+  { id: 'policies', label: 'Notification Policies', icon: ShieldCheck },
+  { id: 'automation', label: 'Rules & Automation', icon: Workflow },
+  { id: 'templates', label: 'Template Studio', icon: FileText },
+  { id: 'deliveries', label: 'Delivery Explorer', icon: SearchIcon },
+  { id: 'analytics', label: 'Usage & Analytics', icon: BarChart3 },
 ];
 
 /**
@@ -85,12 +85,12 @@ export function CommandCenter() {
   );
 
   if (!contextSettled || !activeWorkspaceId) {
-    return <div className="mx-auto max-w-7xl p-6"><LoadingBlock rows={2} /></div>;
+    return <div className="mx-auto max-w-7xl"><LoadingBlock rows={2} /></div>;
   }
 
   if (!canSee) {
     return (
-      <div className="mx-auto max-w-4xl p-6">
+      <div className="mx-auto max-w-4xl">
         <Restricted what="the Notification Command Center" />
       </div>
     );
@@ -109,46 +109,34 @@ export function CommandCenter() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4 p-4 md:p-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-foreground">Notification Command Center</h1>
-          <p className="text-xs text-muted-foreground">Manage alerts, messaging channels, wallet spending and delivery reliability.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Freshness at={overview?.generatedAt ?? null} onRefresh={() => void load()} busy={busy} />
-          <Link href="/account?tab=notifications" className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs text-foreground hover:bg-muted">
-            <User className="h-3.5 w-3.5" aria-hidden />
-            My notification preferences
-          </Link>
-        </div>
-      </header>
+    <PremiumPage flush width="max-w-7xl" className="space-y-5">
+      <PageHero
+        icon={BellRing}
+        crumbs={[{ label: 'Administration' }, { label: 'Notification Command Center' }]}
+        title="Notification Command Center"
+        description="Manage alerts, messaging channels, wallet spending and delivery reliability."
+        actions={
+          <>
+            <Freshness at={overview?.generatedAt ?? null} onRefresh={() => void load()} busy={busy} />
+            <Link href="/account?tab=notifications" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-hover">
+              <User className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+              My notification preferences
+            </Link>
+          </>
+        }
+      />
 
-      <nav aria-label="Command center sections" className="-mx-1 overflow-x-auto">
-        <ul className="flex min-w-max gap-0.5 border-b border-border px-1">
-          {VIEWS.map((v) => {
+      <nav aria-label="Command center sections">
+        <SegmentedTabs
+          label="Command center sections"
+          mode="nav"
+          value={view}
+          onChange={(id) => go(id)}
+          items={VIEWS.map((v) => {
             const enabled = !overview || allowed[v.id];
-            const active = v.id === view;
-            return (
-              <li key={v.id}>
-                <button
-                  type="button"
-                  onClick={() => go(v.id)}
-                  aria-current={active ? 'page' : undefined}
-                  disabled={!enabled}
-                  title={enabled ? undefined : 'Not available for your role'}
-                  className={cn(
-                    '-mb-px border-b-2 px-3 py-2 text-xs font-medium transition-colors',
-                    active ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
-                    !enabled && 'cursor-not-allowed opacity-40 hover:text-muted-foreground',
-                  )}
-                >
-                  {v.label}
-                </button>
-              </li>
-            );
+            return { id: v.id, label: v.label, icon: v.icon, disabled: !enabled, title: enabled ? undefined : 'Not available for your role' };
           })}
-        </ul>
+        />
       </nav>
 
       {!canSee && !overview && !busy ? (
@@ -176,6 +164,6 @@ export function CommandCenter() {
           {view === 'analytics' && <AnalyticsView ws={activeWorkspaceId} />}
         </>
       )}
-    </div>
+    </PremiumPage>
   );
 }

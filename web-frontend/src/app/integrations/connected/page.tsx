@@ -8,6 +8,9 @@ import { BrandMark, InlineNotice, StatusLamp, errorText, statusText, whenLower }
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { integrationsApi, type Connection } from '@/lib/api/integrations.api';
+import { Activity, Cable, CircleCheck, Pause, Play, Plug, Settings2, TriangleAlert, Zap } from 'lucide-react';
+import { EmptyState, PageHero, PremiumPage, Ring, StatCard, gradientCta, premiumCard } from '@/components/premium/kit';
+import { cn } from '@/lib/utils';
 
 const OAUTH_REASON: Record<string, string> = {
   denied: 'You declined the request in Google, so nothing was connected.',
@@ -58,41 +61,48 @@ function Row({
   busy: string | null;
 }) {
   return (
-    <tr className="border-b border-border last:border-0">
-      <td className="py-3 pl-4 pr-3">
-        <button type="button" onClick={onOpen} className="flex items-center gap-3 text-left">
+    <tr className={cn('group transition-colors hover:bg-muted/40', !c.isEnabled && 'opacity-80')}>
+      <td className="py-3.5 pl-5 pr-3">
+        <button type="button" onClick={onOpen} className="flex items-center gap-3 rounded-lg text-left">
           <BrandMark provider={c.providerKey} size={32} />
           <span className="min-w-0">
-            <span className="block truncate text-[13px] font-medium text-foreground hover:underline">{c.name}</span>
+            <span className="block truncate text-[13px] font-semibold text-foreground group-hover:text-primary-ink">{c.name}</span>
             <span className="block truncate text-xs text-muted-foreground">{c.externalAccount || c.providerName}</span>
           </span>
         </button>
       </td>
-      <td className="hidden px-3 py-3 text-xs text-muted-foreground md:table-cell">{c.scope === 'PERSONAL' ? 'Only you' : 'Workspace'}</td>
-      <td className="px-3 py-3">
-        <StatusLamp health={c.health} />
-        <div className="mt-0.5 text-xs text-muted-foreground">{statusText(c.status)}</div>
+      <td className="hidden px-3 py-3.5 md:table-cell">
+        <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset', c.scope === 'PERSONAL' ? 'bg-info/10 text-info-ink ring-info/15' : 'bg-primary/10 text-primary-ink ring-primary/15')}>
+          {c.scope === 'PERSONAL' ? 'Only you' : 'Workspace'}
+        </span>
       </td>
-      <td className="hidden whitespace-nowrap px-3 py-3 text-xs text-muted-foreground lg:table-cell">
+      <td className="px-3 py-3.5">
+        <StatusLamp health={c.health} />
+        <div className="mt-1 text-xs text-muted-foreground">{statusText(c.status)}</div>
+      </td>
+      <td className="hidden whitespace-nowrap px-3 py-3.5 text-xs tabular-nums text-muted-foreground lg:table-cell">
         <div>Checked {whenLower(c.lastCheckedAt)}</div>
         <div>Synced {whenLower(c.lastSyncAt)}</div>
       </td>
-      <td className="hidden max-w-[260px] px-3 py-3 text-xs lg:table-cell">
-        {c.lastError && c.health !== 'HEALTHY' ? <span className="line-clamp-2 text-destructive">{c.lastError}</span> : <span className="text-muted-foreground">—</span>}
+      <td className="hidden max-w-[260px] px-3 py-3.5 text-xs lg:table-cell">
+        {c.lastError && c.health !== 'HEALTHY' ? <span className="line-clamp-2 rounded-lg bg-destructive/[0.05] px-2 py-1 text-destructive-ink">{c.lastError}</span> : <span className="text-muted-foreground">—</span>}
       </td>
-      <td className="py-3 pl-3 pr-4 text-right">
+      <td className="py-3.5 pl-3 pr-5 text-right">
         <div className="flex justify-end gap-1">
           {canConfigure && (
             <>
               <Button size="sm" variant="ghost" loading={busy === `test:${c.id}`} onClick={() => onAction('test')}>
+                {busy !== `test:${c.id}` && <Zap className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />}
                 Test
               </Button>
               <Button size="sm" variant="ghost" loading={busy === `toggle:${c.id}`} onClick={() => onAction('toggle')}>
+                {busy !== `toggle:${c.id}` && (c.isEnabled ? <Pause className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden /> : <Play className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />)}
                 {c.isEnabled ? 'Pause' : 'Resume'}
               </Button>
             </>
           )}
           <Button size="sm" variant="outline" onClick={onOpen}>
+            <Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
             {canConfigure ? 'Manage' : 'Details'}
           </Button>
         </div>
@@ -138,27 +148,36 @@ function ConnectedList() {
   const attention = (connections || []).filter((c) => c.health === 'FAILING' || c.health === 'NEEDS_ATTENTION' || c.health === 'DEGRADED').length;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6">
-      <header>
-        <h1 className="text-xl font-medium tracking-tight text-foreground">Connected</h1>
-        <p className="mt-1 text-[13px] text-muted-foreground">Your personal connections and this workspace&apos;s connections, with their health.</p>
-      </header>
+    <PremiumPage>
+      <PageHero
+        icon={Cable}
+        tone="success"
+        crumbs={[{ label: 'Integrations', href: '/integrations' }, { label: 'Connected' }]}
+        title="Connected"
+        description="Your personal connections and this workspace's connections, with their health."
+        actions={
+          <Link href="/integrations" className={cn('inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium', gradientCta)}>
+            <Plug className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+            Add integration
+          </Link>
+        }
+      />
       <OAuthResult />
       {notice && <InlineNotice tone={notice.tone}>{notice.text}</InlineNotice>}
 
       {connections && connections.length > 0 && (
-        <dl className="grid grid-cols-3 gap-4 sm:max-w-md">
-          {[
-            ['Connections', connections.length],
-            ['Healthy', healthy],
-            ['Need attention', attention],
-          ].map(([k, v]) => (
-            <div key={k as string}>
-              <dt className="text-xs text-muted-foreground">{k}</dt>
-              <dd className="mt-1 font-mono text-xl tabular-nums text-foreground">{v}</dd>
-            </div>
-          ))}
-        </dl>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <StatCard label="Connections" value={connections.length} icon={Activity} tone="primary" hint={`${connections.filter((c) => c.isEnabled).length} running · ${connections.filter((c) => !c.isEnabled).length} paused`} />
+          <StatCard
+            label="Healthy"
+            value={healthy}
+            icon={CircleCheck}
+            tone="success"
+            badge={<Ring value={healthy / connections.length} tone="success" size={34} stroke={4} />}
+            hint={`${Math.round((healthy / connections.length) * 100)}% of connections`}
+          />
+          <StatCard label="Need attention" value={attention} icon={TriangleAlert} tone={attention > 0 ? 'danger' : 'neutral'} hint={attention > 0 ? 'Failing, degraded or needs action' : 'All clear'} />
+        </div>
       )}
 
       {error && !connections ? (
@@ -169,31 +188,34 @@ function ConnectedList() {
           </button>
         </InlineNotice>
       ) : !connections ? (
-        <Skeleton className="h-48 rounded-xl" />
+        <Skeleton className="h-48 rounded-2xl" />
       ) : connections.length === 0 ? (
-        <div className="rounded-xl border border-border px-6 py-12 text-center">
-          <p className="text-sm text-foreground">Nothing connected yet</p>
-          <p className="mx-auto mt-1 max-w-sm text-[13px] text-muted-foreground">Connect Google Calendar to see your deadlines next to your meetings, or set up your workspace&apos;s own email and WhatsApp senders.</p>
-          <Link href="/integrations" className="mt-4 inline-flex h-9 items-center rounded-lg bg-primary px-3.5 text-[13px] font-medium text-primary-foreground hover:bg-primary-hover">
-            Browse integrations
-          </Link>
-        </div>
+        <EmptyState
+          icon={Cable}
+          title="Nothing connected yet"
+          description={<>Connect Google Calendar to see your deadlines next to your meetings, or set up your workspace&apos;s own email and WhatsApp senders.</>}
+          action={
+            <Link href="/integrations" className={cn('inline-flex h-9 items-center rounded-lg px-3.5 text-[13px] font-medium', gradientCta)}>
+              Browse integrations
+            </Link>
+          }
+        />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+        <div className={cn(premiumCard, 'overflow-x-auto')}>
           <table className="w-full min-w-[560px] text-left">
             <thead>
-              <tr className="whitespace-nowrap border-b border-border text-xs text-muted-foreground">
-                <th className="py-2 pl-4 pr-3 font-normal">Connection</th>
-                <th className="hidden px-3 py-2 font-normal md:table-cell">Used by</th>
-                <th className="px-3 py-2 font-normal">Health</th>
-                <th className="hidden px-3 py-2 font-normal lg:table-cell">Activity</th>
-                <th className="hidden px-3 py-2 font-normal lg:table-cell">Last error</th>
-                <th className="py-2 pl-3 pr-4 font-normal">
+              <tr className="whitespace-nowrap border-b border-border/70 bg-muted/30 text-xs text-muted-foreground">
+                <th className="py-2.5 pl-5 pr-3 font-medium">Connection</th>
+                <th className="hidden px-3 py-2.5 font-medium md:table-cell">Used by</th>
+                <th className="px-3 py-2.5 font-medium">Health</th>
+                <th className="hidden px-3 py-2.5 font-medium lg:table-cell">Activity</th>
+                <th className="hidden px-3 py-2.5 font-medium lg:table-cell">Last error</th>
+                <th className="py-2.5 pl-3 pr-5 font-medium">
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-border/60">
               {connections.map((c) => {
                 const catalogItem = catalog?.find((item) => item.key === c.providerKey);
                 const canConfigure = c.scope === 'PERSONAL' ? true : Boolean(catalogItem?.canConfigure);
@@ -214,7 +236,7 @@ function ConnectedList() {
       )}
 
       {open && catalog && connections && ws && <IntegrationDrawer target={open} catalog={catalog} connections={connections} onClose={() => setOpen(null)} onChanged={() => void reload()} />}
-    </div>
+    </PremiumPage>
   );
 }
 

@@ -39,7 +39,15 @@ import { PersonalAccountSecurityPanel } from '@/components/account/PersonalAccou
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
+import { Card as BaseCard, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
+import { HardDrive, Users as UsersIcon } from 'lucide-react';
+import { PageHero, PremiumPage, ProgressTrack, SegmentedTabs, StatCard, gradientCta, premiumCard } from '@/components/premium/kit';
+import { cn } from '@/lib/utils';
+
+/** Settings cards use the shared premium surface. */
+function Card({ className, ...props }: React.ComponentProps<typeof BaseCard>) {
+  return <BaseCard className={cn(premiumCard, className)} {...props} />;
+}
 
 type SettingsTabId =
   | 'profile'
@@ -194,20 +202,20 @@ export default function SettingsPage() {
     !isPersonalWorkspace && isModuleEnabled('integrations') && hasPermission('integrations.manage');
 
   return (
-    <div className={`space-y-6 ${activeTab === 'notifications' ? 'max-w-6xl' : 'max-w-4xl'}`}>
-      <div>
-        <h1 className="text-2xl font-extrabold text-foreground tracking-tight flex items-center space-x-2.5">
-          <Settings className="w-6 h-6 text-primary" />
-          <span>Account & Workspace Settings</span>
-        </h1>
-        <p className="text-xs text-muted-foreground mt-1">
-          Manage your personal profile, appearance preferences, security, and workspace.
-        </p>
-      </div>
+    <PremiumPage flush width={activeTab === 'notifications' ? 'max-w-6xl' : 'max-w-4xl'} className="mx-0">
+      <PageHero
+        icon={Settings}
+        crumbs={[{ label: 'Administration' }, { label: 'Workspace settings' }]}
+        title="Account & workspace settings"
+        description="Manage your personal profile, appearance preferences, security, and workspace."
+      />
 
       {/* Settings Navigation Tabs */}
-      <div className="border-b border-border flex space-x-6 overflow-x-auto">
-        {[
+      <SegmentedTabs
+        label="Settings sections"
+        value={activeTab}
+        onChange={(id) => setActiveTab(id)}
+        items={[
           { id: 'profile', label: 'My Profile', icon: User },
           { id: 'notifications', label: 'Notifications & Quiet Hours', icon: Bell },
           { id: 'appearance', label: 'Appearance', icon: Sun },
@@ -223,23 +231,8 @@ export default function SettingsPage() {
           ...(canSeeOrgBilling || canSeePersonalBilling
             ? [{ id: 'billing', label: isPersonalWorkspace ? 'Plan & Usage' : 'Billing & Plan', icon: CreditCard }]
             : []),
-        ].map((tab) => {
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`py-3 text-xs font-semibold border-b-2 flex items-center space-x-2 transition-colors cursor-pointer shrink-0 ${activeTab === tab.id
-                ? 'border-primary text-primary'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-                }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+        ] as Array<{ id: SettingsTabId; label: string; icon: typeof Settings }>}
+      />
 
       {/* Tab: Profile */}
       {activeTab === 'profile' && (
@@ -248,29 +241,29 @@ export default function SettingsPage() {
           {activeWorkspaceId && isWorkspaceAdmin && (
             <Link
               href="/settings/data-retention"
-              className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-5 hover:bg-surface-hover"
+              className={cn(premiumCard, 'group flex items-center justify-between gap-3 p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-border-strong')}
             >
               <span>
                 <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                  <Database className="h-4 w-4 text-primary" /> Data &amp; retention
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-info/10 text-info-ink ring-1 ring-inset ring-info/15"><Database className="h-3.5 w-3.5" strokeWidth={1.75} /></span> Data &amp; retention
                 </span>
                 <span className="mt-0.5 block text-xs text-muted-foreground">What is kept for 12 months, exports, legal hold</span>
               </span>
-              <ArrowRight className="h-4 w-4 text-muted-foreground" />
+              <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
             </Link>
           )}
           {activeWorkspaceId && hasPermission('task.create') && (
             <Link
               href="/settings/tasks?tab=due-time"
-              className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-5 hover:bg-surface-hover"
+              className={cn(premiumCard, 'group flex items-center justify-between gap-3 p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-border-strong')}
             >
               <span>
                 <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                  <Clock className="h-4 w-4 text-primary" /> Default due time
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary-ink ring-1 ring-inset ring-primary/15"><Clock className="h-3.5 w-3.5" strokeWidth={1.75} /></span> Default due time
                 </span>
                 <span className="mt-0.5 block text-xs text-muted-foreground">When your new tasks are due if you pick only a date</span>
               </span>
-              <ArrowRight className="h-4 w-4 text-muted-foreground" />
+              <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
             </Link>
           )}
         </div>
@@ -281,19 +274,19 @@ export default function SettingsPage() {
         <div className="space-y-4">
           {canManageNotifications && activeWorkspaceId ? (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface p-2">
-                <div className="flex gap-1.5">
+              <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+                <div className="inline-flex min-w-max gap-1 rounded-xl border border-border/60 bg-muted/70 p-1" role="group" aria-label="Notification settings scope">
                   <button
                     onClick={() => setNotifSubView('workspace')}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${notifSubView === 'workspace' ? 'bg-primary text-white' : 'text-muted-foreground hover:text-foreground'
-                      }`}
+                    aria-pressed={notifSubView === 'workspace'}
+                    className={cn('h-8 rounded-lg px-3 text-[13px] font-medium transition-all', notifSubView === 'workspace' ? 'bg-surface text-foreground shadow-[0_1px_3px_rgba(15,23,42,0.08)] ring-1 ring-border/70' : 'text-muted-foreground hover:text-foreground')}
                   >
                     Workspace Notifications Policy
                   </button>
                   <button
                     onClick={() => setNotifSubView('personal')}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${notifSubView === 'personal' ? 'bg-primary text-white' : 'text-muted-foreground hover:text-foreground'
-                      }`}
+                    aria-pressed={notifSubView === 'personal'}
+                    className={cn('h-8 rounded-lg px-3 text-[13px] font-medium transition-all', notifSubView === 'personal' ? 'bg-surface text-foreground shadow-[0_1px_3px_rgba(15,23,42,0.08)] ring-1 ring-border/70' : 'text-muted-foreground hover:text-foreground')}
                   >
                     My Personal Preferences & Quiet Hours
                   </button>
@@ -315,7 +308,7 @@ export default function SettingsPage() {
       {activeTab === 'appearance' && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Appearance & Themes</CardTitle>
+            <CardTitle className="text-[15px] font-semibold">Appearance & Themes</CardTitle>
             <CardDescription>
               Customize how {siteName} looks on your device. Themes adapt immediately without reloading.
             </CardDescription>
@@ -324,10 +317,8 @@ export default function SettingsPage() {
             <div className="grid grid-cols-3 gap-4 max-w-md">
               <button
                 onClick={() => setTheme('light')}
-                className={`p-4 rounded-2xl border text-center transition-all cursor-pointer ${theme === 'light'
-                  ? 'border-primary ring-2 ring-primary/20 bg-primary/5'
-                  : 'border-border bg-surface hover:bg-surface-hover'
-                  }`}
+                aria-pressed={theme === 'light'}
+                className={cn('cursor-pointer rounded-2xl border p-4 text-center transition-all duration-200 hover:-translate-y-0.5', theme === 'light' ? 'border-primary/40 bg-primary/[0.05] ring-2 ring-primary/20 shadow-sm' : 'border-border/80 bg-surface hover:border-border-strong')}
               >
                 <Sun className="w-6 h-6 mx-auto mb-2 text-warning" />
                 <span className="block text-xs font-bold text-foreground">Light</span>
@@ -336,10 +327,8 @@ export default function SettingsPage() {
 
               <button
                 onClick={() => setTheme('dark')}
-                className={`p-4 rounded-2xl border text-center transition-all cursor-pointer ${theme === 'dark'
-                  ? 'border-primary ring-2 ring-primary/20 bg-primary/5'
-                  : 'border-border bg-surface hover:bg-surface-hover'
-                  }`}
+                aria-pressed={theme === 'dark'}
+                className={cn('cursor-pointer rounded-2xl border p-4 text-center transition-all duration-200 hover:-translate-y-0.5', theme === 'dark' ? 'border-primary/40 bg-primary/[0.05] ring-2 ring-primary/20 shadow-sm' : 'border-border/80 bg-surface hover:border-border-strong')}
               >
                 <Moon className="w-6 h-6 mx-auto mb-2 text-primary" />
                 <span className="block text-xs font-bold text-foreground">Dark</span>
@@ -348,10 +337,8 @@ export default function SettingsPage() {
 
               <button
                 onClick={() => setTheme('system')}
-                className={`p-4 rounded-2xl border text-center transition-all cursor-pointer ${theme === 'system'
-                  ? 'border-primary ring-2 ring-primary/20 bg-primary/5'
-                  : 'border-border bg-surface hover:bg-surface-hover'
-                  }`}
+                aria-pressed={theme === 'system'}
+                className={cn('cursor-pointer rounded-2xl border p-4 text-center transition-all duration-200 hover:-translate-y-0.5', theme === 'system' ? 'border-primary/40 bg-primary/[0.05] ring-2 ring-primary/20 shadow-sm' : 'border-border/80 bg-surface hover:border-border-strong')}
               >
                 <Monitor className="w-6 h-6 mx-auto mb-2 text-muted-foreground" />
                 <span className="block text-xs font-bold text-foreground">System</span>
@@ -378,8 +365,8 @@ export default function SettingsPage() {
           {wsStatusMsg && (
             <div
               className={`rounded-xl border p-3 text-xs font-medium ${wsStatusMsg.type === 'success'
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'border-rose-500/30 bg-rose-500/10 text-rose-600'
+                ? 'border-success/20 bg-success/[0.06] text-success-ink'
+                : 'border-destructive/20 bg-destructive/[0.06] text-destructive-ink'
                 }`}
             >
               {wsStatusMsg.text}
@@ -388,7 +375,7 @@ export default function SettingsPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Workspace Profile, Branding & Schedule</CardTitle>
+              <CardTitle className="text-[15px] font-semibold">Workspace Profile, Branding & Schedule</CardTitle>
               <CardDescription>
                 Customize workspace identity, accent color, regional formatting, and working hours for {activeWorkspace?.name || 'this workspace'}.
               </CardDescription>
@@ -607,7 +594,7 @@ export default function SettingsPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base flex items-center gap-2">
+              <CardTitle className="text-[15px] font-semibold flex items-center gap-2">
                 <Sliders className="w-4 h-4 text-primary" />
                 <span>Tasks Settings Engine</span>
               </CardTitle>
@@ -663,8 +650,8 @@ export default function SettingsPage() {
           {wsStatusMsg && (
             <div
               className={`rounded-xl border p-3 text-xs font-medium ${wsStatusMsg.type === 'success'
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'border-rose-500/30 bg-rose-500/10 text-rose-600'
+                ? 'border-success/20 bg-success/[0.06] text-success-ink'
+                : 'border-destructive/20 bg-destructive/[0.06] text-destructive-ink'
                 }`}
             >
               {wsStatusMsg.text}
@@ -712,7 +699,7 @@ export default function SettingsPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Workspace Modules & Features</CardTitle>
+              <CardTitle className="text-[15px] font-semibold">Workspace Modules & Features</CardTitle>
               <CardDescription>
                 Control which sidebar sections and workspace capabilities are visible in {activeWorkspace?.name || 'this workspace'}.
               </CardDescription>
@@ -797,7 +784,7 @@ export default function SettingsPage() {
       {activeTab === 'integrations' && canManageWorkspace && !isPersonalWorkspace && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Your own messaging</CardTitle>
+            <CardTitle className="text-[15px] font-semibold">Your own messaging</CardTitle>
             <CardDescription>
               Send {activeWorkspace?.name || 'this workspace'}&apos;s notifications and invitations through your own WhatsApp API
               or SMTP server. Without them, the platform&apos;s default channels are used.
@@ -843,85 +830,62 @@ export default function SettingsPage() {
 
       {activeTab === 'billing' && canSeeOrgBilling && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Card>
-              <CardHeader className="p-4 pb-1">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  Current Plan
-                </span>
-              </CardHeader>
-              <CardContent className="p-4 pt-1">
-                <div className="text-xl font-extrabold text-foreground">
-                  {subscriptionData?.subscription?.planCode || 'FREE'}
-                </div>
-                <Badge variant="secondary" className="mt-1 text-[10px]">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              label="Current plan"
+              value={subscriptionData?.subscription?.planCode || 'FREE'}
+              icon={CreditCard}
+              tone="primary"
+              badge={
+                <span className="rounded-full bg-success/10 px-2 py-0.5 text-[10px] font-semibold text-success-ink ring-1 ring-inset ring-success/20">
                   {subscriptionData?.subscription?.status || 'ACTIVE'}
-                </Badge>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="p-4 pb-1">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  Seat Capacity
                 </span>
-              </CardHeader>
-              <CardContent className="p-4 pt-1">
-                <div className="text-xl font-extrabold text-foreground">
-                  {subscriptionData?.usage?.activeMembers ?? 1} / {subscriptionData?.usage?.memberLimit ?? 10}
-                </div>
-                <p className="mt-1 text-[11px] text-muted-foreground">
-                  {subscriptionData?.usage?.availableSeats ??
-                    Math.max(
-                      0,
-                      (subscriptionData?.usage?.memberLimit ?? 10) -
-                      (subscriptionData?.usage?.activeMembers ?? 1),
-                    )}{' '}
-                  seat(s) available
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="p-4 pb-1">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  Storage Quota
+              }
+            />
+            <StatCard
+              label="Seat capacity"
+              value={`${subscriptionData?.usage?.activeMembers ?? 1} / ${subscriptionData?.usage?.memberLimit ?? 10}`}
+              icon={UsersIcon}
+              tone="info"
+              hint={
+                <span className="block space-y-1.5">
+                  <ProgressTrack value={(subscriptionData?.usage?.activeMembers ?? 1) / Math.max(1, subscriptionData?.usage?.memberLimit ?? 10)} tone="info" label="Seats used" className="w-28" />
+                  <span className="block">
+                    {subscriptionData?.usage?.availableSeats ??
+                      Math.max(0, (subscriptionData?.usage?.memberLimit ?? 10) - (subscriptionData?.usage?.activeMembers ?? 1))}{' '}
+                    seat(s) available
+                  </span>
                 </span>
-              </CardHeader>
-              <CardContent className="p-4 pt-1">
-                <div className="text-xl font-extrabold text-foreground">
-                  {subscriptionData?.usage?.storageUsedMb ?? 0} MB
-                </div>
-                <p className="mt-1 text-[11px] text-muted-foreground">
-                  of {subscriptionData?.usage?.storageLimitMb ?? 1024} MB limit
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="p-4 pb-1 flex flex-row items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  Workspace Wallet
-                </span>
-                <Wallet className="h-4 w-4 text-primary" />
-              </CardHeader>
-              <CardContent className="p-4 pt-1">
-                <div className="text-xl font-extrabold text-foreground">
-                  {((subscriptionData?.wallet?.balanceCents ?? 0) / 100).toFixed(2)}{' '}
-                  {subscriptionData?.wallet?.currency || wsForm.currency}
-                </div>
-                <p className="mt-1 text-[11px] text-muted-foreground">
-                  Money balance
-                </p>
-              </CardContent>
-            </Card>
+              }
+            />
+            <StatCard
+              label="Storage quota"
+              value={`${subscriptionData?.usage?.storageUsedMb ?? 0} MB`}
+              icon={HardDrive}
+              tone="success"
+              hint={`of ${subscriptionData?.usage?.storageLimitMb ?? 1024} MB limit`}
+            />
+            <StatCard
+              label="Workspace wallet"
+              value={
+                <>
+                  {((subscriptionData?.wallet?.balanceCents ?? 0) / 100).toFixed(2)} <span className="text-base font-semibold text-muted-foreground">{subscriptionData?.wallet?.currency || wsForm.currency}</span>
+                </>
+              }
+              icon={Wallet}
+              tone="warning"
+              hint="Money balance"
+            />
           </div>
           <Link href="/billing">
-            <Button>Open Billing & Subscription</Button>
+            <Button className={gradientCta}>
+              <CreditCard className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+              Open billing &amp; subscription
+            </Button>
           </Link>
         </div>
       )}
-    </div>
+    </PremiumPage>
   );
 }
 

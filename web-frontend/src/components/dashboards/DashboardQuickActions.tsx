@@ -309,9 +309,8 @@ export function DashboardQuickActions({
       {!onNotice && actionMsg && (
         <p
           role="status"
-          className={`text-xs font-medium ${
-            actionMsg.type === 'ok' ? 'text-success-ink' : 'text-destructive-ink'
-          }`}
+          className={`text-xs font-medium ${actionMsg.type === 'ok' ? 'text-success-ink' : 'text-destructive-ink'
+            }`}
         >
           {actionMsg.text}
         </p>

@@ -69,11 +69,18 @@ export function UnifiedApprovalCenterPanel({
       const res = await hrApi.listUnifiedApprovals(workspaceId, { tab, requestType, search: search || undefined });
       setItems(res.items || []);
     } catch (err: any) {
+      setItems([]);
       onError(err?.message || 'Unable to load approval queue.');
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    setDetailId(null);
+    setDetailData(null);
+    setItems([]);
+  }, [workspaceId]);
 
   useEffect(() => {
     loadQueue();
@@ -124,6 +131,12 @@ export function UnifiedApprovalCenterPanel({
       await loadQueue();
     } catch (err: any) {
       onError(err?.message || 'Decision failed.');
+      await loadQueue();
+      if (detailData?.entityKind !== 'VERIFICATION_REVIEW') {
+        await hrApi.getUnifiedApprovalDetail(workspaceId, detailId).then(setDetailData).catch(() => setDetailId(null));
+      } else {
+        setDetailId(null);
+      }
     } finally {
       setBusyAction(false);
     }
@@ -141,6 +154,7 @@ export function UnifiedApprovalCenterPanel({
       await loadQueue();
     } catch (err: any) {
       onError(err?.message || 'Resubmission failed.');
+      await loadQueue();
     } finally {
       setBusyAction(false);
     }

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, RefreshCw, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, RefreshCw, Search, X, type LucideIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -59,12 +59,19 @@ export function useAdmin<T>(path: string | null, opts?: { live?: number }) {
 
 // ---------------------------------------------------------------- Layout
 
-export function PageHeader({ title, hint, actions }: { title: string; hint?: string; actions?: React.ReactNode }) {
+export function PageHeader({ title, hint, actions, icon: Icon }: { title: string; hint?: string; actions?: React.ReactNode; icon?: LucideIcon }) {
   return (
     <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
-      <div className="min-w-0">
-        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
-        {hint && <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{hint}</p>}
+      <div className="flex min-w-0 items-start gap-3.5">
+        {Icon && (
+          <span aria-hidden className="mt-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary-ink shadow-sm ring-1 ring-inset ring-primary/15">
+            <Icon className="h-5 w-5" strokeWidth={1.75} />
+          </span>
+        )}
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+          {hint && <p className="mt-1 max-w-2xl text-[13px] text-muted-foreground">{hint}</p>}
+        </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
@@ -73,11 +80,11 @@ export function PageHeader({ title, hint, actions }: { title: string; hint?: str
 
 export function Panel({ title, hint, actions, children, className }: { title?: string; hint?: string; actions?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
-    <section className={cn('rounded-2xl border border-border bg-surface', className)}>
+    <section className={cn('rounded-2xl border border-border/80 bg-surface/95 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-[0_4px_24px_-4px_rgba(0,0,0,0.3)]', className)}>
       {title && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4">
           <div>
-            <h2 className="text-sm font-semibold">{title}</h2>
+            <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
             {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
           </div>
           {actions}
@@ -92,7 +99,7 @@ export function Stat({ name, value, note, title }: { name: string; value: React.
   return (
     <div className="min-w-0 py-3" title={title}>
       <dt className="text-xs text-muted-foreground">{name}</dt>
-      <dd className="mt-1 truncate text-xl font-semibold tracking-tight">{value}</dd>
+      <dd className="mt-1 truncate text-xl font-bold tabular-nums tracking-tight">{value}</dd>
       {note && <dd className="mt-0.5 text-xs text-muted-foreground">{note}</dd>}
     </div>
   );
@@ -148,8 +155,11 @@ export function Meter({ used, limit, name }: { used: number; limit: number | nul
         </span>
       </div>
       {limit !== null && limit < 1_000_000 && (
-        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={name}>
-          <div className={cn('h-full rounded-full', pct >= 100 ? 'bg-destructive' : pct >= 80 ? 'bg-warning' : 'bg-primary')} style={{ width: `${Math.max(pct, used ? 2 : 0)}%` }} />
+        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={name}>
+          <div
+            className={cn('h-full rounded-full transition-[width] duration-500 ease-out', pct >= 100 ? 'bg-gradient-to-r from-rose-500 to-red-500' : pct >= 80 ? 'bg-gradient-to-r from-amber-400 to-orange-500' : 'bg-gradient-to-r from-indigo-500 to-violet-500')}
+            style={{ width: `${Math.max(pct, used ? 2 : 0)}%` }}
+          />
         </div>
       )}
     </div>
@@ -159,7 +169,7 @@ export function Meter({ used, limit, name }: { used: number; limit: number | nul
 // ------------------------------------------------------------------ Form
 
 const control =
-  'w-full rounded-xl border border-border bg-input px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/30 disabled:opacity-60';
+  'w-full rounded-xl border border-border bg-input px-3 text-sm shadow-[inset_0_1px_2px_rgba(15,23,42,0.04)] outline-none transition-[border-color,box-shadow] duration-150 focus:border-primary focus:ring-4 focus:ring-primary/10 disabled:opacity-60';
 
 export function Field({ name, value, onChange, type = 'text', hint, placeholder, disabled, rows, required }: { name: string; value: string; onChange: (v: string) => void; type?: string; hint?: string; placeholder?: string; disabled?: boolean; rows?: number; required?: boolean }) {
   const id = useId();
@@ -296,19 +306,24 @@ export function Drawer({ title, subtitle, onClose, children }: { title: string; 
 
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: Array<[T, string]>; value: T; onChange: (v: T) => void }) {
   return (
-    <div className="flex gap-1 overflow-x-auto border-b border-border" role="tablist">
-      {tabs.map(([k, l]) => (
-        <button
-          key={k}
-          type="button"
-          role="tab"
-          aria-selected={value === k}
-          onClick={() => onChange(k)}
-          className={cn('whitespace-nowrap border-b-2 px-3 py-2 text-sm', value === k ? 'border-primary font-semibold text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}
-        >
-          {l}
-        </button>
-      ))}
+    <div className="-mx-1 overflow-x-auto px-1">
+      <div className="inline-flex min-w-max items-center gap-1 rounded-xl border border-border/60 bg-muted/70 p-1" role="tablist">
+        {tabs.map(([k, l]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={value === k}
+            onClick={() => onChange(k)}
+            className={cn(
+              'h-8 whitespace-nowrap rounded-lg px-3 text-[13px] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              value === k ? 'bg-surface text-foreground shadow-[0_1px_3px_rgba(15,23,42,0.08)] ring-1 ring-border/70' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

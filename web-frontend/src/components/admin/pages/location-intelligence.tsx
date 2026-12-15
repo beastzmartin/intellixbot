@@ -8,6 +8,8 @@ import { platformLocationApi } from '@/lib/location-intel/api';
 
 const bytes = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} kB`);
 
+const limitOrNull = (v: string) => (v.trim() === '' ? null : Number(v));
+
 /** Platform controls for Location Intelligence: availability, workspace access, providers, usage and health. */
 export function LocationIntelligenceAdminPage() {
   const me = useAdminAccess() as any;
@@ -38,6 +40,11 @@ export function LocationIntelligenceAdminPage() {
       googleMapId: d.googleMapId ?? '',
       googlePlacesDailyLimit: String(d.googlePlacesDailyLimit ?? 1000),
       googleRoutesDailyLimit: String(d.googleRoutesDailyLimit ?? 500),
+      // Empty: a quarter of a week of the platform limit. Missing from the answer: the server has no workspace limits yet.
+      workspaceLimits: 'geocodingWorkspaceWeeklyLimit' in d,
+      googlePlacesWorkspaceWeeklyLimit: String(d.googlePlacesWorkspaceWeeklyLimit ?? ''),
+      googleRoutesWorkspaceWeeklyLimit: String(d.googleRoutesWorkspaceWeeklyLimit ?? ''),
+      geocodingWorkspaceWeeklyLimit: String(d.geocodingWorkspaceWeeklyLimit ?? ''),
     });
   }, [cfg.data]);
 
@@ -95,6 +102,12 @@ export function LocationIntelligenceAdminPage() {
                     <div className="grid grid-cols-2 gap-4">
                       <Field name="Place searches per day" type="number" value={prov.googlePlacesDailyLimit} disabled={!can('integrations.manage')} onChange={(v) => setProv({ ...prov, googlePlacesDailyLimit: v })} />
                       <Field name="Estimated routes per day" type="number" value={prov.googleRoutesDailyLimit} disabled={!can('integrations.manage')} onChange={(v) => setProv({ ...prov, googleRoutesDailyLimit: v })} />
+                      {prov.workspaceLimits && (
+                        <>
+                          <Field name="Place searches per workspace, per week" type="number" value={prov.googlePlacesWorkspaceWeeklyLimit} placeholder="A quarter of a week’s total" disabled={!can('integrations.manage')} onChange={(v) => setProv({ ...prov, googlePlacesWorkspaceWeeklyLimit: v })} hint="Resets Monday 00:00 UTC, so that one workspace cannot use up everybody’s searches" />
+                          <Field name="Estimated routes per workspace, per week" type="number" value={prov.googleRoutesWorkspaceWeeklyLimit} placeholder="A quarter of a week’s total" disabled={!can('integrations.manage')} onChange={(v) => setProv({ ...prov, googleRoutesWorkspaceWeeklyLimit: v })} />
+                        </>
+                      )}
                     </div>
                     <p className="text-xs text-muted-foreground">If Google cannot load, maps fall back to the XYZ tiles below when they are set.</p>
                   </>
@@ -113,6 +126,9 @@ export function LocationIntelligenceAdminPage() {
                   </>
                 )}
                 <Field name="Address lookups per day" type="number" value={prov.geocodingDailyLimit} disabled={!can('integrations.manage')} onChange={(v) => setProv({ ...prov, geocodingDailyLimit: v })} hint="Lookups stop for the day at this limit; results are cached" />
+                {prov.workspaceLimits && (
+                  <Field name="Address lookups per workspace, per week" type="number" value={prov.geocodingWorkspaceWeeklyLimit} placeholder="A quarter of a week’s total" disabled={!can('integrations.manage')} onChange={(v) => setProv({ ...prov, geocodingWorkspaceWeeklyLimit: v })} hint="Resets Monday 00:00 UTC. Leave empty for a quarter of a week’s total" />
+                )}
                 {can('integrations.manage') && (
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
@@ -129,6 +145,13 @@ export function LocationIntelligenceAdminPage() {
                               googleMapId: prov.googleMapId || null,
                               googlePlacesDailyLimit: Number(prov.googlePlacesDailyLimit),
                               googleRoutesDailyLimit: Number(prov.googleRoutesDailyLimit),
+                              ...(prov.workspaceLimits
+                                ? {
+                                    googlePlacesWorkspaceWeeklyLimit: limitOrNull(prov.googlePlacesWorkspaceWeeklyLimit),
+                                    googleRoutesWorkspaceWeeklyLimit: limitOrNull(prov.googleRoutesWorkspaceWeeklyLimit),
+                                    geocodingWorkspaceWeeklyLimit: limitOrNull(prov.geocodingWorkspaceWeeklyLimit),
+                                  }
+                                : {}),
                               ...(apiKey ? { geocodingApiKey: apiKey } : {}),
                             }).then(() => setApiKey('')),
                           'Providers saved',

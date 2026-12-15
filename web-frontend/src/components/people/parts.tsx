@@ -190,13 +190,14 @@ export function Sheet({
         onClose();
       }}
       className={cn(
-        'fixed inset-0 m-auto flex max-h-[92vh] w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-2xl border border-border bg-surface p-0 text-foreground shadow-2xl backdrop:bg-black/50',
+        'fixed inset-0 m-auto flex max-h-[92vh] w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-2xl border border-border/80 bg-surface p-0 text-foreground shadow-[0_24px_64px_-16px_rgba(15,23,42,0.35),0_2px_6px_rgba(15,23,42,0.06)] backdrop:bg-slate-950/45 backdrop:backdrop-blur-[2px]',
         wide ? 'max-w-4xl' : 'max-w-2xl',
       )}
     >
-      <header className="flex items-start justify-between gap-4 border-b border-border px-6 py-4">
+      <header className="relative flex items-start justify-between gap-4 border-b border-border/70 bg-gradient-to-b from-primary/[0.04] to-transparent px-6 py-4">
+        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-brand-gradient opacity-80" />
         <div className="min-w-0">
-          <h2 className="text-lg font-bold tracking-tight">{title}</h2>
+          <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
           {subtitle && <div className="mt-0.5 text-sm text-muted-foreground">{subtitle}</div>}
         </div>
         <button

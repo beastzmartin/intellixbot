@@ -36,7 +36,8 @@ import { TaskDetailDrawer } from '@/components/tasks/TaskDetailDrawer';
 import { cn } from '@/lib/utils';
 
 export default function ActivityFeedPage() {
-  const { activeWorkspaceId } = useWorkspace();
+  const { activeWorkspaceId, hasPermission, hasResolvedContext } = useWorkspace();
+  const canExport = hasResolvedContext && hasPermission('audit.export');
 
   // Feed State
   const [activities, setActivities] = useState<ActivityFeedItem[]>([]);
@@ -345,16 +346,18 @@ export default function ActivityFeedPage() {
                 )}
               </Button>
 
-              {/* Export Modal Trigger */}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setIsExportModalOpen(true)}
-                className="text-xs gap-1.5 h-9"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Export</span>
-              </Button>
+              {/* Export Modal Trigger. Reading the feed does not include downloading it. */}
+              {canExport && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsExportModalOpen(true)}
+                  className="text-xs gap-1.5 h-9"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Export</span>
+                </Button>
+              )}
             </div>
           </div>
 
