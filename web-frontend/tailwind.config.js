@@ -90,7 +90,7 @@ module.exports = {
       },
       backgroundImage: {
         // Indigo to violet: the primary action and the active sidebar item
-        'brand-gradient': 'linear-gradient(90deg, #4F46E5, #7C3AED)',
+        'brand-gradient': 'linear-gradient(135deg, #6366F1 0%, #8B5CF6 100%)',
       },
       boxShadow: {
         card: 'var(--shadow-card)',

@@ -57,7 +57,7 @@ export function DashboardMetricCard({
     <Card
       data-widget-id={widgetId}
       className={cn(
-        'h-full rounded-xl border border-border bg-surface shadow-card transition-colors duration-150 ease-unslop',
+        'h-full rounded-2xl border border-slate-200/75 bg-surface/95 shadow-card transition-colors duration-150 ease-unslop dark:border-border',
         interactive && 'hover:border-border-strong hover:bg-surface-hover/40 cursor-pointer group',
       )}
     >
@@ -118,6 +118,7 @@ export function DashboardSection({
   actionHref,
   actionLabel = 'View all',
   headerRight,
+  footer,
   widgetId,
   className,
   isEmpty,
@@ -134,6 +135,7 @@ export function DashboardSection({
   actionHref?: string;
   actionLabel?: string;
   headerRight?: React.ReactNode;
+  footer?: React.ReactNode;
   widgetId?: string;
   className?: string;
   isEmpty?: boolean;
@@ -143,57 +145,76 @@ export function DashboardSection({
   error?: string | null;
   children?: React.ReactNode;
 }) {
+  const { hasPermission } = useWorkspace();
+  const safeActionHref =
+    actionHref && canOpenRoute(actionHref, hasPermission) ? actionHref : undefined;
+
   return (
     <Card
       data-widget-id={widgetId}
-      className={cn('rounded-[14px] border border-border bg-surface shadow-card flex flex-col', className)}
+      className={cn(
+        'flex h-full flex-col rounded-2xl border border-slate-200/75 bg-surface/95 backdrop-blur-[2px] shadow-card dark:border-border',
+        className,
+      )}
     >
-      <CardHeader className="px-5 py-3.5 border-b border-border flex flex-row items-center justify-between gap-3">
-        <div className="min-w-0">
-          <CardTitle className="text-sm font-medium text-foreground flex items-center gap-2">
-            {Icon && (
-              <Icon className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-hidden />
-            )}
-            <span className="truncate">{title}</span>
-            {badgeText !== undefined && badgeText !== null && (
-              <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                {badgeText}
-              </span>
-            )}
-          </CardTitle>
-          {description && (
-            <CardDescription className="text-xs text-muted-foreground truncate mt-0.5">
-              {description}
-            </CardDescription>
-          )}
-        </div>
-        <div className="flex items-center gap-2.5 shrink-0">
-          {headerRight}
-          {actionHref && (
-            <Link
-              href={actionHref}
-              className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+      <CardHeader className="flex flex-row items-start justify-between gap-3 border-b border-border-subtle px-5 py-3.5">
+        <div className="flex min-w-0 items-start gap-2.5">
+          {Icon && (
+            <span
+              aria-hidden="true"
+              className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/60 text-primary-ink"
             >
-              <span>{actionLabel}</span>
-              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />
+              <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </span>
+          )}
+          <div className="min-w-0">
+            <CardTitle className="flex items-center gap-2 text-[15px] font-semibold leading-snug tracking-[-0.01em] text-foreground">
+              <span className="truncate">{title}</span>
+              {badgeText !== undefined && badgeText !== null && (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-border/80 bg-muted/70 px-1.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
+                  {badgeText}
+                </span>
+              )}
+            </CardTitle>
+            {description && (
+              <CardDescription className="mt-0.5 truncate text-xs leading-normal text-muted-foreground">
+                {description}
+              </CardDescription>
+            )}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2 pt-0.5">
+          {headerRight}
+          {safeActionHref && (
+            <Link
+              href={safeActionHref}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-primary-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="whitespace-nowrap">{actionLabel}</span>
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden />
             </Link>
           )}
         </div>
       </CardHeader>
-      <CardContent className="p-5 flex-1">
-        {error ? (
-          <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive-ink flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-            <span>{error}</span>
-          </div>
-        ) : isEmpty ? (
-          <div className="rounded-lg border border-dashed border-border py-8 px-4 text-center space-y-1">
-            <p className="text-xs font-medium text-foreground">{emptyTitle}</p>
-            <p className="text-xs text-muted-foreground max-w-sm mx-auto">{emptyDescription}</p>
-            {emptyAction && <div className="pt-2">{emptyAction}</div>}
-          </div>
-        ) : (
-          children
+      <CardContent className="flex flex-1 flex-col p-5">
+        <div className="flex-1">
+          {error ? (
+            <div className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive-ink">
+              <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+              <span>{error}</span>
+            </div>
+          ) : isEmpty ? (
+            <div className="space-y-1.5 rounded-xl border border-dashed border-border bg-muted/20 px-4 py-8 text-center">
+              <p className="text-xs font-medium text-foreground">{emptyTitle}</p>
+              <p className="mx-auto max-w-sm text-xs text-muted-foreground">{emptyDescription}</p>
+              {emptyAction && <div className="pt-2">{emptyAction}</div>}
+            </div>
+          ) : (
+            children
+          )}
+        </div>
+        {footer && (
+          <div className="mt-4 border-t border-border-subtle pt-3.5">{footer}</div>
         )}
       </CardContent>
     </Card>
@@ -236,16 +257,16 @@ export function DashboardLoadingGrid() {
     <div className="space-y-4" aria-busy="true" aria-label="Loading dashboard">
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4 xl:gap-4">
         {[1, 2, 3, 4].map((i) => (
-          <Skeleton key={i} className="h-[104px] sm:h-[116px] w-full rounded-[14px]" />
+          <Skeleton key={i} className="h-[104px] sm:h-[116px] w-full rounded-2xl" />
         ))}
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <Skeleton className="h-72 lg:col-span-8 rounded-[14px]" />
-        <Skeleton className="h-72 lg:col-span-4 rounded-[14px]" />
+        <Skeleton className="h-72 lg:col-span-8 rounded-2xl" />
+        <Skeleton className="h-72 lg:col-span-4 rounded-2xl" />
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Skeleton className="h-60 rounded-[14px]" />
-        <Skeleton className="h-60 rounded-[14px]" />
+        <Skeleton className="h-60 rounded-2xl" />
+        <Skeleton className="h-60 rounded-2xl" />
       </div>
     </div>
   );

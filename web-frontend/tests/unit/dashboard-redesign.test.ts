@@ -12,6 +12,7 @@ const DASHBOARD_UI_FILES = [
   'app/dashboard/page.tsx',
   'app/dashboard/loading.tsx',
   'components/dashboards/DashboardKpiCards.tsx',
+  'components/dashboards/DashboardOperationalWidgets.tsx',
   'components/dashboards/DashboardViewSwitcher.tsx',
   'components/dashboards/DashboardQuickActions.tsx',
   'components/dashboards/DashboardFilterBar.tsx',
@@ -21,6 +22,7 @@ const DASHBOARD_UI_FILES = [
   'components/dashboards/DashboardCharts.tsx',
   'components/reports/ReportCharts.tsx',
   'components/attendance/command-center/CommandCenterKpisWidget.tsx',
+  'components/layout/Header.tsx',
   'components/ui/Badge.tsx',
 ];
 
@@ -39,6 +41,7 @@ describe('Dashboard redesign tokens, contrast & structure', () => {
 
     for (const file of [
       'app/dashboard/page.tsx',
+      'components/dashboards/DashboardOperationalWidgets.tsx',
       'components/dashboards/DashboardQuickActions.tsx',
       'components/dashboards/DashboardWidgetShell.tsx',
       'components/dashboards/SmartActionCenterWidget.tsx',
@@ -121,9 +124,12 @@ describe('Dashboard redesign tokens, contrast & structure', () => {
     assert.match(src('app/dashboard/loading.tsx'), /DashboardPageSkeleton/);
   });
 
-  it('adds interactive hover/focus readouts on DistributionDonut and AttendanceDailyTrendBars', () => {
+  it('adds interactive spline area trend chart, multi-layered donut breakdown, and operational bento widgets', () => {
     const reportCharts = src('components/reports/ReportCharts.tsx');
-    assert.match(reportCharts, /DistributionDonut/);
+    assert.match(reportCharts, /VelocityTrendChart/);
+    assert.match(reportCharts, /buildSmoothSpline/);
+    assert.match(reportCharts, /Total Volume/);
+    assert.match(reportCharts, /strokeLinecap="round"/);
     assert.match(reportCharts, /onMouseEnter/);
     assert.match(reportCharts, /onFocus/);
 
@@ -131,6 +137,15 @@ describe('Dashboard redesign tokens, contrast & structure', () => {
     assert.match(dashCharts, /AttendanceDailyTrendBars/);
     assert.match(dashCharts, /StatusPill/);
     assert.match(dashCharts, /projectHealthToken/);
+
+    const opsWidgets = src('components/dashboards/DashboardOperationalWidgets.tsx');
+    assert.match(opsWidgets, /grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4/);
+    assert.match(opsWidgets, /CircularProgressRing/);
+    assert.match(opsWidgets, /Create Project/);
+    assert.match(opsWidgets, /TeamWorkloadWidget/);
+    assert.match(opsWidgets, /ApprovalReviewQueueWidget/);
+    assert.match(opsWidgets, /OperationsHealthWidget/);
+    assert.match(opsWidgets, /RecentActivityFeedWidget/);
   });
 });
 

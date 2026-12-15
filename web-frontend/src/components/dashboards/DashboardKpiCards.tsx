@@ -105,7 +105,7 @@ export function DashboardKpiCard({
       : value;
 
   const shell = cn(
-    'group relative flex min-w-0 sm:min-h-[116px] flex-col overflow-hidden rounded-[14px] border bg-surface bg-gradient-to-br to-transparent px-4 pb-4 pt-3.5 text-left shadow-card',
+    'group relative flex min-w-0 sm:min-h-[116px] flex-col overflow-hidden rounded-[14px] border bg-surface/95 bg-gradient-to-br to-transparent px-4 pb-4 pt-3.5 text-left shadow-card',
     tone.card,
   );
 

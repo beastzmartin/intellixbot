@@ -51,7 +51,7 @@ const ROUTE_TITLES: Array<{ prefix: string; label: string }> = [
 
 /** Shared sizing for every icon-only header control: 36px target, visible focus ring. */
 const ICON_BUTTON =
-  'relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer';
+  'relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-all duration-150 hover:bg-surface-hover hover:text-foreground active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer';
 
 export function Header({
   sidebarCollapsed,
@@ -194,8 +194,8 @@ export function Header({
     <>
       <header
         className={cn(
-          'sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border bg-surface px-3 transition-shadow duration-200 sm:gap-3 sm:px-4 md:h-16 md:px-6',
-          scrolled && 'shadow-sm',
+          'sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-slate-200/75 bg-surface/90 px-3 backdrop-blur-md transition-shadow duration-200 dark:border-border sm:gap-3 sm:px-5 md:h-[60px] lg:px-7',
+          scrolled && 'shadow-[0_4px_20px_-4px_rgba(15,23,42,0.06)] dark:shadow-sm',
         )}
       >
         {/* Left: navigation triggers, brand and location */}
@@ -297,8 +297,8 @@ export function Header({
             onClick={onOpenCommandPalette}
             aria-label="Search workspace (Command K)"
             className={cn(
-              'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors duration-150 hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer',
-              'md:w-40 md:justify-between md:px-2.5 lg:w-52 xl:w-64',
+              'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-muted/45 text-muted-foreground transition-all duration-150 hover:border-border-strong hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer',
+              'md:w-44 md:justify-between md:px-2.5 lg:w-56 xl:w-64',
             )}
           >
             <span className="flex min-w-0 items-center gap-2 text-xs">
@@ -321,7 +321,7 @@ export function Header({
                 aria-label="My work"
                 className={cn(
                   ICON_BUTTON,
-                  'hidden border border-border bg-surface text-foreground hover:border-border-strong md:inline-flex xl:w-auto xl:gap-1.5 xl:px-3 xl:text-xs xl:font-medium',
+                  'hidden border border-border/80 bg-surface text-foreground hover:border-border-strong hover:bg-surface-hover md:inline-flex xl:w-auto xl:gap-1.5 xl:px-3 xl:text-xs xl:font-medium',
                 )}
               >
                 <Layers className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden />

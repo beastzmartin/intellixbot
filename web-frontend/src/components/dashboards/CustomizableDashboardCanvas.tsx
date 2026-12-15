@@ -24,7 +24,6 @@ import {
   Lightbulb,
   LogIn,
   LogOut,
-  ShieldAlert,
   Sliders,
   Square,
   Target,
@@ -73,10 +72,17 @@ import {
   DashboardUnavailableBanner,
 } from './DashboardWidgetShell';
 import {
+  ApprovalReviewQueueWidget,
+  DepartmentOverviewWidget,
+  OperationsHealthWidget,
+  ProjectHealthWidget,
+  RecentActivityFeedWidget,
+  TeamWorkloadWidget,
+} from './DashboardOperationalWidgets';
+import {
   AttendanceDailyTrendBars,
   DistributionDonut,
   HorizontalComparisonBars,
-  ProjectHealthPill,
   VelocityTrendChart,
 } from './DashboardCharts';
 import { SmartActionCenterWidget } from './SmartActionCenterWidget';
@@ -143,13 +149,6 @@ const ATTENDANCE_STATUS_TONE: Record<string, { label: string; tone: Tone }> = {
   ON_LEAVE: { label: 'On leave', tone: 'info' },
   HALF_DAY: { label: 'Half day', tone: 'warning' },
   NOT_CHECKED_IN: { label: 'Not checked in', tone: 'neutral' },
-};
-
-const LOAD_BAND_TONE: Record<string, { label: string; tone: Tone }> = {
-  HIGH: { label: 'High', tone: 'danger' },
-  BUSY: { label: 'Busy', tone: 'warning' },
-  BALANCED: { label: 'Balanced', tone: 'success' },
-  FREE: { label: 'Free', tone: 'info' },
 };
 
 function WidgetTaskRow({
@@ -942,7 +941,7 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="status_distribution"
-          title={customTitle || 'Task Status Distribution'}
+          title={customTitle || 'Task Status Breakdown'}
           description="Deduplicated live task counts"
           icon={Activity}
         >
@@ -952,6 +951,14 @@ function RenderedDashboardWidget({
               value: st.count,
               color: st.color,
             }))}
+            centerLabel="Total Tasks"
+            secondaryMetric={{
+              label: 'Success Rate',
+              value:
+                s.completionRate !== null && s.completionRate !== undefined
+                  ? `${Math.round(Number(s.completionRate))}%`
+                  : '—',
+            }}
           />
         </DashboardSection>
       );
@@ -998,98 +1005,24 @@ function RenderedDashboardWidget({
 
     case 'department_performance':
       return (
-        <DashboardSection
-          widgetId="department_performance"
-          title={customTitle || 'Department overview'}
-          description="Authorized departments, headcounts, and completion progress"
-          icon={Building2}
-          badgeText={(sec.departments || sec.managedDepartments || []).length}
-          actionHref="/departments"
-          isEmpty={!(sec.departments || sec.managedDepartments)?.length}
-          emptyTitle="No departments configured"
-        >
-          <div className="-mx-1 divide-y divide-border-subtle">
-            {(sec.departments || sec.managedDepartments || []).slice(0, Number(cfg.maxItems || 6)).map((dept: any) => (
-              <Link
-                key={dept.id}
-                href={`/departments/${dept.id}`}
-                className="block px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150 space-y-1.5"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-foreground truncate">{dept.name}</p>
-                    <p className="text-[11px] text-muted-foreground tabular-nums">
-                      {dept.headName ? `Head: ${dept.headName} · ` : ''}
-                      {dept.activeMembers} member{dept.activeMembers === 1 ? '' : 's'} · {dept.assignedTasks} tasks
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {dept.overdueTasks > 0 && (
-                      <span className="text-[11px] font-medium tabular-nums text-destructive-ink">
-                        {dept.overdueTasks} overdue
-                      </span>
-                    )}
-                    <span className="text-xs font-mono tabular-nums font-medium text-foreground">
-                      {dept.completionRate !== null && dept.completionRate !== undefined
-                        ? `${Math.round(dept.completionRate)}%`
-                        : '—'}
-                    </span>
-                  </div>
-                </div>
-                <ProgressBar
-                  value={dept.completionRate}
-                  tone={completionTone(dept.completionRate)}
-                  showValue={false}
-                  label={`${dept.name} completion`}
-                />
-              </Link>
-            ))}
-          </div>
-        </DashboardSection>
+        <DepartmentOverviewWidget
+          departments={sec.departments || sec.managedDepartments || []}
+          workloadRows={charts.workloadDistribution || sec.teamWorkload || []}
+          customTitle={customTitle}
+          maxItems={Number(cfg.maxItems || 8)}
+        />
       );
 
     case 'project_health_list': {
       const list = sec.projects || sec.projectSummaries || sec.personalProjects || [];
       return (
-        <DashboardSection
-          widgetId="project_health_list"
-          title={customTitle || 'Active projects & health'}
-          description="Progress and deadline status across projects"
-          icon={FolderKanban}
-          badgeText={list.length}
-          actionHref="/projects"
-          isEmpty={list.length === 0}
-          emptyTitle="No active projects"
-        >
-          <div className="-mx-1 divide-y divide-border-subtle">
-            {list.slice(0, Number(cfg.maxItems || 6)).map((proj: any) => {
-              const pct = Math.max(0, Math.min(100, Math.round(proj.progress || 0)));
-              return (
-                <Link
-                  key={proj.id}
-                  href={`/projects/${proj.id}`}
-                  className="block px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-foreground truncate">{proj.name}</span>
-                    <ProjectHealthPill health={proj.health} />
-                  </div>
-                  <p className="text-[11px] text-muted-foreground tabular-nums">
-                    {proj.completedTasks}/{proj.totalTasks} tasks
-                    {proj.overdueTasks > 0 && (
-                      <span className="ml-2 text-destructive-ink">{proj.overdueTasks} overdue</span>
-                    )}
-                  </p>
-                  <ProgressBar
-                    value={pct}
-                    tone={pct === 100 ? 'success' : undefined}
-                    label={`${proj.name} progress`}
-                  />
-                </Link>
-              );
-            })}
-          </div>
-        </DashboardSection>
+        <ProjectHealthWidget
+          projects={list}
+          workspaceId={workspaceId}
+          customTitle={customTitle}
+          maxItems={Number(cfg.maxItems || 6)}
+          onMutated={onRefresh}
+        />
       );
     }
 
@@ -1159,71 +1092,11 @@ function RenderedDashboardWidget({
     case 'team_workload_table': {
       const rows = sec.teamWorkload || sec.projectTeamWorkload || charts.workloadDistribution || [];
       return (
-        <DashboardSection
-          widgetId="team_workload_table"
-          title={customTitle || 'Team member workload'}
-          description="Active assigned workload and due commitments"
-          icon={Users}
-          actionHref="/workload"
-          isEmpty={rows.length === 0}
-          emptyTitle="No workload records in scope"
-        >
-          <div className="-mx-5 -mb-5 overflow-x-auto rounded-b-[14px]">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-border bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground dark:bg-canvas">
-                  <th className="py-2.5 pl-5 pr-3">Member</th>
-                  <th className="px-3 py-2.5 text-right">Active</th>
-                  <th className="px-3 py-2.5 text-right">Overdue</th>
-                  <th className="py-2.5 pl-3 pr-5 text-right">Load</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.slice(0, Number(cfg.maxItems || 8)).map((m: any) => {
-                  const band = LOAD_BAND_TONE[(m.loadBand || '').toUpperCase()] || {
-                    label: m.loadBand ? m.loadBand.charAt(0) + m.loadBand.slice(1).toLowerCase() : 'Normal',
-                    tone: 'neutral' as Tone,
-                  };
-                  return (
-                    <tr
-                      key={m.userId}
-                      className="border-b border-border-subtle transition-colors duration-150 last:border-b-0 hover:bg-slate-50 dark:hover:bg-surface-hover"
-                    >
-                      <td className="py-2.5 pl-5 pr-3">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Tooltip label={m.designation ? `${m.name} · ${m.designation}` : m.name} side="top">
-                            <span className="inline-flex shrink-0 rounded-full">
-                              <Avatar name={m.name} src={m.avatarUrl} size="sm" />
-                            </span>
-                          </Tooltip>
-                          <div className="min-w-0">
-                            <p className="font-medium text-foreground truncate">{m.name}</p>
-                            {m.designation && (
-                              <p className="text-[11px] text-muted-foreground truncate">{m.designation}</p>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums font-medium text-foreground">
-                        {m.activeTasks ?? 0}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                        {(m.overdueTasks || 0) > 0 ? (
-                          <span className="font-semibold text-destructive-ink">{m.overdueTasks}</span>
-                        ) : (
-                          <span className="text-muted-foreground">0</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 pl-3 pr-5 text-right">
-                        <StatusPill tone={band.tone} label={band.label} />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </DashboardSection>
+        <TeamWorkloadWidget
+          rows={rows}
+          customTitle={customTitle}
+          maxItems={Number(cfg.maxItems || 8)}
+        />
       );
     }
 
@@ -1307,94 +1180,29 @@ function RenderedDashboardWidget({
       const approvals = sec.approvalsQueue || sec.pendingApprovals || sec.pendingInternalApprovals || [];
       const proofs = sec.checklistReviewQueue || [];
       return (
-        <DashboardSection
-          widgetId="approval_review_queue"
-          title={customTitle || 'Pending Approvals & Proof Queue'}
-          icon={FileCheck2}
-          actionHref="/approvals"
-          isEmpty={approvals.length === 0 && proofs.length === 0}
-          emptyTitle="No pending approvals"
-        >
-          <div className="-mx-1 divide-y divide-border-subtle">
-            {approvals.slice(0, Number(cfg.maxItems || 6)).map((a: any) => (
-              <Link
-                key={a.id}
-                href="/approvals"
-                className="flex items-center justify-between gap-2 px-1 py-2.5 rounded-md hover:bg-surface-hover text-xs transition-colors"
-              >
-                <span className="font-medium text-foreground truncate">{a.title || `${a.entityType} Review`}</span>
-                <Badge variant="warning" className="text-[10px] shrink-0">
-                  {a.status}
-                </Badge>
-              </Link>
-            ))}
-            {proofs.slice(0, 4).map((sub: any) => (
-              <Link
-                key={sub.id}
-                href="/checklists"
-                className="flex items-center justify-between gap-2 px-1 py-2.5 rounded-md hover:bg-surface-hover text-xs transition-colors"
-              >
-                <span className="font-medium text-foreground truncate">
-                  Proof: {sub.checklistItem?.title || sub.task?.title}
-                </span>
-                <Badge variant="default" className="text-[10px] shrink-0">
-                  {sub.status}
-                </Badge>
-              </Link>
-            ))}
-          </div>
-        </DashboardSection>
+        <ApprovalReviewQueueWidget
+          approvals={approvals}
+          proofs={proofs}
+          customTitle={customTitle}
+          maxItems={Number(cfg.maxItems || 6)}
+          onOpenTask={onOpenTask}
+          onMutated={onRefresh}
+        />
       );
     }
 
     case 'operations_health':
       return (
-        <DashboardSection
-          widgetId="operations_health"
-          title={customTitle || 'Operations & Integrations Health'}
-          description={filterHint || 'Messaging integrations and plan governance'}
-          icon={Zap}
-        >
-          <div className="space-y-3 text-xs">
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="p-3 rounded-lg border border-border bg-background/50">
-                <p className="text-[11px] text-muted-foreground font-medium">WhatsApp / Email</p>
-                <p className="font-medium text-foreground mt-1 font-mono">
-                  WA: {sec.operationsHealth?.integrations?.whatsappOtp?.status || 'UNKNOWN'}
-                </p>
-                <p className="text-[11px] text-muted-foreground font-mono">
-                  Email: {sec.operationsHealth?.integrations?.email?.status || 'NOT_CONFIGURED'}
-                </p>
-              </div>
-            </div>
-            {sec.billingSummary?.available && (
-              <div className="p-3 rounded-lg border border-border bg-background/50 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <CreditCard className="h-4 w-4 text-muted-foreground shrink-0" strokeWidth={1.5} />
-                  <div>
-                    <p className="font-medium text-foreground">
-                      {sec.billingSummary.planName} ({sec.billingSummary.status})
-                    </p>
-                    <p className="text-[11px] text-muted-foreground font-mono tabular-nums">
-                      {sec.billingSummary.activeMembers}/{sec.billingSummary.memberLimit} seats · Wallet{' '}
-                      {(sec.billingSummary.walletBalanceCents / 100).toFixed(2)}{' '}
-                      {sec.billingSummary.walletCurrency}
-                    </p>
-                  </div>
-                </div>
-                <Link href="/settings?tab=billing" className="text-xs font-medium text-primary-ink hover:underline">
-                  Manage
-                </Link>
-              </div>
-            )}
-            {sec.restrictions && !sec.restrictions.canManageBilling && (
-              <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
-                <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-                Owner-only billing and ownership transfer controls are restricted.
-              </p>
-            )}
-          </div>
-        </DashboardSection>
+        <OperationsHealthWidget
+          workspaceId={workspaceId}
+          integrations={sec.operationsHealth?.integrations}
+          billingSummary={sec.billingSummary}
+          restrictions={sec.restrictions}
+          enabledModules={overview.context?.enabledModules || []}
+          filterHint={filterHint}
+          customTitle={customTitle}
+          onMutated={onRefresh}
+        />
       );
 
     case 'subscription_usage_card':
@@ -1427,30 +1235,13 @@ function RenderedDashboardWidget({
 
     case 'recent_activity':
       return (
-        <DashboardSection
-          widgetId="recent_activity"
-          title={customTitle || 'Recent Workspace Activity'}
-          icon={Activity}
-          actionHref="/activity"
-          isEmpty={!sec.recentActivity || sec.recentActivity.length === 0}
-          emptyTitle="No recent activity recorded"
-        >
-          <div className="-mx-1 divide-y divide-border-subtle">
-            {(sec.recentActivity || []).slice(0, Number(cfg.maxItems || 8)).map((act: any) => (
-              <div key={act.id} className="flex items-center justify-between gap-2 px-1 py-2 text-xs">
-                <span className="text-foreground truncate">
-                  <span className="font-semibold">{act.actor?.displayName || 'User'}</span>{' '}
-                  <span className="text-muted-foreground">
-                    {String(act.actionType || 'updated').replace(/\./g, ' ')}
-                  </span>
-                </span>
-                <span className="text-[11px] font-mono tabular-nums text-muted-foreground shrink-0">
-                  {formatCheckInTime(act.createdAt, wsTimezone)}
-                </span>
-              </div>
-            ))}
-          </div>
-        </DashboardSection>
+        <RecentActivityFeedWidget
+          activities={sec.recentActivity || []}
+          timezone={wsTimezone}
+          customTitle={customTitle}
+          maxItems={Number(cfg.maxItems || 8)}
+          onOpenTask={onOpenTask}
+        />
       );
 
     case 'todays_focus':
