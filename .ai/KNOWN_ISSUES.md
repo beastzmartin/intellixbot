@@ -1,3 +1,8 @@
+## Release 2026-12-19
+
+- **REL-RESOLVED-DEPLOY-STDIN**: `deploy-backend.sh` could report success without replacing the container (compose run read the ssh-fed script). Fixed in 78f4b51.
+- **REL-DOCKER-MEMORY**: backend image build needs < 3 GB only because declaration files are skipped; if the codebase grows further, build on a bigger machine or ship a prebuilt image.
+
 ## Mobile Parts 15 & 16 (2026-12-18)
 
 - **MP1516-RESOLVED-REGISTRY**: `admin.integrations` claimed webhooks and Web-only; corrected (no webhook connector exists; mobile hub now exists).

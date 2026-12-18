@@ -1,3 +1,12 @@
+# AI Agent Handoff Brief — 2026-12-19 (Release: everything pushed and deployed)
+
+- **Code**: `origin/main` == `origin/fix/bugs-and-misc-improvements` == `78f4b51` (includes the old live release branch `release/backend-2026-12-14` d13dc00 via merge 4c9d6c4).
+- **Backend live**: `37d36c4` (DEPLOYED_COMMIT on the VPS). 13 migrations applied (20270125000000..20270206000000; rehearsed first on a copy of the live DB, all OK). Pre-deploy backup `/opt/intellixbot/backups/pre-deploy-20261218T211739Z.sql.gz`. Previous image kept as `intellix-backend:rollback`.
+- **Web live**: `beastzmartin/web-frontend` main `490f09f` (= monorepo `web-frontend/` at 0310ade); Cloudflare build ID `g5bChUTnUQeHF_WvoZjI5`.
+- **Fixed during release**: (1) Docker build ran out of memory (3 GB heap) — image now compiles with `tsc --declaration false`; type-check still runs in CI/locally. (2) `deploy-backend.sh` bug: `compose run migrate` swallowed the rest of the ssh-fed script, so migrations ran but the container was not replaced while the script reported success; now `run -T ... </dev/null`, ssh keep-alive, and a final DEPLOYED_COMMIT check. The container swap was finished by hand and verified healthy.
+- **Verified**: backend tsc 0, 134 unit suites pass (3 stale tests updated); web typecheck 0, 394/394 tests, Next 16 build OK; mobile 107 suites / 1,529 tests; live health/ready 200, dash /login 200, dash API proxy reaches the new backend.
+- **Not done**: mobile app builds/store release (no Android/iOS toolchain here); repo `beastzmartin/intellixbot` is still public.
+
 # AI Agent Handoff Brief — 2026-12-18 (Mobile Parts 15 & 16 — Integrations & Inventory)
 
 - **State**: mobile-only, uncommitted, on top of Mobile Parts 1–14. Report: `mobile-frontend/docs/MOBILE_PARTS_15_16_INTEGRATIONS_INVENTORY_REPORT.md`; DEC-473..476.
