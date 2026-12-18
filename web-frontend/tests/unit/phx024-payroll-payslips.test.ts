@@ -46,7 +46,9 @@ describe('PHX-024 Payroll & Payslip Web UI Guarantees (Part 6.1)', () => {
   it('hrmsPayrollApi sanitizes download filenames, defers revokeObjectURL, and supports payrollRunId filter', () => {
     const src = readWebFile('src/lib/api/hrms-payroll.api.ts');
     assert.match(src, /replace\(\/\[\^A-Za-z0-9\._-\]\/g,\s*'_'\)/);
-    assert.match(src, /setTimeout\(\(\)\s*=>\s*URL\.revokeObjectURL\(url\),\s*1000\)/);
+    // The deferred revoke lives in the shared download helper (client.ts) that this API uses.
+    assert.match(src, /triggerBrowserBlobDownload\(blob,\s*filename\)/);
+    assert.match(readWebFile('src/lib/api/client.ts'), /setTimeout\(\(\)\s*=>\s*\{?\s*URL\.revokeObjectURL\(url\);?\s*\}?,\s*1000\)/);
     assert.match(src, /payrollRunId\?:\s*string/);
   });
 });

@@ -282,7 +282,7 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
 
       const res = await svc.startOnboardingPlan('user-hr', 'ws-1', { employeeId: 'emp-1' });
 
-      expect(res.tasks).toHaveLength(5);
+      expect((res as { tasks: unknown[] }).tasks).toHaveLength(5);
       // 3 default items have createWorkspaceTask: true
       expect(prisma.task.create).toHaveBeenCalledTimes(3);
       expect(prisma.task.create).toHaveBeenCalledWith(
@@ -302,7 +302,7 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
 
       const res = await svc.startOnboardingPlan('user-hr', 'ws-1', { employeeId: 'emp-1' });
 
-      expect(res.tasks).toHaveLength(5);
+      expect((res as { tasks: unknown[] }).tasks).toHaveLength(5);
       expect(prisma.task.create).not.toHaveBeenCalled();
       expect(prisma.hrmsOnboardingTask.updateMany).not.toHaveBeenCalled();
     });

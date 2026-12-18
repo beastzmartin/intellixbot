@@ -107,7 +107,7 @@ describe('Global ValidationPipe DTO whitelist compliance', () => {
 
     const widget = await validate(CreateWidgetDto, {
       title: 'Open Tasks',
-      widgetType: 'KPI_COUNTER',
+      widgetType: 'KPI_CARD',
       queryConfig: { scope: 'WORKSPACE' },
       displayConfig: { tone: 'brand' },
       layoutConfig: { w: 4, h: 2 },
