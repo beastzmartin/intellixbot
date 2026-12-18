@@ -6,6 +6,7 @@ import { LocationAccessService } from './location-access.service';
 import { GEOCODING_PROVIDERS, LocationGeocodingService, SECRET_CONTEXT } from './location-geocoding.service';
 import { LocationRetentionService } from './location-retention.service';
 import { LocationGoogleService } from './location-google.service';
+import { usageWeek } from './location-quota.service';
 
 const intIn = (field: string, v: unknown, min: number, max: number): number => {
   const n = Number(v);
@@ -116,6 +117,9 @@ export class LocationPlatformService {
     if (dto.geocodingDailyLimit !== undefined) data.geocodingDailyLimit = intIn('geocodingDailyLimit', dto.geocodingDailyLimit, 0, 1_000_000);
     if (dto.googlePlacesDailyLimit !== undefined) data.googlePlacesDailyLimit = intIn('googlePlacesDailyLimit', dto.googlePlacesDailyLimit, 0, 1_000_000);
     if (dto.googleRoutesDailyLimit !== undefined) data.googleRoutesDailyLimit = intIn('googleRoutesDailyLimit', dto.googleRoutesDailyLimit, 0, 1_000_000);
+    for (const field of ['googlePlacesWorkspaceWeeklyLimit', 'googleRoutesWorkspaceWeeklyLimit', 'geocodingWorkspaceWeeklyLimit']) {
+      if (dto[field] !== undefined) data[field] = dto[field] === null ? null : intIn(field, dto[field], 0, 1_000_000);
+    }
     if (dto.googleMapId !== undefined) {
       const id = String(dto.googleMapId ?? '').trim();
       if (id && !/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw new BadRequestException({ code: 'INVALID_SETTING', field: 'googleMapId', message: 'A Map ID has only letters, digits, - and _.' });
@@ -195,7 +199,8 @@ export class LocationPlatformService {
   async usage() {
     const now = Date.now();
     const day = new Date(now - 86_400_000);
-    const [platform, points24h, people24h, totalPoints, activeWorkspaces, openVisits, providerUsage, lastPoint, size] = await Promise.all([
+    const weekCutoff = usageWeek(new Date(now - 30 * 86_400_000));
+    const [platform, points24h, people24h, totalPoints, activeWorkspaces, openVisits, providerUsage, workspaceUsage, lastPoint, size] = await Promise.all([
       this.access.platformConfig(),
       this.prisma.locationPoint.count({ where: { receivedAt: { gte: day } } }),
       this.prisma.locationTrackerState.count({ where: { lastSyncAt: { gte: day } } }),
@@ -203,6 +208,7 @@ export class LocationPlatformService {
       this.prisma.locationWorkspaceConfig.count({ where: { enabled: true } }),
       this.prisma.locationPlaceVisit.count({ where: { status: 'OPEN' } }),
       this.prisma.locationProviderUsage.findMany({ where: { day: { gte: new Date(now - 30 * 86_400_000).toISOString().slice(0, 10) } }, orderBy: { day: 'desc' } }),
+      this.prisma.locationWorkspaceProviderUsage.findMany({ where: { period: { gte: weekCutoff } }, orderBy: [{ period: 'desc' }, { calls: 'desc' }], take: 500 }),
       this.prisma.locationPoint.findFirst({ orderBy: { id: 'desc' }, select: { receivedAt: true } }),
       this.prisma.$queryRaw<Array<{ bytes: bigint }>>`SELECT COALESCE(pg_total_relation_size('location_points'), 0)::bigint AS bytes`,
     ]);
@@ -216,7 +222,16 @@ export class LocationPlatformService {
       openVisits,
       lastReadingReceivedAt: lastPoint?.receivedAt?.toISOString() ?? null,
       providerUsage: providerUsage.map((u) => ({ day: u.day, provider: u.provider, kind: u.kind, calls: u.calls, failures: u.failures })),
+      workspaceUsage: workspaceUsage.map((u) => ({ workspaceId: u.workspaceId, period: u.period, provider: u.provider, kind: u.kind, calls: u.calls, failures: u.failures })),
       geocodingDailyLimit: platform.geocodingDailyLimit,
+      limits: {
+        googlePlacesDailyLimit: platform.googlePlacesDailyLimit,
+        googlePlacesWorkspaceWeeklyLimit: platform.googlePlacesWorkspaceWeeklyLimit,
+        googleRoutesDailyLimit: platform.googleRoutesDailyLimit,
+        googleRoutesWorkspaceWeeklyLimit: platform.googleRoutesWorkspaceWeeklyLimit,
+        geocodingDailyLimit: platform.geocodingDailyLimit,
+        geocodingWorkspaceWeeklyLimit: platform.geocodingWorkspaceWeeklyLimit,
+      },
       retention: this.retention.lastRun(),
     };
   }

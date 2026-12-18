@@ -33,6 +33,7 @@ import {
   resolveDiscussion,
   resolveProposal,
   resolveStructuredIdea,
+  withFigureReview,
   SIMILAR_RELATIONS,
   SIMILAR_TEMPLATE,
   similarSchema,
@@ -181,7 +182,7 @@ export class IdeaAiService {
       maxOutputTokens: 2500,
       cache: !input.regenerate,
     });
-    const idea = resolveStructuredIdea(data, categories);
+    const idea = withFigureReview(resolveStructuredIdea(data, categories), input.text);
     return { idea, description: composeIdeaDescription(idea), meta: this.publicMeta(meta) };
   }
 

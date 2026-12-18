@@ -19,6 +19,7 @@ class AtmpNativePackage : ReactPackage {
     AtmpDocumentPickerModule(reactContext),
     AtmpDocumentViewerModule(reactContext),
     AtmpPushModule(reactContext),
+    AtmpGoogleIdentityModule(reactContext),
     AtmpScreenPrivacyModule(reactContext),
   )
 

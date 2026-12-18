@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   CanActivate,
   ExecutionContext,
   ForbiddenException,
@@ -18,6 +19,7 @@ import { PlatformSettingsService } from '../../saas/core/platform-settings.servi
 import { RestrictedScopeService } from '../services/restricted-scope.service';
 import { SessionService, SessionWithUser } from '../services/session.service';
 import { WorkspaceAuthPolicyService } from '../services/workspace-auth-policy.service';
+import { resolveJwtAccessSecret } from '../../../config/jwt-secret.util';
 
 /** Reading what a workspace requires (and leaving it) must stay possible before requirements are met. */
 const POLICY_EXEMPT = /\/workspaces\/[^/]+\/(auth-policy\/status|leave|preference)$/;
@@ -35,10 +37,7 @@ export class JwtAuthGuard implements CanActivate {
     @Optional() private readonly entitlements?: EntitlementsService,
     @Optional() private readonly platformSettings?: PlatformSettingsService,
   ) {
-    this.jwtSecret = this.configService.get<string>(
-      'auth.jwtSecret',
-      'dev_test_jwt_access_token_secret_strictly_32_chars',
-    );
+    this.jwtSecret = resolveJwtAccessSecret(this.configService);
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -76,9 +75,11 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Session is no longer valid or has been revoked.');
     }
 
-    if (session.user.status !== 'ACTIVE') {
+    if (session.user.deletedAt || session.user.status !== 'ACTIVE') {
       throw new UnauthorizedException(
-        `Account is ${session.user.status.toLowerCase()}. Access denied.`,
+        session.user.deletedAt
+          ? 'Account is inactive or has been removed. Access denied.'
+          : `Account is ${session.user.status.toLowerCase()}. Access denied.`,
       );
     }
 
@@ -102,20 +103,35 @@ export class JwtAuthGuard implements CanActivate {
     const params = request.params || {};
     await this.restrictedScope?.assertRoute(session.user.id, params);
 
-    const hinted =
-      request.params?.workspaceId ||
-      request.query?.workspaceId ||
-      request.headers?.['x-workspace-id'];
-    const workspaceId = typeof hinted === 'string' ? hinted : null;
-    if (workspaceId && !POLICY_EXEMPT.test(request.path || '')) {
-      await this.workspacePolicy?.assertSatisfied(session.user.id, workspaceId);
+    const workspaceId = this.extractWorkspaceContext(request);
+    const taskWorkspaceId = params.taskId
+      ? await this.entitlements?.workspaceOf('task', params.taskId)
+      : null;
+    const projectWorkspaceId = params.projectId
+      ? await this.entitlements?.workspaceOf('project', params.projectId)
+      : null;
+    if (taskWorkspaceId && projectWorkspaceId && taskWorkspaceId !== projectWorkspaceId) {
+      throw new ForbiddenException({
+        code: 'WORKSPACE_CONTEXT_MISMATCH',
+        message: 'Target resources belong to different workspaces.',
+      });
+    }
+    const resourceWorkspaceId = taskWorkspaceId || projectWorkspaceId || null;
+    if (workspaceId && resourceWorkspaceId && workspaceId !== resourceWorkspaceId) {
+      throw new ForbiddenException({
+        code: 'WORKSPACE_CONTEXT_MISMATCH',
+        message: 'Workspace context does not match the target resource.',
+      });
     }
 
     // Suspended and unpaid workspaces are gated here as well as in each permission check
-    const tenant =
-      workspaceId ||
-      (params.taskId ? await this.entitlements?.workspaceOf('task', params.taskId) : null) ||
-      (params.projectId ? await this.entitlements?.workspaceOf('project', params.projectId) : null);
+    const tenant = workspaceId || resourceWorkspaceId;
+    if (tenant && !POLICY_EXEMPT.test(request.path || '') && !this.isPlatformRoute(request)) {
+      await this.assertMembershipActive(session.user.id, tenant);
+      await this.workspacePolicy?.assertSatisfied(session.user.id, tenant);
+    } else if (workspaceId && !POLICY_EXEMPT.test(request.path || '')) {
+      await this.workspacePolicy?.assertSatisfied(session.user.id, workspaceId);
+    }
     if (tenant && this.entitlements && !this.isPlatformRoute(request)) {
       if (ctx) ctx.workspaceId = tenant;
       await this.entitlements.assertRequest(tenant, request.method || 'GET', request.path || '');
@@ -165,11 +181,83 @@ export class JwtAuthGuard implements CanActivate {
     return /\/platform(\/|$)/.test(request.path || '');
   }
 
+  private extractWorkspaceContext(request: {
+    params?: Record<string, unknown>;
+    query?: Record<string, unknown>;
+    headers?: Record<string, unknown>;
+    body?: unknown;
+  }): string | null {
+    const candidates = new Set<string>();
+    const add = (val: unknown) => {
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+        if (trimmed) candidates.add(trimmed);
+      } else if (Array.isArray(val)) {
+        for (const item of val) add(item);
+      }
+    };
+    add(request.params?.workspaceId);
+    add(request.query?.workspaceId);
+    add(request.headers?.['x-workspace-id']);
+    if (request.body && typeof request.body === 'object' && !Array.isArray(request.body)) {
+      add((request.body as Record<string, unknown>).workspaceId);
+    }
+    if (candidates.size > 1) {
+      throw new BadRequestException({
+        code: 'WORKSPACE_CONTEXT_CONFLICT',
+        message: 'Conflicting workspace identifiers in request.',
+      });
+    }
+    return candidates.size === 1 ? [...candidates][0] : null;
+  }
+
+  private async assertMembershipActive(userId: string, workspaceId: string): Promise<void> {
+    if (typeof this.prisma.workspaceMembership?.findUnique !== 'function') return;
+    const member = await this.prisma.workspaceMembership
+      .findUnique({
+        where: { workspaceId_userId: { workspaceId, userId } },
+        select: {
+          status: true,
+          expiresAt: true,
+          workspace: { select: { ownerId: true, deletedAt: true } },
+        },
+      })
+      .catch(() => null);
+    if (!member) return;
+    if (member.workspace?.deletedAt) {
+      throw new ForbiddenException({
+        code: 'WORKSPACE_NOT_AVAILABLE',
+        message: 'Workspace not found or no longer active.',
+      });
+    }
+    if (member.workspace?.ownerId === userId) return;
+    const expired = Boolean(member.expiresAt && new Date(member.expiresAt) <= new Date());
+    if (expired && member.status === 'ACTIVE') {
+      this.prisma.workspaceMembership
+        ?.update?.({
+          where: { workspaceId_userId: { workspaceId, userId } },
+          data: { status: 'EXPIRED' },
+        })
+        ?.catch?.(() => null);
+    }
+    if (member.status !== 'ACTIVE' || expired) {
+      throw new ForbiddenException({
+        code: 'MEMBERSHIP_INACTIVE',
+        message: expired
+          ? 'Your temporary access to this workspace has expired.'
+          : 'Your workspace membership is not active.',
+      });
+    }
+  }
+
   private async assertPhoneVerifiedForRoute(
     request: { path?: string },
     user: { phoneVerifiedAt: Date | null; accountType?: string | null },
   ): Promise<void> {
-    if (user.phoneVerifiedAt || ['EXTERNAL_CLIENT', 'GUEST'].includes(user.accountType || '')) {
+    if (
+      user.phoneVerifiedAt ||
+      ['EXTERNAL_CLIENT', 'GUEST', 'PROJECT_COLLABORATOR'].includes(user.accountType || '')
+    ) {
       return;
     }
     const path = request.path || '';

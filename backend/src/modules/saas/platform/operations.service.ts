@@ -1,4 +1,6 @@
 import { BadRequestException, forwardRef, Inject, Injectable, Optional } from '@nestjs/common';
+import { getReleaseMetadata } from '../../../config/release-metadata';
+import { BackupMonitorService } from '../../backups/backup-monitor.service';
 import { isBackupConfigured } from '../../backups/backup-plan';
 import { assessBackupHealth, BackupStatus, readBackupStatus, SettingsStore } from '../../backups/backup-status';
 import { Prisma } from '@prisma/client';
@@ -16,6 +18,7 @@ import { PlatformSettingsService, SETTING_DEFAULTS, SettingKey } from '../core/p
 import { AdminContext, mfaOptional } from './platform-admin.guard';
 import { ATTENDANCE_PLATFORM_METHODS, ListQuery, UpdateAttendancePlatformDto } from './platform.dto';
 import { pageOf, paging, range } from './util';
+import { sanitizeWorkerError } from '../../../core/database/worker-lease.util';
 
 /** Loading screen styles the web app knows how to draw. */
 export const LOADER_STYLES = ['BAR', 'SPINNER', 'DOTS', 'LOGO', 'SKELETON'];
@@ -51,6 +54,8 @@ export class OperationsService {
     private readonly managedIntegrations?: PlatformIntegrationsService,
     @Optional()
     private readonly entitlements?: EntitlementsService,
+    @Optional()
+    private readonly backupMonitor?: BackupMonitorService,
   ) { }
 
   // -------------------------------------------------------------- Analytics
@@ -61,10 +66,19 @@ export class OperationsService {
     const d30 = new Date(now.getTime() - 30 * DAY);
     const soon = new Date(now.getTime() + 14 * DAY);
     const business: Prisma.WorkspaceWhereInput = { type: { not: 'PERSONAL' }, deletedAt: null, status: { not: 'DELETED' } };
-    const [users, newUsers, active, suspendedUsers, ws, wsActive, personal, wsSuspended, byStatus, subs, payments, failed, openInvoices, tickets, outboxFailed, paymentFailed, whatsapp] = await Promise.all([
+    const activeUsersCountPromise =
+      typeof p.$queryRaw === 'function'
+        ? p
+            .$queryRaw<Array<{ n: number }>>`SELECT COUNT(DISTINCT "user_id")::int AS n FROM "sessions" WHERE "last_activity_at" >= ${d30}`
+            .then((rows) => Number(rows[0]?.n || 0))
+            .catch(async () =>
+              (await p.session.findMany({ where: { lastActivityAt: { gte: d30 } }, distinct: ['userId'], select: { userId: true } })).length,
+            )
+        : p.session.findMany({ where: { lastActivityAt: { gte: d30 } }, distinct: ['userId'], select: { userId: true } }).then((rows) => rows.length);
+    const [users, newUsers, activeUsersCount, suspendedUsers, ws, wsActive, personal, wsSuspended, byStatus, subs, payments, failed, openInvoices, tickets, outboxFailed, paymentFailed, whatsapp] = await Promise.all([
       p.user.count({ where: { deletedAt: null } }),
       p.user.count({ where: { createdAt: { gte: d30 }, status: { not: 'PENDING_ACTIVATION' }, deletedAt: null } }),
-      p.session.findMany({ where: { lastActivityAt: { gte: d30 } }, distinct: ['userId'], select: { userId: true } }),
+      activeUsersCountPromise,
       p.user.count({ where: { status: 'SUSPENDED' } }),
       p.workspace.count({ where: business }),
       p.workspace.count({ where: { ...business, status: 'ACTIVE' } }),
@@ -106,7 +120,7 @@ export class OperationsService {
     return {
       generatedAt: now,
       definitions: METRIC_DEFINITIONS,
-      users: { total: users, active: active.length, new30d: newUsers, suspended: suspendedUsers },
+      users: { total: users, active: activeUsersCount, new30d: newUsers, suspended: suspendedUsers },
       workspaces: { total: ws, active: wsActive, personal, suspended: wsSuspended, trial: status('TRIAL'), paid: paidSubs, free: free + status('COMPLIMENTARY') },
       subscriptions: {
         byStatus: Object.fromEntries(SUBSCRIPTION_STATUSES.map((s) => [s, status(s)])),
@@ -185,40 +199,381 @@ export class OperationsService {
 
   async health() {
     const p = this.prisma;
-    const d1 = new Date(Date.now() - DAY);
-    const [db, redis] = await Promise.all([p.checkHealth(), this.redis.checkHealth().catch((e: Error) => ({ isHealthy: false, error: e.message, latencyMs: undefined }))]);
-    const [outbox, oldest, deliveries, webhooks, reminders, reports, size, lastBackup] = await Promise.all([
+    const now = new Date();
+    const d1 = new Date(now.getTime() - DAY);
+    const stale2m = new Date(now.getTime() - 2 * 60_000);
+    const stale10mMs = 10 * 60_000;
+    const release = getReleaseMetadata();
+
+    const dbPromise =
+      typeof (p as any).collectTelemetry === 'function'
+        ? (p as any).collectTelemetry()
+        : p.checkHealth().then((h) => ({
+            status: h.isHealthy ? 'HEALTHY' : 'UNAVAILABLE',
+            latencyMs: h.latencyMs ?? null,
+            sizeBytes: null,
+            maxConnections: null,
+            activeConnections: null,
+            idleConnections: null,
+            idleInTransactionConnections: null,
+            waitingConnections: null,
+            utilizationPercent: null,
+            cacheHitRatio: null,
+            deadTuples: null,
+            slowQueryMonitorState: 'UNKNOWN',
+            slowQueries: [],
+            poolConfig: typeof (p as any).getPoolConfig === 'function' ? (p as any).getPoolConfig() : null,
+          }));
+    const redisPromise =
+      typeof (this.redis as any).getTelemetry === 'function'
+        ? (this.redis as any).getTelemetry()
+        : this.redis
+            .checkHealth()
+            .then((r) => ({
+              status: r.isHealthy ? 'HEALTHY' : 'UNAVAILABLE',
+              connectionState: r.status ?? 'unknown',
+              reconnectAttempts: r.reconnectAttempts ?? 0,
+              latencyMs: r.latencyMs ?? null,
+              usedMemoryBytes: null,
+              maxMemoryBytes: null,
+              maxmemoryPolicy: null,
+              evictedKeys: null,
+              connectedClients: null,
+              keyspaceHits: null,
+              keyspaceMisses: null,
+              hitRatePercent: null,
+              lastError: r.error ?? null,
+            }))
+            .catch((e: Error) => ({
+              status: 'UNAVAILABLE',
+              connectionState: 'error',
+              reconnectAttempts: 0,
+              latencyMs: null,
+              usedMemoryBytes: null,
+              maxMemoryBytes: null,
+              maxmemoryPolicy: null,
+              evictedKeys: null,
+              connectedClients: null,
+              keyspaceHits: null,
+              keyspaceMisses: null,
+              hitRatePercent: null,
+              lastError: e.message,
+            }));
+
+    const [dbTelemetry, redisTelemetry] = await Promise.all([dbPromise, redisPromise]);
+    const [
+      outbox,
+      oldest,
+      deliveries,
+      webhooks,
+      reminders,
+      reports,
+      size,
+      lastBackup,
+      workerSettings,
+      outboxStaleCount,
+      reminderStaleCount,
+      escalationCounts,
+      escalationStaleCount,
+      deliveryCounts,
+      deliveryStaleCount,
+      automationCounts,
+      automationStaleCount,
+      scheduleStaleCount,
+    ] = await Promise.all([
       p.outboxEvent.groupBy({ by: ['status'], _count: true }),
       p.outboxEvent.findFirst({ where: { status: 'PENDING' }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }),
       p.messageDelivery.groupBy({ by: ['channel', 'status'], where: { createdAt: { gte: d1 } }, _count: true }),
       p.paymentEvent.groupBy({ by: ['status'], where: { createdAt: { gte: d1 } }, _count: true }),
       p.taskReminder.groupBy({ by: ['status'], _count: true }),
       p.reportScheduleDelivery.groupBy({ by: ['status'], where: { deliveredAt: { gte: d1 } }, _count: true }),
-      p.$queryRaw<Array<{ n: bigint }>>`SELECT pg_database_size(current_database()) n`,
+      dbTelemetry.sizeBytes !== null
+        ? Promise.resolve([{ n: BigInt(dbTelemetry.sizeBytes) }])
+        : p.$queryRaw<Array<{ n: bigint }>>`SELECT pg_database_size(current_database()) n`.catch(() => [{ n: BigInt(0) }]),
       p.systemSetting.findUnique({ where: { key: 'ops.lastBackupAt' } }),
+      p.systemSetting.findMany({ where: { key: { startsWith: 'ops.worker.' } }, select: { key: true, value: true, updatedAt: true } }).catch(() => []),
+      p.outboxEvent.count({ where: { status: 'PROCESSING', OR: [{ availableAt: { lte: now } }, { updatedAt: { lt: stale2m } }] } }).catch(() => 0),
+      p.taskReminder.count({ where: { status: 'PROCESSING', nextRetryAt: { lte: now } } }).catch(() => 0),
+      p.notificationEscalationState.groupBy({ by: ['status'], _count: true }).catch(() => [] as Array<{ status: string; _count: number }>),
+      p.notificationEscalationState.count({ where: { status: 'PROCESSING', nextTriggerAt: { lte: now } } }).catch(() => 0),
+      p.notificationDelivery.groupBy({ by: ['status'], where: { createdAt: { gte: d1 } }, _count: true }).catch(() => [] as Array<{ status: string; _count: number }>),
+      p.notificationDelivery.count({ where: { status: 'PROCESSING', lockedAt: { lt: stale2m } } }).catch(() => 0),
+      p.automationRun.groupBy({ by: ['status'], where: { createdAt: { gte: d1 } }, _count: true }).catch(() => [] as Array<{ status: string; _count: number }>),
+      p.automationRun.count({ where: { status: 'RUNNING', leaseUntil: { lt: now } } }).catch(() => 0),
+      p.notificationSchedule.count({ where: { status: 'PROCESSING', lockedAt: { lt: stale2m } } }).catch(() => 0),
     ]);
     const by = (rows: Array<{ status: string; _count: number }>) => Object.fromEntries(rows.map((r) => [r.status, r._count]));
+    const workers: Record<string, any> = {};
+    for (const ws of workerSettings) {
+      const k = ws.key.replace(/^ops\.worker\./, '');
+      const parsed = parseJson<Record<string, any> | null>(ws.value, null);
+      if (!parsed) continue;
+      const lastRunAt = parsed.lastRunAt ? new Date(parsed.lastRunAt).getTime() : NaN;
+      const staleHeartbeat = Number.isFinite(lastRunAt) ? now.getTime() - lastRunAt > stale10mMs : true;
+      workers[k] = {
+        ...parsed,
+        state: parsed.lastError ? 'DEGRADED' : staleHeartbeat ? 'UNKNOWN' : 'HEALTHY',
+        lastError: parsed.lastError ? sanitizeWorkerError(parsed.lastError) : null,
+        updatedAt: ws.updatedAt,
+      };
+    }
+
+    const totalStaleClaims =
+      outboxStaleCount +
+      reminderStaleCount +
+      escalationStaleCount +
+      deliveryStaleCount +
+      automationStaleCount +
+      scheduleStaleCount;
+
     const mem = process.memoryUsage();
-    let disk: { freeBytes: number; totalBytes: number } | null = null;
+    let disk: { freeBytes: number; totalBytes: number; freePercent: number } | null = null;
     try {
       const s = await fs.promises.statfs(process.cwd());
-      disk = { freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize };
+      const freeBytes = s.bavail * s.bsize;
+      const totalBytes = s.blocks * s.bsize;
+      disk = {
+        freeBytes,
+        totalBytes,
+        freePercent: totalBytes > 0 ? Number(((freeBytes * 100) / totalBytes).toFixed(1)) : 0,
+      };
     } catch {
       disk = null;
     }
+
+    const backup = await this.backupHealth(lastBackup?.value || null);
+    const dbUp = dbTelemetry.status !== 'UNAVAILABLE';
+    const redisUp = redisTelemetry.status !== 'UNAVAILABLE' && redisTelemetry.connectionState === 'ready';
+
+    const alerts: Array<{
+      severity: 'CRITICAL' | 'WARNING';
+      code: string;
+      component: string;
+      message: string;
+      recoverable?: string;
+    }> = [];
+    if (!dbUp) {
+      alerts.push({
+        severity: 'CRITICAL',
+        code: 'DATABASE_UNAVAILABLE',
+        component: 'database',
+        message: 'Primary PostgreSQL probe failed.',
+      });
+    } else if (dbTelemetry.status === 'DEGRADED') {
+      alerts.push({
+        severity: 'WARNING',
+        code: 'DATABASE_DEGRADED',
+        component: 'database',
+        message: `Database utilization (${dbTelemetry.utilizationPercent ?? '—'}%) or lock wait latency is elevated.`,
+      });
+    }
+    if (!redisUp) {
+      alerts.push({
+        severity: 'WARNING',
+        code: 'REDIS_UNAVAILABLE',
+        component: 'redis',
+        message: 'Redis is disconnected; rate limiting and caches are degraded to bounded per-instance fallback.',
+      });
+    } else if (redisTelemetry.status === 'DEGRADED') {
+      alerts.push({
+        severity: 'WARNING',
+        code: 'REDIS_MEMORY_PRESSURE',
+        component: 'redis',
+        message: 'Redis memory usage exceeds 90% of configured maxmemory.',
+      });
+    }
+    if (totalStaleClaims > 0) {
+      alerts.push({
+        severity: 'WARNING',
+        code: 'STALE_WORKER_CLAIMS',
+        component: 'workers',
+        message: `${totalStaleClaims} expired background processing lease(s) detected across queues.`,
+        recoverable: 'RECOVER_STALE_CLAIMS',
+      });
+    }
+    if (disk && disk.freePercent < 15) {
+      alerts.push({
+        severity: disk.freePercent < 8 ? 'CRITICAL' : 'WARNING',
+        code: 'LOW_DISK_SPACE',
+        component: 'storage',
+        message: `Host volume free space is ${disk.freePercent}% (${Math.round(disk.freeBytes / (1024 * 1024))} MB remaining).`,
+      });
+    }
+    if (backup.configured && backup.state !== 'OK') {
+      alerts.push({
+        severity: backup.state === 'FAILED' ? 'CRITICAL' : 'WARNING',
+        code: `BACKUP_${backup.state}`,
+        component: 'backup',
+        message: backup.problems[0] || `Backup health state is ${backup.state}.`,
+      });
+    } else if (backup.configured && !backup.verifiedRecoverable) {
+      alerts.push({
+        severity: 'WARNING',
+        code: 'RESTORE_DRILL_UNVERIFIED',
+        component: 'backup',
+        message:
+          backup.drillFreshness === 'FAILED'
+            ? 'Latest isolated restore drill FAILED; offsite backups cannot be claimed recoverable.'
+            : 'No current passing isolated restore drill recorded within window; run restore-drill.sh.',
+      });
+    }
+
+    const overallState: 'HEALTHY' | 'DEGRADED' | 'UNAVAILABLE' | 'UNKNOWN' = !dbUp
+      ? 'UNAVAILABLE'
+      : !redisUp ||
+          dbTelemetry.status === 'DEGRADED' ||
+          redisTelemetry.status === 'DEGRADED' ||
+          totalStaleClaims > 0 ||
+          (backup.configured && backup.state !== 'OK')
+        ? 'DEGRADED'
+        : 'HEALTHY';
+
     return {
-      application: { status: 'up', uptimeSeconds: Math.floor(process.uptime()), node: process.version, environment: process.env.NODE_ENV || 'development', memoryBytes: mem.rss },
-      database: { status: db.isHealthy ? 'up' : 'down', latencyMs: db.latencyMs, sizeBytes: Number(size[0]?.n || 0) },
-      redis: { status: redis.isHealthy ? 'up' : 'down', latencyMs: redis.latencyMs, note: redis.isHealthy ? null : 'Rate limits and caches use process memory.' },
-      outbox: { ...by(outbox), oldestPendingAt: oldest?.createdAt || null },
+      status: overallState,
+      release,
+      application: {
+        status: 'up',
+        state: overallState,
+        uptimeSeconds: Math.floor(process.uptime()),
+        node: process.version,
+        environment: release.environment,
+        version: release.version,
+        releaseStage: release.releaseStage,
+        ...(release.commitSha ? { commitSha: release.commitSha } : {}),
+        ...(release.buildTime ? { buildTime: release.buildTime } : {}),
+        memoryBytes: mem.rss,
+      },
+      database: {
+        status: dbUp ? 'up' : 'down',
+        state: dbTelemetry.status,
+        latencyMs: dbTelemetry.latencyMs,
+        sizeBytes: Number(size[0]?.n || 0),
+        maxConnections: dbTelemetry.maxConnections,
+        activeConnections: dbTelemetry.activeConnections,
+        idleConnections: dbTelemetry.idleConnections,
+        idleInTransactionConnections: dbTelemetry.idleInTransactionConnections,
+        waitingConnections: dbTelemetry.waitingConnections,
+        utilizationPercent: dbTelemetry.utilizationPercent,
+        cacheHitRatio: dbTelemetry.cacheHitRatio,
+        deadTuples: dbTelemetry.deadTuples,
+        slowQueryMonitorState: dbTelemetry.slowQueryMonitorState,
+        slowQueries: dbTelemetry.slowQueries,
+        poolConfig: dbTelemetry.poolConfig,
+      },
+      redis: {
+        status: redisUp ? 'up' : 'down',
+        state: redisTelemetry.status,
+        connectionState: redisTelemetry.connectionState,
+        reconnectAttempts: redisTelemetry.reconnectAttempts,
+        latencyMs: redisTelemetry.latencyMs,
+        usedMemoryBytes: redisTelemetry.usedMemoryBytes,
+        maxMemoryBytes: redisTelemetry.maxMemoryBytes,
+        maxmemoryPolicy: redisTelemetry.maxmemoryPolicy,
+        evictedKeys: redisTelemetry.evictedKeys,
+        connectedClients: redisTelemetry.connectedClients,
+        hitRatePercent: redisTelemetry.hitRatePercent,
+        lastError: redisTelemetry.lastError ? sanitizeWorkerError(redisTelemetry.lastError) : null,
+        note: redisUp ? null : 'Shared rate limits degraded to bounded per-instance memory while Redis reconnects.',
+      },
+      outbox: { ...by(outbox), staleClaims: outboxStaleCount, oldestPendingAt: oldest?.createdAt || null },
       whatsapp: { configured: this.intellix.isOtpDeliveryConfigured(), last24h: by(deliveries.filter((d) => d.channel === 'WHATSAPP')) },
       email: { configured: this.email.isConfigured(), last24h: by(deliveries.filter((d) => d.channel === 'EMAIL')) },
       payments: { providers: this.billing.providers(), webhooks24h: by(webhooks) },
-      reminders: by(reminders),
+      reminders: { ...by(reminders), staleClaims: reminderStaleCount },
+      escalations: { ...by(escalationCounts), staleClaims: escalationStaleCount },
+      deliveries24h: { ...by(deliveryCounts), staleClaims: deliveryStaleCount },
+      schedules: { staleClaims: scheduleStaleCount },
+      automations24h: { ...by(automationCounts), staleClaims: automationStaleCount },
+      workers,
       reports24h: by(reports),
       storage: { attachmentBytes: await this.storage(), disk },
-      backup: await this.backupHealth(lastBackup?.value || null),
+      backup,
+      alerts,
     };
+  }
+
+  /** Safely recovers genuinely expired worker claims across background queues with full audit logging. */
+  async recoverStaleClaims(admin: AdminContext, reason: string) {
+    if (!reason || reason.trim().length < 5) {
+      throw new BadRequestException('A reason of at least 5 characters is required to recover worker locks.');
+    }
+    const now = new Date();
+    const stale2m = new Date(now.getTime() - 2 * 60_000);
+
+    const [outboxRes, scheduleRes, automationRes, deliveryRes] = await Promise.all([
+      this.prisma.outboxEvent
+        .updateMany({
+          where: { status: 'PROCESSING', updatedAt: { lt: stale2m } },
+          data: { status: 'PENDING', availableAt: now },
+        })
+        .catch(() => ({ count: 0 })),
+      this.prisma.notificationSchedule
+        .updateMany({
+          where: { status: 'PROCESSING', lockedAt: { lt: stale2m } },
+          data: { status: 'PENDING', lockedBy: null, lockedAt: null },
+        })
+        .catch(() => ({ count: 0 })),
+      this.prisma.automationRun
+        .updateMany({
+          where: { status: 'RUNNING', leaseUntil: { lt: now } },
+          data: { status: 'QUEUED', leaseOwner: null, leaseUntil: null, wakeAt: now },
+        })
+        .catch(() => ({ count: 0 })),
+      // Only safely auto-recover non-external-billing channels; EMAIL/WHATSAPP keep manual reconcile guard
+      this.prisma.notificationDelivery
+        .updateMany({
+          where: {
+            status: 'PROCESSING',
+            lockedAt: { lt: stale2m },
+            channel: { notIn: ['EMAIL', 'WHATSAPP'] },
+          },
+          data: { status: 'RETRYING', lockedBy: null, lockedAt: null, nextRetryAt: now },
+        })
+        .catch(() => ({ count: 0 })),
+    ]);
+
+    const recovered = {
+      outbox: outboxRes.count,
+      notificationSchedules: scheduleRes.count,
+      automationRuns: automationRes.count,
+      internalDeliveries: deliveryRes.count,
+    };
+    const total =
+      recovered.outbox +
+      recovered.notificationSchedules +
+      recovered.automationRuns +
+      recovered.internalDeliveries;
+
+    await this.audit.log(admin, {
+      action: 'health.stale_claims_recovered',
+      targetType: 'PLATFORM_INFRASTRUCTURE',
+      targetId: 'workers',
+      reason: reason.trim(),
+      updated: recovered,
+    });
+
+    return { recovered, total, at: now.toISOString() };
+  }
+
+  /** Evaluates backup health & dispatches alerts if needed via BackupMonitorService. */
+  async checkBackupAlerts(admin: AdminContext) {
+    if (!this.backupMonitor) {
+      return {
+        configured: isBackupConfigured(),
+        state: 'UNKNOWN',
+        problems: ['BackupMonitorService is not active in this runtime context.'],
+        alerted: false,
+      };
+    }
+    const result = await this.backupMonitor.check(new Date());
+    await this.audit.log(admin, {
+      action: 'health.backup_check_triggered',
+      targetType: 'PLATFORM_INFRASTRUCTURE',
+      targetId: 'backups',
+      reason: 'Manual Super Admin backup health verification',
+      updated: { state: result.state, verifiedRecoverable: result.verifiedRecoverable, alerted: result.alerted },
+    });
+    return { configured: isBackupConfigured(), ...result };
   }
 
   /** Offsite backup state recorded by the backup scripts (infrastructure/backup). Never includes secrets. */
@@ -230,9 +585,25 @@ export class OperationsService {
       lastRecordedAt,
       configured,
       state: configured ? health.state : 'NOT_CONFIGURED',
+      verifiedRecoverable: configured ? health.verifiedRecoverable : false,
+      drillFreshness: configured ? health.drillFreshness : 'UNKNOWN',
+      rpoTargetHours: health.rpoTargetHours,
+      rtoTargetMinutes: health.rtoTargetMinutes,
+      pitrStatus: 'UNAVAILABLE',
+      pitrNote: 'Nightly encrypted pg_dump to R2; WAL archiving / PITR is not enabled on base Postgres deployment.',
+      workspaceExportDistinction:
+        'Workspace data exports cover workspace-scoped CSV datasets only; disaster recovery covers full PostgreSQL dumps, residual local uploads, R2 attachments, and server config.',
+      coverage: {
+        database: Boolean(status.lastSuccess),
+        uploads: Boolean(status.lastUploadsSuccess),
+        config: Boolean(status.lastConfigSuccess),
+        externalSecretsRequiredFromVault: true,
+      },
       problems: configured ? health.problems : [],
       lastRun: status.lastRun || null,
       lastSuccess: status.lastSuccess || null,
+      lastUploadsSuccess: status.lastUploadsSuccess || null,
+      lastConfigSuccess: status.lastConfigSuccess || null,
       lastRestoreDrill: status.lastRestoreDrill || null,
       recentRuns: status.recentRuns.slice(0, 10),
       schedule: configured ? 'Daily 02:30 IST (weekly copy Sunday, monthly on the 1st); restore drill on the 8th' : null,
@@ -245,28 +616,231 @@ export class OperationsService {
   // ------------------------------------------------------------------- Jobs
 
   async jobs(q: ListQuery) {
-    const kind = q.type || 'OUTBOX';
+    const kind = (q.type || 'OUTBOX').toUpperCase();
     const { skip, take } = paging(q);
+    const now = new Date();
+    const stale2m = new Date(now.getTime() - 2 * 60_000);
     if (kind === 'PAYMENT_WEBHOOK') {
       const where: Prisma.PaymentEventWhereInput = { status: q.status || 'FAILED' };
-      const [rows, total] = await Promise.all([this.prisma.paymentEvent.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take }), this.prisma.paymentEvent.count({ where })]);
-      return pageOf(rows.map((r) => ({ id: r.id, kind, name: `${r.provider} ${r.type}`, status: r.status, attempts: r.attempts, error: r.error, workspaceId: null, createdAt: r.createdAt, retryable: r.status === 'FAILED' })), total, q);
+      const [rows, total] = await Promise.all([
+        this.prisma.paymentEvent.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take }),
+        this.prisma.paymentEvent.count({ where }),
+      ]);
+      return pageOf(
+        rows.map((r) => ({
+          id: r.id,
+          kind,
+          name: `${r.provider} ${r.type}`,
+          status: r.status,
+          attempts: r.attempts,
+          error: sanitizeWorkerError(r.error),
+          workspaceId: null,
+          createdAt: r.createdAt,
+          retryable: r.status === 'FAILED',
+        })),
+        total,
+        q,
+      );
     }
     if (kind === 'REPORT') {
       const where: Prisma.ReportScheduleDeliveryWhereInput = { status: q.status || 'FAILED' };
-      const [rows, total] = await Promise.all([this.prisma.reportScheduleDelivery.findMany({ where, orderBy: { deliveredAt: 'desc' }, skip, take }), this.prisma.reportScheduleDelivery.count({ where })]);
-      return pageOf(rows.map((r) => ({ id: r.id, kind, name: `Report (${r.channel})`, status: r.status, attempts: 1, error: r.errorMessage, workspaceId: r.workspaceId, createdAt: r.deliveredAt, retryable: false })), total, q);
+      const [rows, total] = await Promise.all([
+        this.prisma.reportScheduleDelivery.findMany({ where, orderBy: { deliveredAt: 'desc' }, skip, take }),
+        this.prisma.reportScheduleDelivery.count({ where }),
+      ]);
+      return pageOf(
+        rows.map((r) => ({
+          id: r.id,
+          kind,
+          name: `Report (${r.channel})`,
+          status: r.status,
+          attempts: 1,
+          error: sanitizeWorkerError(r.errorMessage),
+          workspaceId: r.workspaceId,
+          createdAt: r.deliveredAt,
+          retryable: false,
+        })),
+        total,
+        q,
+      );
     }
-    const where: Prisma.OutboxEventWhereInput = { status: q.status || { in: ['FAILED', 'DEAD_LETTER'] } };
+    if (kind === 'REMINDER') {
+      const where: Prisma.TaskReminderWhereInput = {
+        status: q.status || { in: ['FAILED', 'PROCESSING'] },
+      };
+      const [rows, total] = await Promise.all([
+        this.prisma.taskReminder.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take,
+          select: { id: true, intervalLabel: true, reminderType: true, status: true, retryCount: true, lastError: true, nextRetryAt: true, workspaceId: true, createdAt: true },
+        }),
+        this.prisma.taskReminder.count({ where }),
+      ]);
+      return pageOf(
+        rows.map((r) => {
+          const stale = r.status === 'PROCESSING' && Boolean(r.nextRetryAt && r.nextRetryAt <= now);
+          return {
+            id: r.id,
+            kind,
+            name: r.intervalLabel || r.reminderType || 'Task reminder',
+            status: r.status,
+            attempts: r.retryCount,
+            error: sanitizeWorkerError(r.lastError),
+            stale,
+            workspaceId: r.workspaceId,
+            createdAt: r.createdAt,
+            retryable: r.status === 'FAILED' || stale,
+          };
+        }),
+        total,
+        q,
+      );
+    }
+    if (kind === 'ESCALATION') {
+      const where: Prisma.NotificationEscalationStateWhereInput = {
+        status: q.status || { in: ['FAILED', 'PROCESSING'] },
+      };
+      const [rows, total] = await Promise.all([
+        this.prisma.notificationEscalationState.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take,
+          select: { id: true, resourceType: true, status: true, currentLevel: true, attemptsAtLevel: true, resolvedReason: true, nextTriggerAt: true, workspaceId: true, createdAt: true },
+        }),
+        this.prisma.notificationEscalationState.count({ where }),
+      ]);
+      return pageOf(
+        rows.map((r) => {
+          const stale = r.status === 'PROCESSING' && Boolean(r.nextTriggerAt && r.nextTriggerAt <= now);
+          return {
+            id: r.id,
+            kind,
+            name: `Escalation (${r.resourceType}) L${r.currentLevel + 1}`,
+            status: r.status,
+            attempts: r.attemptsAtLevel,
+            error: sanitizeWorkerError(r.resolvedReason),
+            stale,
+            workspaceId: r.workspaceId,
+            createdAt: r.createdAt,
+            retryable: r.status === 'FAILED' || stale,
+          };
+        }),
+        total,
+        q,
+      );
+    }
+    if (kind === 'DELIVERY') {
+      const where: Prisma.NotificationDeliveryWhereInput = {
+        status: q.status || { in: ['FAILED', 'UNKNOWN_OUTCOME', 'PROCESSING'] },
+      };
+      const blocked = new Set(['AUTHZ', 'CONSENT', 'PREFERENCE']);
+      const [rows, total] = await Promise.all([
+        this.prisma.notificationDelivery.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take,
+          select: { id: true, channel: true, eventKey: true, status: true, retryCount: true, errorCategory: true, errorCode: true, errorMessage: true, lockedAt: true, workspaceId: true, createdAt: true },
+        }),
+        this.prisma.notificationDelivery.count({ where }),
+      ]);
+      return pageOf(
+        rows.map((r) => {
+          const stale = r.status === 'PROCESSING' && Boolean(r.lockedAt && r.lockedAt < stale2m);
+          const safeRetry =
+            (r.status === 'FAILED' && !blocked.has(String(r.errorCategory || ''))) ||
+            (stale && !['EMAIL', 'WHATSAPP'].includes(r.channel));
+          return {
+            id: r.id,
+            kind,
+            name: `${r.channel} ${r.eventKey}`,
+            status: r.status,
+            attempts: r.retryCount,
+            error: r.errorCode || sanitizeWorkerError(r.errorMessage),
+            stale,
+            workspaceId: r.workspaceId,
+            createdAt: r.createdAt,
+            retryable: safeRetry,
+          };
+        }),
+        total,
+        q,
+      );
+    }
+    if (kind === 'AUTOMATION') {
+      const where: Prisma.AutomationRunWhereInput = {
+        status: q.status || { in: ['FAILED', 'PARTIAL', 'RUNNING'] },
+      };
+      const [rows, total] = await Promise.all([
+        this.prisma.automationRun.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take,
+          select: { id: true, triggerKey: true, status: true, leaseUntil: true, error: true, workspaceId: true, createdAt: true },
+        }),
+        this.prisma.automationRun.count({ where }),
+      ]);
+      return pageOf(
+        rows.map((r) => {
+          const stale = r.status === 'RUNNING' && Boolean(r.leaseUntil && r.leaseUntil < now);
+          return {
+            id: r.id,
+            kind,
+            name: `Automation (${r.triggerKey})`,
+            status: r.status,
+            attempts: 1,
+            error: sanitizeWorkerError(r.error),
+            stale,
+            workspaceId: r.workspaceId,
+            createdAt: r.createdAt,
+            retryable: stale,
+          };
+        }),
+        total,
+        q,
+      );
+    }
+    const where: Prisma.OutboxEventWhereInput = { status: q.status || { in: ['FAILED', 'DEAD_LETTER', 'PROCESSING'] } };
     const [rows, total] = await Promise.all([
-      this.prisma.outboxEvent.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take, select: { id: true, eventType: true, status: true, attempts: true, lastErrorCode: true, workspaceId: true, createdAt: true } }),
+      this.prisma.outboxEvent.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+        select: { id: true, eventType: true, status: true, attempts: true, lastErrorCode: true, availableAt: true, updatedAt: true, workspaceId: true, createdAt: true },
+      }),
       this.prisma.outboxEvent.count({ where }),
     ]);
-    return pageOf(rows.map((r) => ({ id: r.id, kind: 'OUTBOX', name: r.eventType, status: r.status, attempts: r.attempts, error: r.lastErrorCode, workspaceId: r.workspaceId, createdAt: r.createdAt, retryable: r.status === 'DEAD_LETTER' })), total, q);
+    return pageOf(
+      rows.map((r) => {
+        const stale = r.status === 'PROCESSING' && (r.availableAt <= now || r.updatedAt < stale2m);
+        return {
+          id: r.id,
+          kind: 'OUTBOX',
+          name: r.eventType,
+          status: r.status,
+          attempts: r.attempts,
+          error: sanitizeWorkerError(r.lastErrorCode),
+          stale,
+          workspaceId: r.workspaceId,
+          createdAt: r.createdAt,
+          retryable: r.status === 'DEAD_LETTER' || stale,
+        };
+      }),
+      total,
+      q,
+    );
   }
 
-  /** Only job kinds whose handlers are idempotent can be retried. */
-  async retryJob(admin: AdminContext, kind: string, id: string, reason: string) {
+  /** Only job kinds whose handlers or stale recovery paths are idempotent and safe can be retried/recovered. */
+  async retryJob(admin: AdminContext, rawKind: string, id: string, reason: string) {
+    const kind = String(rawKind || '').toUpperCase();
+    const now = new Date();
+    const stale2m = new Date(now.getTime() - 2 * 60_000);
     if (kind === 'PAYMENT_WEBHOOK') {
       const row = await this.prisma.paymentEvent.findUnique({ where: { id } });
       if (!row || row.status !== 'FAILED') throw new BadRequestException({ code: 'NOT_RETRYABLE', message: 'Only failed webhook events can be retried.' });
@@ -274,10 +848,91 @@ export class OperationsService {
       return this.billing.processEvent(id);
     }
     if (kind === 'OUTBOX') {
-      const r = await this.prisma.outboxEvent.updateMany({ where: { id, status: 'DEAD_LETTER' }, data: { status: 'PENDING', attempts: 0, availableAt: new Date() } });
-      if (!r.count) throw new BadRequestException({ code: 'NOT_RETRYABLE', message: 'This job is still being retried automatically or has finished.' });
+      const r = await this.prisma.outboxEvent.updateMany({
+        where: {
+          id,
+          OR: [
+            { status: 'DEAD_LETTER' },
+            { status: 'PROCESSING', OR: [{ availableAt: { lte: now } }, { updatedAt: { lt: stale2m } }] },
+          ],
+        },
+        data: { status: 'PENDING', attempts: 0, availableAt: now, lastErrorCode: null },
+      });
+      if (!r.count) throw new BadRequestException({ code: 'NOT_RETRYABLE', message: 'This job is still being retried automatically, running, or has finished.' });
       await this.audit.log(admin, { action: 'job.retried', targetType: 'outbox_event', targetId: id, reason });
       return { status: 'PENDING' };
+    }
+    if (kind === 'REMINDER') {
+      const r = await this.prisma.taskReminder.updateMany({
+        where: {
+          id,
+          OR: [
+            { status: 'FAILED' },
+            { status: 'PROCESSING', nextRetryAt: { lte: now } },
+          ],
+        },
+        data: { status: 'PENDING', nextRetryAt: null, lastError: null },
+      });
+      if (!r.count) throw new BadRequestException({ code: 'NOT_RETRYABLE', message: 'Only failed or stale-claimed reminders can be recovered.' });
+      await this.audit.log(admin, { action: 'job.retried', targetType: 'task_reminder', targetId: id, reason });
+      return { status: 'PENDING' };
+    }
+    if (kind === 'ESCALATION') {
+      const r = await this.prisma.notificationEscalationState.updateMany({
+        where: {
+          id,
+          OR: [
+            { status: 'FAILED' },
+            { status: 'PROCESSING', nextTriggerAt: { lte: now } },
+          ],
+        },
+        data: { status: 'ACTIVE', nextTriggerAt: now },
+      });
+      if (!r.count) throw new BadRequestException({ code: 'NOT_RETRYABLE', message: 'Only failed or stale-claimed escalations can be recovered.' });
+      await this.audit.log(admin, { action: 'job.retried', targetType: 'notification_escalation_state', targetId: id, reason });
+      return { status: 'ACTIVE' };
+    }
+    if (kind === 'DELIVERY') {
+      const existing = await this.prisma.notificationDelivery.findUnique({ where: { id } });
+      if (!existing) throw new BadRequestException({ code: 'NOT_RETRYABLE', message: 'Delivery job not found.' });
+      const blocked = ['AUTHZ', 'CONSENT', 'PREFERENCE'];
+      const staleNonAmbiguous =
+        existing.status === 'PROCESSING' &&
+        Boolean(existing.lockedAt && existing.lockedAt < stale2m) &&
+        !['EMAIL', 'WHATSAPP'].includes(existing.channel);
+      const retryableFailed = existing.status === 'FAILED' && !blocked.includes(String(existing.errorCategory || ''));
+      if (!retryableFailed && !staleNonAmbiguous) {
+        throw new BadRequestException({
+          code: 'NOT_RETRYABLE',
+          message: 'This delivery cannot be safely retried (ambiguous external sends require sent/not-sent resolution).',
+        });
+      }
+      const r = await this.prisma.notificationDelivery.updateMany({
+        where: { id, status: existing.status },
+        data: {
+          status: 'PENDING',
+          maxRetries: Number(existing.retryCount || 0) + Math.max(1, Number(existing.maxRetries || 4)),
+          nextRetryAt: null,
+          holdReference: null,
+          errorCategory: null,
+          errorCode: null,
+          errorMessage: null,
+          lockedBy: null,
+          lockedAt: null,
+        },
+      });
+      if (!r.count) throw new BadRequestException({ code: 'NOT_RETRYABLE', message: 'Delivery state changed concurrently.' });
+      await this.audit.log(admin, { action: 'job.retried', targetType: 'notification_delivery', targetId: id, reason });
+      return { status: 'PENDING' };
+    }
+    if (kind === 'AUTOMATION') {
+      const r = await this.prisma.automationRun.updateMany({
+        where: { id, status: 'RUNNING', leaseUntil: { lt: now } },
+        data: { status: 'QUEUED', leaseOwner: null, leaseUntil: null },
+      });
+      if (!r.count) throw new BadRequestException({ code: 'NOT_RETRYABLE', message: 'Only stale-leased automation runs can be recovered safely here.' });
+      await this.audit.log(admin, { action: 'job.retried', targetType: 'automation_run', targetId: id, reason });
+      return { status: 'QUEUED' };
     }
     throw new BadRequestException({ code: 'NOT_RETRYABLE', message: 'Repeating this job could duplicate its effects, so it cannot be retried here.' });
   }

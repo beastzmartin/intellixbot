@@ -466,7 +466,8 @@ describe('Advanced Projects, Task Assignment Rules, External Clients & Client Po
         clientApprovalHistory: { create: jest.fn().mockResolvedValue({}) },
         $executeRaw: jest.fn().mockResolvedValue(1),
         projectClient: { findMany: jest.fn().mockResolvedValue([{ clientId: 'cli_1', userId: 'u_client', status: 'ACTIVE', client: { status: 'ACTIVE' } }]) },
-        task: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        // The task is in its first completion cycle, which the request was asked about
+        task: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findFirst: jest.fn().mockResolvedValue({ completionCycle: 1 }) },
         milestone: { updateMany: jest.fn() },
       };
 

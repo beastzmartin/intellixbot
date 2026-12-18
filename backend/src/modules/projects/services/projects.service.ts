@@ -24,6 +24,8 @@ import { ProjectAccessService } from './project-access.service';
 import { ProjectProgressService } from './project-progress.service';
 import { ProjectCollaborationService } from './project-collaboration.service';
 import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
+import { resolveProjectBoundary } from '../../tasks/services/task-read-policy.helper';
+import { resolveVisibleTimeUserIds } from '../../time-tracking/helpers/time-visibility.helper';
 import { checklistItemOf, completionRulesOf } from '../../tasks/services/task-completion-rules-policy.helper';
 
 @Injectable()
@@ -1745,9 +1747,10 @@ export class ProjectsService {
   async getProjectOverview(userId: string, projectId: string) {
     try {
       const { project } = await this.accessService.assertProjectAction(userId, projectId, 'view');
-      const [showActivity, showWorkload] = await Promise.all([
+      const [showActivity, showWorkload, visibleTimeUsers] = await Promise.all([
         this.accessService.canSeeSection(userId, project.workspaceId, PermissionKey.ACTIVITY_VIEW),
         this.accessService.canSeeSection(userId, project.workspaceId, PermissionKey.WORKLOAD_READ),
+        resolveVisibleTimeUserIds(this.prisma, this.authz, userId, project.workspaceId, this.devStore),
       ]);
 
     const [
@@ -1791,7 +1794,12 @@ export class ProjectsService {
         take: 15,
       }),
       this.prisma.timeEntry.findMany({
-        where: { deletedAt: null, task: { projectId, deletedAt: null } },
+        where: {
+          deletedAt: null,
+          approvalStatus: { not: 'REJECTED' },
+          ...(visibleTimeUsers === null ? {} : { userId: { in: [...visibleTimeUsers] } }),
+          task: { projectId, deletedAt: null },
+        },
         select: { durationSeconds: true, startedAt: true, endedAt: true },
       }),
       typeof (this.prisma as any).projectClient?.findMany === 'function'
@@ -2047,6 +2055,15 @@ export class ProjectsService {
     try {
       const { project } = await this.accessService.assertProjectAction(userId, projectId, 'view');
       await this.accessService.assertSection(userId, project.workspaceId, PermissionKey.WORKLOAD_READ);
+      // PHX-004: "all their work" of a member means all of it that this reader may open, here as on the workload page
+      const [open, visibleTimeUsers] = await Promise.all([
+        resolveProjectBoundary(
+          { prisma: this.prisma, projectAccess: this.accessService, devStore: this.devStore },
+          userId,
+          project.workspaceId,
+        ),
+        resolveVisibleTimeUserIds(this.prisma, this.authz, userId, project.workspaceId, this.devStore),
+      ]);
 
     const [members, projectTasks, crossProjectTasks, timeEntries, departments] = await Promise.all([
       this.prisma.projectMember.findMany({
@@ -2076,6 +2093,7 @@ export class ProjectsService {
           deletedAt: null,
           isArchived: false,
           status: { category: { notIn: ['DONE', 'CANCELLED'] } },
+          AND: [open.task],
         },
         select: {
           id: true,
@@ -2085,7 +2103,12 @@ export class ProjectsService {
         },
       }),
       this.prisma.timeEntry.findMany({
-        where: { deletedAt: null, task: { projectId, deletedAt: null } },
+        where: {
+          deletedAt: null,
+          approvalStatus: { not: 'REJECTED' },
+          ...(visibleTimeUsers === null ? {} : { userId: { in: [...visibleTimeUsers] } }),
+          task: { projectId, deletedAt: null },
+        },
         select: { userId: true, durationSeconds: true, startedAt: true, endedAt: true },
       }),
       this.prisma.projectDepartment.findMany({
@@ -2203,6 +2226,7 @@ export class ProjectsService {
   async getProjectReports(userId: string, projectId: string, query?: ProjectReportQueryDto) {
     try {
       const { project } = await this.accessService.assertProjectAction(userId, projectId, 'view_reports');
+      const visibleTimeUsers = await resolveVisibleTimeUserIds(this.prisma, this.authz, userId, project.workspaceId, this.devStore);
 
     const [tasks, milestones, departments, members, timeEntries] = await Promise.all([
       this.prisma.task.findMany({
@@ -2223,7 +2247,12 @@ export class ProjectsService {
         include: { user: { select: { id: true, displayName: true } } },
       }),
       this.prisma.timeEntry.findMany({
-        where: { deletedAt: null, task: { projectId, deletedAt: null } },
+        where: {
+          deletedAt: null,
+          approvalStatus: { not: 'REJECTED' },
+          ...(visibleTimeUsers === null ? {} : { userId: { in: [...visibleTimeUsers] } }),
+          task: { projectId, deletedAt: null },
+        },
         select: { taskId: true, userId: true, durationSeconds: true, startedAt: true, endedAt: true },
       }),
     ]);

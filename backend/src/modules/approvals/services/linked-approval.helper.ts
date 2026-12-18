@@ -1,6 +1,6 @@
 import { PrismaService } from '../../../core/database/prisma.service';
 import type { ApprovalEngineService, DecideInput } from './approval-engine.service';
-import { OPEN, conflict, denied } from './approval-support';
+import { OPEN, conflict, denied, synchronousLinkedDecide } from './approval-support';
 
 export type LinkedDecision = 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES' | 'REQUEST_PROOF';
 
@@ -34,6 +34,8 @@ export async function decideLinkedApproval(
     actorId: string;
     workspaceId: string;
     approvalRequestId?: string | null;
+    expectedEntityType?: string;
+    expectedEntityId?: string;
     decision: LinkedDecision;
     comment?: string | null;
     idempotencyKey?: string;
@@ -47,6 +49,15 @@ export async function decideLinkedApproval(
   if (!request) {
     throw conflict('APPROVAL_REQUEST_MISSING', 'The approval request for this record could not be found. Submit it again.');
   }
+  if (
+    (input.expectedEntityType && request.entityType !== input.expectedEntityType) ||
+    (input.expectedEntityId && request.entityId !== input.expectedEntityId)
+  ) {
+    throw denied(
+      'APPROVAL_LINKAGE_MISMATCH',
+      'This approval request does not belong to the target record in this workspace.',
+    );
+  }
 
   let current: any = request;
   if (OPEN.includes(request.status)) {
@@ -55,7 +66,7 @@ export async function decideLinkedApproval(
     }
     const payload: DecideInput = { decision: input.decision, comment: input.comment?.trim() || undefined };
     if (input.idempotencyKey) payload.idempotencyKey = input.idempotencyKey;
-    current = await deps.engine.decide(input.actorId, request.id, payload);
+    current = await synchronousLinkedDecide.run(true, () => deps.engine!.decide(input.actorId, request.id, payload));
   }
 
   if (current && OPEN.includes(current.status)) return { outcome: 'IN_REVIEW', request: current };

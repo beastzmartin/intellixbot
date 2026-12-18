@@ -1612,12 +1612,24 @@ export const hrApi = {
     return `${base}/workspaces/${workspaceId}/attendance/import/template?format=${format}`;
   },
 
-  downloadAttendanceImportTemplate: async (workspaceId: string, format: 'csv' | 'xlsx' = 'xlsx') => {
-    return apiDownloadBlob(`/workspaces/${workspaceId}/attendance/import/template?format=${format}`);
+  downloadAttendanceImportTemplate: async (
+    workspaceId: string,
+    format: 'csv' | 'xlsx' = 'xlsx',
+    options?: { signal?: AbortSignal },
+  ) => {
+    return apiDownloadBlob(`/workspaces/${workspaceId}/attendance/import/template?format=${format}`, options);
   },
 
-  downloadImportBatchErrors: async (workspaceId: string, batchId: string, format: 'csv' | 'xlsx' = 'csv') => {
-    return apiDownloadBlob(`/workspaces/${workspaceId}/attendance/import/batches/${encodeURIComponent(batchId)}/errors?format=${format}`);
+  downloadImportBatchErrors: async (
+    workspaceId: string,
+    batchId: string,
+    format: 'csv' | 'xlsx' = 'csv',
+    options?: { signal?: AbortSignal },
+  ) => {
+    return apiDownloadBlob(
+      `/workspaces/${workspaceId}/attendance/import/batches/${encodeURIComponent(batchId)}/errors?format=${format}`,
+      options,
+    );
   },
 
   listImportTemplates: async (workspaceId: string): Promise<any[]> => {
@@ -1819,6 +1831,7 @@ export const hrApi = {
   exportAdjustmentLedgerCsv: async (
     workspaceId: string,
     query?: { employeeId?: string; source?: string; from?: string; to?: string },
+    options?: { signal?: AbortSignal },
   ) => {
     const qs = new URLSearchParams();
     if (query?.employeeId) qs.set('employeeId', query.employeeId);
@@ -1826,7 +1839,7 @@ export const hrApi = {
     if (query?.from) qs.set('from', query.from);
     if (query?.to) qs.set('to', query.to);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiDownloadBlob(`/workspaces/${workspaceId}/attendance/adjustments/export${suffix}`);
+    return apiDownloadBlob(`/workspaces/${workspaceId}/attendance/adjustments/export${suffix}`, options);
   },
 
   reverseAdjustmentEntry: async (workspaceId: string, entryId: string, reason: string, submitForApproval = false): Promise<any> => {

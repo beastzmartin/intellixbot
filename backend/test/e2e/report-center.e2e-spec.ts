@@ -681,6 +681,7 @@ describe('Report center (PostgreSQL)', () => {
     as('alice');
     expect((await call('get', foreign(''))).status).toBe(403);
     expect((await call('post', foreign(''), { config: cfg() })).status).toBe(403);
+    await prisma.workspaceSubscription.deleteMany({ where: { workspaceId: other.id } });
     await prisma.workspace.delete({ where: { id: other.id } });
   });
 

@@ -283,9 +283,10 @@ export default function RegisterPage() {
   const submitPhoneForToken = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token) return;
+    const needsPhone = providers?.requirePhoneVerification !== false;
     const next: Record<string, string> = {};
     const nameErr = validateFullName(fullName);
-    const phoneErr = validatePhone(phone);
+    const phoneErr = needsPhone ? validatePhone(phone) : '';
     const pwErr = validatePassword(password, false);
     if (nameErr) next.name = nameErr;
     if (phoneErr) next.phone = phoneErr;
@@ -297,6 +298,16 @@ export default function RegisterPage() {
 
     setBusy('submit');
     try {
+      if (!needsPhone) {
+        const res = await authApi.completeRegistration({
+          registrationToken: token,
+          displayName: fullName.trim(),
+          password: password || undefined,
+          acceptTerms: true,
+        });
+        await finish(res);
+        return;
+      }
       const formatted = format(phone);
       const ch = await authApi.sendRegistrationPhoneOtp({
         registrationToken: token,
@@ -317,7 +328,7 @@ export default function RegisterPage() {
       setStep('phone_otp');
     } catch (err) {
       const code = (err as { code?: string }).code;
-      const message = err instanceof Error ? err.message : 'Could not send WhatsApp verification code.';
+      const message = err instanceof Error ? err.message : 'Could not complete registration.';
       setErrors({ form: message });
       if (code === 'REGISTRATION_EXPIRED') resetPending();
     } finally {
@@ -432,12 +443,15 @@ export default function RegisterPage() {
   }
 
   if (step === 'phone_collect' && token) {
+    const needsPhone = providers?.requirePhoneVerification !== false;
     return (
       <AuthShell
         title="Complete your profile"
         subtitle={
           providerKind === 'GOOGLE'
-            ? 'Your Google identity is verified. Confirm your WhatsApp number to complete signup.'
+            ? needsPhone
+              ? 'Your Google identity is verified. Confirm your WhatsApp number to complete signup.'
+              : 'Your Google identity is verified. Confirm your details to create your account.'
             : 'Your email is verified. Verify your WhatsApp number to activate your account.'
         }
         footer={
@@ -447,7 +461,13 @@ export default function RegisterPage() {
         }
       >
         <StepProgress
-          steps={providerKind === 'GOOGLE' ? ['Google Verified', 'Mobile & Profile', 'WhatsApp OTP'] : ['Details', 'Email OTP', 'WhatsApp OTP']}
+          steps={
+            providerKind === 'GOOGLE'
+              ? needsPhone
+                ? ['Google Verified', 'Mobile & Profile', 'WhatsApp OTP']
+                : ['Google Verified', 'Profile']
+              : ['Details', 'Email OTP', 'WhatsApp OTP']
+          }
           current={providerKind === 'GOOGLE' ? 1 : 2}
         />
 
@@ -489,25 +509,27 @@ export default function RegisterPage() {
             error={errors.name}
           />
 
-          <IdentifierField
-            mode="phone"
-            label="WhatsApp mobile number"
-            value={phone}
-            onChange={(v) => {
-              setPhone(v);
-              clear('phone');
-            }}
-            onBlur={() => {
-              if (!phone.trim()) return;
-              const e = validatePhone(phone);
-              if (e) setErrors((c) => ({ ...c, phone: e }));
-            }}
-            country={country.iso}
-            onCountry={setIso}
-            showCountryPicker
-            error={errors.phone}
-            autoFocus={!phone}
-          />
+          {needsPhone && (
+            <IdentifierField
+              mode="phone"
+              label="WhatsApp mobile number"
+              value={phone}
+              onChange={(v) => {
+                setPhone(v);
+                clear('phone');
+              }}
+              onBlur={() => {
+                if (!phone.trim()) return;
+                const e = validatePhone(phone);
+                if (e) setErrors((c) => ({ ...c, phone: e }));
+              }}
+              country={country.iso}
+              onCountry={setIso}
+              showCountryPicker
+              error={errors.phone}
+              autoFocus={!phone}
+            />
+          )}
 
           {providerKind === 'GOOGLE' && (
             <>
@@ -550,7 +572,7 @@ export default function RegisterPage() {
           </Checkbox>
 
           <Button type="submit" loading={busy === 'submit'} className="h-11 w-full rounded-xl text-sm">
-            Send WhatsApp verification code
+            {needsPhone ? 'Send WhatsApp verification code' : 'Create account'}
           </Button>
         </form>
       </AuthShell>

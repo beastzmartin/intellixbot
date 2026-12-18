@@ -148,3 +148,128 @@ export type DeliveryRow = z.infer<typeof DeliveryRowSchema>;
 
 export const DeliveryPageSchema = z.object({total: z.number(), items: z.array(DeliveryRowSchema)});
 export type DeliveryPage = z.infer<typeof DeliveryPageSchema>;
+
+// ---------------------------------------------------------------- Delivery center (Mobile Part 14, B21/B22)
+
+/** One row of GET notifications/deliveries (notification-delivery.service.ts listDeliveries()); address and body never leave the server. */
+export const DeliveryListRowSchema = z.object({
+  id: z.string(),
+  eventKey: z.string(),
+  channel: z.string(),
+  status: z.string(),
+  recipientMasked: nstr,
+  providerKey: nstr.optional(),
+  actualSender: nstr.optional(),
+  errorCode: nstr.optional(),
+  errorMessage: nstr.optional(),
+  createdAt: z.string(),
+  sentAt: nstr.optional(),
+  deliveredAt: nstr.optional(),
+  failedAt: nstr.optional(),
+  correlationId: nstr.optional(),
+});
+export type DeliveryListRow = z.infer<typeof DeliveryListRowSchema>;
+
+export const DeliveryListPageSchema = z.object({
+  total: z.number(),
+  page: z.number().optional(),
+  pageSize: z.number().optional(),
+  items: z.array(DeliveryListRowSchema),
+});
+export type DeliveryListPage = z.infer<typeof DeliveryListPageSchema>;
+
+/** GET notifications/deliveries/{id} (notification-command-center.service.ts deliveryDetail()). */
+export const DeliveryDetailSchema = z.object({
+  id: z.string(),
+  eventKey: z.string(),
+  channel: z.string(),
+  status: z.string(),
+  priority: nstr.optional(),
+  recipient: nstr,
+  subject: nstr.optional(),
+  correlationId: nstr.optional(),
+  createdAt: z.string(),
+  scheduledFor: nstr.optional(),
+  sentAt: nstr.optional(),
+  deliveredAt: nstr.optional(),
+  failedAt: nstr.optional(),
+  providerAccepted: z.boolean(),
+  deliveryConfirmed: z.boolean(),
+  route: z
+    .object({
+      requestedSenderMode: nstr.optional(),
+      actualSender: nstr.optional(),
+      providerKey: nstr.optional(),
+      fallbackReason: nstr.optional(),
+      isFailover: z.boolean().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  template: z.object({id: nstr, version: z.number().nullable().optional()}).nullable().optional(),
+  error: z.object({category: nstr, code: nstr, message: nstr}).nullable().optional(),
+  attempts: z
+    .array(
+      z.object({
+        number: z.number(),
+        status: z.string(),
+        providerKey: nstr.optional(),
+        responseCode: z.union([z.string(), z.number()]).nullable().optional(),
+        errorCategory: nstr.optional(),
+        errorMessage: nstr.optional(),
+        durationMs: nnum.optional(),
+        at: z.string(),
+      }),
+    )
+    .default([]),
+  billing: z
+    .object({
+      mode: nstr,
+      amountMinor: nnum,
+      currency: nstr,
+      walletTransactionRef: nstr,
+      authorization: z
+        .object({reference: nstr, status: nstr, heldMinor: nnum, committedMinor: nnum, settledAt: nstr})
+        .nullable()
+        .optional(),
+    })
+    .nullable()
+    .optional(),
+  actions: z.object({retry: z.boolean(), resolveUnknown: z.boolean()}),
+});
+export type DeliveryDetail = z.infer<typeof DeliveryDetailSchema>;
+
+// ---------------------------------------------------------------- Analytics (B25)
+
+const SeriesPointSchema = z.object({
+  date: z.string(),
+  delivered: z.number(),
+  accepted: z.number(),
+  failed: z.number(),
+  suppressed: z.number(),
+  queued: z.number(),
+  other: z.number(),
+});
+export type AnalyticsPoint = z.infer<typeof SeriesPointSchema>;
+
+export const NotificationAnalyticsSchema = z.object({
+  windowDays: z.number(),
+  from: z.string(),
+  to: z.string(),
+  series: z.array(SeriesPointSchema),
+  bySender: z.array(z.object({channel: z.string(), sender: z.string(), billingMode: z.string(), count: z.number(), costMinor: nnum})),
+  fallbackCount: z.number(),
+  errors: z.array(z.object({channel: z.string(), errorCode: nstr, count: z.number()})),
+  latency: z.array(z.object({channel: z.string(), medianSeconds: nnum, sample: z.number()})),
+  reconciliation: z
+    .object({
+      settledHoldsMinor: z.number(),
+      settledHolds: z.number(),
+      releasedHolds: z.number(),
+      deliveryChargesMinor: z.number(),
+      differenceMinor: z.number(),
+      note: nstr,
+    })
+    .nullable(),
+  costVisible: z.boolean(),
+});
+export type NotificationAnalytics = z.infer<typeof NotificationAnalyticsSchema>;

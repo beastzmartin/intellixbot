@@ -1070,13 +1070,20 @@ export class PlatformIntegrationsService {
       } else if (key === 'GOOGLE_OAUTH') {
         new URL(String(config.redirectUri || ''));
         const disc = await fetch('https://accounts.google.com/.well-known/openid-configuration', {
+          redirect: 'manual',
           signal: AbortSignal.timeout(8_000),
         });
         if (!disc.ok) {
           throw new Error(`Google OIDC discovery returned HTTP ${disc.status}`);
         }
         const meta = (await disc.json().catch(() => ({}))) as { jwks_uri?: string };
-        const jwksRes = await fetch(meta.jwks_uri || 'https://www.googleapis.com/oauth2/v3/certs', {
+        const jwksTarget = meta.jwks_uri || 'https://www.googleapis.com/oauth2/v3/certs';
+        const parsedJwks = new URL(jwksTarget);
+        if (parsedJwks.protocol !== 'https:' || !parsedJwks.hostname.endsWith('.googleapis.com')) {
+          throw new Error('Unexpected Google OIDC JWKS host.');
+        }
+        const jwksRes = await fetch(jwksTarget, {
+          redirect: 'manual',
           signal: AbortSignal.timeout(8_000),
         });
         if (!jwksRes.ok) {
@@ -1100,6 +1107,7 @@ export class PlatformIntegrationsService {
             client_secret: String(creds.clientSecret || ''),
             redirect_uri: String(config.redirectUri || '') || 'https://localhost/unused',
           }).toString(),
+          redirect: 'manual',
           signal: AbortSignal.timeout(10_000),
         });
         const body: any = await res.json().catch(() => ({}));
@@ -1114,11 +1122,16 @@ export class PlatformIntegrationsService {
         detail = `Google accepted the client ID and secret (${String(config.clientId).slice(0, 12)}…).`;
       } else if (key === 'INTELLIX_WHATSAPP') {
         const base = String(config.apiUrl || '').replace(/\/+$/, '');
-        const ver = String(config.apiVersion || 'v19.0');
+        const parsedBase = new URL(base);
+        if (!isLocalRuntime() && parsedBase.protocol !== 'https:') {
+          throw new Error('IntellixAPI URL must use HTTPS outside local development.');
+        }
+        const ver = String(config.apiVersion || 'v19.0').replace(/[^A-Za-z0-9._-]/g, '');
         const pid = String(config.phoneNumberId || '').trim();
         const res = await fetch(`${base}/${ver}/${encodeURIComponent(pid)}`, {
           method: 'GET',
           headers: { Authorization: `Bearer ${creds.accessToken}` },
+          redirect: 'manual',
           signal: AbortSignal.timeout(Number(config.timeoutMs || 10_000)),
         });
         if (res.status === 401 || res.status === 403) {

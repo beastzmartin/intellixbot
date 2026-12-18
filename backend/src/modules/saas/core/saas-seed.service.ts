@@ -44,12 +44,103 @@ export class SaasSeedService implements OnApplicationBootstrap {
       seats: number;
       limits: Record<string, number | null>;
     }> = [
-      { code: 'FREE', name: 'Free', description: 'Core work management for small teams.', status: 'PUBLISHED', free: true, seats: 10, limits: { storage_mb: 1024 } },
-      { code: 'STARTER', name: 'Starter', description: 'For growing teams.', status: 'DRAFT', seats: 25, limits: { storage_mb: 5120 } },
-      { code: 'PROFESSIONAL', name: 'Professional', description: 'For established teams.', status: 'DRAFT', seats: 100, limits: { storage_mb: 51200 } },
-      { code: 'BUSINESS', name: 'Business', description: 'For larger organizations.', status: 'DRAFT', seats: 250, limits: { storage_mb: 102400 } },
-      { code: 'ENTERPRISE', name: 'Enterprise', description: 'Negotiated terms.', status: 'DRAFT', isCustom: true, seats: 1000, limits: { storage_mb: 512000 } },
-      { code: PERSONAL_PLAN, name: 'Personal', description: 'Private personal workspaces.', status: 'PUBLISHED', visibility: 'HIDDEN', isSystem: true, free: true, seats: 1, limits: {} },
+      {
+        code: 'FREE',
+        name: 'Free',
+        description: 'Core work management for small teams.',
+        status: 'PUBLISHED',
+        free: true,
+        seats: 10,
+        limits: {
+          storage_mb: 1024,
+          records_types_max: 3,
+          records_max: 500,
+          records_custom_fields_max: 15,
+          inventory_items_max: 100,
+          inventory_variants_max: 250,
+          inventory_locations_max: 3,
+          resource_import_rows_max: 250,
+        },
+      },
+      {
+        code: 'STARTER',
+        name: 'Starter',
+        description: 'For growing teams.',
+        status: 'DRAFT',
+        seats: 25,
+        limits: {
+          storage_mb: 5120,
+          records_types_max: 10,
+          records_max: 5000,
+          records_custom_fields_max: 50,
+          inventory_items_max: 1000,
+          inventory_variants_max: 2500,
+          inventory_locations_max: 15,
+          resource_import_rows_max: 2500,
+        },
+      },
+      {
+        code: 'PROFESSIONAL',
+        name: 'Professional',
+        description: 'For established teams.',
+        status: 'DRAFT',
+        seats: 100,
+        limits: {
+          storage_mb: 51200,
+          records_types_max: 50,
+          records_max: 50000,
+          records_custom_fields_max: 250,
+          inventory_items_max: 15000,
+          inventory_variants_max: 40000,
+          inventory_locations_max: 100,
+          resource_import_rows_max: 10000,
+        },
+      },
+      {
+        code: 'BUSINESS',
+        name: 'Business',
+        description: 'For larger organizations.',
+        status: 'DRAFT',
+        seats: 250,
+        limits: {
+          storage_mb: 102400,
+          records_types_max: 200,
+          records_max: 250000,
+          records_custom_fields_max: 1000,
+          inventory_items_max: 100000,
+          inventory_variants_max: 250000,
+          inventory_locations_max: 1000,
+          resource_import_rows_max: 25000,
+        },
+      },
+      {
+        code: 'ENTERPRISE',
+        name: 'Enterprise',
+        description: 'Negotiated terms.',
+        status: 'DRAFT',
+        isCustom: true,
+        seats: 1000,
+        limits: {
+          storage_mb: 512000,
+          resource_import_rows_max: 50000,
+        },
+      },
+      {
+        code: PERSONAL_PLAN,
+        name: 'Personal',
+        description: 'Private personal workspaces.',
+        status: 'PUBLISHED',
+        visibility: 'HIDDEN',
+        isSystem: true,
+        free: true,
+        seats: 1,
+        limits: {
+          records_types_max: 5,
+          records_max: 500,
+          records_custom_fields_max: 20,
+          resource_import_rows_max: 250,
+        },
+      },
       { code: LEGACY_PLAN, name: 'Grandfathered', description: 'Workspaces created before plans existed.', status: 'PUBLISHED', visibility: 'HIDDEN', isSystem: true, free: true, seats: 1_000_000, limits: {} },
     ];
     for (const [i, p] of plans.entries()) {
@@ -76,6 +167,7 @@ export class SaasSeedService implements OnApplicationBootstrap {
                     p.code !== PERSONAL_PLAN ||
                     (!key.startsWith('hrms') &&
                       !key.startsWith('attendance') &&
+                      !key.startsWith('inventory') &&
                       ![
                         'employees',
                         'departments',
@@ -193,6 +285,38 @@ export class SaasSeedService implements OnApplicationBootstrap {
           'hrms_automation',
         ],
         sortOrder: 30,
+      },
+      {
+        code: 'RECORDS_CORE',
+        name: 'Universal Records Database',
+        description: 'Configurable business record types, custom fields, typed relationships, deduplication and CSV/XLSX import.',
+        keys: [
+          'records',
+          'records_types',
+          'records_custom_fields',
+          'records_relationships',
+          'records_deduplication',
+          'resource_bulk_import',
+          'resource_bulk_export',
+        ],
+        sortOrder: 40,
+      },
+      {
+        code: 'INVENTORY_MASTER',
+        name: 'Inventory Master Data',
+        description: 'Item catalog, nested categories, product variants, exact UOM conversions, SKU/barcode/QR identifiers and hierarchical locations.',
+        keys: [
+          'inventory',
+          'inventory_catalog',
+          'inventory_categories',
+          'inventory_variants',
+          'inventory_uoms',
+          'inventory_identifiers',
+          'inventory_locations',
+          'resource_bulk_import',
+          'resource_bulk_export',
+        ],
+        sortOrder: 50,
       },
     ];
     for (const m of modules) {

@@ -132,6 +132,7 @@ export class ApprovalsService {
     if (dto.taskId && (!task || task.deletedAt)) throw notFound('TASK_NOT_FOUND', 'Task not found.');
     const ws = (workspaceId || '').trim() || task?.workspaceId || '';
     if (task && task.workspaceId !== ws) throw denied('WORKSPACE_MISMATCH', 'Task does not belong to the selected workspace.');
+    if (dto.taskId) await this.queries.assertTaskOpen(userId, dto.taskId);
     if (dto.projectId && !(await this.prisma.project.count({ where: { id: dto.projectId, workspaceId: ws } }))) throw notFound('PROJECT_NOT_FOUND', 'Project not found.');
     const r = await this.engine.submit(userId, {
       workspaceId: ws,

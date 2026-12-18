@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileSpreadsheet, Upload, AlertTriangle } from 'lucide-react';
 import { hrApi } from '@/lib/api/hr.api';
-import { triggerBrowserBlobDownload } from '@/lib/api/client';
+import { isRequestAborted, triggerBrowserBlobDownload } from '@/lib/api/client';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
@@ -45,6 +45,22 @@ export function ImportWizardPanel({ workspaceId, canEdit, onSuccess, onError }: 
   const [allowDuplicateReimport, setAllowDuplicateReimport] = useState(false);
   const [submitForApproval, setSubmitForApproval] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  const downloadingRef = useRef(false);
+  const downloadAbortRef = useRef<AbortController | null>(null);
+  const activeWorkspaceRef = useRef(workspaceId);
+
+  useEffect(() => {
+    activeWorkspaceRef.current = workspaceId;
+    downloadAbortRef.current?.abort();
+    downloadAbortRef.current = null;
+    downloadingRef.current = false;
+    setDownloadingKey(null);
+    return () => {
+      downloadAbortRef.current?.abort();
+      downloadAbortRef.current = null;
+    };
+  }, [workspaceId]);
 
   const refreshMeta = async () => {
     try {
@@ -158,14 +174,33 @@ export function ImportWizardPanel({ workspaceId, canEdit, onSuccess, onError }: 
   };
 
   const runAuthenticatedDownload = async (
-    fetcher: () => Promise<{ blob: Blob; filename?: string }>,
+    key: string,
+    fetcher: (signal: AbortSignal) => Promise<{ blob: Blob; filename?: string }>,
     fallbackName: string,
   ) => {
+    if (downloadingRef.current) return;
+    downloadingRef.current = true;
+    setDownloadingKey(key);
+    const requestWsId = workspaceId;
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
     try {
-      const { blob, filename } = await fetcher();
+      const { blob, filename } = await fetcher(controller.signal);
+      if (controller.signal.aborted || activeWorkspaceRef.current !== requestWsId) {
+        return;
+      }
       triggerBrowserBlobDownload(blob, filename || fallbackName);
     } catch (err: any) {
+      if (isRequestAborted(err) || controller.signal.aborted || activeWorkspaceRef.current !== requestWsId) {
+        return;
+      }
       onError(err?.message || 'Unable to download file.');
+    } finally {
+      if (downloadAbortRef.current === controller) {
+        downloadAbortRef.current = null;
+      }
+      downloadingRef.current = false;
+      setDownloadingKey(null);
     }
   };
 
@@ -188,29 +223,33 @@ export function ImportWizardPanel({ workspaceId, canEdit, onSuccess, onError }: 
                 type="button"
                 size="sm"
                 variant="outline"
+                disabled={downloadingKey !== null}
                 onClick={() =>
                   runAuthenticatedDownload(
-                    () => hrApi.downloadAttendanceImportTemplate(workspaceId, 'xlsx'),
+                    'tpl-xlsx',
+                    (signal) => hrApi.downloadAttendanceImportTemplate(workspaceId, 'xlsx', { signal }),
                     'attendance-import-template.xlsx',
                   )
                 }
               >
                 <Download className="h-3.5 w-3.5 mr-1.5" />
-                XLSX Template
+                {downloadingKey === 'tpl-xlsx' ? 'Downloading...' : 'XLSX Template'}
               </Button>
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
+                disabled={downloadingKey !== null}
                 onClick={() =>
                   runAuthenticatedDownload(
-                    () => hrApi.downloadAttendanceImportTemplate(workspaceId, 'csv'),
+                    'tpl-csv',
+                    (signal) => hrApi.downloadAttendanceImportTemplate(workspaceId, 'csv', { signal }),
                     'attendance-import-template.csv',
                   )
                 }
               >
                 <Download className="h-3.5 w-3.5 mr-1.5" />
-                CSV Template
+                {downloadingKey === 'tpl-csv' ? 'Downloading...' : 'CSV Template'}
               </Button>
             </div>
           </div>
@@ -450,27 +489,31 @@ export function ImportWizardPanel({ workspaceId, canEdit, onSuccess, onError }: 
                         type="button"
                         size="sm"
                         variant="ghost"
+                        disabled={downloadingKey !== null}
                         onClick={() =>
                           runAuthenticatedDownload(
-                            () => hrApi.downloadImportBatchErrors(workspaceId, b.id, 'csv'),
+                            `err-csv-${b.id}`,
+                            (signal) => hrApi.downloadImportBatchErrors(workspaceId, b.id, 'csv', { signal }),
                             `import-report-${b.id.slice(0, 8)}.csv`,
                           )
                         }
                       >
-                        CSV
+                        {downloadingKey === `err-csv-${b.id}` ? 'Downloading...' : 'CSV'}
                       </Button>
                       <Button
                         type="button"
                         size="sm"
                         variant="ghost"
+                        disabled={downloadingKey !== null}
                         onClick={() =>
                           runAuthenticatedDownload(
-                            () => hrApi.downloadImportBatchErrors(workspaceId, b.id, 'xlsx'),
+                            `err-xlsx-${b.id}`,
+                            (signal) => hrApi.downloadImportBatchErrors(workspaceId, b.id, 'xlsx', { signal }),
                             `import-report-${b.id.slice(0, 8)}.xlsx`,
                           )
                         }
                       >
-                        XLSX
+                        {downloadingKey === `err-xlsx-${b.id}` ? 'Downloading...' : 'XLSX'}
                       </Button>
                     </td>
                   </tr>

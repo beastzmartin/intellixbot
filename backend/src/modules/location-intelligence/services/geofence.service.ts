@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
@@ -57,25 +58,43 @@ export class GeofenceService {
     points: StoredPoint[],
     config: { maxAccuracyMeters: number; staleAfterSeconds: number },
   ): Promise<void> {
+    const effects = await this.processInTx(this.prisma, workspaceId, userId, points, config);
+    await this.flushSideEffects(effects);
+  }
+
+  async flushSideEffects(effects: Array<() => Promise<void>>): Promise<void> {
+    for (const run of effects) {
+      await run().catch((e) => this.logger.warn(`Geofence side effect failed: ${e?.message}`));
+    }
+  }
+
+  async processInTx(
+    db: Prisma.TransactionClient | PrismaService,
+    workspaceId: string,
+    userId: string,
+    points: StoredPoint[],
+    config: { maxAccuracyMeters: number; staleAfterSeconds: number },
+  ): Promise<Array<() => Promise<void>>> {
     const usable = points.filter((p) => !/IMPOSSIBLE_SPEED/.test(p.flags || ''));
-    if (!usable.length) return;
+    if (!usable.length) return [];
     // Places are filtered in memory with a box computed from their current shape: saved locations can
     // also be edited through the task-location screens, which do not maintain the stored box columns.
     const [candidates, openVisits] = await Promise.all([
-      this.prisma.workspaceLocation.findMany({
+      db.workspaceLocation.findMany({
         where: { workspaceId, geofenceEnabled: true, archivedAt: null },
         take: 2000,
       }),
-      this.prisma.locationPlaceVisit.findMany({
+      db.locationPlaceVisit.findMany({
         where: { workspaceId, userId, status: 'OPEN' },
         include: { place: true },
       }),
     ]);
     const places = new Map<string, any>(candidates.map((p) => [p.id, p]));
     for (const v of openVisits) places.set(v.placeId, v.place);
-    if (!places.size) return;
+    if (!places.size) return [];
     const open = new Map<string, any>(openVisits.map((v) => [v.placeId, v]));
     const timezone = await this.access.workspaceTimezone(workspaceId);
+    const pendingEffects: Array<() => Promise<void>> = [];
 
     for (const p of usable) {
       for (const place of places.values()) {
@@ -88,13 +107,13 @@ export class GeofenceService {
 
         if (visit && p.recordedAt.getTime() - visit.lastSeenAt.getTime() > config.staleAfterSeconds * 1000 && c !== 'INSIDE') {
           // Data stopped while inside: close at the last reading inside, never at a guessed time
-          await this.closeVisit(visit, visit.lastSeenAt, null, 'CLOSED_NO_DATA');
+          await this.closeVisit(visit, visit.lastSeenAt, null, 'CLOSED_NO_DATA', db);
           open.delete(place.id);
           continue;
         }
         if (c === 'INSIDE' && !visit) {
           const insideWorkingHours = this.inWorkingHours(place, p.recordedAt, timezone);
-          const created = await this.prisma.locationPlaceVisit.create({
+          const created = await db.locationPlaceVisit.create({
             data: {
               workspaceId,
               placeId: place.id,
@@ -106,29 +125,33 @@ export class GeofenceService {
             },
           });
           open.set(place.id, created);
-          await this.event(workspaceId, place, userId, created.id, 'ENTRY', p);
+          const fx = await this.recordEventInDb(db, workspaceId, place, userId, created.id, 'ENTRY', p);
+          if (fx) pendingEffects.push(fx);
         } else if (c === 'INSIDE' && visit) {
           visit.lastSeenAt = p.recordedAt;
           const dwellDue =
             place.dwellMinutes &&
             !visit.dwellNotifiedAt &&
             p.recordedAt.getTime() - visit.enteredAt.getTime() >= place.dwellMinutes * 60_000;
-          await this.prisma.locationPlaceVisit.update({
+          await db.locationPlaceVisit.update({
             where: { id: visit.id },
             data: { lastSeenAt: p.recordedAt, ...(dwellDue ? { dwellNotifiedAt: p.recordedAt } : {}) },
           });
           if (dwellDue) {
             visit.dwellNotifiedAt = p.recordedAt;
-            await this.event(workspaceId, place, userId, visit.id, 'DWELL', p);
+            const fx = await this.recordEventInDb(db, workspaceId, place, userId, visit.id, 'DWELL', p);
+            if (fx) pendingEffects.push(fx);
           }
         } else if (c === 'OUTSIDE' && visit) {
-          await this.closeVisit(visit, p.recordedAt, p.id, 'CLOSED');
+          await this.closeVisit(visit, p.recordedAt, p.id, 'CLOSED', db);
           open.delete(place.id);
-          await this.event(workspaceId, place, userId, visit.id, 'EXIT', p);
+          const fx = await this.recordEventInDb(db, workspaceId, place, userId, visit.id, 'EXIT', p);
+          if (fx) pendingEffects.push(fx);
         }
         // UNCERTAIN: the reading straddles the boundary and changes nothing
       }
     }
+    return pendingEffects;
   }
 
   private inWorkingHours(place: any, at: Date, timezone: string): boolean | null {
@@ -140,8 +163,14 @@ export class GeofenceService {
     }
   }
 
-  async closeVisit(visit: any, exitedAt: Date, exitPointId: bigint | null, status: 'CLOSED' | 'CLOSED_NO_DATA') {
-    await this.prisma.locationPlaceVisit.update({
+  async closeVisit(
+    visit: any,
+    exitedAt: Date,
+    exitPointId: bigint | null,
+    status: 'CLOSED' | 'CLOSED_NO_DATA',
+    db: Prisma.TransactionClient | PrismaService = this.prisma,
+  ) {
+    await db.locationPlaceVisit.update({
       where: { id: visit.id },
       data: {
         exitedAt,
@@ -152,17 +181,18 @@ export class GeofenceService {
     });
   }
 
-  private async event(
+  private async recordEventInDb(
+    db: Prisma.TransactionClient | PrismaService,
     workspaceId: string,
     place: any,
     userId: string,
     visitId: string,
     type: 'ENTRY' | 'EXIT' | 'DWELL',
     p: StoredPoint,
-  ): Promise<void> {
+  ): Promise<(() => Promise<void>) | null> {
     const dedupeKey = `${place.id}:${userId}:${visitId}:${type}`;
     try {
-      await this.prisma.locationGeofenceEvent.create({
+      await db.locationGeofenceEvent.create({
         data: {
           workspaceId,
           placeId: place.id,
@@ -176,58 +206,60 @@ export class GeofenceService {
         },
       });
     } catch (e: any) {
-      if (e?.code === 'P2002') return; // Already recorded: no second notification
+      if (e?.code === 'P2002') return null; // Already recorded: no second notification
       throw e;
     }
-    // Automations (Part 5): ids and the event kind only, never coordinates or accuracy. Consent is re-checked by the
-    // automation runtime when the event is processed and before every step.
     const automationEvent =
       type === 'ENTRY'
         ? LI_EVENTS.GEOFENCE_ENTRY
         : type === 'EXIT'
           ? LI_EVENTS.GEOFENCE_EXIT
           : LI_EVENTS.GEOFENCE_DWELL;
-    await this.outbox
-      ?.recordEvent({
-        eventId: deterministicUuid(`geofence:${dedupeKey}`),
-        eventType: automationEvent,
-        workspaceId,
-        actorId: userId,
-        resourceType: 'location_place',
-        resourceId: place.id,
-        occurredAt: p.recordedAt.toISOString(),
-        data: { placeId: place.id, placeName: place.name, userId, visitId, kind: type },
-      })
-      .catch((err) => this.logger.warn(`Geofence automation event not recorded: ${err?.message}`));
-    const wanted =
-      (type === 'ENTRY' && place.notifyOnEntry) ||
-      (type === 'EXIT' && place.notifyOnExit) ||
-      (type === 'DWELL' && place.notifyOnDwell);
-    if (!wanted || !this.notifications) return;
-    const recipients = await this.recipientsFor(workspaceId, userId);
-    if (!recipients.length) return;
-    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { displayName: true } });
-    const eventKey =
-      type === 'ENTRY' ? LI_EVENTS.GEOFENCE_ENTRY : type === 'EXIT' ? LI_EVENTS.GEOFENCE_EXIT : LI_EVENTS.GEOFENCE_DWELL;
-    await this.notifications
-      .dispatch({
-        eventKey,
-        occurrenceKey: dedupeKey,
-        workspaceId,
-        actorId: userId,
-        resourceType: 'LOCATION_PLACE',
-        resourceId: place.id,
-        recipientUserIds: recipients,
-        suppressSelf: true,
-        variables: {
-          user_name: user?.displayName || 'A team member',
-          place_name: place.name,
-          event_time: p.recordedAt.toISOString(),
-          dwell_minutes: place.dwellMinutes ?? null,
-          action_url: `/location-intelligence/people/${userId}`,
-        },
-      })
-      .catch((e) => this.logger.warn(`Geofence notification failed: ${e?.message}`));
+    return async () => {
+      // Automations (Part 5): ids and the event kind only, never coordinates or accuracy. Consent is re-checked by the
+      // automation runtime when the event is processed and before every step.
+      await this.outbox
+        ?.recordEvent({
+          eventId: deterministicUuid(`geofence:${dedupeKey}`),
+          eventType: automationEvent,
+          workspaceId,
+          actorId: userId,
+          resourceType: 'location_place',
+          resourceId: place.id,
+          occurredAt: p.recordedAt.toISOString(),
+          data: { placeId: place.id, placeName: place.name, userId, visitId, kind: type },
+        })
+        .catch((err) => this.logger.warn(`Geofence automation event not recorded: ${err?.message}`));
+      const wanted =
+        (type === 'ENTRY' && place.notifyOnEntry) ||
+        (type === 'EXIT' && place.notifyOnExit) ||
+        (type === 'DWELL' && place.notifyOnDwell);
+      if (!wanted || !this.notifications) return;
+      const recipients = await this.recipientsFor(workspaceId, userId);
+      if (!recipients.length) return;
+      const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { displayName: true } });
+      const eventKey =
+        type === 'ENTRY' ? LI_EVENTS.GEOFENCE_ENTRY : type === 'EXIT' ? LI_EVENTS.GEOFENCE_EXIT : LI_EVENTS.GEOFENCE_DWELL;
+      await this.notifications
+        .dispatch({
+          eventKey,
+          occurrenceKey: dedupeKey,
+          workspaceId,
+          actorId: userId,
+          resourceType: 'LOCATION_PLACE',
+          resourceId: place.id,
+          recipientUserIds: recipients,
+          suppressSelf: true,
+          variables: {
+            user_name: user?.displayName || 'A team member',
+            place_name: place.name,
+            event_time: p.recordedAt.toISOString(),
+            dwell_minutes: place.dwellMinutes ?? null,
+            action_url: `/location-intelligence/people/${userId}`,
+          },
+        })
+        .catch((e) => this.logger.warn(`Geofence notification failed: ${e?.message}`));
+    };
   }
 
   /**

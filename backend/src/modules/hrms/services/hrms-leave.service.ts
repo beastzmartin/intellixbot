@@ -423,9 +423,12 @@ export class HrmsLeaveService {
         pendingCount: pendingRequests.length,
         onLeaveTodayCount: onLeaveToday.length,
         upcomingCount: upcomingTeamLeaves.length,
-        totalAvailableDays: myBalances
-          .filter((b) => b.leaveType.isPaid)
-          .reduce((sum, b) => sum + Math.max(0, calculateAvailableBalance(b)), 0),
+        totalAvailableDays: roundDec(
+          myBalances
+            .filter((b) => b.leaveType.isPaid)
+            .reduce((sum, b) => sum.plus(Prisma.Decimal.max(dec(0), dec(calculateAvailableBalance(b)))), dec(0)),
+          4,
+        ).toNumber(),
       },
       pendingRequests,
       onLeaveToday,
@@ -872,15 +875,16 @@ export class HrmsLeaveService {
       }
     });
 
+    const totalDaysCreditedExact = roundDec(totalDaysCredited, 4).toNumber();
     await this.audit.log({
       workspaceId,
       actorId,
       category: 'LEAVE',
       action: 'LEAVE_ACCRUAL_RUN',
       resourceType: 'hrms_leave_balance',
-      summary: `Executed leave accrual (${year}-${String(month).padStart(2, '0')}): ${creditedCount} balances credited (+${totalDaysCredited}d)`,
+      summary: `Executed leave accrual (${year}-${String(month).padStart(2, '0')}): ${creditedCount} balances credited (+${totalDaysCreditedExact}d)`,
     });
-    return { year, month, creditedCount, totalDaysCredited: Math.round(totalDaysCredited * 100) / 100 };
+    return { year, month, creditedCount, totalDaysCredited: totalDaysCreditedExact };
   }
 
   async runCarryForwardAndExpiry(actorId: string, workspaceId: string, dto: RunAccrualOrCarryForwardDto) {
@@ -915,24 +919,26 @@ export class HrmsLeaveService {
     ]);
 
     let processed = 0;
-    let totalCarried = 0;
-    let totalExpired = 0;
+    let totalCarried = dec(0);
+    let totalExpired = dec(0);
 
     await this.prisma.$transaction(async (tx) => {
       for (const prev of balances) {
         const available = calculateAvailableBalance(prev);
-        if (available <= 0) continue;
+        if (dec(available).lessThanOrEqualTo(0)) continue;
 
         const idemCf = `cf:${prev.employeeId}:${prev.leaveTypeId}:${fromYear}->${toYear}`;
         const existingCf = await tx.hrmsLeaveLedger.findUnique({ where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey: idemCf } } });
         if (existingCf) continue;
 
         const policy = matchLeavePolicy(policies, prev.employee, prev.leaveTypeId);
-        const carryCap = policy?.carryForwardEnabled ? Math.max(0, Number(policy.maxCarryForwardDays)) : 0;
-        const carryDays = roundDec(Prisma.Decimal.min(dec(available), dec(carryCap)), 4).toNumber();
-        const expireDays = roundDec(dec(available).minus(dec(carryDays)), 4).toNumber();
+        const carryCap = policy?.carryForwardEnabled ? Prisma.Decimal.max(dec(0), dec(policy.maxCarryForwardDays)) : dec(0);
+        const carryDaysDec = roundDec(Prisma.Decimal.min(dec(available), carryCap), 4);
+        const expireDaysDec = roundDec(dec(available).minus(carryDaysDec), 4);
+        const carryDays = carryDaysDec.toNumber();
+        const expireDays = expireDaysDec.toNumber();
 
-        if (expireDays > 0) {
+        if (expireDaysDec.greaterThan(0)) {
           const updatedPrev = await tx.hrmsLeaveBalance.update({
             where: { id: prev.id },
             data: { expired: { increment: expireDays }, version: { increment: 1 } },
@@ -944,18 +950,18 @@ export class HrmsLeaveService {
               leaveTypeId: prev.leaveTypeId,
               year: fromYear,
               entryType: 'EXPIRY',
-              deltaDays: -expireDays,
+              deltaDays: expireDaysDec.negated(),
               balanceAfter: calculateAvailableBalance(updatedPrev),
               referenceType: 'YEAR_END_EXPIRY',
               idempotencyKey: `exp:${prev.employeeId}:${prev.leaveTypeId}:${fromYear}`,
               actorId,
-              note: `Expired remaining ${fromYear} balance above carry-forward cap (${carryCap}d)`,
+              note: `Expired remaining ${fromYear} balance above carry-forward cap (${carryCap.toString()}d)`,
             },
           });
-          totalExpired += expireDays;
+          totalExpired = totalExpired.plus(expireDaysDec);
         }
 
-        if (carryDays > 0) {
+        if (carryDaysDec.greaterThan(0)) {
           const nextBal = await this.ensureBalanceTx(tx, workspaceId, prev.employee, prev.leaveTypeId, toYear, policy, actorId);
           const updatedNext = await tx.hrmsLeaveBalance.update({
             where: { id: nextBal.id },
@@ -985,21 +991,23 @@ export class HrmsLeaveService {
                 : `Carried forward from ${fromYear}`,
             },
           });
-          totalCarried += carryDays;
+          totalCarried = totalCarried.plus(carryDaysDec);
         }
         processed += 1;
       }
     });
 
+    const totalCarriedOut = roundDec(totalCarried, 4).toNumber();
+    const totalExpiredOut = roundDec(totalExpired, 4).toNumber();
     await this.audit.log({
       workspaceId,
       actorId,
       category: 'LEAVE',
       action: 'LEAVE_CARRY_FORWARD_RUN',
       resourceType: 'hrms_leave_balance',
-      summary: `Carry-forward ${fromYear} -> ${toYear}: ${processed} balances (${totalCarried}d carried, ${totalExpired}d expired)`,
+      summary: `Carry-forward ${fromYear} -> ${toYear}: ${processed} balances (${totalCarriedOut}d carried, ${totalExpiredOut}d expired)`,
     });
-    return { fromYear, toYear, processed, totalCarried, totalExpired };
+    return { fromYear, toYear, processed, totalCarried: totalCarriedOut, totalExpired: totalExpiredOut };
   }
 
   async sweepExpiredCompOffLots(
@@ -1139,17 +1147,24 @@ export class HrmsLeaveService {
         }
       });
 
+      const totalExpiredInSweep = roundDec(
+        itemsToExpire.reduce((s, i) => s.plus(dec(i.expiredDays)), dec(0)),
+        4,
+      ).toNumber();
       await this.audit.log({
         workspaceId,
         actorId,
         category: 'LEAVE',
         action: 'COMP_OFF_EXPIRY_SWEPT',
         resourceType: 'hrms_leave_ledger',
-        summary: `Swept ${itemsToExpire.length} expired comp-off credit lot(s) totaling ${Number(itemsToExpire.reduce((s, i) => s + i.expiredDays, 0).toFixed(2))}d`,
+        summary: `Swept ${itemsToExpire.length} expired comp-off credit lot(s) totaling ${totalExpiredInSweep}d`,
       });
     }
 
-    const totalExpiredDays = Number(itemsToExpire.reduce((s, i) => s + i.expiredDays, 0).toFixed(2));
+    const totalExpiredDays = roundDec(
+      itemsToExpire.reduce((s, i) => s.plus(dec(i.expiredDays)), dec(0)),
+      4,
+    ).toNumber();
     if (totalExpiredDays > 0) {
       await this.outbox
         ?.recordEvent({
@@ -1196,7 +1211,7 @@ export class HrmsLeaveService {
       if (dec(bal.encashed).plus(dec(dto.days)).greaterThan(dec(policy.maxEncashmentDays))) {
         throw new BadRequestException(`Encashment exceeds annual policy limit of ${policy.maxEncashmentDays} days.`);
       }
-      if (dto.days > available) {
+      if (dec(dto.days).greaterThan(dec(available))) {
         throw new BadRequestException(`Insufficient balance (${available}d available) for encashment.`);
       }
       const updated = await tx.hrmsLeaveBalance.update({
@@ -1210,7 +1225,7 @@ export class HrmsLeaveService {
           leaveTypeId: dto.leaveTypeId,
           year,
           entryType: 'ENCASHMENT',
-          deltaDays: -dto.days,
+          deltaDays: dec(dto.days).negated(),
           balanceAfter: calculateAvailableBalance(updated),
           referenceType: 'ENCASHMENT',
           actorId,
@@ -1490,8 +1505,8 @@ export class HrmsLeaveService {
     const createdLeave = await this.prisma.$transaction(async (tx) => {
       const bal = await this.ensureBalanceTx(tx, workspaceId, emp, leaveType.id, yearStart, policy, actorId);
       const available = calculateAvailableBalance(bal);
-      const floor = leaveType.negativeBalanceAllowed ? -Math.abs(Number(leaveType.maxNegativeBalance)) : 0;
-      if (available - breakdown.totalDays < floor) {
+      const floorDec = leaveType.negativeBalanceAllowed ? dec(leaveType.maxNegativeBalance).abs().negated() : dec(0);
+      if (dec(available).minus(dec(breakdown.totalDays)).lessThan(floorDec)) {
         throw new BadRequestException({
           code: 'INSUFFICIENT_LEAVE_BALANCE',
           message: `Insufficient ${leaveType.name} balance. Available: ${available}d, Requested: ${breakdown.totalDays}d.`,
@@ -1882,7 +1897,7 @@ export class HrmsLeaveService {
         endTime: leave.endTime,
         standardDailyHours: 8,
       });
-      const leaveMins = Math.round(units * resolveShiftDailyMinutes(null, 8));
+      const leaveMins = Math.round(dec(units).times(resolveShiftDailyMinutes(null, 8)).toNumber());
       const isPaidLeave = leave.leaveTypeConfig ? leave.leaveTypeConfig.isPaid : leave.leaveType !== 'UNPAID';
 
       for (const dk of days) {

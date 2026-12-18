@@ -101,6 +101,8 @@ const MODULE_LABELS: Record<string, string> = {
   calendar: 'Calendar',
   integrations: 'Integrations',
   billing: 'Billing',
+  records: 'Records',
+  inventory: 'Inventory',
 };
 
 /** Admin areas that exist only in the web app, each shown when its capability allows it. */

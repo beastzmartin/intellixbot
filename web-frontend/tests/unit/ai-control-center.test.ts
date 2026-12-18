@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { featureRuleOptions, inr, lastDays, limitPayload, usd } from '../../src/lib/admin/ai-control.ts';
+import {
+  MODEL_CAPABILITY_OPTIONS,
+  PROVIDER_SCOPES,
+  SELECTION_STRATEGIES,
+  featureRuleOptions,
+  formatModelPricing,
+  inr,
+  lastDays,
+  limitPayload,
+  limitUnit,
+  ownershipLabel,
+  usd,
+} from '../../src/lib/admin/ai-control.ts';
 
 test('usd shows sub-cent AI costs with enough digits', () => {
   assert.equal(usd(0), '$0.00');
@@ -51,4 +63,41 @@ test('feature rule choices list a cross-group switch once, without repeating its
     ['voice', 'Voice transcription (every group)'],
   ]);
   assert.equal(new Set(opts.map((o) => o[0])).size, opts.length);
+});
+
+test('Part 04 control center helpers keep units, strategies, capabilities and ownership accurate', () => {
+  assert.equal(limitUnit('SPEECH_CHARS', 1500), '1,500 chars');
+  assert.equal(limitUnit('SPEECH_CHARS', 0), '0 chars');
+  assert.equal(limitUnit('AUDIO_MINUTES', 12.5), '12.5 min');
+  assert.equal(limitUnit('COST_USD', 0.25), '$0.2500');
+  assert.equal(limitUnit('REQUESTS', null), '—');
+
+  assert.deepEqual(SELECTION_STRATEGIES.map(([k]) => k), ['PRIMARY_WITH_FALLBACK', 'COST_FIRST', 'LATENCY_FIRST']);
+  assert.deepEqual(PROVIDER_SCOPES.map(([k]) => k), ['AUTO', 'OPENROUTER', 'GROQ']);
+  assert.ok(MODEL_CAPABILITY_OPTIONS.some(([k]) => k === 'structured_outputs'));
+  assert.ok(MODEL_CAPABILITY_OPTIONS.some(([k]) => k === 'translation'));
+  assert.ok(MODEL_CAPABILITY_OPTIONS.some(([k]) => k === 'speech'));
+
+  assert.equal(ownershipLabel('PLATFORM'), 'Platform-managed');
+  assert.equal(ownershipLabel('WORKSPACE'), 'Workspace-managed (BYOK)');
+  assert.equal(ownershipLabel('DISABLED'), 'Disabled');
+  assert.equal(ownershipLabel('UNAVAILABLE'), 'Unavailable');
+
+  assert.equal(formatModelPricing({ kind: 'TEXT', pricing: { status: 'UNKNOWN' } }), 'Unverified (BYOK only)');
+  assert.equal(
+    formatModelPricing({ kind: 'TEXT', pricing: { status: 'PUBLISHED', promptPerMillionUsd: 0.05, completionPerMillionUsd: 0.08 } }),
+    '$0.05 / $0.08 per 1M',
+  );
+  assert.equal(
+    formatModelPricing({ kind: 'TRANSCRIPTION', pricing: { status: 'PUBLISHED', audioPerHourUsd: 0.04 } }),
+    '$0.04 / hr',
+  );
+  assert.equal(
+    formatModelPricing({ kind: 'TRANSCRIPTION', pricing: { status: 'PUBLISHED', audioPerSecondUsd: 0.0000308333333 } }),
+    '$0.111 / hr',
+  );
+  assert.equal(
+    formatModelPricing({ kind: 'SPEECH', pricing: { status: 'PUBLISHED', perMillionCharactersUsd: 50 } }),
+    '$50 / 1M chars',
+  );
 });

@@ -1,4 +1,4 @@
-import { API_CONFIG, apiClient } from './client';
+import { apiClient, apiFetch } from './client';
 
 export type Cycle = 'MONTHLY' | 'QUARTERLY' | 'YEARLY';
 export interface PublicPlan {
@@ -72,8 +72,7 @@ const get = <T>(path: string): Promise<T> => apiClient<T>(path, { method: 'GET' 
 
 /** Public reads never wait for a session, so marketing pages render for visitors. */
 async function open<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_CONFIG.baseUrl}${path}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Not available right now.');
+  const res = await apiFetch(path, { authMode: 'public', cache: 'no-store' });
   return (await res.json()).data as T;
 }
 

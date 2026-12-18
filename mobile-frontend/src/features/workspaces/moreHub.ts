@@ -37,7 +37,7 @@ export interface MoreItem {
   readonly destination: MoreDestination;
 }
 
-export type MoreGroupId = 'tasks' | 'productivity' | 'workplace' | 'attendance' | 'people' | 'insights' | 'admin' | 'account';
+export type MoreGroupId = 'tasks' | 'productivity' | 'workplace' | 'attendance' | 'inventory' | 'people' | 'insights' | 'admin' | 'account';
 
 export interface MoreGroup {
   readonly id: MoreGroupId;
@@ -94,7 +94,8 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
   add('productivity', true, {key: 'my-work', title: 'My Work', subtitle: 'Your tasks across every workspace', icon: 'check', destination: {kind: 'more', screen: 'MyWork'}});
   add('productivity', ok('search.read'), {key: 'search', title: 'Search', subtitle: 'Tasks, projects and people', icon: 'search', destination: {kind: 'more', screen: 'Search'}});
   add('productivity', ok('ideas.read'), {key: 'ideas', title: 'Ideas', subtitle: 'Capture, vote and turn ideas into tasks', icon: 'sparkles', keywords: ['innovation', 'suggestions'], destination: {kind: 'more', screen: 'IdeasHome'}});
-  add('productivity', anyOk('ai.use', 'ai.read'), {key: 'ai', title: 'AI assistant', subtitle: 'Drafting help and usage', icon: 'sparkles', destination: {kind: 'more', screen: 'AiAssistant'}});
+  add('productivity', anyOk('ai.use', 'ai.read'), {key: 'ai', title: 'AI assistant', subtitle: 'Writing help, AI usage and credits', icon: 'sparkles', destination: {kind: 'more', screen: 'AiAssistant'}});
+  add('productivity', ok('ai.use'), {key: 'ai-ask', title: 'Ask about my work', subtitle: 'Questions about your tasks, deadlines and attendance', icon: 'message', keywords: ['ai chat', 'assistant', 'question'], destination: {kind: 'more', screen: 'AiAsk'}});
   add('productivity', ok('activity.feed'), {key: 'activity', title: 'Activity feed', subtitle: 'What changed, with filters and export', icon: 'activity', destination: {kind: 'more', screen: 'ActivityFeed'}});
 
   // ---------------------------------------------------------------- My Workplace (Employee Self-Service — never requires hrms.view)
@@ -138,6 +139,13 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
     keywords: ['helpdesk', 'ticket', 'grievance'],
     destination: {kind: 'more', screen: 'MyWorkplace', params: {section: ok('workplace.helpdesk') ? 'helpdesk' : 'grievances'}},
   });
+
+  // ---------------------------------------------------------------- Inventory (Master Prompt 05; only where the inventory module is on)
+  add('inventory', ok('inventory.stock'), {key: 'inventory-stock', title: 'Stock', subtitle: 'Balances, low stock, receive, issue and adjust', icon: 'layers', keywords: ['inventory', 'warehouse', 'stock on hand', 'receive', 'issue'], destination: {kind: 'more', screen: 'InventoryStock'}});
+  add('inventory', ok('inventory.ledger'), {key: 'inventory-movements', title: 'Stock movements', subtitle: 'Every receipt, issue and adjustment', icon: 'activity', keywords: ['ledger', 'history'], destination: {kind: 'more', screen: 'InventoryMovements'}});
+  add('inventory', ok('inventory.scan'), {key: 'inventory-scan', title: 'Scan', subtitle: 'Look up items, locations and requests by code', icon: 'search', keywords: ['barcode', 'qr', 'scanner', 'inventory'], destination: {kind: 'more', screen: 'InventoryScan'}});
+  add('inventory', ok('inventory.materials'), {key: 'inventory-materials', title: 'My materials', subtitle: 'Requests, handovers and what you hold', icon: 'layers', keywords: ['material request', 'stock', 'inventory'], destination: {kind: 'more', screen: 'InventoryMyMaterials'}});
+  add('inventory', ok('inventory.materials'), {key: 'inventory-offline', title: 'Offline work', subtitle: 'Entries saved on this phone and their status', icon: 'clock', keywords: ['sync', 'offline', 'pending'], destination: {kind: 'more', screen: 'InventoryOfflineWork'}});
 
   // ---------------------------------------------------------------- Attendance, leave & field
   add('attendance', ok('attendance.view'), {key: 'attendance', title: 'My attendance', subtitle: 'Check in, breaks and today’s shift', icon: 'clock', keywords: ['punch', 'check in'], destination: {kind: 'more', screen: 'Attendance'}});
@@ -201,6 +209,8 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
   add('people', anyOk('hrms.learning', 'hrms.assets'), {key: 'learning', title: 'Learning & assets', subtitle: 'Programs and assigned equipment', icon: 'layers', destination: {kind: 'more', screen: 'HrmsLearningAssets'}});
   add('people', ok('hrms.onboarding'), {key: 'onboarding', title: 'Onboarding', subtitle: 'Plans for new joiners', icon: 'user', destination: {kind: 'more', screen: 'HrmsOnboarding'}});
   add('people', anyOk('hrms.leaveApprove', 'hrms.workforceApprove', 'hrms.expensesApprove'), {key: 'hr-approvals', title: 'HR approvals', subtitle: 'Leave, workforce and expense decisions', icon: 'check', destination: {kind: 'more', screen: 'HrmsApprovals'}});
+  // Organization capabilities are learned from the server (unresolved until first asked), so only a known denial hides it.
+  add('people', ctx.hasOrganization && ctx.can('organization.read') !== 'denied', {key: 'organization', title: 'Organization', subtitle: 'Members, workspaces, departments and teams', icon: 'building', keywords: ['company', 'members', 'org'], destination: {kind: 'more', screen: 'OrganizationHub'}});
   if (ok('hrms.org')) {
     add('people', true, {key: 'org-chart', title: 'Organization chart', subtitle: 'Reporting lines and departments', icon: 'building', destination: {kind: 'more', screen: 'HrmsOrgChart'}});
   } else {
@@ -208,6 +218,8 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
   }
 
   // ---------------------------------------------------------------- Dashboards & reports
+  add('insights', ok('approvals.reports'), {key: 'approval-reports', title: 'Approval reports', subtitle: 'Volumes, overdue, turnaround and approvers', icon: 'chart', keywords: ['sla', 'approvals'], destination: {kind: 'more', screen: 'ApprovalReports'}});
+  add('insights', ok('automations.read'), {key: 'automations', title: 'Automations', subtitle: 'Rules, runs and plan usage', icon: 'repeat', keywords: ['quick rules', 'workflow', 'automation'], destination: {kind: 'more', screen: 'Automations'}});
   add('insights', ok('dashboard.read'), {key: 'dashboard', title: 'Dashboard', subtitle: 'Full workspace overview and widgets', icon: 'board', destination: {kind: 'more', screen: 'Dashboard'}});
   // Personal analytics needs only a signed-in non-guest/non-client member (analytics.service.ts); team/project/org analytics require analytics.read.
   add('insights', ok('analytics.personal') || ok('analytics.read'), {key: 'analytics', title: 'Analytics', subtitle: 'Personal, project and team figures', icon: 'chart', destination: {kind: 'more', screen: 'Analytics'}});
@@ -230,9 +242,12 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
     keywords: ['notification command center', 'whatsapp', 'email', 'low balance', 'spend', 'sender'],
     destination: {kind: 'more', screen: 'NotificationCommandCenter'},
   });
+  add('admin', ok('notifications.logs') && !ctx.isPersonal, {key: 'notification-deliveries', title: 'Delivery center', subtitle: 'Every notification sent, its status and retries', icon: 'activity', keywords: ['delivery log', 'failed notifications', 'retry', 'whatsapp', 'email', 'push'], destination: {kind: 'more', screen: 'NotificationDeliveries'}});
+  add('admin', ok('notifications.logs') && !ctx.isPersonal, {key: 'notification-analytics', title: 'Notification analytics', subtitle: 'Volume, delivery, errors and wallet use', icon: 'chart', keywords: ['notification report', 'delivery rate'], destination: {kind: 'more', screen: 'NotificationAnalytics'}});
   add('admin', ok('billing.read') && !ctx.isPersonal, {key: 'billing', title: 'Billing & plan', subtitle: 'Plan, seats, invoices and AI credits', icon: 'key', destination: {kind: 'more', screen: 'Billing'}});
 
   // ---------------------------------------------------------------- Account & notifications (everyone)
+  add('account', ok('integrations.hub'), {key: 'integrations', title: 'Integrations', subtitle: 'Google Calendar, WhatsApp, email and MCP connections', icon: 'link', keywords: ['connections', 'google calendar', 'smtp', 'mcp', 'whatsapp', 'connected apps'], destination: {kind: 'more', screen: 'IntegrationsHub'}});
   add('account', true, {key: 'notifications', title: 'Notifications', subtitle: 'Everything that mentions or needs you', icon: 'bell', destination: {kind: 'more', screen: 'Inbox'}});
   add('account', true, {key: 'notification-settings', title: 'Notification settings', subtitle: 'Channels and quiet hours', icon: 'sliders', destination: {kind: 'more', screen: 'NotificationSettings'}});
   add('account', true, {
@@ -252,13 +267,14 @@ export function buildMoreHub(ctx: MoreHubContext): MoreGroup[] {
     productivity: 'Productivity',
     workplace: 'My Workplace',
     attendance: 'Attendance, leave & field',
+    inventory: 'Inventory',
     people: 'People & HR',
     insights: 'Dashboards & reports',
     admin: 'Workspace administration',
     account: 'Account & notifications',
   };
   const first = MODULE_GROUP[ctx.activeModule];
-  const order: MoreGroupId[] = [first, ...(['productivity', 'workplace', 'tasks', 'attendance', 'people', 'insights', 'admin', 'account'] as const).filter(g => g !== first)];
+  const order: MoreGroupId[] = [first, ...(['productivity', 'workplace', 'tasks', 'attendance', 'inventory', 'people', 'insights', 'admin', 'account'] as const).filter(g => g !== first)];
   return order
     .map(id => ({
       id,
@@ -280,4 +296,49 @@ export function filterMoreHub(groups: ReadonlyArray<MoreGroup>, query: string): 
       items: g.items.filter(i => [i.title, i.subtitle, ...(i.keywords ?? [])].some(t => t.toLowerCase().includes(q))),
     }))
     .filter(g => g.items.length > 0);
+}
+
+const RECENT_MORE_MAX = 4;
+
+interface RecentStore {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+}
+
+const recentMoreKey = (accountId: string, workspaceId: string): string => `@atmp/more_recent/v1/${accountId}/${workspaceId}`;
+
+/**
+ * Recently opened More destinations, kept on this device per account and workspace. Only item keys are
+ * stored; they are resolved against the hub the person can see right now, so a destination they lost
+ * access to disappears instead of showing as a dead shortcut.
+ */
+export class RecentMoreItems {
+  constructor(private readonly store: RecentStore) {}
+
+  async list(accountId: string, workspaceId: string): Promise<string[]> {
+    try {
+      const raw = await this.store.getItem(recentMoreKey(accountId, workspaceId));
+      const parsed: unknown = raw != null ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string' && x.length <= 80).slice(0, RECENT_MORE_MAX) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async add(accountId: string, workspaceId: string, key: string): Promise<string[]> {
+    const next = [key, ...(await this.list(accountId, workspaceId)).filter(k => k !== key)].slice(0, RECENT_MORE_MAX);
+    await this.store.setItem(recentMoreKey(accountId, workspaceId), JSON.stringify(next)).catch(() => undefined);
+    return next;
+  }
+}
+
+/** The recent keys that are still visible items, in recency order. */
+export function resolveRecentMoreItems(groups: ReadonlyArray<MoreGroup>, keys: ReadonlyArray<string>): MoreItem[] {
+  const byKey = new Map<string, MoreItem>();
+  for (const g of groups) {
+    for (const i of g.items) {
+      byKey.set(i.key, i);
+    }
+  }
+  return keys.map(k => byKey.get(k)).filter((i): i is MoreItem => i != null);
 }

@@ -10,6 +10,7 @@ import {
   Patch,
   Param,
   Body,
+  Headers,
   Query,
   Req,
   Res,
@@ -22,6 +23,14 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  SAFE_INLINE_IMAGE_MIMES,
+  applySafeDownloadHeaders,
+  buildSafeContentDisposition,
+  isBlockedFilename,
+  isDangerousMimeType,
+  normalizeMimeType,
+} from '../../integrations/file-security.util';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { DecimalNumberInterceptor } from '../../../common/interceptors/decimal-number.interceptor';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -179,11 +188,15 @@ export class HrController {
     @Param('workspaceId') workspaceId: string,
     @Param('employeeId') employeeId: string,
     @UploadedFile() file: any,
+    @Body('idempotencyKey') bodyIdem?: string,
+    @Headers('idempotency-key') headerIdem?: string,
   ) {
     if (!file || !file.buffer) {
       throw new BadRequestException({ code: 'FILE_REQUIRED', message: 'Attach a document under form field "file".' });
     }
-    return this.employeesService.uploadEmployeeDocument(userId, workspaceId, employeeId, file);
+    return this.employeesService.uploadEmployeeDocument(userId, workspaceId, employeeId, file, {
+      idempotencyKey: bodyIdem || headerIdem,
+    });
   }
 
   @Get('employees/:employeeId/documents/:documentId/download')
@@ -202,12 +215,12 @@ export class HrController {
       employeeId,
       documentId,
     );
-    res.setHeader('Content-Type', asset.mimeType || 'application/octet-stream');
-    res.setHeader('Content-Length', String(buffer.byteLength));
-    res.setHeader(
-      'Content-Disposition',
-      `${inline === '1' || inline === 'true' ? 'inline' : 'attachment'}; filename="${encodeURIComponent(asset.originalFileName || 'document')}"`,
-    );
+    applySafeDownloadHeaders(res, {
+      mimeType: asset.mimeType,
+      fileName: asset.originalFileName || 'document',
+      buffer,
+      inlineRequested: inline === '1' || inline === 'true',
+    });
     return res.send(buffer);
   }
 
@@ -906,9 +919,25 @@ export class HrController {
     @Res() res: Response,
   ) {
     const { asset, stream, sizeBytes } = await this.channelsService.openSelfieStream(userId, workspaceId, assetId);
-    res.setHeader('Content-Type', asset.mimeType || 'image/jpeg');
+    const normMime = normalizeMimeType(asset.mimeType);
+    const isSafeSelfie =
+      SAFE_INLINE_IMAGE_MIMES.has(normMime) &&
+      !isDangerousMimeType(normMime) &&
+      !isBlockedFilename(asset.originalFileName);
+    res.setHeader('Content-Type', isSafeSelfie ? normMime : 'application/octet-stream');
     if (sizeBytes !== undefined) res.setHeader('Content-Length', String(sizeBytes));
-    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(asset.originalFileName || 'selfie.jpg')}"`);
+    res.setHeader(
+      'Content-Disposition',
+      buildSafeContentDisposition(isSafeSelfie ? 'inline' : 'attachment', asset.originalFileName || 'selfie.jpg'),
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; sandbox; script-src 'none'; object-src 'none'; style-src 'none'; frame-ancestors 'none'",
+    );
     return stream.pipe(res);
   }
 

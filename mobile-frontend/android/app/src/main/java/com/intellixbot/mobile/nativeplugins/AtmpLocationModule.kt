@@ -69,6 +69,22 @@ class AtmpLocationModule(private val reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
+  fun checkPermissionStatus(promise: Promise) {
+    val lm = reactContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    if (lm != null && !isLocationEnabled(lm)) {
+      promise.resolve("services_off")
+      return
+    }
+    val fine = NativeErrors.hasPermissions(reactContext, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
+    if (fine) {
+      promise.resolve("granted")
+      return
+    }
+    val coarse = NativeErrors.hasPermissions(reactContext, arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION))
+    promise.resolve(if (coarse) "approximate" else "not_granted")
+  }
+
+  @ReactMethod
   fun requestPermission(promise: Promise) {
     val lm = reactContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
     if (lm != null && !isLocationEnabled(lm)) {
@@ -83,7 +99,7 @@ class AtmpLocationModule(private val reactContext: ReactApplicationContext) :
         promise.resolve("granted")
       } else {
         val coarseOnly = NativeErrors.hasPermissions(reactContext, arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION))
-        promise.resolve(if (coarseOnly) "granted" else "denied")
+        promise.resolve(if (coarseOnly) "approximate" else "denied")
       }
     }
   }
@@ -247,10 +263,12 @@ class AtmpLocationModule(private val reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun stopBackgroundTracking(promise: Promise) {
-    val intent = Intent(reactContext, AtmpLocationService::class.java).apply {
-      action = AtmpLocationService.ACTION_STOP
+    try {
+      val intent = Intent(reactContext, AtmpLocationService::class.java)
+      reactContext.stopService(intent)
+    } catch (_: Exception) {
+      // Service already stopped
     }
-    reactContext.startService(intent)
     promise.resolve(true)
   }
 

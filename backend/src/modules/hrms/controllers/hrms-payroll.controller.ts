@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Put,
   Query,
@@ -20,6 +21,7 @@ import { Request, Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { DecimalNumberInterceptor } from '../../../common/interceptors/decimal-number.interceptor';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { applySafeDownloadHeaders } from '../../integrations/file-security.util';
 import {
   AddPayrollAdjustmentDto,
   AssignEmployeeCompensationDto,
@@ -27,7 +29,11 @@ import {
   CreateExpenseClaimDto,
   CreateLoanAdvanceDto,
   CreatePayrollRunDto,
+  CreateRetroAdjustmentDto,
+  DecideBenefitEnrollmentDto,
   DecideExpenseOrLoanDto,
+  DecidePayrollReversalDto,
+  DecideRetroAdjustmentDto,
   EnrollEmployeeBenefitDto,
   PayrollRunActionDto,
   PreviewPayrollFormulaDto,
@@ -35,15 +41,19 @@ import {
   ResolvePayrollExceptionDto,
   ReversePayrollRunDto,
   UpdatePayrollSettingsDto,
+  UpdatePendingExpenseClaimDto,
+  UpdatePendingRetroAdjustmentDto,
   UpsertBenefitPlanDto,
   UpsertExpenseCategoryDto,
   UpsertSalaryComponentDto,
   UpsertSalaryTemplateDto,
   UpsertStatutoryRuleSetDto,
   VerifyStatutoryRuleSetDto,
+  WithdrawHrRequestDto,
 } from '../dto/hrms-payroll.dto';
 import { HrmsCompensationService } from '../services/hrms-compensation.service';
 import { HrmsExpensesBenefitsService } from '../services/hrms-expenses-benefits.service';
+import { HrmsExpenseAiService } from '../services/hrms-expense-ai.service';
 import { HrmsPayrollPdfService } from '../services/hrms-payroll-pdf.service';
 import { HrmsPayrollRunsService } from '../services/hrms-payroll-runs.service';
 import { HrmsStatutoryService } from '../services/hrms-statutory.service';
@@ -62,6 +72,7 @@ export class HrmsPayrollController {
     private readonly runs: HrmsPayrollRunsService,
     private readonly pdf: HrmsPayrollPdfService,
     private readonly integration: HrmsWorkforceIntegrationService,
+    private readonly expenseAi: HrmsExpenseAiService,
   ) {}
 
   private reqMeta(req: Request) {
@@ -247,8 +258,12 @@ export class HrmsPayrollController {
     @Query('compensationId') compensationId?: string,
   ) {
     const file = await this.pdf.generateCompensationLetterPdf(userId, workspaceId, employeeId, compensationId, this.reqMeta(req));
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    applySafeDownloadHeaders(res, {
+      mimeType: 'application/pdf',
+      fileName: file.filename,
+      buffer: file.buffer,
+      inlineRequested: false,
+    });
     res.send(file.buffer);
   }
 
@@ -264,8 +279,12 @@ export class HrmsPayrollController {
     @Query('to') toPeriod?: string,
   ) {
     const file = await this.pdf.generateSalaryStatementPdf(userId, workspaceId, employeeId, fromPeriod, toPeriod, this.reqMeta(req));
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    applySafeDownloadHeaders(res, {
+      mimeType: 'application/pdf',
+      fileName: file.filename,
+      buffer: file.buffer,
+      inlineRequested: false,
+    });
     res.send(file.buffer);
   }
 
@@ -446,13 +465,51 @@ export class HrmsPayrollController {
 
   @Get('retro-adjustments')
   @UseInterceptors(DecimalNumberInterceptor)
-  @ApiOperation({ summary: 'List post-finalization attendance retro payroll adjustments' })
+  @ApiOperation({ summary: 'List scoped post-finalization retro payroll adjustments' })
   listRetroAdjustments(
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @Query('status') status?: string,
   ) {
     return this.runs.listRetroAdjustments(userId, workspaceId, status);
+  }
+
+  @Post('retro-adjustments')
+  @UseInterceptors(DecimalNumberInterceptor)
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Submit a new retro payroll adjustment in PENDING_REVIEW state (no financial posting until independent approval)' })
+  createRetroAdjustment(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: CreateRetroAdjustmentDto,
+  ) {
+    return this.runs.createRetroAdjustment(userId, workspaceId, dto);
+  }
+
+  @Patch('retro-adjustments/:adjustmentId')
+  @UseInterceptors(DecimalNumberInterceptor)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Update a pending retro adjustment before independent decision' })
+  updatePendingRetroAdjustment(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('adjustmentId') adjustmentId: string,
+    @Body() dto: UpdatePendingRetroAdjustmentDto,
+  ) {
+    return this.runs.updatePendingRetroAdjustment(userId, workspaceId, adjustmentId, dto);
+  }
+
+  @Post('retro-adjustments/:adjustmentId/cancel')
+  @UseInterceptors(DecimalNumberInterceptor)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cancel a pending retro adjustment or pending retro reversal before decision' })
+  cancelPendingRetroAdjustment(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('adjustmentId') adjustmentId: string,
+    @Body() dto?: PayrollRunActionDto,
+  ) {
+    return this.runs.cancelPendingRetroAdjustment(userId, workspaceId, adjustmentId, dto?.comment);
   }
 
   @Get('retro-adjustments/:adjustmentId/preview')
@@ -469,27 +526,32 @@ export class HrmsPayrollController {
   @Post('retro-adjustments/:adjustmentId/decide')
   @UseInterceptors(DecimalNumberInterceptor)
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Approve or reject a post-finalization retro payroll adjustment' })
+  @ApiOperation({ summary: 'Independently approve or reject a pending retro adjustment or pending retro reversal (HRMS_PAYROLL_APPROVE + maker-checker SoD)' })
   decideRetroAdjustment(
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @Param('adjustmentId') adjustmentId: string,
-    @Body() body: { decision: 'APPROVE' | 'REJECT'; note?: string },
+    @Body() body: DecideRetroAdjustmentDto,
   ) {
-    return this.runs.decideRetroAdjustment(userId, workspaceId, adjustmentId, body.decision, body.note);
+    return this.runs.decideRetroAdjustment(userId, workspaceId, adjustmentId, body.decision, body.note, {
+      expectedDeltaAmount: body.expectedDeltaAmount,
+      expectedDeltaPayableDays: body.expectedDeltaPayableDays,
+      expectedReviewHash: body.expectedReviewHash,
+      idempotencyKey: body.idempotencyKey,
+    });
   }
 
   @Post('retro-adjustments/:adjustmentId/reverse')
   @UseInterceptors(DecimalNumberInterceptor)
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Reverse a retro payroll adjustment with audit trail and counter-entry if already applied' })
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Initiate a PENDING_REVIEW reversal request for an approved/applied retro adjustment (requires independent checker approval)' })
   reverseRetroAdjustment(
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @Param('adjustmentId') adjustmentId: string,
     @Body() dto: ReverseRetroAdjustmentDto,
   ) {
-    return this.runs.reverseRetroAdjustment(userId, workspaceId, adjustmentId, dto.reason);
+    return this.runs.reverseRetroAdjustment(userId, workspaceId, adjustmentId, dto.reason, dto.idempotencyKey);
   }
 
   @Post('runs/:runId/finalize')
@@ -505,7 +567,7 @@ export class HrmsPayrollController {
 
   @Post('runs/:runId/reverse')
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Create a negating REVERSAL run for a finalized payroll run without altering immutable snapshots' })
+  @ApiOperation({ summary: 'Initiate a PENDING_APPROVAL reversal request for a finalized payroll run (requires independent checker approval)' })
   reverseRun(
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
@@ -513,6 +575,30 @@ export class HrmsPayrollController {
     @Body() dto: ReversePayrollRunDto,
   ) {
     return this.runs.reverseRun(userId, workspaceId, runId, dto);
+  }
+
+  @Post('runs/:runId/reversal/decide')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Independently approve or reject a PENDING_APPROVAL payroll-run reversal request (HRMS_PAYROLL_APPROVE + maker-checker SoD)' })
+  decideRunReversal(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('runId') runId: string,
+    @Body() dto: DecidePayrollReversalDto,
+  ) {
+    return this.runs.decideRunReversal(userId, workspaceId, runId, dto);
+  }
+
+  @Post('runs/:runId/reversal/cancel')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cancel a PENDING_APPROVAL payroll-run reversal request before decision' })
+  cancelPendingRunReversal(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('runId') runId: string,
+    @Body() dto?: PayrollRunActionDto,
+  ) {
+    return this.runs.cancelPendingRunReversal(userId, workspaceId, runId, dto?.comment);
   }
 
   @Post('runs/:runId/publish-payslips')
@@ -538,8 +624,12 @@ export class HrmsPayrollController {
   ) {
     const out: any = await this.runs.getRunReport(userId, workspaceId, runId, reportType, format);
     if ((format === 'csv' || format === 'xlsx') && out?.buffer) {
-      res.setHeader('Content-Type', out.contentType);
-      res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+      applySafeDownloadHeaders(res, {
+        mimeType: out.contentType,
+        fileName: out.filename,
+        buffer: out.buffer,
+        inlineRequested: false,
+      });
       res.send(out.buffer);
       return;
     }
@@ -556,9 +646,13 @@ export class HrmsPayrollController {
     @Res() res: Response,
   ) {
     const file = await this.runs.exportBankTransferAdvice(userId, workspaceId, runId);
-    res.setHeader('Content-Type', file.contentType);
-    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
     res.setHeader('X-Bank-Batch-Number', file.batchNumber);
+    applySafeDownloadHeaders(res, {
+      mimeType: file.contentType,
+      fileName: file.filename,
+      buffer: file.buffer,
+      inlineRequested: false,
+    });
     res.send(file.buffer);
   }
 
@@ -585,9 +679,10 @@ export class HrmsPayrollController {
     @Param('workspaceId') workspaceId: string,
     @Query('employeeId') employeeId?: string,
     @Query('periodKey') periodKey?: string,
+    @Query('payrollRunId') payrollRunId?: string,
     @Query('mineOnly') mineOnly?: string,
   ) {
-    return this.runs.listPayslips(userId, workspaceId, { employeeId, periodKey, mineOnly });
+    return this.runs.listPayslips(userId, workspaceId, { employeeId, periodKey, payrollRunId, mineOnly });
   }
 
   @Get('payslips/:payslipId')
@@ -611,8 +706,12 @@ export class HrmsPayrollController {
     @Res() res: Response,
   ) {
     const file = await this.pdf.generatePayslipPdf(userId, workspaceId, payslipId, this.reqMeta(req));
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    applySafeDownloadHeaders(res, {
+      mimeType: 'application/pdf',
+      fileName: file.filename,
+      buffer: file.buffer,
+      inlineRequested: false,
+    });
     res.send(file.buffer);
   }
 
@@ -662,6 +761,57 @@ export class HrmsPayrollController {
     return this.expenses.createExpenseClaim(userId, workspaceId, dto, receipt);
   }
 
+  @Post('expenses/ai-extract')
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('receipt', { limits: { fileSize: 20 * 1024 * 1024 } }))
+  @ApiOperation({
+    summary:
+      'Read a receipt photo into an expense claim draft (advisory; nothing is created, approved or paid)',
+  })
+  extractExpenseReceipt(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @UploadedFile() receipt?: { originalname: string; mimetype: string; buffer: Buffer; size: number },
+  ) {
+    return this.expenseAi.extract(userId, workspaceId, receipt);
+  }
+
+  @Patch('expenses/:claimId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Edit a pending expense claim before approval' })
+  updatePendingExpenseClaim(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('claimId') claimId: string,
+    @Body() dto: UpdatePendingExpenseClaimDto,
+  ) {
+    return this.expenses.updatePendingExpenseClaim(userId, workspaceId, claimId, dto);
+  }
+
+  @Post('expenses/:claimId/withdraw')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Withdraw a pending expense claim' })
+  withdrawExpenseClaim(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('claimId') claimId: string,
+    @Body() dto: WithdrawHrRequestDto,
+  ) {
+    return this.expenses.withdrawExpenseClaim(userId, workspaceId, claimId, dto?.reason);
+  }
+
+  @Post('expenses/:claimId/resubmit')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Resubmit a withdrawn or rejected expense claim into a fresh approval cycle' })
+  resubmitExpenseClaim(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('claimId') claimId: string,
+    @Body() dto: UpdatePendingExpenseClaimDto & { idempotencyKey?: string },
+  ) {
+    return this.expenses.resubmitExpenseClaim(userId, workspaceId, claimId, dto);
+  }
+
   @Post('expenses/:claimId/decide')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Approve or reject an expense claim' })
@@ -694,6 +844,18 @@ export class HrmsPayrollController {
     @Body() dto: CreateLoanAdvanceDto,
   ) {
     return this.expenses.createLoanOrAdvance(userId, workspaceId, dto);
+  }
+
+  @Post('loans/:loanId/withdraw')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Withdraw a pending salary advance or employee loan request' })
+  withdrawLoanOrAdvance(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('loanId') loanId: string,
+    @Body() dto: WithdrawHrRequestDto,
+  ) {
+    return this.expenses.withdrawLoanOrAdvance(userId, workspaceId, loanId, dto?.reason);
   }
 
   @Post('loans/:loanId/decide')
@@ -734,5 +896,17 @@ export class HrmsPayrollController {
     @Body() dto: EnrollEmployeeBenefitDto,
   ) {
     return this.expenses.enrollEmployeeBenefit(userId, workspaceId, dto);
+  }
+
+  @Post('benefits/enrollments/:enrollmentId/decide')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Approve or reject a pending employee benefit enrollment request' })
+  decideBenefitEnrollment(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('enrollmentId') enrollmentId: string,
+    @Body() dto: DecideBenefitEnrollmentDto,
+  ) {
+    return this.expenses.decideBenefitEnrollment(userId, workspaceId, enrollmentId, dto);
   }
 }

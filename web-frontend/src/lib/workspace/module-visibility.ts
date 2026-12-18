@@ -17,13 +17,17 @@ export type WorkspaceModuleKey =
   | 'time_tracking'
   | 'calendar'
   | 'integrations'
-  | 'billing';
+  | 'billing'
+  | 'records'
+  | 'inventory';
 
 export interface WorkspaceModuleMeta {
   key: WorkspaceModuleKey;
   label: string;
   description: string;
   organizationalOnly?: boolean;
+  optInByDefault?: boolean;
+  dependsOn?: WorkspaceModuleKey[];
 }
 
 export const WORKSPACE_MODULE_CATALOG: WorkspaceModuleMeta[] = [
@@ -46,7 +50,28 @@ export const WORKSPACE_MODULE_CATALOG: WorkspaceModuleMeta[] = [
   { key: 'hrms', label: 'HRMS', description: 'Centralized employee records, org structure, org chart, and employee documents', organizationalOnly: true },
   { key: 'integrations', label: 'Integrations', description: 'WhatsApp, Email, Google Calendar, and webhooks', organizationalOnly: true },
   { key: 'billing', label: 'Billing & Plan', description: 'Subscription seats, storage limits, wallet, and invoices', organizationalOnly: true },
+  {
+    key: 'records',
+    label: 'Records Database',
+    description: 'Configurable business records, dynamic custom fields, relationships, and bulk import/export',
+    optInByDefault: true,
+  },
+  {
+    key: 'inventory',
+    label: 'Inventory Master Data',
+    description: 'Items, variants, categories, units of measure, and warehouse hierarchy (requires Records)',
+    organizationalOnly: true,
+    optInByDefault: true,
+    dependsOn: ['records'],
+  },
 ];
+
+export const OPT_IN_WORKSPACE_MODULES = new Set<string>(
+  WORKSPACE_MODULE_CATALOG.filter((m) => m.optInByDefault).map((m) => m.key),
+);
+
+export const DEFAULT_ACTIVE_WORKSPACE_MODULES: WorkspaceModuleKey[] =
+  WORKSPACE_MODULE_CATALOG.filter((m) => !m.optInByDefault).map((m) => m.key);
 
 export const PERSONAL_DEFAULT_MODULES: WorkspaceModuleKey[] = [
   'tasks',
@@ -91,6 +116,8 @@ export const ROUTE_TO_MODULE: Array<{ prefix: string; module: WorkspaceModuleKey
   { prefix: '/archive', module: 'tasks' },
   { prefix: '/trash', module: 'tasks' },
   { prefix: '/settings/tasks', module: 'tasks' },
+  { prefix: '/records', module: 'records' },
+  { prefix: '/inventory', module: 'inventory' },
   { prefix: '/tasks', module: 'tasks' },
   { prefix: '/integrations', module: 'integrations' },
 ];
@@ -109,7 +136,15 @@ export function isWorkspaceModuleVisible(params: {
     return false;
   }
 
-  if (Array.isArray(enabledModules) && !enabledModules.includes(moduleKey)) {
+  if (OPT_IN_WORKSPACE_MODULES.has(moduleKey)) {
+    if (!Array.isArray(enabledModules) || !enabledModules.includes(moduleKey)) {
+      return false;
+    }
+    const meta = WORKSPACE_MODULE_CATALOG.find((m) => m.key === moduleKey);
+    if (meta?.dependsOn?.some((dep) => !enabledModules.includes(dep))) {
+      return false;
+    }
+  } else if (Array.isArray(enabledModules) && !enabledModules.includes(moduleKey)) {
     return false;
   }
 

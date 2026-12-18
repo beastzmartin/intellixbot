@@ -1344,6 +1344,8 @@ export class ReportQueryEngineService {
         await Promise.all([
           this.db.workspaceMembership.findMany({
             where: memWhere,
+            // People with equal figures keep one order, so that pages neither repeat nor skip anybody
+            orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
             include: {
               user: {
                 select: {

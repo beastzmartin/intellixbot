@@ -13,6 +13,7 @@ import { AuthRepository } from '../../auth/services/auth-repository.service';
 import { isDatabaseConnectionError, isLocalDevEnvironment } from '../../auth/auth.constants';
 import { AuthService } from '../../auth/services/auth.service';
 import { isValidTimeZone } from '../../../common/utils/timezone-date.util';
+import { inspectAndValidateUpload } from '../../integrations/file-security.util';
 
 @Injectable()
 export class UsersService {
@@ -58,11 +59,11 @@ export class UsersService {
     }
 
     const updated = await this.authRepository.updateUser(userId, {
-        ...(dto.displayName !== undefined ? { displayName: dto.displayName.trim() } : {}),
-        ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl.trim() } : {}),
-        ...(dto.locale !== undefined ? { locale: dto.locale.trim() } : {}),
-        ...(dto.timezone !== undefined ? { timezone: dto.timezone.trim() } : {}),
-        ...(dto.timeFormat !== undefined ? { timeFormat: dto.timeFormat } : {}),
+      ...(dto.displayName !== undefined ? { displayName: dto.displayName.trim() } : {}),
+      ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl.trim() } : {}),
+      ...(dto.locale !== undefined ? { locale: dto.locale.trim() } : {}),
+      ...(dto.timezone !== undefined ? { timezone: dto.timezone.trim() } : {}),
+      ...(dto.timeFormat !== undefined ? { timeFormat: dto.timeFormat } : {}),
     });
 
     await this.auditService.logEvent({
@@ -197,10 +198,10 @@ export class UsersService {
       existingMembershipsCount: existingMemberships,
       personalWorkspace: personalWorkspace
         ? {
-            id: personalWorkspace.id,
-            name: personalWorkspace.name,
-            slug: personalWorkspace.slug,
-          }
+          id: personalWorkspace.id,
+          name: personalWorkspace.name,
+          slug: personalWorkspace.slug,
+        }
         : null,
     };
   }
@@ -316,21 +317,38 @@ export class UsersService {
     if (!this.platformStorage) {
       throw new BadRequestException({ code: 'STORAGE_UNAVAILABLE', message: 'Storage service is unavailable.' });
     }
-    if (!String(file.mimetype || '').startsWith('image/')) {
-      throw new BadRequestException({ code: 'INVALID_AVATAR_TYPE', message: 'Profile avatar must be an image.' });
-    }
+    const inspected = inspectAndValidateUpload({
+      originalFileName: file?.originalname || 'avatar.png',
+      mimeType: file?.mimetype,
+      buffer: file?.buffer,
+      maxBytes: 5 * 1024 * 1024,
+      requireImage: true,
+    });
     const uploaded = await this.platformStorage.uploadFile({
       workspaceId: null,
       ownerUserId: userId,
       entityType: 'USER_AVATAR',
       entityId: userId,
-      originalFileName: file.originalname || 'avatar.png',
-      mimeType: file.mimetype || 'image/png',
-      buffer: file.buffer,
+      originalFileName: inspected.cleanFileName,
+      mimeType: inspected.verifiedMimeType,
+      buffer: inspected.buffer,
       isPrivate: true,
     });
     const avatarUrl = `/api/v1/files/assets/${uploaded.assetId}/download?inline=1`;
-    const updated = await this.authRepository.updateUser(userId, { avatarUrl });
+    let updated: any;
+    try {
+      updated = await this.authRepository.updateUser(userId, { avatarUrl });
+    } catch (err) {
+      await this.platformStorage
+        .deleteObject({
+          providerKey: uploaded.providerKey,
+          storageKey: uploaded.storageKey,
+          bucketName: uploaded.bucketName,
+          assetId: uploaded.assetId,
+        })
+        .catch(() => undefined);
+      throw err;
+    }
     await this.auditService.logEvent({
       userId,
       action: 'user.avatar_uploaded',

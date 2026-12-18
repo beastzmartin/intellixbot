@@ -43,6 +43,7 @@ export const API_PATHS = {
   AUTH_MFA_VERIFY: '/auth/mfa/verify',
   AUTH_PHONE_GATE_SEND: '/auth/phone-gate/send',
   AUTH_PHONE_GATE_VERIFY: '/auth/phone-gate/verify',
+  AUTH_GOOGLE_NATIVE_START: '/auth/google/native/start',
   AUTH_GOOGLE_NATIVE: '/auth/google/native',
   AUTH_GOOGLE_LINK_CHALLENGE: '/auth/google/link/challenge',
   AUTH_GOOGLE_LINK_CONFIRM: '/auth/google/link/confirm',
@@ -128,6 +129,7 @@ export const PRE_SESSION_PATHS: ReadonlySet<string> = new Set<string>([
   API_PATHS.AUTH_MFA_VERIFY,
   API_PATHS.AUTH_PHONE_GATE_SEND,
   API_PATHS.AUTH_PHONE_GATE_VERIFY,
+  API_PATHS.AUTH_GOOGLE_NATIVE_START,
   API_PATHS.AUTH_GOOGLE_NATIVE,
   API_PATHS.AUTH_GOOGLE_LINK_CHALLENGE,
   API_PATHS.AUTH_GOOGLE_LINK_CONFIRM,
@@ -146,6 +148,22 @@ export const PRE_SESSION_PATHS: ReadonlySet<string> = new Set<string>([
 /** Parameterised paths. Scope travels only in the path, as the contract declares. */
 export const apiPaths = {
   authSession: (sessionId: string): string => `/auth/sessions/${enc(sessionId)}`,
+  /** Master Prompt 05 inventory routes (scanner, offline sync gateway, material requests). */
+  inventory: (
+    workspaceId: string,
+    sub:
+      | 'scan/resolve'
+      | 'sync/capabilities'
+      | 'sync/commands'
+      | 'material-requests'
+      | 'my-custody'
+      | 'locations'
+      | 'items',
+  ): string => `/workspaces/${enc(workspaceId)}/inventory/${sub}`,
+  inventorySyncCommand: (workspaceId: string, clientCommandId: string): string =>
+    `/workspaces/${enc(workspaceId)}/inventory/sync/commands/${enc(clientCommandId)}`,
+  inventoryMaterialRequest: (workspaceId: string, requestId: string): string =>
+    `/workspaces/${enc(workspaceId)}/inventory/material-requests/${enc(requestId)}`,
   workspacePeople: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/people`,
   workspacePerson: (workspaceId: string, memberId: string): string =>
     `/workspaces/${enc(workspaceId)}/people/${enc(memberId)}`,
@@ -283,6 +301,49 @@ export const apiPaths = {
   workspaceAiTranslate: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/ai/translate`,
   workspaceAiUsage: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/ai/usage`,
+  /** "Ask about my work" (ai-assistant.service.ts ask()): read-only lookups run as the caller. */
+  workspaceAiAsk: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/ai/ask`,
+  /** Workspace speech-to-text (feature audio.transcribe), multipart field `file`. */
+  workspaceAiTranscribeUpload: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/transcribe/upload`,
+  workspaceAiTranscribe: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/transcribe`,
+  /** Integrations hub (Mobile Part 15): integrations-hub workspace-integrations.controller.ts. */
+  workspaceIntegrations: (
+    workspaceId: string,
+    sub: 'catalog' | 'connections' | 'activity' | 'usage' | 'mcp-executions',
+  ): string => `/workspaces/${enc(workspaceId)}/integrations/${sub}`,
+  workspaceIntegrationConnection: (workspaceId: string, id: string, action?: 'jobs' | 'test' | 'enabled'): string =>
+    `/workspaces/${enc(workspaceId)}/integrations/connections/${enc(id)}${action ? `/${action}` : ''}`,
+  workspaceMcpDecision: (workspaceId: string, executionId: string): string =>
+    `/workspaces/${enc(workspaceId)}/integrations/mcp-executions/${enc(executionId)}/decision`,
+  /** Personal connections (public-integrations.controller.ts PersonalIntegrationsController). */
+  myGoogleCalendar: (): string => '/me/integrations/google-calendar',
+  myGoogleCalendarConnect: (): string => '/me/integrations/google-calendar/connect',
+  myGoogleCalendarResync: (id: string): string => `/me/integrations/google-calendar/${enc(id)}/resync`,
+  myGoogleCalendarSettings: (id: string): string => `/me/integrations/google-calendar/${enc(id)}/settings`,
+  myIntegrationConnection: (id: string, action?: 'test' | 'enabled'): string =>
+    `/me/integrations/connections/${enc(id)}${action ? `/${action}` : ''}`,
+  /** Inventory stock (Mobile Part 16): inventory-stock.controller.ts. */
+  inventoryStock: (
+    workspaceId: string,
+    sub: 'stock/overview' | 'stock' | 'stock/movements' | 'stock/receipts' | 'stock/issues' | 'stock/adjustments' | 'stock/replenishment' | 'reservations' | 'transfers',
+  ): string => `/workspaces/${enc(workspaceId)}/inventory/${sub}`,
+  inventoryItemStock: (workspaceId: string, itemId: string): string =>
+    `/workspaces/${enc(workspaceId)}/inventory/stock/items/${enc(itemId)}`,
+  inventoryTransferAction: (workspaceId: string, id: string, action: 'receive' | 'dispatch' | 'cancel'): string =>
+    `/workspaces/${enc(workspaceId)}/inventory/transfers/${enc(id)}/${action}`,
+  inventoryTransfer: (workspaceId: string, id: string): string =>
+    `/workspaces/${enc(workspaceId)}/inventory/transfers/${enc(id)}`,
+  /** Notification delivery center + analytics (notification-command-center.service.ts). */
+  workspaceNotificationDelivery: (workspaceId: string, deliveryId: string): string =>
+    `/workspaces/${enc(workspaceId)}/notifications/deliveries/${enc(deliveryId)}`,
+  workspaceNotificationDeliveryRetry: (workspaceId: string, deliveryId: string): string =>
+    `/workspaces/${enc(workspaceId)}/notifications/deliveries/${enc(deliveryId)}/retry`,
+  workspaceNotificationDeliveryResolve: (workspaceId: string, deliveryId: string): string =>
+    `/workspaces/${enc(workspaceId)}/notifications/deliveries/${enc(deliveryId)}/resolve`,
+  workspaceNotificationAnalytics: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/notifications/analytics`,
   workspaceAiBilling: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/ai/billing`,
   workspaceBilling: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/billing`,
@@ -527,6 +588,10 @@ export const apiPaths = {
   taskWatcher: (taskId: string, userId: string): string =>
     `/tasks/${enc(taskId)}/watchers/${enc(userId)}`,
   taskComments: (taskId: string): string => `/tasks/${enc(taskId)}/comments`,
+  taskCommentTranscriptRetry: (taskId: string, commentId: string): string =>
+    `/tasks/${enc(taskId)}/comments/${enc(commentId)}/transcript/retry`,
+  taskCommentTranscript: (taskId: string, commentId: string): string =>
+    `/tasks/${enc(taskId)}/comments/${enc(commentId)}/transcript`,
   taskCommentReactions: (taskId: string, commentId: string): string =>
     `/tasks/${enc(taskId)}/comments/${enc(commentId)}/reactions`,
   comment: (commentId: string): string => `/comments/${enc(commentId)}`,
@@ -554,6 +619,8 @@ export const apiPaths = {
   taskReminders: (taskId: string): string => `/tasks/${enc(taskId)}/reminders`,
   taskReminderLogs: (taskId: string): string => `/tasks/${enc(taskId)}/reminders/logs`,
   taskCompletionReadiness: (taskId: string): string => `/tasks/${enc(taskId)}/completion-readiness`,
+  /** POST advisory AI summary of a task's completion evidence (reviewers with task.approve). */
+  taskProofAiSummary: (workspaceId: string, taskId: string): string => `/workspaces/${enc(workspaceId)}/tasks/${enc(taskId)}/proofs/ai-summary`,
   taskCompletionProof: (taskId: string): string => `/tasks/${enc(taskId)}/completion-proof`,
   taskCompletionProofs: (taskId: string): string => `/tasks/${enc(taskId)}/completion-proofs`,
   taskCompletionProofReview: (taskId: string): string => `/tasks/${enc(taskId)}/completion-proofs/review`,
@@ -671,6 +738,13 @@ export const apiPaths = {
   invitation: (invitationId: string): string => `/invitations/${enc(invitationId)}`,
   invitationAction: (invitationId: string, action: 'retry' | 'extend'): string => `/invitations/${enc(invitationId)}/${action}`,
   organizationInvitations: (o: string): string => `/organizations/${enc(o)}/invitations`,
+  automations: (w: string): string => `/workspaces/${enc(w)}/automations`,
+  organization: (o: string): string => `/organizations/${enc(o)}`,
+  organizationMembers: (o: string): string => `/organizations/${enc(o)}/members`,
+  organizationMemberAction: (o: string, memberId: string, action: 'suspend' | 'reactivate'): string =>
+    `/organizations/${enc(o)}/members/${enc(memberId)}/${action}`,
+  organizationMember: (o: string, memberId: string): string => `/organizations/${enc(o)}/members/${enc(memberId)}`,
+  organizationWorkspaces: (o: string): string => `/organizations/${enc(o)}/workspaces`,
   teamAction: (teamId: string, action: 'archive' | 'restore'): string => `/teams/${enc(teamId)}/${action}`,
   teamMembers: (teamId: string): string => `/teams/${enc(teamId)}/members`,
   /** Team routes take the TeamMember row id, not a user id. */

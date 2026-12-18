@@ -1,4 +1,5 @@
 import { isLocalRuntime } from '../../../config/runtime-mode';
+import { assertPublicDestination } from '../core/net-guard';
 /**
  * Minimal Google OAuth 2.0 and Calendar v3 client over fetch. Endpoints are fixed Google hosts; tests may point
  * them at a local server with GOOGLE_CALENDAR_API_BASE / GOOGLE_OAUTH_TOKEN_URL (never set in production).
@@ -46,12 +47,37 @@ export interface GoogleTokens {
   scope: string;
 }
 
-async function call(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<{ status: number; body: any }> {
+const ALLOWED_GOOGLE_HOSTS = new Set([
+  'accounts.google.com',
+  'oauth2.googleapis.com',
+  'openidconnect.googleapis.com',
+  'www.googleapis.com',
+]);
+
+async function call(url: string, init: RequestInit & { timeoutMs?: number; maxBytes?: number } = {}): Promise<{ status: number; body: any }> {
+  const parsed = new URL(url);
+  if (!isLocalRuntime()) {
+    if (parsed.protocol !== 'https:' || !ALLOWED_GOOGLE_HOSTS.has(parsed.hostname.toLowerCase())) {
+      throw new GoogleApiError(0, 'blocked_host', 'Refused non-Google outbound endpoint.');
+    }
+    await assertPublicDestination(url);
+  } else if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new GoogleApiError(0, 'invalid_url', 'Unsupported Google endpoint protocol.');
+  }
+
   const controller = new AbortController();
+  const maxBytes = init.maxBytes ?? 2 * 1024 * 1024;
   const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 15_000);
   try {
-    const res = await fetch(url, { ...init, signal: controller.signal });
-    const text = await res.text();
+    const res = await fetch(url, { ...init, redirect: 'manual', signal: controller.signal });
+    if (res.status >= 300 && res.status < 400) {
+      throw new GoogleApiError(res.status, 'redirect_refused', 'Unexpected redirect from Google endpoint.');
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.byteLength > maxBytes) {
+      throw new GoogleApiError(0, 'response_too_large', 'Google response exceeded size limit.');
+    }
+    const text = buf.toString('utf8');
     let body: any = null;
     try {
       body = text ? JSON.parse(text) : null;

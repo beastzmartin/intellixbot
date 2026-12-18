@@ -1,14 +1,29 @@
 # iOS Native Configuration
 
-## 1. Project Initialization
+## 1. Project (restored 2026-12-18)
+
+`ios/` now holds a generated Expo SDK 52 / React Native 0.76 project: `IntellixBot.xcodeproj`,
+`IntellixBot/` (AppDelegate.mm, Info.plist, entitlements, splash), `Podfile` and
+`Podfile.properties.json` (`ios.useFrameworks: static`, needed by React Native Firebase). The Swift and
+Objective-C modules stay in `ios/AtmpNative/` and are referenced in place by the Xcode project
+(`plugins/withAtmpNative.js`), so there is one copy of each file.
+
+Build on a Mac with Xcode 16 and CocoaPods:
 
 ```bash
-cd /path/to/Task\ Management\ System
-npx @react-native-community/cli@latest init AtmpMobile \
-  --template react-native-template-typescript \
-  --directory mobile-frontend/ios-init
-# Then merge the ios/ and android/ folders into mobile-frontend/
+cd mobile-frontend
+npm ci
+cd ios && pod install && cd ..
+npx expo run:ios            # simulator
+npx expo run:ios --device   # needs your Apple team and a provisioning profile
 ```
+
+Regenerate after changing `app.json` / plugins with `npx expo prebuild --platform ios` (no `--clean`).
+**Never run `--clean`**: it deletes `ios/`, including `ios/AtmpNative/`; restore it from git first if you do.
+
+Signing: set your Apple Development Team in Xcode (Signing & Capabilities). No certificates or
+provisioning profiles are in the repository. Push Notifications and Associated Domains capabilities are
+in `IntellixBot.entitlements` and need an App ID that has them enabled.
 
 ## 2. Keychain Entitlements (Info.plist / entitlements)
 
@@ -72,13 +87,10 @@ When production deployment pins are supplied, add NSPinnedDomains to Info.plist:
 </dict>
 ```
 
-## 6. Font Linking
+## 6. Fonts
 
-After placing .ttf files in assets/fonts/, run:
-```bash
-npx react-native-asset
-```
-This copies fonts to `ios/AtmpMobile/Resources/Fonts/` and updates the plist.
+No font files are bundled; typography uses the system faces (San Francisco, Menlo). See
+`assets/fonts/FONTS.md`. There is nothing to link.
 
 ## 7. App Switcher Privacy (Blurred snapshot)
 
@@ -148,7 +160,21 @@ GOOGLE_WEB_CLIENT_ID=YOUR_SERVER_CLIENT_ID.apps.googleusercontent.com
 
 Optionally set `GOOGLE_IOS_CLIENT_ID` if you want to override the plist value.
 
-### 9.5 Link the native module
+### 9.5 Nonce-bound sign-in (`AtmpGoogleIdentity`)
+
+The backend requires the single-use nonce from `POST /auth/google/native/start` inside the Google ID
+token. `@react-native-google-signin/google-signin` (free edition) never forwards a nonce, so the app signs
+in through `ios/AtmpNative/AtmpGoogleIdentity.swift`, which calls GoogleSignIn 7.1's
+`signIn(withPresenting:hint:additionalScopes:nonce:)` (the pod comes from the google-signin package).
+Android uses `AtmpGoogleIdentityModule.kt` (Credential Manager, `GetSignInWithGoogleOption.setNonce`).
+Builds without the module hide the Google button.
+
+Owner prerequisites: the iOS OAuth client id (and its reversed URL scheme, via the
+`@react-native-google-signin/google-signin` plugin option `iosUrlScheme` in `app.json`), the Android
+OAuth client registered with the release and debug SHA-1, and the same client ids configured on the
+backend (`GOOGLE_OAUTH_IOS_CLIENT_ID`, `GOOGLE_OAUTH_ANDROID_CLIENT_ID`).
+
+### 9.6 Link the native module
 
 After `npm install @react-native-google-signin/google-signin`:
 ```bash
@@ -182,7 +208,7 @@ When background tracking starts, `AtmpLocation` enables `allowsBackgroundLocatio
 | `AtmpAudioPlayer` | `AVURLAsset` Bearer headers + `AVPlayer` | `MediaPlayer` + auth headers | Pure OS SDK |
 | `AtmpSpeechRecognizer` | `SFSpeechRecognizer` + `AVAudioEngine` | `android.speech.SpeechRecognizer` | Pure OS SDK |
 | `AtmpCamera` | `UIImagePickerController` (`.camera`, `.front`) | Dedicated `AtmpCameraActivity` (`Camera2` front-facing) | Pure OS SDK |
-| `AtmpQrScanner` | `AVCaptureSession` + `AVCaptureMetadataOutput` | Checks ML Kit; fails closed `MISSING_PROPOSED_SDK` | Android QR requires `PROPOSED`: `com.google.mlkit:barcode-scanning` + `androidx.camera:camera-*` |
+| `AtmpQrScanner` | `AVCaptureSession` + `AVCaptureMetadataOutput` | Reports `MISSING_PROPOSED_SDK`; the app then uses the expo-camera scanner (ML Kit) | Attendance QR on Android runs through `QrScanHost` (expo-camera, approved 2026-12-17) |
 | `AtmpLocation` | `CLLocationManager` + `isSimulatedBySoftware` | `LocationManager` + `isMock`/`isFromMockProvider` + `AtmpLocationService` | Pure OS SDK |
 | `AtmpDocumentPicker` | `UIDocumentPickerViewController` | Android SAF `ACTION_OPEN_DOCUMENT` | Pure OS SDK |
 | `AtmpDocumentViewer` | `URLSession` Bearer stream + `QLPreviewController` | `HttpURLConnection` Bearer stream + `FileProvider` | Pure OS SDK |

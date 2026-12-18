@@ -6,6 +6,7 @@ import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { LI_BOUNDS } from '../location-intel.constants';
 import { LocationAccessService } from './location-access.service';
 import { LocationInsightsService, parseRange } from './location-insights.service';
+import { LocationQuotaService } from './location-quota.service';
 
 export type MapProvider = 'GOOGLE_MAPS' | 'XYZ' | 'NONE';
 
@@ -21,6 +22,7 @@ export interface EffectiveGoogle {
 }
 
 export type GoogleUsageKind = 'MAP_LOAD' | 'PLACES_AUTOCOMPLETE' | 'PLACE_DETAILS' | 'ROUTES' | 'REVERSE_GEOCODE';
+const PLACES_POOL_KINDS: GoogleUsageKind[] = ['PLACES_AUTOCOMPLETE', 'PLACE_DETAILS'];
 
 /** Decodes a Google encoded polyline into [lat, lng] pairs. */
 export function decodePolyline(encoded: string): Array<[number, number]> {
@@ -65,6 +67,7 @@ export class LocationGoogleService {
     private readonly prisma: PrismaService,
     private readonly access: LocationAccessService,
     private readonly insights: LocationInsightsService,
+    private readonly quota: LocationQuotaService,
     @Optional() private readonly googleMaps?: GoogleMapsService,
   ) {}
 
@@ -115,7 +118,7 @@ export class LocationGoogleService {
         : null;
     if (eff.mapProvider === 'GOOGLE_MAPS' && this.googleMaps) {
       const client = await this.googleMaps.getClientConfig();
-      await this.count('GOOGLE_MAPS', 'MAP_LOAD', false);
+      await this.quota.record('GOOGLE_MAPS', 'MAP_LOAD', false, workspaceId);
       return {
         provider: 'GOOGLE_MAPS' as const,
         browserApiKey: client.browserApiKey as string,
@@ -143,21 +146,28 @@ export class LocationGoogleService {
 
   // ------------------------------------------------------------------ usage
 
-  async count(provider: string, kind: GoogleUsageKind | string, failed: boolean): Promise<void> {
-    const day = new Date().toISOString().slice(0, 10);
-    await this.prisma.locationProviderUsage
-      .upsert({
-        where: { day_provider_kind: { day, provider, kind } },
-        create: { day, provider, kind, calls: 1, failures: failed ? 1 : 0 },
-        update: { calls: { increment: 1 }, ...(failed ? { failures: { increment: 1 } } : {}) },
-      })
-      .catch(() => null);
-  }
-
-  private async assertUnderLimit(kind: GoogleUsageKind, limit: number): Promise<void> {
-    const day = new Date().toISOString().slice(0, 10);
-    const row = await this.prisma.locationProviderUsage.findUnique({ where: { day_provider_kind: { day, provider: 'GOOGLE_MAPS', kind } } });
-    if ((row?.calls ?? 0) >= limit) {
+  /** PHX-011: takes one call from the workspace's and the platform's allowance, or refuses before any call is made. */
+  private async reserve(
+    workspaceId: string,
+    kind: GoogleUsageKind,
+    platformLimit: number,
+    workspaceLimit?: number | null,
+    sharedKinds?: string[],
+  ): Promise<void> {
+    const result = await this.quota.reserve(
+      workspaceId,
+      'GOOGLE_MAPS',
+      kind,
+      { platform: platformLimit, workspace: workspaceLimit },
+      sharedKinds ? { sharedKinds } : undefined,
+    ).catch((e: unknown) => {
+      this.logger.error(`Google usage could not be counted: ${e instanceof Error ? e.message : String(e)}`);
+      throw new ServiceUnavailableException({ code: 'GOOGLE_USAGE_UNAVAILABLE', message: 'Google services are paused because their use cannot be counted right now. Try again shortly.' });
+    });
+    if (result === 'WORKSPACE_LIMIT') {
+      throw new ServiceUnavailableException({ code: 'GOOGLE_WORKSPACE_WEEKLY_LIMIT', message: 'This workspace has used its weekly allowance for this Google service. It resets on Monday at 00:00 UTC.' });
+    }
+    if (result === 'PLATFORM_LIMIT') {
       throw new ServiceUnavailableException({ code: 'GOOGLE_DAILY_LIMIT', message: 'The daily limit for this Google service is reached. It resets at 00:00 UTC.' });
     }
   }
@@ -186,13 +196,13 @@ export class LocationGoogleService {
     const input = String(q.input ?? '').trim();
     if (input.length < 2 || input.length > 200) throw new BadRequestException({ code: 'INVALID_QUERY', message: 'Type 2 to 200 characters.' });
     const platform = await this.access.platformConfig();
-    await this.assertUnderLimit('PLACES_AUTOCOMPLETE', platform.googlePlacesDailyLimit);
     const key = await this.serverKey('PLACES');
     const body: Record<string, unknown> = { input };
     if (q.sessionToken) body.sessionToken = String(q.sessionToken).slice(0, 100);
     if (Number.isFinite(q.latitude) && Number.isFinite(q.longitude)) {
       body.locationBias = { circle: { center: { latitude: q.latitude, longitude: q.longitude }, radius: 50_000 } };
     }
+    await this.reserve(workspaceId, 'PLACES_AUTOCOMPLETE', platform.googlePlacesDailyLimit, platform.googlePlacesWorkspaceWeeklyLimit, PLACES_POOL_KINDS);
     try {
       const res = await fetch(`${PLACES_BASE()}/v1/places:autocomplete`, {
         method: 'POST',
@@ -201,7 +211,6 @@ export class LocationGoogleService {
         signal: AbortSignal.timeout(8_000),
       });
       const json: any = await res.json().catch(() => ({}));
-      await this.count('GOOGLE_MAPS', 'PLACES_AUTOCOMPLETE', !res.ok);
       if (!res.ok) throw new Error(json?.error?.message || `HTTP ${res.status}`);
       return {
         attribution: 'Google',
@@ -216,6 +225,7 @@ export class LocationGoogleService {
           })),
       };
     } catch (e: any) {
+      await this.quota.failed(workspaceId, 'GOOGLE_MAPS', 'PLACES_AUTOCOMPLETE');
       this.logger.warn(`Places autocomplete failed: ${e?.message}`);
       throw new ServiceUnavailableException({ code: 'GOOGLE_PLACES_FAILED', message: 'Google place search did not answer. Try again or set the point on the map.' });
     }
@@ -225,16 +235,15 @@ export class LocationGoogleService {
     await this.assertPlaces(actorId, workspaceId);
     if (!/^[A-Za-z0-9_-]{10,300}$/.test(placeId)) throw new BadRequestException({ code: 'INVALID_PLACE_ID', message: 'Unknown place.' });
     const platform = await this.access.platformConfig();
-    await this.assertUnderLimit('PLACE_DETAILS', platform.googlePlacesDailyLimit);
     const key = await this.serverKey('PLACES');
     const qs = sessionToken ? `?sessionToken=${encodeURIComponent(String(sessionToken).slice(0, 100))}` : '';
+    await this.reserve(workspaceId, 'PLACE_DETAILS', platform.googlePlacesDailyLimit, platform.googlePlacesWorkspaceWeeklyLimit, PLACES_POOL_KINDS);
     try {
       const res = await fetch(`${PLACES_BASE()}/v1/places/${encodeURIComponent(placeId)}${qs}`, {
         headers: { 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'id,displayName,formattedAddress,location' },
         signal: AbortSignal.timeout(8_000),
       });
       const json: any = await res.json().catch(() => ({}));
-      await this.count('GOOGLE_MAPS', 'PLACE_DETAILS', !res.ok);
       if (!res.ok || !json?.location) throw new Error(json?.error?.message || `HTTP ${res.status}`);
       return {
         attribution: 'Google',
@@ -245,6 +254,7 @@ export class LocationGoogleService {
         longitude: Number(json.location.longitude),
       };
     } catch (e: any) {
+      await this.quota.failed(workspaceId, 'GOOGLE_MAPS', 'PLACE_DETAILS');
       this.logger.warn(`Place details failed: ${e?.message}`);
       throw new ServiceUnavailableException({ code: 'GOOGLE_PLACES_FAILED', message: 'Google did not return this place. Try again or set the point on the map.' });
     }
@@ -280,14 +290,26 @@ export class LocationGoogleService {
       let row = await this.prisma.locationEstimatedRoute.findUnique({ where: { key } });
       if (!row) {
         try {
-          await this.assertUnderLimit('ROUTES', platform.googleRoutesDailyLimit);
-          const r = await this.computeRoute(g.before, g.after);
-          row = await this.prisma.locationEstimatedRoute.create({
-            data: { key, workspaceId, userId, fromAt: new Date(g.fromAt), toAt: new Date(g.toAt), provider: 'GOOGLE_ROUTES', path: r.path as any, distanceMeters: r.distanceMeters, durationSeconds: r.durationSeconds },
+          const serverKey = await this.serverKey('ROUTES');
+          await this.reserve(workspaceId, 'ROUTES', platform.googleRoutesDailyLimit, platform.googleRoutesWorkspaceWeeklyLimit);
+          const r = await this.computeRoute(serverKey, g.before, g.after).catch(async (err) => {
+            await this.quota.failed(workspaceId, 'GOOGLE_MAPS', 'ROUTES');
+            throw err;
           });
+          row = await this.prisma.locationEstimatedRoute
+            .create({
+              data: { key, workspaceId, userId, fromAt: new Date(g.fromAt), toAt: new Date(g.toAt), provider: 'GOOGLE_ROUTES', path: r.path as any, distanceMeters: r.distanceMeters, durationSeconds: r.durationSeconds },
+            })
+            .catch(async (createErr: any) => {
+              if (createErr?.code === 'P2002') {
+                const existing = await this.prisma.locationEstimatedRoute.findUnique({ where: { key } });
+                if (existing) return existing;
+              }
+              throw createErr;
+            });
         } catch (e: any) {
           unavailable++;
-          if (e?.response?.code === 'GOOGLE_DAILY_LIMIT') break;
+          if (['GOOGLE_DAILY_LIMIT', 'GOOGLE_WORKSPACE_WEEKLY_LIMIT', 'GOOGLE_USAGE_UNAVAILABLE'].includes(e?.response?.code)) break;
           continue;
         }
       }
@@ -309,8 +331,7 @@ export class LocationGoogleService {
     };
   }
 
-  private async computeRoute(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) {
-    const key = await this.serverKey('ROUTES');
+  private async computeRoute(key: string, a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) {
     const res = await fetch(`${ROUTES_BASE()}/directions/v2:computeRoutes`, {
       method: 'POST',
       headers: {
@@ -326,7 +347,6 @@ export class LocationGoogleService {
       signal: AbortSignal.timeout(10_000),
     });
     const json: any = await res.json().catch(() => ({}));
-    await this.count('GOOGLE_MAPS', 'ROUTES', !res.ok);
     const route = json?.routes?.[0];
     if (!res.ok || !route?.polyline?.encodedPolyline) throw new Error(json?.error?.message || `Routes HTTP ${res.status}`);
     return {
@@ -345,7 +365,7 @@ export class LocationGoogleService {
         const key = await this.serverKey('GEOCODING');
         const res = await fetch(`${GEOCODE_BASE()}/maps/api/geocode/json?latlng=51.4769,-0.0005&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(8_000) });
         const json: any = await res.json().catch(() => ({}));
-        await this.count('GOOGLE_MAPS', 'REVERSE_GEOCODE', json?.status !== 'OK');
+        await this.quota.record('GOOGLE_MAPS', 'REVERSE_GEOCODE', json?.status !== 'OK');
         return { service, ok: json?.status === 'OK', detail: json?.status === 'OK' ? 'Geocoding answered.' : `Status ${json?.status ?? res.status}${json?.error_message ? `: ${json.error_message}` : ''}` };
       }
       if (service === 'PLACES') {
@@ -357,11 +377,13 @@ export class LocationGoogleService {
           signal: AbortSignal.timeout(8_000),
         });
         const json: any = await res.json().catch(() => ({}));
-        await this.count('GOOGLE_MAPS', 'PLACES_AUTOCOMPLETE', !res.ok);
+        await this.quota.record('GOOGLE_MAPS', 'PLACES_AUTOCOMPLETE', !res.ok);
         return { service, ok: res.ok, detail: res.ok ? `Places answered (${(json.suggestions ?? []).length} suggestions).` : json?.error?.message || `HTTP ${res.status}` };
       }
       if (service === 'ROUTES') {
-        const r = await this.computeRoute({ latitude: 51.4769, longitude: -0.0005 }, { latitude: 51.4826, longitude: -0.0077 });
+        const route = this.computeRoute(await this.serverKey('ROUTES'), { latitude: 51.4769, longitude: -0.0005 }, { latitude: 51.4826, longitude: -0.0077 });
+        await this.quota.record('GOOGLE_MAPS', 'ROUTES', await route.then(() => false, () => true));
+        const r = await route;
         return { service, ok: true, detail: `Routes answered (${r.distanceMeters ?? '?'} m).` };
       }
       if (service === 'MAPS_JS') {

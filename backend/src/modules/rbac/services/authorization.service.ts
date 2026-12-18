@@ -16,11 +16,12 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
 import type Redis from 'ioredis';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { RedisService } from '../../../core/cache/redis.service';
-import { isClientMemberType } from '../../people/member-types';
+import { isClientMemberType, isScopedMemberType } from '../../people/member-types';
 import { OutboxService } from '../../events/services/outbox.service';
 import {
   resolveLedWorkspaceTeamMemberIds,
@@ -45,6 +46,8 @@ import {
   getModuleForPermissionKey,
   resolveDefaultWorkspaceModules,
   ORGANIZATIONAL_ONLY_MODULES,
+  OPT_IN_WORKSPACE_MODULES,
+  DEFAULT_ACTIVE_WORKSPACE_MODULES,
   ALL_WORKSPACE_MODULES,
 } from '../constants/permissions.constant';
 import {
@@ -203,8 +206,14 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
       if (this.redisSub || typeof client.duplicate !== 'function') return;
       try {
         const sub = client.duplicate();
+        const subscribeChannel = () => {
+          sub.subscribe?.(AuthorizationService.AUTHZ_INVALIDATE_CHANNEL)?.catch?.(() => undefined);
+        };
         sub.on?.('error', () => undefined);
-        sub.subscribe?.(AuthorizationService.AUTHZ_INVALIDATE_CHANNEL).catch?.(() => undefined);
+        sub.on?.('ready', subscribeChannel);
+        if (!sub.status || sub.status === 'ready') {
+          subscribeChannel();
+        }
         sub.on?.('message', (_ch: string, payload: string) => {
           try {
             const parsed = JSON.parse(payload);
@@ -233,6 +242,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
       const sub = this.redisSub;
       this.redisSub = null;
       await sub.quit?.().catch?.(() => undefined);
+      sub.disconnect?.();
     }
   }
 
@@ -343,12 +353,13 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     isOwner: boolean,
     roleKey?: string | null,
     allowedLoginMethods?: string | null,
+    grantedPermissionKeys?: Iterable<string> | null,
   ): Promise<PolicyRequirement[]> {
     return (
       (await this.signInPolicy?.unmetForActor(
         actorId,
         workspaceId,
-        WorkspaceAuthPolicyService.isPrivilegedRole(isOwner, roleKey),
+        WorkspaceAuthPolicyService.isPrivilegedRole(isOwner, roleKey, { grantedPermissionKeys }),
         allowedLoginMethods,
       )) || []
     );
@@ -386,7 +397,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     if ((workspace?.type || '').toUpperCase() === 'PERSONAL') {
       return resolveDefaultWorkspaceModules('PERSONAL');
     }
-    return [...ALL_WORKSPACE_MODULES];
+    return [...DEFAULT_ACTIVE_WORKSPACE_MODULES];
   }
 
   private isModuleAllowedForActor(
@@ -410,7 +421,13 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     const explicitEnabled = this.parseJsonArray(
       workspace?.enabledModules || workspace?.workspaceSettings?.enabledModules || null,
     );
-    const effectiveEnabled = explicitEnabled || (isPersonal ? resolveDefaultWorkspaceModules('PERSONAL') : null);
+    const effectiveEnabled =
+      explicitEnabled ||
+      (isPersonal
+        ? resolveDefaultWorkspaceModules('PERSONAL')
+        : OPT_IN_WORKSPACE_MODULES.includes(moduleKey)
+          ? [...DEFAULT_ACTIVE_WORKSPACE_MODULES]
+          : null);
 
     if (
       effectiveEnabled &&
@@ -475,6 +492,48 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
 
     if (emitRealtime && this.outboxService) {
       void this.invalidateAndNotify(workspaceId, userId, undefined, 'PERMISSIONS_UPDATED', false);
+    }
+  }
+
+  /**
+   * PHX-013 (C05): keeps the actor's authority fixed until the caller's transaction ends.
+   *
+   * Locks the rows that decide it (the workspace and organization, the actor's memberships there, and their roles)
+   * and drops this instance's cached copy of the actor's rights, so a re-check made next reads committed data.
+   * A demotion, suspension, removal, ownership change or role edit of the actor then commits either wholly before
+   * the grant (the re-check refuses it) or waits until the grant has committed. It never lands in between.
+   */
+  async lockActorAuthority(
+    tx: { $queryRaw: (query: Prisma.Sql) => Promise<unknown> },
+    actorId: string,
+    context: AuthorizationContext,
+  ): Promise<void> {
+    const rows = async <T>(q: Prisma.Sql) => ((await tx.$queryRaw(q)) as T[]) || [];
+    let organizationId = context.organizationId || null;
+    const roleIds: string[] = [];
+    if (context.workspaceId) {
+      const ws = await rows<{ organization_id: string | null }>(
+        Prisma.sql`SELECT organization_id FROM workspaces WHERE id = ${context.workspaceId} FOR SHARE`,
+      );
+      organizationId = organizationId || ws[0]?.organization_id || null;
+      const m = await rows<{ role_id: string }>(
+        Prisma.sql`SELECT role_id FROM workspace_memberships
+                   WHERE workspace_id = ${context.workspaceId} AND user_id = ${actorId} FOR SHARE`,
+      );
+      roleIds.push(...m.map((r) => r.role_id));
+      this.matrixCache.delete(`${context.workspaceId}:${actorId}`);
+      this.secCtxCache.delete(`${context.workspaceId}:${actorId}`);
+    }
+    if (organizationId) {
+      await rows(Prisma.sql`SELECT id FROM organizations WHERE id = ${organizationId} FOR SHARE`);
+      const m = await rows<{ role_id: string }>(
+        Prisma.sql`SELECT role_id FROM organization_memberships
+                   WHERE organization_id = ${organizationId} AND user_id = ${actorId} FOR SHARE`,
+      );
+      roleIds.push(...m.map((r) => r.role_id));
+    }
+    if (roleIds.length) {
+      await rows(Prisma.sql`SELECT id FROM roles WHERE id IN (${Prisma.join(roleIds)}) FOR SHARE`);
     }
   }
 
@@ -753,6 +812,32 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Asserts that the actor holds at least one of the listed permissions.
+   */
+  async assertAnyPermission(
+    actorId: string,
+    permissions: Array<PermissionKey | string>,
+    context: AuthorizationContext,
+  ): Promise<void> {
+    for (const permission of permissions) {
+      if (await this.can(actorId, permission, context)) {
+        return;
+      }
+    }
+    const primary = permissions[0] || '';
+    if (context.workspaceId && primary) {
+      await this.signInPolicy?.assertSatisfied(actorId, context.workspaceId);
+      await this.explainPlanDenial(actorId, context.workspaceId, primary);
+    }
+    throw new ForbiddenException({
+      code: 'PERMISSION_DENIED',
+      message: `You do not have any of the required permissions (${permissions.join(', ')}) to perform this action.`,
+      requiredPermissions: permissions,
+      context,
+    });
+  }
+
+  /**
    * Resolves the effective data visibility scope for a permission in a workspace.
    */
   async getEffectiveScope(
@@ -803,12 +888,16 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     workspaceId: string,
     matrix: EffectivePermissionMatrix,
   ): Promise<boolean> {
+    const grantedKeys = Object.entries(matrix.permissions || {})
+      .filter(([, entry]) => entry?.granted)
+      .map(([k]) => k);
     const unmet = await this.getUnmetSignInRequirements(
       actorId,
       workspaceId,
       matrix.isOwner,
       matrix.role?.key,
       matrix.allowedLoginMethods,
+      grantedKeys,
     );
     return unmet.length > 0;
   }
@@ -821,12 +910,19 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     const generation = this.cacheGeneration(workspaceId);
     const redisVers = await this.readCacheVersions(workspaceId, actorId);
     const cached = this.matrixCache.get(cacheKey);
+    const cachedExpired = Boolean(
+      cached?.data?.guestExpiresAt && new Date(cached.data.guestExpiresAt).getTime() <= Date.now(),
+    );
     if (
       cached &&
+      !cachedExpired &&
       cached.expiresAt > Date.now() &&
       (!redisVers || (cached.wsVer === redisVers.wsVer && cached.userVer === redisVers.userVer))
     ) {
       return cached.data;
+    }
+    if (cached && cachedExpired) {
+      this.matrixCache.delete(cacheKey);
     }
 
     let workspace: any = null;
@@ -946,6 +1042,20 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
       Math.max(0, ((membership as any)?.permissionRevision || 1) - 1),
       this.revisionCounterMap.get(cacheKey) || 1,
     );
+
+    if (workspace.status === 'SUSPENDED') {
+      return {
+        isOwner: false,
+        workspaceStatus: 'SUSPENDED',
+        workspaceType: workspace.type || 'TEAM',
+        enabledModules,
+        memberType: workspace.ownerId === actorId ? 'OWNER' : (membership as any)?.memberType || 'EMPLOYEE',
+        memberModuleAccess: {},
+        permissionRevision: computedRevision,
+        role: null,
+        permissions: {},
+      };
+    }
 
     if (workspace.status === 'ARCHIVED') {
       if (workspace.ownerId === actorId) {
@@ -1173,8 +1283,8 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     ]);
 
     const isGuestMember =
-      String((membership as any)?.memberType || '').toUpperCase() === 'GUEST' ||
-      String(membership?.role?.key || '').toUpperCase() === 'GUEST';
+      isScopedMemberType((membership as any)?.memberType) ||
+      ['GUEST', 'PROJECT_COLLABORATOR'].includes(String(membership?.role?.key || '').toUpperCase());
     const selfServicePermissions: Record<string, EffectivePermissionEntry> = {};
 
     for (const key of Object.keys(permissions)) {
@@ -1544,6 +1654,10 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
    * Resolves the authoritative security, responsibility, module, and scope context
    * for an authenticated actor inside a specific workspace.
    */
+  async getSecurityContext(actorId: string, workspaceId: string): Promise<UserWorkspaceSecurityContext> {
+    return this.resolveUserSecurityContext(actorId, workspaceId);
+  }
+
   async resolveUserSecurityContext(
     actorId: string,
     workspaceId: string,
@@ -1571,12 +1685,22 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     const generation = this.cacheGeneration(workspaceId);
     const redisVers = await this.readCacheVersions(workspaceId, actorId);
     const cachedCtx = this.secCtxCache.get(revKey);
+    const cachedCtxExpired = Boolean(
+      (cachedCtx?.data?.guestAccess?.expiresAt &&
+        new Date(cachedCtx.data.guestAccess.expiresAt).getTime() <= Date.now()) ||
+        (cachedCtx?.data?.permissionMatrix?.guestExpiresAt &&
+          new Date(cachedCtx.data.permissionMatrix.guestExpiresAt).getTime() <= Date.now()),
+    );
     if (
       cachedCtx &&
+      !cachedCtxExpired &&
       cachedCtx.expiresAt > Date.now() &&
       (!redisVers || (cachedCtx.wsVer === redisVers.wsVer && cachedCtx.userVer === redisVers.userVer))
     ) {
       return cachedCtx.data;
+    }
+    if (cachedCtx && cachedCtxExpired) {
+      this.secCtxCache.delete(revKey);
     }
 
     const raw = await this.computePermissionMatrix(actorId, workspaceId);
@@ -1814,7 +1938,8 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
 
     const memberType = matrix.memberType || membershipRow?.memberType || (matrix.isOwner ? 'OWNER' : 'EMPLOYEE');
     const isGuest =
-      memberType.toUpperCase() === 'GUEST' || (roleSummary?.key || '').toUpperCase() === 'GUEST';
+      isScopedMemberType(memberType) ||
+      ['GUEST', 'PROJECT_COLLABORATOR'].includes((roleSummary?.key || '').toUpperCase());
     const isClient = ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(memberType.toUpperCase());
     const wsType = (matrix.workspaceType || workspaceRow?.type || workspaceRow?.workspaceType || 'TEAM').toUpperCase();
     const wsStatus = (matrix.workspaceStatus || workspaceRow?.status || 'ACTIVE').toUpperCase();
@@ -2008,11 +2133,11 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
         const hrmsToggleRow =
           typeof (this.prisma as any).hrmsWorkspaceSettings?.findUnique === 'function'
             ? await (this.prisma as any).hrmsWorkspaceSettings
-                .findUnique({
-                  where: { workspaceId },
-                  select: { workspaceFeatureToggles: true },
-                })
-                .catch(() => null)
+              .findUnique({
+                where: { workspaceId },
+                select: { workspaceFeatureToggles: true },
+              })
+              .catch(() => null)
             : null;
         const hrmsWorkspaceToggles = (hrmsToggleRow?.workspaceFeatureToggles as Record<string, boolean> | null) || null;
         const cfg = matrix.myWorkplaceConfig || DEFAULT_MY_WORKPLACE_CONFIG;
@@ -2044,8 +2169,11 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     };
     // Changed while it was being built: give this answer once, but do not keep it
     if (generation !== this.cacheGeneration(workspaceId)) return resolved;
+    const accessEnds = matrix.guestExpiresAt
+      ? new Date(matrix.guestExpiresAt).getTime()
+      : Infinity;
     this.secCtxCache.set(revKey, {
-      expiresAt: Date.now() + this.SEC_CTX_TTL_MS,
+      expiresAt: Math.min(Date.now() + this.SEC_CTX_TTL_MS, accessEnds),
       wsVer: redisVers?.wsVer,
       userVer: redisVers?.userVer,
       data: resolved,

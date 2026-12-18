@@ -56,8 +56,12 @@ export const PROJECT_ACTION_WORKSPACE_CEILINGS: Record<ProjectAction, Permission
   manage_milestones: [PermissionKey.PROJECT_MANAGE_MILESTONES],
   manage_groups: [
     PermissionKey.PROJECT_UPDATE,
+    PermissionKey.FOLDER_CREATE,
+    PermissionKey.FOLDER_UPDATE,
+    PermissionKey.FOLDER_DELETE,
     PermissionKey.TASK_LIST_CREATE,
     PermissionKey.TASK_LIST_UPDATE,
+    PermissionKey.TASK_LIST_DELETE,
     PermissionKey.TASK_CREATE,
     PermissionKey.TASK_UPDATE,
   ],

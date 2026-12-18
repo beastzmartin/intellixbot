@@ -8,6 +8,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { SecretBoxService } from '../../auth/services/secret-box.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
@@ -108,7 +109,9 @@ export class HrmsSelfServiceService {
     const [pYear, pMonth] = currentPeriodKey.split('-').map(Number);
     const periodStart = new Date(Date.UTC(pYear, pMonth - 1, 1));
     const periodEnd = new Date(Date.UTC(pYear, pMonth, 0, 23, 59, 59, 999));
-    const calendarDaysInPeriod = Math.max(1, Math.round((periodEnd.getTime() - periodStart.getTime()) / 86_400_000) + 1);
+    const startDayMs = Date.UTC(periodStart.getUTCFullYear(), periodStart.getUTCMonth(), periodStart.getUTCDate());
+    const endDayMs = Date.UTC(periodEnd.getUTCFullYear(), periodEnd.getUTCMonth(), periodEnd.getUTCDate());
+    const calendarDaysInPeriod = Math.max(1, Math.floor((endDayMs - startDayMs) / 86_400_000) + 1);
 
     const [
       leaveBalances,
@@ -179,12 +182,13 @@ export class HrmsSelfServiceService {
       this.prisma.hrmsPayslip.findMany({
         where: { workspaceId, employeeId: emp.id, isPublished: true },
         include: {
+          payrollRun: { select: { id: true, runNumber: true, runType: true, status: true } },
           runItem: {
             select: { grossPay: true, totalDeductions: true, netPay: true, payableDays: true, lopDays: true, disbursementStatus: true },
           },
         },
-        orderBy: { periodKey: 'desc' },
-        take: 12,
+        orderBy: [{ periodKey: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+        take: 50,
       }),
       this.prisma.hrmsTaxDeclaration.findMany({
         where: { workspaceId, employeeId: emp.id },
@@ -370,11 +374,11 @@ export class HrmsSelfServiceService {
         },
       ]),
     );
-    let mePaidLeave = 0;
-    let meWorkedScheduled = 0;
+    let mePaidLeave = dec(0);
+    let meWorkedScheduled = dec(0);
     let mePaidOffs = 0;
     let meScheduled = 0;
-    let meRawLop = 0;
+    let meRawLop = dec(0);
     let meWeekdayOt = 0;
     let meWeekendOt = 0;
     let meHolidayOt = 0;
@@ -382,14 +386,16 @@ export class HrmsSelfServiceService {
     for (const r of periodAttendance as any[]) {
       const isOff = Boolean(r.isHoliday || r.isWeeklyOff || r.status === 'HOLIDAY' || r.status === 'WEEKLY_OFF');
       const baseMins = r.shift?.minWorkMinutes || stdDailyHours * 60 || 480;
-      const pLeave = r.paidLeaveMinutes ? Math.min(1, r.paidLeaveMinutes / baseMins) : 0;
-      const units = Number(r.payableUnits ?? (r.status === 'ABSENT' ? 0 : r.status === 'HALF_DAY' ? 0.5 : 1));
+      const pLeave = r.paidLeaveMinutes
+        ? Prisma.Decimal.min(dec(1), dec(r.paidLeaveMinutes).dividedBy(baseMins))
+        : dec(0);
+      const units = dec(r.payableUnits ?? (r.status === 'ABSENT' ? 0 : r.status === 'HALF_DAY' ? '0.5' : 1));
       if (isOff) mePaidOffs += 1;
       else {
         meScheduled += 1;
-        mePaidLeave += pLeave;
-        meWorkedScheduled += Math.max(0, units - pLeave);
-        if (units < 1) meRawLop += 1 - units;
+        mePaidLeave = mePaidLeave.plus(pLeave);
+        meWorkedScheduled = meWorkedScheduled.plus(Prisma.Decimal.max(dec(0), units.minus(pLeave)));
+        if (units.lessThan(1)) meRawLop = meRawLop.plus(dec(1).minus(units));
       }
       const ot = effPolicy.overtimeRequiresApproval
         ? Number(r.approvedOvertimeMinutes || 0)
@@ -430,11 +436,11 @@ export class HrmsSelfServiceService {
       activeDaysInPeriod: calendarDaysInPeriod,
       scheduledWorkingDays: meScheduled || stdWorkingDays,
       standardWorkingDays: stdWorkingDays,
-      rawCalendarPayableDays: Math.max(0, calendarDaysInPeriod - meRawLop),
-      rawLopDays: meRawLop,
+      rawCalendarPayableDays: Prisma.Decimal.max(dec(0), dec(calendarDaysInPeriod).minus(meRawLop)).toNumber(),
+      rawLopDays: meRawLop.toNumber(),
       lateDeductionDays: meLateRes.lateDeductionDays,
-      workedOnScheduledDays: meWorkedScheduled,
-      paidLeaveDays: mePaidLeave,
+      workedOnScheduledDays: meWorkedScheduled.toNumber(),
+      paidLeaveDays: mePaidLeave.toNumber(),
       paidOffsAndHolidays: mePaidOffs,
     });
     const compOffSummary = evaluateCompOffLotsFifo({ entries: compOffLedgerRows as any[], asOfDate: new Date() });
@@ -593,12 +599,14 @@ export class HrmsSelfServiceService {
         },
         allowances: lockedSnapshot
           ? {
-              totalAmount:
-                Number(lockedSnapshot.shiftAllowanceAmount || 0) +
-                Number(lockedSnapshot.nightAllowanceAmount || 0) +
-                Number(lockedSnapshot.weekendAllowanceAmount || 0) +
-                Number(lockedSnapshot.holidayAllowanceAmount || 0) +
-                Number(lockedSnapshot.fieldAllowanceAmount || 0),
+              totalAmount: roundDec(
+                dec(lockedSnapshot.shiftAllowanceAmount || 0)
+                  .plus(dec(lockedSnapshot.nightAllowanceAmount || 0))
+                  .plus(dec(lockedSnapshot.weekendAllowanceAmount || 0))
+                  .plus(dec(lockedSnapshot.holidayAllowanceAmount || 0))
+                  .plus(dec(lockedSnapshot.fieldAllowanceAmount || 0)),
+                2,
+              ).toNumber(),
               shiftAllowanceAmount: Number(lockedSnapshot.shiftAllowanceAmount || 0),
               nightAllowanceAmount: Number(lockedSnapshot.nightAllowanceAmount || 0),
               weekendAllowanceAmount: Number(lockedSnapshot.weekendAllowanceAmount || 0),
@@ -615,7 +623,31 @@ export class HrmsSelfServiceService {
       recentPunchEvents,
       currentPeriodStatus: currentPeriodStatus || null,
       compensationSummary: canCompView || (revealSalary && canPayslipsView) ? compensationSummary : null,
-      payslips: canPayslipsView ? payslips : [],
+      payslips: canPayslipsView
+        ? payslips.map((ps: any) => ({
+            id: ps.id,
+            payslipNumber: ps.payslipNumber,
+            payrollRunId: ps.payrollRunId,
+            runNumber: ps.payrollRun?.runNumber || '',
+            runType: ps.payrollRun?.runType || 'REGULAR',
+            runStatus: ps.payrollRun?.status || 'FINALIZED',
+            isReversed: ps.payrollRun?.status === 'REVERSED',
+            periodKey: ps.periodKey,
+            periodStart: ps.periodStart,
+            periodEnd: ps.periodEnd,
+            payDate: ps.payDate,
+            currency: ps.currency,
+            grossPay: ps.grossPay,
+            totalDeductions: ps.totalDeductions,
+            netPay: ps.netPay,
+            snapshotHash: ps.snapshotHash,
+            isPublished: ps.isPublished,
+            publishedAt: ps.publishedAt,
+            createdAt: ps.createdAt,
+            runItem: ps.runItem,
+            payrollRun: ps.payrollRun,
+          }))
+        : [],
       taxDeclarations: canPayslipsView ? taxDeclarations : [],
       expenses: canExpensesView ? expenses : [],
       tickets: canHelpdeskView

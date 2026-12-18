@@ -11,8 +11,8 @@ import com.facebook.react.bridge.ReactMethod
 /**
  * Push notification bridge for Android:
  * - Handles real Android 13+ POST_NOTIFICATIONS permission state and runtime prompts.
- * - Checks via reflection whether PROPOSED @react-native-firebase/messaging (FirebaseMessaging)
- *   is linked; fails closed with MISSING_PROPOSED_SDK if absent rather than faking a push token.
+ * - Token registration is owned by @react-native-firebase/messaging (see firebaseBootstrap.ts);
+ *   this module fails closed with MISSING_PROPOSED_SDK rather than faking a push token.
  */
 class AtmpPushModule(private val reactContext: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactContext) {
@@ -61,23 +61,11 @@ class AtmpPushModule(private val reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun getToken(promise: Promise) {
-    // Firebase Cloud Messaging requires PROPOSED @react-native-firebase/messaging + google-services.json.
-    val hasFirebaseMessaging = try {
-      Class.forName("com.google.firebase.messaging.FirebaseMessaging")
-      true
-    } catch (_: ClassNotFoundException) {
-      false
-    }
-    if (!hasFirebaseMessaging) {
-      promise.reject(
-        NativeErrors.MISSING_PROPOSED_SDK,
-        "PROPOSED dependency missing: Firebase Messaging SDK (@react-native-firebase/messaging + google-services.json) is required for FCM push tokens on Android. In-app WebSocket notifications remain active.",
-      )
-      return
-    }
+    // FCM tokens come from @react-native-firebase/messaging (firebaseBootstrap.ts) when the build
+    // contains google-services.json. This fallback module never invents a token.
     promise.reject(
       NativeErrors.MISSING_PROPOSED_SDK,
-      "Use @react-native-firebase/messaging integration when Firebase config is provisioned.",
+      "Push needs Firebase configuration (google-services.json) in this build. In-app notifications keep working.",
     )
   }
 

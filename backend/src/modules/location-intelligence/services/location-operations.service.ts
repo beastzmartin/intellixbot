@@ -1,6 +1,7 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional, forwardRef } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
+import { AttendanceChannelsService } from '../../hr/services/attendance-channels.service';
 import { AttendanceService } from '../../hr/services/attendance.service';
 import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
@@ -43,6 +44,7 @@ export class LocationOperationsService {
     @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
     @Optional() private readonly taskLocation?: TaskLocationService,
     @Optional() private readonly notifications?: NotificationEngineService,
+    @Optional() @Inject(forwardRef(() => AttendanceChannelsService)) private readonly channels?: AttendanceChannelsService,
   ) {}
 
   // ----------------------------------------------------------------- export
@@ -397,19 +399,41 @@ export class LocationOperationsService {
       throw new BadRequestException({ code: 'STALE_READING', message: 'Take a fresh location reading (less than 5 minutes old).' });
     }
     // Nearest active place: inside wins, otherwise the closest within 5 km
-    const [config, attSettings, consentRow] = await Promise.all([
+    const [config, attSettings, consentRow, emp] = await Promise.all([
       this.access.workspaceConfig(workspaceId),
       this.attendanceReconciliation ? this.attendanceReconciliation.getAttendanceSettings(workspaceId).catch(() => null) : Promise.resolve(null),
       this.prisma.locationConsent.findUnique({ where: { workspaceId_userId: { workspaceId, userId } } }),
+      typeof (this.prisma as any).employee?.findFirst === 'function'
+        ? (this.prisma as any).employee.findFirst({ where: { workspaceId, userId, deletedAt: null }, select: { id: true, departmentId: true } }).catch(() => null)
+        : Promise.resolve(null),
     ]);
-    if (attSettings?.locationPolicy?.consentRequired && consentRow?.status !== 'GRANTED') {
+    const requiredConsentVer = Number(config?.disclosureVersion ?? 1);
+    const consentVersionOk =
+      consentRow?.disclosureVersion == null || Number(consentRow.disclosureVersion) >= requiredConsentVer;
+    if (attSettings?.locationPolicy?.consentRequired && (consentRow?.status !== 'GRANTED' || !consentVersionOk)) {
       throw new ForbiddenException({
         code: 'LOCATION_CONSENT_REQUIRED',
-        message: 'Location collection consent must be granted before GPS attendance verification can proceed.',
+        message:
+          consentRow?.status === 'GRANTED' && !consentVersionOk
+            ? 'Updated location privacy disclosure requires re-consent before GPS verification can proceed.'
+            : 'Location collection consent must be granted before GPS attendance verification can proceed.',
       });
     }
     const storeRawCoords = attSettings?.locationPolicy?.storeRawCoordinates !== false;
-    const places = await this.prisma.workspaceLocation.findMany({ where: { workspaceId, archivedAt: null }, take: 2000 });
+    const rawPlaces = await this.prisma.workspaceLocation.findMany({ where: { workspaceId, archivedAt: null }, take: 2000 });
+    const places = rawPlaces.filter((p: any) => {
+      if (p.status && String(p.status).toUpperCase() !== 'ACTIVE') return false;
+      if (p.effectiveFrom && recordedAt.getTime() < new Date(p.effectiveFrom).getTime()) return false;
+      if (p.effectiveTo && recordedAt.getTime() > new Date(p.effectiveTo).getTime()) return false;
+      const empScope = Array.isArray(p.assignedEmployeeIds) ? p.assignedEmployeeIds : [];
+      const deptScope = Array.isArray(p.assignedDepartmentIds) ? p.assignedDepartmentIds : [];
+      if ((empScope.length > 0 || deptScope.length > 0) && emp?.id) {
+        const empMatch = empScope.includes(emp.id);
+        const deptMatch = Boolean(emp.departmentId && deptScope.includes(emp.departmentId));
+        if (!empMatch && !deptMatch) return false;
+      }
+      return true;
+    });
     const geofencedPlaces = places.filter((p) => p.geofenceEnabled);
     const candidatePlaces = geofencedPlaces.length > 0 ? geofencedPlaces : places;
     let best: { place: any; distance: number; inside: boolean | null } | null = null;
@@ -428,6 +452,22 @@ export class LocationOperationsService {
       const bestScore = best ? (best.inside ? -1 : best.distance) : Infinity;
       if (score < bestScore && (inside || distance <= 5000)) best = { place, distance, inside };
     }
+    // Also honor AttendanceChannelsService policy/temporary-location evaluation when available so stamp and session agree.
+    const channelEval =
+      this.channels && typeof (this.channels as any).evaluateCoordinates === 'function'
+        ? await (this.channels as any)
+            .evaluateCoordinates(workspaceId, lat, lng, acc, Boolean(dto.isMocked), {
+              employeeId: emp?.id ?? null,
+              departmentId: emp?.departmentId ?? null,
+              workMode: (dto as any).workMode ?? null,
+              at: recordedAt,
+            })
+            .catch(() => null)
+        : null;
+    const effectivePlaceId = best?.place.id ?? channelEval?.placeId ?? null;
+    const effectivePlaceName = best?.place.name ?? channelEval?.placeName ?? null;
+    const effectiveInside = best ? best.inside : channelEval?.evaluated ? channelEval.insidePlace : null;
+    const effectiveDistance = best ? Math.round(best.distance) : channelEval?.distanceMeters ?? null;
     const flags = [acc > config.maxAccuracyMeters ? 'LOW_ACCURACY' : null, dto.isMocked ? 'MOCKED' : null].filter(Boolean).join(',') || null;
 
     const record: any =
@@ -478,10 +518,10 @@ export class LocationOperationsService {
         accuracyMeters: storeRawCoords ? acc : null,
         coordinatesPurgedAt: storeRawCoords ? null : new Date(),
         recordedAt,
-        placeId: best?.place.id ?? null,
-        placeName: best?.place.name ?? null,
-        insidePlace: best ? best.inside : null,
-        distanceMeters: best ? Math.round(best.distance) : null,
+        placeId: effectivePlaceId,
+        placeName: effectivePlaceName,
+        insidePlace: effectiveInside,
+        distanceMeters: effectiveDistance,
         flags: storeRawCoords ? flags : ([flags, 'COORDINATES_REDACTED'].filter(Boolean).join(',') || null),
       },
       update: {
@@ -490,22 +530,16 @@ export class LocationOperationsService {
         accuracyMeters: storeRawCoords ? acc : null,
         coordinatesPurgedAt: storeRawCoords ? null : new Date(),
         recordedAt,
-        placeId: best?.place.id ?? null,
-        placeName: best?.place.name ?? null,
-        insidePlace: best ? best.inside : null,
-        distanceMeters: best ? Math.round(best.distance) : null,
+        placeId: effectivePlaceId,
+        placeName: effectivePlaceName,
+        insidePlace: effectiveInside,
+        distanceMeters: effectiveDistance,
         flags: storeRawCoords ? flags : ([flags, 'COORDINATES_REDACTED'].filter(Boolean).join(',') || null),
       },
     });
 
     // Isolate stamp attachment: CHECK_IN stamps the active open session; CHECK_OUT stamps only an unstamped session so CHECK_IN evidence is never overwritten.
-    const computedGeofenceStatus = best
-      ? best.inside === true
-        ? 'INSIDE'
-        : best.inside === false
-          ? 'OUTSIDE'
-          : 'UNVERIFIED'
-      : 'UNVERIFIED';
+    const computedGeofenceStatus = effectiveInside === true ? 'INSIDE' : effectiveInside === false ? 'OUTSIDE' : 'UNVERIFIED';
     if (phase === 'CHECK_IN') {
       await this.prisma.attendanceSession
         .updateMany({

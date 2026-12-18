@@ -33,6 +33,12 @@ import { AssetImage } from '@/components/ui/AssetImage';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/Dialog';
 import { clientsApi } from '@/lib/api/clients.api';
 import { dashboardsApi, type SmartActionCenterResponse } from '@/lib/api/dashboards.api';
+import {
+  PROJECT_AND_PORTAL_ALLOWED_EXTENSIONS,
+  formatFileUploadError,
+  readFileAsBase64WithProgress,
+  validateClientFileForUpload,
+} from '@/lib/files/uploadValidation';
 import { SmartActionCenterWidget } from '@/components/dashboards/SmartActionCenterWidget';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
@@ -68,6 +74,8 @@ function ClientPortalContent() {
   const [commentText, setCommentText] = useState('');
   const [postingComment, setPostingComment] = useState(false);
   const [portalNotice, setPortalNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [portalUploadProgress, setPortalUploadProgress] = useState<{ fileName: string; percent: number } | null>(null);
+  const [failedPortalFile, setFailedPortalFile] = useState<File | null>(null);
   const [selectedBusinessWsId, setSelectedBusinessWsId] = useState<string>('ALL');
 
   // Approval feedback modal
@@ -181,31 +189,45 @@ function ClientPortalContent() {
     }
   };
 
-  const handleUploadPortalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !selectedProjectId) return;
-    if (file.size > 25 * 1024 * 1024) {
-      setPortalNotice({ type: 'err', text: 'File exceeds the 25MB portal upload limit.' });
+  const uploadPortalSelectedFile = async (file: File) => {
+    if (!selectedProjectId) return;
+    const validation = validateClientFileForUpload(file, {
+      allowedExtensions: PROJECT_AND_PORTAL_ALLOWED_EXTENSIONS,
+    });
+    if (!validation.valid) {
+      setPortalNotice({ type: 'err', text: validation.message || 'Unsupported file.' });
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const res = String(reader.result || '');
-        const base64 = res.includes(',') ? res.split(',')[1] : res;
-        await clientsApi.uploadPortalFile(selectedProjectId, {
-          originalFileName: file.name,
-          mimeType: file.type || 'application/octet-stream',
-          sizeBytes: file.size,
-          contentBase64: base64,
-        });
-        setPortalNotice({ type: 'ok', text: `Uploaded "${file.name}" securely.` });
-        await loadSelectedWorkspace();
-      } catch (err: any) {
-        setPortalNotice({ type: 'err', text: err?.message || 'File upload failed.' });
-      }
-    };
-    reader.readAsDataURL(file);
+    setFailedPortalFile(null);
+    setPortalNotice(null);
+    setPortalUploadProgress({ fileName: file.name, percent: 5 });
+    try {
+      const base64 = await readFileAsBase64WithProgress(file, (pct) =>
+        setPortalUploadProgress({ fileName: file.name, percent: pct }),
+      );
+      setPortalUploadProgress({ fileName: file.name, percent: 75 });
+      await clientsApi.uploadPortalFile(selectedProjectId, {
+        originalFileName: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+        contentBase64: base64,
+      });
+      setPortalUploadProgress({ fileName: file.name, percent: 100 });
+      setPortalNotice({ type: 'ok', text: `Uploaded "${file.name}" securely.` });
+      await loadSelectedWorkspace();
+    } catch (err: any) {
+      setFailedPortalFile(file);
+      setPortalNotice({ type: 'err', text: formatFileUploadError(err, 'File upload failed.') });
+    } finally {
+      setPortalUploadProgress(null);
+    }
+  };
+
+  const handleUploadPortalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedProjectId) return;
+    await uploadPortalSelectedFile(file);
   };
 
   const handleConfirmDecision = async (e: React.FormEvent) => {
@@ -388,11 +410,10 @@ function ClientPortalContent() {
       <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-8 space-y-6">
         {portalNotice && (
           <div
-            className={`rounded-xl border p-3 text-xs flex items-center justify-between ${
-              portalNotice.type === 'ok'
+            className={`rounded-xl border p-3 text-xs flex items-center justify-between ${portalNotice.type === 'ok'
                 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                 : 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400'
-            }`}
+              }`}
           >
             <span className="font-semibold">{portalNotice.text}</span>
             <button type="button" onClick={() => setPortalNotice(null)} className="underline text-[11px]">
@@ -552,11 +573,10 @@ function ClientPortalContent() {
                         key={t.id}
                         type="button"
                         onClick={() => setActiveTab(t.id as PortalTab)}
-                        className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-                          activeTab === t.id
+                        className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${activeTab === t.id
                             ? 'bg-primary text-primary-foreground'
                             : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
-                        }`}
+                          }`}
                       >
                         <Icon className="w-3.5 h-3.5" />
                         <span>{t.label}</span>
@@ -665,8 +685,8 @@ function ClientPortalContent() {
                                 app.status === 'APPROVED'
                                   ? 'secondary'
                                   : app.status === 'AWAITING_CLIENT_APPROVAL'
-                                  ? 'outline'
-                                  : 'destructive'
+                                    ? 'outline'
+                                    : 'destructive'
                               }
                               className="text-[10px]"
                             >
@@ -812,11 +832,31 @@ function ClientPortalContent() {
             {activeTab === 'files' && (
               <div className="space-y-4">
                 {perms.uploadFiles && (
-                  <label className="flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-border p-4 cursor-pointer hover:border-primary/50 text-xs text-muted-foreground hover:text-foreground">
-                    <Upload className="w-4 h-4 text-primary" />
-                    <span>Upload requested assets or feedback files to the team</span>
-                    <input type="file" className="hidden" onChange={handleUploadPortalFile} />
-                  </label>
+                  <div className="space-y-2">
+                    <label className="flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-border p-4 cursor-pointer hover:border-primary/50 text-xs text-muted-foreground hover:text-foreground">
+                      <Upload className="w-4 h-4 text-primary" />
+                      <span>Upload requested assets or feedback files to the team (max 25 MB)</span>
+                      <input type="file" className="hidden" onChange={handleUploadPortalFile} />
+                    </label>
+                    {portalUploadProgress && (
+                      <div className="rounded-xl border border-border bg-card p-3 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="truncate font-medium">Uploading {portalUploadProgress.fileName}</span>
+                          <span className="text-muted-foreground">{portalUploadProgress.percent}%</span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                          <div className="h-full bg-primary transition-all" style={{ width: `${portalUploadProgress.percent}%` }} />
+                        </div>
+                      </div>
+                    )}
+                    {failedPortalFile && !portalUploadProgress && (
+                      <div className="flex justify-end">
+                        <Button type="button" size="sm" variant="outline" onClick={() => void uploadPortalSelectedFile(failedPortalFile)} className="h-7 text-xs">
+                          Retry failed upload ({failedPortalFile.name})
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 <div className="rounded-2xl border border-border bg-card divide-y divide-border">
@@ -991,8 +1031,8 @@ function ClientPortalContent() {
               {decisionType === 'APPROVED'
                 ? 'Approve Deliverable'
                 : decisionType === 'CHANGES_REQUESTED'
-                ? 'Request Changes'
-                : 'Reject Deliverable'}
+                  ? 'Request Changes'
+                  : 'Reject Deliverable'}
             </DialogTitle>
           </DialogHeader>
           <form onSubmit={handleConfirmDecision} className="space-y-3 mt-3 text-xs">

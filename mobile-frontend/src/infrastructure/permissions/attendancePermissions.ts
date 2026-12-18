@@ -8,9 +8,17 @@
 
 import {NativeModules, Platform} from 'react-native';
 
-import {captureAttendanceSelfie, type SelfieCaptureResult} from '../camera/attendanceCaptureAdapter';
+import {
+  captureAttendanceSelfie,
+  getFrontCameraPermissionStatus,
+  type SelfieCaptureResult,
+} from '../camera/attendanceCaptureAdapter';
 import {getFilePicker} from '../files/filePicker';
-import {getLocationAdapter, type LocationCapture} from '../location/locationAdapter';
+import {
+  checkNativeLocationPermissionStatus,
+  getLocationAdapter,
+  type LocationCapture,
+} from '../location/locationAdapter';
 import {getPushAdapter} from '../push/pushAdapter';
 
 export type PermissionKind = 'location' | 'camera' | 'notifications' | 'attachments';
@@ -180,12 +188,12 @@ export function assessGpsFixQuality(capture: LocationCapture, maxGpsAccuracyMete
     };
   }
 
-  const isApprox = capture.accuracyMeters > maxGpsAccuracyMeters;
+  const isApprox = capture.isApproximate === true || capture.accuracyMeters > maxGpsAccuracyMeters;
   if (isApprox) {
     return {
       capture,
       permissionState: 'approximate',
-      accuracyWarning: `Approximate GPS (±${Math.round(capture.accuracyMeters)}m > ${maxGpsAccuracyMeters}m limit). Enable Precise Location for strict geofences.`,
+      accuracyWarning: `Approximate GPS (±${Math.round(capture.accuracyMeters)}m${capture.isApproximate ? ', reduced OS accuracy' : ` > ${maxGpsAccuracyMeters}m limit`}). Enable Precise Location for strict geofences.`,
       guidance: {
         kind: 'location',
         state: 'approximate',
@@ -268,4 +276,32 @@ export async function requestNotificationPermissionWithGuidance(): Promise<Permi
 
 export async function openAppPermissionSettings(): Promise<boolean> {
   return getLocationAdapter().openSettings();
+}
+
+export async function refreshLocationPermissionState(current: PermissionState): Promise<PermissionState> {
+  const live = await checkNativeLocationPermissionStatus();
+  if (live == null) {
+    return current;
+  }
+  if (live === 'services_off') return 'services_off';
+  if (live === 'granted') return 'granted';
+  if (live === 'approximate') return 'approximate';
+  if (live === 'denied') return 'denied';
+  if (live === 'not_granted') {
+    return current === 'denied' || current === 'services_off' || current === 'granted' || current === 'approximate'
+      ? 'denied'
+      : 'prompt';
+  }
+  return 'prompt';
+}
+
+export async function refreshCameraPermissionState(current: PermissionState): Promise<PermissionState> {
+  const live = await getFrontCameraPermissionStatus();
+  if (live == null) {
+    return current;
+  }
+  if (live === 'granted') return 'granted';
+  if (live === 'denied') return 'denied';
+  if (live === 'unavailable') return 'unavailable';
+  return current === 'denied' ? 'denied' : 'prompt';
 }

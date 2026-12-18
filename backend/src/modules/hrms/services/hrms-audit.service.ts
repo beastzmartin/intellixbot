@@ -53,6 +53,45 @@ export class HrmsAuditService {
     @Optional() private readonly audit?: AuditService,
   ) {}
 
+  async logInTx(tx: Prisma.TransactionClient, input: LogHrmsAuditInput): Promise<void> {
+    await tx.hrmsAuditLog.create({
+      data: {
+        workspaceId: input.workspaceId,
+        actorId: input.actorId ?? null,
+        employeeId: input.employeeId ?? null,
+        documentId: input.documentId ?? null,
+        category: input.category,
+        action: input.action,
+        resourceType: input.resourceType,
+        resourceId: input.resourceId ?? null,
+        summary: input.summary,
+        metadata: (input.metadata ?? undefined) as Prisma.InputJsonValue | undefined,
+        ipAddress: input.ipAddress ?? null,
+        userAgent: input.userAgent ?? null,
+      },
+    });
+  }
+
+  async logSecondary(input: LogHrmsAuditInput): Promise<void> {
+    if (!this.audit) return;
+    await this.audit
+      .logEvent({
+        userId: input.actorId || undefined,
+        workspaceId: input.workspaceId,
+        action: `hrms.${input.action.toLowerCase()}`,
+        resourceType: input.resourceType,
+        resourceId: input.resourceId || undefined,
+        metadata: {
+          category: input.category,
+          summary: input.summary,
+          employeeId: input.employeeId || undefined,
+          documentId: input.documentId || undefined,
+          ...(input.metadata || {}),
+        },
+      })
+      .catch(() => null);
+  }
+
   async log(input: LogHrmsAuditInput): Promise<void> {
     try {
       await this.prisma.hrmsAuditLog.create({
@@ -75,24 +114,7 @@ export class HrmsAuditService {
       // Never lose core business flow if secondary audit insert fails in degraded mode
     }
 
-    if (this.audit) {
-      await this.audit
-        .logEvent({
-          userId: input.actorId || undefined,
-          workspaceId: input.workspaceId,
-          action: `hrms.${input.action.toLowerCase()}`,
-          resourceType: input.resourceType,
-          resourceId: input.resourceId || undefined,
-          metadata: {
-            category: input.category,
-            summary: input.summary,
-            employeeId: input.employeeId || undefined,
-            documentId: input.documentId || undefined,
-            ...(input.metadata || {}),
-          },
-        })
-        .catch(() => null);
-    }
+    await this.logSecondary(input);
   }
 
   async query(

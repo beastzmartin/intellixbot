@@ -844,9 +844,13 @@ jest.setTimeout(180_000);
   });
 
   it('reports a pending approval as pending', async () => {
-    const spy = jest.spyOn(gate, 'created').mockImplementation(async (_u: any, taskId: any) => {
-      await prisma.task.update({ where: { id: taskId }, data: { approvalHold: 'CREATION' } });
-      return { id: 'r' };
+    const spy = jest.spyOn(gate, 'created').mockImplementation(async (_u: any, taskId: any, tx: any) => {
+      await (tx || prisma).task.update({ where: { id: taskId }, data: { approvalHold: 'CREATION' } });
+      return {
+        held: { id: 'r', checkpoint: 'CREATION' },
+        announced: true,
+        requestIds: ['r'],
+      };
     });
     await say(ANA, 'task fix it');
     expect(await say(ANA, '1')).toContain('*Created, waiting for approval*\nFix login bug');

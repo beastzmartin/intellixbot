@@ -9,11 +9,12 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { SecretBoxService } from '../../auth/services/secret-box.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { HierarchyService } from '../../approvals/hierarchy/hierarchy.service';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import {
   acquireHierarchyLock,
   assertValidReportingMutations,
@@ -454,7 +455,32 @@ export class HrmsEmployeesService {
    * Creates an employee record (with or without a workspace login account), enforces seat capacity,
    * links membership without duplication, syncs hierarchy, and writes initial employment history + audit trail.
    */
+  private async logAuditInTx(tx: Prisma.TransactionClient, input: any): Promise<void> {
+    if (typeof (this.audit as any)?.logInTx === 'function') {
+      await (this.audit as any).logInTx(tx, input);
+    } else if (typeof (this.audit as any)?.log === 'function') {
+      await (this.audit as any).log(input);
+    }
+  }
+
   async createEmployee(
+    actorId: string,
+    workspaceId: string,
+    dto: CreateHrmsEmployeeDto,
+    ctx?: { ipAddress?: string; userAgent?: string; skipAccessCheck?: boolean },
+  ) {
+    return this.prisma.$transaction(async (tx) =>
+      this.createEmployeeInTx(tx, actorId, workspaceId, dto, ctx),
+    );
+  }
+
+  /**
+   * Transaction-bound employee creation helper reused by standalone directory creation and
+   * candidate onboarding conversion so seat-limit checks, duplicate checks, employee insertion,
+   * and audit logging commit atomically inside the caller's transaction.
+   */
+  async createEmployeeInTx(
+    tx: Prisma.TransactionClient,
     actorId: string,
     workspaceId: string,
     dto: CreateHrmsEmployeeDto,
@@ -472,9 +498,6 @@ export class HrmsEmployeesService {
     }
 
     const targetStatus = dto.status || 'ACTIVE';
-    if (HRMS_SEAT_COUNTED_STATUSES.has(targetStatus)) {
-      await this.access.assertEmployeeSeatCapacity(workspaceId, 1);
-    }
 
     // Validate optional confidential edit rights if confidential/bank payloads are supplied
     if ((dto.bankDetails || dto.confidentialInfo) && !ctx?.skipAccessCheck) {
@@ -487,11 +510,17 @@ export class HrmsEmployeesService {
       }
     }
 
-    // Resolve optional workspace membership link without duplication
+    await acquireHierarchyLock(tx, workspaceId);
+
+    if (HRMS_SEAT_COUNTED_STATUSES.has(targetStatus)) {
+      await this.access.assertEmployeeSeatCapacity(workspaceId, 1, tx);
+    }
+
+    // Resolve optional workspace membership link without duplication (locked inside TX)
     let membershipId: string | null = null;
-    let linkedUserId: string | null = dto.userId || null;
+    const linkedUserId: string | null = dto.userId || null;
     if (linkedUserId) {
-      const membership = await this.prisma.workspaceMembership.findUnique({
+      const membership = await tx.workspaceMembership.findUnique({
         where: { workspaceId_userId: { workspaceId, userId: linkedUserId } },
       });
       if (!membership || membership.status !== 'ACTIVE') {
@@ -500,7 +529,7 @@ export class HrmsEmployeesService {
           message: 'Can only link an active member of this workspace.',
         });
       }
-      const existingByUser = await this.prisma.employee.findFirst({
+      const existingByUser = await tx.employee.findFirst({
         where: { workspaceId, userId: linkedUserId, deletedAt: null },
       });
       if (existingByUser) {
@@ -515,7 +544,7 @@ export class HrmsEmployeesService {
     // Resolve designation string if designationId given
     let designationName = dto.designation ?? null;
     if (dto.designationId) {
-      const desig = await this.prisma.hrmsDesignation.findFirst({
+      const desig = await tx.hrmsDesignation.findFirst({
         where: { id: dto.designationId, workspaceId, deletedAt: null },
       });
       if (!desig) throw new BadRequestException({ code: 'DESIGNATION_NOT_FOUND', message: 'Designation not found.' });
@@ -525,7 +554,7 @@ export class HrmsEmployeesService {
     // Resolve primary/secondary managers
     let reportingManagerUserId: string | null = dto.reportingManagerId || null;
     if (dto.primaryManagerEmployeeId) {
-      const mgr = await this.prisma.employee.findFirst({
+      const mgr = await tx.employee.findFirst({
         where: { id: dto.primaryManagerEmployeeId, workspaceId, deletedAt: null },
         select: { id: true, userId: true },
       });
@@ -536,7 +565,7 @@ export class HrmsEmployeesService {
       if (dto.secondaryManagerEmployeeId === dto.primaryManagerEmployeeId) {
         throw new BadRequestException({ code: 'SAME_MANAGER', message: 'Secondary manager must be different from primary manager.' });
       }
-      const sec = await this.prisma.employee.findFirst({
+      const sec = await tx.employee.findFirst({
         where: { id: dto.secondaryManagerEmployeeId, workspaceId, deletedAt: null },
         select: { id: true },
       });
@@ -547,135 +576,132 @@ export class HrmsEmployeesService {
     const joiningDate = dto.joiningDate ? new Date(dto.joiningDate) : new Date();
     let probationEndDate = dto.probationEndDate ? new Date(dto.probationEndDate) : null;
     if (!probationEndDate && targetStatus === 'PROBATION') {
-      const settings = await this.prisma.hrmsWorkspaceSettings.findUnique({ where: { workspaceId } });
+      const settings = await tx.hrmsWorkspaceSettings.findUnique({ where: { workspaceId } });
       const days = settings?.defaultProbationDays ?? 90;
       probationEndDate = new Date(joiningDate.getTime() + days * 86_400_000);
     }
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      await acquireHierarchyLock(tx, workspaceId);
-      if (dto.primaryManagerEmployeeId || dto.secondaryManagerEmployeeId || reportingManagerUserId) {
-        await assertValidReportingMutations(
-          tx,
-          workspaceId,
-          [
-            {
-              userId: linkedUserId,
-              primaryManagerEmployeeId: dto.primaryManagerEmployeeId,
-              secondaryManagerEmployeeId: dto.secondaryManagerEmployeeId,
-              reportingManagerId: reportingManagerUserId,
-            },
-          ],
-          { allowUnlinkedEmployeeManager: true },
-        );
-      }
-      const employeeCode = dto.employeeCode?.trim() || (await this.generateEmployeeCode(workspaceId, tx));
-      const dupCode = await tx.employee.findUnique({
-        where: { workspaceId_employeeCode: { workspaceId, employeeCode } },
-        select: { id: true },
-      });
-      if (dupCode) {
-        throw new ConflictException({ code: 'EMPLOYEE_CODE_TAKEN', message: `Employee ID ${employeeCode} is already in use.` });
-      }
-
-      const emp = await tx.employee.create({
-        data: {
-          workspaceId,
-          userId: linkedUserId,
-          membershipId,
-          employeeCode,
-          fullName: dto.fullName.trim(),
-          firstName: dto.firstName?.trim() || null,
-          lastName: dto.lastName?.trim() || null,
-          email: dto.email || dto.workEmail || null,
-          workEmail: dto.workEmail || dto.email || null,
-          personalEmail: dto.personalEmail || null,
-          phoneNumber: dto.phoneNumber || null,
-          alternatePhone: dto.alternatePhone || null,
-          departmentId: dto.departmentId || null,
-          teamId: dto.teamId || null,
-          branchId: dto.branchId || null,
-          legalEntityId: dto.legalEntityId || null,
-          designationId: dto.designationId || null,
-          designation: designationName,
-          jobGradeId: dto.jobGradeId || null,
-          categoryId: dto.categoryId || null,
-          reportingManagerId: reportingManagerUserId,
-          primaryManagerEmployeeId: dto.primaryManagerEmployeeId || null,
-          secondaryManagerEmployeeId: dto.secondaryManagerEmployeeId || null,
-          employmentType: dto.employmentType || 'FULL_TIME',
-          workMode: dto.workMode || null,
-          workLocation: dto.workLocation || null,
-          joiningDate,
-          probationEndDate,
-          confirmationDate: dto.confirmationDate ? new Date(dto.confirmationDate) : null,
-          status: targetStatus,
-          tags: dto.tags ? [...new Set(dto.tags.map((t) => t.trim()).filter(Boolean))] : [],
-          personalInfo: (dto.personalInfo ?? undefined) as Prisma.InputJsonValue | undefined,
-          emergencyContacts: (dto.emergencyContacts ?? undefined) as Prisma.InputJsonValue | undefined,
-          qualifications: (dto.qualifications ?? undefined) as Prisma.InputJsonValue | undefined,
-          previousEmployment: (dto.previousEmployment ?? undefined) as Prisma.InputJsonValue | undefined,
-          customFieldValues: (dto.customFieldValues ?? undefined) as Prisma.InputJsonValue | undefined,
-        },
-      });
-
-      // Seal bank & confidential payloads bound to the newly created employee.id
-      if (dto.bankDetails || dto.confidentialInfo) {
-        await tx.employee.update({
-          where: { id: emp.id },
-          data: {
-            ...(dto.bankDetails ? { bankDetailsEncrypted: this.sealJson(workspaceId, emp.id, 'bank', dto.bankDetails) } : {}),
-            ...(dto.confidentialInfo
-              ? { confidentialInfoEncrypted: this.sealJson(workspaceId, emp.id, 'conf', dto.confidentialInfo) }
-              : {}),
+    if (dto.primaryManagerEmployeeId || dto.secondaryManagerEmployeeId || reportingManagerUserId) {
+      await assertValidReportingMutations(
+        tx,
+        workspaceId,
+        [
+          {
+            userId: linkedUserId,
+            primaryManagerEmployeeId: dto.primaryManagerEmployeeId,
+            secondaryManagerEmployeeId: dto.secondaryManagerEmployeeId,
+            reportingManagerId: reportingManagerUserId,
           },
-        });
-      }
+        ],
+        { allowUnlinkedEmployeeManager: true },
+      );
+    }
+    const employeeCode = dto.employeeCode?.trim() || (await this.generateEmployeeCode(workspaceId, tx));
+    const dupCode = await tx.employee.findUnique({
+      where: { workspaceId_employeeCode: { workspaceId, employeeCode } },
+      select: { id: true },
+    });
+    if (dupCode) {
+      throw new ConflictException({ code: 'EMPLOYEE_CODE_TAKEN', message: `Employee ID ${employeeCode} is already in use.` });
+    }
 
-      // Sync linked WorkspaceMembership metadata
-      if (membershipId) {
-        await tx.workspaceMembership.update({
-          where: { id: membershipId },
-          data: {
-            employeeCode,
-            departmentId: dto.departmentId ?? undefined,
-            designation: designationName ?? undefined,
-            reportingManagerId: reportingManagerUserId ?? undefined,
-            employmentType: dto.employmentType || 'FULL_TIME',
-          },
-        });
-        if (dto.departmentId && linkedUserId) {
-          await tx.departmentMember.upsert({
-            where: { departmentId_userId: { departmentId: dto.departmentId, userId: linkedUserId } },
-            create: { departmentId: dto.departmentId, userId: linkedUserId, addedBy: actorId },
-            update: {},
-          });
-        }
-      }
-
-      await tx.hrmsEmploymentHistory.create({
-        data: {
-          workspaceId,
-          employeeId: emp.id,
-          changeType: 'JOINED',
-          effectiveDate: joiningDate,
-          newValues: {
-            employeeCode,
-            status: targetStatus,
-            employmentType: emp.employmentType,
-            departmentId: emp.departmentId,
-            branchId: emp.branchId,
-            designation: emp.designation,
-          } as Prisma.InputJsonValue,
-          reason: 'Employee record created',
-          actorId,
-        },
-      });
-
-      return tx.employee.findUniqueOrThrow({ where: { id: emp.id }, include: EMPLOYEE_LIST_INCLUDE });
+    const emp = await tx.employee.create({
+      data: {
+        workspaceId,
+        userId: linkedUserId,
+        membershipId,
+        employeeCode,
+        fullName: dto.fullName.trim(),
+        firstName: dto.firstName?.trim() || null,
+        lastName: dto.lastName?.trim() || null,
+        email: dto.email || dto.workEmail || null,
+        workEmail: dto.workEmail || dto.email || null,
+        personalEmail: dto.personalEmail || null,
+        phoneNumber: dto.phoneNumber || null,
+        alternatePhone: dto.alternatePhone || null,
+        departmentId: dto.departmentId || null,
+        teamId: dto.teamId || null,
+        branchId: dto.branchId || null,
+        legalEntityId: dto.legalEntityId || null,
+        designationId: dto.designationId || null,
+        designation: designationName,
+        jobGradeId: dto.jobGradeId || null,
+        categoryId: dto.categoryId || null,
+        reportingManagerId: reportingManagerUserId,
+        primaryManagerEmployeeId: dto.primaryManagerEmployeeId || null,
+        secondaryManagerEmployeeId: dto.secondaryManagerEmployeeId || null,
+        employmentType: dto.employmentType || 'FULL_TIME',
+        workMode: dto.workMode || null,
+        workLocation: dto.workLocation || null,
+        joiningDate,
+        probationEndDate,
+        confirmationDate: dto.confirmationDate ? new Date(dto.confirmationDate) : null,
+        status: targetStatus,
+        tags: dto.tags ? [...new Set(dto.tags.map((t) => t.trim()).filter(Boolean))] : [],
+        personalInfo: (dto.personalInfo ?? undefined) as Prisma.InputJsonValue | undefined,
+        emergencyContacts: (dto.emergencyContacts ?? undefined) as Prisma.InputJsonValue | undefined,
+        qualifications: (dto.qualifications ?? undefined) as Prisma.InputJsonValue | undefined,
+        previousEmployment: (dto.previousEmployment ?? undefined) as Prisma.InputJsonValue | undefined,
+        customFieldValues: (dto.customFieldValues ?? undefined) as Prisma.InputJsonValue | undefined,
+      },
     });
 
-    await this.audit.log({
+    // Seal bank & confidential payloads bound to the newly created employee.id
+    if (dto.bankDetails || dto.confidentialInfo) {
+      await tx.employee.update({
+        where: { id: emp.id },
+        data: {
+          ...(dto.bankDetails ? { bankDetailsEncrypted: this.sealJson(workspaceId, emp.id, 'bank', dto.bankDetails) } : {}),
+          ...(dto.confidentialInfo
+            ? { confidentialInfoEncrypted: this.sealJson(workspaceId, emp.id, 'conf', dto.confidentialInfo) }
+            : {}),
+        },
+      });
+    }
+
+    // Sync linked WorkspaceMembership metadata
+    if (membershipId) {
+      await tx.workspaceMembership.update({
+        where: { id: membershipId },
+        data: {
+          employeeCode,
+          departmentId: dto.departmentId ?? undefined,
+          designation: designationName ?? undefined,
+          reportingManagerId: reportingManagerUserId ?? undefined,
+          employmentType: dto.employmentType || 'FULL_TIME',
+        },
+      });
+      if (dto.departmentId && linkedUserId) {
+        await tx.departmentMember.upsert({
+          where: { departmentId_userId: { departmentId: dto.departmentId, userId: linkedUserId } },
+          create: { departmentId: dto.departmentId, userId: linkedUserId, addedBy: actorId },
+          update: {},
+        });
+      }
+    }
+
+    await tx.hrmsEmploymentHistory.create({
+      data: {
+        workspaceId,
+        employeeId: emp.id,
+        changeType: 'JOINED',
+        effectiveDate: joiningDate,
+        newValues: {
+          employeeCode,
+          status: targetStatus,
+          employmentType: emp.employmentType,
+          departmentId: emp.departmentId,
+          branchId: emp.branchId,
+          designation: emp.designation,
+        } as Prisma.InputJsonValue,
+        reason: 'Employee record created',
+        actorId,
+      },
+    });
+
+    const created = await tx.employee.findUniqueOrThrow({ where: { id: emp.id }, include: EMPLOYEE_LIST_INCLUDE });
+
+    await this.logAuditInTx(tx, {
       workspaceId,
       actorId,
       employeeId: created.id,
@@ -1417,7 +1443,9 @@ export class HrmsEmployeesService {
     const [pYear, pMonth] = currentPeriodKey.split('-').map(Number);
     const periodStart = new Date(Date.UTC(pYear, pMonth - 1, 1));
     const periodEnd = new Date(Date.UTC(pYear, pMonth, 0, 23, 59, 59, 999));
-    const calendarDaysInPeriod = Math.max(1, Math.round((periodEnd.getTime() - periodStart.getTime()) / 86_400_000) + 1);
+    const startDayMs = Date.UTC(periodStart.getUTCFullYear(), periodStart.getUTCMonth(), periodStart.getUTCDate());
+    const endDayMs = Date.UTC(periodEnd.getUTCFullYear(), periodEnd.getUTCMonth(), periodEnd.getUTCDate());
+    const calendarDaysInPeriod = Math.max(1, Math.floor((endDayMs - startDayMs) / 86_400_000) + 1);
 
     const [
       records,
@@ -1571,9 +1599,9 @@ export class HrmsEmployeesService {
       ]),
     );
 
-    let projPaidLeave = 0;
-    let projUnpaidLeave = 0;
-    let projWorkedScheduled = 0;
+    let projPaidLeave = dec(0);
+    let projUnpaidLeave = dec(0);
+    let projWorkedScheduled = dec(0);
     let projPaidOffsAndHolidays = 0;
     let projScheduledDays = 0;
     let projWeekdayOt = 0;
@@ -1581,7 +1609,7 @@ export class HrmsEmployeesService {
     let projHolidayOt = 0;
     let projNightOt = 0;
     let projApprovedOt = 0;
-    let projRawLop = 0;
+    let projRawLop = dec(0);
     const seenRecDates = new Set<string>();
 
     for (const r of periodRecords as any[]) {
@@ -1589,17 +1617,21 @@ export class HrmsEmployeesService {
       seenRecDates.add(dk);
       const isOff = Boolean(r.isHoliday || r.isWeeklyOff || r.status === 'HOLIDAY' || r.status === 'WEEKLY_OFF');
       const baseMins = r.shift?.minWorkMinutes || stdDailyHours * 60 || 480;
-      const pLeave = r.paidLeaveMinutes ? Math.min(1, r.paidLeaveMinutes / baseMins) : 0;
-      const uLeave = r.unpaidLeaveMinutes ? Math.min(1, r.unpaidLeaveMinutes / baseMins) : 0;
-      const units = Number(r.payableUnits ?? (r.status === 'ABSENT' ? 0 : r.status === 'HALF_DAY' ? 0.5 : 1));
+      const pLeave = r.paidLeaveMinutes
+        ? Prisma.Decimal.min(dec(1), dec(r.paidLeaveMinutes).dividedBy(baseMins))
+        : dec(0);
+      const uLeave = r.unpaidLeaveMinutes
+        ? Prisma.Decimal.min(dec(1), dec(r.unpaidLeaveMinutes).dividedBy(baseMins))
+        : dec(0);
+      const units = dec(r.payableUnits ?? (r.status === 'ABSENT' ? 0 : r.status === 'HALF_DAY' ? '0.5' : 1));
       if (isOff) {
         projPaidOffsAndHolidays += 1;
       } else {
         projScheduledDays += 1;
-        projPaidLeave += pLeave;
-        projUnpaidLeave += uLeave;
-        projWorkedScheduled += Math.max(0, units - pLeave);
-        if (units < 1) projRawLop += 1 - units;
+        projPaidLeave = projPaidLeave.plus(pLeave);
+        projUnpaidLeave = projUnpaidLeave.plus(uLeave);
+        projWorkedScheduled = projWorkedScheduled.plus(Prisma.Decimal.max(dec(0), units.minus(pLeave)));
+        if (units.lessThan(1)) projRawLop = projRawLop.plus(dec(1).minus(units));
       }
       const ot = effPolicy.overtimeRequiresApproval
         ? Number(r.approvedOvertimeMinutes || 0)
@@ -1656,10 +1688,10 @@ export class HrmsEmployeesService {
       });
       for (const dk of eachDateKey(lStart < pStartKey ? pStartKey : lStart, lEnd > pEndKey ? pEndKey : lEnd, 45)) {
         if (!seenRecDates.has(dk)) {
-          if (isPaid) projPaidLeave += units;
+          if (isPaid) projPaidLeave = projPaidLeave.plus(dec(units));
           else {
-            projUnpaidLeave += units;
-            projRawLop += units;
+            projUnpaidLeave = projUnpaidLeave.plus(dec(units));
+            projRawLop = projRawLop.plus(dec(units));
           }
         }
       }
@@ -1678,11 +1710,11 @@ export class HrmsEmployeesService {
       activeDaysInPeriod: calendarDaysInPeriod,
       scheduledWorkingDays: projScheduledDays || stdWorkingDays,
       standardWorkingDays: stdWorkingDays,
-      rawCalendarPayableDays: Math.max(0, calendarDaysInPeriod - projRawLop),
-      rawLopDays: projRawLop,
+      rawCalendarPayableDays: Prisma.Decimal.max(dec(0), dec(calendarDaysInPeriod).minus(projRawLop)).toNumber(),
+      rawLopDays: projRawLop.toNumber(),
       lateDeductionDays: lateRes.lateDeductionDays,
-      workedOnScheduledDays: projWorkedScheduled,
-      paidLeaveDays: projPaidLeave,
+      workedOnScheduledDays: projWorkedScheduled.toNumber(),
+      paidLeaveDays: projPaidLeave.toNumber(),
       paidOffsAndHolidays: projPaidOffsAndHolidays,
     });
 
@@ -1703,12 +1735,14 @@ export class HrmsEmployeesService {
             nightMinutes: Number(lockedSnapshot.nightOvertimeMinutes || 0),
           },
           allowances: {
-            totalAmount:
-              Number(lockedSnapshot.shiftAllowanceAmount || 0) +
-              Number(lockedSnapshot.nightAllowanceAmount || 0) +
-              Number(lockedSnapshot.weekendAllowanceAmount || 0) +
-              Number(lockedSnapshot.holidayAllowanceAmount || 0) +
-              Number(lockedSnapshot.fieldAllowanceAmount || 0),
+            totalAmount: roundDec(
+              dec(lockedSnapshot.shiftAllowanceAmount || 0)
+                .plus(dec(lockedSnapshot.nightAllowanceAmount || 0))
+                .plus(dec(lockedSnapshot.weekendAllowanceAmount || 0))
+                .plus(dec(lockedSnapshot.holidayAllowanceAmount || 0))
+                .plus(dec(lockedSnapshot.fieldAllowanceAmount || 0)),
+              2,
+            ).toNumber(),
             shiftAllowanceAmount: Number(lockedSnapshot.shiftAllowanceAmount || 0),
             nightAllowanceAmount: Number(lockedSnapshot.nightAllowanceAmount || 0),
             weekendAllowanceAmount: Number(lockedSnapshot.weekendAllowanceAmount || 0),
@@ -1725,8 +1759,8 @@ export class HrmsEmployeesService {
           payableDays: unified.payableDays,
           lopDays: unified.lopDays,
           lateDeductionDays: lateRes.lateDeductionDays,
-          paidLeaveDays: Math.round(projPaidLeave * 100) / 100,
-          unpaidLeaveDays: Math.round(projUnpaidLeave * 100) / 100,
+          paidLeaveDays: roundDec(projPaidLeave, 2).toNumber(),
+          unpaidLeaveDays: roundDec(projUnpaidLeave, 2).toNumber(),
           overtimeBreakdown: {
             approvedTotalMinutes: projApprovedOt,
             weekdayMinutes: projWeekdayOt,
@@ -1801,18 +1835,29 @@ export class HrmsEmployeesService {
 
   /** Archives / separates an employee (resigned, terminated, suspended, deactivated) while preserving all records. */
   async archiveEmployee(actorId: string, workspaceId: string, employeeId: string, dto: ArchiveEmployeeDto = {}) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_EMPLOYEES_ARCHIVE, {
+    const { scope } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_EMPLOYEES_ARCHIVE, {
       write: true,
       feature: 'hrms_directory',
     });
 
-    const emp = await this.prisma.employee.findFirst({ where: { id: employeeId, workspaceId, deletedAt: null } });
-    if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
+    if (scope !== PermissionScope.ALL) {
+      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
+      if (visible && !visible.includes(employeeId)) {
+        throw new ForbiddenException({
+          code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+          message: 'This employee is outside your authorized scope.',
+        });
+      }
+    }
 
     const nextStatus = dto.status || 'RESIGNED';
     const exitDate = dto.exitDate ? new Date(dto.exitDate) : new Date();
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const { updated, empId } = await this.prisma.$transaction(async (tx) => {
+      await acquireHierarchyLock(tx, workspaceId);
+      const emp = await tx.employee.findFirst({ where: { id: employeeId, workspaceId, deletedAt: null } });
+      if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
+
       const nextEmp = await tx.employee.update({
         where: { id: emp.id },
         data: {
@@ -1861,19 +1906,19 @@ export class HrmsEmployeesService {
         reason: `Employee archived (${nextStatus})`,
       });
 
-      return nextEmp;
-    });
+      await this.logAuditInTx(tx, {
+        workspaceId,
+        actorId,
+        employeeId: nextEmp.id,
+        category: 'PROFILE',
+        action: 'EMPLOYEE_ARCHIVED',
+        resourceType: 'employee',
+        resourceId: nextEmp.id,
+        summary: `Archived employee ${nextEmp.fullName} (${nextEmp.employeeCode}) as ${nextStatus}`,
+        metadata: { status: nextStatus, exitReason: dto.exitReason },
+      });
 
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      employeeId: updated.id,
-      category: 'PROFILE',
-      action: 'EMPLOYEE_ARCHIVED',
-      resourceType: 'employee',
-      resourceId: updated.id,
-      summary: `Archived employee ${updated.fullName} (${updated.employeeCode}) as ${nextStatus}`,
-      metadata: { status: nextStatus, exitReason: dto.exitReason },
+      return { updated: nextEmp, empId: emp.id };
     });
 
     if (this.attendanceReconciliation) {
@@ -1883,7 +1928,7 @@ export class HrmsEmployeesService {
         await this.attendanceReconciliation
           .reconcileWorkspaceRange(workspaceId, exitKey, todayKey, {
             actorId,
-            employeeIds: [emp.id],
+            employeeIds: [empId],
             createHolidayAndLeaveRows: false,
           })
           .catch(() => null);

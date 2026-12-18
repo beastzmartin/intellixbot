@@ -6,6 +6,7 @@ import {
   Inject,
   forwardRef,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -14,6 +15,20 @@ import { AuthorizationService } from '../../rbac/services/authorization.service'
 import { AuditService } from '../../audit/audit.service';
 import { CreateLabelDto, UpdateLabelDto, AttachLabelsDto } from '../dto/label.dto';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { assertTaskReadable } from '../../tasks/services/task-read-policy.helper';
+import { assertTaskReferencesInWorkspace } from '../../tasks/services/task-reference-policy.helper';
+
+/** What the read policy needs to judge the task. */
+const TASK_LABEL_SELECT = {
+  id: true,
+  workspaceId: true,
+  projectId: true,
+  parentTaskId: true,
+  createdBy: true,
+  ownerId: true,
+  departmentId: true,
+  deletedAt: true,
+} as const;
 
 @Injectable()
 export class LabelsService {
@@ -31,7 +46,20 @@ export class LabelsService {
   /**
    * Creates a workspace label (with case-insensitive duplicate prevention).
    */
-  async createLabel(userId: string, workspaceId: string, dto: CreateLabelDto) {
+  private assertReadable(userId: string, task: { id: string; workspaceId: string }) {
+    return assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+    );
+  }
+
+  async createLabel(
+    userId: string,
+    workspaceId: string,
+    dto: CreateLabelDto,
+    opts?: { db?: Prisma.TransactionClient; skipAudit?: boolean; returnExisting?: boolean },
+  ) {
     try {
       await this.authz.assertPermission(userId, PermissionKey.LABEL_CREATE, { workspaceId });
     } catch {
@@ -46,8 +74,9 @@ export class LabelsService {
       });
     }
 
+    const db: any = opts?.db || this.prisma;
     try {
-      const existing = await this.prisma.label.findFirst({
+      const existing = await db.label.findFirst({
         where: {
           workspaceId,
           name: { equals: normalizedName, mode: 'insensitive' },
@@ -55,13 +84,14 @@ export class LabelsService {
       });
 
       if (existing) {
+        if (opts?.returnExisting) return existing;
         throw new BadRequestException({
           code: 'LABEL_EXISTS',
           message: `Label with name "${normalizedName}" already exists in this workspace.`,
         });
       }
 
-      const label = await this.prisma.label.create({
+      const label = await db.label.create({
         data: {
           workspaceId,
           name: normalizedName,
@@ -70,14 +100,16 @@ export class LabelsService {
         },
       });
 
-      await this.audit.logEvent({
-        userId,
-        workspaceId,
-        action: 'label.created',
-        resourceType: 'label',
-        resourceId: label.id,
-        metadata: { name: label.name },
-      });
+      if (!opts?.skipAudit) {
+        await this.audit.logEvent({
+          userId,
+          workspaceId,
+          action: 'label.created',
+          resourceType: 'label',
+          resourceId: label.id,
+          metadata: { name: label.name },
+        });
+      }
 
       return label;
     } catch (err: any) {
@@ -207,7 +239,7 @@ export class LabelsService {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: TASK_LABEL_SELECT,
     });
 
     if (!task || task.deletedAt) {
@@ -220,8 +252,11 @@ export class LabelsService {
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
     }
+    await this.assertReadable(userId, task);
 
-    for (const labelId of dto.labelIds) {
+    const labelIds = Array.from(new Set(dto.labelIds));
+    await assertTaskReferencesInWorkspace(this.prisma, { workspaceId: task.workspaceId, labelIds });
+    for (const labelId of labelIds) {
       await this.prisma.taskLabel.upsert({
         where: { taskId_labelId: { taskId, labelId } },
         update: {},
@@ -250,9 +285,14 @@ export class LabelsService {
   /**
    * Replaces the full label set on a task cleanly.
    */
-  async setTaskLabels(userId: string, taskId: string, labelIds: string[]) {
+  async setTaskLabels(
+    userId: string,
+    taskId: string,
+    labelIds: string[],
+    opts?: { db?: Prisma.TransactionClient; skipVersionBump?: boolean; skipOutbox?: boolean },
+  ) {
     const uniqueIds = Array.from(new Set(labelIds || []));
-    const devTask = this.devStore?.tasks.get(taskId);
+    const devTask = !opts?.db ? this.devStore?.tasks.get(taskId) : undefined;
     if (devTask && this.devStore?.isDevModeActive()) {
       await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
         workspaceId: devTask.workspaceId,
@@ -297,9 +337,10 @@ export class LabelsService {
       return devTask.labels;
     }
 
-    const task = await this.prisma.task.findUnique({
+    const db: any = opts?.db || this.prisma;
+    const task = await db.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: TASK_LABEL_SELECT,
     });
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
@@ -310,25 +351,30 @@ export class LabelsService {
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
     }
+    await this.assertReadable(userId, task);
 
+    // PHX-006: one label that is not this workspace's refuses the whole list; the old list stays
+    await assertTaskReferencesInWorkspace(db, { workspaceId: task.workspaceId, labelIds: uniqueIds });
     const validLabels =
       uniqueIds.length > 0
-        ? await this.prisma.label.findMany({
+        ? await db.label.findMany({
             where: { workspaceId: task.workspaceId, id: { in: uniqueIds } },
             select: { id: true, name: true },
           })
         : [];
-    const validIds = validLabels.map((l) => l.id);
+    const validIds = validLabels.map((l: any) => l.id);
 
-    await this.prisma.$transaction(async (tx) => {
+    const writeLabels = async (tx: any) => {
       await tx.taskLabel.deleteMany({ where: { taskId } });
       if (validIds.length > 0) {
         await tx.taskLabel.createMany({
-          data: validIds.map((labelId) => ({ taskId, labelId })),
+          data: validIds.map((labelId: string) => ({ taskId, labelId })),
           skipDuplicates: true,
         });
       }
-      await tx.task.update({ where: { id: taskId }, data: { version: { increment: 1 } } });
+      if (!opts?.skipVersionBump) {
+        await tx.task.update({ where: { id: taskId }, data: { version: { increment: 1 } } });
+      }
       await tx.taskActivity.create({
         data: {
           workspaceId: task.workspaceId,
@@ -336,23 +382,34 @@ export class LabelsService {
           actorId: userId,
           activityType: 'task.labels.updated',
           changedField: 'labels',
-          newValue: validLabels.map((l) => l.name).join(', ') || null,
+          newValue: validLabels.map((l: any) => l.name).join(', ') || null,
         },
       });
-    });
+    };
 
-    await this.outboxService
-      ?.recordEvent({
-        eventType: 'task.updated',
-        workspaceId: task.workspaceId,
-        resourceType: 'task',
-        resourceId: taskId,
-        resourceVersion: 1,
-        data: { taskId, labelsUpdated: true },
-      })
-      .catch(() => null);
+    if (opts?.db) {
+      await writeLabels(opts.db);
+    } else {
+      await this.prisma.$transaction(async (tx) => writeLabels(tx));
+    }
 
-    return this.prisma.taskLabel.findMany({
+    if (!opts?.skipOutbox) {
+      await this.outboxService
+        ?.recordEvent(
+          {
+            eventType: 'task.updated',
+            workspaceId: task.workspaceId,
+            resourceType: 'task',
+            resourceId: taskId,
+            resourceVersion: 1,
+            data: { taskId, labelsUpdated: true },
+          },
+          opts?.db,
+        )
+        .catch(() => null);
+    }
+
+    return db.taskLabel.findMany({
       where: { taskId },
       include: { label: true },
     });
@@ -378,7 +435,7 @@ export class LabelsService {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: TASK_LABEL_SELECT,
     });
 
     if (!task || task.deletedAt) {
@@ -391,6 +448,7 @@ export class LabelsService {
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
     }
+    await this.assertReadable(userId, task);
 
     await this.prisma.taskLabel.deleteMany({
       where: { taskId, labelId },

@@ -264,7 +264,7 @@ export class CreateWorkforceRequestDto {
   @ApiPropertyOptional() @IsOptional() @IsString() openShiftId?: string;
   @ApiPropertyOptional() @IsOptional() @IsInt() requestedMinutes?: number;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() grantCompOff?: boolean;
-  @ApiPropertyOptional() @IsOptional() @IsNumber() compOffDays?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) compOffDays?: number;
   @ApiPropertyOptional() @IsOptional() @IsString() workMode?: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() expiresAt?: string;
   @ApiPropertyOptional() @IsOptional() @IsObject() payload?: Record<string, unknown>;

@@ -24,7 +24,13 @@ export type AiErrorCode =
   | 'AI_UNSUPPORTED_AUDIO'
   | 'AI_QUOTA_EXCEEDED'
   | 'AI_CREDITS_EXHAUSTED'
-  | 'AI_CLOUD_AUDIO_DISABLED';
+  | 'AI_CLOUD_AUDIO_DISABLED'
+  | 'AI_CANCELLED'
+  | 'AI_UNSUPPORTED_LANGUAGE'
+  /** No allowed model is verified for what the request needs (images, tools, a schema without text fallback). */
+  | 'AI_CAPABILITY_UNSUPPORTED'
+  /** A tool-using request hit its hop, time or cost limit before it finished. */
+  | 'AI_AGENT_LIMIT';
 
 const STATUS: Record<AiErrorCode, number> = {
   AI_DISABLED: HttpStatus.FORBIDDEN,
@@ -50,6 +56,11 @@ const STATUS: Record<AiErrorCode, number> = {
   AI_QUOTA_EXCEEDED: HttpStatus.TOO_MANY_REQUESTS,
   AI_CREDITS_EXHAUSTED: HttpStatus.PAYMENT_REQUIRED,
   AI_CLOUD_AUDIO_DISABLED: HttpStatus.FORBIDDEN,
+  // 499 Client Closed Request: the caller cancelled
+  AI_CANCELLED: 499,
+  AI_UNSUPPORTED_LANGUAGE: HttpStatus.UNPROCESSABLE_ENTITY,
+  AI_CAPABILITY_UNSUPPORTED: HttpStatus.UNPROCESSABLE_ENTITY,
+  AI_AGENT_LIMIT: HttpStatus.UNPROCESSABLE_ENTITY,
 };
 
 export class AiException extends HttpException {
@@ -62,7 +73,7 @@ export class AiException extends HttpException {
   }
 }
 
-/** A failed call to OpenRouter, classified for retry and fallback decisions. */
+/** A failed provider call (OpenRouter or Groq), classified for retry and fallback decisions. */
 export class ProviderError extends Error {
   constructor(
     readonly code: AiErrorCode,
@@ -74,22 +85,28 @@ export class ProviderError extends Error {
       /** Worth trying the next model in the chain. */
       fallbackable: boolean;
       retryAfterMs?: number | null;
+      /**
+       * The request may have reached the provider and been processed (timeout, cut-off answer, cancellation):
+       * it is potentially billable, so its cost is treated as uncertain rather than zero.
+       */
+      ambiguous?: boolean;
     },
   ) {
     super(message);
   }
 }
 
-/** Maps an HTTP status from OpenRouter to how the engine should react. */
+/** Maps an HTTP status from a provider to how the engine should react. */
 export function classifyStatus(
   status: number,
   providerMessage: string,
   retryAfterMs: number | null,
+  providerLabel = 'OpenRouter',
 ): ProviderError {
   const msg = sanitizeProviderMessage(providerMessage);
   switch (status) {
     case 401:
-      return new ProviderError('AI_KEY_INVALID', 'The OpenRouter key was rejected.', {
+      return new ProviderError('AI_KEY_INVALID', `The ${providerLabel} key was rejected.`, {
         status,
         retryable: false,
         fallbackable: false,
@@ -97,7 +114,7 @@ export function classifyStatus(
     case 402:
       return new ProviderError(
         'AI_PROVIDER_CREDITS',
-        'The OpenRouter account has run out of credits.',
+        `The ${providerLabel} account has run out of credits.`,
         { status, retryable: false, fallbackable: false },
       );
     case 403:
@@ -173,6 +190,7 @@ export function sanitizeProviderMessage(message: string | null | undefined): str
   if (!message) return '';
   return String(message)
     .replace(/sk-[A-Za-z0-9_-]{8,}/g, '[key]')
+    .replace(/gsk_[A-Za-z0-9_-]{8,}/g, '[key]')
     .replace(/Bearer\s+\S+/gi, 'Bearer [key]')
     .replace(/\s+/g, ' ')
     .trim()

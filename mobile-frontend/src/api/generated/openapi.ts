@@ -590,6 +590,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/google/exchange": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Exchange single-use Google callback code for session cookies and access token */
+        post: operations["GoogleController_exchange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/google/link/start": {
         parameters: {
             query?: never;
@@ -1530,6 +1547,856 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all accessible Projects in Workspace with filters and sorting */
+        get: operations["ProjectsController_listProjects"];
+        put?: never;
+        /** Create a new Project in Workspace */
+        post: operations["ProjectsController_createProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/projects/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get workspace project summary card metrics */
+        get: operations["ProjectsController_getWorkspaceProjectSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/project-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List project templates in workspace */
+        get: operations["ProjectsController_listTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/permission-matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve canonical project role permission matrix */
+        get: operations["ProjectsController_getPermissionMatrix"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve Project details with groups, milestones, members, and departments */
+        get: operations["ProjectsController_getProject"];
+        put?: never;
+        post?: never;
+        /** Soft delete a Project */
+        delete: operations["ProjectsController_deleteProject"];
+        options?: never;
+        head?: never;
+        /** Update Project settings, status, dates, or visibility */
+        patch: operations["ProjectsController_updateProject"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Project visibility and restricted access roles */
+        patch: operations["ProjectsController_updateProjectAccess"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Overview dashboard metrics and charts */
+        get: operations["ProjectsController_getProjectOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/workload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project resource workload and capacity across workspace */
+        get: operations["ProjectsController_getProjectWorkload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project reports and optional CSV export */
+        get: operations["ProjectsController_getProjectReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project activity and audit history */
+        get: operations["ProjectsController_listActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export complete Project JSON data (tasks, milestones, comments, files, activity) */
+        get: operations["ProjectsController_exportProjectData"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/bookmark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bookmark / favorite a Project for the current user */
+        post: operations["ProjectsController_bookmarkProject"];
+        /** Remove Project bookmark */
+        delete: operations["ProjectsController_unbookmarkProject"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/progress/manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Manually update Project progress percentage and health status */
+        post: operations["ProjectsController_updateManualProgress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/progress/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project progress update history */
+        get: operations["ProjectsController_getProgressHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/eligible-assignees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List eligible employees and departments according to Project task assignment rules */
+        get: operations["ProjectsController_getEligibleAssignees"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/notification-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get per-user notification preferences for this Project */
+        get: operations["ProjectsController_getNotificationPreferences"];
+        put?: never;
+        /** Save per-user notification preferences for this Project */
+        post: operations["ProjectsController_updateNotificationPreferences"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get impact summary before deleting a project */
+        get: operations["ProjectsController_getDeleteImpact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive a Project */
+        post: operations["ProjectsController_archiveProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore an Archived Project */
+        post: operations["ProjectsController_restoreProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Duplicate Project structure and selected components */
+        post: operations["ProjectsController_duplicateProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Project structure as reusable Template */
+        post: operations["ProjectsController_saveAsTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Project members with direct/inherited status and workload */
+        get: operations["ProjectsController_listMembers"];
+        put?: never;
+        /** Add single or multiple Project members */
+        post: operations["ProjectsController_addMembers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/membership-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request contributor membership on a public workspace project */
+        post: operations["ProjectsController_requestMembership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/members/{userId}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update a Project member role */
+        patch: operations["ProjectsController_updateMemberRole"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/members/{userId}/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update configurable action-level permissions for a Project member */
+        patch: operations["ProjectsController_updateMemberPermissions"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/members/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a Project member with optional task reassignment */
+        delete: operations["ProjectsController_removeMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/members/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project member participation history */
+        get: operations["ProjectsController_getMemberHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/departments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List departments assigned to a Project */
+        get: operations["ProjectsController_listDepartments"];
+        put?: never;
+        /** Assign one or more departments to a Project */
+        post: operations["ProjectsController_assignDepartments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/departments/{departmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a department from a Project and recalculate inherited access */
+        delete: operations["ProjectsController_removeDepartment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/task-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List customizable Task Groups/Sections in a Project */
+        get: operations["ProjectsController_listTaskGroups"];
+        put?: never;
+        /** Create a Task Group/Section in a Project */
+        post: operations["ProjectsController_createTaskGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/task-groups/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reorder Task Groups/Sections */
+        post: operations["ProjectsController_reorderTaskGroups"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/task-groups/{groupId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Safely delete a Task Group without deleting tasks */
+        delete: operations["ProjectsController_deleteTaskGroup"];
+        options?: never;
+        head?: never;
+        /** Update a Task Group/Section */
+        patch: operations["ProjectsController_updateTaskGroup"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/milestones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Project milestones with task progress */
+        get: operations["ProjectsController_listMilestones"];
+        put?: never;
+        /** Create a Project milestone */
+        post: operations["ProjectsController_createMilestone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/milestones/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reorder Project milestones */
+        post: operations["ProjectsController_reorderMilestones"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/milestones/{milestoneId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a Project milestone preserving tasks */
+        delete: operations["ProjectsController_deleteMilestone"];
+        options?: never;
+        head?: never;
+        /** Update or complete a Project milestone */
+        patch: operations["ProjectsController_updateMilestone"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/milestones/{milestoneId}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Assign tasks to a milestone */
+        post: operations["ProjectsController_assignTasksToMilestone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all Project files and connected Task attachments */
+        get: operations["ProjectsController_listFiles"];
+        put?: never;
+        /** Upload a file attachment to a Project */
+        post: operations["ProjectsController_uploadFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/files/{fileId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Authorized download of a Project file attachment */
+        get: operations["ProjectsController_downloadFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/files/{fileId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a Project file attachment */
+        delete: operations["ProjectsController_deleteFile"];
+        options?: never;
+        head?: never;
+        /** Update file category, description, visibility, or client sharing */
+        patch: operations["ProjectsController_updateFileMetadata"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/files/{fileId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload a new file version preserving version history */
+        post: operations["ProjectsController_uploadFileVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/milestones/{milestoneId}/dependencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a dependency between milestones */
+        post: operations["ProjectsController_addMilestoneDependency"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/milestones/{milestoneId}/dependencies/{dependsOnMilestoneId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a milestone dependency */
+        delete: operations["ProjectsController_removeMilestoneDependency"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Project discussions (with search, replies, reactions, unread tracking) */
+        get: operations["ProjectsController_listProjectComments"];
+        put?: never;
+        /** Create a Project discussion comment or reply */
+        post: operations["ProjectsController_createProjectComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/comments/{commentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a Project comment */
+        delete: operations["ProjectsController_deleteProjectComment"];
+        options?: never;
+        head?: never;
+        /** Edit a Project comment or visibility */
+        patch: operations["ProjectsController_updateProjectComment"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/comments/{commentId}/reactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Toggle reaction emoji on a Project comment */
+        post: operations["ProjectsController_toggleProjectCommentReaction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/comments/{commentId}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Toggle pin state on a Project comment */
+        post: operations["ProjectsController_togglePinProjectComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/comments/mark-read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark Project comments as read for current user */
+        post: operations["ProjectsController_markProjectCommentsRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/task-statuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List workspace task statuses (seeds defaults if not initialized) */
+        get: operations["TaskStatusesController_listStatuses"];
+        put?: never;
+        /** Create custom task status with semantic category */
+        post: operations["TaskStatusesController_createStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/task-statuses/{statusId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete custom task status and optionally reassign existing tasks */
+        delete: operations["TaskStatusesController_deleteStatus"];
+        options?: never;
+        head?: never;
+        /** Update custom task status details */
+        patch: operations["TaskStatusesController_updateStatus"];
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -1559,7 +2426,7 @@ export interface paths {
         };
         /**
          * Process Liveness Probe
-         * @description Kubernetes/Container orchestrator liveness check. Always returns 200 if process is responsive.
+         * @description Kubernetes/Container orchestrator liveness check. Returns 200 when the event loop and HTTP server are responsive without gating on downstream stores.
          */
         get: operations["HealthController_getLiveness"];
         put?: never;
@@ -1579,7 +2446,7 @@ export interface paths {
         };
         /**
          * System Readiness Probe
-         * @description Verifies active connectivity to PostgreSQL and Redis. Returns 503 if dependencies are unreachable.
+         * @description Verifies active connectivity to PostgreSQL and Redis. Returns 503 if required dependencies are unreachable.
          */
         get: operations["HealthController_getReadiness"];
         put?: never;
@@ -1599,7 +2466,7 @@ export interface paths {
         };
         /**
          * System Baseline Information
-         * @description Retrieves public system name, API version, and release milestone.
+         * @description Retrieves public system name, API version, and centralized release metadata.
          */
         get: operations["SystemController_getSystemInfo"];
         put?: never;
@@ -5691,6 +6558,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/tasks/{taskId}/proofs/ai-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Advisory AI summary of completion evidence for reviewers (never approves, rejects or changes the proof) */
+        post: operations["TaskProofAiController_summarize"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{taskId}/location": {
         parameters: {
             query?: never;
@@ -6555,6 +7439,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{taskId}/comments/{commentId}/transcript/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Transcribe a voice comment again after a recoverable failure (author only; one run at a time) */
+        post: operations["TasksController_retryVoiceTranscript"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{taskId}/comments/{commentId}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Correct a voice comment transcript (author only; the machine transcript is kept) */
+        patch: operations["TasksController_editVoiceTranscript"];
+        trace?: never;
+    };
     "/api/v1/tasks/{taskId}/comments/{commentId}/reactions": {
         parameters: {
             query?: never;
@@ -6653,856 +7571,6 @@ export interface paths {
         post?: never;
         /** Delete a task attachment */
         delete: operations["TasksController_deleteTaskAttachment"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/task-statuses": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List workspace task statuses (seeds defaults if not initialized) */
-        get: operations["TaskStatusesController_listStatuses"];
-        put?: never;
-        /** Create custom task status with semantic category */
-        post: operations["TaskStatusesController_createStatus"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/task-statuses/{statusId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete custom task status and optionally reassign existing tasks */
-        delete: operations["TaskStatusesController_deleteStatus"];
-        options?: never;
-        head?: never;
-        /** Update custom task status details */
-        patch: operations["TaskStatusesController_updateStatus"];
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/projects": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List all accessible Projects in Workspace with filters and sorting */
-        get: operations["ProjectsController_listProjects"];
-        put?: never;
-        /** Create a new Project in Workspace */
-        post: operations["ProjectsController_createProject"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/projects/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get workspace project summary card metrics */
-        get: operations["ProjectsController_getWorkspaceProjectSummary"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/project-templates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List project templates in workspace */
-        get: operations["ProjectsController_listTemplates"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/permission-matrix": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Retrieve canonical project role permission matrix */
-        get: operations["ProjectsController_getPermissionMatrix"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Retrieve Project details with groups, milestones, members, and departments */
-        get: operations["ProjectsController_getProject"];
-        put?: never;
-        post?: never;
-        /** Soft delete a Project */
-        delete: operations["ProjectsController_deleteProject"];
-        options?: never;
-        head?: never;
-        /** Update Project settings, status, dates, or visibility */
-        patch: operations["ProjectsController_updateProject"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/access": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Update Project visibility and restricted access roles */
-        patch: operations["ProjectsController_updateProjectAccess"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/overview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project Overview dashboard metrics and charts */
-        get: operations["ProjectsController_getProjectOverview"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/workload": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project resource workload and capacity across workspace */
-        get: operations["ProjectsController_getProjectWorkload"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/reports": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project reports and optional CSV export */
-        get: operations["ProjectsController_getProjectReports"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/activity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project activity and audit history */
-        get: operations["ProjectsController_listActivity"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Export complete Project JSON data (tasks, milestones, comments, files, activity) */
-        get: operations["ProjectsController_exportProjectData"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/bookmark": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Bookmark / favorite a Project for the current user */
-        post: operations["ProjectsController_bookmarkProject"];
-        /** Remove Project bookmark */
-        delete: operations["ProjectsController_unbookmarkProject"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/progress/manual": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Manually update Project progress percentage and health status */
-        post: operations["ProjectsController_updateManualProgress"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/progress/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project progress update history */
-        get: operations["ProjectsController_getProgressHistory"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/eligible-assignees": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List eligible employees and departments according to Project task assignment rules */
-        get: operations["ProjectsController_getEligibleAssignees"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/notification-preferences": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get per-user notification preferences for this Project */
-        get: operations["ProjectsController_getNotificationPreferences"];
-        put?: never;
-        /** Save per-user notification preferences for this Project */
-        post: operations["ProjectsController_updateNotificationPreferences"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/impact": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get impact summary before deleting a project */
-        get: operations["ProjectsController_getDeleteImpact"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/archive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Archive a Project */
-        post: operations["ProjectsController_archiveProject"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Restore an Archived Project */
-        post: operations["ProjectsController_restoreProject"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/duplicate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Duplicate Project structure and selected components */
-        post: operations["ProjectsController_duplicateProject"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/templates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Save Project structure as reusable Template */
-        post: operations["ProjectsController_saveAsTemplate"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Project members with direct/inherited status and workload */
-        get: operations["ProjectsController_listMembers"];
-        put?: never;
-        /** Add single or multiple Project members */
-        post: operations["ProjectsController_addMembers"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/membership-request": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Request contributor membership on a public workspace project */
-        post: operations["ProjectsController_requestMembership"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/members/{userId}/role": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Update a Project member role */
-        patch: operations["ProjectsController_updateMemberRole"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/members/{userId}/permissions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Update configurable action-level permissions for a Project member */
-        patch: operations["ProjectsController_updateMemberPermissions"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/members/{userId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove a Project member with optional task reassignment */
-        delete: operations["ProjectsController_removeMember"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/members/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project member participation history */
-        get: operations["ProjectsController_getMemberHistory"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/departments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List departments assigned to a Project */
-        get: operations["ProjectsController_listDepartments"];
-        put?: never;
-        /** Assign one or more departments to a Project */
-        post: operations["ProjectsController_assignDepartments"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/departments/{departmentId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove a department from a Project and recalculate inherited access */
-        delete: operations["ProjectsController_removeDepartment"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/task-groups": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List customizable Task Groups/Sections in a Project */
-        get: operations["ProjectsController_listTaskGroups"];
-        put?: never;
-        /** Create a Task Group/Section in a Project */
-        post: operations["ProjectsController_createTaskGroup"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/task-groups/reorder": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reorder Task Groups/Sections */
-        post: operations["ProjectsController_reorderTaskGroups"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/task-groups/{groupId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Safely delete a Task Group without deleting tasks */
-        delete: operations["ProjectsController_deleteTaskGroup"];
-        options?: never;
-        head?: never;
-        /** Update a Task Group/Section */
-        patch: operations["ProjectsController_updateTaskGroup"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/milestones": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Project milestones with task progress */
-        get: operations["ProjectsController_listMilestones"];
-        put?: never;
-        /** Create a Project milestone */
-        post: operations["ProjectsController_createMilestone"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/milestones/reorder": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reorder Project milestones */
-        post: operations["ProjectsController_reorderMilestones"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/milestones/{milestoneId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete a Project milestone preserving tasks */
-        delete: operations["ProjectsController_deleteMilestone"];
-        options?: never;
-        head?: never;
-        /** Update or complete a Project milestone */
-        patch: operations["ProjectsController_updateMilestone"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/milestones/{milestoneId}/tasks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Assign tasks to a milestone */
-        post: operations["ProjectsController_assignTasksToMilestone"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List all Project files and connected Task attachments */
-        get: operations["ProjectsController_listFiles"];
-        put?: never;
-        /** Upload a file attachment to a Project */
-        post: operations["ProjectsController_uploadFile"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/files/{fileId}/download": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Authorized download of a Project file attachment */
-        get: operations["ProjectsController_downloadFile"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/files/{fileId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove a Project file attachment */
-        delete: operations["ProjectsController_deleteFile"];
-        options?: never;
-        head?: never;
-        /** Update file category, description, visibility, or client sharing */
-        patch: operations["ProjectsController_updateFileMetadata"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/files/{fileId}/versions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Upload a new file version preserving version history */
-        post: operations["ProjectsController_uploadFileVersion"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/milestones/{milestoneId}/dependencies": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Add a dependency between milestones */
-        post: operations["ProjectsController_addMilestoneDependency"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/milestones/{milestoneId}/dependencies/{dependsOnMilestoneId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove a milestone dependency */
-        delete: operations["ProjectsController_removeMilestoneDependency"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/comments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Project discussions (with search, replies, reactions, unread tracking) */
-        get: operations["ProjectsController_listProjectComments"];
-        put?: never;
-        /** Create a Project discussion comment or reply */
-        post: operations["ProjectsController_createProjectComment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/comments/{commentId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete a Project comment */
-        delete: operations["ProjectsController_deleteProjectComment"];
-        options?: never;
-        head?: never;
-        /** Edit a Project comment or visibility */
-        patch: operations["ProjectsController_updateProjectComment"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/comments/{commentId}/reactions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Toggle reaction emoji on a Project comment */
-        post: operations["ProjectsController_toggleProjectCommentReaction"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/comments/{commentId}/pin": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Toggle pin state on a Project comment */
-        post: operations["ProjectsController_togglePinProjectComment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/comments/mark-read": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Mark Project comments as read for current user */
-        post: operations["ProjectsController_markProjectCommentsRead"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9904,7 +9972,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Get a single time entry within task and time-tracking scope */
+        get: operations["TimeTrackingController_getTimeEntry"];
         put?: never;
         post?: never;
         /** Delete a time entry */
@@ -16955,10 +17024,45 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List post-finalization attendance retro payroll adjustments */
+        /** List scoped post-finalization retro payroll adjustments */
         get: operations["HrmsPayrollController_listRetroAdjustments"];
         put?: never;
+        /** Submit a new retro payroll adjustment in PENDING_REVIEW state (no financial posting until independent approval) */
+        post: operations["HrmsPayrollController_createRetroAdjustment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/retro-adjustments/{adjustmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update a pending retro adjustment before independent decision */
+        patch: operations["HrmsPayrollController_updatePendingRetroAdjustment"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/retro-adjustments/{adjustmentId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a pending retro adjustment or pending retro reversal before decision */
+        post: operations["HrmsPayrollController_cancelPendingRetroAdjustment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -16991,7 +17095,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Approve or reject a post-finalization retro payroll adjustment */
+        /** Independently approve or reject a pending retro adjustment or pending retro reversal (HRMS_PAYROLL_APPROVE + maker-checker SoD) */
         post: operations["HrmsPayrollController_decideRetroAdjustment"];
         delete?: never;
         options?: never;
@@ -17008,7 +17112,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reverse a retro payroll adjustment with audit trail and counter-entry if already applied */
+        /** Initiate a PENDING_REVIEW reversal request for an approved/applied retro adjustment (requires independent checker approval) */
         post: operations["HrmsPayrollController_reverseRetroAdjustment"];
         delete?: never;
         options?: never;
@@ -17042,8 +17146,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a negating REVERSAL run for a finalized payroll run without altering immutable snapshots */
+        /** Initiate a PENDING_APPROVAL reversal request for a finalized payroll run (requires independent checker approval) */
         post: operations["HrmsPayrollController_reverseRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/reversal/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Independently approve or reject a PENDING_APPROVAL payroll-run reversal request (HRMS_PAYROLL_APPROVE + maker-checker SoD) */
+        post: operations["HrmsPayrollController_decideRunReversal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/reversal/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a PENDING_APPROVAL payroll-run reversal request before decision */
+        post: operations["HrmsPayrollController_cancelPendingRunReversal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17205,6 +17343,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/expenses/ai-extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read a receipt photo into an expense claim draft (advisory; nothing is created, approved or paid) */
+        post: operations["HrmsPayrollController_extractExpenseReceipt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/expenses/{claimId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit a pending expense claim before approval */
+        patch: operations["HrmsPayrollController_updatePendingExpenseClaim"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/expenses/{claimId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw a pending expense claim */
+        post: operations["HrmsPayrollController_withdrawExpenseClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/expenses/{claimId}/resubmit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resubmit a withdrawn or rejected expense claim into a fresh approval cycle */
+        post: operations["HrmsPayrollController_resubmitExpenseClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/hrms/payroll/expenses/{claimId}/decide": {
         parameters: {
             query?: never;
@@ -17234,6 +17440,23 @@ export interface paths {
         put?: never;
         /** Request a salary advance or employee loan with amortization schedule preview */
         post: operations["HrmsPayrollController_createLoanOrAdvance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/loans/{loanId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw a pending salary advance or employee loan request */
+        post: operations["HrmsPayrollController_withdrawLoanOrAdvance"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17302,6 +17525,23 @@ export interface paths {
         put?: never;
         /** Enroll or update an employee in a benefit plan (with eligibility verification) */
         post: operations["HrmsPayrollController_enrollEmployeeBenefit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/benefits/enrollments/{enrollmentId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve or reject a pending employee benefit enrollment request */
+        post: operations["HrmsPayrollController_decideBenefitEnrollment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17836,6 +18076,23 @@ export interface paths {
         put?: never;
         /** Approve or reject performance appraisal recommendation */
         post: operations["HrmsLifecycleController_decideRecommendation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/reviews/{reviewId}/recommendation/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw a pending performance appraisal recommendation */
+        post: operations["HrmsLifecycleController_withdrawRecommendation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -18644,8 +18901,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List publicly open roles for an opted-in organization careers portal */
+        /** List publicly open roles for an opted-in active organization careers portal */
         get: operations["HrmsPublicCareersController_getPortal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/careers/{workspaceSlug}/jobs/{openingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fetch details for a single publicly eligible open role */
+        get: operations["HrmsPublicCareersController_getJobDetail"];
         put?: never;
         post?: never;
         delete?: never;
@@ -24130,6 +24404,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/ai/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Answer a question about your own work with read-only lookups run as you (opt-in: tool calling must be switched on) */
+        post: operations["WorkspaceAiController_ask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/ai/generate": {
         parameters: {
             query?: never;
@@ -24260,6 +24551,56 @@ export interface paths {
         put?: never;
         /** Speech to text from an uploaded audio file (multipart field "file") */
         post: operations["WorkspaceAiController_transcribeUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/ai/translate-audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Explicit speech translation to English from base64 audio (only on models that offer translation; the original transcript is not returned) */
+        post: operations["WorkspaceAiController_translateJson"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/ai/translate-audio/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["WorkspaceAiController_translateUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/ai/speech": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Text to speech (opt-in, platform-enabled). Returns audio bytes, never cached; refuses languages no speech model documents */
+        post: operations["WorkspaceAiController_speech"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24561,6 +24902,304 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["PlatformAiController_activate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Providers with credential status (masked), catalog sync and routing policy */
+        get: operations["PlatformAiProvidersController_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 24h provider operational telemetry: error rates, 429s, timeouts, circuit breakers and key events */
+        get: operations["PlatformAiProvidersController_health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/routing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Routing strategy, provider switches and fallback authorisation (audited) */
+        put: operations["PlatformAiProvidersController_routing"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/speech": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Text-to-speech switch, model and voice (opt-in; audited) */
+        put: operations["PlatformAiProvidersController_speech"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/intelligence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Tool calling and image input switches and limits (off by default; audited) */
+        put: operations["PlatformAiProvidersController_intelligence"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PlatformAiProvidersController_models"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/models/price": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Enter a cited price for a model whose provider publishes none (Groq) */
+        put: operations["PlatformAiProvidersController_setPrice"];
+        post?: never;
+        delete: operations["PlatformAiProvidersController_clearPrice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/models/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Override verified capability metadata of a Groq model */
+        put: operations["PlatformAiProvidersController_setCapabilities"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/workspaces/{workspaceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PlatformAiProvidersController_workspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/workspaces/{workspaceId}/preference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["PlatformAiProvidersController_workspacePreference"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/workspaces/{workspaceId}/{provider}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save a workspace's own key (BYOK) for a provider: verified, encrypted, never returned */
+        put: operations["PlatformAiProvidersController_setWorkspaceKey"];
+        post?: never;
+        delete: operations["PlatformAiProvidersController_removeWorkspaceKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/workspaces/{workspaceId}/{provider}/key/disabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["PlatformAiProvidersController_disableWorkspaceKey"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/workspaces/{workspaceId}/{provider}/key/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PlatformAiProvidersController_testWorkspaceKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/{provider}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save or rotate the platform key of a provider (verified first, never returned) */
+        put: operations["PlatformAiProvidersController_setKey"];
+        post?: never;
+        delete: operations["PlatformAiProvidersController_removeKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/{provider}/key/disabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["PlatformAiProvidersController_disableKey"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/{provider}/key/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PlatformAiProvidersController_testKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/{provider}/models/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PlatformAiProvidersController_sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/providers/{provider}/circuit/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clear open/half-open circuit breakers for a provider (audited) */
+        post: operations["PlatformAiProvidersController_resetCircuit"];
         delete?: never;
         options?: never;
         head?: never;
@@ -25021,6 +25660,23 @@ export interface paths {
         };
         get: operations["PlatformAiControlController_priceHistory"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/control/models/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Switch a catalog model on/off, set its tier/label/notes, or allow-list it (supports groq:* and vendor/model ids) */
+        put: operations["PlatformAiControlController_updateModelById"];
         post?: never;
         delete?: never;
         options?: never;
@@ -25728,6 +26384,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/ai/control/tests/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pre-flight route, funding and paid-usage check for a controlled playground test */
+        get: operations["PlatformAiControlController_controlledPreflight"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/control/tests/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Controlled multi-modal test (text, JSON, STT, translation, speech, vision, route) through production engine, quotas and ledger */
+        post: operations["PlatformAiControlController_runControlled"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/ai/control/tests": {
         parameters: {
             query?: never;
@@ -25736,6 +26426,23 @@ export interface paths {
             cookie?: never;
         };
         get: operations["PlatformAiControlController_tests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/control/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sanitized AI configuration, routing, policy and credential audit trail (zero secrets) */
+        get: operations["PlatformAiControlController_auditHistory"];
         put?: never;
         post?: never;
         delete?: never;
@@ -26222,6 +26929,1630 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/resources/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get optional Resource modules, availability states, presets, quotas and terminology */
+        get: operations["ResourcesController_getModulesOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/modules/{moduleKey}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate an optional Resource module (records or inventory) for a workspace */
+        post: operations["ResourcesController_activateModule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/modules/{moduleKey}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Safely disable an optional Resource module while preserving all workspace records */
+        post: operations["ResourcesController_deactivateModule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/presets/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview or apply Simple / Professional / Enterprise resource configuration preset */
+        post: operations["ResourcesController_applyPreset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Resource module features, terminology overrides, and preferences */
+        patch: operations["ResourcesController_updateSettings"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get resumable 8-step Resource & Inventory setup wizard state */
+        get: operations["ResourcesController_getOnboarding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/onboarding/step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save draft state and step progress for the 8-step setup wizard */
+        put: operations["ResourcesController_saveOnboardingStep"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/onboarding/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete 8-step wizard and atomically activate selected modules & starter schemas */
+        post: operations["ResourcesController_completeOnboarding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List workspace record types */
+        get: operations["ResourcesController_listRecordTypes"];
+        put?: never;
+        /** Create configurable record type */
+        post: operations["ResourcesController_createRecordType"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/types/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get single record type and its fields */
+        get: operations["ResourcesController_getRecordType"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update record type terminology, icon, or numbering settings */
+        patch: operations["ResourcesController_updateRecordType"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/types/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive record type without deleting historical records */
+        post: operations["ResourcesController_archiveRecordType"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/types/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore archived record type */
+        post: operations["ResourcesController_restoreRecordType"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List resource custom field definitions (with populated stats) */
+        get: operations["ResourcesController_listFields"];
+        put?: never;
+        /** Create resource custom field definition */
+        post: operations["ResourcesController_createField"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/fields/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Archive custom field definition cleanly */
+        delete: operations["ResourcesController_archiveField"];
+        options?: never;
+        head?: never;
+        /** Update or safely evolve a resource custom field definition */
+        patch: operations["ResourcesController_updateField"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/fields/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reorder resource custom fields */
+        post: operations["ResourcesController_reorderFields"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ResourcesController_listSavedViews"];
+        put?: never;
+        post: operations["ResourcesController_createSavedView"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/views/{viewId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["ResourcesController_deleteSavedView"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ResourcesController_detectDuplicates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ResourcesController_mergeRecords"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ResourcesController_listRecords"];
+        put?: never;
+        post: operations["ResourcesController_createRecord"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ResourcesController_getRecord"];
+        put?: never;
+        post?: never;
+        delete: operations["ResourcesController_archiveRecord"];
+        options?: never;
+        head?: never;
+        patch: operations["ResourcesController_updateRecord"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/{id}/relationships": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ResourcesController_addRelationship"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/relationships/{relationshipId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["ResourcesController_removeRelationship"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/bulk/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download CSV or XLSX bulk import template */
+        get: operations["ResourcesController_downloadTemplate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/bulk/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload CSV/XLSX spreadsheet for guided import preview and validation */
+        post: operations["ResourcesController_uploadBulkFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/bulk/{jobId}/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ResourcesController_validateBulkJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/bulk/{jobId}/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ResourcesController_executeBulkJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/bulk/{jobId}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ResourcesController_rollbackBulkJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/bulk/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ResourcesController_listBulkJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/bulk/jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ResourcesController_getBulkJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/export/{recordTypeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export permitted records and viewable fields to CSV or XLSX */
+        get: operations["ResourcesController_exportRecords"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List nested inventory categories */
+        get: operations["InventoryController_listCategories"];
+        put?: never;
+        post: operations["InventoryController_createCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/categories/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["InventoryController_updateCategory"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/categories/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryController_archiveCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/uoms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryController_listUoms"];
+        put?: never;
+        post: operations["InventoryController_createUom"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/uoms/conversions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryController_upsertConversion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/uoms/convert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryController_convertQuantity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/uoms/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["InventoryController_archiveUom"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/items/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export inventory catalog to sanitized CSV or XLSX */
+        get: operations["InventoryController_exportItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/identifiers/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lookup item or variant within workspace by SKU, barcode, or code */
+        get: operations["InventoryController_lookupIdentifier"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryController_listItems"];
+        put?: never;
+        post: operations["InventoryController_createItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/items/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryController_getItem"];
+        put?: never;
+        post?: never;
+        delete: operations["InventoryController_archiveItem"];
+        options?: never;
+        head?: never;
+        patch: operations["InventoryController_updateItem"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/items/{id}/variants/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryController_generateVariants"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/items/{id}/identifiers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryController_upsertIdentifier"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/identifiers/{identifierId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["InventoryController_deactivateIdentifier"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/items/{id}/qr-payload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryController_getQrPayload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/items/{id}/locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["InventoryController_upsertItemLocationConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryController_listLocations"];
+        put?: never;
+        post: operations["InventoryController_createLocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/locations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryController_getLocation"];
+        put?: never;
+        post?: never;
+        delete: operations["InventoryController_archiveLocation"];
+        options?: never;
+        head?: never;
+        patch: operations["InventoryController_updateLocation"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inventory command center metrics for authorized locations */
+        get: operations["InventoryStockController_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stock directory: physical, reserved, available and restricted stock per item and location */
+        get: operations["InventoryStockController_listStock"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryStockController_itemStock"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/movements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Immutable movement ledger (newest first, cursor paginated) */
+        get: operations["InventoryStockController_movements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/transactions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryStockController_transaction"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/valuation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryStockController_valuation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/wastage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryStockController_wastage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Balances known at the end of a past date, rebuilt from the ledger */
+        get: operations["InventoryStockController_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read-only integrity check of ledger, balances, reservations, transit and valuation */
+        get: operations["InventoryStockController_reconciliation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/scan/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve a scanned or typed code inside this workspace (never posts stock, never opens URLs) */
+        get: operations["InventoryStockController_resolveScan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/replenishment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Deterministic shortage and replenishment suggestions (read-only, no AI) */
+        get: operations["InventoryStockController_replenishmentPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/feature-impact/{featureKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview whether an inventory stock feature can be switched off safely */
+        get: operations["InventoryStockController_featureImpact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/opening": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post the one-time opening balance of items at a location */
+        post: operations["InventoryStockController_opening"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryStockController_receipt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryStockController_issue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryStockController_adjustment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/condition-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move stock between usable, pending inspection, quarantined and damaged states */
+        post: operations["InventoryStockController_conditionChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/returns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryStockController_returns"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/stock/transactions/{id}/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryStockController_reverse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/reservations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryStockController_listReservations"];
+        put?: never;
+        post: operations["InventoryStockController_createReservation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/reservations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryStockController_getReservation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/reservations/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryStockController_releaseReservation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryStockController_listTransfers"];
+        put?: never;
+        post: operations["InventoryStockController_createTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/transfers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InventoryStockController_getTransfer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/transfers/{id}/dispatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryStockController_dispatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/transfers/{id}/receive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryStockController_receive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/transfers/{id}/return-to-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryStockController_returnToSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/transfers/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryStockController_cancelTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/material-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["MaterialRequestsController_list"];
+        put?: never;
+        post: operations["MaterialRequestsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/material-requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["MaterialRequestsController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/tasks/{taskId}/materials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Material requests, custody and reconciliation of one task */
+        get: operations["MaterialRequestsController_task"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/my-custody": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["MaterialRequestsController_myCustody"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/material-requests/{id}/revise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MaterialRequestsController_revise"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/material-requests/{id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MaterialRequestsController_submit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/material-requests/{id}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MaterialRequestsController_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/material-requests/{id}/reserve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MaterialRequestsController_reserve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/material-requests/{id}/issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MaterialRequestsController_issue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/material-requests/{id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MaterialRequestsController_acknowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/material-requests/{id}/reject-handover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MaterialRequestsController_rejectHandover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/material-requests/{id}/consume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MaterialRequestsController_consume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/material-requests/{id}/returns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MaterialRequestsController_acceptReturn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/material-requests/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MaterialRequestsController_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/sync/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What this person may do offline in this workspace (policy, limits, allowed commands) */
+        get: operations["SyncController_capabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/sync/commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit queued offline commands; returns one outcome per command */
+        post: operations["SyncController_submit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/sync/commands/{clientCommandId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Outcome of one of my commands (after a lost response) */
+        get: operations["SyncController_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["TemplatesController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/templates/installations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["TemplatesController_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/templates/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["TemplatesController_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/templates/{key}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read-only installation plan: creates, reuses, conflicts, unavailable features and quota impact */
+        post: operations["TemplatesController_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/resources/templates/{key}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["TemplatesController_install"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -26463,6 +28794,10 @@ export interface components {
         GoogleStartDto: {
             /** @description Internal application path to open afterwards */
             redirect?: string;
+        };
+        GoogleExchangeDto: {
+            /** @description Single-use Google callback exchange code */
+            code: string;
         };
         GoogleNativeDto: {
             /** @description False ends the session when the browser closes */
@@ -26879,6 +29214,219 @@ export interface components {
             memberType?: "EMPLOYEE" | "MANAGER";
             departmentId?: Record<string, never>;
             designation?: string;
+        };
+        ProjectInlineTagDto: {
+            /** @example Q4-Release */
+            name: string;
+            /** @example #4f46e5 */
+            color?: string;
+        };
+        CreateProjectDto: {
+            /**
+             * @description Name of the project
+             * @example Core Platform Engineering
+             */
+            name: string;
+            /**
+             * @description URL-friendly slug
+             * @example core-platform
+             */
+            slug?: string;
+            /** @description Rich-text or Markdown project description */
+            description?: string;
+            /**
+             * @default HTML
+             * @enum {string}
+             */
+            descriptionFormat?: "HTML" | "MARKDOWN" | "PLAIN_TEXT";
+            /**
+             * @description 2-8 uppercase alphanumeric task key prefix
+             * @example PLAT
+             */
+            identifierPrefix?: string;
+            /** @example 🚀 */
+            icon?: string;
+            /** @example #4f46e5 */
+            color?: string;
+            /** @description Project owner User UUID (defaults to creator) */
+            ownerId?: string;
+            /** @description Initial Project Manager User UUIDs */
+            managerIds?: string[];
+            /** @description Initial Project Member User UUIDs */
+            memberIds?: string[];
+            /** @description Department UUIDs assigned to the project */
+            departmentIds?: string[];
+            /** @description Workspace Role UUIDs allowed for RESTRICTED visibility */
+            accessRoleIds?: string[];
+            /**
+             * @example PUBLIC
+             * @enum {string}
+             */
+            visibility?: "PUBLIC" | "WORKSPACE" | "PRIVATE" | "RESTRICTED";
+            /**
+             * @example MEDIUM
+             * @enum {string}
+             */
+            priority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+            /**
+             * @example PLANNING
+             * @enum {string}
+             */
+            status?: "PLANNING" | "NOT_STARTED" | "IN_PROGRESS" | "ACTIVE" | "ON_HOLD" | "UNDER_REVIEW" | "COMPLETED" | "CANCELLED" | "ARCHIVED";
+            /** @example 2026-12-01T00:00:00.000Z */
+            startDate?: Record<string, never>;
+            /** @example 2027-03-31T23:59:59.000Z */
+            dueDate?: Record<string, never>;
+            /** @example 2027-03-25T23:59:59.000Z */
+            estimatedCompletionDate?: Record<string, never>;
+            /** @example 240 */
+            estimatedHours?: Record<string, never>;
+            /** @example 50000 */
+            budget?: Record<string, never>;
+            /** @example USD */
+            currency?: string;
+            /**
+             * @default TASK_COUNT
+             * @enum {string}
+             */
+            progressMode?: "TASK_COUNT" | "MILESTONE_BASED" | "WEIGHTED";
+            /**
+             * @default AUTOMATIC
+             * @enum {string}
+             */
+            progressCalculationMode?: "AUTOMATIC" | "MANUAL";
+            /**
+             * @default NOT_STARTED
+             * @enum {string}
+             */
+            progressStatus?: "NOT_STARTED" | "IN_PROGRESS" | "ON_TRACK" | "AT_RISK" | "DELAYED" | "COMPLETED";
+            /**
+             * @default ANY_WORKSPACE_MEMBER
+             * @enum {string}
+             */
+            taskAssignmentPolicy?: "ANY_WORKSPACE_MEMBER" | "PROJECT_MEMBERS_ONLY" | "SELECTED_DEPARTMENTS_ONLY" | "SELECTED_EMPLOYEES_ONLY";
+            allowedAssigneeUserIds?: string[];
+            allowedAssigneeDeptIds?: string[];
+            /** @default true */
+            clientPortalEnabled?: boolean;
+            /** @default false */
+            autoCompleteOn100?: boolean;
+            labelIds?: string[];
+            inlineTags?: components["schemas"]["ProjectInlineTagDto"][];
+            /** @description Optional Project Template UUID to initialize from */
+            templateId?: string;
+        };
+        UpdateProjectDto: {
+            name?: string;
+            description?: Record<string, never>;
+            /** @enum {string} */
+            descriptionFormat?: "HTML" | "MARKDOWN" | "PLAIN_TEXT";
+            /** @enum {string} */
+            status?: "PLANNING" | "NOT_STARTED" | "IN_PROGRESS" | "ACTIVE" | "ON_HOLD" | "UNDER_REVIEW" | "COMPLETED" | "CANCELLED" | "ARCHIVED";
+            /** @enum {string} */
+            priority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+            /** @enum {string} */
+            visibility?: "PUBLIC" | "WORKSPACE" | "PRIVATE" | "RESTRICTED";
+            ownerId?: string;
+            icon?: string;
+            color?: string;
+            startDate?: Record<string, never>;
+            dueDate?: Record<string, never>;
+            estimatedCompletionDate?: Record<string, never>;
+            estimatedHours?: Record<string, never>;
+            budget?: Record<string, never>;
+            currency?: string;
+            /** @enum {string} */
+            progressMode?: "TASK_COUNT" | "MILESTONE_BASED" | "WEIGHTED";
+            /** @enum {string} */
+            progressCalculationMode?: "AUTOMATIC" | "MANUAL";
+            /** @enum {string} */
+            progressStatus?: "NOT_STARTED" | "IN_PROGRESS" | "ON_TRACK" | "AT_RISK" | "DELAYED" | "COMPLETED";
+            progress?: number;
+            /** @enum {string} */
+            taskAssignmentPolicy?: "ANY_WORKSPACE_MEMBER" | "PROJECT_MEMBERS_ONLY" | "SELECTED_DEPARTMENTS_ONLY" | "SELECTED_EMPLOYEES_ONLY";
+            allowedAssigneeUserIds?: string[];
+            allowedAssigneeDeptIds?: string[];
+            clientPortalEnabled?: boolean;
+            autoCompleteOn100?: boolean;
+            labelIds?: string[];
+            inlineTags?: components["schemas"]["ProjectInlineTagDto"][];
+            accessRoleIds?: string[];
+            /** @description Explicit confirmation to complete project with pending tasks */
+            confirmIncompleteTasks?: boolean;
+            /** @description Optional JSON settings string */
+            settings?: string;
+        };
+        UpdateProjectAccessDto: Record<string, never>;
+        ManualProgressUpdateDto: Record<string, never>;
+        ProjectNotificationPreferenceDto: Record<string, never>;
+        DuplicateProjectDto: Record<string, never>;
+        SaveProjectTemplateDto: Record<string, never>;
+        AddProjectMembersDto: Record<string, never>;
+        RequestProjectMembershipDto: Record<string, never>;
+        UpdateProjectMemberRoleDto: Record<string, never>;
+        UpdateMemberCustomPermissionsDto: Record<string, never>;
+        AssignProjectDepartmentsDto: Record<string, never>;
+        CreateTaskGroupDto: Record<string, never>;
+        ReorderTaskGroupsDto: Record<string, never>;
+        UpdateTaskGroupDto: Record<string, never>;
+        CreateMilestoneDto: Record<string, never>;
+        ReorderMilestonesDto: Record<string, never>;
+        UpdateMilestoneDto: Record<string, never>;
+        AssignMilestoneTasksDto: Record<string, never>;
+        CreateProjectFileDto: Record<string, never>;
+        UpdateProjectFileDto: Record<string, never>;
+        MilestoneDependencyDto: Record<string, never>;
+        ProjectCommentDto: Record<string, never>;
+        UpdateProjectCommentDto: Record<string, never>;
+        CreateTaskStatusDto: {
+            /**
+             * @description Status display name
+             * @example Ready for QA
+             */
+            name: string;
+            /**
+             * @description Semantic status category
+             * @example ACTIVE
+             * @enum {string}
+             */
+            category: "NOT_STARTED" | "ACTIVE" | "DONE" | "CANCELLED";
+            /**
+             * @description Hex color code
+             * @example #8b5cf6
+             */
+            color?: string;
+            /** @description Status icon or emoji */
+            icon?: string;
+            /** @description Optional project-specific override UUID */
+            projectId?: string;
+            /**
+             * @description Sort order index
+             * @example 45
+             */
+            sortOrder?: number;
+            /**
+             * @description Set as default status for new tasks
+             * @default false
+             */
+            isDefault?: boolean;
+        };
+        UpdateTaskStatusDto: {
+            /** @description Status display name */
+            name?: string;
+            /**
+             * @description Semantic status category
+             * @enum {string}
+             */
+            category?: "NOT_STARTED" | "ACTIVE" | "DONE" | "CANCELLED";
+            /** @description Hex color code */
+            color?: string;
+            /** @description Status icon or emoji */
+            icon?: string;
+            /** @description Sort order index */
+            sortOrder?: number;
+            /** @description Set as default status for new tasks */
+            isDefault?: boolean;
         };
         RolePermissionConfigDto: {
             /** @example task.read */
@@ -27402,6 +29950,7 @@ export interface components {
             evidenceUrls?: string[];
             attachmentAssetId?: string;
             allowRetroAdjustment?: boolean;
+            idempotencyKey?: string;
         };
         BulkOperationItemDto: {
             employeeId: string;
@@ -27476,6 +30025,7 @@ export interface components {
             workMode?: string;
             note: string;
             submitForApproval?: boolean;
+            idempotencyKey?: string;
         };
         CreateAttendanceDisputeDto: {
             employeeId?: string;
@@ -27491,6 +30041,7 @@ export interface components {
             reason: string;
             evidenceUrls?: string[];
             attachmentAssetId?: string;
+            idempotencyKey?: string;
         };
         UnifiedApprovalDecisionDto: {
             /** @enum {string} */
@@ -27507,6 +30058,7 @@ export interface components {
             requestedWorkMode?: string;
             evidenceUrls?: string[];
             attachmentAssetId?: string;
+            idempotencyKey?: string;
         };
         UnifiedApprovalDelegateDto: {
             toUserId: string;
@@ -27536,6 +30088,7 @@ export interface components {
         ReverseAdjustmentDto: {
             reason: string;
             submitForApproval?: boolean;
+            idempotencyKey?: string;
         };
         CreateEmployeeDto: {
             userId: string;
@@ -27692,6 +30245,8 @@ export interface components {
             proofUrl?: string;
             /** @description Optional correction category (MISSING_CHECK_IN, MISSING_CHECK_OUT, INCORRECT_PUNCH, WORKING_HOURS, STATUS_REVIEW, WORK_MODE, OTHER). */
             correctionCategory?: string;
+            /** @description Optional idempotency key to prevent duplicate regularization submissions. */
+            idempotencyKey?: string;
         };
         DecideAttendanceCorrectionDto: {
             /** @enum {string} */
@@ -28137,6 +30692,12 @@ export interface components {
             googleMapId?: Record<string, never>;
             googlePlacesDailyLimit?: number;
             googleRoutesDailyLimit?: number;
+            /** @description Weekly cap for one workspace (Monday 00:00 UTC); null means a quarter of a week of the platform daily cap */
+            googlePlacesWorkspaceWeeklyLimit?: Record<string, never>;
+            /** @description Weekly cap for one workspace (Monday 00:00 UTC); null means a quarter of a week of the platform daily cap */
+            googleRoutesWorkspaceWeeklyLimit?: Record<string, never>;
+            /** @description Weekly cap for one workspace (Monday 00:00 UTC); null means a quarter of a week of the platform daily cap */
+            geocodingWorkspaceWeeklyLimit?: Record<string, never>;
             tileUrlTemplate?: Record<string, never>;
             tileAttribution?: Record<string, never>;
             /** @enum {string} */
@@ -28173,6 +30734,10 @@ export interface components {
         AiTaskCreateDto: {
             /** @description Same key on a retry: tasks already created are returned instead of created twice. */
             idempotencyKey?: string;
+        };
+        ProofSummaryDto: {
+            /** @description A specific proof of this task; default the newest of the current cycle */
+            proofId?: string;
         };
         VerifyTaskLocationDto: {
             /** @description Measured device WGS84 latitude */
@@ -28250,13 +30815,17 @@ export interface components {
             color?: string;
         };
         CreateTaskAttachmentDto: {
+            /** @description Existing attachment ID (preserved on task edits) */
+            id?: string;
+            /** @description Pre-uploaded StoredFileAsset ID */
+            assetId?: string;
             /** @description Original file name */
             originalFileName: string;
             /** @description MIME content type */
             mimeType: string;
-            /** @description File size in bytes */
-            sizeBytes: number;
-            /** @description Storage key or path */
+            /** @description File size in bytes (verified server-side from actual uploaded bytes) */
+            sizeBytes?: number;
+            /** @description Pre-uploaded storage key */
             storageKey?: string;
             /**
              * @default INTERNAL_ONLY
@@ -28970,6 +31539,8 @@ export interface components {
             overrideOverloadWarning?: boolean;
         };
         UpdateTaskDto: {
+            /** @description Workload confirmation for assignee changes. Send false to have a CONFIRM workload policy answered with WORKLOAD_CONFIRMATION_REQUIRED, then true after the person confirms. Omitted keeps the earlier behaviour (no confirmation step) for older clients. A BLOCK policy always applies. */
+            overrideOverloadWarning?: boolean;
             /** @description Task title */
             title?: string;
             /** @description Task description */
@@ -29304,6 +31875,11 @@ export interface components {
         AssignTaskDto: {
             /** @description Array of User IDs to assign */
             userIds: string[];
+            /**
+             * @description Confirm assigning people over the workload threshold when the workspace policy is CONFIRM (answer to WORKLOAD_CONFIRMATION_REQUIRED). A BLOCK policy is never overridden.
+             * @default false
+             */
+            overrideOverloadWarning?: boolean;
         };
         MoveTaskDto: {
             /** @description Target Task List ID (optional if targetProjectId or Inbox detach provided) */
@@ -29606,6 +32182,10 @@ export interface components {
             visibility?: "INTERNAL_ONLY" | "CLIENT_VISIBLE" | "SELECTED_CLIENTS";
             visibleClientIds?: string[];
         };
+        EditVoiceTranscriptDto: {
+            /** @description Corrected transcript text for a voice comment */
+            transcript: string;
+        };
         ToggleCommentReactionDto: {
             /**
              * @description Reaction emoji
@@ -29613,219 +32193,6 @@ export interface components {
              */
             emoji: string;
         };
-        CreateTaskStatusDto: {
-            /**
-             * @description Status display name
-             * @example Ready for QA
-             */
-            name: string;
-            /**
-             * @description Semantic status category
-             * @example ACTIVE
-             * @enum {string}
-             */
-            category: "NOT_STARTED" | "ACTIVE" | "DONE" | "CANCELLED";
-            /**
-             * @description Hex color code
-             * @example #8b5cf6
-             */
-            color?: string;
-            /** @description Status icon or emoji */
-            icon?: string;
-            /** @description Optional project-specific override UUID */
-            projectId?: string;
-            /**
-             * @description Sort order index
-             * @example 45
-             */
-            sortOrder?: number;
-            /**
-             * @description Set as default status for new tasks
-             * @default false
-             */
-            isDefault?: boolean;
-        };
-        UpdateTaskStatusDto: {
-            /** @description Status display name */
-            name?: string;
-            /**
-             * @description Semantic status category
-             * @enum {string}
-             */
-            category?: "NOT_STARTED" | "ACTIVE" | "DONE" | "CANCELLED";
-            /** @description Hex color code */
-            color?: string;
-            /** @description Status icon or emoji */
-            icon?: string;
-            /** @description Sort order index */
-            sortOrder?: number;
-            /** @description Set as default status for new tasks */
-            isDefault?: boolean;
-        };
-        ProjectInlineTagDto: {
-            /** @example Q4-Release */
-            name: string;
-            /** @example #4f46e5 */
-            color?: string;
-        };
-        CreateProjectDto: {
-            /**
-             * @description Name of the project
-             * @example Core Platform Engineering
-             */
-            name: string;
-            /**
-             * @description URL-friendly slug
-             * @example core-platform
-             */
-            slug?: string;
-            /** @description Rich-text or Markdown project description */
-            description?: string;
-            /**
-             * @default HTML
-             * @enum {string}
-             */
-            descriptionFormat?: "HTML" | "MARKDOWN" | "PLAIN_TEXT";
-            /**
-             * @description 2-8 uppercase alphanumeric task key prefix
-             * @example PLAT
-             */
-            identifierPrefix?: string;
-            /** @example 🚀 */
-            icon?: string;
-            /** @example #4f46e5 */
-            color?: string;
-            /** @description Project owner User UUID (defaults to creator) */
-            ownerId?: string;
-            /** @description Initial Project Manager User UUIDs */
-            managerIds?: string[];
-            /** @description Initial Project Member User UUIDs */
-            memberIds?: string[];
-            /** @description Department UUIDs assigned to the project */
-            departmentIds?: string[];
-            /** @description Workspace Role UUIDs allowed for RESTRICTED visibility */
-            accessRoleIds?: string[];
-            /**
-             * @example PUBLIC
-             * @enum {string}
-             */
-            visibility?: "PUBLIC" | "WORKSPACE" | "PRIVATE" | "RESTRICTED";
-            /**
-             * @example MEDIUM
-             * @enum {string}
-             */
-            priority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
-            /**
-             * @example PLANNING
-             * @enum {string}
-             */
-            status?: "PLANNING" | "NOT_STARTED" | "IN_PROGRESS" | "ACTIVE" | "ON_HOLD" | "UNDER_REVIEW" | "COMPLETED" | "CANCELLED" | "ARCHIVED";
-            /** @example 2026-12-01T00:00:00.000Z */
-            startDate?: Record<string, never>;
-            /** @example 2027-03-31T23:59:59.000Z */
-            dueDate?: Record<string, never>;
-            /** @example 2027-03-25T23:59:59.000Z */
-            estimatedCompletionDate?: Record<string, never>;
-            /** @example 240 */
-            estimatedHours?: Record<string, never>;
-            /** @example 50000 */
-            budget?: Record<string, never>;
-            /** @example USD */
-            currency?: string;
-            /**
-             * @default TASK_COUNT
-             * @enum {string}
-             */
-            progressMode?: "TASK_COUNT" | "MILESTONE_BASED" | "WEIGHTED";
-            /**
-             * @default AUTOMATIC
-             * @enum {string}
-             */
-            progressCalculationMode?: "AUTOMATIC" | "MANUAL";
-            /**
-             * @default NOT_STARTED
-             * @enum {string}
-             */
-            progressStatus?: "NOT_STARTED" | "IN_PROGRESS" | "ON_TRACK" | "AT_RISK" | "DELAYED" | "COMPLETED";
-            /**
-             * @default ANY_WORKSPACE_MEMBER
-             * @enum {string}
-             */
-            taskAssignmentPolicy?: "ANY_WORKSPACE_MEMBER" | "PROJECT_MEMBERS_ONLY" | "SELECTED_DEPARTMENTS_ONLY" | "SELECTED_EMPLOYEES_ONLY";
-            allowedAssigneeUserIds?: string[];
-            allowedAssigneeDeptIds?: string[];
-            /** @default true */
-            clientPortalEnabled?: boolean;
-            /** @default false */
-            autoCompleteOn100?: boolean;
-            labelIds?: string[];
-            inlineTags?: components["schemas"]["ProjectInlineTagDto"][];
-            /** @description Optional Project Template UUID to initialize from */
-            templateId?: string;
-        };
-        UpdateProjectDto: {
-            name?: string;
-            description?: Record<string, never>;
-            /** @enum {string} */
-            descriptionFormat?: "HTML" | "MARKDOWN" | "PLAIN_TEXT";
-            /** @enum {string} */
-            status?: "PLANNING" | "NOT_STARTED" | "IN_PROGRESS" | "ACTIVE" | "ON_HOLD" | "UNDER_REVIEW" | "COMPLETED" | "CANCELLED" | "ARCHIVED";
-            /** @enum {string} */
-            priority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
-            /** @enum {string} */
-            visibility?: "PUBLIC" | "WORKSPACE" | "PRIVATE" | "RESTRICTED";
-            ownerId?: string;
-            icon?: string;
-            color?: string;
-            startDate?: Record<string, never>;
-            dueDate?: Record<string, never>;
-            estimatedCompletionDate?: Record<string, never>;
-            estimatedHours?: Record<string, never>;
-            budget?: Record<string, never>;
-            currency?: string;
-            /** @enum {string} */
-            progressMode?: "TASK_COUNT" | "MILESTONE_BASED" | "WEIGHTED";
-            /** @enum {string} */
-            progressCalculationMode?: "AUTOMATIC" | "MANUAL";
-            /** @enum {string} */
-            progressStatus?: "NOT_STARTED" | "IN_PROGRESS" | "ON_TRACK" | "AT_RISK" | "DELAYED" | "COMPLETED";
-            progress?: number;
-            /** @enum {string} */
-            taskAssignmentPolicy?: "ANY_WORKSPACE_MEMBER" | "PROJECT_MEMBERS_ONLY" | "SELECTED_DEPARTMENTS_ONLY" | "SELECTED_EMPLOYEES_ONLY";
-            allowedAssigneeUserIds?: string[];
-            allowedAssigneeDeptIds?: string[];
-            clientPortalEnabled?: boolean;
-            autoCompleteOn100?: boolean;
-            labelIds?: string[];
-            inlineTags?: components["schemas"]["ProjectInlineTagDto"][];
-            accessRoleIds?: string[];
-            /** @description Explicit confirmation to complete project with pending tasks */
-            confirmIncompleteTasks?: boolean;
-            /** @description Optional JSON settings string */
-            settings?: string;
-        };
-        UpdateProjectAccessDto: Record<string, never>;
-        ManualProgressUpdateDto: Record<string, never>;
-        ProjectNotificationPreferenceDto: Record<string, never>;
-        DuplicateProjectDto: Record<string, never>;
-        SaveProjectTemplateDto: Record<string, never>;
-        AddProjectMembersDto: Record<string, never>;
-        RequestProjectMembershipDto: Record<string, never>;
-        UpdateProjectMemberRoleDto: Record<string, never>;
-        UpdateMemberCustomPermissionsDto: Record<string, never>;
-        AssignProjectDepartmentsDto: Record<string, never>;
-        CreateTaskGroupDto: Record<string, never>;
-        ReorderTaskGroupsDto: Record<string, never>;
-        UpdateTaskGroupDto: Record<string, never>;
-        CreateMilestoneDto: Record<string, never>;
-        ReorderMilestonesDto: Record<string, never>;
-        UpdateMilestoneDto: Record<string, never>;
-        AssignMilestoneTasksDto: Record<string, never>;
-        CreateProjectFileDto: Record<string, never>;
-        UpdateProjectFileDto: Record<string, never>;
-        MilestoneDependencyDto: Record<string, never>;
-        ProjectCommentDto: Record<string, never>;
-        UpdateProjectCommentDto: Record<string, never>;
         CreateDepartmentDto: {
             /**
              * @description Department Name
@@ -30646,8 +33013,28 @@ export interface components {
         AcceptClientInvitationDto: Record<string, never>;
         ClientPortalTaskRequestDto: Record<string, never>;
         ClientPortalCommentDto: Record<string, never>;
+        UploadClientPortalFileDto: {
+            /** @description Original uploaded file name */
+            originalFileName: string;
+            /** @description Declared MIME type */
+            mimeType: string;
+            /** @description Client-reported byte size (verified server-side from decoded content) */
+            sizeBytes?: number;
+            /** @description Base64-encoded file bytes */
+            contentBase64?: string;
+            /** @description Optional file description */
+            description?: string;
+        };
         DecideClientApprovalDto: Record<string, never>;
         ClientPortalPreferencesDto: Record<string, never>;
+        UpdateClientPortalProfileDto: {
+            /** @description Client display name */
+            displayName?: string;
+            /** @description Verified account email address */
+            email?: string;
+            /** @description Preferred IANA timezone identifier */
+            timezone?: string;
+        };
         StartTimerDto: {
             /**
              * @description Task UUID to track time against
@@ -32688,11 +35075,52 @@ export interface components {
             adhocEarnings?: number;
             adhocDeductions?: number;
         };
+        CreateRetroAdjustmentDto: {
+            employeeId: string;
+            sourceRunId?: string;
+            /** @example 2026-11 */
+            sourcePeriodKey: string;
+            /** @example 2026-12 */
+            targetPeriodKey: string;
+            /** @enum {string} */
+            deltaCategory?: "ATTENDANCE_CHANGE" | "LEAVE_CHANGE" | "OVERTIME_CHANGE" | "ALLOWANCE_CHANGE" | "SALARY_REVISION" | "MANUAL_CORRECTION";
+            deltaPayableDays?: number;
+            deltaLopDays?: number;
+            deltaOvertimeHours?: number;
+            deltaAmount?: number;
+            reason: string;
+            idempotencyKey?: string;
+        };
+        UpdatePendingRetroAdjustmentDto: {
+            deltaPayableDays?: number;
+            deltaLopDays?: number;
+            deltaOvertimeHours?: number;
+            deltaAmount?: number;
+            reason?: string;
+        };
+        DecideRetroAdjustmentDto: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            note?: string;
+            expectedDeltaAmount?: number;
+            expectedDeltaPayableDays?: number;
+            expectedReviewHash?: string;
+            idempotencyKey?: string;
+        };
         ReverseRetroAdjustmentDto: {
             reason: string;
+            idempotencyKey?: string;
         };
         ReversePayrollRunDto: {
             reason: string;
+            idempotencyKey?: string;
+        };
+        DecidePayrollReversalDto: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            note?: string;
+            expectedSnapshotHash?: string;
+            idempotencyKey?: string;
         };
         ReconcileDisbursementLineDto: {
             runItemId: string;
@@ -32727,11 +35155,26 @@ export interface components {
             amount: number;
             /** @enum {string} */
             payoutMode?: "PAYROLL" | "DIRECT_REIMBURSEMENT";
+            idempotencyKey?: string;
+        };
+        UpdatePendingExpenseClaimDto: {
+            title?: string;
+            description?: string;
+            amount?: number;
+            /** @enum {string} */
+            payoutMode?: "PAYROLL" | "DIRECT_REIMBURSEMENT";
+            idempotencyKey?: string;
+        };
+        WithdrawHrRequestDto: {
+            reason?: string;
         };
         DecideExpenseOrLoanDto: {
             /** @enum {string} */
             decision: "APPROVED" | "REJECTED";
             approvedAmount?: number;
+            expectedAmount?: number;
+            expectedReviewHash?: string;
+            idempotencyKey?: string;
             comment?: string;
         };
         CreateLoanAdvanceDto: {
@@ -32747,6 +35190,7 @@ export interface components {
             installmentCount: number;
             /** @example 2026-12 */
             repaymentStartPeriod: string;
+            idempotencyKey?: string;
         };
         UpsertBenefitPlanDto: {
             id?: string;
@@ -32774,6 +35218,13 @@ export interface components {
             employeeMonthlyDeduction?: number;
             policyMemberNumber?: string;
             dependents?: string[];
+            idempotencyKey?: string;
+        };
+        DecideBenefitEnrollmentDto: {
+            /** @enum {string} */
+            decision: "APPROVED" | "REJECTED";
+            idempotencyKey?: string;
+            comment?: string;
         };
         UpdateCareersSettingsDto: Record<string, never>;
         CreateJobRequisitionDto: Record<string, never>;
@@ -32801,6 +35252,8 @@ export interface components {
         SubmitManagerAssessmentDto: Record<string, never>;
         AcknowledgeReviewDto: Record<string, never>;
         SubmitPerformanceRecommendationDto: Record<string, never>;
+        DecidePerformanceRecommendationDto: Record<string, never>;
+        WithdrawPerformanceRecommendationDto: Record<string, never>;
         CreatePipDto: Record<string, never>;
         AddPipCheckInDto: Record<string, never>;
         UpsertSkillDto: Record<string, never>;
@@ -32984,6 +35437,7 @@ export interface components {
             currency?: string;
             /** @enum {string} */
             payoutMode?: "PAYROLL" | "DIRECT_REIMBURSEMENT";
+            idempotencyKey?: string;
         };
         CreateMyHelpdeskTicketDto: {
             /** @enum {string} */
@@ -33569,6 +36023,10 @@ export interface components {
         AssistantPauseDto: Record<string, never>;
         AssistantLimitsDto: Record<string, never>;
         PolicyUpdateDto: Record<string, never>;
+        AskDto: {
+            /** @description A question about your own work, e.g. "What are my pending tasks today?" */
+            question?: string;
+        };
         GenerateDto: {
             /** @description Ask for this OpenRouter model first; it must be allowed and available. */
             model?: string;
@@ -33606,6 +36064,12 @@ export interface components {
             /** @description Ask for this OpenRouter model first; it must be allowed and available. */
             model?: string;
         };
+        SpeechDto: {
+            /** @description Text to read aloud (the model limit applies, 200 characters for Orpheus) */
+            text?: string;
+            /** @description ISO-639-1 language of the text, e.g. "en" */
+            language?: string;
+        };
         PlatformAiSettingsDto: {
             /** @description Allow a paid model after a free transcription model fails */
             transcriptionPaidFallback?: boolean;
@@ -33619,6 +36083,56 @@ export interface components {
         PlatformApiKeyDto: Record<string, never>;
         AiReasonDto: Record<string, never>;
         PromptVersionDto: Record<string, never>;
+        ProviderSwitchesDto: Record<string, never>;
+        ProviderRoutingDto: {
+            /** @enum {string} */
+            routingStrategy?: "AUTO" | "OPENROUTER" | "GROQ";
+            /** @description Allow a failure on one provider to move to another provider */
+            crossProviderFallback?: boolean;
+            /** @description Allow a paid text model after a free first model fails */
+            textPaidFallback?: boolean;
+            /** @description { "GROQ": { "enabled": true }, "OPENROUTER": { "enabled": true } } */
+            providers?: components["schemas"]["ProviderSwitchesDto"];
+        };
+        SpeechSettingsDto: {
+            /** @description A synced SPEECH model, e.g. "groq:canopylabs/orpheus-v1-english" */
+            defaultSpeechModel?: string;
+        };
+        IntelligenceSettingsDto: {
+            /** @description Offer server-owned read-only lookups (tool calling) to verified models */
+            toolsEnabled?: boolean;
+            /** @description Allow image input to verified vision models */
+            visionEnabled?: boolean;
+            /** @description A synced model verified for images, e.g. "groq:qwen/qwen3.8-27b" */
+            defaultVisionModel?: string;
+        };
+        ModelPriceDto: {
+            /** @description Text models: USD per million input tokens */
+            promptPerMillionUsd?: number;
+            /** @description Text models: USD per million output tokens */
+            completionPerMillionUsd?: number;
+            /** @description Speech synthesis models: USD per million input characters */
+            perMillionCharactersUsd?: number;
+            /** @description Speech-to-text models: USD per hour of audio */
+            audioPerHourUsd?: Record<string, never>;
+            /** @description Where the price was read, e.g. the provider pricing page URL and date */
+            source: string;
+        };
+        ModelRefDto: Record<string, never>;
+        ModelCapabilitiesDto: {
+            /** @description Provider values for reasoning_effort the model accepts, e.g. ["low","medium","high"] */
+            reasoningEfforts: string[];
+        };
+        WorkspaceProviderPreferenceDto: {
+            /** @enum {string} */
+            providerPreference: "AUTO" | "OPENROUTER" | "GROQ";
+        };
+        ProviderKeyDto: {
+            /** @description Provider API key; verified before it is saved, stored encrypted, never returned */
+            apiKey: string;
+        };
+        ProviderReasonDto: Record<string, never>;
+        ProviderKeyDisabledDto: Record<string, never>;
         AddonRequestDto: Record<string, never>;
         KillSwitchDto: Record<string, never>;
         ControlSettingsDto: Record<string, never>;
@@ -33627,8 +36141,24 @@ export interface components {
         KeyStateDto: Record<string, never>;
         DefaultsDto: Record<string, never>;
         VoiceSettingsDto: Record<string, never>;
+        ModelOverrideByIdDto: Record<string, never>;
         ModelUpdateDto: Record<string, never>;
-        RouteDto: Record<string, never>;
+        RouteDto: {
+            /**
+             * @description Provider routing for this feature; null follows the platform strategy
+             * @enum {string|null}
+             */
+            routingStrategy?: "AUTO" | "OPENROUTER" | "GROQ" | null;
+            /**
+             * @description Candidate ordering strategy: PRIMARY_WITH_FALLBACK, COST_FIRST or LATENCY_FIRST
+             * @enum {string}
+             */
+            selectionStrategy?: "PRIMARY_WITH_FALLBACK" | "COST_FIRST" | "LATENCY_FIRST";
+            /** @description Optimistic concurrency token: previous route updatedAt ISO timestamp, or "NONE" when creating */
+            expectedUpdatedAt?: Record<string, never> | null;
+            /** @description Allow a failure to move to another provider; null follows the platform setting */
+            crossProviderFallback?: Record<string, never> | null;
+        };
         PlatformPolicyDto: Record<string, never>;
         PlatformLimitDto: Record<string, never>;
         PlanAllowanceDto: Record<string, never>;
@@ -33654,6 +36184,7 @@ export interface components {
         UsageInvoiceDto: Record<string, never>;
         AccountOptionsDto: Record<string, never>;
         SmokeTestDto: Record<string, never>;
+        ControlledTestDto: Record<string, never>;
         PlaygroundDto: Record<string, never>;
         BillingRequestDto: Record<string, never>;
         SaveProgressDto: {
@@ -33801,6 +36332,688 @@ export interface components {
         };
         DatabaseReasonDto: {
             reason: string;
+        };
+        ActivateResourceModuleDto: {
+            /**
+             * @description Preset configuration key
+             * @enum {string}
+             */
+            presetKey?: "SIMPLE" | "PROFESSIONAL" | "ENTERPRISE";
+            /**
+             * @description Industry starter template
+             * @enum {string}
+             */
+            industryTemplate?: "GENERAL" | "RETAIL" | "WAREHOUSE" | "CONSTRUCTION" | "FIELD_SERVICE" | "RESTAURANT" | "FACILITY" | "CLINIC_PHARMACY" | "MANUFACTURING" | "SERVICES";
+            /** @description Also automatically enable required prerequisite modules (e.g., records when enabling inventory) */
+            includeDependencies?: boolean;
+            /** @description Explicit list of sub-features to enable */
+            enabledFeatures?: string[];
+            /** @description Optional expected version for optimistic concurrency */
+            expectedVersion?: number;
+            /** @description Idempotency key to make activation calls retry-safe */
+            idempotencyKey?: string;
+        };
+        DeactivateResourceModuleDto: {
+            /** @description Explicit acknowledgment when disabling a parent module also disables dependent modules */
+            acknowledgeDependentDisable?: boolean;
+            /** @description Optional expected version for optimistic concurrency */
+            expectedVersion?: number;
+        };
+        ApplyResourcePresetDto: {
+            /** @enum {string} */
+            presetKey: "SIMPLE" | "PROFESSIONAL" | "ENTERPRISE";
+            /** @description Apply without persisting; returns exact diff impact summary */
+            dryRun?: boolean;
+            expectedVersion?: number;
+        };
+        UpdateResourceSettingsDto: {
+            /** @enum {string} */
+            moduleKey?: "records" | "inventory";
+            /** @description Sub-feature toggles to enable for this module */
+            enabledFeatures?: string[];
+            /** @description Dynamic workspace terminology overrides */
+            terminologyOverrides?: Record<string, never>;
+            /** @description Structured operational settings (uiComplexity, autoGenerateCodes, requireCategoryForItems, etc.) */
+            settings?: Record<string, never>;
+            expectedVersion?: number;
+        };
+        SaveResourceOnboardingStepDto: {
+            step: number;
+            /** @description Selected modules to configure (e.g., ["records", "inventory"]) */
+            selectedModules?: string[];
+            industryTemplate?: string;
+            /** @enum {string} */
+            presetKey?: "SIMPLE" | "PROFESSIONAL" | "ENTERPRISE";
+            /** @description Step form draft payload preserved across reloads */
+            draftPayload?: Record<string, never>;
+            markStepCompleted?: boolean;
+            expectedVersion?: number;
+        };
+        CompleteResourceOnboardingDto: {
+            /** @description Modules to activate (only activatable modules permitted) */
+            selectedModules: string[];
+            /** @enum {string} */
+            presetKey?: "SIMPLE" | "PROFESSIONAL" | "ENTERPRISE";
+            industryTemplate?: string;
+            terminologyOverrides?: Record<string, never>;
+            enabledFeatures?: string[];
+            /** @description Optional starter records/categories/UOMs/initial location setup */
+            setupOptions?: Record<string, never>;
+        };
+        CreateRecordTypeDto: {
+            singularName: string;
+            pluralName: string;
+            /** @description Immutable key slug (auto-generated if omitted) */
+            key?: string;
+            description?: string;
+            icon?: string;
+            color?: string;
+            codePrefix?: string;
+            enableHierarchy?: boolean;
+            allowDuplicateNames?: boolean;
+            showInNavigation?: boolean;
+        };
+        UpdateRecordTypeDto: {
+            singularName?: string;
+            pluralName?: string;
+            description?: string;
+            icon?: string;
+            color?: string;
+            codePrefix?: string;
+            enableHierarchy?: boolean;
+            allowDuplicateNames?: boolean;
+            showInNavigation?: boolean;
+            expectedVersion?: number;
+        };
+        FieldOptionInputDto: {
+            key: string;
+            label: string;
+            color?: string;
+            isActive?: boolean;
+        };
+        CreateResourceFieldDto: {
+            /** @enum {string} */
+            scopeKind: "RECORD_TYPE" | "INVENTORY_ITEM" | "INVENTORY_VARIANT";
+            /** @description Required when scopeKind is RECORD_TYPE */
+            recordTypeId?: string;
+            label: string;
+            key?: string;
+            description?: string;
+            placeholder?: string;
+            fieldType: string;
+            config?: Record<string, never>;
+            options?: components["schemas"]["FieldOptionInputDto"][];
+            defaultValue?: string;
+            isRequired?: boolean;
+            isUnique?: boolean;
+            isFilterable?: boolean;
+            isSearchable?: boolean;
+            includeInExports?: boolean;
+            viewRoleKeys?: string[];
+            editRoleKeys?: string[];
+            sortOrder?: number;
+        };
+        UpdateResourceFieldDto: {
+            label?: string;
+            description?: string;
+            placeholder?: string;
+            fieldType?: string;
+            config?: Record<string, never>;
+            options?: components["schemas"]["FieldOptionInputDto"][];
+            defaultValue?: string;
+            isRequired?: boolean;
+            isUnique?: boolean;
+            isFilterable?: boolean;
+            isSearchable?: boolean;
+            includeInExports?: boolean;
+            viewRoleKeys?: string[];
+            editRoleKeys?: string[];
+            sortOrder?: number;
+            expectedVersion?: number;
+        };
+        ReorderResourceFieldsDto: {
+            fieldIds: string[];
+        };
+        CreateResourceSavedViewDto: {
+            /** @enum {string} */
+            scopeKind: "RECORDS" | "INVENTORY_ITEMS" | "LOCATIONS";
+            recordTypeId?: string;
+            name: string;
+            /** @enum {string} */
+            visibility?: "PRIVATE" | "WORKSPACE" | "ROLE_SCOPED";
+            allowedRoleKeys?: string[];
+            filters?: Record<string, never>;
+            sorting?: string[];
+            columns?: string[];
+            isDefault?: boolean;
+        };
+        MergeResourceRecordsDto: {
+            primaryRecordId: string;
+            duplicateRecordId: string;
+            /** @description Optional winning field values or title/email/phone overrides */
+            resolutions?: Record<string, never>;
+        };
+        CreateResourceRecordDto: {
+            recordTypeId: string;
+            title: string;
+            summary?: string;
+            /** @enum {string} */
+            status?: "DRAFT" | "ACTIVE" | "INACTIVE";
+            ownerUserId?: string;
+            departmentId?: string;
+            locationId?: string;
+            parentRecordId?: string;
+            tags?: string[];
+            primaryEmail?: string;
+            primaryPhone?: string;
+            externalCode?: string;
+            /** @description Map of field key or fieldDefinitionId -> raw string/primitive value */
+            fieldValues?: Record<string, never>;
+        };
+        UpdateResourceRecordDto: {
+            title?: string;
+            summary?: string;
+            /** @enum {string} */
+            status?: "DRAFT" | "ACTIVE" | "INACTIVE";
+            ownerUserId?: Record<string, never>;
+            departmentId?: Record<string, never>;
+            locationId?: Record<string, never>;
+            parentRecordId?: Record<string, never>;
+            tags?: string[];
+            primaryEmail?: Record<string, never>;
+            primaryPhone?: Record<string, never>;
+            externalCode?: Record<string, never>;
+            fieldValues?: Record<string, never>;
+            expectedVersion?: number;
+        };
+        CreateRecordRelationshipDto: {
+            /** @description e.g., PARENT_CHILD, DEPENDS_ON, RELATED_TO, SUPPLIES, ASSIGNED_TO, REPLACEMENT_FOR */
+            relationshipType: string;
+            /** @enum {string} */
+            cardinalityMode?: "ONE_TO_ONE" | "ONE_TO_MANY" | "MANY_TO_MANY";
+            isHierarchical?: boolean;
+            targetRecordId: string;
+            notes?: string;
+        };
+        ValidateBulkImportDto: {
+            /** @description Mapping of source spreadsheet column header -> target field key */
+            mapping: Record<string, never>;
+            /** @enum {string} */
+            duplicatePolicy?: "FAIL" | "SKIP" | "UPDATE";
+            /** @description Automatically rollback created rows if any row fails during execution */
+            rollbackOnFailure?: boolean;
+        };
+        ExecuteBulkImportDto: {
+            idempotencyKey?: string;
+            /** @description Execute immediately inline inside request when small (<= 500 rows) vs background queue */
+            executeImmediately?: boolean;
+        };
+        CreateInventoryCategoryDto: {
+            name: string;
+            parentId?: string;
+            code?: string;
+            description?: string;
+            /** @enum {string} */
+            defaultClassification?: "STOCKABLE" | "NON_STOCKABLE" | "SERVICE" | "CONSUMABLE" | "ASSET_TYPE";
+            /** @enum {string} */
+            defaultTrackingMode?: "NONE" | "BATCH" | "SERIAL";
+            defaultUomId?: string;
+            sortOrder?: number;
+        };
+        UpdateInventoryCategoryDto: {
+            name?: string;
+            parentId?: Record<string, never>;
+            code?: Record<string, never>;
+            description?: Record<string, never>;
+            defaultClassification?: Record<string, never>;
+            defaultTrackingMode?: Record<string, never>;
+            defaultUomId?: Record<string, never>;
+            sortOrder?: number;
+            expectedVersion?: number;
+        };
+        CreateUomDto: {
+            code: string;
+            name: string;
+            symbol: string;
+            /** @enum {string} */
+            dimension: "COUNT" | "WEIGHT" | "VOLUME" | "LENGTH" | "AREA" | "TIME" | "PACKAGING";
+            isBaseUnit?: boolean;
+            decimalPrecision?: number;
+        };
+        UpsertUomConversionDto: {
+            /** @description Leave empty for workspace global conversion, or pass itemId for item-specific packaging */
+            itemId?: string;
+            fromUomId: string;
+            toUomId: string;
+            /** @description Decimal string or positive number: 1 fromUom = factor * toUom */
+            factor: string;
+        };
+        ConvertUomQueryDto: {
+            itemId?: string;
+            fromUomId: string;
+            toUomId: string;
+            quantity: string;
+        };
+        VariantAxisInputDto: {
+            name: string;
+            values: string[];
+        };
+        CreateInventoryItemDto: {
+            name: string;
+            /** @description Auto-generated if omitted */
+            itemCode?: string;
+            description?: string;
+            /** @enum {string} */
+            classification?: "STOCKABLE" | "NON_STOCKABLE" | "SERVICE" | "CONSUMABLE" | "ASSET_TYPE";
+            /** @enum {string} */
+            trackingMode?: "NONE" | "BATCH" | "SERIAL";
+            categoryId?: string;
+            baseUomId: string;
+            defaultPurchaseUomId?: string;
+            defaultIssueUomId?: string;
+            hasVariants?: boolean;
+            variantAxes?: components["schemas"]["VariantAxisInputDto"][];
+            brand?: string;
+            manufacturer?: string;
+            defaultUnitCost?: string;
+            defaultSellingPrice?: string;
+            currency?: string;
+            taxCode?: string;
+            isTaxable?: boolean;
+            minStockThreshold?: string;
+            reorderPoint?: string;
+            /** @description Optional initial SKU identifier */
+            sku?: string;
+            /** @description Optional initial barcode identifier */
+            barcode?: string;
+            tags?: string[];
+            /** @enum {string} */
+            status?: "DRAFT" | "ACTIVE" | "INACTIVE";
+            fieldValues?: Record<string, never>;
+        };
+        UpdateInventoryItemDto: {
+            name?: string;
+            description?: Record<string, never>;
+            classification?: string;
+            trackingMode?: string;
+            categoryId?: Record<string, never>;
+            baseUomId?: string;
+            defaultPurchaseUomId?: Record<string, never>;
+            defaultIssueUomId?: Record<string, never>;
+            brand?: Record<string, never>;
+            manufacturer?: Record<string, never>;
+            defaultUnitCost?: Record<string, never>;
+            defaultSellingPrice?: Record<string, never>;
+            currency?: string;
+            taxCode?: Record<string, never>;
+            isTaxable?: boolean;
+            minStockThreshold?: Record<string, never>;
+            reorderPoint?: Record<string, never>;
+            tags?: string[];
+            /** @enum {string} */
+            status?: "DRAFT" | "ACTIVE" | "INACTIVE";
+            fieldValues?: Record<string, never>;
+            expectedVersion?: number;
+        };
+        GenerateVariantsDto: {
+            axes: components["schemas"]["VariantAxisInputDto"][];
+            /** @description Preview candidate variant combinations without persisting */
+            dryRun?: boolean;
+            /** @description Auto-assign SKUs to newly generated variants */
+            autoGenerateSkus?: boolean;
+        };
+        UpsertItemIdentifierDto: {
+            variantId?: string;
+            /** @enum {string} */
+            identifierType: "SKU" | "BARCODE" | "QR" | "INTERNAL_CODE" | "MANUFACTURER_PART";
+            /** @enum {string} */
+            barcodeFormat?: "EAN13" | "UPCA" | "CODE128" | "QR" | "CUSTOM";
+            value: string;
+            isPrimary?: boolean;
+        };
+        UpsertItemLocationConfigDto: {
+            variantId?: string;
+            locationId: string;
+            isEnabled?: boolean;
+            isDefault?: boolean;
+            preferredBinCode?: string;
+            minThreshold?: string;
+            maxThreshold?: string;
+            reorderPoint?: string;
+            notes?: string;
+        };
+        CreateResourceLocationDto: {
+            name: string;
+            code?: string;
+            /** @enum {string} */
+            locationType: "BRANCH" | "WAREHOUSE" | "ZONE" | "AISLE" | "RACK" | "BIN" | "SITE" | "ROOM" | "COUNTER" | "OTHER";
+            parentId?: string;
+            isStockHolding?: boolean;
+            isDefault?: boolean;
+            addressLine?: string;
+            city?: string;
+            state?: string;
+            country?: string;
+            postalCode?: string;
+            hrmsBranchId?: string;
+            workspaceLocationId?: string;
+            departmentId?: string;
+            managerUserId?: string;
+            allowedRoleKeys?: string[];
+            notes?: string;
+        };
+        UpdateResourceLocationDto: {
+            name?: string;
+            locationType?: string;
+            parentId?: Record<string, never>;
+            isStockHolding?: boolean;
+            isDefault?: boolean;
+            status?: string;
+            addressLine?: Record<string, never>;
+            city?: Record<string, never>;
+            state?: Record<string, never>;
+            country?: Record<string, never>;
+            postalCode?: Record<string, never>;
+            allowedRoleKeys?: string[];
+            notes?: Record<string, never>;
+            expectedVersion?: number;
+        };
+        CostedStockLineDto: {
+            itemId: string;
+            variantId?: string;
+            /**
+             * @description Decimal string in the chosen unit
+             * @example 12.5
+             */
+            quantity: string;
+            /** @description Unit the quantity is entered in (defaults to the item base unit) */
+            uomId?: string;
+            /**
+             * @description Unit cost per entered unit, in the item currency
+             * @example 420.00
+             */
+            unitCost?: string;
+            /** @description Required to post a zero unit cost (free stock) */
+            zeroCostConfirmed?: boolean;
+        };
+        OpeningStockDto: {
+            /** @description Client-generated key; retries with the same key and payload never double-post. */
+            idempotencyKey: string;
+            locationId: string;
+            /** @example 2026-12-01 */
+            effectiveDate?: string;
+            notes?: string;
+            lines: components["schemas"]["CostedStockLineDto"][];
+        };
+        StockReceiptDto: {
+            /** @description Client-generated key; retries with the same key and payload never double-post. */
+            idempotencyKey: string;
+            locationId: string;
+            /** @enum {string} */
+            reasonCode: "MANUAL_RECEIPT" | "EXTERNAL_SUPPLY" | "MIGRATION" | "EXTERNAL_RETURN" | "OTHER";
+            externalReference?: string;
+            /**
+             * @default AVAILABLE
+             * @enum {string}
+             */
+            targetState?: "AVAILABLE" | "PENDING_INSPECTION" | "QUARANTINED" | "DAMAGED";
+            notes?: string;
+            lines: components["schemas"]["CostedStockLineDto"][];
+        };
+        StockLineDto: {
+            itemId: string;
+            variantId?: string;
+            /**
+             * @description Decimal string in the chosen unit
+             * @example 12.5
+             */
+            quantity: string;
+            /** @description Unit the quantity is entered in (defaults to the item base unit) */
+            uomId?: string;
+        };
+        StockIssueDto: {
+            /** @description Client-generated key; retries with the same key and payload never double-post. */
+            idempotencyKey: string;
+            locationId: string;
+            /** @enum {string} */
+            reasonCode: "OPERATIONAL_USE" | "EXTERNAL_DISPATCH" | "CONSUMPTION" | "SAMPLE" | "AUTHORIZED_REMOVAL" | "OTHER";
+            /** @description Free-text recipient reference (no custody tracking in this phase) */
+            recipientReference?: string;
+            /** @description Fulfil this reservation (single-line issue of the reserved item) */
+            reservationId?: string;
+            notes?: string;
+            lines: components["schemas"]["StockLineDto"][];
+        };
+        StockAdjustmentDto: {
+            /** @description Client-generated key; retries with the same key and payload never double-post. */
+            idempotencyKey: string;
+            locationId: string;
+            /** @enum {string} */
+            direction: "INCREASE" | "DECREASE";
+            /** @enum {string} */
+            reasonCode: "COUNT_DISCREPANCY" | "DATA_ENTRY_CORRECTION" | "FOUND_STOCK" | "DAMAGE" | "SPOILAGE" | "EXPIRED_DISPOSAL" | "BREAKAGE" | "LOSS" | "THEFT_REVIEW" | "WASTAGE" | "DISPOSAL" | "ADMIN_CORRECTION" | "OTHER";
+            /**
+             * @default AVAILABLE
+             * @enum {string}
+             */
+            stockState?: "AVAILABLE" | "PENDING_INSPECTION" | "QUARANTINED" | "DAMAGED";
+            notes: string;
+            lines: components["schemas"]["CostedStockLineDto"][];
+        };
+        StockConditionChangeDto: {
+            /** @description Client-generated key; retries with the same key and payload never double-post. */
+            idempotencyKey: string;
+            locationId: string;
+            /** @enum {string} */
+            fromState: "AVAILABLE" | "PENDING_INSPECTION" | "QUARANTINED" | "DAMAGED";
+            /** @enum {string} */
+            toState: "AVAILABLE" | "PENDING_INSPECTION" | "QUARANTINED" | "DAMAGED";
+            reason: string;
+            lines: components["schemas"]["StockLineDto"][];
+        };
+        ReturnLineDto: {
+            /** @description Movement id of the original issue line */
+            sourceMovementId: string;
+            /**
+             * @description Quantity in the item base unit
+             * @example 4
+             */
+            quantity: string;
+        };
+        StockReturnDto: {
+            /** @description Client-generated key; retries with the same key and payload never double-post. */
+            idempotencyKey: string;
+            sourceTransactionId: string;
+            /**
+             * @default AVAILABLE
+             * @enum {string}
+             */
+            targetState?: "AVAILABLE" | "PENDING_INSPECTION" | "QUARANTINED" | "DAMAGED";
+            reason: string;
+            lines: components["schemas"]["ReturnLineDto"][];
+        };
+        ReverseTransactionDto: {
+            /** @description Client-generated key; retries with the same key and payload never double-post. */
+            idempotencyKey: string;
+            reason: string;
+        };
+        CreateReservationDto: {
+            /** @description Client-generated key; retries with the same key and payload never double-post. */
+            idempotencyKey: string;
+            locationId: string;
+            itemId: string;
+            variantId?: string;
+            /** @example 7 */
+            quantity: string;
+            uomId?: string;
+            /** @description ISO timestamp after which the reservation stops holding stock */
+            expiresAt?: string;
+            purpose?: string;
+            externalReference?: string;
+        };
+        ReleaseReservationDto: {
+            /** @description Client-generated key; retries with the same key and payload never double-post. */
+            idempotencyKey: string;
+            /** @description Base-unit quantity to release; omit to release everything outstanding */
+            quantity?: string;
+            reason?: string;
+        };
+        TransferLineInputDto: {
+            itemId: string;
+            variantId?: string;
+            /**
+             * @description Decimal string in the chosen unit
+             * @example 12.5
+             */
+            quantity: string;
+            /** @description Unit the quantity is entered in (defaults to the item base unit) */
+            uomId?: string;
+        };
+        CreateTransferDto: {
+            /** @description Client-generated key; retries with the same key and payload never double-post. */
+            idempotencyKey: string;
+            sourceLocationId: string;
+            destinationLocationId: string;
+            requestedDate?: string;
+            expectedArrivalDate?: string;
+            notes?: string;
+            lines: components["schemas"]["TransferLineInputDto"][];
+        };
+        TransferLineQtyDto: {
+            lineId: string;
+            /**
+             * @description Base-unit quantity
+             * @example 20
+             */
+            quantity: string;
+        };
+        TransferMovementDto: {
+            /** @description Client-generated key; retries with the same key and payload never double-post. */
+            idempotencyKey: string;
+            /** @description Omit to move every outstanding quantity */
+            lines?: components["schemas"]["TransferLineQtyDto"][];
+            /**
+             * @description Receipt only: state stock arrives in (default AVAILABLE)
+             * @enum {string}
+             */
+            targetState?: "AVAILABLE" | "PENDING_INSPECTION" | "QUARANTINED" | "DAMAGED";
+            notes?: string;
+        };
+        CancelTransferDto: {
+            expectedVersion: number;
+            reason?: string;
+        };
+        MaterialRequestLineInputDto: {
+            itemId: string;
+            variantId?: string;
+            /** @example 5 */
+            quantity: string;
+            uomId?: string;
+            notes?: string;
+        };
+        CreateMaterialRequestDto: {
+            idempotencyKey: string;
+            /** @description Warehouse the materials should come from */
+            sourceLocationId: string;
+            taskId?: string;
+            reason?: string;
+            /** @enum {string} */
+            priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+            requiredDate?: string;
+            notes?: string;
+            lines: components["schemas"]["MaterialRequestLineInputDto"][];
+        };
+        ReviseMaterialRequestDto: {
+            idempotencyKey: string;
+            expectedRevision: number;
+            /** @description Replaces all lines (only before anything is issued) */
+            lines?: components["schemas"]["MaterialRequestLineInputDto"][];
+            reason?: string;
+        };
+        SimpleMaterialCommandDto: {
+            idempotencyKey: string;
+            notes?: string;
+        };
+        ApprovedLineDto: {
+            lineId: string;
+            /**
+             * @description Approved base-unit quantity (may be lower than requested)
+             * @example 15
+             */
+            approvedQuantity: string;
+        };
+        DecideMaterialRequestDto: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            comment?: string;
+            /** @description Partial approval: lower approved quantities */
+            lines?: components["schemas"]["ApprovedLineDto"][];
+        };
+        MaterialLineQtyDto: {
+            lineId: string;
+            /**
+             * @description Base-unit quantity
+             * @example 4
+             */
+            quantity: string;
+        };
+        MaterialLinesCommandDto: {
+            idempotencyKey: string;
+            /** @description Omit to act on every outstanding quantity */
+            lines?: components["schemas"]["MaterialLineQtyDto"][];
+            notes?: string;
+        };
+        ConsumeMaterialDto: {
+            idempotencyKey: string;
+            lineId: string;
+            /** @example 4 */
+            quantity: string;
+            /** @enum {string} */
+            kind: "USED" | "WASTED";
+            notes?: string;
+        };
+        ReturnMaterialDto: {
+            idempotencyKey: string;
+            lines: components["schemas"]["MaterialLineQtyDto"][];
+            /**
+             * @default AVAILABLE
+             * @enum {string}
+             */
+            condition?: "AVAILABLE" | "DAMAGED" | "QUARANTINED";
+            notes?: string;
+        };
+        SyncCommandDto: {
+            /** @description Stable client-generated id (UUID). Reused unchanged on every retry. */
+            clientCommandId: string;
+            /** @enum {string} */
+            commandType: "MATERIAL_REQUEST_CREATE" | "MATERIAL_HANDOVER_ACKNOWLEDGE" | "MATERIAL_CONSUME";
+            /** @example 1 */
+            schemaVersion: number;
+            payload: {
+                [key: string]: unknown;
+            };
+            /** @description When the person captured it on the device. Stored as an observation only. */
+            capturedAt?: string;
+            /** @description clientCommandIds that must be accepted first */
+            dependsOn?: string[];
+        };
+        SyncBatchDto: {
+            commands: components["schemas"]["SyncCommandDto"][];
+        };
+        TemplatePreviewDto: {
+            /** @description Component keys to install; omit for all. Dependencies are added automatically. */
+            components?: string[];
+            /** @description Decisions for conflicting components: { componentKey: REUSE | CREATE | SKIP } */
+            decisions?: Record<string, never>;
+        };
+        TemplateInstallDto: {
+            /** @description Component keys to install; omit for all. Dependencies are added automatically. */
+            components?: string[];
+            /** @description Decisions for conflicting components: { componentKey: REUSE | CREATE | SKIP } */
+            decisions?: Record<string, never>;
+            idempotencyKey: string;
+            /** @description planHash returned by the preview; a changed workspace makes the install stale */
+            previewHash: string;
         };
     };
     responses: never;
@@ -34526,6 +37739,27 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["GoogleStartDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GoogleController_exchange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleExchangeDto"];
             };
         };
         responses: {
@@ -35855,6 +39089,1423 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_createProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectDto"];
+            };
+        };
+        responses: {
+            /** @description Project successfully created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getWorkspaceProjectSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getPermissionMatrix: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_deleteProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateProjectAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectAccessDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getProjectOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getProjectWorkload: {
+        parameters: {
+            query: {
+                departmentId: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getProjectReports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listActivity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_exportProjectData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_bookmarkProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_unbookmarkProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateManualProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualProgressUpdateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getProgressHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getEligibleAssignees: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectNotificationPreferenceDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getDeleteImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_archiveProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_restoreProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_duplicateProject: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DuplicateProjectDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_saveAsTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveProjectTemplateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listMembers: {
+        parameters: {
+            query: {
+                search: string;
+                role: string;
+                source: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_addMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddProjectMembersDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_requestMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestProjectMembershipDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateMemberRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectMemberRoleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateMemberPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMemberCustomPermissionsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_removeMember: {
+        parameters: {
+            query: {
+                transferTasksToUserId: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getMemberHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listDepartments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_assignDepartments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignProjectDepartmentsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_removeDepartment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                departmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listTaskGroups: {
+        parameters: {
+            query: {
+                includeArchived: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_createTaskGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTaskGroupDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_reorderTaskGroups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderTaskGroupsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_deleteTaskGroup: {
+        parameters: {
+            query: {
+                moveTasksToGroupId: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateTaskGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTaskGroupDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listMilestones: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_createMilestone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMilestoneDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_reorderMilestones: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderMilestonesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_deleteMilestone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                milestoneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateMilestone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                milestoneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMilestoneDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_assignTasksToMilestone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                milestoneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignMilestoneTasksDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listFiles: {
+        parameters: {
+            query: {
+                search: string;
+                mimePrefix: string;
+                uploadedBy: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_uploadFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectFileDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_downloadFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_deleteFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateFileMetadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectFileDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_uploadFileVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectFileDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_addMilestoneDependency: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                milestoneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MilestoneDependencyDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_removeMilestoneDependency: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                milestoneId: string;
+                dependsOnMilestoneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listProjectComments: {
+        parameters: {
+            query: {
+                search: string;
+                visibility: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_createProjectComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectCommentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_deleteProjectComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateProjectComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectCommentDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_toggleProjectCommentReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_togglePinProjectComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_markProjectCommentsRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskStatusesController_listStatuses: {
+        parameters: {
+            query?: {
+                /** @description Optional Project UUID filter */
+                projectId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskStatusesController_createStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTaskStatusDto"];
+            };
+        };
+        responses: {
+            /** @description Status created successfully. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskStatusesController_deleteStatus: {
+        parameters: {
+            query?: {
+                /** @description UUID of status to reassign tasks to */
+                replacementStatusId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Task Status UUID */
+                statusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskStatusesController_updateStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task Status UUID */
+                statusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTaskStatusDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -38641,7 +43292,9 @@ export interface operations {
     HrController_uploadEmployeeDocument: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "idempotency-key": string;
+            };
             path: {
                 workspaceId: string;
                 employeeId: string;
@@ -42465,6 +47118,30 @@ export interface operations {
             };
         };
     };
+    TaskProofAiController_summarize: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProofSummaryDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     TaskLocationController_getState: {
         parameters: {
             query?: never;
@@ -43852,6 +48529,50 @@ export interface operations {
             };
         };
     };
+    TasksController_retryVoiceTranscript: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TasksController_editVoiceTranscript: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditVoiceTranscriptDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     TasksController_toggleCommentReaction: {
         parameters: {
             query?: never;
@@ -43989,1423 +48710,6 @@ export interface operations {
             path: {
                 /** @description Attachment UUID */
                 attachmentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskStatusesController_listStatuses: {
-        parameters: {
-            query?: {
-                /** @description Optional Project UUID filter */
-                projectId?: string;
-            };
-            header?: never;
-            path: {
-                /** @description Workspace UUID */
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskStatusesController_createStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Workspace UUID */
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateTaskStatusDto"];
-            };
-        };
-        responses: {
-            /** @description Status created successfully. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskStatusesController_deleteStatus: {
-        parameters: {
-            query?: {
-                /** @description UUID of status to reassign tasks to */
-                replacementStatusId?: string;
-            };
-            header?: never;
-            path: {
-                /** @description Task Status UUID */
-                statusId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskStatusesController_updateStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Task Status UUID */
-                statusId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateTaskStatusDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listProjects: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Workspace UUID */
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_createProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Workspace UUID */
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateProjectDto"];
-            };
-        };
-        responses: {
-            /** @description Project successfully created. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getWorkspaceProjectSummary: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listTemplates: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getPermissionMatrix: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_deleteProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateProjectDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateProjectAccess: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateProjectAccessDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getProjectOverview: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getProjectWorkload: {
-        parameters: {
-            query: {
-                departmentId: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getProjectReports: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listActivity: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_exportProjectData: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_bookmarkProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_unbookmarkProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateManualProgress: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ManualProgressUpdateDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getProgressHistory: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getEligibleAssignees: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getNotificationPreferences: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateNotificationPreferences: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProjectNotificationPreferenceDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getDeleteImpact: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_archiveProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_restoreProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_duplicateProject: {
-        parameters: {
-            query: {
-                name: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DuplicateProjectDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_saveAsTemplate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SaveProjectTemplateDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listMembers: {
-        parameters: {
-            query: {
-                search: string;
-                role: string;
-                source: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_addMembers: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AddProjectMembersDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_requestMembership: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RequestProjectMembershipDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateMemberRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                userId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateProjectMemberRoleDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateMemberPermissions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                userId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateMemberCustomPermissionsDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_removeMember: {
-        parameters: {
-            query: {
-                transferTasksToUserId: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-                userId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getMemberHistory: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listDepartments: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_assignDepartments: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AssignProjectDepartmentsDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_removeDepartment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                departmentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listTaskGroups: {
-        parameters: {
-            query: {
-                includeArchived: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_createTaskGroup: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateTaskGroupDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_reorderTaskGroups: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReorderTaskGroupsDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_deleteTaskGroup: {
-        parameters: {
-            query: {
-                moveTasksToGroupId: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-                groupId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateTaskGroup: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                groupId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateTaskGroupDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listMilestones: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_createMilestone: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateMilestoneDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_reorderMilestones: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReorderMilestonesDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_deleteMilestone: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                milestoneId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateMilestone: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                milestoneId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateMilestoneDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_assignTasksToMilestone: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                milestoneId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AssignMilestoneTasksDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listFiles: {
-        parameters: {
-            query: {
-                search: string;
-                mimePrefix: string;
-                uploadedBy: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_uploadFile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateProjectFileDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_downloadFile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                fileId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_deleteFile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                fileId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateFileMetadata: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                fileId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateProjectFileDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_uploadFileVersion: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                fileId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateProjectFileDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_addMilestoneDependency: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                milestoneId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MilestoneDependencyDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_removeMilestoneDependency: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                milestoneId: string;
-                dependsOnMilestoneId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listProjectComments: {
-        parameters: {
-            query: {
-                search: string;
-                visibility: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_createProjectComment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProjectCommentDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_deleteProjectComment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                commentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateProjectComment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                commentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateProjectCommentDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_toggleProjectCommentReaction: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                commentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_togglePinProjectComment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                commentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_markProjectCommentsRead: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
             };
             cookie?: never;
         };
@@ -49015,7 +52319,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadClientPortalFileDto"];
+            };
+        };
         responses: {
             201: {
                 headers: {
@@ -49133,7 +52441,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateClientPortalProfileDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -49280,6 +52592,26 @@ export interface operations {
         };
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TimeTrackingController_getTimeEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Time Entry UUID */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -57114,7 +60446,9 @@ export interface operations {
     HrmsController_uploadDocument: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "idempotency-key": string;
+            };
             path: {
                 workspaceId: string;
                 employeeId: string;
@@ -60458,6 +63792,77 @@ export interface operations {
             };
         };
     };
+    HrmsPayrollController_createRetroAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRetroAdjustmentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_updatePendingRetroAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                adjustmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePendingRetroAdjustmentDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_cancelPendingRetroAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                adjustmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PayrollRunActionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrmsPayrollController_previewRetroAdjustment: {
         parameters: {
             query?: never;
@@ -60488,7 +63893,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideRetroAdjustmentDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -60514,7 +63923,7 @@ export interface operations {
             };
         };
         responses: {
-            200: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -60559,6 +63968,54 @@ export interface operations {
         };
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_decideRunReversal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecidePayrollReversalDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_cancelPendingRunReversal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PayrollRunActionDto"];
+            };
+        };
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -60658,6 +64115,7 @@ export interface operations {
             query: {
                 employeeId: string;
                 periodKey: string;
+                payrollRunId: string;
                 mineOnly: string;
             };
             header?: never;
@@ -60804,6 +64262,93 @@ export interface operations {
             };
         };
     };
+    HrmsPayrollController_extractExpenseReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_updatePendingExpenseClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                claimId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePendingExpenseClaimDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_withdrawExpenseClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                claimId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WithdrawHrRequestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_resubmitExpenseClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                claimId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrmsPayrollController_decideExpenseClaim: {
         parameters: {
             query?: never;
@@ -60866,6 +64411,30 @@ export interface operations {
         };
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_withdrawLoanOrAdvance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                loanId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WithdrawHrRequestDto"];
+            };
+        };
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -60955,6 +64524,30 @@ export interface operations {
         };
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_decideBenefitEnrollment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                enrollmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideBenefitEnrollmentDto"];
+            };
+        };
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -61810,7 +65403,35 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecidePerformanceRecommendationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsLifecycleController_withdrawRecommendation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                reviewId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WithdrawPerformanceRecommendationDto"];
+            };
+        };
         responses: {
             201: {
                 headers: {
@@ -63137,6 +66758,26 @@ export interface operations {
             header?: never;
             path: {
                 workspaceSlug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPublicCareersController_getJobDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceSlug: string;
+                openingId: string;
             };
             cookie?: never;
         };
@@ -67335,7 +70976,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                channel: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -67356,7 +70999,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                channel: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -71226,6 +74871,29 @@ export interface operations {
             };
         };
     };
+    WorkspaceAiController_ask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     WorkspaceAiController_generate: {
         parameters: {
             query?: never;
@@ -71395,6 +75063,75 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": components["schemas"]["TranscribeFormDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceAiController_translateJson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TranscribeJsonDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceAiController_translateUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["TranscribeFormDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceAiController_speech: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechDto"];
             };
         };
         responses: {
@@ -71787,6 +75524,453 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AiReasonDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_routing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderRoutingDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_speech: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechSettingsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_intelligence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntelligenceSettingsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_models: {
+        parameters: {
+            query?: {
+                provider?: "OPENROUTER" | "GROQ";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_setPrice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelPriceDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_clearPrice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelRefDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_setCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelCapabilitiesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_workspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_workspacePreference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceProviderPreferenceDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_setWorkspaceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderKeyDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_removeWorkspaceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderReasonDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_disableWorkspaceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderKeyDisabledDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_testWorkspaceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_setKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderKeyDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_removeKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderReasonDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_disableKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderKeyDisabledDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_testKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiProvidersController_resetCircuit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderReasonDto"];
             };
         };
         responses: {
@@ -72392,6 +76576,27 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiControlController_updateModelById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelOverrideByIdDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -73404,11 +77609,66 @@ export interface operations {
             };
         };
     };
+    PlatformAiControlController_controlledPreflight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiControlController_runControlled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControlledTestDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     PlatformAiControlController_tests: {
         parameters: {
             query: {
                 kind: string;
             };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiControlController_auditHistory: {
+        parameters: {
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -74064,6 +78324,2632 @@ export interface operations {
         responses: {
             /** @description REAUTH_REQUIRED: step-up verification needed. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_getModulesOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_activateModule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                moduleKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivateResourceModuleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_deactivateModule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                moduleKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeactivateResourceModuleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_applyPreset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyResourcePresetDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_updateSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateResourceSettingsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_getOnboarding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_saveOnboardingStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveResourceOnboardingStepDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_completeOnboarding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteResourceOnboardingDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_listRecordTypes: {
+        parameters: {
+            query: {
+                includeArchived: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_createRecordType: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRecordTypeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_getRecordType: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_updateRecordType: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRecordTypeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_archiveRecordType: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_restoreRecordType: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_listFields: {
+        parameters: {
+            query: {
+                scopeKind: string;
+                recordTypeId: string;
+                includeArchived: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_createField: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateResourceFieldDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_archiveField: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_updateField: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateResourceFieldDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_reorderFields: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderResourceFieldsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_listSavedViews: {
+        parameters: {
+            query: {
+                scopeKind: string;
+                recordTypeId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_createSavedView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateResourceSavedViewDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_deleteSavedView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                viewId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_detectDuplicates: {
+        parameters: {
+            query: {
+                recordTypeId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_mergeRecords: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeResourceRecordsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_listRecords: {
+        parameters: {
+            query: {
+                recordTypeId: string;
+                status: string;
+                search: string;
+                departmentId: string;
+                ownerUserId: string;
+                page: string;
+                limit: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_createRecord: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateResourceRecordDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_getRecord: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_archiveRecord: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_updateRecord: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateResourceRecordDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_addRelationship: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRecordRelationshipDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_removeRelationship: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                relationshipId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_downloadTemplate: {
+        parameters: {
+            query: {
+                jobType: string;
+                format: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_uploadBulkFile: {
+        parameters: {
+            query: {
+                jobType: string;
+                targetKey: string;
+                idempotencyKey: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_validateBulkJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateBulkImportDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_executeBulkJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExecuteBulkImportDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_rollbackBulkJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_listBulkJobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_getBulkJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ResourcesController_exportRecords: {
+        parameters: {
+            query: {
+                format: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                recordTypeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_listCategories: {
+        parameters: {
+            query: {
+                includeArchived: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_createCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInventoryCategoryDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_updateCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInventoryCategoryDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_archiveCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_listUoms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_createUom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUomDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_upsertConversion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertUomConversionDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_convertQuantity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConvertUomQueryDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_archiveUom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_exportItems: {
+        parameters: {
+            query: {
+                format: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_lookupIdentifier: {
+        parameters: {
+            query: {
+                code: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_listItems: {
+        parameters: {
+            query: {
+                search: string;
+                categoryId: string;
+                classification: string;
+                status: string;
+                page: string;
+                limit: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_createItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInventoryItemDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_getItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_archiveItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_updateItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInventoryItemDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_generateVariants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateVariantsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_upsertIdentifier: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertItemIdentifierDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_deactivateIdentifier: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                identifierId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_getQrPayload: {
+        parameters: {
+            query: {
+                variantId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_upsertItemLocationConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertItemLocationConfigDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_listLocations: {
+        parameters: {
+            query: {
+                includeArchived: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_createLocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateResourceLocationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_getLocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_archiveLocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryController_updateLocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateResourceLocationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_overview: {
+        parameters: {
+            query: {
+                locationId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_listStock: {
+        parameters: {
+            query?: {
+                itemId?: string;
+                locationId?: string;
+                search?: string;
+                status?: "ALL" | "IN_STOCK" | "LOW" | "OUT";
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_itemStock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_movements: {
+        parameters: {
+            query?: {
+                itemId?: string;
+                locationId?: string;
+                transactionType?: string;
+                from?: string;
+                to?: string;
+                /** @description Return transactions with postingSeq lower than this cursor */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_transaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_valuation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_wastage: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_history: {
+        parameters: {
+            query: {
+                asOf: string;
+                itemId: string;
+                locationId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_reconciliation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_resolveScan: {
+        parameters: {
+            query: {
+                code: string;
+                context: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_replenishmentPlan: {
+        parameters: {
+            query: {
+                locationId: string;
+                itemId: string;
+                onlyShortages: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_featureImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                featureKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_opening: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpeningStockDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_receipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockReceiptDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_issue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockIssueDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_adjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockAdjustmentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_conditionChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockConditionChangeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_returns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockReturnDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_reverse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReverseTransactionDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_listReservations: {
+        parameters: {
+            query: {
+                itemId: string;
+                locationId: string;
+                status: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_createReservation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReservationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_getReservation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_releaseReservation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseReservationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_listTransfers: {
+        parameters: {
+            query: {
+                status: string;
+                locationId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_createTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTransferDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_getTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_dispatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferMovementDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_receive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferMovementDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_returnToSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferMovementDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InventoryStockController_cancelTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelTransferDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_list: {
+        parameters: {
+            query?: {
+                taskId?: string;
+                status?: string;
+                /** @description Only my own requests */
+                mine?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMaterialRequestDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_myCustody: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_revise: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviseMaterialRequestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_submit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimpleMaterialCommandDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideMaterialRequestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_reserve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimpleMaterialCommandDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_issue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialLinesCommandDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_acknowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialLinesCommandDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_rejectHandover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialLinesCommandDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_consume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsumeMaterialDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_acceptReturn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReturnMaterialDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    MaterialRequestsController_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimpleMaterialCommandDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    SyncController_capabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    SyncController_submit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncBatchDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    SyncController_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                clientCommandId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TemplatesController_list: {
+        parameters: {
+            query: {
+                search: string;
+                category: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TemplatesController_history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TemplatesController_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TemplatesController_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplatePreviewDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TemplatesController_install: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplateInstallDto"];
+            };
+        };
+        responses: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

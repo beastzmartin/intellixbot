@@ -10,6 +10,7 @@ import {
   UseGuards,
   Res,
   HttpStatus,
+  Header,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
@@ -150,6 +151,7 @@ export class ReportsController {
   }
 
   @Get('shared/:shareToken')
+  @Header('Cache-Control', 'private, no-store')
   @ApiOperation({ summary: 'Open and execute a shared workspace report link (permission verified)' })
   async getSharedReport(
     @Param('workspaceId') workspaceId: string,

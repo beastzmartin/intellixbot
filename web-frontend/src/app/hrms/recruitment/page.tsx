@@ -20,9 +20,11 @@ import { LifecycleStatusBadge, LifecycleSubNav, SectionTabBar } from '@/componen
 import { NativeModalDialog } from '@/components/hrms/PayrollSubNav';
 import { hrmsApi } from '@/lib/api/hrms.api';
 import { hrmsLifecycleApi } from '@/lib/api/hrms-lifecycle.api';
+import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
 export default function HrmsRecruitmentPage() {
+  const { user } = useAuth();
   const { activeWorkspaceId: wsId, hasPermission } = useWorkspace();
   const canManage = hasPermission('hrms.recruitment.manage');
 
@@ -473,20 +475,28 @@ export default function HrmsRecruitmentPage() {
                       <td className="px-3 py-2.5 text-right">
                         {canManage && r.status === 'PENDING_APPROVAL' && (
                           <div className="inline-flex gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => void hrmsLifecycleApi.decideRequisition(wsId!, r.id, { decision: 'APPROVED' }).then(loadAll)}
-                              className="rounded border border-emerald-300 px-2 py-0.5 text-[11px] text-emerald-700 hover:bg-emerald-50"
-                            >
-                              Approve
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void hrmsLifecycleApi.decideRequisition(wsId!, r.id, { decision: 'REJECTED' }).then(loadAll)}
-                              className="rounded border border-rose-300 px-2 py-0.5 text-[11px] text-rose-700 hover:bg-rose-50"
-                            >
-                              Reject
-                            </button>
+                            {r.requestedById !== user?.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void hrmsLifecycleApi.decideRequisition(wsId!, r.id, { decision: 'APPROVED' }).then(loadAll).catch((e: any) => setError(e?.message || 'Failed to approve requisition.'))}
+                                  className="rounded border border-emerald-300 px-2 py-0.5 text-[11px] text-emerald-700 hover:bg-emerald-50"
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void hrmsLifecycleApi.decideRequisition(wsId!, r.id, { decision: 'REJECTED' }).then(loadAll).catch((e: any) => setError(e?.message || 'Failed to reject requisition.'))}
+                                  className="rounded border border-rose-300 px-2 py-0.5 text-[11px] text-rose-700 hover:bg-rose-50"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            ) : (
+                              <span className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800">
+                                Awaiting checker
+                              </span>
+                            )}
                           </div>
                         )}
                       </td>
@@ -680,17 +690,23 @@ export default function HrmsRecruitmentPage() {
                       >
                         PDF
                       </button>
-                      {canManage && ofr.status === 'PENDING_APPROVAL' && (
-                        <button type="button" onClick={() => void hrmsLifecycleApi.actOnOffer(wsId!, ofr.id, { action: 'APPROVE' }).then(loadAll)} className="rounded border border-border px-2 py-0.5 text-[11px]">Approve</button>
+                      {canManage && ['DRAFT', 'PENDING_APPROVAL'].includes(ofr.status) && ofr.createdById !== user?.id && (
+                        <button type="button" onClick={() => void hrmsLifecycleApi.actOnOffer(wsId!, ofr.id, { action: 'APPROVE' }).then(loadAll).catch((e: any) => setError(e?.message || 'Failed to approve offer.'))} className="rounded border border-border px-2 py-0.5 text-[11px]">Approve</button>
                       )}
-                      {canManage && ['DRAFT', 'APPROVED'].includes(ofr.status) && (
-                        <button type="button" onClick={() => void hrmsLifecycleApi.actOnOffer(wsId!, ofr.id, { action: 'SEND' }).then(loadAll)} className="rounded border border-border px-2 py-0.5 text-[11px]">Send</button>
+                      {canManage && ['DRAFT', 'PENDING_APPROVAL'].includes(ofr.status) && ofr.createdById === user?.id && (
+                        <span className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800">Awaiting checker</span>
+                      )}
+                      {canManage && ofr.status === 'APPROVED' && (
+                        <button type="button" onClick={() => void hrmsLifecycleApi.actOnOffer(wsId!, ofr.id, { action: 'SEND' }).then(loadAll).catch((e: any) => setError(e?.message || 'Failed to send offer.'))} className="rounded border border-border px-2 py-0.5 text-[11px]">Send</button>
                       )}
                       {canManage && ofr.status === 'SENT' && (
-                        <>
-                          <button type="button" onClick={() => void hrmsLifecycleApi.actOnOffer(wsId!, ofr.id, { action: 'ACCEPT' }).then(loadAll)} className="rounded border border-emerald-300 px-2 py-0.5 text-[11px] text-emerald-700">Mark accepted</button>
-                          <button type="button" onClick={() => void hrmsLifecycleApi.actOnOffer(wsId!, ofr.id, { action: 'DECLINE' }).then(loadAll)} className="rounded border border-rose-300 px-2 py-0.5 text-[11px] text-rose-700">Declined</button>
-                        </>
+                        <button type="button" onClick={() => void hrmsLifecycleApi.actOnOffer(wsId!, ofr.id, { action: 'ACCEPT' }).then(loadAll).catch((e: any) => setError(e?.message || 'Failed to accept offer.'))} className="rounded border border-emerald-300 px-2 py-0.5 text-[11px] text-emerald-700">Mark accepted</button>
+                      )}
+                      {canManage && ['DRAFT', 'PENDING_APPROVAL', 'SENT'].includes(ofr.status) && (
+                        <button type="button" onClick={() => void hrmsLifecycleApi.actOnOffer(wsId!, ofr.id, { action: 'DECLINE' }).then(loadAll).catch((e: any) => setError(e?.message || 'Failed to decline offer.'))} className="rounded border border-rose-300 px-2 py-0.5 text-[11px] text-rose-700">Declined</button>
+                      )}
+                      {canManage && ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT'].includes(ofr.status) && (
+                        <button type="button" onClick={() => void hrmsLifecycleApi.actOnOffer(wsId!, ofr.id, { action: 'WITHDRAW' }).then(loadAll).catch((e: any) => setError(e?.message || 'Failed to withdraw offer.'))} className="rounded border border-border px-2 py-0.5 text-[11px]">Withdraw</button>
                       )}
                     </div>
                   </div>

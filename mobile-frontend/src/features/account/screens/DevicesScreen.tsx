@@ -13,7 +13,8 @@ import type {SessionRow} from '../../../api/responses';
 import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {IconButton} from '../../../design/components/IconButton';
 import {ScreenState} from '../../../design/components/ScreenState';
-import {sessionEntryPoints} from '../../../session';
+import {outboxQueue} from '../../../infrastructure/offline/outboxQueue';
+import {sessionEntryPoints, sessionManager} from '../../../session';
 import {loadSessions, revokeOtherSessions, revokeSession} from '../api';
 import {useAction, useResource} from '../hooks';
 import {describeSession, formatWhen, METHOD_LABEL} from '../logic';
@@ -54,13 +55,19 @@ export function DevicesScreen(): React.JSX.Element {
   const confirm = (title: string, message: string, button: string, run: () => void): void =>
     setConfirmState({title, message, button, run});
 
-  const signOutCurrent = (): void =>
+  const signOutCurrent = (): void => {
+    const sessState = sessionManager.getState();
+    const uid = sessState.status === 'ready' ? sessState.identity.userId : null;
+    const pendingCount = uid != null ? outboxQueue.getPendingForAccountCount(uid) : 0;
     confirm(
       'Sign out of this device?',
-      'This device’s session ends and its local data is cleared. Other devices stay signed in.',
+      pendingCount > 0
+        ? `Warning: You have ${pendingCount} unsynchronized offline action(s) on this device. Signing out will clear your local offline data on this device.`
+        : 'This device’s session ends and its local data is cleared. Other devices stay signed in.',
       'Sign out',
       () => void sessionEntryPoints.endSession({revokeServer: true}),
     );
+  };
 
   const signOutOne = (s: SessionRow): void => {
     const view = describeSession(s);

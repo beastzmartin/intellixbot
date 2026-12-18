@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Loader2, MapPin, PenLine, Trash2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { tasksApi } from '@/lib/api/tasks.api';
+import { formatFileUploadError, validateClientFileForUpload } from '@/lib/files/uploadValidation';
 import {
   distanceMeters,
   type EvidenceDraft,
@@ -37,12 +38,17 @@ export function EvidenceCapture({ taskId, rules, value, onChange, onBusyChange }
   useEffect(() => onBusyChange?.(Boolean(busy)), [busy, onBusyChange]);
 
   const upload = async (file: File, label: string) => {
+    const check = validateClientFileForUpload(file);
+    if (!check.valid) {
+      setError(check.message || 'Invalid evidence file.');
+      return null;
+    }
     setBusy(label);
     setError(null);
     try {
       return await tasksApi.uploadTaskAttachment(taskId, file, { fileName: file.name });
     } catch (e: any) {
-      setError(e?.message || 'Upload failed.');
+      setError(formatFileUploadError(e, 'Upload failed.'));
       return null;
     } finally {
       setBusy(null);

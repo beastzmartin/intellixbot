@@ -116,7 +116,7 @@ export class LoginService {
 
   private async shouldRequirePhoneVerification(user: User): Promise<boolean> {
     if (user.phoneVerifiedAt) return false;
-    if (['EXTERNAL_CLIENT', 'GUEST'].includes(user.accountType || '')) return false;
+    if (['EXTERNAL_CLIENT', 'GUEST', 'PROJECT_COLLABORATOR'].includes(user.accountType || '')) return false;
     const raw = await this.settings?.get('auth.security.requirePhoneVerification').catch(() => true);
     return raw !== false;
   }

@@ -2,6 +2,7 @@ import {
   IsArray,
   IsBoolean,
   IsEmail,
+  IsIn,
   IsInt,
   IsNumber,
   IsObject,
@@ -32,11 +33,14 @@ export class CreateJobRequisitionDto {
   @IsOptional() @IsString() hiringManagerEmployeeId?: string;
   @IsOptional() @IsString() @MaxLength(4000) justification?: string;
   @IsOptional() @IsBoolean() submitForApproval?: boolean;
+  @IsOptional() @IsString() @MaxLength(120) idempotencyKey?: string;
 }
 
 export class DecideRequisitionDto {
-  @IsString() decision!: 'APPROVED' | 'REJECTED' | 'CLOSED';
+  @IsIn(['APPROVED', 'REJECTED', 'CLOSED']) decision!: 'APPROVED' | 'REJECTED' | 'CLOSED';
   @IsOptional() @IsString() @MaxLength(1000) comment?: string;
+  @IsOptional() @IsString() @MaxLength(128) expectedReviewHash?: string;
+  @IsOptional() @IsString() @MaxLength(120) idempotencyKey?: string;
 }
 
 export class CreateJobOpeningDto {
@@ -126,11 +130,16 @@ export class CreateCandidateOfferDto {
   @IsOptional() @IsObject() salaryBreakdownJson?: Record<string, unknown>;
   @IsOptional() @IsString() @MaxLength(20000) letterContent?: string;
   @IsOptional() @IsBoolean() submitForApproval?: boolean;
+  @IsOptional() @IsString() @MaxLength(120) idempotencyKey?: string;
 }
 
 export class OfferStatusActionDto {
-  @IsString() action!: 'APPROVE' | 'SEND' | 'ACCEPT' | 'DECLINE' | 'EXPIRE';
+  @IsIn(['APPROVE', 'SEND', 'ACCEPT', 'DECLINE', 'EXPIRE', 'WITHDRAW'])
+  action!: 'APPROVE' | 'SEND' | 'ACCEPT' | 'DECLINE' | 'EXPIRE' | 'WITHDRAW';
   @IsOptional() @IsString() @MaxLength(1000) reason?: string;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) expectedAnnualCtc?: number;
+  @IsOptional() @IsString() @MaxLength(128) expectedReviewHash?: string;
+  @IsOptional() @IsString() @MaxLength(120) idempotencyKey?: string;
 }
 
 export class ConvertCandidateToEmployeeDto {
@@ -143,6 +152,7 @@ export class ConvertCandidateToEmployeeDto {
   @IsOptional() @IsString() primaryManagerEmployeeId?: string;
   @IsOptional() @IsBoolean() autoStartOnboarding?: boolean;
   @IsOptional() @IsString() onboardingTemplateId?: string;
+  @IsOptional() @IsString() @MaxLength(120) idempotencyKey?: string;
 }
 
 export class PublicCareerApplyDto {
@@ -156,6 +166,7 @@ export class PublicCareerApplyDto {
   @IsOptional() @IsString() @MaxLength(500) portfolioUrl?: string;
   @IsOptional() @IsString() @MaxLength(2000) coverNote?: string;
   @IsOptional() @IsString() answersJson?: string;
+  @IsOptional() @IsString() @MaxLength(120) idempotencyKey?: string;
 }
 
 export class HrmsAiDraftDto {
@@ -298,6 +309,19 @@ export class SubmitPerformanceRecommendationDto {
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) proposedIncrementPct?: number;
   @IsOptional() @IsString() effectiveDate?: string;
   @IsString() @MaxLength(3000) justification!: string;
+  @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
+}
+
+export class DecidePerformanceRecommendationDto {
+  @IsIn(['APPROVED', 'REJECTED']) decision!: 'APPROVED' | 'REJECTED';
+  @IsOptional() @IsString() @MaxLength(500) comment?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) expectedCycleVersion?: number;
+  @IsOptional() @IsString() @MaxLength(128) expectedReviewHash?: string;
+  @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
+}
+
+export class WithdrawPerformanceRecommendationDto {
+  @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }
 
 export class AcknowledgeReviewDto {
@@ -481,13 +505,16 @@ export class InitiateOffboardingDto {
   @IsOptional() @IsString() reasonCategory?: string;
   @IsOptional() @IsString() @MaxLength(3000) reasonDetails?: string;
   @IsOptional() @IsBoolean() submitForApproval?: boolean;
+  @IsOptional() @IsString() @MaxLength(120) idempotencyKey?: string;
 }
 
 export class ApproveOffboardingDto {
-  @IsString() decision!: 'APPROVE' | 'REJECT' | 'WITHDRAW';
+  @IsIn(['APPROVE', 'REJECT', 'WITHDRAW']) decision!: 'APPROVE' | 'REJECT' | 'WITHDRAW';
   @IsOptional() @IsString() approvedLastWorkingDate?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(365) noticeBuyoutDays?: number;
   @IsOptional() @IsString() @MaxLength(1000) comment?: string;
+  @IsOptional() @IsString() @MaxLength(128) expectedReviewHash?: string;
+  @IsOptional() @IsString() @MaxLength(120) idempotencyKey?: string;
 }
 
 export class UpdateClearanceItemDto {

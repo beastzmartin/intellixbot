@@ -1,5 +1,4 @@
-import { apiClient, getAccessToken } from './client';
-import { API_CONFIG } from './config';
+import { apiClient, apiDownloadBlob, triggerBrowserBlobDownload } from './client';
 import type { MyWorkplaceFeatureKey, MyWorkplaceWorkspaceConfig } from '../workspace/my-workplace-access';
 
 export interface MyWorkplaceOverviewResponse {
@@ -51,27 +50,8 @@ export interface MyWorkplaceConfigResponse {
 }
 
 async function downloadBinary(path: string, fallbackFilename: string): Promise<void> {
-  const token = getAccessToken();
-  const baseUrl = API_CONFIG.baseUrl;
-  const res = await fetch(`${baseUrl}${path}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    credentials: 'include',
-  });
-  if (!res.ok) {
-    throw new Error(`Unable to download file (${res.status}).`);
-  }
-  const blob = await res.blob();
-  const disposition = res.headers.get('content-disposition') || '';
-  const match = disposition.match(/filename="?([^"]+)"?/i);
-  const fileName = match?.[1] ? decodeURIComponent(match[1]) : fallbackFilename;
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const { blob, filename } = await apiDownloadBlob(path, { timeoutMs: 60_000 });
+  triggerBrowserBlobDownload(blob, filename || fallbackFilename);
 }
 
 export const myWorkplaceApi = {

@@ -354,7 +354,7 @@ export class ChallengeService {
       c.status === 'ATTEMPTS_EXCEEDED' ||
       !(await this.repo.spendChallengeAttempt(c.id, c.maxAttempts))
     ) {
-      throw this.attemptsExceeded();
+      throw await this.closedWhileVerifying(c.id, this.attemptsExceeded());
     }
     if (!this.otpCrypto.verifyOtpHash(c.id, identifier, c.purpose, otp, c.otpHash)) {
       const remaining = c.maxAttempts - (c.attemptCount + 1);
@@ -377,12 +377,34 @@ export class ChallengeService {
       });
     }
     if (!(await this.repo.consumeChallenge(c.id))) {
-      throw new BadRequestException({
+      throw await this.closedWhileVerifying(
+        c.id,
+        new BadRequestException({
+          code: 'OTP_ALREADY_USED',
+          message: 'This code has already been used. Please request a new one.',
+        }),
+      );
+    }
+    return { ...c, identifier };
+  }
+
+  /**
+   * PHX-017 (C03): a resend or a parallel sign-in can close a code after verify() read it. The atomic updates
+   * already refuse it; this only tells the person what actually happened.
+   */
+  private async closedWhileVerifying(
+    id: string,
+    otherwise: BadRequestException,
+  ): Promise<BadRequestException> {
+    const now = await this.repo.findChallenge(id).catch(() => null);
+    if (now?.status === 'INVALIDATED' || now?.status === 'FAILED') return this.replacedChallenge();
+    if (now?.status === 'CONSUMED') {
+      return new BadRequestException({
         code: 'OTP_ALREADY_USED',
         message: 'This code has already been used. Please request a new one.',
       });
     }
-    return { ...c, identifier };
+    return otherwise;
   }
 
   private attemptsExceeded(): BadRequestException {

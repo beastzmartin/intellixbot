@@ -56,11 +56,47 @@ export async function lockSignOff(tx: Tx, t: SignOffTarget): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`client-approval:${t.projectId}:${t.entityType}:${t.entityId}`}, 0))`;
 }
 
-/** Writes what the clients said together onto the task or milestone. Call it in the same transaction, after `lockSignOff`. */
+/**
+ * PHX-022: the completion cycle a question about a task belongs to. `null` for anything that is not a task, which has
+ * no cycles. Call it after `lockSignOff`, so that a reopen cannot start the next cycle in between.
+ */
+export async function currentCycle(tx: Tx, t: SignOffTarget): Promise<number | null> {
+  if (t.entityType !== 'TASK') return null;
+  const task = await tx.task.findFirst({
+    where: { id: t.entityId, projectId: t.projectId },
+    select: { completionCycle: true },
+  });
+  return task ? (task.completionCycle ?? 1) : null;
+}
+
+/** Rows that speak about `cycle`. Rows from before the column carry no cycle and count as cycle 1 only. */
+export const inCycle = (cycle: number | null): Prisma.ClientApprovalWhereInput =>
+  cycle === null
+    ? {}
+    : cycle === 1
+      ? { OR: [{ completionCycle: 1 }, { completionCycle: null }] }
+      : { completionCycle: cycle };
+
+/** Whether one row speaks about `cycle`; the same rule as `inCycle`. */
+export const isOfCycle = (
+  row: { completionCycle?: number | null },
+  cycle: number | null,
+): boolean => cycle === null || (row.completionCycle ?? 1) === cycle;
+
+/**
+ * Writes what the clients said together onto the task or milestone. Call it in the same transaction, after `lockSignOff`.
+ * For a task only the answers about its current completion cycle count: a reopened task is signed off again.
+ */
 export async function refreshSignOff(tx: Tx, t: SignOffTarget): Promise<string | null> {
   if (t.entityType !== 'TASK' && t.entityType !== 'MILESTONE') return null;
+  const cycle = await currentCycle(tx, t);
   const all = await tx.clientApproval.findMany({
-    where: { projectId: t.projectId, entityType: t.entityType, entityId: t.entityId },
+    where: {
+      projectId: t.projectId,
+      entityType: t.entityType,
+      entityId: t.entityId,
+      ...inCycle(cycle),
+    },
     select: { clientId: true, status: true, approvalStageId: true, reviewedByUserId: true, reviewedAt: true, requestedAt: true },
     orderBy: { requestedAt: 'desc' },
   });

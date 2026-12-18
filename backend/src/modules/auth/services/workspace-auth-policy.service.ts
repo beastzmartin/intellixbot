@@ -1,9 +1,32 @@
 import { ForbiddenException, Injectable, Optional } from '@nestjs/common';
 import { Session, User, WorkspaceAuthPolicy } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
-import { LOGIN_METHODS, LoginMethod } from '../auth.constants';
+import {
+  ORG_INHERITED_WORKSPACE_CAPABILITY_SET,
+  PermissionScope,
+} from '../../rbac/constants/permissions.constant';
+import {
+  LOGIN_METHODS,
+  LoginMethod,
+  PRIVILEGED_PERMISSION_KEYS,
+  PRIVILEGED_ROLE_KEYS,
+  PrivilegedRoleContext,
+  hasPrivilegedPermissions,
+  isPrivilegedRoleKey,
+} from '../auth.constants';
 import { requestAuthContext } from '../request-auth-context';
 import { AuthRepository } from './auth-repository.service';
+
+export { PRIVILEGED_PERMISSION_KEYS, PRIVILEGED_ROLE_KEYS };
+export type { PrivilegedRoleContext };
+
+export interface ActorPolicyContext {
+  hasAccess: boolean;
+  privileged: boolean;
+  memberMethods: LoginMethod[] | null;
+  rawAllowedLoginMethods: string | null;
+  workspaceType?: string | null;
+}
 
 export interface PolicyRequirement {
   code:
@@ -40,20 +63,18 @@ export const DEFAULT_POLICY: PolicyView = {
   guestAccessDays: null,
 };
 
-const PRIVILEGED_ROLES = new Set([
-  'OWNER',
-  'ADMIN',
-  'MANAGER',
-  'DEPARTMENT_HEAD',
-  'PROJECT_MANAGER',
-  'HR_MANAGER',
-]);
 const CACHE_TTL_MS = 5_000;
 
 function parseMethods(raw: string | null): LoginMethod[] | null {
   if (!raw) return null;
-  const list = JSON.parse(raw) as string[];
-  return list.filter((m): m is LoginMethod => LOGIN_METHODS.includes(m as LoginMethod));
+  try {
+    const list = JSON.parse(raw) as string[];
+    return Array.isArray(list)
+      ? list.filter((m): m is LoginMethod => LOGIN_METHODS.includes(m as LoginMethod))
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -176,8 +197,200 @@ export class WorkspaceAuthPolicyService {
     );
   }
 
-  static isPrivilegedRole(isOwner: boolean, roleKey?: string | null): boolean {
-    return isOwner || PRIVILEGED_ROLES.has((roleKey || '').toUpperCase());
+  static parseMethods(raw: string | null | undefined): LoginMethod[] | null {
+    return parseMethods(raw || null);
+  }
+
+  static hasPrivilegedPermissions(permissionKeys?: Iterable<string> | null): boolean {
+    return hasPrivilegedPermissions(permissionKeys);
+  }
+
+  static isPrivilegedRole(
+    isOwner: boolean,
+    roleKey?: string | null,
+    context?: PrivilegedRoleContext,
+  ): boolean {
+    return isPrivilegedRoleKey(isOwner, roleKey, context);
+  }
+
+  /**
+   * Resolves active workspace access, privilege status (including HR/payroll/managerial roles,
+   * custom roles with sensitive permissions, and active ORG_INHERITED admins), and member login method limits.
+   */
+  async resolveActorPolicyContext(actorId: string, workspaceId: string): Promise<ActorPolicyContext> {
+    if (typeof this.prisma?.workspace?.findUnique !== 'function') {
+      return {
+        hasAccess: false,
+        privileged: false,
+        memberMethods: null,
+        rawAllowedLoginMethods: null,
+        workspaceType: null,
+      };
+    }
+
+    const now = new Date();
+    const ws = await this.prisma.workspace
+      .findUnique({
+        where: { id: workspaceId },
+        select: {
+          ownerId: true,
+          organizationId: true,
+          visibility: true,
+          type: true,
+          status: true,
+          deletedAt: true,
+          members: {
+            where: { userId: actorId },
+            select: {
+              status: true,
+              expiresAt: true,
+              allowedLoginMethods: true,
+              role: {
+                select: {
+                  key: true,
+                  permissions: {
+                    where: { granted: true, scope: { not: PermissionScope.NO_ACCESS } },
+                    select: { permission: { select: { key: true } } },
+                  },
+                },
+              },
+              permissionOverrides: {
+                select: { effect: true, scope: true, permission: { select: { key: true } } },
+              },
+            },
+          },
+        },
+      })
+      .catch(() => null);
+
+    if (!ws || ws.deletedAt || ws.status === 'DELETED') {
+      return {
+        hasAccess: false,
+        privileged: false,
+        memberMethods: null,
+        rawAllowedLoginMethods: null,
+        workspaceType: null,
+      };
+    }
+
+    const isPersonal = (ws.type || '').toUpperCase() === 'PERSONAL';
+    const isOwner = ws.ownerId === actorId;
+    if (isPersonal && !isOwner) {
+      return {
+        hasAccess: false,
+        privileged: false,
+        memberMethods: null,
+        rawAllowedLoginMethods: null,
+        workspaceType: ws.type,
+      };
+    }
+
+    const memberRaw = ws.members?.[0];
+    if (memberRaw) {
+      const expired = memberRaw.expiresAt && new Date(memberRaw.expiresAt) <= now;
+      if ((memberRaw.status && memberRaw.status !== 'ACTIVE') || expired) {
+        return {
+          hasAccess: false,
+          privileged: false,
+          memberMethods: null,
+          rawAllowedLoginMethods: null,
+          workspaceType: ws.type,
+        };
+      }
+    }
+    const member = memberRaw;
+    const grantedKeys = new Set<string>();
+    for (const rp of member?.role?.permissions || []) {
+      if (rp?.permission?.key) grantedKeys.add(rp.permission.key);
+    }
+
+    let orgAccess = false;
+    let isOrgOwner = false;
+    let orgRoleKey: string | null = null;
+    if (
+      ws.organizationId &&
+      !isPersonal &&
+      (Boolean(member) || ws.visibility !== 'PRIVATE') &&
+      typeof (this.prisma as any).organization?.findUnique === 'function'
+    ) {
+      const org = await (this.prisma as any).organization
+        .findUnique({
+          where: { id: ws.organizationId },
+          select: {
+            ownerId: true,
+            status: true,
+            deletedAt: true,
+            members: {
+              where: { userId: actorId, status: 'ACTIVE' },
+              select: {
+                role: {
+                  select: {
+                    key: true,
+                    permissions: {
+                      where: { granted: true, scope: { not: PermissionScope.NO_ACCESS } },
+                      select: { permission: { select: { key: true } } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        })
+        .catch(() => null);
+
+      if (org && !org.deletedAt && ['SUSPENDED', 'DELETED'].includes(org.status)) {
+        return {
+          hasAccess: false,
+          privileged: false,
+          memberMethods: null,
+          rawAllowedLoginMethods: null,
+          workspaceType: ws.type,
+        };
+      }
+
+      if (org && !org.deletedAt && org.status === 'ACTIVE') {
+        if (org.ownerId === actorId) {
+          isOrgOwner = true;
+          orgAccess = true;
+          for (const k of ORG_INHERITED_WORKSPACE_CAPABILITY_SET) grantedKeys.add(k);
+        } else {
+          const orgMember = org.members?.[0];
+          if (orgMember?.role) {
+            orgRoleKey = orgMember.role.key || null;
+            for (const rp of orgMember.role.permissions || []) {
+              const key = rp?.permission?.key;
+              if (key && ORG_INHERITED_WORKSPACE_CAPABILITY_SET.has(key)) {
+                orgAccess = true;
+                grantedKeys.add(key);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (const ov of member?.permissionOverrides || []) {
+      const key = ov?.permission?.key;
+      if (!key) continue;
+      if (ov.effect === 'DENY' || ov.scope === PermissionScope.NO_ACCESS) {
+        grantedKeys.delete(key);
+      } else if (ov.effect === 'ALLOW') {
+        grantedKeys.add(key);
+      }
+    }
+
+    const rawAllowedLoginMethods = member?.allowedLoginMethods || null;
+    return {
+      hasAccess: Boolean(isOwner || member || orgAccess),
+      privileged: WorkspaceAuthPolicyService.isPrivilegedRole(isOwner, member?.role?.key, {
+        grantedPermissionKeys: grantedKeys,
+        isOrgOwner,
+        orgRoleKey,
+      }),
+      memberMethods: parseMethods(rawAllowedLoginMethods),
+      rawAllowedLoginMethods,
+      workspaceType: ws.type,
+    };
   }
 
   /** Resolves privilege itself; used where membership has not already been loaded. */
@@ -187,27 +400,12 @@ export class WorkspaceAuthPolicyService {
     // A platform administrator signed in as the user proved MFA on their own admin account; the
     // workspace's sign-in requirements are about the member's own credentials.
     if ((authCtx as { session?: { impersonatorId?: string | null } }).session?.impersonatorId) return;
-    const ws = await this.prisma?.workspace
-      ?.findUnique({
-        where: { id: workspaceId },
-        select: {
-          ownerId: true,
-          members: {
-            where: { userId: actorId, status: 'ACTIVE' },
-            select: { allowedLoginMethods: true, role: { select: { key: true } } },
-          },
-        },
-      })
-      .catch(() => null);
-    const privileged = WorkspaceAuthPolicyService.isPrivilegedRole(
-      ws?.ownerId === actorId,
-      ws?.members?.[0]?.role?.key,
-    );
+    const ctx = await this.resolveActorPolicyContext(actorId, workspaceId);
     const unmet = await this.unmetForActor(
       actorId,
       workspaceId,
-      privileged,
-      ws?.members?.[0]?.allowedLoginMethods,
+      ctx.privileged,
+      ctx.rawAllowedLoginMethods,
     );
     if (unmet.length) throw WorkspaceAuthPolicyService.error(workspaceId, unmet);
   }

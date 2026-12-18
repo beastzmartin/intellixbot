@@ -267,11 +267,16 @@ export class AuthService {
   ): Promise<{ user: User; created: boolean }> {
     const existing = await this.repo.findUserByPhone(phone);
     if (existing) {
-      if (existing.phoneVerifiedAt) return { user: existing, created: false };
-      return {
-        user: await this.repo.updateUser(existing.id, { phoneVerifiedAt: new Date() }),
-        created: false,
-      };
+      if (existing.deletedAt || !['ACTIVE', 'PENDING_ACTIVATION'].includes(existing.status)) {
+        this.login.assertAccountActive(existing);
+      }
+      if (existing.status === 'ACTIVE') {
+        if (existing.phoneVerifiedAt) return { user: existing, created: false };
+        return {
+          user: await this.repo.updateUser(existing.id, { phoneVerifiedAt: new Date() }),
+          created: false,
+        };
+      }
     }
     return this.createAccount(
       { phoneNumber: phone, phoneVerifiedAt: new Date(), ...defaults },
@@ -299,14 +304,14 @@ export class AuthService {
     },
   ): Promise<{ user: User; created: boolean }> {
     try {
-      const pending = data.email
-        ? await this.repo.claimPendingAccount('EMAIL', data.email, data)
-        : data.phoneNumber
-          ? await this.repo.claimPendingAccount('WHATSAPP', data.phoneNumber, data)
-          : null;
+      const pending = await this.repo.claimOrActivatePendingAccount({
+        verifiedEmail: data.email || null,
+        verifiedPhone: data.phoneNumber || null,
+        profile: data,
+        passwordHash: extras.passwordHash,
+        oauth: extras.oauth,
+      });
       if (pending) {
-        if (extras.passwordHash) await this.repo.setPassword(pending.id, extras.passwordHash);
-        if (extras.oauth) await this.repo.linkOAuth(pending.id, extras.oauth);
         await this.events.record(pending.id, SecurityEventType.ACCOUNT_CREATED, meta);
         return { user: pending, created: true };
       }
@@ -810,6 +815,10 @@ export class AuthService {
     let accountAlreadyExisted = false;
 
     if (existingPhoneOwner) {
+      // Never mutate or reactivate suspended, disabled, banned, or deleted accounts.
+      if (!['ACTIVE', 'PENDING_ACTIVATION'].includes(existingPhoneOwner.status) || existingPhoneOwner.deletedAt) {
+        this.login.assertAccountActive(existingPhoneOwner);
+      }
       if (
         existingPhoneOwner.email &&
         existingPhoneOwner.emailVerifiedAt &&
@@ -837,54 +846,97 @@ export class AuthService {
       }
       if (!(await this.repo.consumeTicket(ticket.id))) throw expired();
 
-      if (verifiedEmail && !existingPhoneOwner.emailVerifiedAt) {
-        const emailOther = await this.repo.findUserByVerifiedEmail(verifiedEmail);
-        if (emailOther && emailOther.id !== existingPhoneOwner.id) {
-          throw new ConflictException({
-            code: 'IDENTIFIER_BELONGS_TO_ANOTHER_ACCOUNT',
-            message: 'Another account already holds this verified email address.',
-          });
+      if (existingPhoneOwner.status === 'PENDING_ACTIVATION') {
+        const activated = await this.repo.claimOrActivatePendingAccount({
+          existingPendingUserId: existingPhoneOwner.id,
+          verifiedEmail: verifiedEmail || null,
+          verifiedPhone,
+          profile: {
+            displayName,
+            avatarUrl: payload.avatarUrl || null,
+            termsAcceptedAt: payload.termsAcceptedAt ? new Date(payload.termsAcceptedAt) : now,
+          },
+          passwordHash,
+          oauth: payload.oauth ? { ...payload.oauth, email: verifiedEmail || payload.oauth.email } : undefined,
+        });
+        if (!activated) {
+          this.login.assertAccountActive((await this.repo.findUserById(existingPhoneOwner.id)) || existingPhoneOwner);
+          throw expired();
         }
-        await this.repo.assignIdentifier(existingPhoneOwner.id, 'EMAIL', verifiedEmail);
-        await this.repo.upsertAuthMethod(existingPhoneOwner.id, LoginMethod.EMAIL_OTP, {
-          enabled: true,
-        });
-      }
-      if (passwordHash && !(await this.repo.getPassword(existingPhoneOwner.id))) {
-        await this.repo.setPassword(existingPhoneOwner.id, passwordHash);
-        await this.repo.upsertAuthMethod(existingPhoneOwner.id, LoginMethod.PASSWORD, {
-          enabled: true,
-        });
-      }
-      if (payload.oauth) {
-        const existingOAuth = await this.repo.findOAuth(
-          payload.oauth.provider,
-          payload.oauth.providerAccountId,
-        );
-        if (!existingOAuth) {
-          const userOAuth = await this.repo.listOAuth(existingPhoneOwner.id);
-          if (!userOAuth.some((o) => o.provider === payload.oauth!.provider)) {
-            await this.repo.linkOAuth(existingPhoneOwner.id, payload.oauth);
-            await this.repo.upsertAuthMethod(existingPhoneOwner.id, LoginMethod.GOOGLE, {
-              enabled: true,
+        user = activated;
+        created = true;
+        accountAlreadyExisted = false;
+        await Promise.all([
+          this.repo.upsertAuthMethod(user.id, LoginMethod.WHATSAPP_OTP, { enabled: true }),
+          ...(verifiedEmail
+            ? [this.repo.upsertAuthMethod(user.id, LoginMethod.EMAIL_OTP, { enabled: true })]
+            : []),
+          ...(passwordHash
+            ? [this.repo.upsertAuthMethod(user.id, LoginMethod.PASSWORD, { enabled: true })]
+            : []),
+          ...(payload.oauth
+            ? [this.repo.upsertAuthMethod(user.id, LoginMethod.GOOGLE, { enabled: true })]
+            : []),
+        ]);
+      } else {
+        if (verifiedEmail && !existingPhoneOwner.emailVerifiedAt) {
+          const emailOther = await this.repo.findUserByVerifiedEmail(verifiedEmail);
+          if (emailOther && emailOther.id !== existingPhoneOwner.id) {
+            throw new ConflictException({
+              code: 'IDENTIFIER_BELONGS_TO_ANOTHER_ACCOUNT',
+              message: 'Another account already holds this verified email address.',
             });
           }
+          await this.repo.assignIdentifier(existingPhoneOwner.id, 'EMAIL', verifiedEmail);
+          await this.repo.upsertAuthMethod(existingPhoneOwner.id, LoginMethod.EMAIL_OTP, {
+            enabled: true,
+          });
         }
+        if (passwordHash && !(await this.repo.getPassword(existingPhoneOwner.id))) {
+          await this.repo.setPassword(existingPhoneOwner.id, passwordHash);
+          await this.repo.upsertAuthMethod(existingPhoneOwner.id, LoginMethod.PASSWORD, {
+            enabled: true,
+          });
+        }
+        if (payload.oauth) {
+          const existingOAuth = await this.repo.findOAuth(
+            payload.oauth.provider,
+            payload.oauth.providerAccountId,
+          );
+          if (existingOAuth && existingOAuth.userId !== existingPhoneOwner.id) {
+            throw new ConflictException({
+              code: 'GOOGLE_ALREADY_LINKED',
+              message: 'This Google account is connected to a different account.',
+            });
+          }
+          if (!existingOAuth) {
+            const userOAuth = await this.repo.listOAuth(existingPhoneOwner.id);
+            if (!userOAuth.some((o) => o.provider === payload.oauth!.provider)) {
+              await this.repo.linkOAuth(existingPhoneOwner.id, payload.oauth);
+              await this.repo.upsertAuthMethod(existingPhoneOwner.id, LoginMethod.GOOGLE, {
+                enabled: true,
+              });
+            }
+          }
+        }
+        user = await this.repo.updateUser(existingPhoneOwner.id, {
+          ...(!existingPhoneOwner.phoneVerifiedAt ? { phoneVerifiedAt: now } : {}),
+          ...(!existingPhoneOwner.displayName ? { displayName } : {}),
+          ...(!existingPhoneOwner.avatarUrl && payload.avatarUrl
+            ? { avatarUrl: payload.avatarUrl }
+            : {}),
+          ...(!existingPhoneOwner.termsAcceptedAt ? { termsAcceptedAt: now } : {}),
+        });
+        await this.repo.upsertAuthMethod(user.id, LoginMethod.WHATSAPP_OTP, { enabled: true });
+        accountAlreadyExisted = true;
       }
-      user = await this.repo.updateUser(existingPhoneOwner.id, {
-        ...(!existingPhoneOwner.phoneVerifiedAt ? { phoneVerifiedAt: now } : {}),
-        ...(!existingPhoneOwner.displayName ? { displayName } : {}),
-        ...(!existingPhoneOwner.avatarUrl && payload.avatarUrl
-          ? { avatarUrl: payload.avatarUrl }
-          : {}),
-        ...(!existingPhoneOwner.termsAcceptedAt ? { termsAcceptedAt: now } : {}),
-      });
-      await this.repo.upsertAuthMethod(user.id, LoginMethod.WHATSAPP_OTP, { enabled: true });
-      accountAlreadyExisted = true;
     } else {
       if (verifiedEmail) {
         const existingEmailOwner = await this.repo.findUserByVerifiedEmail(verifiedEmail);
-        if (existingEmailOwner && existingEmailOwner.status !== 'PENDING_ACTIVATION') {
+        if (existingEmailOwner && (existingEmailOwner.deletedAt || existingEmailOwner.status !== 'PENDING_ACTIVATION')) {
+          if (existingEmailOwner.deletedAt || existingEmailOwner.status !== 'ACTIVE') {
+            this.login.assertAccountActive(existingEmailOwner);
+          }
           throw new ConflictException({
             code: 'ACCOUNT_EXISTS_LINK_REQUIRED',
             message:
@@ -1062,7 +1114,14 @@ export class AuthService {
     passwordHash?: string,
   ): Promise<{ user: User; created: boolean }> {
     const existing = await this.repo.findUserByVerifiedEmail(email);
-    if (existing) return { user: existing, created: false };
+    if (existing) {
+      if (existing.deletedAt || !['ACTIVE', 'PENDING_ACTIVATION'].includes(existing.status)) {
+        this.login.assertAccountActive(existing);
+      }
+      if (existing.status === 'ACTIVE') {
+        return { user: existing, created: false };
+      }
+    }
     return this.createAccount({ email, emailVerifiedAt: new Date(), ...profile }, meta, {
       passwordHash,
       refind: () => this.repo.findUserByVerifiedEmail(email),
@@ -1130,8 +1189,13 @@ export class AuthService {
     if (!(await this.repo.consumeTicket(ticket.id))) throw expired();
 
     const existing = await this.repo.findUserByVerifiedEmail(email);
-    const { user, created } = existing
-      ? { user: existing, created: false }
+    if (existing && (existing.deletedAt || existing.status !== 'PENDING_ACTIVATION')) {
+      this.login.assertAccountActive(existing);
+    }
+    const activeExisting =
+      existing && !existing.deletedAt && existing.status !== 'PENDING_ACTIVATION' ? existing : null;
+    const { user, created } = activeExisting
+      ? { user: activeExisting, created: false }
       : await this.createAccount(
           {
             email,

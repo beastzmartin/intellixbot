@@ -267,9 +267,12 @@ describe('Task Security Hardening Unit Tests', () => {
         taskActivity: { create: jest.fn().mockResolvedValue({}) },
         checklistItem: {
           findUnique: jest.fn().mockResolvedValue(itemAssignedToOther),
+          findUniqueOrThrow: jest.fn().mockResolvedValue(itemAssignedToOther),
           update: jest.fn().mockResolvedValue({ ...itemAssignedToOther, isCompleted: true }),
         },
         checklistItemSubmission: {
+          // Phase 04: the newest submission is read under the item lock (no earlier one here)
+          findFirst: jest.fn().mockResolvedValue(null),
           count: jest.fn().mockResolvedValue(0),
           create: jest.fn().mockResolvedValue({ id: 'sub-1', status: 'SUBMITTED' }),
         },

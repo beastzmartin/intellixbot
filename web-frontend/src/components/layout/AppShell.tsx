@@ -14,6 +14,10 @@ import { CommandPalette } from './CommandPalette';
 // Heavy dialogs load only when opened, so every page starts faster.
 const QuickCreateTaskModal = dynamic(() => import('@/components/tasks/QuickCreateTaskModal').then((m) => m.QuickCreateTaskModal), { ssr: false });
 const AddPersonModal = dynamic(() => import('@/components/people/AddPersonModal').then((m) => m.AddPersonModal), { ssr: false });
+const WorkspaceAiAssistantDrawer = dynamic(
+  () => import('@/components/ai/WorkspaceAiAssistantDrawer').then((m) => m.WorkspaceAiAssistantDrawer),
+  { ssr: false },
+);
 import { PlatformBanners } from '@/components/saas/PlatformBanners';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
@@ -44,6 +48,7 @@ function NavFrame({ children }: { children: React.ReactNode }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
+  const [aiAssistantOpen, setAiAssistantOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
 
   const contextSettled =
@@ -59,6 +64,11 @@ function NavFrame({ children }: { children: React.ReactNode }) {
     isModuleEnabled('tasks') &&
     hasPermission('task.create');
   const canUseAiTask = canQuickCreateTask && hasPermission('ai.use');
+  const canUseAiAssistant =
+    contextSettled &&
+    !isExternalClientOnly &&
+    Boolean(activeWorkspaceId) &&
+    hasPermission('ai.use');
   const canInvite =
     contextSettled &&
     !isExternalClientOnly &&
@@ -135,6 +145,9 @@ function NavFrame({ children }: { children: React.ReactNode }) {
           onOpenQuickCreate={() => {
             if (canQuickCreateTask) setQuickCreateOpen(true);
           }}
+          onOpenAiAssistant={() => {
+            if (canUseAiAssistant) setAiAssistantOpen(true);
+          }}
         />
         <PlatformBanners />
         <main
@@ -169,7 +182,24 @@ function NavFrame({ children }: { children: React.ReactNode }) {
               }
             : undefined
         }
+        onOpenAiAssistant={
+          canUseAiAssistant
+            ? () => {
+                setCommandPaletteOpen(false);
+                setAiAssistantOpen(true);
+              }
+            : undefined
+        }
       />
+
+      {canUseAiAssistant && activeWorkspaceId && (
+        <WorkspaceAiAssistantDrawer
+          open={aiAssistantOpen}
+          onClose={() => setAiAssistantOpen(false)}
+          workspaceId={activeWorkspaceId}
+          workspaceName={activeWorkspace?.name}
+        />
+      )}
 
       {canQuickCreateTask && quickCreateOpen && (
         <QuickCreateTaskModal

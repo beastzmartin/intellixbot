@@ -343,6 +343,80 @@ export class ReportAiService {
     };
   }
 
+  /**
+   * Report Center figures for an AI lookup (Part 03): the same deterministic metrics, scope and permissions as the
+   * report pages, never an AI call. The workspace-wide overview is used when the person may open it, otherwise
+   * their own page. A metric with no data stays null (missing), which is not the same as zero.
+   */
+  async metricsFor(
+    workspaceId: string,
+    userId: string,
+    input: {
+      preset:
+        'THIS_WEEK' | 'LAST_WEEK' | 'LAST_7_DAYS' | 'THIS_MONTH' | 'LAST_MONTH' | 'LAST_30_DAYS';
+      compare: boolean;
+    },
+  ) {
+    const a = await this.internal(workspaceId, userId);
+    const allowed = this.insights.views(a);
+    const view: InsightView | null = allowed.includes('overview')
+      ? 'overview'
+      : allowed.includes('mine')
+        ? 'mine'
+        : null;
+    if (!view)
+      throw new ForbiddenException({
+        code: 'REPORT_VIEW_DENIED',
+        message: 'You do not have access to reports.',
+      });
+    const config = parseReportConfig({ reportType: 'TASK', period: { preset: input.preset } });
+    const { weekStartsOn } = await this.reports.settings(a);
+    const current = await this.insights.view(
+      a,
+      view,
+      config,
+      { page: 1, pageSize: 1 },
+      weekStartsOn,
+    );
+    const shape = (metrics: Insight['metrics']) =>
+      metrics
+        .slice(0, 20)
+        .map((m) => ({ key: m.key, label: m.label, value: m.value, type: m.type }));
+    let previous: { label: string; metrics: ReturnType<typeof shape> } | null = null;
+    if (input.compare) {
+      const period = resolvePeriod(config.period, a.timezone, weekStartsOn, new Date());
+      const prev = previousPeriod(period.start, period.end, a.timezone);
+      if (prev) {
+        const before = await this.insights.view(
+          a,
+          view,
+          {
+            ...config,
+            period: {
+              ...config.period,
+              preset: 'CUSTOM',
+              startDate: prev.startDate,
+              endDate: prev.endDate,
+              startTime: null,
+              endTime: null,
+            },
+          },
+          { page: 1, pageSize: 1 },
+          weekStartsOn,
+        );
+        previous = { label: before.period.label, metrics: shape(before.metrics) };
+      }
+    }
+    return {
+      scope: view === 'overview' ? 'workspace (within your access)' : 'your own work',
+      period: current.period.label,
+      timezone: a.timezone,
+      metrics: shape(current.metrics),
+      previous,
+      note: 'A null value means no data, not zero.',
+    };
+  }
+
   // ---- saved (generated) reports ----------------------------------------------------------------------------
 
   private async completedReport(a: ReportActor, reportId: string) {

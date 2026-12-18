@@ -113,12 +113,20 @@ export function LimitForm({ value, onChange, catalog, plans, owner, roles, membe
       <Choice name="Period (UTC)" value={value.period} onChange={set('period')} options={LIMIT_PERIODS} />
       {value.period === 'MONTH' && <Field name="Resets on day" type="number" value={String(value.resetAnchorDay ?? '')} onChange={set('resetAnchorDay')} hint="1–28; empty is the 1st" />}
       <Field
-        name={value.metric === 'COST_USD' || value.metric === 'CHARGE_USD' ? 'Limit, USD' : value.metric === 'AUDIO_MINUTES' ? 'Limit, minutes' : 'Limit'}
+        name={
+          value.metric === 'COST_USD' || value.metric === 'CHARGE_USD'
+            ? 'Limit, USD'
+            : value.metric === 'AUDIO_MINUTES'
+              ? 'Limit, minutes'
+              : value.metric === 'SPEECH_CHARS'
+                ? 'Limit, characters'
+                : 'Limit'
+        }
         type="number"
         value={String(value.limitValue ?? '')}
         onChange={set('limitValue')}
         required
-        hint={value.metric === 'COST_USD' ? 'What the platform pays OpenRouter' : value.metric === 'CHARGE_USD' ? 'What the workspace is charged' : undefined}
+        hint={value.metric === 'COST_USD' ? 'What the platform pays AI providers' : value.metric === 'CHARGE_USD' ? 'What the workspace is charged' : undefined}
       />
       <Choice name="Type" value={value.enforcement} onChange={set('enforcement')} options={[['HARD', 'Hard: refuse'], ['SOFT', 'Soft: alert only']]} />
       <Field name="Alert at, %" type="number" value={String(value.alertAtPct ?? '')} onChange={set('alertAtPct')} hint="Optional early warning" />

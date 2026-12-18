@@ -16,6 +16,7 @@ export function RouteAccessGate({ children }: { children: React.ReactNode }) {
     activeWorkspace,
     activePermissionMatrix,
     isExternalClientOnly,
+    clientPortalAccess,
     workplaceAvailable,
     hasPermission,
     hasWorkplacePermission,
@@ -26,7 +27,13 @@ export function RouteAccessGate({ children }: { children: React.ReactNode }) {
   } = useWorkspace();
   const rule = getRoutePermission(pathname);
   const requiredModule = getRequiredModuleForRoute(pathname);
-  const isAccountRoute = Boolean(rule?.accountLevel);
+  const isAccountRoute = Boolean(
+    rule?.accountLevel ||
+      pathname === '/account' ||
+      pathname?.startsWith('/account/') ||
+      pathname === '/super-admin' ||
+      pathname?.startsWith('/super-admin/'),
+  );
   const isProtectedTenantRoute = Boolean(
     (!isAccountRoute && (rule || requiredModule)) || pathname?.startsWith('/client-portal'),
   );
@@ -43,7 +50,9 @@ export function RouteAccessGate({ children }: { children: React.ReactNode }) {
     href: pathname,
     workspaceType: activeWorkspace?.type,
     memberType: activePermissionMatrix?.memberType,
+    roleKey: activePermissionMatrix?.role?.key || null,
     isExternalClientOnly,
+    hasClientPortalAccess: (clientPortalAccess || []).length > 0,
     isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
     enabledModules: activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
     memberModuleAccess: activeWorkspace?.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,

@@ -42,6 +42,7 @@ import type {CreateContext} from '../api/schemas';
 import {createUnifiedTask, fetchCreateContext, saveTaskDraft, deleteTaskDraft} from '../api/tasks';
 import {fetchTemplates, resolveTemplate} from '../api/unit11';
 import type {ResolvedTemplate, TaskTemplate} from '../api/unit11Schemas';
+import {confirmWorkloadOverride, needsWorkloadConfirmation} from '../collab/workloadGate';
 import {DeadlinePicker} from '../deadlines/DeadlinePicker';
 import {OptionPickerSheet} from '../pickers/OptionPickerSheet';
 import {TaskPickerFields, loadStateOf, type PickerValues} from '../pickers/TaskPickerFields';
@@ -366,9 +367,13 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
         idempotencyKey: idempotencyKey.current,
       };
       let createdId: string | null = null;
-      let failure: {problem: {detail?: string | undefined; fieldIssues?: FieldIssue[] | undefined}} | null = null;
+      let failure: {problem: {detail?: string | undefined; code?: string | undefined; fieldIssues?: FieldIssue[] | undefined}} | null = null;
+      // A CONFIRM workload policy answers WORKLOAD_CONFIRMATION_REQUIRED; ask once, then resend with the override.
+      let override = false;
+      for (;;) {
+      const req = override ? {...common, overrideOverloadWarning: true, idempotencyKey: idempotencyKey.current} : common;
       if (parent != null) {
-        const w = parent.kind === 'list' ? await createTaskInList(scope, parent.id, common) : await createTaskInProject(scope, parent.id, {...common, ...(taskListId != null ? {taskListId} : {})});
+        const w = parent.kind === 'list' ? await createTaskInList(scope, parent.id, req) : await createTaskInProject(scope, parent.id, {...req, ...(taskListId != null ? {taskListId} : {})});
         if (!w.stillCurrent) {
           return;
         }
@@ -380,7 +385,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
       } else {
         const tf = template?.resolvedFields;
         const {result, stillCurrent} = await createUnifiedTask(scope, {
-          ...common,
+          ...req,
           ...(projectId != null ? {projectId} : {}),
           ...(taskListId != null ? {taskListId} : {}),
           ...(template != null && tf != null
@@ -406,6 +411,17 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
         } else {
           failure = result;
         }
+      }
+        if (failure != null && !override && needsWorkloadConfirmation(failure.problem.code)) {
+          if (await confirmWorkloadOverride(failure.problem.detail)) {
+            // Nothing was created by the refused request; a fresh key keeps the retry from replaying it.
+            idempotencyKey.current = newIdempotencyKey();
+            override = true;
+            failure = null;
+            continue;
+          }
+        }
+        break;
       }
       if (failure == null) {
         if (keepsDraft) {

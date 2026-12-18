@@ -1,3 +1,290 @@
+## Mobile Parts 15 & 16 (2026-12-18)
+
+- **MP1516-RESOLVED-REGISTRY**: `admin.integrations` claimed webhooks and Web-only; corrected (no webhook connector exists; mobile hub now exists).
+- **MP1516-BACKEND-GAPS**: no backend models for batches/expiry, serials, count sessions, assets/assignment, suppliers, purchase requisitions/orders, webhooks or extra connectors.
+- **MP1516-E2E-MEMORY**: backend e2e with ts-jest type-checking runs out of memory on this 8 GB Mac; ran with `diagnostics: false`, `isolatedModules` and a 4 GB heap.
+- **MP1516-NOT-VERIFIED**: provider connections (no sandbox credentials), Google consent round trip, camera, devices.
+
+## Part 10 Web Feature Completion (2026-12-18)
+
+- **P10WEB-RESOLVED**: Connected all 9 previously missing/disconnected Web feature suites (`/inventory/stock`, `/inventory/scan` deep-links, nested project folders & task lists, `POST /workspaces/:id/ai/ask`, `POST /proofs/ai-summary`, `POST /hrms/payroll/expenses/ai-extract` + `/ai/extract`, `/organizations`, `/teams`, `/push/subscriptions` browser lifecycle, and `/settings/data-retention` scope/overrides), synced backend + Web nav registries, removed 15 redundant `<RouteAccessGate>` wrappers, and added `part10-missing-features.test.ts` (`15/15` PASS) alongside `Next.js 16.5.1` build (`130/130` routes PASS) and `8` PG16 E2E suites (`65/65` PASS).
+- **P10WEB-WORKPLACE-EXPENSE-RECEIPT-SCOPE**: In `MyWorkplacePayBenefitsPanel.tsx`, self-service expense submission (`myWorkplaceApi.createExpenseClaim`) sends JSON claim fields without multipart receipt storage; users can run receipt OCR via `ExpenseReceiptAiPanel` (which notifies users of field-only submission there), whereas multipart receipt file attachment alongside `ai-extract` works on `/hrms/payroll/expenses` and `/hrms/me`.
+- **P10WEB-NO-PLAYWRIGHT-RUNNER**: `web-frontend/` tests run under `node --experimental-strip-types --test` (`393/394` PASS, retaining the pre-existing `phx024-payroll-payslips.test.ts:49` failure); there is no headless Playwright E2E runner in `web-frontend/`, so interactive drag-and-drop and live browser VAPID PushManager prompts were verified via simulated unit/integration tests and real backend PG16 HTTP E2E suites rather than a live Chrome browser session. Note `AGENTS.md` §1.4 OTP vendor docs remain `STATUS: BLOCKED`.
+
+## Mobile Parts 13 & 14 (2026-12-18)
+
+- **MP1314-RESOLVED-AI-BILLING-SCHEMA**: mobile read `creditBalanceUsd`/`voiceMinutesRemaining`/`billingMode`, which `GET /ai/billing` never sends; AI credits always showed "—". Fixed to the real nested shape.
+- **MP1314-ASK-LIMITS**: Ask has no lookups for approvals or HR, returns no record ids (no drill-down links) and does not stream. Stop only stops waiting; the server may still finish and count the request.
+- **MP1314-NO-DEVICE-RUN**: microphone, transcription, push, deep links and tablet keyboard behaviour not verified on any device or simulator.
+- **MP1314-STALE-COMMENT**: `voiceCapabilities.ts` header says on-device recognition is "not in the app yet", while `AtmpSpeechRecognizer` exists in the iOS/Android sources (never built). Resolve after a device build.
+
+## Part 8 Backend Reliability, Distributed Concurrency & Data Integrity (2026-12-18)
+
+- **P8REL-RESOLVED**: Resolved Part 4A/4B backend concurrency & reliability issues across background job claims (`OutboxService`, `TaskRemindersService`, `NotificationEscalationService`, `TaskEvidenceRetentionService`, `TasksService.processDueRecurrences`), atomic `updateTask()` / recurrence transactions, notification delivery/wallet-hold reconciliation & >500 pagination, WhatsApp template fallback params, automation module/workspace eligibility & `P2002` quota protection, per-user timer advisory locks & server-derived durations, `ACTIVATE_DEPENDENTS` / `entityType` / `closeStage` sign-off refresh, mandatory checklist proof validation, `DataRetentionService` lease ownership & `ON_DEMAND` CSV metadata alignment, `backup-status.ts` concurrency & 35-day missing drill detection, shared `RedisThrottlerStorage` + Lua rate limiting, `OperationsService` worker telemetry, and `whatsapp-drafting-postgres.e2e-spec.ts` `gate.created` TX contract (all verified on PG16: `14/14` new concurrency tests + `132/132` across 9 existing domain PG16 suites + `535/535` unit tests + `tsc`/`nest build` `0` errors).
+- **P8REL-PREEXISTING-SAAS-SUSPENSION-E2E**: During PG16 regression verification against `task_management_test`, `saas-platform.e2e-spec.ts` passed `48/57` tests (including all `dashboard, audit, and operations` tests and `reports real health and retries only safe jobs`) but hit a pre-existing failure at `suspension › suspends and restores a workspace` (`GET /workspaces/:id/billing -> 403 PERMISSION_DENIED` because pre-existing `authorization.service.ts:1046` returns empty permissions when `workspace.status === 'SUSPENDED'`, leaving workspace `a.ws` suspended for 8 downstream tests). Left untouched per `AGENTS.md` §2 scope containment.
+- **P8REL-UNBLOCKED-BUILD**: Fixed pre-existing TypeScript build blockers (`notifications.service.ts`, `task-reminders.service.ts`, `tasks.service.ts`, `operations.service.ts`, `approval-engine.service.ts`); `npx tsc -p tsconfig.build.json --noEmit` and `npm run build` (`nest build`) now pass with 0 errors. Note `AGENTS.md` §1.4 OTP provider documentation remains `STATUS: BLOCKED`.
+
+## Part 7 User-Wise Dashboards, Custom Builder & Action Center (2026-12-18)
+
+- **P7DASH-UNRELATED-BACKEND-TSC-BLOCKER**: `backend` `tsc --noEmit -p tsconfig.build.json` and strict `ts-jest` `AppModule` compilation currently fail on `9` pre-existing errors in 3 unrelated uncommitted files from concurrent work (`src/modules/notifications/services/notifications.service.ts:136,149,265,281`, `src/modules/task-settings/services/task-reminders.service.ts:1071,1088`, and `src/modules/tasks/services/tasks.service.ts:2700,2718`). Part 7 files (`dashboards/*`, `user-context/*`, Part 7 unit/E2E tests) have `0` TypeScript errors; full `nest build` and `AppModule`-importing tests (`part7-dashboards-postgres.e2e-spec.ts`, `part6-rbac-navigation-postgres.e2e-spec.ts`, `people-accounts.e2e-spec.ts`, `part1`/`part6`/`project-clients-portal`) require resolving those 3 unrelated files (runtime PG16 & unit verification passed under `ts-jest` `diagnostics: false`).
+- **P7DASH-RESOLVED-CONCURRENT-MOBILE-ITEMS**: Resolved the prior `DASHBOARD-REGISTRY-TS2345`, `part7-dashboard-access.test.tsx` ESLint (`import/order`), and `part9/dashboards-workload.test.ts` (`TASK_LIST` now supported natively alongside `LINE_CHART`, `WORKLOAD_SUMMARY`, and `RECENT_ACTIVITY`) findings noted in the Mobile Parts 7–10 handoffs (`mobile-frontend` full `test:unit` `1,466/1,466` PASS, ESLint `0` on Part 7 files).
+- **P7DASH-TEST-CAVEATS**: Web full `npm test` retains 1 pre-existing Part 5 failure (`web-frontend/tests/unit/phx024-payroll-payslips.test.ts:49`); Mobile native device/emulator rendering was not run on this host; `prisma migrate status` on the dev DB lists 4 unrelated uncommitted inventory/offline migrations (`20270201000000`..`20270204000000`).
+
+## Mobile Parts 9 & 10 (2026-12-18)
+
+- **CONCURRENT-WRITER-BREAKAGE**: backend test-config type errors (dashboards, notifications, tasks.service dependency code ~L2700, user-context) and mobile `part9/dashboards-workload` failure come from another writer's in-progress work today.
+- **MOB-RECEIPT-CAMERA**: receipts are picked through the system picker; no in-app camera capture yet.
+
+## Mobile Parts 7 & 8 (2026-12-18)
+
+- **DASHBOARD-REGISTRY-TS2345**: `dashboard-registry.constant.ts` lines 451/460/483 fail type-checking (readonly array passed to `string[]`); breaks ts-jest e2e runs that import dashboards. Changed by another writer today; not fixed here.
+- **MOB-LOCATION-NO-MAP**: no live map / route playback on mobile (map SDK not approved); journey is a timeline list.
+- **MOB-LOCATION-DEVICE-UNVERIFIED**: background tracking, permission transitions and battery impact never tested on a device.
+
+## Mobile Parts 5 & 6 (2026-12-18)
+
+- **ORG-MEMBERS-PHONES**: `GET /organizations/:id/members` still returns members' phone numbers to holders of `organization.members.read` (mobile drops them); review Web use before removing server-side.
+- **MOB-PROJECTS-PAGING**: mobile project list asks for the first 100 per view and says so; no offset paging or virtualization yet.
+- **WEB-PHX024-TEST**: `web-frontend/tests/unit/phx024-payroll-payslips.test.ts` fails (expects a `setTimeout(() => URL.revokeObjectURL(url), 1000)` pattern); pre-existing, unrelated.
+
+## Mobile Parts 3 & 4 (2026-12-18)
+
+- **TASK-OVERLOAD-WEB-EDIT RESOLVED (DEC-459)**: Web task edits and assignee adds now ask for workload confirmation.
+- **TASK-REMINDER-POLLER-CLAIM**: `TaskRemindersService` polls every 30 s per instance with no visible cross-instance claim; review for duplicate sends with several backend instances.
+- **MOB-TASKS-GAPS**: no calendar/agenda screen; filter sheet lacks label/custom-field/dependency filters; standalone checklist authoring and task settings are Web-only; task favourites don't exist anywhere.
+- **E2E-LIFECYCLE-FLAKE**: `task-lifecycle-approvals-postgres` "notification retry" case failed once in a full run and passed alone.
+
+## Part 6 Advanced RBAC, Role Sync & Navigation Authorization (2026-12-18)
+
+- **P6RBAC-RESOLVED**: Fixed missing `memberTypeForRole()` mappings (`HR_ADMIN`, `HR_EXECUTIVE`, `PAYROLL_MANAGER`, `REPORTING_MANAGER`, custom internal roles) across `RolesService`, `WorkspacesService`, `TeamAccessService`, and `InvitationsService`; consolidated `RolesService.updateWorkspaceRole()` into one atomic locked transaction; implemented safe idempotent cloned system role synchronization (`RbacSeedService`); fixed `WORKSPACE_SUSPENDED`, `isClientMemberType`/`isScopedMemberType`, `UserContextService.computeExternalClientOnly()`, Web/Backend/Mobile navigation permissions & polling gates, and Role Management matrix UX.
+- **P6RBAC-TEST-SCOPE-CAVEATS**: Full `backend` ESLint continues to fail on pre-existing Prettier/`@typescript-eslint/no-explicit-any` debt on legacy lines (`workspaces.service.ts`, `invitations.service.ts`, `audit.service.ts`, etc.), `auth-membership-permissions-postgres.e2e-spec.ts` retains 1 pre-existing schema failure on `task_comments.transcript_attempts` (`task_management_phx05_test` DB drift from uncommitted Groq Voice schema edits; `34/35` passed), and full `web-frontend` `npm test` has 1 pre-existing Part 5 failure in `phx024-payroll-payslips.test.ts:49` checking removed inline `URL.revokeObjectURL` text (`6/6` RBAC/nav Web suites `22/22` passed). Dashboard widget/perspective data isolation remains scoped to Part 7.
+
+## Mobile Parts 1 & 2 (2026-12-18)
+
+- **P5AUTH-GOOGLE-NATIVE-SDK-NONCE RESOLVED IN SOURCE**: `AtmpGoogleIdentity` (Android/iOS) binds the nonce; not run on a device. Needs Google OAuth client ids (iOS + Android SHA-1) and the iOS `iosUrlScheme` plugin option.
+- **MOB-P12-NO-NATIVE-TOOLCHAIN**: No Android SDK, no full Xcode, no CocoaPods on this Mac: no `pod install`, Gradle, simulator, emulator or device run. Kotlin (`AtmpGoogleIdentityModule.kt`, `MainApplication.kt`) is uncompiled; Swift passes `swiftc -parse` only.
+- **MOB-P12-PUSH-CONFIG**: Push needs `firebase/google-services.json`, `firebase/GoogleService-Info.plist` (+ copy to `android/app/`), APNs .p8 in Firebase, FCM service account in Platform Admin.
+- **MOB-P12-APP-LINKS-DOMAIN**: https App/Universal Links target `app.atmp.io`, which serves no `assetlinks.json` / AASA. Owner must choose the domain.
+- **MOB-P12-PREVIEW-TCC**: Browser preview and the QA backend could not start from the app (macOS denied the launcher access to Documents); Quick Create was verified with render tests only. The 12 live integration suites stay skipped (need `MOBILE_API_URL`, `MOBILE_QA_PHONE`, `MOBILE_QA_OTP`).
+- **MOB-P12-PART2-SCOPE**: B1/B2/B5/B6/B9–B12 premium UI sweeps not changed in this pass.
+
+## Google OAuth Cross-Origin Callback & Registration (2026-12-18)
+
+- **GOOGLE-OAUTH-PROXY-COOKIE-FIXED**: Fixed `OAUTH_STATE_INVALID` and missing `refresh_token` cookie failures when `web-frontend` proxies `/api/v1/*` while `GOOGLE_OAUTH_REDIRECT_URI` targets the backend origin (`POST /auth/google/exchange` + origin-aware `OAUTH_STATE`), plus `requirePhoneVerification === false` handling in `register/page.tsx`. End-to-end live Google OAuth sign-in against Google Accounts was not executed in automated tests (verified via unit tests, typechecks, and Next.js build).
+
+## Part 5 authentication, activation & session security (2026-12-17)
+
+- **SEC-14..SEC-19 RESOLVED**: Privileged role/permission classification & recovery channel binding (`SEC-14`), `WorkspaceAuthPolicyAdminService` `memberMethods` & `ORG_INHERITED` admin handling (`SEC-15`), `PENDING_ACTIVATION` atomic claim/activation (`SEC-16`), `JwtAuthGuard` `body.workspaceId`/conflict/`PROJECT_COLLABORATOR`/expiry/`RestrictedScopeService`/`secCtxCache` hardening (`SEC-17`), centralized Web `apiFetch` + migration of all 12 raw-`fetch` API wrappers (`SEC-18`), and Mobile Android signing/outbox isolation/`SessionManager` `userId`/Realtime token refresh/`BiometricLock` integration (`SEC-19`) are fixed and verified (`backend` `107/107` unit + `3/3` Part 5 PG16 + `90/90` existing auth E2Es; `web-frontend` `26/26` + Next 16.5.1 `128/128` build; `mobile-frontend` `91/91` Jest + `tsc` `0`).
+- **P5AUTH-GOOGLE-NATIVE-SDK-NONCE (Native SDK Blocker on Real Device)**: `@react-native-google-signin/google-signin` `v13.3.1` (`GoogleSignin` Legacy Play Services / `GIDSignIn`) does not forward a custom `nonce` in its native Android/iOS module despite Mobile now calling `POST /auth/google/native/start`, forwarding `{ nonce }` + `challengeToken`, and verifying any JWT `nonce` claim. Because `GoogleOAuthService.nativeLogin` (`PHX-017`) strictly validates `claims.nonce === nonce`, end-to-end native Google Sign-In on a physical device requires upgrading `@react-native-google-signin/google-signin` to the One-Tap / Credential Manager API (`GoogleOneTapSignIn`) or switching Mobile Google auth to the PKCE browser flow (`POST /auth/google/start`).
+- **P5AUTH-ANDROID-RELEASE-ENV**: Building Android `release` APKs/AABs now fails intentionally unless `MYAPP_UPLOAD_*` Gradle properties or `ANDROID_KEYSTORE_*` environment variables are configured (`debug` keystore signing removed from `release`). Also no native Android/iOS binary build was run (no Android SDK/Xcode/CocoaPods on this host).
+- **P5AUTH-PREEXISTING-SCHEMA-AND-LINT**: `auth-membership-permissions-postgres.e2e-spec.ts` had 1 failure (`column transcript_attempts does not exist` in `task_management_hierarchy_test`) due to uncommitted pre-existing Groq Voice columns in `backend/prisma/schema.prisma` lacking a generated/applied migration; backend `eslint` still reports pre-existing Prettier/`no-explicit-any` debt on previously edited backend files. OTP provider integration remains `STATUS: BLOCKED` pending vendor documentation (`AGENTS.md` §1.4).
+
+## Part 4 network, integration, notification & webhook security (2026-12-17)
+
+- **SEC-08..SEC-13 RESOLVED**: SSRF/IPv6/pinned-TLS (`net-guard` + `database-tls-tunnel`), CORS/CSP/WS `allowRequest`/MCP empty-origin fail-closed & secret validation, raw-body email webhook HMAC/idempotency, canonical E.164 WhatsApp identity, and email HTML/CSS/URL sanitization verified locally across `part4-network-integration-webhook-security` + `database-registry` + `integrations-hub` + `whatsapp-inbound` (`99/99`), PG16 E2E suites (`part4-security-hardening-postgres` `4/4`, `integrations-hub` `26/26`, `notification-command-center-postgres` `8/8`, `notification-engine-v2-postgres` `12/12`, `prompt3-notifications-postgres` `3/3`, `app` `4/4`, `auth` `3/3`, `multi-login-http` `46/46`, `cross-tenant-security` `12/12`), `web-frontend` (`362/362`, Next 16 build `128/128`), and `mobile-frontend` (`tsc` 0, drift OK).
+- **P4SEC-SKIPPED-E2E**: `whatsapp-inbound-worker-postgres.e2e-spec.ts` (`29 skipped`) and `whatsapp-workspace-postgres.e2e-spec.ts` (`28 skipped`) remain gated by `TEST_DATABASE_URL` ending in `_whatsapp_test` (not provisioned locally); `mobile-frontend` Jest leaves `12` pre-existing suites / `72` tests skipped while `94` suites / `1412` tests pass.
+- **P4SEC-JEST-HEAP**: Running backend `tsc`, `eslint`, and Jest unit/E2E suites on 8 GB macOS hosts requires `NODE_OPTIONS="--max-old-space-size=4096"`; default 2 GB heap hits OOM.
+- **P4SEC-DEPLOY-CONFIG**: Staging/production startup fails closed unless server `.env` defines explicit non-wildcard `CORS_ALLOWED_ORIGINS` (e.g. `https://dash.intellix.bot`) plus valid `AUTH_ACCESS_TOKEN_SECRET` and `OTP_HASH_SECRET`; inbound email webhooks fail closed (`403`) until `EMAIL_WEBHOOK_SIGNING_SECRET` is set (documented in `backend/.env.example`).
+- **P4SEC-BACKEND-STYLE-DEBT**: The 4 newly authored backend utility modules (`cors-policy.util.ts`, `jwt-secret.util.ts`, `database-tls-tunnel.ts`, `email-webhook-auth.util.ts`) pass `eslint --max-warnings=0` (`0` errors/warnings), whereas previously existing modified backend files retain pre-existing Prettier formatting / `@typescript-eslint/no-explicit-any` / legacy `no-unused-vars` debt (`0` new `no-unused-vars` or non-`any` bugs in Part 4 code). Also live `notification-management.e2e-spec.ts` (`5/5`) ran prior to the final `net-guard` `stream: true` patch (covered afterward by `integrations-hub` & `whatsapp-inbound`).
+
+## Master Prompt 05 mobile (2026-12-17, later)
+
+- **MOBILE-REVALIDATE-LOOP (FIXED)**: `contextStore.sameModuleAccess` compared values by index, so any non-empty My Workplace feature / module-access map looked changed; every revalidation recommitted a new epoch (screens remount, dashboards reload) and any pending offline queue entry re-triggered sync → revalidate in a loop until HTTP 429. Affected attendance/task/approval queues too. Fixed by key comparison + test.
+- **P5-NATIVE-UNVERIFIED**: no native build possible on this Mac (no Android SDK/emulator, no full Xcode, no CocoaPods); camera decoding, torch, permission dialogs and SQLCipher at runtime are untested on a device. `ios/` holds only the custom native module; first iOS build needs `expo prebuild` + `pod install`.
+- **P5-IOS-BACKUP**: the encrypted DB file is not marked excluded from iCloud backup (needs native code); a backup copy is unreadable without the device-only key.
+- **OPENAPI-EXPORT-BLOCKED (other work)**: `npm run openapi:export` currently fails on `platform-integrations.service.ts` (`isLocalRuntime` undefined), an in-progress edit from another session; the committed contract already includes the Prompt 05 routes and drift checks pass.
+- **P5-MOBILE-BLOCKED**: resolved by DEC-436.
+
+## Master Prompt 05 Unified Experience (2026-12-17)
+
+- **P5-SCAN-REQUEST-LEAK (FIXED before release)**: the first scanner version let `inventory.materials.read` see other people's material requests by reference; now matches `MaterialRequestsService.readScope`. Covered by `scan-sync-postgres`.
+- **P1-AMBIGUOUS-LOOKUP (FIXED)**: `GET inventory/identifiers/lookup` returned the first of several matches; now 409 `AMBIGUOUS_IDENTIFIER`.
+- **P4-REPLENISH-NEVER-STOCKED**: replenishment lists only item/location pairs that have a balance row; an item with a reorder point that was never received anywhere is not flagged (seen in browser check).
+- **P5-MOBILE-BLOCKED**: native scanner/offline queue need approved dependencies (`docs/product/unified-experience/03_MOBILE_DEPENDENCY_PROPOSAL.md`); AGENTS.md mobile gate still applies.
+- **P5-NO-POSTING-FORMS**: web has no receive/issue/transfer forms; scan actions for them show disabled.
+- **P5-PRINT-UNVERIFIED**: label QR decode verified digitally only; no physical print or phone-camera test.
+- **P5-TOOLING**: `next dev` (16.5.1) writes `web-frontend/AGENTS.md` and edits `tsconfig.json` when run with `NEXT_DIST_DIR`; remove/restore before committing. Backend boot rewrites `contracts/api/openapi.json`; regenerate with `npm run openapi:export`.
+
+## Part 3 — Secure File Uploads, Attachments & Storage Authorization (2026-12-17)
+
+- **SEC-05, SEC-06 & SEC-07 RESOLVED**: Arbitrary caller `storageKey` persistence, cross-workspace/HRMS/private-project file linking, unsafe `.svg`/active-content portal & project uploads, missing Client Portal DTO validation, quota race/fractional-MB rounding (`Math.ceil` bug in `assertStorage`), symlink containment gaps, and unsafe inline response headers are fixed and verified across unit (`11/11`, `101/101`), real PG16 HTTP E2E (`part3-files-storage-portal-security-postgres` `3/3`, `phoenix-tenant-isolation-postgres` `27/27`, `task-lifecycle-approvals-postgres` `38/38`), Web (`362/362`, Next 16 build `122/122`), and Mobile (`63/63`).
+- **BACKEND-ESLint-STYLE-DEBT**: `eslint --quiet` on the 33 Part 3 backend files fails overall (`2,191` findings) due to `prettier/prettier` formatting and pre-existing `@typescript-eslint/no-explicit-any` / legacy unused-import debt on untouched lines in existing controllers/services; `file-security.util.ts` has `0` non-Prettier lint errors and `part3-files-storage-portal-security-postgres.e2e-spec.ts` / `file-security-hardening.spec.ts` have only `explicit-any` mock types in test fixtures.
+- **REPORTS-METADATA-STATUS-ORDER-FLAKE**: First run of `phoenix-tenant-isolation-postgres.e2e-spec.ts` (`section 22`) failed once because `GET /workspaces/:ws/reports/metadata` returned `statuses` in `[Done, Todo]` then `[Todo, Done]` order between two calls; immediate re-run passed `27/27` (`32.227 s`). Left untouched (`reports` module is out of Part 3 scope).
+- **UNRELATED-PREEXISTING-SUITES**: Full backend test sweeps still encounter pre-existing non-Part-3 failures in `part08a-http`/`part08b-http` (`403` offline-dev seed mismatch against online PG), `modular-billing.e2e-spec.ts` (asserts 3 modules against uncommitted 5-module Inventory/Records seed), and `attendance-v3-part04-postgres.e2e-spec.ts:803` (`offlineRecord.workMinutes > 0`).
+- **R2-LOCAL-ONLY-TESTED**: Live Cloudflare R2 presigned/bucket round-trip was not executed against an external R2 bucket (no R2 credentials locally); `CloudflareR2Driver` presigned TTL clamp and disposition query params are covered by unit tests + mock S3 presigner checks.
+
+## Master Prompt 04 Intelligence (2026-12-17)
+
+- **P4-SCOPE-OPEN**: AI tools, forecasting, extraction, anomalies, automation, WhatsApp/voice, external API, template upgrades/private templates and UI not built.
+- **P4-STUCK-INSTALL**: a killed process can leave a `RUNNING` template installation that blocks further installs in that workspace until marked FAILED (no lease/timeout yet).
+- **P4-QUOTA-RACE**: batch quota check is safe between template installs, but a parallel manual item creation can still race (Prompt 01 check-then-create).
+- **P4-TEST-MEMORY**: running PG suites while another Jest session runs can hang app boot on this 8 GB Mac; rerun alone.
+
+## Part 2 — Multi-Tenant Security, Project Isolation & Analytics Authorization (2026-12-17)
+
+- **SEC-01..SEC-04 & `PHX-003` RESOLVED**: Folders (`SEC-01`), Task Lists (`SEC-02`), Analytics (`SEC-03` & `SEC-04`), and `PHX-003` / `section 22` tenant isolation regressions are resolved and verified against PG16 (`44/44` across 5 hierarchy/isolation/scope suites + `157/157` unit tests).
+- **PROJECT-ACCESS-LEGACY-LINT**: Adding the 4 ceiling keys to `backend/src/modules/projects/services/project-access.service.ts:56-68` leaves `121` pre-existing ESLint Prettier / `@typescript-eslint/no-explicit-any` / `no-unused-vars` errors on untouched lines of that file (left untouched to honor scope containment), whereas all 6 rewritten/new Part 2 files pass `eslint --quiet` with `0` errors.
+- **DEFAULT-TEST-DB-SCHEMA-MISMATCH**: `tasks-postgres.e2e-spec.ts` and `team-access.e2e-spec.ts` target the unmigrated default `setup-env.ts` database (`P2021 workspace_resource_modules`, `P2022 client_approvals.completion_cycle` / `transcript_attempts`), and `part08a-http.e2e-spec.ts` / `part08b-http.e2e-spec.ts` assume offline dev-fallback `DEV_WORKSPACE_ID` seeding (`403` when live PG lacks that row). Real-PG16 verification of Part 2 uses `task_management_hierarchy_test` via `createHierarchyRbacFixture()`.
+- **PART3-PLUS-DEFERRED**: Attachment streaming/upload authorization, authentication/session/OTP hardening, role-wise dashboard isolation, and network security hardening remain out of Part 2 scope for subsequent parts.
+
+## Part 1 — Platform Foundation, Build Stability & Global Design System Repair (2026-12-17)
+
+- **PHX-037 RESOLVED**: `web-frontend` `npm ci`, stale `.next-*` / `private/` cleanup, and `tsconfig.json` / `.gitignore` fixes resolved all dependency skew and Next 16 build/typecheck failures (`typecheck`, `362/362` tests, `next build`, and `cf:build` now pass cleanly).
+- **WEB-NO-ESLINT-SCRIPT**: `web-frontend/package.json` and `package-lock.json` do not include `eslint` or a `lint` script (no unapproved dependency installed); static validation relies on `npm run typecheck`, `npm run build`, and `npm run cf:build`.
+- **BACKEND-TEST-TS-UNRELATED**: `backend/test/unit/hrms-lifecycle.spec.ts:285,305` has 2 pre-existing `TS2339` (`Property 'tasks' does not exist`) errors under full `tsc --noEmit` (excluded from `tsconfig.build.json`; left untouched as out-of-scope uncommitted work). Pre-existing ESLint/Prettier debt remains in untouched files (`authorization.service.ts`, `main.ts`, `env.validation.ts`, `export-openapi.ts`), whereas newly authored/rewritten Part 1 files pass `eslint --quiet` cleanly.
+- **LOCAL-DOCKER-REDIS-ABSENT**: Local shell lacks `docker` and `redis-server`/`redis-cli` binaries; Docker `HEALTHCHECK` image build and `deploy-backend.sh` against real Docker/VPS were verified via syntax check + PATH-shimmed local sandbox simulation rather than live container runtime, and Redis reconnect recovery ran against an in-process localhost TCP RESP stub server (`redis.service.spec.ts`).
+- **PG-PENDING-INVENTORY-MIGRATIONS**: Local PG `task_management_dev` shows `90/92` migrations applied (`20270201000000_inventory_core_engine` and `20270202000000_task_materials` from uncommitted Master Prompts 02/03 intentionally not applied by Part 1).
+
+## Master Prompt 03 Connected Operations (2026-12-17)
+
+- **P3-ASSETS-BLOCKED**: assets, serialized custody, tool lending need serial tracking (Prompt 02 gap).
+- **P3-SCOPE-OPEN**: records/asset links, recipes, project plans, budgets, maintenance, procurement, Model C, employee return requests, discrepancy exceptions, `material.*` events, web UI not built.
+- **P3-TASK-HOOKS**: task cancel/reopen/reassign do not touch material requests; custody must be reconciled manually.
+- **P3-STOREKEEPER-SCOPE**: users with `inventory.materials.issue` see all material requests (not filtered by warehouse access).
+- **P3-LOCAL-PG**: local dev PostgreSQL was found stopped between sessions; restart with `~/.atmp-postgres/start.sh`.
+
+## Master Prompt 02 Inventory Core Engine (2026-12-17)
+
+- **INV-P2-UI-MISSING**: no web screens for stock yet (APIs only).
+- **INV-P2-SCOPE-OPEN**: batches/expiry/FEFO, serials, FIFO, quality inspection documents, stock counts, assembly, bulk opening import, evidence attachments, approval gating, inventory periods, realtime events and exports not implemented.
+- **INV-P2-PERF-UNMEASURED**: no performance/benchmark run (section 54).
+- **INV-P2-REVOKE-MIDTX-UNTESTED**: permission revocation during an in-flight posting relies on `lockActorAuthority` + re-check; not deterministically tested.
+- **INV-P2-HIERARCHY-TESTDB**: `task_management_hierarchy_test` was behind on migrations (had to `migrate deploy`); it also lists migration `20270118000000_notification_command_center` that is not in this branch.
+- **INV-P2-RAW-NOW-ELSEWHERE**: other modules still use raw `now()`/`NOW()` into UTC timestamp columns (e.g. `resource_number_sequences.updated_at`); harmless only while the DB session time zone is UTC.
+
+## Groq integration Part 04 (2026-12-16)
+
+- **GROQ-P4-LIVE-BLOCKED**: No `GROQ_API_KEY` or live OpenRouter credential is configured in this environment; all provider calls, timings, and failure modes ran against local HTTP protocol stand-ins (`127.0.0.1`), not `api.groq.com`.
+- **GROQ-P4-WEB-BUILD-AND-BROWSER (`PHX-037`)**: Web `npm test` (`352/352`) and `src/`/`tests/` `tsc` (`0` errors) pass, while local Next.js `npm run build` still exits `1` in its post-compile typecheck step on pre-existing stale `.next-location-qa` / `.next-notif-qa` / `open-next.config.ts` (`PHX-037`); interactive browser click-through of `/super-admin/ai/*` was not run this session.
+- **GROQ-P4-PREEXISTING-LINT**: `redact-internals.interceptor.ts` passes `eslint --quiet` with `0` errors; new test specs (`groq-control-center.spec.ts`, `groq-control-center-postgres.e2e-spec.ts`) carry `59` Prettier/`no-explicit-any` style lint findings (`0` runtime errors), and `whatsapp-drafting-postgres` retains its pre-existing `"reports a pending approval as pending"` failure (`35/36`).
+
+## Phoenix phase 07 part 2 of 2 (`PHX-028`, 2026-12-16)
+
+- **P7.1-PART07-2-RETENTION-OPEN**: RESOLVED in Part 7.2 (`PHX-028` VERIFIED_FIXED).
+- **P7.2-ESLINT-PRETTIER**: 3 Prettier-only warnings in `location-retention.domain.ts` (no runtime/compiler impact).
+- **Still open**: `PHX-033` schema cascade/index overhaul; `PHX-036` device/push evidence blocked; `PHX-037` 8 web TypeScript errors outside `src/`/`tests/`. Phase 02–07 work remains uncommitted.
+
+## Phoenix phase 07 part 1 of 2 (`PHX-011`, `PHX-021`, `PHX-036`, 2026-12-16)
+
+- **P7.1-DEVICE-AND-PUSH-BLOCKED (`PHX-036`)**: Host lacks `ANDROID_HOME`, `kotlinc`, `adb`, Xcode `.xcodeproj`, CocoaPods, and physical Android/iOS hardware, and Android FCM / iOS `APNS` push blockers remain `OPEN`/`BLOCKED`. Mobile background stop guards, disclosure/consent revocation, and offline replay were verified only in mocked-bridge Jest tests + PG16 server E2E, never on physical hardware; `PHX-036` remains `PARTIALLY_FIXED`.
+- **P7.1-PART07-2-RETENTION-OPEN (`PHX-028` Facet 2)**: `LocationRetentionService.sweep()` (`location-retention.service.ts:69`) remains unmodified in Part 7.1 and still skips orphan `location_points`/location records lacking `LocationTrackerState` or `LocationWorkspaceConfig`; `PHX-028` remains `PARTIALLY_FIXED` for Part 7.2.
+- **P7.1-MAPS-MAPLOAD-AND-ESLINT-STYLE**: Browser JS `LocationGoogleService.mapConfig()` logs `MAP_LOAD` without hard quota capping per approved Phase 02 policy (`04-ADDITIONAL-SECURITY-FINDINGS.md`); per-plan custom subscription Maps overrides do not exist in Prisma schema. Backend `eslint --quiet` on the 9 touched Location/Channels files reports `405` pre-existing Prettier/explicit-`any` formatting findings (`0` TS/runtime errors). Note `20270125000000_phx011_workspace_map_allowance` and other Phase 04–07 uncommitted migrations are applied on test DB `phoenix_p06_part01_test` (`0` `P2022` errors) but still undeployed to production.
+
+## Phoenix phase 06 part 4 of 4 (`PHX-005` & `PHX-027`, 2026-12-16)
+
+- **P6.4-PRE-EXISTING-TENANT-ISO-ANALYTICS (`PHX-003`/`PHX-004` in `phoenix-tenant-isolation-postgres`)**: `phoenix-tenant-isolation-postgres.e2e-spec.ts` passes both `PHX-005` employee document security/storage cases (`25/27` overall PASS) and shows `2` pre-existing failures on `PHX-003`/`PHX-004` (`departmentAnalytics.totalTasks` returning `5`/`4` vs expected `3`/`1`). Untouched in Phase 06 Part 4.
+- **P6.4-LEGACY-ESLINT-STYLE**: Pre-existing large HRMS service files carry formatting/style ESLint debt (`prettier/prettier`, `@typescript-eslint/no-explicit-any`). TypeScript compilation (`nest build`, `exit 0`) and runtime/PG16 tests are completely clean.
+- **P6.4-PHASE-07-AND-SCHEMA-BOUNDARY (`PHX-033`, `PHX-028` Facet 2, `PHX-037`)**: Runtime offboarding/archival preservation of payroll, payslips, expenses, and audits is verified, while schema-level `onDelete: Cascade` & `787` FK index migrations (`PHX-033`), `LocationRetentionService` orphan cleanup (`PHX-028` Facet 2), and local Next 16 build dependencies (`PHX-037`) remain open in their respective phases.
+
+## Phoenix phase 06 part 3 of 4 (`PHX-026`, 2026-12-16)
+
+- **P6.3-UNRELATED-LOCATION-SCHEMA-COLUMN (`PHX-028` / `LocationPlatformConfig`)**: `attendance-hrms-security-postgres.e2e-spec.ts` passes all `21/21` security test cases cleanly, with `afterAll`'s global `badQueries` listener flagging pre-existing uncommitted `LocationPlatformConfig.google_places_workspace_weekly_limit` (`P2022` column absent in migration state `88`). Untouched in Part 6.3 (`out of scope`).
+- **P6.3-DEFERRED-PARTS (`PHX-005`, `PHX-027`, `PHX-033`, `PHX-037`)**: Part 6.4 (`PHX-005`/`PHX-027`: Recruitment, Offboarding, Employee Documents & Public Careers), `PHX-028` Facet 2 (`LocationRetentionService`), `PHX-033` cascade retention, and `PHX-037` Web build deps (`0` errors in `src/` & `tests/`, `8` pre-existing external errors) remain separate.
+
+## Phoenix phase 06 part 2 of 4 (`PHX-025`, 2026-12-16)
+
+- **P6.2-FOUNDER-DECISION-FD02-OPEN**: Single-owner / single-seat SMB payroll correction approval (`FD-02`) has no approved exception; code enforces strict fail-closed dual-person separation of duties (`!auth.isOwner` / `ws?.ownerId !== actorId` removed). Single-user workspaces must configure a second authorized checker unless the Founder explicitly approves a dedicated, audited exception policy.
+- **P6.2-IDENTITY-MODEL-BOUNDARY**: Person identity for maker-checker separation maps to authenticated `User.id`. Detecting one physical individual operating two unlinked phone numbers / separate `User` accounts is outside the repository's existing identity model.
+- **P6.2-DEFERRED-HRMS-PARTS (`PHX-026`, `PHX-005`, `PHX-027`, `PHX-033`)**: Expenses, Loans, Benefits & Performance linked approval repairs (`PHX-026`) remain open for Part 6.3; Recruitment, Offboarding & Public Careers (`PHX-005`/`PHX-027`) remain open for Part 6.4; full `onDelete: Cascade` financial retention overhaul remains under `PHX-033`; local Web Next 16 build remains blocked by pre-existing `PHX-037` (`0` errors in `src/` & `tests/`).
+
+## Groq integration Part 03 (2026-12-16)
+
+- **GROQ-P3-LIVE-BLOCKED**: no Groq key; structured, tool and vision behaviour verified only against protocol stand-ins.
+- **GROQ-P3-NO-UI**: `assistant.ask`, proof summaries and receipt drafts have backend endpoints only (no web/mobile screens).
+- **GROQ-P3-WHATSAPP-ASK-NOT-WIRED**: WhatsApp free-text questions are not routed to `assistant.ask` (deterministic list routes still answer task questions).
+- **GROQ-P3-TEXT-EXTRACTION-DEFAULT**: existing features still allow prompt-only JSON extraction (`allowTextExtraction` default true) to avoid regressions.
+- **GROQ-P3-NO-PDF**: no document/PDF page rendering; receipts must be photos.
+
+## Phoenix phase 06 part 1 of 4 (`PHX-024`, 2026-12-16)
+
+- **P6.1-PREFLIGHT-AND-MIGRATION-PENDING-DEPLOY**: `PHX-024` is `VERIFIED_FIXED` locally (`2401b66+M`), uncommitted and not deployed. Production deployment requires running the read-only duplicate preflight query (`docs/project-phoenix/phase-06/part-01/04-HISTORICAL-PAYSLIP-AND-MIGRATION-SAFETY.md`) and applying `20270129000000_phx024_payslip_issuance_identity` via `prisma migrate deploy` (backup first via `deploy-backend.sh`).
+- **P6.1-DEFERRED-HRMS-PARTS (`PHX-025`, `PHX-026`, `PHX-027`, `PHX-033`)**: Maker-checker SoD for `decideRetroAdjustment`, `reverseRetroAdjustment`, and `reverseRun` (`PHX-025`) remains open for Part 6.2; Expenses/Benefits/Performance linked approvals (`PHX-026`) remain open for Part 6.3; Recruitment/Offboarding/Public Careers (`PHX-027`) remain open for Part 6.4; full `onDelete: Cascade` financial retention overhaul remains under `PHX-033`.
+- **P6.1-WEB-NEXT16-LOCAL-BUILD (`PHX-037`)**: Web `npm test` (`74/74`, `340/340`) and `src/`/`tests/` `tsc --noEmit` (`0` errors) pass, while local full Next 16 `next build` remains blocked by pre-existing `PHX-037` (local `node_modules` Next `14.2.35` vs `^16.5.1` + missing `@opennextjs/cloudflare` + stale `.next-*` dirs).
+- **P6.1-LEGACY-ESLINT-DEBT**: New `payroll-payslip-identity.ts` passes `eslint --quiet` with `0` errors; modified legacy HRMS services and new test specs carry pre-existing repo-wide Prettier/`no-explicit-any` style findings (zero runtime/TS errors; `nest build` clean).
+
+## Groq integration Part 02 (2026-12-16)
+
+- **GROQ-P2-LIVE-BLOCKED**: no Groq key, no physical Android/iOS device, no live WhatsApp: speech results come from local stand-ins with generated silent WAV only.
+- **GROQ-P2-WHATSAPP-VOICE-REPLY-BLOCKED**: needs an owner-approved WAV→OGG/Opus converter and media upload via IntellixAPI.
+- **GROQ-P2-PART01-KIND-CHECK (fixed)**: Part 01's Groq sync would have failed on a real model list (TTS/guard models violated `ai_models_kind_check`); migration `20270128000000` widens it. Deploy both migrations together.
+- **GROQ-P2-BACKGROUND-IN-PROCESS**: long voice-comment transcriptions run in-process; a restart leaves them `PROCESSING` until the author retries (allowed after 15 min). No durable job queue was added.
+- **GROQ-P2-ACCURACY**: Assamese and Bengali accuracy not benchmarked; Groq publishes no Whisper language list.
+- **GROQ-P2-MOBILE-FALLBACK-LANGS**: mobile `features/ai/voice/voiceCapabilities` fallback list still lacks Bengali (the server list now includes it).
+
+## Groq integration Part 01 (2026-12-16)
+
+- **GROQ-P1-LIVE-BLOCKED**: no Groq key on this machine; all Groq results are from a local stand-in. Live chat and `/models` against api.groq.com are unverified.
+- **GROQ-P1-PRICES**: Groq models start with UNKNOWN price and cannot run on platform credits until an admin enters a cited price per model (owner decision on prices needed).
+- **GROQ-P1-BYOK-BUDGET**: workspace-key (BYOK) requests on unknown-price models record cost `UNKNOWN` and add 0 USD to that workspace's monthly budget; request and token quotas still apply.
+- **GROQ-P1-BREAKER-LOCAL**: the provider circuit breaker stays process-local (as before); several backend instances keep separate state.
+- **AI-SETTINGS-PARTIAL-RESET (fixed, needs owner awareness)**: before this change a partial `PUT /platform/ai/settings` (and workspace/control-center settings) reset unsent fields to defaults. If an admin saved partial settings in production, live config may already differ from what was intended; review live AI settings after deploy.
+- **Schema drift (pre-existing, not AI)**: `prisma migrate diff` shows drift in `time_entries`, `workspace_location_settings`, `workspace_locations`, `workspace_memberships` and `workspaces` indexes/defaults, unrelated to this work.
+
+## Phoenix phase 05 part 4 of 4 (2026-12-16)
+
+- **P5.4-MOBILE-TOOLCHAIN-AND-HARDWARE-BLOCKED (`PHX-036`)**: Host lacks `ANDROID_HOME` / Android SDK, `kotlinc`, `adb`, CocoaPods (`pod`), full Xcode IDE (`CommandLineTools` only, `ios/*.xcodeproj` ungenerated), and attached Android/iOS hardware. Android QR ML Kit/CameraX & FCM remain `PROPOSED`, iOS `'APNS'` push registration mismatch (`APNS_DIRECT_NOT_SUPPORTED`) and continuous background location remain outside Part 5.4; accordingly native binary builds and physical hardware QA are recorded `BLOCKED`.
+- **P5.4-PART5.3-DB-VERSION-NOTE**: Running `attendance-decimal-part03-postgres.e2e-spec.ts` on `phoenix_p03_test` (`85` migrations) passes `7/7` (`35.91s`), and `attendance-hrms-security-postgres.e2e-spec.ts` passes `21/21` (`27.92s`), while `task_management_phx05_test` stays at `84` migrations (missing `20270126000000_phx022_client_approval_cycle`, plus `86th` `20270127000000_groq_provider_foundation` added later).
+- **P5.4-WEB-NEXT-BUILD-EXTERNAL (`PHX-037`)**: Web `npm test` (`73/73`, `332/332`) and Playwright Chromium `BROWSER-01..10` (`10/10` on Next dev server `:3331`) pass, and `./node_modules/.bin/tsc --noEmit` reports `0` errors in `src/` & `tests/`, while exiting `1` on `8` pre-existing external errors in `open-next.config.ts` and stale `.next-location-qa` / `.next-notif-qa` / `private/tmp/claude-501` type dirs (`PHX-037`).
+- **P5.4-MOBILE-TEST-WARNINGS**: Targeted `eslint --quiet` passes with `0` errors across all `17` modified/created files (`phx036-qr-and-permissions.test.tsx` has `16` non-blocking `@typescript-eslint/explicit-function-return-type` warnings, plus React `act(...)` test warnings in async mount effect tests); `12` env-gated mobile E2E/device suites (`72` tests) remain skipped cleanly inside `npx jest --runInBand`.
+
+## Phoenix phase 05 part 3 of 4 (2026-12-16)
+
+- **P5.3-SNAPSHOT-SCALE-2DP**: `HrmsAttendancePeriodSnapshot`, `HrmsPayrollInput`, and `HrmsPayrollRunItem` stay `@db.Decimal(6,2)` (`ROUND_HALF_UP`) to preserve locked period `rowHash` stability and historical finalized payroll values. Pairs of `0.125` accumulate cleanly at full Decimal to `0.25` prior to persistence, whereas an unpaired single `0.125` hourly leave rounds to `0.13` at the period boundary unless product approves widening snapshot/payroll input columns to `(8,4)` with `rowHash` v2 (`docs/project-phoenix/phase-05/part-03/01-PRECISION-INVENTORY.md#L98-L104`).
+- **P5.3-PHX028-RETENTION-FACET-OPEN**: `PHX-028` Facet 2 (`LocationRetentionService:69` orphan `LocationPoint` purge) was strictly excluded from Part 5.3 and remains open for its dedicated location-retention phase.
+- **P5.3-HISTORICAL-AUDIT-LIST-ABSENT**: `ATTENDANCE_MODULE_AUDIT.md` is absent in repository git history; `6` specifically named columns and `45` sibling Float columns in `20270124000000_phx028_decimal_attendance_leave_snapshots` are reconciled, while the `10` unnamed columns out of the historical `16`-column count cannot be reconstructed verbatim (`01-PRECISION-INVENTORY.md#L11-L19`).
+- **P5.3-LOW-RAM-HEAVY-E2E**: Running 3 heavyweight Nest E2E modules (`attendance-hrms-security-postgres`, `hrms-attendance-deep-integration`, `hrms-attendance-v2-deep-integration`) inside one Jest PID with `3584 MB` heap hit V8 OOM `exit 134`; running each E2E file in its own sequential OS process with `NODE_OPTIONS="--max-old-space-size=4096"` avoids `ts-jest` AST buildup and passes `30/30`.
+- **P5.3-LEGACY-LINT-PREEXISTING**: Running ESLint across the 22 edited/created backend files stops on `6269` pre-existing repo-wide Prettier/`no-explicit-any` errors in touched legacy files (`0` functional/type errors in new `attendance-precision-reconciliation.ts`).
+
+## Phoenix phase 05 part 2 of 4 (2026-12-15)
+
+- **P5.2-TEST-DB-MIGRATION-DRIFT**: `npx prisma migrate status` against `task_management_phx05_test` shows `20270126000000_phx022_client_approval_cycle` unapplied (`84/85` applied); consequently legacy HTTP E2E suites touching task/approval/client tables (`attendance-hrms-security-postgres`, `phoenix-tenant-isolation-postgres`, `task-lifecycle-approvals-postgres`, `phoenix-scope-postgres`) failed setup (`beforeAll` / `fx` undefined / `badQueries`) until `prisma migrate deploy` applies `20270126000000` on disposable test DBs. Part 5.2 unit (`152/152`), Part 5.2 PG16 (`13/13`), Part 5.1 PG16 (`15/15`), and Phase 03 PG16 (`22/22`) suites all passed on `task_management_phx05_test`.
+- **P5.2-CLIENT-UI-BROWSER-QA**: Web (`UnifiedApprovalCenterPanel.tsx`, `TaskDetailDrawer.tsx`) and Mobile (`schemas.ts`, `TimeTrackingSection.tsx`) minimal fixes passed automated unit/type/lint checks; live interactive browser & native device walkthroughs were not executed.
+- **P5.2-DEFERRED-SCOPE**: `PHX-028` Float-to-Decimal migration (note: uncommitted partial Part 03 drafts exist on the branch from parallel/prior work — untouched in Part 5.2), `PHX-035` CSV export hardening, and `PHX-036` mobile offline `clientEventId` sync remain deferred to Parts 5.3 & 5.4.
+
+## Integrations & Administration premium UI (2026-12-15)
+
+- **UI-PREMIUM-STALE-NEXT-TYPES**: `web-frontend/tsconfig.json` includes `.next-location-qa` and `.next-notif-qa` type dirs from old QA builds that reference the removed `(public)/page`; `next build` type checking fails on them before reaching the PHX-037 `@opennextjs/cloudflare` error. Delete those dirs or drop them from `include`.
+- **UI-PREMIUM-OPENAPI-REWRITE**: `contracts/api/openapi.json` was rewritten by a local backend boot during the browser check and differs from HEAD; review before committing.
+
+## Phoenix phase 05 part 1 of 4 (2026-12-15)
+
+- **P5.1-LOW-RAM-HOST-TESTS**: On this 8 GB RAM host, Jest E2E `ts-jest` compilation peaks near 2.55 GB; run E2E suites sequentially (`--runInBand`, `NODE_OPTIONS="--max-old-space-size=3584"`), use `tsc -p tsconfig.build.json --noEmit` (`3072 MB`) for backend build checking, and note `CT-06` serializes two independent `AttendanceService` + `PrismaClient` instances in-process rather than two separate OS processes.
+- **P5.1-LEGACY-LINT-PREEXISTING**: The 8 modified legacy HR/HRMS files carry pre-existing Prettier/no-explicit-any lint violations and 8 pre-existing unused-import/arg errors outside Part 5.1 hunks; the 3 new Part 5.1 test specs also leave 3 unused test identifiers (`empAAdmin`, `dayShiftId`, `ConflictException`).
+- **P5.1-DEFERRED-PARTS**: Adjustment/missing-punch UX redesign (`Part 5.2`), Float-to-Decimal payroll migration (`Part 5.3`, `PHX-028`), CSV formula/export hardening (`PHX-035`), and mobile offline `clientEventId` contract (`PHX-036`, `Part 5.4`) remain intentionally outside Part 5.1.
+- **P5.1-PHASE04-MIGRATION-DRIFT**: Running `phoenix-scope-postgres.e2e-spec.ts` against `task_management_phx05_test` (`84` committed migrations) fails `PHX-001` & `PHX-006` with `ClientApproval.findMany: P2022` because uncommitted Phase 04 migration `20270126000000_phx022_client_approval_cycle` in the working tree is not applied on `task_management_phx05_test` (`PHX-009` and `PHX-003/004/007/008` pass).
+
+## Phoenix phase 04 (2026-12-15)
+
+- **P4-C12-SIGNOFF-ACROSS-REOPEN**: after a reopen, a client's approval of the earlier delivery counts again once any other client answers about the reopened work. `client_approvals` has no completion cycle. FD-P4-1.
+- **P4-RECURRENCE-AFTER-COMMIT**: a new task's repeat rule and reminders are still written after its commit with errors swallowed (do not gate work).
+- **P4-LINT-STYLE**: `tasks.service.ts`, `task-completion-engine.service.ts`, `checklists.service.ts` carry ~1,750 formatter/`any` lint problems; phase 04 lines follow the same style.
+
+## Phoenix phase 03 (2026-12-15)
+
+- **P3-ENV-PRISMA-DOTENV**: on a developer machine the generated Prisma client loads `backend/.env` when imported, wherever the process starts, so `NODE_ENV` and other values come from that file even if the shell set none. Deployed images exclude `.env` and set `NODE_ENV=production`, so production is not affected.
+- **P3-MOBILE-GOOGLE-NONCE**: `@react-native-google-signin/google-signin` 13.3.1 cannot send a nonce, and `coordinator.ts` sends no `challengeToken`; the server refuses native Google sign-in (fail closed). Needs an approved SDK.
+- **P3-THROTTLE-PER-CONTAINER**: request limits are kept in process memory; correct for the single API container, per container if scaled out.
+- **P3-NO-REAL-REDIS**: cross-instance tests use a shared Redis double and two service objects in one process; no Redis server or Docker on this Mac.
+
+## Dashboard SaaS visual upgrade (2026-12-15, `e701af6` / `c9edb72`)
+
+- **DASH-UI-SAAS-QA**: Visual spot-check in a live browser (`http://localhost:3000/dashboard` or post-push `dash.intellix.bot`) across Light/Dark themes and desktop/tablet/mobile breakpoints remains pending because host Chrome had no active `DevToolsActivePort`. Automated `tsc --noEmit` (`0` errors in `src/`/`tests/`), `npm test` (`330/330`), and `next build` webpack compile succeeded cleanly.
+
+## Dashboard redesign (2026-12-14, `091cdaf` / `d1ede6c`)
+
+- **DASH-LIVE-BROWSER-QA**: Live multi-role browser visual QA on `/dashboard` (Light/Dark desktop + 390px mobile + `Guest`) was skipped per owner confirmation because standard Chrome on host (`PID 488`) lacked `/Users/.../Google/Chrome/DevToolsActivePort` and local DB had `0` active `GUEST` memberships. All logic, token AA usage, cache isolation, and route-gating assertions pass automated verification (`330/330` unit tests, `0` TypeScript errors in `src/` & `tests/`); post-deploy visual spot-check on `dash.intellix.bot` (Next 16 CI build) remains recommended.
+
+## Project Phoenix Phase 01 Consolidated Verification State (`2026-12-14`, `47d2774+M`)
+
+Full canonical tracker: [`docs/project-phoenix/phase-01/findings-registry.json`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-01/findings-registry.json) (`43` items: `23` `VERIFIED_FIXED` locally, `3` `PARTIALLY_FIXED`, `13` `NOT_FIXED`, `3` `SOURCE_ONLY_VERIFIED`, `1` `BLOCKED`).
+
+- **Active Unresolved P0 Blockers (Reproduced Live on `47d2774+M` + PG16)**:
+  - **`PHX-024`**: Second/off-cycle/post-reversal monthly payroll run throws `P2002` on `HrmsPayslip.payslipNumber` (`hrms-payroll-runs.service.ts:2037-2038`).
+  - **`PHX-025`**: `decideRetroAdjustment`, `reverseRetroAdjustment`, and `reverseRun` allow `HRMS_PAYROLL_PREPARE` & creator self-approval without independent checker SoD (`2421-2705`).
+  - **`PHX-026` (`AUD-03`/`05`/`06`)**: Expenses, loans, and performance swallow `approvalEngine.submit` failures (`catch {}`), bypass `PENDING` `ApprovalRequest`, and `reconcileLoanApproval` races concurrently outside `$transaction` (`hrms-expenses-benefits.service.ts:348-448, 606-738`; `hrms-performance.service.ts:646-689`).
+- **Active Unresolved P1/P2 Blockers & Newly Surfaced (`PHX-N01`–`N04`)**:
+  - `PHX-027` (`decideRequisition`/`decideExit` SoD/state & Public Careers suspended workspaces), `PHX-028` (`LocationRetentionService:69` orphan `LocationPoint` skip), `PHX-029` (WhatsApp `slice(-10)`/`slice(-8)` opt-out collision + 3 split controllers), `PHX-030` (`net-guard.ts` DNS TOCTOU + `/mcp` open CORS fallback), `PHX-031` (`AutomationRuntimeService` runs disabled modules + AI float math), `PHX-032` (`RedisService:28-33` 3-retry quit), `PHX-033` (`503` `onDelete: Cascade` & `224/640` `@relation` FKs lacking leading index), `PHX-034` (`Dockerfile:62` `/live`, no rollback, single-VPS `29` `setInterval` timers, CI gaps), `PHX-036` (Android FCM/MLKit `PROPOSED`, iOS `'APNS'` rejected & no `Podfile`, `0` device builds), `PHX-037` (Web Next `14.2.35` vs `^16.5.1` + `@opennextjs/cloudflare` missing + `TaskDetailDrawer` `6` `alert()` + dead `api-client.ts`), `PHX-038` (`4` Mobile ESLint errors, `12` skipped env-gated suites, non-RFC-7807 errors, false Slack text), `PHX-N01` (`49` M + `4` untracked uncommitted remediation files), `PHX-N02` (`tasks.service.ts:1197-1259` post-commit checklists/deps/recurrence), `PHX-N03` (`11` Web sub-routes missing `route-access.ts` prefix + `30` raw `fetch()` calls), `PHX-N04` (OTP docs `STATUS: BLOCKED` + internal enum bypass).
+
 ## 118. Mobile Native Platform Readiness & Build Limits (`2026-12-14`, `DEC-369`)
 
 ## Targeted project audit (2026-12-14): AUD-01–10
@@ -753,3 +1040,10 @@ Environment: installed web Next 14.2.35 / React 18.3.1 disagree with declared Ne
 ## Phoenix section 06 (2026-12-14)
 
 - `TASK-CREATE-AFTER-COMMIT`: checklists, dependencies, repeat rules and reminders sent with a new task are saved after its commit. The hold is already in place, but a crash in between leaves them out, and a retry with the same key returns the task as it is.
+
+## Phoenix phase 02 (2026-12-14)
+- Resolved: PHX-011 shared counter; PHX-003 in-memory counters of department cards. The earlier note that the share audit stores the raw token was wrong: it was the notification, and it is removed.
+- `project.export` is not enforced on the server (owner decision).
+- `Task.predecessors` / `successors` are swapped in the Prisma schema: the task detail and the "blocked" filter look at the task itself. `GET /tasks/:id/dependencies` is right.
+- Failing before this phase and unchanged: `app`, `ai-control-center` (1 case), `part08a-http`, `part08b-http`, `whatsapp-drafting` (1 case) end-to-end tests.
+- Full list: `docs/audits/phoenix-phase-02/``08-REMAINING-SECURITY-RISKS.md`.

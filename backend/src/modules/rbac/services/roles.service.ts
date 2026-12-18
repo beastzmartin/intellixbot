@@ -5,6 +5,7 @@ import {
   BadRequestException, Optional } from '@nestjs/common';
 import { memberTypeForRole, SCOPED_ACCOUNT_PERMISSIONS } from '../../people/people.constants';
 import { RESTRICTED_MEMBER_TYPES, SCOPED_MEMBER_TYPES, isRestrictedMemberType } from '../../people/member-types';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuthorizationService } from './authorization.service';
 import { CreateRoleDto, RolePermissionConfigDto } from '../dto/create-role.dto';
@@ -34,6 +35,21 @@ export class RolesService {
     private readonly audit: AuditService,
     @Optional() private readonly outbox?: OutboxService,
   ) {}
+
+  /**
+   * PHX-013 (C05): repeats a grant's checks inside its transaction while the actor's authority is locked, so a
+   * demotion, suspension or role edit committed after the first check cannot let that earlier answer through.
+   */
+  private async recheckUnderLock(
+    tx: Prisma.TransactionClient,
+    actorId: string,
+    context: { workspaceId?: string; organizationId?: string },
+    recheck: () => Promise<unknown>,
+  ): Promise<void> {
+    if (typeof this.authz.lockActorAuthority !== 'function') return;
+    await this.authz.lockActorAuthority(tx, actorId, context);
+    await recheck();
+  }
 
   async listPermissions() {
     const dbPerms = await this.prisma.permission.findMany({
@@ -136,6 +152,12 @@ export class RolesService {
     const permByKey = new Map(permissions.map((p) => [p.key, p.id]));
 
     const role = await this.prisma.$transaction(async (tx) => {
+      await this.recheckUnderLock(tx, userId, { organizationId }, async () => {
+        await this.authz.assertPermission(userId, PermissionKey.ORGANIZATION_ROLES_CREATE, {
+          organizationId,
+        });
+        await this.authz.assertCanDelegateOrganizationPermissions(userId, organizationId, configs);
+      });
       const created = await tx.role.create({
         data: {
           organizationId,
@@ -209,6 +231,18 @@ export class RolesService {
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      await this.recheckUnderLock(tx, userId, { organizationId }, async () => {
+        await this.authz.assertPermission(userId, PermissionKey.ORGANIZATION_ROLES_UPDATE, {
+          organizationId,
+        });
+        if (configs.length > 0) {
+          await this.authz.assertCanDelegateOrganizationPermissions(
+            userId,
+            organizationId,
+            configs,
+          );
+        }
+      });
       const res = await tx.role.update({
         where: { id: roleId },
         data: {
@@ -359,6 +393,12 @@ export class RolesService {
     const permByKey = new Map(permissions.map((p) => [p.key, p.id]));
 
     const role = await this.prisma.$transaction(async (tx) => {
+      await this.recheckUnderLock(tx, userId, { workspaceId }, async () => {
+        await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_ROLES_CREATE, {
+          workspaceId,
+        });
+        await this.authz.assertCanDelegatePermissions(userId, workspaceId, configs);
+      });
       const created = await tx.role.create({
         data: {
           workspaceId,
@@ -420,8 +460,8 @@ export class RolesService {
       workspaceId,
     });
 
-    // Look for either workspace-owned role OR a global system role (to clone-on-write for this workspace)
-    let role = await this.prisma.role.findFirst({
+    // Look up the target role first (workspace-owned or global system role to clone-on-write)
+    const initialRole = await this.prisma.role.findFirst({
       where: {
         id: roleId,
         scope: 'WORKSPACE',
@@ -430,11 +470,11 @@ export class RolesService {
       include: { permissions: { include: { permission: true } } },
     });
 
-    if (!role) {
+    if (!initialRole) {
       throw new NotFoundException('Role not found within this workspace.');
     }
 
-    if (role.key === SystemRoleKey.OWNER) {
+    if (initialRole.key === SystemRoleKey.OWNER) {
       throw new ForbiddenException({
         code: 'OWNER_ROLE_PROTECTED',
         message: 'The Workspace Owner role is strictly protected and cannot be modified.',
@@ -442,6 +482,7 @@ export class RolesService {
     }
 
     const configs = this.normalizePermissionConfigs(dto.permissions, dto.permissionConfigs);
+    let permByKey = new Map<string, string>();
     if (configs.length > 0) {
       const requestedKeys = configs.map((c) => c.key);
       const dbPerms = await this.prisma.permission.findMany({
@@ -450,54 +491,93 @@ export class RolesService {
       if (dbPerms.length !== new Set(requestedKeys).size) {
         throw new BadRequestException('One or more specified permissions are invalid.');
       }
+      permByKey = new Map(dbPerms.map((p) => [p.key, p.id]));
       await this.authz.assertCanDelegatePermissions(userId, workspaceId, configs);
     }
 
-    const previousSnapshot = {
-      name: role.name,
-      permissions: role.permissions.map((p: any) => ({
-        key: p.permission.key,
-        scope: p.scope,
-        granted: p.granted,
-      })),
-    };
+    const { updated } = await this.prisma.$transaction(
+      async (tx) => {
+        if (typeof (tx as any).$executeRaw === 'function') {
+          await (tx as any)
+            .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`role:${workspaceId}:${initialRole.key}`}))`;
+        }
 
-    // Clone-on-write if editing a global system role (e.g. ADMIN, MANAGER, MEMBER)
-    if (role.workspaceId === null) {
-      const globalRoleId = role.id;
-      const existingOverride = await this.prisma.role.findFirst({
-        where: { workspaceId, key: role.key, scope: 'WORKSPACE' },
-      });
+        await this.recheckUnderLock(tx, userId, { workspaceId }, async () => {
+          await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_ROLES_UPDATE, {
+            workspaceId,
+          });
+          if (configs.length > 0) {
+            await this.authz.assertCanDelegatePermissions(userId, workspaceId, configs);
+          }
+        });
 
-      if (existingOverride) {
-        role = await this.prisma.role.findUnique({
-          where: { id: existingOverride.id },
-          include: { permissions: { include: { permission: true } } },
-        }) as any;
-      } else {
-        role = await this.prisma.$transaction(async (tx) => {
+        let roleInTx: any = null;
+        if (initialRole.workspaceId === null) {
+          roleInTx = await tx.role.findFirst({
+            where: { workspaceId, key: initialRole.key, scope: 'WORKSPACE' },
+            include: { permissions: { include: { permission: true } } },
+          });
+          if (!roleInTx) {
+            roleInTx = await tx.role.findFirst({
+              where: { id: roleId, scope: 'WORKSPACE', workspaceId: null },
+              include: { permissions: { include: { permission: true } } },
+            });
+          }
+        } else {
+          roleInTx = await tx.role.findFirst({
+            where: { id: roleId, workspaceId, scope: 'WORKSPACE' },
+            include: { permissions: { include: { permission: true } } },
+          });
+        }
+
+        if (!roleInTx) {
+          throw new NotFoundException('Role not found within this workspace.');
+        }
+        if (roleInTx.key === SystemRoleKey.OWNER) {
+          throw new ForbiddenException({
+            code: 'OWNER_ROLE_PROTECTED',
+            message: 'The Workspace Owner role is strictly protected and cannot be modified.',
+          });
+        }
+
+        const prevSnap = {
+          name: roleInTx.name,
+          permissions: (roleInTx.permissions || []).map((p: any) => ({
+            key: p.permission.key,
+            scope: p.scope,
+            granted: p.granted,
+          })),
+        };
+
+        let targetRoleId = roleInTx.id;
+        let isSystemRole = roleInTx.isSystemRole;
+        const roleKey = roleInTx.key;
+
+        if (roleInTx.workspaceId === null) {
           const cloned = await tx.role.create({
             data: {
               workspaceId,
-              name: dto.name || role!.name,
-              key: role!.key,
-              description: dto.description ?? role!.description,
+              name: dto.name || roleInTx.name,
+              key: roleInTx.key,
+              description: dto.description ?? roleInTx.description,
               scope: 'WORKSPACE',
               isSystemRole: true,
               isProtected: false,
               createdBy: userId,
             },
           });
+          targetRoleId = cloned.id;
+          isSystemRole = true;
 
-          // Migrate existing members in THIS workspace from global role -> workspace override role
           await tx.workspaceMembership.updateMany({
-            where: { workspaceId, roleId: globalRoleId },
-            data: { roleId: cloned.id },
+            where: { workspaceId, roleId: roleInTx.id },
+            data: { roleId: cloned.id, permissionRevision: { increment: 1 } } as any,
           });
 
-          // Copy initial permissions if dto didn't supply replacements
           if (configs.length === 0) {
-            for (const rp of role!.permissions as any[]) {
+            for (const rp of roleInTx.permissions || []) {
+              const pKey = rp.permission?.key;
+              if (pKey && OWNER_ONLY_PERMISSIONS.includes(pKey as PermissionKey)) continue;
               await tx.rolePermission.create({
                 data: {
                   roleId: cloned.id,
@@ -508,73 +588,120 @@ export class RolesService {
               });
             }
           }
-
-          return tx.role.findUnique({
-            where: { id: cloned.id },
-            include: { permissions: { include: { permission: true } } },
+        } else {
+          await tx.role.update({
+            where: { id: targetRoleId },
+            data: {
+              ...(dto.name && !isSystemRole ? { name: dto.name } : {}),
+              ...(dto.description !== undefined ? { description: dto.description } : {}),
+            },
           });
-        }) as any;
-      }
-    }
+        }
 
-    const targetRoleId = role!.id;
+        let customMeta: Record<string, unknown> | undefined;
+        if (configs.length > 0) {
+          const txPerms = await tx.permission.findMany({
+            where: { key: { in: configs.map((c) => c.key) } },
+          });
+          const txPermByKey = new Map(txPerms.map((p) => [p.key, p.id]));
+          for (const [k, id] of permByKey.entries()) {
+            if (!txPermByKey.has(k)) txPermByKey.set(k, id);
+          }
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      await tx.role.update({
-        where: { id: targetRoleId },
-        data: {
-          ...(dto.name && !role!.isSystemRole ? { name: dto.name } : {}),
-          ...(dto.description !== undefined ? { description: dto.description } : {}),
-        },
-      });
+          await tx.rolePermission.deleteMany({ where: { roleId: targetRoleId } });
+          for (const c of configs) {
+            if (OWNER_ONLY_PERMISSIONS.includes(c.key as PermissionKey)) continue;
+            const permId = txPermByKey.get(c.key);
+            if (permId) {
+              await tx.rolePermission.create({
+                data: {
+                  roleId: targetRoleId,
+                  permissionId: permId,
+                  scope: c.scope,
+                  granted: c.granted,
+                },
+              });
+            }
+          }
 
-      if (configs.length > 0) {
-        const perms = await tx.permission.findMany({
-          where: { key: { in: configs.map((c) => c.key) } },
-        });
-        const permByKey = new Map(perms.map((p) => [p.key, p.id]));
-
-        await tx.rolePermission.deleteMany({ where: { roleId: targetRoleId } });
-        for (const c of configs) {
-          if (OWNER_ONLY_PERMISSIONS.includes(c.key as PermissionKey)) continue;
-          const permId = permByKey.get(c.key);
-          if (permId) {
-            await tx.rolePermission.create({
-              data: {
-                roleId: targetRoleId,
-                permissionId: permId,
-                scope: c.scope,
-                granted: c.granted,
-              },
+          if (roleInTx.workspaceId !== null) {
+            await tx.workspaceMembership.updateMany({
+              where: { workspaceId, roleId: targetRoleId },
+              data: { permissionRevision: { increment: 1 } } as any,
             });
           }
-        }
-      }
 
-      return tx.role.findUnique({
-        where: { id: targetRoleId },
-        include: { permissions: { include: { permission: true } } },
-      });
-    });
+          if (isSystemRole) {
+            const defaultKeys = new Set<string>(
+              (WORKSPACE_ROLE_PERMISSIONS[roleKey as SystemRoleKey] || []).map(String),
+            );
+            const activeConfigs = new Map(
+              configs
+                .filter((c) => !OWNER_ONLY_PERMISSIONS.includes(c.key as PermissionKey))
+                .map((c) => [c.key, c]),
+            );
+            const removedDefaultKeys = Array.from(defaultKeys).filter((k) => {
+              const cfg = activeConfigs.get(k);
+              return !cfg || cfg.granted === false || cfg.scope === PermissionScope.NO_ACCESS;
+            });
+            const customAddedKeys = configs
+              .filter(
+                (c) =>
+                  !OWNER_ONLY_PERMISSIONS.includes(c.key as PermissionKey) &&
+                  c.granted !== false &&
+                  c.scope !== PermissionScope.NO_ACCESS &&
+                  !defaultKeys.has(c.key),
+              )
+              .map((c) => c.key);
+            const customScopeKeys = configs
+              .filter(
+                (c) =>
+                  c.granted !== false &&
+                  defaultKeys.has(c.key) &&
+                  c.scope !== getDefaultRolePermissionScope(roleKey, c.key),
+              )
+              .map((c) => c.key);
+            customMeta = {
+              isSystemRole: true,
+              roleKey,
+              removedDefaultKeys,
+              customAddedKeys,
+              customScopeKeys,
+            };
+          }
+        }
+
+        const loaded = await tx.role.findUnique({
+          where: { id: targetRoleId },
+          include: { permissions: { include: { permission: true } } },
+        });
+
+        await this.audit.logEvent(
+          {
+            userId,
+            workspaceId,
+            action: 'role.updated',
+            resourceType: 'role',
+            resourceId: targetRoleId,
+            previousValues: prevSnap,
+            newValues: {
+              name: loaded?.name,
+              permissionCount: configs.length || prevSnap.permissions.length,
+            },
+            metadata: customMeta,
+          },
+          tx,
+        );
+
+        return { updated: loaded, previousSnapshot: prevSnap, customizationMeta: customMeta };
+      },
+    );
 
     if (this.authz.invalidateAndNotify) {
       await this.authz.invalidateAndNotify(workspaceId, undefined, userId, 'ROLE_UPDATED', true);
     } else {
       this.authz.invalidatePermissionCache(workspaceId);
     }
-
-    await this.audit.logEvent({
-      userId,
-      workspaceId,
-      action: 'role.updated',
-      resourceType: 'role',
-      resourceId: targetRoleId,
-      previousValues: previousSnapshot,
-      newValues: {
-        name: updated?.name,
-        permissionCount: configs.length || previousSnapshot.permissions.length,
-      },
-    });
 
     return updated;
   }
@@ -618,6 +745,12 @@ export class RolesService {
     const key = `${dto.name.toLowerCase().replace(/[^a-z0-9_]/g, '_')}_${Date.now().toString(36)}`;
 
     const duplicated = await this.prisma.$transaction(async (tx) => {
+      await this.recheckUnderLock(tx, userId, { workspaceId }, async () => {
+        await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_ROLES_CREATE, {
+          workspaceId,
+        });
+        await this.authz.assertCanDelegatePermissions(userId, workspaceId, configs);
+      });
       const created = await tx.role.create({
         data: {
           workspaceId,
@@ -685,21 +818,26 @@ export class RolesService {
 
     // A reset hands out the default grants, so it needs the same authority as granting them one by one
     const grantableKeys = defaultKeys.filter((k) => !OWNER_ONLY_PERMISSIONS.includes(k));
-    await this.authz.assertCanDelegatePermissions(
-      userId,
-      workspaceId,
-      grantableKeys.map((k) => ({
-        key: k,
-        scope: getDefaultRolePermissionScope(role.key, k),
-        granted: true,
-      })),
-    );
+    const defaults = grantableKeys.map((k) => ({
+      key: k,
+      scope: getDefaultRolePermissionScope(role.key, k),
+      granted: true,
+    }));
+    await this.authz.assertCanDelegatePermissions(userId, workspaceId, defaults);
 
     const perms = await this.prisma.permission.findMany({
       where: { key: { in: grantableKeys } },
     });
 
     await this.prisma.$transaction(async (tx) => {
+      await this.recheckUnderLock(tx, userId, { workspaceId }, async () => {
+        await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_ROLES_UPDATE, {
+          workspaceId,
+        });
+        await this.authz.assertCanDelegatePermissions(userId, workspaceId, defaults);
+      });
+      // Touching the role row makes a reset conflict with anyone holding this role's authority (C05)
+      await tx.role.update({ where: { id: role.id }, data: { updatedAt: new Date() } });
       await tx.rolePermission.deleteMany({ where: { roleId: role.id } });
       for (const p of perms) {
         await tx.rolePermission.create({
@@ -711,6 +849,21 @@ export class RolesService {
           },
         });
       }
+      await tx.workspaceMembership.updateMany({
+        where: { workspaceId, roleId: role.id },
+        data: { permissionRevision: { increment: 1 } } as any,
+      });
+      await this.audit.logEvent(
+        {
+          userId,
+          workspaceId,
+          action: 'role.reset_to_default',
+          resourceType: 'role',
+          resourceId: role.id,
+          metadata: { key: role.key },
+        },
+        tx,
+      );
     });
 
     if (this.authz.invalidateAndNotify) {
@@ -718,15 +871,6 @@ export class RolesService {
     } else {
       this.authz.invalidatePermissionCache(workspaceId);
     }
-
-    await this.audit.logEvent({
-      userId,
-      workspaceId,
-      action: 'role.reset_to_default',
-      resourceType: 'role',
-      resourceId: role.id,
-      metadata: { key: role.key },
-    });
 
     return this.prisma.role.findUnique({
       where: { id: role.id },
@@ -749,24 +893,64 @@ export class RolesService {
     if (!workspace) throw new NotFoundException('Workspace not found.');
 
     const role = await this.prisma.role.findUnique({ where: { id: roleId } });
-    if (role?.workspaceId && role.workspaceId !== workspaceId) {
+    if (!role) {
+      throw new NotFoundException('Role not found.');
+    }
+    if (role.workspaceId && role.workspaceId !== workspaceId) {
       throw new BadRequestException('The selected role does not belong to this workspace.');
     }
-    const memberType = memberTypeForRole(role?.key);
+    if (role.key === SystemRoleKey.OWNER) {
+      throw new ForbiddenException({
+        code: 'OWNER_ROLE_PROTECTED',
+        message: 'The Workspace Owner role cannot be bulk-assigned.',
+      });
+    }
+    const memberType = memberTypeForRole(role.key, role.isSystemRole);
     const isOwner = workspace.ownerId === userId;
-    const updated = await this.prisma.workspaceMembership.updateMany({
-      where: {
-        id: { in: dto.membershipIds },
-        workspaceId,
-        userId: { notIn: [workspace.ownerId, userId] },
-        // Only the owner manages administrators; guests change type through conversion
-        ...(isOwner ? {} : { role: { key: { not: 'ADMIN' } } }),
-        // and external clients never take a workspace role here
-        memberType: SCOPED_MEMBER_TYPES.includes(memberType || '')
-          ? { in: [...SCOPED_MEMBER_TYPES] }
-          : { notIn: [...RESTRICTED_MEMBER_TYPES] },
-      },
-      data: { roleId, ...(memberType ? { memberType, accountType: null } : {}) },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await this.recheckUnderLock(tx, userId, { workspaceId }, async () => {
+        await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_MEMBERS_MANAGE_ROLES, {
+          workspaceId,
+        });
+        await this.authz.validateDelegationCeiling(userId, roleId, { workspaceId });
+      });
+      const res = await tx.workspaceMembership.updateMany({
+        where: {
+          id: { in: dto.membershipIds },
+          workspaceId,
+          userId: { notIn: [workspace.ownerId, userId] },
+          // Only the owner manages administrators; guests change type through conversion
+          ...(isOwner ? {} : { role: { key: { not: 'ADMIN' } } }),
+          // and external clients never take a workspace role here
+          memberType: SCOPED_MEMBER_TYPES.includes(memberType || '')
+            ? { in: [...SCOPED_MEMBER_TYPES] }
+            : { notIn: [...RESTRICTED_MEMBER_TYPES] },
+        },
+        data: {
+          roleId,
+          permissionRevision: { increment: 1 },
+          ...(memberType ? { memberType, accountType: null } : {}),
+        } as any,
+      });
+
+      await this.audit.logEvent(
+        {
+          userId,
+          workspaceId,
+          action: 'role.assigned_bulk',
+          resourceType: 'role',
+          resourceId: roleId,
+          metadata: {
+            membershipIds: dto.membershipIds,
+            roleKey: role.key,
+            memberType,
+            updatedCount: res.count,
+          },
+        },
+        tx,
+      );
+
+      return res;
     });
 
     if (this.authz.invalidateAndNotify) {
@@ -774,15 +958,6 @@ export class RolesService {
     } else {
       this.authz.invalidatePermissionCache(workspaceId);
     }
-
-    await this.audit.logEvent({
-      userId,
-      workspaceId,
-      action: 'role.assigned_bulk',
-      resourceType: 'role',
-      resourceId: roleId,
-      metadata: { membershipIds: dto.membershipIds, updatedCount: updated.count },
-    });
 
     return { updatedCount: updated.count };
   }
@@ -963,14 +1138,23 @@ export class RolesService {
         scope: o.scope || PermissionScope.ALL,
         granted: true,
       }));
-    await this.authz.assertCanDelegatePermissions(userId, workspaceId, [
-      ...allowItems,
-      ...this.liftedDenials(membership, dto.overrides),
-    ]);
+    const delegated = [...allowItems, ...this.liftedDenials(membership, dto.overrides)];
+    await this.authz.assertCanDelegatePermissions(userId, workspaceId, delegated);
 
     const permByKey = new Map(perms.map((p) => [p.key, p.id]));
 
     await this.prisma.$transaction(async (tx) => {
+      await this.recheckUnderLock(tx, userId, { workspaceId }, async () => {
+        await this.authz.assertPermission(userId, PermissionKey.PERMISSIONS_MANAGE, {
+          workspaceId,
+        });
+        await this.authz.assertCanDelegatePermissions(userId, workspaceId, delegated);
+      });
+      // Touching the membership makes this change conflict with any grant the member is making right now (C05)
+      await tx.workspaceMembership.update({
+        where: { id: membership.id },
+        data: { updatedAt: new Date() },
+      });
       await tx.memberPermissionOverride.deleteMany({
         where: { membershipId: membership.id },
       });

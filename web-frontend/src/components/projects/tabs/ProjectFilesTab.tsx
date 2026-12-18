@@ -24,6 +24,12 @@ import {
   ProjectMilestone,
   ContentVisibility,
 } from '@/lib/api/projects.api';
+import {
+  PROJECT_AND_PORTAL_ALLOWED_EXTENSIONS,
+  formatFileUploadError,
+  readFileAsBase64WithProgress,
+  validateClientFileForUpload,
+} from '@/lib/files/uploadValidation';
 
 interface ProjectFilesTabProps {
   projectId: string;
@@ -47,6 +53,8 @@ export function ProjectFilesTab({
   const [visibilityFilter, setVisibilityFilter] = useState('');
   const [mimePrefix, setMimePrefix] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ fileName: string; percent: number } | null>(null);
+  const [failedUpload, setFailedUpload] = useState<{ file: File; parentFile?: ProjectAttachment } | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -81,66 +89,84 @@ export function ProjectFilesTab({
     loadFiles();
   }, [loadFiles]);
 
-  const readFileBase64 = (file: File): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = String(reader.result || '');
-        const commaIdx = res.indexOf(',');
-        resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-
   const handleUploadFiles = async (selected: FileList | File[]) => {
     const arr = Array.from(selected);
     if (arr.length === 0) return;
     setError(null);
+    setFailedUpload(null);
     setUploading(true);
     try {
       for (const file of arr) {
-        if (file.size > 25 * 1024 * 1024) {
-          throw new Error(`"${file.name}" exceeds the 25MB limit.`);
-        }
-        const contentBase64 = await readFileBase64(file);
-        await projectsApi.uploadFileWithMeta(projectId, {
-          originalFileName: file.name,
-          mimeType: file.type || 'application/octet-stream',
-          sizeBytes: file.size,
-          contentBase64,
-          category: uploadCategory,
-          visibility: uploadVisibility,
-          milestoneId: uploadMilestoneId || null,
-          description: uploadDesc.trim() || undefined,
-          downloadEnabled: true,
+        const validation = validateClientFileForUpload(file, {
+          allowedExtensions: PROJECT_AND_PORTAL_ALLOWED_EXTENSIONS,
         });
+        if (!validation.valid) {
+          throw new Error(validation.message || 'Invalid file.');
+        }
+        try {
+          setUploadProgress({ fileName: file.name, percent: 5 });
+          const contentBase64 = await readFileAsBase64WithProgress(file, (pct) =>
+            setUploadProgress({ fileName: file.name, percent: pct }),
+          );
+          setUploadProgress({ fileName: file.name, percent: 75 });
+          await projectsApi.uploadFileWithMeta(projectId, {
+            originalFileName: file.name,
+            mimeType: file.type || 'application/octet-stream',
+            sizeBytes: file.size,
+            contentBase64,
+            category: uploadCategory,
+            visibility: uploadVisibility,
+            milestoneId: uploadMilestoneId || null,
+            description: uploadDesc.trim() || undefined,
+            downloadEnabled: true,
+          });
+          setUploadProgress({ fileName: file.name, percent: 100 });
+        } catch (uploadErr: any) {
+          setFailedUpload({ file });
+          throw uploadErr;
+        }
       }
       setUploadDesc('');
       await loadFiles();
     } catch (err: any) {
-      setError(err?.message || 'File upload failed.');
+      setError(formatFileUploadError(err, 'File upload failed.'));
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
   const handleUploadNewVersion = async (parentFile: ProjectAttachment, file: File) => {
     try {
+      const validation = validateClientFileForUpload(file, {
+        allowedExtensions: PROJECT_AND_PORTAL_ALLOWED_EXTENSIONS,
+      });
+      if (!validation.valid) {
+        setError(validation.message || 'Invalid file.');
+        return;
+      }
       setUploading(true);
       setError(null);
-      const contentBase64 = await readFileBase64(file);
+      setFailedUpload(null);
+      setUploadProgress({ fileName: file.name, percent: 5 });
+      const contentBase64 = await readFileAsBase64WithProgress(file, (pct) =>
+        setUploadProgress({ fileName: file.name, percent: pct }),
+      );
+      setUploadProgress({ fileName: file.name, percent: 75 });
       await projectsApi.uploadFileVersion(projectId, parentFile.id, {
         originalFileName: file.name,
         mimeType: file.type || 'application/octet-stream',
         sizeBytes: file.size,
         contentBase64,
       });
+      setUploadProgress({ fileName: file.name, percent: 100 });
       await loadFiles();
     } catch (err: any) {
-      setError(err?.message || 'Failed to upload new file version.');
+      setFailedUpload({ file, parentFile });
+      setError(formatFileUploadError(err, 'Failed to upload new file version.'));
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -171,8 +197,37 @@ export function ProjectFilesTab({
   return (
     <div className="space-y-4">
       {error && (
-        <div className="rounded-xl border border-destructive/20 bg-destructive/10 p-3 text-xs text-destructive">
-          {error}
+        <div className="rounded-xl border border-destructive/20 bg-destructive/10 p-3 text-xs text-destructive flex items-center justify-between gap-2">
+          <span>{error}</span>
+          {failedUpload && !uploading && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                failedUpload.parentFile
+                  ? void handleUploadNewVersion(failedUpload.parentFile, failedUpload.file)
+                  : void handleUploadFiles([failedUpload.file])
+              }
+              className="h-7 text-xs shrink-0"
+            >
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
+      {uploadProgress && (
+        <div className="rounded-xl border border-border bg-card p-3 space-y-1.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="truncate font-medium">Uploading {uploadProgress.fileName}</span>
+            <span className="text-muted-foreground">{uploadProgress.percent}%</span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full bg-primary transition-all"
+              style={{ width: `${uploadProgress.percent}%` }}
+            />
+          </div>
         </div>
       )}
 
@@ -189,9 +244,8 @@ export function ProjectFilesTab({
             setDragOver(false);
             if (e.dataTransfer.files?.length) handleUploadFiles(e.dataTransfer.files);
           }}
-          className={`p-4 space-y-3 border-2 transition-colors ${
-            dragOver ? 'border-primary bg-primary/5' : 'border-dashed border-border'
-          }`}
+          className={`p-4 space-y-3 border-2 transition-colors ${dragOver ? 'border-primary bg-primary/5' : 'border-dashed border-border'
+            }`}
         >
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
             <select

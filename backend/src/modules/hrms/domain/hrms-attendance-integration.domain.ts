@@ -41,19 +41,20 @@ export function resolveLeaveDurationUnits(params: {
   if (mode === 'HALF_DAY') return 0.5;
   if (mode === 'HOURLY') {
     const dailyMins = resolveShiftDailyMinutes(params.shiftMinWorkMinutes, params.standardDailyHours);
-    let mins = 0;
-    const rawHours = params.totalHours != null ? Number(params.totalHours) : NaN;
-    if (Number.isFinite(rawHours) && rawHours > 0) {
-      mins = rawHours * 60;
-    } else if (params.startTime && params.endTime) {
+    let minsDec = dec(0);
+    if (params.totalHours != null) {
+      const hDec = dec(params.totalHours);
+      if (hDec.greaterThan(0)) minsDec = hDec.times(60);
+    }
+    if (minsDec.lessThanOrEqualTo(0) && params.startTime && params.endTime) {
       const s = parseHhMmMinutes(params.startTime);
       const e = parseHhMmMinutes(params.endTime);
       if (Number.isFinite(s) && Number.isFinite(e) && e > s) {
-        mins = e - s;
+        minsDec = dec(e - s);
       }
     }
-    if (mins <= 0) mins = 60;
-    const ratio = dec(mins).dividedBy(Math.max(60, dailyMins));
+    if (minsDec.lessThanOrEqualTo(0)) minsDec = dec(60);
+    const ratio = minsDec.dividedBy(Math.max(60, dailyMins));
     return roundDec(Prisma.Decimal.min(dec(1), Prisma.Decimal.max(dec(0), ratio)), 4).toNumber();
   }
   return 1;
@@ -351,14 +352,17 @@ export function computeShiftAndWorkAllowances(params: {
     const shiftLabel = shift.code ? `${shift.name || shift.code} (${shift.code})` : shift.name || shift.id;
 
     // 1. Base Shift Allowance (NONE, PER_DAY, PER_HOUR, PER_MONTH, OVERNIGHT_BONUS)
-    const baseAmt = Number(shift.shiftAllowanceAmount || 0);
+    const baseAmtDec = dec(shift.shiftAllowanceAmount || 0);
+    const baseAmt = roundDec(baseAmtDec, 2).toNumber();
     const mode = String(shift.shiftAllowanceMode || 'NONE').toUpperCase();
-    if (baseAmt > 0 && mode !== 'NONE') {
+    if (baseAmtDec.greaterThan(0) && mode !== 'NONE') {
       if (mode === 'PER_DAY') {
-        const units = recs.reduce((s, r) => s + (r.status === 'HALF_DAY' ? 0.5 : 1), 0);
-        const amt = Number((units * baseAmt).toFixed(2));
-        if (amt > 0) {
-          shiftAllowanceAmount += amt;
+        const unitsDec = recs.reduce((s, r) => s.plus(r.status === 'HALF_DAY' ? '0.5' : 1), dec(0));
+        const amtDec = roundDec(unitsDec.times(baseAmtDec), 2);
+        const amt = amtDec.toNumber();
+        if (amtDec.greaterThan(0)) {
+          shiftAllowanceAmount = roundDec(dec(shiftAllowanceAmount).plus(amtDec), 2).toNumber();
+          const units = roundDec(unitsDec, 4).toNumber();
           explanations.push({
             code: `SHIFT_DAY_${shift.code || shift.id}`,
             label: `Shift Allowance (${shiftLabel})`,
@@ -369,10 +373,13 @@ export function computeShiftAndWorkAllowances(params: {
           });
         }
       } else if (mode === 'PER_HOUR') {
-        const hours = Number((recs.reduce((s, r) => s + Number(r.workMinutes || 0), 0) / 60).toFixed(2));
-        const amt = Number((hours * baseAmt).toFixed(2));
-        if (amt > 0) {
-          shiftAllowanceAmount += amt;
+        const totalWorkMins = recs.reduce((s, r) => s + Number(r.workMinutes || 0), 0);
+        const hoursDec = roundDec(dec(totalWorkMins).dividedBy(60), 2);
+        const amtDec = roundDec(hoursDec.times(baseAmtDec), 2);
+        const amt = amtDec.toNumber();
+        if (amtDec.greaterThan(0)) {
+          shiftAllowanceAmount = roundDec(dec(shiftAllowanceAmount).plus(amtDec), 2).toNumber();
+          const hours = hoursDec.toNumber();
           explanations.push({
             code: `SHIFT_HOUR_${shift.code || shift.id}`,
             label: `Shift Hourly Allowance (${shiftLabel})`,
@@ -383,21 +390,26 @@ export function computeShiftAndWorkAllowances(params: {
           });
         }
       } else if (mode === 'PER_MONTH') {
-        const proration =
+        const prorationDec =
           params.totalCalendarDaysInPeriod > 0
-            ? Math.min(1, Math.max(0, params.activeDaysInPeriod / params.totalCalendarDaysInPeriod))
-            : 1;
-        const amt = Number((baseAmt * proration).toFixed(2));
-        if (amt > 0) {
-          shiftAllowanceAmount += amt;
+            ? Prisma.Decimal.min(
+                dec(1),
+                Prisma.Decimal.max(dec(0), dec(params.activeDaysInPeriod).dividedBy(params.totalCalendarDaysInPeriod)),
+              )
+            : dec(1);
+        const amtDec = roundDec(baseAmtDec.times(prorationDec), 2);
+        const amt = amtDec.toNumber();
+        if (amtDec.greaterThan(0)) {
+          shiftAllowanceAmount = roundDec(dec(shiftAllowanceAmount).plus(amtDec), 2).toNumber();
+          const proration = roundDec(prorationDec, 4).toNumber();
           explanations.push({
             code: `SHIFT_MONTH_${shift.code || shift.id}`,
             label: `Monthly Shift Allowance (${shiftLabel})`,
             amount: amt,
-            units: Number(proration.toFixed(4)),
+            units: proration,
             rate: baseAmt,
             reason:
-              proration < 1
+              prorationDec.lessThan(1)
                 ? `Prorated monthly shift allowance (${params.activeDaysInPeriod}/${params.totalCalendarDaysInPeriod} active days)`
                 : `Fixed monthly shift allowance on active roster`,
           });
@@ -409,9 +421,10 @@ export function computeShiftAndWorkAllowances(params: {
             Number(r.nightWorkMinutes || 0) >= 60 ||
             Boolean((r.calculationMeta as any)?.isOvernight),
         ).length;
-        const amt = Number((nightUnits * baseAmt).toFixed(2));
-        if (amt > 0) {
-          nightAllowanceAmount += amt;
+        const amtDec = roundDec(dec(nightUnits).times(baseAmtDec), 2);
+        const amt = amtDec.toNumber();
+        if (amtDec.greaterThan(0)) {
+          nightAllowanceAmount = roundDec(dec(nightAllowanceAmount).plus(amtDec), 2).toNumber();
           explanations.push({
             code: `OVERNIGHT_${shift.code || shift.id}`,
             label: `Overnight Shift Bonus (${shiftLabel})`,
@@ -425,8 +438,9 @@ export function computeShiftAndWorkAllowances(params: {
     }
 
     // 2. Specialized Night / Weekend / Holiday / Field allowances defined on shift
-    const nightRate = Number(shift.nightAllowanceAmount || 0);
-    if (nightRate > 0) {
+    const nightRateDec = dec(shift.nightAllowanceAmount || 0);
+    const nightRate = roundDec(nightRateDec, 2).toNumber();
+    if (nightRateDec.greaterThan(0)) {
       const nightDays = recs.filter((r) => {
         const metaNight = Number((r.calculationMeta as any)?.nightWorkMinutes || 0);
         if (typeof r.nightWorkMinutes === 'number') {
@@ -435,8 +449,9 @@ export function computeShiftAndWorkAllowances(params: {
         return metaNight >= 60 || Boolean(shift.isOvernight || (r.calculationMeta as any)?.isOvernight);
       }).length;
       if (nightDays > 0) {
-        const amt = Number((nightDays * nightRate).toFixed(2));
-        nightAllowanceAmount += amt;
+        const amtDec = roundDec(dec(nightDays).times(nightRateDec), 2);
+        const amt = amtDec.toNumber();
+        nightAllowanceAmount = roundDec(dec(nightAllowanceAmount).plus(amtDec), 2).toNumber();
         explanations.push({
           code: `NIGHT_ALLOW_${shift.code || shift.id}`,
           label: `Night Duty Allowance (${shiftLabel})`,
@@ -448,12 +463,14 @@ export function computeShiftAndWorkAllowances(params: {
       }
     }
 
-    const wkRate = Number(shift.weekendAllowanceAmount || 0);
-    if (wkRate > 0) {
+    const wkRateDec = dec(shift.weekendAllowanceAmount || 0);
+    const wkRate = roundDec(wkRateDec, 2).toNumber();
+    if (wkRateDec.greaterThan(0)) {
       const wkDays = recs.filter((r) => Boolean(r.isWeeklyOff) && Number(r.workMinutes || 0) > 0).length;
       if (wkDays > 0) {
-        const amt = Number((wkDays * wkRate).toFixed(2));
-        weekendAllowanceAmount += amt;
+        const amtDec = roundDec(dec(wkDays).times(wkRateDec), 2);
+        const amt = amtDec.toNumber();
+        weekendAllowanceAmount = roundDec(dec(weekendAllowanceAmount).plus(amtDec), 2).toNumber();
         explanations.push({
           code: `WEEKEND_ALLOW_${shift.code || shift.id}`,
           label: `Weekend Duty Allowance (${shiftLabel})`,
@@ -465,12 +482,14 @@ export function computeShiftAndWorkAllowances(params: {
       }
     }
 
-    const holRate = Number(shift.holidayAllowanceAmount || 0);
-    if (holRate > 0) {
+    const holRateDec = dec(shift.holidayAllowanceAmount || 0);
+    const holRate = roundDec(holRateDec, 2).toNumber();
+    if (holRateDec.greaterThan(0)) {
       const holDays = recs.filter((r) => Boolean(r.isHoliday) && Number(r.workMinutes || 0) > 0).length;
       if (holDays > 0) {
-        const amt = Number((holDays * holRate).toFixed(2));
-        holidayAllowanceAmount += amt;
+        const amtDec = roundDec(dec(holDays).times(holRateDec), 2);
+        const amt = amtDec.toNumber();
+        holidayAllowanceAmount = roundDec(dec(holidayAllowanceAmount).plus(amtDec), 2).toNumber();
         explanations.push({
           code: `HOLIDAY_ALLOW_${shift.code || shift.id}`,
           label: `Holiday Duty Allowance (${shiftLabel})`,
@@ -482,16 +501,18 @@ export function computeShiftAndWorkAllowances(params: {
       }
     }
 
-    const fldRate = Number(shift.fieldAllowanceAmount || 0);
-    if (fldRate > 0) {
+    const fldRateDec = dec(shift.fieldAllowanceAmount || 0);
+    const fldRate = roundDec(fldRateDec, 2).toNumber();
+    if (fldRateDec.greaterThan(0)) {
       const fldDays = recs.filter(
         (r) =>
           (String(r.workMode || '').toUpperCase() === 'FIELD' || Boolean(r.isOnDuty) || Number(r.fieldWorkMinutes || 0) > 0) &&
           Number(r.workMinutes || 0) > 0,
       ).length;
       if (fldDays > 0) {
-        const amt = Number((fldDays * fldRate).toFixed(2));
-        fieldAllowanceAmount += amt;
+        const amtDec = roundDec(dec(fldDays).times(fldRateDec), 2);
+        const amt = amtDec.toNumber();
+        fieldAllowanceAmount = roundDec(dec(fieldAllowanceAmount).plus(amtDec), 2).toNumber();
         explanations.push({
           code: `FIELD_ALLOW_${shift.code || shift.id}`,
           label: `Field / On-Duty Allowance (${shiftLabel})`,
@@ -504,14 +525,19 @@ export function computeShiftAndWorkAllowances(params: {
     }
   }
 
-  shiftAllowanceAmount = Number(shiftAllowanceAmount.toFixed(2));
-  nightAllowanceAmount = Number(nightAllowanceAmount.toFixed(2));
-  weekendAllowanceAmount = Number(weekendAllowanceAmount.toFixed(2));
-  holidayAllowanceAmount = Number(holidayAllowanceAmount.toFixed(2));
-  fieldAllowanceAmount = Number(fieldAllowanceAmount.toFixed(2));
-  const totalAllowances = Number(
-    (shiftAllowanceAmount + nightAllowanceAmount + weekendAllowanceAmount + holidayAllowanceAmount + fieldAllowanceAmount).toFixed(2),
-  );
+  shiftAllowanceAmount = roundDec(shiftAllowanceAmount, 2).toNumber();
+  nightAllowanceAmount = roundDec(nightAllowanceAmount, 2).toNumber();
+  weekendAllowanceAmount = roundDec(weekendAllowanceAmount, 2).toNumber();
+  holidayAllowanceAmount = roundDec(holidayAllowanceAmount, 2).toNumber();
+  fieldAllowanceAmount = roundDec(fieldAllowanceAmount, 2).toNumber();
+  const totalAllowances = roundDec(
+    dec(shiftAllowanceAmount)
+      .plus(dec(nightAllowanceAmount))
+      .plus(dec(weekendAllowanceAmount))
+      .plus(dec(holidayAllowanceAmount))
+      .plus(dec(fieldAllowanceAmount)),
+    2,
+  ).toNumber();
 
   return {
     shiftAllowanceAmount,
@@ -955,14 +981,23 @@ export function computeUnifiedPayableAndLop(params: {
   const lateDed = Prisma.Decimal.max(dec(0), dec(params.lateDeductionDays));
 
   if (basis === 'WORKING_DAYS') {
-    const activeScheduled = Math.min(basisDays, Math.max(0, params.scheduledWorkingDays || basisDays));
-    const paidFromWorkAndLeave =
+    const activeScheduledDec = Prisma.Decimal.min(
+      dec(basisDays),
+      Prisma.Decimal.max(dec(0), dec(params.scheduledWorkingDays || basisDays)),
+    );
+    const paidFromWorkAndLeaveDec =
       params.workedOnScheduledDays !== undefined
-        ? Math.min(activeScheduled, Math.max(0, dec(params.workedOnScheduledDays).plus(dec(params.paidLeaveDays)).toNumber()))
-        : Math.max(0, Math.min(activeScheduled, dec(params.rawCalendarPayableDays).minus(dec(params.paidOffsAndHolidays)).toNumber()));
-    const lop = roundDec(Prisma.Decimal.min(dec(activeScheduled), Prisma.Decimal.max(dec(0), dec(params.rawLopDays).plus(lateDed))), 2).toNumber();
-    const payable = roundDec(Prisma.Decimal.max(dec(0), Prisma.Decimal.min(dec(basisDays), dec(paidFromWorkAndLeave).minus(lateDed))), 2).toNumber();
-    return { basisDays, payableDays: payable, lopDays: lop, lateDeductionDays: lateDed.toNumber() };
+        ? Prisma.Decimal.min(
+            activeScheduledDec,
+            Prisma.Decimal.max(dec(0), dec(params.workedOnScheduledDays).plus(dec(params.paidLeaveDays))),
+          )
+        : Prisma.Decimal.max(
+            dec(0),
+            Prisma.Decimal.min(activeScheduledDec, dec(params.rawCalendarPayableDays).minus(dec(params.paidOffsAndHolidays))),
+          );
+    const lop = roundDec(Prisma.Decimal.min(activeScheduledDec, Prisma.Decimal.max(dec(0), dec(params.rawLopDays).plus(lateDed))), 2).toNumber();
+    const payable = roundDec(Prisma.Decimal.max(dec(0), Prisma.Decimal.min(dec(basisDays), paidFromWorkAndLeaveDec.minus(lateDed))), 2).toNumber();
+    return { basisDays, payableDays: payable, lopDays: lop, lateDeductionDays: roundDec(lateDed, 4).toNumber() };
   }
 
   if (basis === 'FIXED_30_DAYS') {
@@ -970,12 +1005,12 @@ export function computeUnifiedPayableAndLop(params: {
     const totalLop = roundDec(Prisma.Decimal.max(dec(0), dec(params.rawLopDays).times(ratio).plus(lateDed)), 2).toNumber();
     const baseCap = Prisma.Decimal.min(dec(30), roundDec(dec(params.activeDaysInPeriod).times(ratio), 2));
     const payable = roundDec(Prisma.Decimal.max(dec(0), Prisma.Decimal.min(baseCap, dec(params.rawCalendarPayableDays).times(ratio).minus(lateDed))), 2).toNumber();
-    return { basisDays: 30, payableDays: payable, lopDays: totalLop, lateDeductionDays: lateDed.toNumber() };
+    return { basisDays: 30, payableDays: payable, lopDays: totalLop, lateDeductionDays: roundDec(lateDed, 4).toNumber() };
   }
 
   const totalLop = roundDec(Prisma.Decimal.min(dec(params.activeDaysInPeriod), Prisma.Decimal.max(dec(0), dec(params.rawLopDays).plus(lateDed))), 2).toNumber();
   const payable = roundDec(Prisma.Decimal.max(dec(0), Prisma.Decimal.min(dec(params.activeDaysInPeriod), dec(params.rawCalendarPayableDays).minus(lateDed))), 2).toNumber();
-  return { basisDays, payableDays: payable, lopDays: totalLop, lateDeductionDays: lateDed.toNumber() };
+  return { basisDays, payableDays: payable, lopDays: totalLop, lateDeductionDays: roundDec(lateDed, 4).toNumber() };
 }
 
 export interface ReadinessIssueItem {

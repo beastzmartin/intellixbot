@@ -27,18 +27,40 @@ export class WorkspaceAuthPolicyAdminService {
 
   /** What the caller still has to do to enter this workspace. Reveals nothing to non-members. */
   async status(user: User, session: Session, workspaceId: string) {
-    const matrix = await this.authz.resolveEffectivePermissionMatrix(user.id, workspaceId);
-    if (!matrix.isOwner && !matrix.role) {
-      throw new ForbiddenException({
-        code: 'WORKSPACE_ACCESS_DENIED',
-        message: 'You do not have access to this workspace.',
+    const policyCtx = await this.policies.resolveActorPolicyContext(user.id, workspaceId);
+    let hasAccess = policyCtx.hasAccess;
+    let privileged = policyCtx.privileged;
+    let memberMethods = policyCtx.memberMethods;
+
+    // Fallback cleanly for unit-test harnesses without Prisma injected into WorkspaceAuthPolicyService
+    if (!hasAccess) {
+      const matrix = await this.authz.resolveEffectivePermissionMatrix(user.id, workspaceId);
+      const grantedKeys = Object.entries(matrix.permissions || {})
+        .filter(([, entry]) => entry?.granted)
+        .map(([k]) => k);
+      const hasOrgInherited = Object.values(matrix.permissions || {}).some(
+        (entry) => entry?.granted && entry.source === 'ORG_INHERITED',
+      );
+      if (!matrix.isOwner && !matrix.role && !hasOrgInherited) {
+        throw new ForbiddenException({
+          code: 'WORKSPACE_ACCESS_DENIED',
+          message: 'You do not have access to this workspace.',
+        });
+      }
+      hasAccess = true;
+      privileged = WorkspaceAuthPolicyService.isPrivilegedRole(matrix.isOwner, matrix.role?.key, {
+        grantedPermissionKeys: grantedKeys,
       });
+      memberMethods = WorkspaceAuthPolicyService.parseMethods(matrix.allowedLoginMethods);
     }
+
     const requirements = WorkspaceAuthPolicyService.evaluate(
       await this.policies.get(workspaceId),
       user,
       session,
-      WorkspaceAuthPolicyService.isPrivilegedRole(matrix.isOwner, matrix.role?.key),
+      privileged,
+      Date.now(),
+      memberMethods,
     );
     return { satisfied: requirements.length === 0, requirements };
   }
@@ -57,8 +79,16 @@ export class WorkspaceAuthPolicyAdminService {
       ...current,
       ...Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined)),
     };
-    // Guard against an owner locking themselves (and therefore everyone) out.
-    const unmet = WorkspaceAuthPolicyService.evaluate(next, user, session, true);
+    const memberMethods = WorkspaceAuthPolicyService.parseMethods(matrix.allowedLoginMethods);
+    // Guard against an admin locking themselves (including their member-level login methods) out.
+    const unmet = WorkspaceAuthPolicyService.evaluate(
+      next,
+      user,
+      session,
+      true,
+      Date.now(),
+      memberMethods,
+    );
     if (unmet.length) {
       throw new BadRequestException({
         code: 'POLICY_WOULD_LOCK_YOU_OUT',

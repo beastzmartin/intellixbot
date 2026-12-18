@@ -8,6 +8,8 @@ import {
   normalizeControlConfig,
   PolicyRule,
   RoutingProfile,
+  SELECTION_STRATEGIES,
+  SelectionStrategy,
 } from './control.core';
 
 const CONTROL_ID = 'platform';
@@ -32,6 +34,9 @@ export function toRoute(r: AiFeatureRoute): FeatureRoute {
     profile: (['ECONOMY', 'BALANCED', 'QUALITY'].includes(r.profile)
       ? r.profile
       : 'BALANCED') as RoutingProfile,
+    selectionStrategy: (SELECTION_STRATEGIES.includes(r.selectionStrategy as never)
+      ? r.selectionStrategy
+      : 'PRIMARY_WITH_FALLBACK') as SelectionStrategy,
     maxPromptPerMillion: dec(r.maxPromptPerMillion),
     maxOutputPerMillion: dec(r.maxOutputPerMillion),
     maxOutputTokens: r.maxOutputTokens,
@@ -43,6 +48,11 @@ export function toRoute(r: AiFeatureRoute): FeatureRoute {
       : null) as FeatureRoute['reasoningEffort'],
     timeoutMs: r.timeoutMs,
     maxRetries: r.maxRetries,
+    routingStrategy: (['AUTO', 'OPENROUTER', 'GROQ'].includes(r.routingStrategy || '')
+      ? r.routingStrategy
+      : null) as FeatureRoute['routingStrategy'],
+    crossProviderFallback: r.crossProviderFallback ?? null,
+    updatedAt: r.updatedAt ? r.updatedAt.toISOString() : undefined,
   };
 }
 
@@ -178,6 +188,35 @@ export class AiControlStore {
         orderBy: { effectiveFrom: 'desc' },
       });
       return r ? { rate: Number(r.rate.toString()), effectiveFrom: r.effectiveFrom } : null;
+    });
+  }
+
+  /** Measured recent latency stats per model from successful provider attempts (last 7 days). */
+  recentModelLatency(): Promise<
+    Record<string, { sampleCount: number; medianMs: number; p95Ms: number }>
+  > {
+    return this.cached('modelLatency', async () => {
+      const since = new Date(Date.now() - 7 * 86_400_000);
+      const rows = await this.prisma.$queryRaw<
+        Array<{ model: string; n: number; p50: number | null; p95: number | null }>
+      >`
+        SELECT model,
+               COUNT(*)::int AS n,
+               percentile_cont(0.50) WITHIN GROUP (ORDER BY latency_ms)::float8 AS p50,
+               percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms)::float8 AS p95
+        FROM ai_request_attempts
+        WHERE status = 'SUCCESS' AND latency_ms IS NOT NULL AND created_at >= ${since}
+        GROUP BY model`;
+      const out: Record<string, { sampleCount: number; medianMs: number; p95Ms: number }> = {};
+      for (const r of rows) {
+        if (r.p50 === null) continue;
+        out[r.model] = {
+          sampleCount: r.n,
+          medianMs: Math.round(r.p50),
+          p95Ms: Math.round(r.p95 ?? r.p50),
+        };
+      }
+      return out;
     });
   }
 }

@@ -38,7 +38,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     void restoreSession();
 
-    const onExpired = () => setUser(null);
+    const onExpired = () => {
+      if (typeof window !== 'undefined') {
+        try {
+          sessionStorage.setItem('atmp_session_expired_notice', '1');
+        } catch {
+          // ignore
+        }
+      }
+      setAccessToken(null);
+      queryCache.clear();
+      setUser(null);
+    };
     window.addEventListener('atmp:session-expired', onExpired);
     return () => window.removeEventListener('atmp:session-expired', onExpired);
   }, []);

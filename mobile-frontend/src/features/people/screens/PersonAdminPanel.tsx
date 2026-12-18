@@ -52,7 +52,7 @@ import {actionVerb, impactLines, impactMatches, memberActions, needsHandover, pe
 import type {AdminPerson, MemberImpact} from '../schemas';
 
 /** Display order of the backend's ALL_WORKSPACE_MODULES registry (rbac/constants/permissions.constant.ts). */
-export const WORKSPACE_MODULES = ['tasks', 'projects', 'ideas', 'employees', 'departments', 'clients', 'templates', 'checklists', 'attendance', 'leave', 'hrms', 'approvals', 'automation', 'reports', 'activity', 'time_tracking', 'calendar', 'integrations', 'billing'] as const;
+export const WORKSPACE_MODULES = ['tasks', 'projects', 'ideas', 'employees', 'departments', 'clients', 'templates', 'checklists', 'attendance', 'leave', 'hrms', 'approvals', 'automation', 'reports', 'activity', 'time_tracking', 'calendar', 'integrations', 'billing', 'records', 'inventory'] as const;
 
 const MODULE_LABEL: Readonly<Record<string, string>> = {hrms: 'HRMS', time_tracking: 'Time tracking'};
 

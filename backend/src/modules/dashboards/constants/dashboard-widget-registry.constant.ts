@@ -1,8 +1,13 @@
-import type {
-  DashboardPerspectiveKey,
-  DashboardResourceScope,
+import {
+  ADMIN_OVERVIEW_CAPABILITIES,
+  BILLING_DELEGATE_PERMISSIONS,
+  DASHBOARD_REGISTRY,
+  type DashboardPerspectiveKey,
+  type DashboardResourceScope,
 } from './dashboard-registry.constant';
 import type { UserWorkspaceSecurityContext } from '../../rbac/services/authorization.service';
+import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { isClientMemberType, isScopedMemberType } from '../../people/member-types';
 import { resolveAttendanceExperienceMode } from '../../hr/domain/attendance-command-center.domain';
 
 export type WidgetDashboardKey = DashboardPerspectiveKey | 'ATTENDANCE_COMMAND_CENTER';
@@ -239,7 +244,7 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     componentKey: 'personal_focus_kpis',
     supportedDashboards: ['MY_WORK', 'PERSONAL_OVERVIEW'],
     supportedWorkspaceTypes: ALL_INTERNAL_TYPES,
-    requiredPermissions: [],
+    requiredPermissions: [PermissionKey.TASK_READ],
     requiredModules: ['tasks'],
     supportedScopes: ['OWN', 'PERSONAL'],
     dataProvider: 'summary',
@@ -266,7 +271,7 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     componentKey: 'todays_focus',
     supportedDashboards: ['MY_WORK', 'PERSONAL_OVERVIEW'],
     supportedWorkspaceTypes: ALL_INTERNAL_TYPES,
-    requiredPermissions: [],
+    requiredPermissions: [PermissionKey.TASK_READ],
     requiredModules: ['tasks'],
     supportedScopes: ['OWN', 'PERSONAL'],
     dataProvider: 'sections.todaysFocus',
@@ -296,7 +301,7 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     componentKey: 'my_work_queues',
     supportedDashboards: ['MY_WORK', 'PERSONAL_OVERVIEW'],
     supportedWorkspaceTypes: ALL_INTERNAL_TYPES,
-    requiredPermissions: [],
+    requiredPermissions: [PermissionKey.TASK_READ],
     requiredModules: ['tasks'],
     supportedScopes: ['OWN', 'PERSONAL'],
     dataProvider: 'sections.workQueues',
@@ -345,6 +350,11 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     supportedDashboards: ['MY_WORK', 'PERSONAL_OVERVIEW'],
     supportedWorkspaceTypes: ALL_INTERNAL_TYPES,
     requiredPermissions: [],
+    requiredAnyPermissions: [
+      PermissionKey.TIME_TRACKING_READ,
+      PermissionKey.TIME_TRACKING_CREATE,
+      PermissionKey.TIME_TRACKING_MANAGE,
+    ],
     requiredModules: ['time_tracking'],
     supportedScopes: ['OWN', 'PERSONAL'],
     dataProvider: 'sections.myTime',
@@ -372,6 +382,13 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     supportedDashboards: ['MY_WORK', 'PERSONAL_OVERVIEW'],
     supportedWorkspaceTypes: ALL_INTERNAL_TYPES,
     requiredPermissions: [],
+    requiredAnyPermissions: [
+      PermissionKey.CHECKLIST_COMPLETE,
+      PermissionKey.CHECKLIST_MANAGE,
+      PermissionKey.CHECKLIST_CONFIGURE,
+      PermissionKey.CHECKLIST_SUBMIT_PROOF,
+      PermissionKey.TASK_READ,
+    ],
     requiredModules: ['checklists'],
     supportedScopes: ['OWN', 'PERSONAL'],
     dataProvider: 'sections.myChecklists',
@@ -402,6 +419,7 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     supportedDashboards: ['MY_WORK', 'PERSONAL_OVERVIEW'],
     supportedWorkspaceTypes: ALL_INTERNAL_TYPES,
     requiredPermissions: [],
+    requiredAnyPermissions: [PermissionKey.PROJECT_READ, PermissionKey.TASK_READ],
     requiredModules: ['projects'],
     supportedScopes: ['OWN', 'PERSONAL'],
     dataProvider: 'sections.myProjects',
@@ -432,6 +450,7 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     supportedDashboards: ['PERSONAL_OVERVIEW', 'MY_WORK'],
     supportedWorkspaceTypes: ALL_INTERNAL_TYPES,
     requiredPermissions: [],
+    requiredAnyPermissions: [PermissionKey.IDEA_READ, PermissionKey.IDEA_CREATE, PermissionKey.IDEA_MANAGE],
     requiredModules: ['ideas'],
     supportedScopes: ['OWN', 'PERSONAL'],
     dataProvider: 'sections.personalIdeas',
@@ -796,7 +815,7 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     supportedDashboards: ['ADMIN_OVERVIEW'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
     requiredPermissions: [],
-    requiredAnyPermissions: ['workspace.settings.update', 'workspace.members.manage_roles', 'roles.manage', 'workspace.update'],
+    requiredAnyPermissions: [...ADMIN_OVERVIEW_CAPABILITIES],
     requiredModules: [],
     supportedScopes: ['WORKSPACE'],
     dataProvider: 'summary',
@@ -823,7 +842,7 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     componentKey: 'task_completion_trend',
     supportedDashboards: ['OWNER_OVERVIEW', 'ADMIN_OVERVIEW', 'MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW', 'PROJECT_MANAGER_OVERVIEW', 'MY_WORK', 'PERSONAL_OVERVIEW'],
     supportedWorkspaceTypes: ALL_INTERNAL_TYPES,
-    requiredPermissions: [],
+    requiredPermissions: [PermissionKey.TASK_READ],
     requiredModules: ['tasks'],
     supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM', 'PROJECT', 'OWN', 'PERSONAL'],
     dataProvider: 'charts.completionTrend',
@@ -850,7 +869,7 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     componentKey: 'status_distribution',
     supportedDashboards: ['OWNER_OVERVIEW', 'ADMIN_OVERVIEW', 'MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW', 'PROJECT_MANAGER_OVERVIEW', 'MY_WORK', 'PERSONAL_OVERVIEW'],
     supportedWorkspaceTypes: ALL_INTERNAL_TYPES,
-    requiredPermissions: [],
+    requiredPermissions: [PermissionKey.TASK_READ],
     requiredModules: ['tasks'],
     supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM', 'PROJECT', 'OWN', 'PERSONAL'],
     dataProvider: 'charts.statusDistribution',
@@ -877,7 +896,7 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     componentKey: 'priority_distribution',
     supportedDashboards: ['OWNER_OVERVIEW', 'ADMIN_OVERVIEW', 'MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW', 'PROJECT_MANAGER_OVERVIEW', 'MY_WORK', 'PERSONAL_OVERVIEW'],
     supportedWorkspaceTypes: ALL_INTERNAL_TYPES,
-    requiredPermissions: [],
+    requiredPermissions: [PermissionKey.TASK_READ],
     requiredModules: ['tasks'],
     supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM', 'PROJECT', 'OWN', 'PERSONAL'],
     dataProvider: 'charts.priorityBreakdown',
@@ -905,7 +924,11 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     supportedDashboards: ['OWNER_OVERVIEW', 'ADMIN_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW', 'HR_ATTENDANCE_OVERVIEW'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
     requiredPermissions: [],
-    requiredAnyPermissions: ['departments.view', 'departments.view_reports', 'workspace.read'],
+    requiredAnyPermissions: [
+      PermissionKey.DEPARTMENT_VIEW,
+      PermissionKey.DEPARTMENT_VIEW_REPORTS,
+      PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+    ],
     requiredModules: ['departments'],
     supportedScopes: ['WORKSPACE', 'DEPARTMENT'],
     dataProvider: 'sections.departments',
@@ -936,7 +959,12 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     supportedDashboards: ['OWNER_OVERVIEW', 'ADMIN_OVERVIEW'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
     requiredPermissions: [],
-    requiredAnyPermissions: ['workspace.settings.update', 'workspace.update'],
+    requiredAnyPermissions: [
+      PermissionKey.SETTINGS_UPDATE,
+      PermissionKey.INTEGRATIONS_READ,
+      PermissionKey.INTEGRATIONS_MANAGE,
+      PermissionKey.WORKSPACE_UPDATE,
+    ],
     requiredModules: [],
     supportedScopes: ['WORKSPACE'],
     dataProvider: 'sections.operationsHealth',
@@ -961,10 +989,10 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     description: 'Current subscription plan, member seat limits, storage quota, and workspace wallet balance (Owner/Billing authorized only).',
     category: 'BUSINESS',
     componentKey: 'subscription_usage_card',
-    supportedDashboards: ['OWNER_OVERVIEW'],
+    supportedDashboards: ['OWNER_OVERVIEW', 'ADMIN_OVERVIEW'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
     requiredPermissions: [],
-    requiredAnyPermissions: ['workspace.billing.view', 'billing.manage'],
+    requiredAnyPermissions: [...BILLING_DELEGATE_PERMISSIONS],
     requiredModules: [],
     ownerOrBillingOnly: true,
     supportedScopes: ['WORKSPACE'],
@@ -1024,7 +1052,12 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     supportedDashboards: ['HR_ATTENDANCE_OVERVIEW', 'OWNER_OVERVIEW', 'ADMIN_OVERVIEW'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
     requiredPermissions: [],
-    requiredAnyPermissions: ['attendance.manage', 'attendance.view', 'hr.manage'],
+    requiredAnyPermissions: [
+      PermissionKey.ATTENDANCE_MANAGE,
+      PermissionKey.ATTENDANCE_VIEW,
+      PermissionKey.ATTENDANCE_APPROVE,
+      PermissionKey.HRMS_ATTENDANCE_SYNC,
+    ],
     requiredModules: ['attendance'],
     supportedScopes: ['WORKSPACE', 'DEPARTMENT'],
     dataProvider: 'summary',
@@ -1079,7 +1112,12 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     supportedDashboards: ['HR_ATTENDANCE_OVERVIEW', 'OWNER_OVERVIEW'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
     requiredPermissions: [],
-    requiredAnyPermissions: ['attendance.manage', 'attendance.reports.view', 'hr.manage'],
+    requiredAnyPermissions: [
+      PermissionKey.ATTENDANCE_MANAGE,
+      PermissionKey.ATTENDANCE_APPROVE,
+      PermissionKey.HRMS_ATTENDANCE_SYNC,
+      PermissionKey.HRMS_ANALYTICS_VIEW,
+    ],
     requiredModules: ['attendance'],
     supportedScopes: ['WORKSPACE', 'DEPARTMENT'],
     dataProvider: 'charts.dailyTrend',
@@ -1134,7 +1172,11 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     supportedDashboards: ['HR_ATTENDANCE_OVERVIEW', 'OWNER_OVERVIEW'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
     requiredPermissions: [],
-    requiredAnyPermissions: ['attendance.manage', 'hr.manage'],
+    requiredAnyPermissions: [
+      PermissionKey.ATTENDANCE_MANAGE,
+      PermissionKey.ATTENDANCE_APPROVE,
+      PermissionKey.HRMS_ATTENDANCE_SYNC,
+    ],
     requiredModules: ['attendance'],
     supportedScopes: ['WORKSPACE', 'DEPARTMENT'],
     dataProvider: 'sections.employeeAttendanceToday',
@@ -1192,7 +1234,7 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     componentKey: 'guest_shared_scope',
     supportedDashboards: ['GUEST_WORKSPACE'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
-    requiredPermissions: [],
+    requiredPermissions: [PermissionKey.TASK_READ],
     requiredModules: [],
     supportedScopes: ['SHARED_GUEST'],
     dataProvider: 'sections.sharedProjects',
@@ -1279,8 +1321,15 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     componentKey: 'att_live_workforce_board',
     supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW', 'MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW', 'OWNER_OVERVIEW'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
-    requiredPermissions: ['attendance.view'],
-    requiredAnyPermissions: ['attendance.approve', 'attendance.manage', 'attendance.edit', 'employees.view', 'employees.manage', 'departments.manage'],
+    requiredPermissions: [PermissionKey.ATTENDANCE_VIEW],
+    requiredAnyPermissions: [
+      PermissionKey.ATTENDANCE_APPROVE,
+      PermissionKey.ATTENDANCE_MANAGE,
+      PermissionKey.ATTENDANCE_EDIT,
+      PermissionKey.EMPLOYEES_MANAGE,
+      PermissionKey.DEPARTMENT_VIEW_REPORTS,
+      PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+    ],
     requiredModules: ['attendance'],
     supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM'],
     dataProvider: 'commandCenter.liveBoard',
@@ -1310,8 +1359,15 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     componentKey: 'att_realtime_activity_feed',
     supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW', 'MANAGER_OVERVIEW'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
-    requiredPermissions: ['attendance.view'],
-    requiredAnyPermissions: ['attendance.approve', 'attendance.manage', 'attendance.edit', 'employees.view', 'employees.manage', 'departments.manage'],
+    requiredPermissions: [PermissionKey.ATTENDANCE_VIEW],
+    requiredAnyPermissions: [
+      PermissionKey.ATTENDANCE_APPROVE,
+      PermissionKey.ATTENDANCE_MANAGE,
+      PermissionKey.ATTENDANCE_EDIT,
+      PermissionKey.EMPLOYEES_MANAGE,
+      PermissionKey.DEPARTMENT_VIEW_REPORTS,
+      PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+    ],
     requiredModules: ['attendance'],
     supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM'],
     dataProvider: 'commandCenter.activityFeed',
@@ -1338,8 +1394,15 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     componentKey: 'att_exception_inbox',
     supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW', 'MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
-    requiredPermissions: ['attendance.view'],
-    requiredAnyPermissions: ['attendance.approve', 'attendance.manage', 'attendance.edit', 'employees.view', 'employees.manage', 'departments.manage'],
+    requiredPermissions: [PermissionKey.ATTENDANCE_VIEW],
+    requiredAnyPermissions: [
+      PermissionKey.ATTENDANCE_APPROVE,
+      PermissionKey.ATTENDANCE_MANAGE,
+      PermissionKey.ATTENDANCE_EDIT,
+      PermissionKey.EMPLOYEES_MANAGE,
+      PermissionKey.DEPARTMENT_VIEW_REPORTS,
+      PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+    ],
     requiredModules: ['attendance'],
     supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM'],
     dataProvider: 'commandCenter.exceptions',
@@ -1366,8 +1429,15 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     componentKey: 'att_org_breakdown',
     supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW', 'OWNER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
-    requiredPermissions: ['attendance.view'],
-    requiredAnyPermissions: ['attendance.approve', 'attendance.manage', 'attendance.edit', 'employees.view', 'employees.manage', 'departments.manage'],
+    requiredPermissions: [PermissionKey.ATTENDANCE_VIEW],
+    requiredAnyPermissions: [
+      PermissionKey.ATTENDANCE_APPROVE,
+      PermissionKey.ATTENDANCE_MANAGE,
+      PermissionKey.ATTENDANCE_EDIT,
+      PermissionKey.EMPLOYEES_MANAGE,
+      PermissionKey.DEPARTMENT_VIEW_REPORTS,
+      PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+    ],
     requiredModules: ['attendance'],
     supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM'],
     dataProvider: 'commandCenter.orgBreakdown',
@@ -1424,8 +1494,18 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     componentKey: 'att_device_sync_health',
     supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW'],
     supportedWorkspaceTypes: ALL_BIZ_TYPES,
-    requiredPermissions: ['attendance.view'],
-    requiredAnyPermissions: ['attendance.manage', 'payroll.view', 'hrms.payroll.view', 'payroll.manage', 'hrms.payroll.manage'],
+    requiredPermissions: [PermissionKey.ATTENDANCE_VIEW],
+    requiredAnyPermissions: [
+      PermissionKey.ATTENDANCE_MANAGE,
+      PermissionKey.ATTENDANCE_DEVICES_MANAGE,
+      PermissionKey.ATTENDANCE_SETTINGS_MANAGE,
+      PermissionKey.HRMS_ATTENDANCE_SYNC,
+      PermissionKey.HRMS_PAYROLL_VIEW,
+      PermissionKey.HRMS_PAYROLL_PREPARE,
+      PermissionKey.HRMS_PAYROLL_APPROVE,
+      PermissionKey.HRMS_PAYROLL_SETTINGS_MANAGE,
+      PermissionKey.HRMS_PAYROLL_DISBURSE,
+    ],
     requiredModules: ['attendance'],
     supportedScopes: ['WORKSPACE'],
     dataProvider: 'commandCenter.overview',
@@ -1471,6 +1551,34 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
   },
 };
 
+export function validateDashboardRegistryPermissions(): string[] {
+  const validKeys = new Set<string>(Object.values(PermissionKey));
+  const invalidEntries: string[] = [];
+
+  for (const def of Object.values(DASHBOARD_REGISTRY)) {
+    for (const cap of def.requiredCapabilities || []) {
+      if (!validKeys.has(cap)) {
+        invalidEntries.push(`DASHBOARD_REGISTRY.${def.key}.requiredCapabilities:${cap}`);
+      }
+    }
+  }
+
+  for (const widget of Object.values(PART3_WIDGET_REGISTRY)) {
+    for (const perm of widget.requiredPermissions || []) {
+      if (!validKeys.has(perm)) {
+        invalidEntries.push(`PART3_WIDGET_REGISTRY.${widget.id}.requiredPermissions:${perm}`);
+      }
+    }
+    for (const perm of widget.requiredAnyPermissions || []) {
+      if (!validKeys.has(perm)) {
+        invalidEntries.push(`PART3_WIDGET_REGISTRY.${widget.id}.requiredAnyPermissions:${perm}`);
+      }
+    }
+  }
+
+  return invalidEntries;
+}
+
 export function isWidgetAuthorizedForContext(
   widget: WidgetRegistryEntry,
   secCtx: UserWorkspaceSecurityContext,
@@ -1478,8 +1586,10 @@ export function isWidgetAuthorizedForContext(
 ): boolean {
   const wsType = (secCtx.workspaceType || '').toUpperCase() as any;
   const isExternalClientOnly =
-    secCtx.memberType === 'EXTERNAL_CLIENT' ||
+    isClientMemberType(secCtx.memberType) ||
     (!secCtx.membershipId && (secCtx.clientAccess || []).length > 0);
+  const isScopedGuest =
+    isScopedMemberType(secCtx.memberType) || Boolean(secCtx.guestAccess?.isGuest);
 
   if (isExternalClientOnly && perspective !== 'CLIENT_PORTAL') {
     return false;
@@ -1493,8 +1603,8 @@ export function isWidgetAuthorizedForContext(
     return false;
   }
 
-  // Guests cannot ever load internal management widgets even via tampered config
-  if (secCtx.guestAccess?.isGuest && !widget.supportedScopes.includes('SHARED_GUEST')) {
+  // Guests and project collaborators cannot ever load internal management widgets even via tampered config
+  if (isScopedGuest && !widget.supportedScopes.includes('SHARED_GUEST')) {
     return false;
   }
 
@@ -1514,11 +1624,13 @@ export function isWidgetAuthorizedForContext(
     if (secCtx.memberModuleAccess && secCtx.memberModuleAccess[mod] === false) return false;
   }
 
-  if (widget.ownerOrBillingOnly && !secCtx.isOwner && !secCtx.effectivePermissions.includes('billing.manage')) {
+  const permSet = new Set(secCtx.effectivePermissions || []);
+  const hasBillingPrivilege =
+    secCtx.isOwner || BILLING_DELEGATE_PERMISSIONS.some((perm) => permSet.has(perm));
+  if (widget.ownerOrBillingOnly && !hasBillingPrivilege) {
     return false;
   }
 
-  const permSet = new Set(secCtx.effectivePermissions || []);
   if (!secCtx.isOwner) {
     for (const rp of widget.requiredPermissions || []) {
       if (!permSet.has(rp)) return false;
@@ -1535,10 +1647,24 @@ export function isWidgetAuthorizedForContext(
       'att_realtime_activity_feed',
       'att_exception_inbox',
       'att_org_breakdown',
-    ].includes(widget.id)
+      'att_device_sync_health',
+    ].includes(widget.id) ||
+    (widget.id === 'att_command_kpis' && perspective !== 'ATTENDANCE_COMMAND_CENTER')
   ) {
     const mode = resolveAttendanceExperienceMode(secCtx);
     if (mode.isSelfServiceOnly) return false;
+    if (widget.id === 'att_org_breakdown' && !secCtx.isOwner && !mode.canViewOrgBreakdown && mode.isSelfServiceOnly) {
+      return false;
+    }
+    if (
+      widget.id === 'att_device_sync_health' &&
+      !secCtx.isOwner &&
+      !mode.canManageDevices &&
+      !mode.canManageSettings &&
+      !mode.canViewPayrollReadiness
+    ) {
+      return false;
+    }
   }
 
   return true;

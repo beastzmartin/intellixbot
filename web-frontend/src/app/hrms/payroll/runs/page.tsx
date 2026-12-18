@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -13,6 +13,7 @@ import {
   Send,
   ShieldCheck,
 } from 'lucide-react';
+import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { hrmsApi } from '@/lib/api/hrms.api';
 import { hrmsPayrollApi, type PayrollRunSummary } from '@/lib/api/hrms-payroll.api';
@@ -25,6 +26,7 @@ import {
 } from '@/components/hrms/PayrollSubNav';
 
 export default function PayrollRunsPage() {
+  const { user } = useAuth();
   const { activeWorkspaceId, hasPermission } = useWorkspace();
   const [runs, setRuns] = useState<PayrollRunSummary[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
@@ -39,6 +41,7 @@ export default function PayrollRunsPage() {
   const [reportData, setReportData] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const actionInFlightRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -175,6 +178,8 @@ export default function PayrollRunsPage() {
   }, [subTab, reportType, selectedRunId, activeWorkspaceId, detail?.periodKey]);
 
   const runAction = async (fn: () => Promise<any>, okMsg: string) => {
+    if (actionInFlightRef.current) return;
+    actionInFlightRef.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -186,6 +191,7 @@ export default function PayrollRunsPage() {
     } catch (e: any) {
       setError(e?.message || 'Action failed');
     } finally {
+      actionInFlightRef.current = false;
       setBusy(false);
     }
   };
@@ -236,7 +242,7 @@ export default function PayrollRunsPage() {
     if (!activeWorkspaceId || !selectedRunId) return;
     await runAction(
       () => hrmsPayrollApi.reverseRun(activeWorkspaceId, selectedRunId, reverseReason),
-      'Reversal run created. Original finalized snapshot remains immutable.',
+      'Reversal request submitted for independent approval. Original finalized payroll remains unchanged until approved.',
     );
     setReverseOpen(false);
     setReverseReason('');
@@ -442,9 +448,21 @@ export default function PayrollRunsPage() {
               <div className="rounded-xl border border-border bg-surface p-5 space-y-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <h2 className="font-mono text-base font-semibold text-foreground">{detail.runNumber}</h2>
                       <PayrollStatusBadge status={detail.status} />
+                      {detail.runType && (
+                        <span className="rounded border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                          {String(detail.runType).replace(/_/g, ' ')}
+                        </span>
+                      )}
+                      {detail.status === 'FINALIZED' && Array.isArray(detail.items) && detail.items.length > 0 && (
+                        <span className="rounded border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
+                          Payslips published: {detail.items.filter((it: any) => it.payslip?.isPublished).length}/{detail.items.length}
+                          {' · '}
+                          Paid reconciled: {detail.items.filter((it: any) => it.disbursementStatus === 'PAID_RECONCILED').length}/{detail.items.length}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
                       Period {detail.periodKey} · {detail.employeeCount} employees · {detail.exceptionCount} exceptions
@@ -469,39 +487,94 @@ export default function PayrollRunsPage() {
                         </button>
                       </>
                     )}
-                    {canApprove && ['CALCULATED', 'PENDING_APPROVAL'].includes(detail.status) && (
-                      <button type="button" disabled={busy} onClick={() => activeWorkspaceId && void runAction(() => hrmsPayrollApi.approveRun(activeWorkspaceId, detail.id), 'Payroll run approved.')} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white hover:bg-emerald-700">
-                        <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        <span>Approve run</span>
-                      </button>
+                    {canApprove && detail.runType === 'REVERSAL' && detail.status === 'PENDING_APPROVAL' && (
+                      <>
+                        {detail.preparedById && user?.id === detail.preparedById ? (
+                          <span className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                            This correction was prepared by you and requires an independent authorized reviewer.
+                          </span>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                activeWorkspaceId &&
+                                void runAction(
+                                  () =>
+                                    hrmsPayrollApi.decideRunReversal(activeWorkspaceId, detail.id, {
+                                      decision: 'APPROVE',
+                                      expectedSnapshotHash: detail.snapshotHash || undefined,
+                                    }),
+                                  'Reversal independently approved and compensating entries posted.',
+                                )
+                              }
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white hover:bg-emerald-700"
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.5} />
+                              <span>Approve reversal</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                activeWorkspaceId &&
+                                void runAction(
+                                  () =>
+                                    hrmsPayrollApi.decideRunReversal(activeWorkspaceId, detail.id, {
+                                      decision: 'REJECT',
+                                      expectedSnapshotHash: detail.snapshotHash || undefined,
+                                    }),
+                                  'Reversal request rejected. Original finalized payroll remains active.',
+                                )
+                              }
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-destructive/40 px-3 text-xs font-medium text-destructive hover:bg-destructive/5"
+                            >
+                              <span>Reject reversal</span>
+                            </button>
+                          </>
+                        )}
+                      </>
                     )}
-                    {canApprove && detail.status === 'APPROVED' && (
+                    {canApprove && detail.runType !== 'REVERSAL' && ['CALCULATED', 'PENDING_APPROVAL'].includes(detail.status) && (
+                      detail.preparedById && user?.id === detail.preparedById ? (
+                        <span className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                          Prepared by you — requires an independent authorized reviewer.
+                        </span>
+                      ) : (
+                        <button type="button" disabled={busy} onClick={() => activeWorkspaceId && void runAction(() => hrmsPayrollApi.approveRun(activeWorkspaceId, detail.id), 'Payroll run approved.')} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white hover:bg-emerald-700">
+                          <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          <span>Approve run</span>
+                        </button>
+                      )
+                    )}
+                    {canApprove && detail.runType !== 'REVERSAL' && detail.status === 'APPROVED' && (
                       <button type="button" disabled={busy} onClick={() => activeWorkspaceId && void runAction(() => hrmsPayrollApi.lockRun(activeWorkspaceId, detail.id), 'Payroll run locked.')} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium text-foreground hover:bg-surface-hover">
                         <Lock className="h-3.5 w-3.5" strokeWidth={1.5} />
                         <span>Lock</span>
                       </button>
                     )}
-                    {canApprove && ['APPROVED', 'LOCKED'].includes(detail.status) && (
+                    {canApprove && detail.runType !== 'REVERSAL' && ['APPROVED', 'LOCKED'].includes(detail.status) && (
                       <button type="button" disabled={busy} onClick={() => activeWorkspaceId && void runAction(() => hrmsPayrollApi.finalizeRun(activeWorkspaceId, detail.id), 'Finalized immutable payroll snapshots and generated payslips.')} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-foreground px-3 text-xs font-medium text-background hover:opacity-90">
                         <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.5} />
                         <span>Finalize &amp; freeze</span>
                       </button>
                     )}
-                    {detail.status === 'FINALIZED' && (canPrepare || canApprove) && (
+                    {detail.status === 'FINALIZED' && detail.runType !== 'REVERSAL' && (canPrepare || canApprove) && (
                       <button type="button" disabled={busy} onClick={() => activeWorkspaceId && void runAction(() => hrmsPayrollApi.publishPayslips(activeWorkspaceId, detail.id), 'Published payslips to employees.')} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary-hover">
                         <span>Publish payslips</span>
                       </button>
                     )}
-                    {detail.status === 'FINALIZED' && canDisburse && (
+                    {detail.status === 'FINALIZED' && detail.runType !== 'REVERSAL' && canDisburse && (
                       <button type="button" disabled={busy} onClick={() => activeWorkspaceId && void hrmsPayrollApi.exportBankTransferAdvice(activeWorkspaceId, detail.id)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium text-foreground hover:bg-surface-hover">
                         <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
                         <span>Bank transfer CSV</span>
                       </button>
                     )}
-                    {detail.status === 'FINALIZED' && !detail.reversedByRunId && canApprove && (
+                    {detail.status === 'FINALIZED' && detail.runType !== 'REVERSAL' && !detail.reversedByRunId && (canPrepare || canApprove) && (
                       <button type="button" disabled={busy} onClick={() => setReverseOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-destructive/40 px-3 text-xs font-medium text-destructive hover:bg-destructive/5">
                         <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        <span>Reverse</span>
+                        <span>Request reversal</span>
                       </button>
                     )}
                   </div>
@@ -922,14 +995,23 @@ export default function PayrollRunsPage() {
                   {retroList.length > 0 && (
                     <div className="space-y-2 border-t border-border pt-4">
                       <p className="font-medium text-foreground">Post-Finalization Retro Adjustments ({retroList.length})</p>
-                      {retroList.map((ra: any) => (
+                      {retroList.map((ra: any) => {
+                        const isSelfMaker = Boolean(user?.id && ra.createdById && user.id === ra.createdById);
+                        const isAffectedSelf = Boolean(user?.id && ra.employee?.userId && user.id === ra.employee.userId);
+                        const isReversalReq = Boolean(ra.reversalOfId || ra.deltaCategory === 'REVERSAL');
+                        return (
                         <div key={ra.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
                           <div>
                             <span className="font-medium text-foreground">{ra.employee?.fullName}</span>{' '}
                             <span className="font-mono text-muted-foreground">({ra.targetPeriodKey})</span>
+                            {isReversalReq && (
+                              <span className="ml-1.5 rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+                                Reversal Request
+                              </span>
+                            )}
                             <p className="text-muted-foreground">
                               Delta: {ra.deltaPayableDays >= 0 ? `+${ra.deltaPayableDays}` : ra.deltaPayableDays}d payable ·{' '}
-                              {ra.deltaOvertimeHours}h OT — {ra.reason}
+                              {ra.deltaOvertimeHours}h OT{Number(ra.deltaAmount || 0) !== 0 ? ` · ${formatMoneyDisplay(ra.deltaAmount, curr)}` : ''} — {ra.reason}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -953,36 +1035,55 @@ export default function PayrollRunsPage() {
                               Preview value
                             </button>
                             {ra.status === 'PENDING_REVIEW' && canApprove && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void runAction(
-                                      () => hrmsApi.decidePayrollRetroAdjustment(activeWorkspaceId!, ra.id, 'APPROVE'),
-                                      'Retro adjustment approved for next payroll calculation.',
-                                    )
-                                  }
-                                  className="h-7 rounded border border-border px-2 text-[11px] font-medium hover:bg-surface-hover"
+                              isSelfMaker || isAffectedSelf ? (
+                                <span
+                                  className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+                                  title="This correction was prepared by you or affects your own payroll and requires an independent authorized reviewer."
                                 >
-                                  Approve
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void runAction(
-                                      () => hrmsApi.decidePayrollRetroAdjustment(activeWorkspaceId!, ra.id, 'REJECT'),
-                                      'Retro adjustment rejected.',
-                                    )
-                                  }
-                                  className="h-7 rounded border border-border px-2 text-[11px] text-destructive hover:bg-surface-hover"
-                                >
-                                  Reject
-                                </button>
-                              </>
+                                  {isAffectedSelf
+                                    ? 'Affects your own payroll — independent reviewer required'
+                                    : 'This correction was prepared by you and requires an independent authorized reviewer.'}
+                                </span>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void runAction(
+                                        () =>
+                                          hrmsApi.decidePayrollRetroAdjustment(activeWorkspaceId!, ra.id, 'APPROVE', undefined, {
+                                            expectedReviewHash: ra.reviewPayloadHash || undefined,
+                                          }),
+                                        isReversalReq
+                                          ? 'Retro reversal independently approved.'
+                                          : 'Retro adjustment approved for next payroll calculation.',
+                                      )
+                                    }
+                                    className="h-7 rounded border border-border px-2 text-[11px] font-medium hover:bg-surface-hover"
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void runAction(
+                                        () =>
+                                          hrmsApi.decidePayrollRetroAdjustment(activeWorkspaceId!, ra.id, 'REJECT', undefined, {
+                                            expectedReviewHash: ra.reviewPayloadHash || undefined,
+                                          }),
+                                        isReversalReq ? 'Retro reversal rejected.' : 'Retro adjustment rejected.',
+                                      )
+                                    }
+                                    className="h-7 rounded border border-border px-2 text-[11px] text-destructive hover:bg-surface-hover"
+                                  >
+                                    Reject
+                                  </button>
+                                </>
+                              )
                             )}
-                            {ra.status !== 'REVERSED' && (canPrepare || canApprove) && (
+                            {!isReversalReq && ['APPROVED', 'APPLIED'].includes(ra.status) && (canPrepare || canApprove) && (
                               <button
                                 type="button"
                                 disabled={busy}
@@ -992,12 +1093,13 @@ export default function PayrollRunsPage() {
                                 }}
                                 className="h-7 rounded border border-destructive/40 px-2 text-[11px] text-destructive hover:bg-destructive/5"
                               >
-                                Reverse
+                                Request reversal
                               </button>
                             )}
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                       {retroPreview && (
                         <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs space-y-1">
                           <div className="flex items-center justify-between">
@@ -1241,7 +1343,7 @@ export default function PayrollRunsPage() {
       </NativeModalDialog>
 
       {/* Reversal Confirmation Dialog (safe Cancel gets autofocus per Modern Web Guidance) */}
-      <NativeModalDialog open={reverseOpen} title={`Reverse payroll run ${detail?.runNumber || ''}?`} subtitle="Creates a negating reversal run, restores deducted loan balances, and re-opens linked expense claims without altering the original finalized snapshot." onClose={() => setReverseOpen(false)}>
+      <NativeModalDialog open={reverseOpen} title={`Request reversal for payroll run ${detail?.runNumber || ''}?`} subtitle="Submits a pending reversal request for independent authorized approval. Original finalized payroll, payslips, and balances remain unchanged until approved." onClose={() => setReverseOpen(false)}>
         <form onSubmit={handleReverse} className="space-y-4">
           <div>
             <label htmlFor="rev-rsn" className="block text-xs font-medium text-foreground">Mandatory reversal reason *</label>
@@ -1660,8 +1762,8 @@ export default function PayrollRunsPage() {
       {/* Reverse Retro Adjustment Modal */}
       <NativeModalDialog
         open={Boolean(retroReverseTarget)}
-        title={`Reverse retro adjustment?`}
-        subtitle={`Reverses retro delta (${retroReverseTarget?.deltaPayableDays || 0}d, ${retroReverseTarget?.deltaOvertimeHours || 0}h OT) with full audit log & counter-entry if already applied.`}
+        title={`Request reversal of retro adjustment?`}
+        subtitle={`Submits a pending reversal request (${retroReverseTarget?.deltaPayableDays || 0}d, ${retroReverseTarget?.deltaOvertimeHours || 0}h OT) requiring independent authorized approval before any financial change takes effect.`}
         onClose={() => setRetroReverseTarget(null)}
       >
         <form
@@ -1673,7 +1775,7 @@ export default function PayrollRunsPage() {
               const updated = await hrmsApi.listPayrollRetroAdjustments(activeWorkspaceId);
               setRetroList(updated);
               setRetroReverseTarget(null);
-            }, 'Reversed retro payroll adjustment.');
+            }, 'Retro reversal request submitted for independent approval.');
           }}
           className="space-y-4 text-xs"
         >

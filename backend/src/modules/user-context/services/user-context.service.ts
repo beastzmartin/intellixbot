@@ -7,13 +7,17 @@ import { DEV_ADMIN_USER_ID, DevFallbackStore } from '../../../core/database/dev-
 import { PersonalWorkspaceService } from '../../workspaces/services/personal-workspace.service';
 import { InvitationsService } from '../../invitations/services/invitations.service';
 import { AuthorizationService, UserWorkspaceSecurityContext } from '../../rbac/services/authorization.service';
-import { resolveDefaultWorkspaceModules, ALL_WORKSPACE_MODULES } from '../../rbac/constants/permissions.constant';
+import {
+  resolveDefaultWorkspaceModules,
+  DEFAULT_ACTIVE_WORKSPACE_MODULES,
+} from '../../rbac/constants/permissions.constant';
 import { resolveDashboardsForContext, ResolvedDashboardContext } from '../../dashboards/constants/dashboard-registry.constant';
 import { resolveAuthorizedNavigation } from '../constants/navigation-registry.constant';
 import { MY_WORKPLACE_FEATURE_KEYS } from '../../rbac/constants/my-workplace.constant';
 import { AuthService } from '../../auth/services/auth.service';
 import { isDatabaseConnectionError, isLocalDevEnvironment } from '../../auth/auth.constants';
 import { PolicyRequirement } from '../../auth/services/workspace-auth-policy.service';
+import { CLIENT_MEMBER_TYPES, isClientMemberType } from '../../people/member-types';
 
 @Injectable()
 export class UserContextService {
@@ -26,18 +30,18 @@ export class UserContextService {
     @Optional() private readonly authz?: AuthorizationService,
     @Optional() private readonly devStore?: DevFallbackStore,
     @Optional() private readonly audit?: AuditService,
-  ) {}
+  ) { }
 
   private parseModules(raw?: string | null, wsType?: string | null): string[] {
     if (raw) {
       try {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) return parsed.filter((x) => typeof x === 'string');
-      } catch {}
+      } catch { }
     }
     return (wsType || '').toUpperCase() === 'PERSONAL'
       ? resolveDefaultWorkspaceModules('PERSONAL')
-      : [...ALL_WORKSPACE_MODULES];
+      : [...DEFAULT_ACTIVE_WORKSPACE_MODULES];
   }
 
   private parseModuleAccess(raw?: string | null): Record<string, boolean> {
@@ -86,6 +90,124 @@ export class UserContextService {
     );
   }
 
+  private async computeExternalClientOnly(
+    userId: string,
+    accountTypeHint?: string | null,
+  ): Promise<boolean> {
+    let accountType = accountTypeHint;
+    if (accountType === undefined) {
+      const user = await (this.prisma.user as any)
+        ?.findUnique?.({ where: { id: userId }, select: { accountType: true } })
+        ?.catch?.(() => null);
+      accountType = user?.accountType ?? null;
+    }
+    if (!isClientMemberType(accountType)) {
+      return false;
+    }
+
+    const now = new Date();
+    if (typeof (this.prisma as any).workspace?.count === 'function') {
+      const ownedCount = await (this.prisma as any).workspace
+        .count({
+          where: {
+            ownerId: userId,
+            type: { not: 'PERSONAL' },
+            deletedAt: null,
+            status: 'ACTIVE',
+          },
+        })
+        .catch(() => 0);
+      if (ownedCount > 0) return false;
+    }
+
+    if (typeof (this.prisma as any).workspaceMembership?.findMany === 'function') {
+      const memberships = await (this.prisma as any).workspaceMembership
+        .findMany({
+          where: {
+            userId,
+            status: 'ACTIVE',
+            memberType: { notIn: [...CLIENT_MEMBER_TYPES] },
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+            workspace: {
+              type: { not: 'PERSONAL' },
+              deletedAt: null,
+              status: 'ACTIVE',
+            },
+          },
+          select: {
+            workspace: {
+              select: {
+                organizationId: true,
+                ownerId: true,
+                organization: { select: { ownerId: true, status: true, deletedAt: true } },
+              },
+            },
+          },
+        })
+        .catch(() => []);
+
+      if (memberships.length === 0) return true;
+
+      const orgIds = Array.from(
+        new Set(
+          memberships
+            .map((m: any) => m.workspace?.organizationId)
+            .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0),
+        ),
+      );
+      const orgStatusMap = new Map<string, string>();
+      if (
+        orgIds.length > 0 &&
+        typeof (this.prisma as any).organizationMembership?.findMany === 'function'
+      ) {
+        const orgMems = await (this.prisma as any).organizationMembership
+          .findMany({
+            where: { userId, organizationId: { in: orgIds } },
+            select: { organizationId: true, status: true },
+          })
+          .catch(() => []);
+        for (const om of orgMems) {
+          orgStatusMap.set(om.organizationId, om.status);
+        }
+      }
+
+      const hasAnyActiveInternal = memberships.some((m: any) => {
+        const ws = m.workspace;
+        if (!ws) return true;
+        if (ws.organization?.deletedAt || (ws.organization?.status && ws.organization.status !== 'ACTIVE')) {
+          return false;
+        }
+        if (ws.organizationId && ws.ownerId !== userId && ws.organization?.ownerId !== userId) {
+          const orgStatus = orgStatusMap.get(ws.organizationId);
+          if (orgStatus && orgStatus !== 'ACTIVE') return false;
+        }
+        return true;
+      });
+      return !hasAnyActiveInternal;
+    }
+
+    if (typeof (this.prisma as any).workspaceMembership?.count === 'function') {
+      const count = await (this.prisma as any).workspaceMembership
+        .count({
+          where: {
+            userId,
+            status: 'ACTIVE',
+            memberType: { notIn: [...CLIENT_MEMBER_TYPES] },
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+            workspace: {
+              type: { not: 'PERSONAL' },
+              deletedAt: null,
+              status: 'ACTIVE',
+            },
+          },
+        })
+        .catch(() => 0);
+      return count === 0;
+    }
+
+    return true;
+  }
+
   private async buildResolvedWorkspaceBundle(
     userId: string,
     workspaceId: string | null,
@@ -124,11 +246,17 @@ export class UserContextService {
     }
 
     const secCtx = await this.authz.resolveUserSecurityContext(userId, workspaceId);
+    const workspaceClientOnly =
+      isExternalClientOnly ||
+      (!secCtx.isOwner &&
+        (isClientMemberType(secCtx.memberType) ||
+          (!secCtx.membershipId && (secCtx.clientAccess || []).length > 0)));
     const dashboardContext = resolveDashboardsForContext(
       {
         workspaceId: secCtx.workspaceId,
         workspaceType: secCtx.workspaceType,
         isOwner: secCtx.isOwner,
+        isExternalClientOnly: workspaceClientOnly,
         membershipStatus: secCtx.membershipStatus,
         memberType: secCtx.memberType,
         roleKey: secCtx.role?.key || null,
@@ -150,6 +278,7 @@ export class UserContextService {
       workspaceStatus: secCtx.workspaceStatus,
       subscriptionAccess: secCtx.featureEntitlements?.access || 'FULL',
       isOwner: secCtx.isOwner,
+      isExternalClientOnly: workspaceClientOnly,
       memberType: secCtx.memberType,
       roleKey: secCtx.role?.key || null,
       enabledModules: secCtx.enabledModules,
@@ -220,25 +349,23 @@ export class UserContextService {
       const clientPortalAccess =
         typeof (this.prisma as any).projectClient?.findMany === 'function'
           ? await (this.prisma as any).projectClient.findMany({
-              where: {
-                userId,
-                status: 'ACTIVE',
-                client: { status: 'ACTIVE', deletedAt: null },
-                project: { deletedAt: null, status: { not: 'ARCHIVED' }, clientPortalEnabled: true },
-              },
-              include: {
-                project: { select: { id: true, name: true, color: true, icon: true, status: true } },
-                client: { select: { id: true, name: true, companyName: true } },
-              },
-            })
+            where: {
+              userId,
+              status: 'ACTIVE',
+              client: { status: 'ACTIVE', deletedAt: null },
+              project: { deletedAt: null, status: { not: 'ARCHIVED' }, clientPortalEnabled: true },
+            },
+            include: {
+              project: { select: { id: true, name: true, color: true, icon: true, status: true } },
+              client: { select: { id: true, name: true, companyName: true } },
+            },
+          })
           : [];
 
-      const activeWsCount = await this.prisma.workspaceMembership.count({
-        where: { userId, status: 'ACTIVE', workspace: { type: { not: 'PERSONAL' }, deletedAt: null } },
-      });
-
-      const isExternalClientOnly =
-        (user as any)?.accountType === 'EXTERNAL_CLIENT' && activeWsCount === 0;
+      const isExternalClientOnly = await this.computeExternalClientOnly(
+        userId,
+        (user as any)?.accountType ?? null,
+      );
 
       // Only provision a personal workspace for internal / hybrid users, not pure external clients
       const workspaceSystem =
@@ -552,34 +679,34 @@ export class UserContextService {
 
         const devCreated = this.devStore
           ? Array.from(this.devStore.workspaces.values())
-              .filter((w) => w.ownerId === userId && !w.deletedAt && w.id !== 'ws_dev_admin_1' && w.id !== 'personal_ws_dev_1')
-              .map((w) => ({
-                id: w.id,
-                name: w.name,
-                slug: w.slug,
-                type: w.type || w.workspaceType || 'TEAM',
-                visibility: w.visibility || 'PRIVATE',
-                status: w.status || 'ACTIVE',
-                icon: w.icon || null,
-                color: w.color || '#4f46e5',
-                brandColor: w.brandColor || w.color || '#4f46e5',
-                country: w.country || null,
-                workspaceSize: w.workspaceSize || null,
-                timezone: w.timezone || 'UTC',
-                currency: w.currency || 'USD',
-                enabledModules: this.parseModules(w.enabledModules, w.type || w.workspaceType),
-                isOwner: true,
-                isPersonal: (w.type || w.workspaceType) === 'PERSONAL',
-                memberCount: 1,
-                memberType: 'OWNER',
-                memberModuleAccess: {},
-                isFavorite: Boolean(this.devStore?.workspaceStates.get(`${userId}:${w.id}`)?.isFavorite),
-                isPinned: Boolean(this.devStore?.workspaceStates.get(`${userId}:${w.id}`)?.isPinned),
-                preferredDashboard: this.devStore?.workspaceStates.get(`${userId}:${w.id}`)?.preferredDashboard || null,
-                navigationPrefs: this.devStore?.workspaceStates.get(`${userId}:${w.id}`)?.navigationPrefs || {},
-                organization: null,
-                role: { id: 'role_owner', name: 'Workspace Owner', key: 'OWNER' },
-              }))
+            .filter((w) => w.ownerId === userId && !w.deletedAt && w.id !== 'ws_dev_admin_1' && w.id !== 'personal_ws_dev_1')
+            .map((w) => ({
+              id: w.id,
+              name: w.name,
+              slug: w.slug,
+              type: w.type || w.workspaceType || 'TEAM',
+              visibility: w.visibility || 'PRIVATE',
+              status: w.status || 'ACTIVE',
+              icon: w.icon || null,
+              color: w.color || '#4f46e5',
+              brandColor: w.brandColor || w.color || '#4f46e5',
+              country: w.country || null,
+              workspaceSize: w.workspaceSize || null,
+              timezone: w.timezone || 'UTC',
+              currency: w.currency || 'USD',
+              enabledModules: this.parseModules(w.enabledModules, w.type || w.workspaceType),
+              isOwner: true,
+              isPersonal: (w.type || w.workspaceType) === 'PERSONAL',
+              memberCount: 1,
+              memberType: 'OWNER',
+              memberModuleAccess: {},
+              isFavorite: Boolean(this.devStore?.workspaceStates.get(`${userId}:${w.id}`)?.isFavorite),
+              isPinned: Boolean(this.devStore?.workspaceStates.get(`${userId}:${w.id}`)?.isPinned),
+              preferredDashboard: this.devStore?.workspaceStates.get(`${userId}:${w.id}`)?.preferredDashboard || null,
+              navigationPrefs: this.devStore?.workspaceStates.get(`${userId}:${w.id}`)?.navigationPrefs || {},
+              organization: null,
+              role: { id: 'role_owner', name: 'Workspace Owner', key: 'OWNER' },
+            }))
           : [];
 
         const devWsId = 'ws_dev_admin_1';
@@ -628,7 +755,7 @@ export class UserContextService {
               icon: null,
               color: '#4f46e5',
               brandColor: '#4f46e5',
-              enabledModules: [...ALL_WORKSPACE_MODULES],
+              enabledModules: [...DEFAULT_ACTIVE_WORKSPACE_MODULES],
               isOwner: true,
               isPersonal: false,
               memberCount: 1,
@@ -918,10 +1045,12 @@ export class UserContextService {
       ? await this.authz.resolveEffectivePermissionMatrix(userId, workspace.id)
       : null;
 
+    const isSwitchClientOnly =
+      workspace.ownerId !== userId && isClientMemberType(activeMembership?.memberType);
     const resolvedBundle = await this.buildResolvedWorkspaceBundle(
       userId,
       workspace.id,
-      false,
+      isSwitchClientOnly,
       savedPrefDashboard,
     );
 
@@ -977,14 +1106,14 @@ export class UserContextService {
           where: { id: activeMembership.id },
           data: { lastActiveAt: new Date() },
         })
-        .catch(() => {});
+        .catch(() => { });
     }
     await this.prisma.user
       ?.update?.({
         where: { id: userId },
         data: { lastActiveAt: new Date() },
       })
-      ?.catch?.(() => {});
+      ?.catch?.(() => { });
 
     await this.audit?.logEvent({
       userId,
@@ -1070,10 +1199,11 @@ export class UserContextService {
         this.devStore.workspaceStates.get(`${userId}:${workspaceId}`)?.preferredDashboard || null;
     }
 
+    const isExternalClientOnly = await this.computeExternalClientOnly(userId);
     const bundle = await this.buildResolvedWorkspaceBundle(
       userId,
       workspaceId,
-      false,
+      isExternalClientOnly,
       requestedView || savedPreferred,
     );
 
@@ -1119,12 +1249,18 @@ export class UserContextService {
     }
 
     let validatedPreferredDashboard: string | null | undefined = undefined;
+    const isExternalClientOnly = await this.computeExternalClientOnly(userId);
     if (dto.preferredDashboard !== undefined) {
       if (dto.preferredDashboard === null || String(dto.preferredDashboard).trim() === '') {
         validatedPreferredDashboard = null;
       } else {
         const requested = String(dto.preferredDashboard).trim().toUpperCase();
-        const bundle = await this.buildResolvedWorkspaceBundle(userId, workspaceId, false, null);
+        const bundle = await this.buildResolvedWorkspaceBundle(
+          userId,
+          workspaceId,
+          isExternalClientOnly,
+          null,
+        );
         const isEligible = bundle.dashboardContext?.eligibleDashboards.some(
           (d) => d.key === requested,
         );
@@ -1147,7 +1283,12 @@ export class UserContextService {
           message: `Module '${dto.lastModule}' is not recognized.`,
         });
       }
-      const bundle = await this.buildResolvedWorkspaceBundle(userId, workspaceId, false, null);
+      const bundle = await this.buildResolvedWorkspaceBundle(
+        userId,
+        workspaceId,
+        isExternalClientOnly,
+        null,
+      );
       const nav = bundle.navigation;
       const wsType = bundle.securityContext?.workspaceType;
       if (

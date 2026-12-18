@@ -53,6 +53,8 @@ export default defineConfig({
       '@react-native-documents/picker': path.resolve(__dirname, 'web-preview/shims/documentPicker.ts'),
       '@react-native/assets-registry/registry': path.resolve(__dirname, 'web-preview/shims/assetsRegistry.ts'),
       '@react-native-google-signin/google-signin': path.resolve(__dirname, 'web-preview/shims/googleSignin.ts'),
+      'expo-camera': path.resolve(__dirname, 'web-preview/shims/expoCamera.tsx'),
+      'expo-sqlite': path.resolve(__dirname, 'web-preview/shims/expoSqlite.ts'),
     },
   },
   optimizeDeps: {

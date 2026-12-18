@@ -1,6 +1,7 @@
 import { VOICE_LANGUAGES, isFreeModel } from '../core/voice-routing';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -19,6 +20,7 @@ import {
 } from '../core/ai.constants';
 import { AiCatalogService } from '../services/ai-catalog.service';
 import { AiEngineService } from '../services/ai-engine.service';
+import { definedOnly } from '../services/ai-admin.service';
 import { AiSettingsService, normalizePlatformConfig } from '../services/ai-settings.service';
 import { AiAlertsService } from './ai-alerts.service';
 import { AiControlHooksService } from './ai-control-hooks.service';
@@ -42,6 +44,7 @@ import {
   POLICY_SCOPES,
   PolicyScope,
   ROUTING_PROFILES,
+  SELECTION_STRATEGIES,
   usdToNanosExact,
   WORKSPACE_POLICY_SCOPES,
 } from './control.core';
@@ -73,6 +76,8 @@ export interface RouteInput {
   primaryModel?: string | null;
   fallbackModels?: string[];
   profile?: (typeof ROUTING_PROFILES)[number];
+  selectionStrategy?: (typeof SELECTION_STRATEGIES)[number];
+  expectedUpdatedAt?: string | null;
   maxPromptPerMillion?: number | null;
   maxOutputPerMillion?: number | null;
   maxOutputTokens?: number | null;
@@ -82,6 +87,8 @@ export interface RouteInput {
   reasoningEffort?: 'NONE' | 'LOW' | 'MEDIUM' | 'HIGH' | null;
   timeoutMs?: number | null;
   maxRetries?: number | null;
+  routingStrategy?: 'AUTO' | 'OPENROUTER' | 'GROQ' | null;
+  crossProviderFallback?: boolean | null;
 }
 
 /** A workspace-owned rule or limit; written by a platform administrator (`actor`, `reason`) since workspaces are read-only. */
@@ -126,6 +133,7 @@ export class AiControlAdminService {
     const [
       platform,
       keys,
+      providerCreds,
       spend,
       rate,
       openAlerts,
@@ -134,12 +142,38 @@ export class AiControlAdminService {
       limits,
       routes,
       models,
+      providerModels,
     ] = await Promise.all([
       this.settings.platformConfig(),
       this.settings.keyStatus(),
-      this.prisma.$queryRaw<Array<{ cost: string; requests: number; failed: number; ws: number }>>`
-        SELECT COALESCE(SUM(cost_nanos),0)::text AS cost, COUNT(*)::int AS requests,
+      this.settings.platformCredentialStatus(),
+      this.prisma.$queryRaw<
+        Array<{
+          cost: string;
+          uncertain: string;
+          estimated_only: string;
+          charged: string;
+          requests: number;
+          succeeded: number;
+          failed: number;
+          tokens: string;
+          audio_seconds: number;
+          speech_chars: string;
+          invocations: number;
+          ws: number;
+        }>
+      >`
+        SELECT COALESCE(SUM(cost_nanos),0)::text AS cost,
+               COALESCE(SUM(uncertain_cost_nanos),0)::text AS uncertain,
+               COALESCE(SUM(cost_nanos) FILTER (WHERE cost_source = 'ESTIMATED'),0)::text AS estimated_only,
+               COALESCE(SUM(charged_nanos),0)::text AS charged,
+               COUNT(*)::int AS requests,
+               COUNT(*) FILTER (WHERE status = 'SUCCESS')::int AS succeeded,
                COUNT(*) FILTER (WHERE status = 'FAILED')::int AS failed,
+               COALESCE(SUM(prompt_tokens + completion_tokens),0)::text AS tokens,
+               COALESCE(SUM(audio_seconds),0)::float8 AS audio_seconds,
+               COALESCE(SUM(speech_chars),0)::text AS speech_chars,
+               COALESCE(SUM(GREATEST(attempts, CASE WHEN status IN ('SUCCESS','FAILED') THEN 1 ELSE 0 END)),0)::int AS invocations,
                COUNT(DISTINCT workspace_id)::int AS ws
         FROM ai_requests WHERE created_at >= ${month}`,
       this.store.currentRate(),
@@ -149,17 +183,41 @@ export class AiControlAdminService {
       this.prisma.aiLimitPolicy.count({ where: { ownerType: 'PLATFORM', isActive: true } }),
       this.prisma.aiFeatureRoute.count(),
       this.prisma.aiModel.groupBy({ by: ['kind', 'isAvailable'], _count: true }),
+      this.prisma.aiModel.groupBy({ by: ['provider', 'kind', 'isAvailable'], _count: true }),
     ]);
     const s = spend[0];
     const costUsd = nanosToUsdNumber(BigInt(s?.cost || '0'));
+    const estimatedOnlyUsd = nanosToUsdNumber(BigInt(s?.estimated_only || '0'));
+    const uncertainCostUsd = nanosToUsdNumber(BigInt(s?.uncertain || '0'));
+    const chargedUsd = nanosToUsdNumber(BigInt(s?.charged || '0'));
     return {
       enabled: platform.enabled,
       key: keys.platform,
+      providers: (['OPENROUTER', 'GROQ'] as const).map((p) => ({
+        provider: p,
+        enabled: platform.providers[p].enabled,
+        credential: providerCreds.find((c) => c.provider === p) || null,
+      })),
+      routingStrategy: platform.routingStrategy,
+      crossProviderFallback: platform.crossProviderFallback,
+      speechEnabled: platform.speechEnabled,
+      toolsEnabled: platform.toolsEnabled,
+      visionEnabled: platform.visionEnabled,
+      circuitBreakers: this.engine.circuitBreakerSnapshot(),
       monthToDate: {
         costUsd,
+        finalizedCostUsd: Math.max(0, costUsd - estimatedOnlyUsd),
+        estimatedCostUsd: estimatedOnlyUsd,
+        uncertainCostUsd,
+        chargedUsd,
         costInr: rate ? Math.round(costUsd * rate.rate * 100) / 100 : null,
         requests: s?.requests ?? 0,
+        succeeded: s?.succeeded ?? 0,
         failed: s?.failed ?? 0,
+        providerInvocations: s?.invocations ?? 0,
+        totalTokens: Number(s?.tokens || '0'),
+        audioSeconds: Math.round((s?.audio_seconds ?? 0) * 100) / 100,
+        speechChars: Number(s?.speech_chars || '0'),
         workspaces: s?.ws ?? 0,
         platformBudgetUsd: platform.platformMonthlyBudgetUsd,
       },
@@ -169,6 +227,12 @@ export class AiControlAdminService {
       pendingAddonOrders: pendingOrders,
       counts: { platformPolicies: policies, activeLimits: limits, featureRoutes: routes },
       catalog: models.map((m) => ({ kind: m.kind, available: m.isAvailable, count: m._count })),
+      catalogByProvider: providerModels.map((m) => ({
+        provider: m.provider,
+        kind: m.kind,
+        available: m.isAvailable,
+        count: m._count,
+      })),
     };
   }
 
@@ -199,10 +263,12 @@ export class AiControlAdminService {
     reason: string,
   ) {
     const before = await this.store.config();
+    // Unset DTO fields arrive as undefined and must not reset stored values
+    patch = definedOnly(patch);
     const next = normalizeControlConfig({
       ...before,
       ...patch,
-      privacy: { ...before.privacy, ...(patch.privacy || {}) },
+      privacy: { ...before.privacy, ...definedOnly(patch.privacy || {}) },
     } as unknown as Record<string, unknown>);
     await this.store.saveConfig(next, actor.userId);
     await this.platformAudit.log(actor, {
@@ -604,17 +670,93 @@ export class AiControlAdminService {
   // ==== routes and models ====================================================================================
 
   async listRoutes() {
-    const rows = await this.prisma.aiFeatureRoute.findMany({ orderBy: { feature: 'asc' } });
-    const platform = await this.settings.platformConfig();
+    const [rows, platform, creds, platformRules] = await Promise.all([
+      this.prisma.aiFeatureRoute.findMany({ orderBy: { feature: 'asc' } }),
+      this.settings.platformConfig(),
+      this.settings.platformCredentialStatus(),
+      this.store.platformRules(),
+    ]);
+    const globalDenied = new Set(
+      platformRules
+        .filter((r) => r.scopeType === 'GLOBAL' && r.effect === 'DENY')
+        .map((r) => r.featureRule),
+    );
+    const metaFor = (fk: string) => {
+      const kind = AI_FEATURE_SETS[fk]?.kind ?? featureKind(fk.includes('.') ? fk : `${fk}.x`);
+      const requiredCapability =
+        fk === 'tasks.ai_proof_summary' || fk === 'hrms.ai_expense_extract'
+          ? 'VISION'
+          : fk === 'assistant.ask'
+            ? 'TOOLS'
+            : fk === 'audio.translate'
+              ? 'TRANSLATION'
+              : kind === 'SPEECH'
+                ? 'SPEECH'
+                : kind === 'TRANSCRIPTION'
+                  ? 'TRANSCRIPTION'
+                  : fk === 'tasks.ai_draft' ||
+                      fk === 'ideas.ai_structure' ||
+                      fk === 'reports.ai_builder' ||
+                      fk === 'assistant.whatsapp_intent'
+                    ? 'STRUCTURED_OUTPUTS'
+                    : 'TEXT';
+      const privacyRestriction =
+        kind === 'TRANSCRIPTION'
+          ? 'Refused when workspace voiceProcessing is DEVICE_ONLY (never falls back to cloud).'
+          : requiredCapability === 'VISION'
+            ? 'Advisory only; EXIF/XMP stripped; user-scoped cache; never auto-approves.'
+            : fk.startsWith('hrms.')
+              ? 'Advisory draft only; mandatory human review required.'
+              : requiredCapability === 'TOOLS'
+                ? 'Read-only server tools executed strictly under caller RBAC permissions.'
+                : 'Workspace-isolated prompt and cache; no raw PII stored in ledger.';
+      const disabledBySwitch =
+        !platform.enabled ||
+        platform.disabledFeatures.some((r) => featureMatches(r, fk)) ||
+        [...globalDenied].some((r) => r === '*' || featureMatches(r, fk)) ||
+        (kind === 'TRANSCRIPTION' && !platform.transcriptionEnabled) ||
+        (kind === 'SPEECH' && !platform.speechEnabled) ||
+        (requiredCapability === 'VISION' && !platform.visionEnabled) ||
+        (requiredCapability === 'TOOLS' && !platform.toolsEnabled);
+      return {
+        kind,
+        requiredCapability,
+        privacyRestriction,
+        enabled: !disabledBySwitch,
+      };
+    };
+    const features = featureCatalog().map((g) => ({
+      ...g,
+      ...metaFor(g.key),
+      features: g.features.map((f) => ({
+        ...f,
+        ...metaFor(f.key),
+      })),
+    }));
     return {
-      features: featureCatalog(),
+      features,
       routes: rows.map(toRoute),
+      providers: (['OPENROUTER', 'GROQ'] as const).map((p) => {
+        const c = creds.find((x) => x.provider === p);
+        return {
+          provider: p,
+          enabled: platform.providers[p].enabled,
+          configured: Boolean(c?.configured && !c.disabledAt),
+        };
+      }),
+      platformRouting: {
+        routingStrategy: platform.routingStrategy,
+        crossProviderFallback: platform.crossProviderFallback,
+        allowWorkspaceKeys: platform.allowWorkspaceKeys,
+      },
       defaults: {
         text: [platform.defaultTextModel, ...platform.textFallbackModels],
         transcription: [
           platform.defaultTranscriptionModel,
           ...platform.transcriptionFallbackModels,
         ],
+        speech: platform.defaultSpeechModel ? [platform.defaultSpeechModel] : [],
+        vision: platform.defaultVisionModel ? [platform.defaultVisionModel] : [],
       },
     };
   }
@@ -625,15 +767,55 @@ export class AiControlAdminService {
     const kind =
       AI_FEATURE_SETS[feature]?.kind ??
       featureKind(feature.includes('.') ? feature : `${feature}.x`);
+    const overrides = await this.store.overrides();
     const models = [input.primaryModel, ...(input.fallbackModels || [])].filter((m): m is string =>
       Boolean(m),
     );
+    const catalogRows = [];
     for (const m of models) {
       if (!MODEL_ID_PATTERN.test(m)) throw bad(`${m} is not a model id.`, 'primaryModel');
       const row = await this.catalog.get(m);
       if (!this.catalog.isUsable(row, kind))
         throw bad(
-          `${m} is not an available ${kind === 'TEXT' ? 'text' : 'speech-to-text'} model in the catalog.`,
+          `${m} is not an available ${
+            kind === 'TEXT' ? 'text' : kind === 'SPEECH' ? 'speech synthesis' : 'speech-to-text'
+          } model in the catalog.`,
+          'primaryModel',
+        );
+      if (overrides.get(m)?.enabled === false)
+        throw bad(`${m} is switched off in the model catalog.`, 'primaryModel');
+      if (
+        input.routingStrategy &&
+        input.routingStrategy !== 'AUTO' &&
+        row &&
+        row.provider !== input.routingStrategy
+      ) {
+        throw bad(
+          `${m} belongs to ${row.provider}, which conflicts with provider scope ${input.routingStrategy}.`,
+          'routingStrategy',
+        );
+      }
+      catalogRows.push(row!);
+    }
+    if (feature === 'assistant.ask' && catalogRows.length > 0) {
+      const anyTools = catalogRows.some((r) =>
+        r.provider === 'OPENROUTER'
+          ? this.catalog.supports(r, 'tools')
+          : Boolean(this.catalog.capabilities(r)?.tools),
+      );
+      if (!anyTools)
+        throw bad(
+          'assistant.ask requires at least one routed model verified for tool calling.',
+          'primaryModel',
+        );
+    }
+    if (feature === 'audio.translate' && catalogRows.length > 0) {
+      const anyTranslate = catalogRows.some((r) =>
+        Boolean(this.catalog.capabilities(r)?.translation),
+      );
+      if (!anyTranslate)
+        throw bad(
+          'audio.translate requires a speech-to-text model verified for English translation.',
           'primaryModel',
         );
     }
@@ -658,6 +840,17 @@ export class AiControlAdminService {
     )
       throw bad('Output tokens: 16 to 32,000.', 'maxOutputTokens');
     const profile = ROUTING_PROFILES.includes(input.profile as never) ? input.profile! : 'BALANCED';
+    const selectionStrategy =
+      input.selectionStrategy === undefined
+        ? undefined
+        : SELECTION_STRATEGIES.includes(input.selectionStrategy as never)
+          ? input.selectionStrategy
+          : (() => {
+              throw bad(
+                'Selection strategy is PRIMARY_WITH_FALLBACK, COST_FIRST or LATENCY_FIRST.',
+                'selectionStrategy',
+              );
+            })();
     const t = input.temperature;
     if (t !== null && t !== undefined && (!Number.isFinite(t) || t < 0 || t > 1.5))
       throw bad('Temperature is 0 to 1.5.', 'temperature');
@@ -673,10 +866,36 @@ export class AiControlAdminService {
     const mr = input.maxRetries;
     if (mr !== null && mr !== undefined && (!Number.isInteger(mr) || mr < 0 || mr > 5))
       throw bad('Retries are 0 to 5.', 'maxRetries');
+    const before = await this.prisma.aiFeatureRoute.findUnique({ where: { feature } });
+    if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== null) {
+      if (input.expectedUpdatedAt === 'NONE') {
+        if (before) {
+          throw new ConflictException({
+            code: 'AI_ROUTE_CONFLICT',
+            message:
+              'Another administrator created a route for this feature while you were editing. Reload before saving.',
+            current: toRoute(before),
+          });
+        }
+      } else {
+        const expectedMs = Date.parse(input.expectedUpdatedAt);
+        if (Number.isNaN(expectedMs))
+          throw bad('expectedUpdatedAt must be an ISO-8601 timestamp or "NONE".', 'expectedUpdatedAt');
+        if (!before || Math.abs(before.updatedAt.getTime() - expectedMs) > 1) {
+          throw new ConflictException({
+            code: 'AI_ROUTE_CONFLICT',
+            message:
+              'Another administrator updated this feature route while you were editing. Reload and review their changes.',
+            current: before ? toRoute(before) : null,
+          });
+        }
+      }
+    }
     const data = {
       primaryModel: input.primaryModel || null,
       fallbackModels: JSON.stringify(input.fallbackModels || []),
       profile,
+      selectionStrategy: selectionStrategy ?? before?.selectionStrategy ?? 'PRIMARY_WITH_FALLBACK',
       maxPromptPerMillion: ceiling(input.maxPromptPerMillion, 'maxPromptPerMillion'),
       maxOutputPerMillion: ceiling(input.maxOutputPerMillion, 'maxOutputPerMillion'),
       maxOutputTokens: input.maxOutputTokens ?? null,
@@ -686,15 +905,17 @@ export class AiControlAdminService {
       reasoningEffort: input.reasoningEffort || null,
       timeoutMs: tm ?? null,
       maxRetries: mr ?? null,
+      routingStrategy: input.routingStrategy ?? null,
+      crossProviderFallback: input.crossProviderFallback ?? null,
       updatedBy: actor.userId,
     };
-    const before = await this.prisma.aiFeatureRoute.findUnique({ where: { feature } });
     const row = await this.prisma.aiFeatureRoute.upsert({
       where: { feature },
       create: { feature, ...data },
       update: data,
     });
     this.store.invalidate();
+    for (const m of models) this.engine.resetCircuit({ modelId: m });
     await this.platformAudit.log(actor, {
       action: 'ai.route.saved',
       targetType: 'AI_ROUTE',
@@ -727,16 +948,68 @@ export class AiControlAdminService {
 
   /** The synced catalog with administrator switches, tiers and 30-day use per model. */
   async models(q: {
-    kind?: 'TEXT' | 'TRANSCRIPTION';
+    kind?: 'TEXT' | 'TRANSCRIPTION' | 'SPEECH' | 'MODERATION';
+    provider?: 'OPENROUTER' | 'GROQ';
+    availability?: 'AVAILABLE' | 'UNAVAILABLE' | 'ALL';
+    capability?:
+      | 'text'
+      | 'reasoning'
+      | 'vision'
+      | 'transcription'
+      | 'translation'
+      | 'speech'
+      | 'structured_outputs'
+      | 'tools';
     search?: string;
     includeUnavailable?: boolean;
     onlyEnabled?: boolean;
   }) {
-    const list = await this.catalog.list({
+    const showAll =
+      q.includeUnavailable === true ||
+      q.availability === 'ALL' ||
+      q.availability === 'UNAVAILABLE';
+    let list = await this.catalog.list({
       kind: q.kind,
+      provider: q.provider,
       search: q.search,
-      availableOnly: !q.includeUnavailable,
+      availableOnly: !showAll,
     });
+    if (q.availability === 'UNAVAILABLE') list = list.filter((m) => !m.isAvailable);
+    if (q.availability === 'AVAILABLE') list = list.filter((m) => m.isAvailable);
+    if (q.capability) {
+      list = list.filter((m) => {
+        const params = m.supportedParameters || [];
+        const c = m.capabilities;
+        switch (q.capability) {
+          case 'text':
+            return m.kind === 'TEXT';
+          case 'reasoning':
+            return (
+              (c.reasoningEfforts?.length ?? 0) > 0 ||
+              params.includes('reasoning') ||
+              params.includes('include_reasoning')
+            );
+          case 'vision':
+            return m.provider === 'OPENROUTER'
+              ? m.inputModalities.includes('image')
+              : Boolean(c.vision);
+          case 'transcription':
+            return m.kind === 'TRANSCRIPTION';
+          case 'translation':
+            return Boolean(c.translation);
+          case 'speech':
+            return m.kind === 'SPEECH';
+          case 'structured_outputs':
+            return m.provider === 'OPENROUTER'
+              ? m.supportsStructuredOutput || m.supportsResponseFormat
+              : Boolean(c.structuredOutputs || c.jsonObject);
+          case 'tools':
+            return m.provider === 'OPENROUTER' ? params.includes('tools') : Boolean(c.tools);
+          default:
+            return true;
+        }
+      });
+    }
     const overrides = await this.store.overrides();
     const since = new Date(Date.now() - 30 * 86_400_000);
     const usage = await this.prisma.$queryRaw<
@@ -759,7 +1032,12 @@ export class AiControlAdminService {
     const routes = await this.store.routes();
     const roles = (id: string) => {
       const r: string[] = [];
-      if (id === platform.defaultTextModel || id === platform.defaultTranscriptionModel)
+      if (
+        id === platform.defaultTextModel ||
+        id === platform.defaultTranscriptionModel ||
+        id === platform.defaultSpeechModel ||
+        id === platform.defaultVisionModel
+      )
         r.push('Default');
       if (
         platform.textFallbackModels.includes(id) ||
@@ -776,6 +1054,12 @@ export class AiControlAdminService {
       .map((m) => {
         const o = overrides.get(m.id);
         const u = used.get(m.id);
+        const allowPool =
+          m.kind === 'TEXT'
+            ? platform.allowedTextModels
+            : m.kind === 'TRANSCRIPTION'
+              ? platform.allowedTranscriptionModels
+              : null;
         return {
           ...m,
           enabled: o?.enabled ?? true,
@@ -783,13 +1067,7 @@ export class AiControlAdminService {
           tier: o?.tier ?? null,
           notes: o?.notes ?? null,
           usedAs: roles(m.id),
-          allowListed:
-            (m.kind === 'TEXT' ? platform.allowedTextModels : platform.allowedTranscriptionModels)
-              .length === 0 ||
-            (m.kind === 'TEXT'
-              ? platform.allowedTextModels
-              : platform.allowedTranscriptionModels
-            ).includes(m.id),
+          allowListed: allowPool === null ? true : allowPool.length === 0 || allowPool.includes(m.id),
           usage30d: u
             ? {
                 requests: u.n,
@@ -823,10 +1101,20 @@ export class AiControlAdminService {
       });
     if (input.tier && !ROUTING_PROFILES.includes(input.tier as never))
       throw bad('Tier is economy, balanced or quality.', 'tier');
+    const affectedRoutes: string[] = [];
     if (input.enabled === false) {
       const platform = await this.settings.platformConfig();
-      if (modelId === platform.defaultTextModel || modelId === platform.defaultTranscriptionModel)
+      if (
+        modelId === platform.defaultTextModel ||
+        modelId === platform.defaultTranscriptionModel ||
+        modelId === platform.defaultSpeechModel
+      )
         throw bad('This is a default model. Choose another default under Models first.', 'enabled');
+      const routes = await this.store.routes();
+      for (const x of routes.values()) {
+        if (x.primaryModel === modelId) affectedRoutes.push(`${x.feature} (primary)`);
+        else if (x.fallbackModels.includes(modelId)) affectedRoutes.push(`${x.feature} (fallback)`);
+      }
     }
     const before = await this.prisma.aiModelOverride.findUnique({ where: { modelId } });
     const data = {
@@ -841,7 +1129,7 @@ export class AiControlAdminService {
       create: { modelId, ...data },
       update: data,
     });
-    if (input.allowListed !== undefined) {
+    if (input.allowListed !== undefined && (row.kind === 'TEXT' || row.kind === 'TRANSCRIPTION')) {
       // "Added" models: the platform allow-list of the engine. An empty list means every available model.
       const cfg = await this.settings.platformConfig();
       const field = row.kind === 'TEXT' ? 'allowedTextModels' : 'allowedTranscriptionModels';
@@ -851,15 +1139,22 @@ export class AiControlAdminService {
       await this.settings.savePlatformConfig({ ...cfg, [field]: [...current] }, actor.userId);
     }
     this.store.invalidate();
+    if (input.enabled === true) this.engine.resetCircuit({ modelId });
     await this.platformAudit.log(actor, {
       action: 'ai.model.updated',
       targetType: 'AI_MODEL',
       targetId: modelId,
       reason,
       previous: before,
-      updated: { ...saved, allowListed: input.allowListed },
+      updated: { ...saved, allowListed: input.allowListed, affectedRoutes },
     });
-    return saved;
+    return {
+      ...saved,
+      affectedRoutes,
+      warning: affectedRoutes.length
+        ? `This model is referenced by active feature route(s): ${affectedRoutes.join(', ')}. Those routes will skip it and use fallbacks.`
+        : null,
+    };
   }
 
   /** Default and fallback models for text and speech-to-text, through the engine's own validated settings. */

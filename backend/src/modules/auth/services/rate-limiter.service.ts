@@ -137,16 +137,34 @@ export class RateLimiterService {
     ttlSeconds: number,
     errorMessage: string,
   ): Promise<void> {
+    if (typeof (this.redisService as any).incrementWindow === 'function') {
+      const atomic = await (this.redisService as any).incrementWindow(key, ttlSeconds * 1000);
+      if (atomic) {
+        if (atomic.totalHits > limit) {
+          throw new HttpException(
+            {
+              code: 'AUTH_RATE_LIMITED',
+              message: errorMessage,
+              retryAfterSeconds: Math.max(atomic.ttlSeconds, 1),
+            },
+            HttpStatus.TOO_MANY_REQUESTS,
+          );
+        }
+        return;
+      }
+    }
+
     const redis = this.redisService.getClient();
 
     if (redis && redis.status === 'ready') {
       try {
         const count = await redis.incr(key);
-        if (count === 1) {
+        let ttl = typeof redis.ttl === 'function' ? await redis.ttl(key) : ttlSeconds;
+        if (count === 1 || ttl < 0) {
           await redis.expire(key, ttlSeconds);
+          ttl = ttlSeconds;
         }
         if (count > limit) {
-          const ttl = await redis.ttl(key);
           throw new HttpException(
             {
               code: 'AUTH_RATE_LIMITED',
@@ -163,7 +181,7 @@ export class RateLimiterService {
       }
     }
 
-    // In-Memory Fallback
+    // Degraded in-memory fallback preserves auth protection during transient Redis outages.
     const now = Date.now();
     const entry = this.memoryStore.get(key);
 

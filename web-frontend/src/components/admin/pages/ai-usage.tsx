@@ -7,19 +7,51 @@ import { Notice } from '@/components/auth/AuthShell';
 import { useAdminAccess } from '@/components/admin/AdminShell';
 import { ActionDialog, Check, Choice, Drawer, Field, LoadState, PageHeader, Panel, PlainTable, Stat, Status, Tabs, adminSend, useAdmin } from '@/components/admin/kit';
 import { label, queryString, when } from '@/lib/admin/format';
-import { AI, AI_LIVE_MS, KeyValue, Range, RangePicker, Ranked, SpendChart, inr, lastDays, ms, pct, rangeQuery, tokens, usd } from '@/components/admin/ai/shared';
+import {
+  AI,
+  AI_LIVE_MS,
+  Dot,
+  KeyValue,
+  Range,
+  RangePicker,
+  Ranked,
+  SpendChart,
+  inr,
+  lastDays,
+  ms,
+  pct,
+  providerLabel,
+  rangeQuery,
+  tokens,
+  usd,
+} from '@/components/admin/ai/shared';
 import { AlertList } from '@/components/admin/pages/ai-ops';
+import { ownershipLabel } from '@/lib/admin/ai-control';
+import { Badge } from '@/components/ui/Badge';
 import { Download } from 'lucide-react';
 import { apiDownloadBlob } from '@/lib/api/client';
 
 type Grain = 'day' | 'week' | 'month' | 'year';
 
-type Dim = 'workspace' | 'member' | 'model' | 'feature' | 'provider';
+type Dim =
+  | 'workspace'
+  | 'member'
+  | 'model'
+  | 'feature'
+  | 'transport_provider'
+  | 'key_source'
+  | 'provider';
 
 export function AiUsagePage() {
   const { can } = useAdminAccess();
   const [range, setRange] = useState<Range>(lastDays(30));
-  const [filters, setFilters] = useState<{ workspaceId?: string; feature?: string; model?: string }>({});
+  const [filters, setFilters] = useState<{
+    workspaceId?: string;
+    feature?: string;
+    model?: string;
+    transportProvider?: 'OPENROUTER' | 'GROQ';
+    keySource?: 'PLATFORM' | 'WORKSPACE';
+  }>({});
   const [dim, setDim] = useState<Dim>('workspace');
   const q = (extra: Record<string, string | number | undefined> = {}) => rangeQuery(range, { ...filters, ...extra });
   const totals = useAdmin<any>(`${AI}/usage${q()}`, { live: AI_LIVE_MS });
@@ -55,12 +87,20 @@ export function AiUsagePage() {
   const t = totals.data;
   const m = money.data;
   const f = forecast.data;
-  const dimLabel: Record<Dim, string> = { workspace: 'Workspaces', member: 'Members', model: 'Models', feature: 'Features', provider: 'Providers' };
+  const dimLabel: Record<Dim, string> = {
+    workspace: 'Workspaces',
+    member: 'Members',
+    model: 'Models',
+    feature: 'Features',
+    transport_provider: 'Transport',
+    key_source: 'Credential',
+    provider: 'Hosts',
+  };
   return (
     <>
       <PageHeader
         title="Usage & analytics"
-        hint="Provider spend, customer charges and margin per request, with tokens, audio, latency and outcome. INR uses the rate in force when each request ran"
+        hint="Provider spend, Groq timing phases, speech characters, customer charges and margin per request across OpenRouter and Groq"
         actions={
           <>
             {(['requests', 'workspaces', 'members', 'features', 'models'] as const).map((d) => (
@@ -83,7 +123,27 @@ export function AiUsagePage() {
             </option>
           ))}
         </select>
-        {(filters.workspaceId || filters.feature || filters.model) && (
+        <select
+          aria-label="Provider transport"
+          value={filters.transportProvider || ''}
+          onChange={(e) => setFilters({ ...filters, transportProvider: (e.target.value || undefined) as any })}
+          className="h-9 rounded-xl border border-border bg-input px-2.5 text-sm outline-none focus:border-primary"
+        >
+          <option value="">All transports</option>
+          <option value="OPENROUTER">OpenRouter</option>
+          <option value="GROQ">Groq</option>
+        </select>
+        <select
+          aria-label="Credential ownership"
+          value={filters.keySource || ''}
+          onChange={(e) => setFilters({ ...filters, keySource: (e.target.value || undefined) as any })}
+          className="h-9 rounded-xl border border-border bg-input px-2.5 text-sm outline-none focus:border-primary"
+        >
+          <option value="">All credentials</option>
+          <option value="PLATFORM">Platform-managed</option>
+          <option value="WORKSPACE">Workspace BYOK</option>
+        </select>
+        {(filters.workspaceId || filters.feature || filters.model || filters.transportProvider || filters.keySource) && (
           <Button size="sm" variant="ghost" onClick={() => setFilters({})}>
             Clear filters
           </Button>
@@ -96,20 +156,28 @@ export function AiUsagePage() {
               <Stat name="Provider spend" value={usd(t.platformCostUsd)} note={t.costInr !== null ? `${inr(t.costInr)} incl. workspace keys` : t.unratedRequests ? `${t.unratedRequests} requests have no INR rate` : `${usd(t.costUsd)} incl. workspace keys`} />
               <Stat name="Revenue" value={m ? usd(m.revenueUsd) : '—'} note={m ? `${usd(m.chargedUsd)} charged · ${usd(m.refundsUsd)} refunded` : undefined} />
               <Stat name="Profit" value={m ? <span className={m.profitUsd < 0 ? 'text-destructive' : undefined}>{usd(m.profitUsd)}</span> : '—'} note={m ? `Margin ${pct(m.profitMarginPct)}` : undefined} />
-              <Stat name="Requests" value={t.requests.toLocaleString()} note={`${t.activeWorkspaces.toLocaleString()} workspaces · ${t.activeMembers.toLocaleString()} members`} />
+              <Stat name="Requests & attempts" value={t.requests.toLocaleString()} note={`${(t.providerInvocations ?? t.requests).toLocaleString()} invocations · ${t.activeWorkspaces.toLocaleString()} ws · ${t.activeMembers.toLocaleString()} members`} />
               <Stat name="Success rate" value={pct(t.successRate)} note={`${t.failed.toLocaleString()} failed · ${t.retried.toLocaleString()} retried · ${t.fallbacks.toLocaleString()} fell back`} />
-              <Stat name="Cost per success" value={usd(t.costPerSuccessUsd)} note={`${t.cached.toLocaleString()} from cache · ${t.rejected.toLocaleString()} refused`} />
-              <Stat name="Tokens in / out" value={`${tokens(t.promptTokens)} / ${tokens(t.completionTokens)}`} note={t.reasoningTokens ? `${tokens(t.reasoningTokens)} reasoning` : undefined} />
-              <Stat name="Audio" value={`${t.audioMinutes.toLocaleString()} min`} note={`p95 ${ms(t.p95LatencyMs)}`} />
+              <Stat name="Cost per success" value={usd(t.costPerSuccessUsd)} note={`${t.cached.toLocaleString()} cached · ${t.rejected.toLocaleString()} refused`} />
+              <Stat name="Tokens in / out" value={`${tokens(t.promptTokens)} / ${tokens(t.completionTokens)}`} note={`${t.cachedTokens ? `${tokens(t.cachedTokens)} cached · ` : ''}${t.reasoningTokens ? `${tokens(t.reasoningTokens)} reasoning` : '0 reasoning'}`} />
               <Stat
-                name="Text · transcription"
-                value={`${(t.textRequests ?? 0).toLocaleString()} · ${(t.transcriptionRequests ?? 0).toLocaleString()}`}
+                name="Audio · Speech synthesis"
+                value={`${t.audioMinutes.toLocaleString()} min · ${(t.speechChars ?? 0).toLocaleString()} ch`}
+                note={
+                  t.p95LatencyMs != null
+                    ? `p50 ${ms(t.p50LatencyMs)} · p95 ${ms(t.p95LatencyMs)}`
+                    : `p50/p95 unavailable (${t.latencySampleCount ?? 0}/5 samples)`
+                }
+              />
+              <Stat
+                name="Text · STT · TTS"
+                value={`${(t.textRequests ?? 0).toLocaleString()} · ${(t.transcriptionRequests ?? 0).toLocaleString()} · ${(t.speechRequests ?? 0).toLocaleString()}`}
                 note={t.transcriptionCostUsd !== undefined ? `${usd(t.transcriptionCostUsd)} on transcription` : undefined}
               />
               <Stat
                 name="Free · paid"
                 value={`${(t.freeRequests ?? 0).toLocaleString()} · ${(t.paidRequests ?? 0).toLocaleString()}`}
-                note={t.unconfirmedCostRequests ? `${t.unconfirmedCostRequests.toLocaleString()} with cost not yet confirmed (estimated)` : 'All costs confirmed by the provider'}
+                note={t.uncertainCostUsd > 0 ? `Uncertain exposure ${usd(t.uncertainCostUsd)}` : t.unconfirmedCostRequests ? `${t.unconfirmedCostRequests.toLocaleString()} still estimated` : 'Finalized provider billing'}
               />
             </section>
             <Panel
@@ -163,7 +231,8 @@ export function AiUsagePage() {
                     { key: 'requests', name: 'Requests', right: true, render: (r) => r.requests.toLocaleString() },
                     { key: 'success', name: 'Success', right: true, render: (r) => pct(r.successRate) },
                     { key: 'tokens', name: 'Tokens', right: true, render: (r) => tokens(r.promptTokens + r.completionTokens) },
-                    { key: 'audio', name: 'Audio min', right: true, render: (r) => r.audioMinutes || '—' },
+                    { key: 'audio', name: 'Audio / TTS', right: true, render: (r) => r.speechChars ? `${r.speechChars.toLocaleString()} ch` : r.audioMinutes ? `${r.audioMinutes} min` : '—' },
+                    { key: 'p50', name: 'p50', right: true, render: (r) => ms(r.p50LatencyMs) },
                     { key: 'latency', name: 'p95', right: true, render: (r) => ms(r.p95LatencyMs) },
                     { key: 'cost', name: 'Spend', right: true, render: (r) => usd(r.costUsd) },
                     { key: 'charged', name: 'Charged', right: true, render: (r) => usd(r.chargedUsd) },
@@ -192,15 +261,17 @@ export function AiUsagePage() {
                     />
                   </Panel>
                 )}
-                <Panel title="Estimated vs actual" hint="How close reservations are to the bill">
+                <Panel title="Actual vs estimated vs timings" hint="Provider-reported timing phases & billing status">
                   <KeyValue
                     items={[
-                      ['Reserved before calls', usd(t.estimatedUsd)],
-                      ['Actually spent', usd(t.costUsd)],
-                      ['Still our estimate', t.costStillEstimatedUsd ? usd(t.costStillEstimatedUsd) : 'None'],
+                      ['Reserved estimate', usd(t.estimatedUsd)],
+                      ['Finalized provider cost', usd(t.finalizedCostUsd ?? t.costUsd)],
+                      ['Still estimated', t.costStillEstimatedUsd ? usd(t.costStillEstimatedUsd) : '$0.00'],
+                      ['Uncertain exposure', t.uncertainCostUsd ? usd(t.uncertainCostUsd) : '$0.00'],
+                      ['App end-to-end avg', ms(t.avgLatencyMs)],
+                      ['Provider timing samples', t.timingSampleCount ? `${t.timingSampleCount} (queue ${ms(t.avgQueueMs)} · prompt ${ms(t.avgPromptMs)} · gen ${ms(t.avgCompletionMs)} · total ${ms(t.avgProviderTotalMs)})` : 'Unavailable (no timing telemetry)'],
                     ]}
                   />
-                  <p className="mt-3 text-xs text-muted-foreground">Reservations cover the costliest model in a request’s fallback chain, so they are higher than the bill by design.</p>
                 </Panel>
                 <Panel title="Top features">
                   <FeatureRanking range={range} filters={filters} />
@@ -246,6 +317,7 @@ function ModelPerformance({ range, filters }: { range: Range; filters: Record<st
         { key: 'requests', name: 'Requests', right: true, render: (r) => r.requests.toLocaleString() },
         { key: 'success', name: 'Success', right: true, render: (r) => pct(r.successRate) },
         { key: 'avg', name: 'Avg', right: true, render: (r) => ms(r.avgLatencyMs) },
+        { key: 'p50', name: 'p50', right: true, render: (r) => ms(r.p50LatencyMs) },
         { key: 'p95', name: 'p95', right: true, render: (r) => ms(r.p95LatencyMs) },
       ]}
       rows={data || []}
@@ -408,15 +480,16 @@ export function MoneySettings({ canManage }: { canManage: boolean }) {
 
 export function AiLogsPage() {
   const { can } = useAdminAccess();
-  const [tab, setTab] = useState<'log' | 'errors' | 'privacy'>('log');
+  const [tab, setTab] = useState<'log' | 'errors' | 'audit' | 'privacy'>('log');
   return (
     <>
-      <PageHeader title="Request logs" hint="Every AI request, refusal and failure. Prompt and answer text are not stored unless redacted previews are switched on" />
+      <PageHeader title="Logs, Diagnostics & Security Audit" hint="Request telemetry, per-attempt fallback traces, error diagnostics, configuration audit history and privacy retention" />
       <Tabs
         tabs={[
-          ['log', 'Requests'],
-          ['errors', 'Error diagnostics'],
-          ['privacy', 'Privacy & retention'],
+          ['log', 'Request Logs'],
+          ['errors', 'Error Diagnostics'],
+          ['audit', 'Security & Audit History'],
+          ['privacy', 'Privacy & Retention'],
         ]}
         value={tab}
         onChange={setTab}
@@ -424,19 +497,93 @@ export function AiLogsPage() {
       <div className="mt-6">
         {tab === 'log' && <RequestLog />}
         {tab === 'errors' && <Errors />}
+        {tab === 'audit' && <SecurityAuditHistory />}
         {tab === 'privacy' && <Privacy canManage={can('ai.manage')} />}
       </div>
     </>
   );
 }
 
+function SecurityAuditHistory() {
+  const [provider, setProvider] = useState<'' | 'OPENROUTER' | 'GROQ'>('');
+  const { data, error, loading, reload } = useAdmin<any>(
+    `${AI}/audit${queryString({ provider: provider || undefined, limit: 80 })}`,
+  );
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">
+          Configuration, routing, quota, credential and model changes. Secret keys are never recorded in audit rows or displayed.
+        </p>
+        <select
+          aria-label="Filter audit by provider"
+          value={provider}
+          onChange={(e) => setProvider(e.target.value as any)}
+          className="h-9 rounded-xl border border-border bg-input px-2.5 text-sm outline-none focus:border-primary"
+        >
+          <option value="">All targets</option>
+          <option value="OPENROUTER">OpenRouter</option>
+          <option value="GROQ">Groq</option>
+        </select>
+      </div>
+      <LoadState error={error} loading={loading} has={Boolean(data)} onRetry={reload}>
+        {data && (
+          <div className="space-y-6">
+            <Panel title="AI Administrative Audit Trail" hint="Hash-chained platform audit logs">
+              <PlainTable
+                columns={[
+                  { key: 'createdAt', name: 'Time', render: (r) => <span className="font-mono text-xs">{when(r.createdAt)}</span> },
+                  { key: 'actorName', name: 'Administrator' },
+                  { key: 'action', name: 'Action', render: (r) => <span className="font-mono text-xs">{r.action}</span> },
+                  { key: 'target', name: 'Target', render: (r) => <span className="text-xs">{r.targetType}{r.targetId ? ` · ${r.targetId}` : ''}</span> },
+                  { key: 'reason', name: 'Reason', render: (r) => <span className="text-xs text-muted-foreground">{r.reason || '—'}</span> },
+                  { key: 'summary', name: 'Redacted change', render: (r) => <span className="font-mono text-[11px] text-muted-foreground">{r.summary || '—'}</span> },
+                ]}
+                rows={data.auditLogs || []}
+                empty="No AI audit entries recorded yet."
+              />
+            </Panel>
+            <Panel title="Credential Lifecycle Events" hint="Masked key suffixes only">
+              <PlainTable
+                columns={[
+                  { key: 'createdAt', name: 'Time', render: (r) => <span className="font-mono text-xs">{when(r.createdAt)}</span> },
+                  { key: 'provider', name: 'Provider', render: (r) => providerLabel(r.provider) },
+                  { key: 'scope', name: 'Ownership', render: (r) => (r.scope === 'WORKSPACE' ? `Workspace (${String(r.scopeId || '').slice(0, 8)}…)` : 'Platform') },
+                  { key: 'action', name: 'Event', render: (r) => label(r.action) },
+                  { key: 'hint', name: 'Suffix', render: (r) => <span className="font-mono text-xs">{r.hint || '—'}</span> },
+                  { key: 'outcome', name: 'Outcome', render: (r) => r.outcome || '—' },
+                  { key: 'actorName', name: 'Actor' },
+                ]}
+                rows={data.keyEvents || []}
+                empty="No key lifecycle events recorded yet."
+              />
+            </Panel>
+          </div>
+        )}
+      </LoadState>
+    </div>
+  );
+}
+
 function RequestLog() {
   const [range, setRange] = useState<Range>(lastDays(7));
   const [status, setStatus] = useState('');
+  const [transportProvider, setTransportProvider] = useState('');
+  const [keySource, setKeySource] = useState('');
   const [feature, setFeature] = useState('');
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<any | null>(null);
-  const { data, error, loading, reload } = useAdmin<any>(`${AI}/requests${rangeQuery(range, { status: status || undefined, feature: feature.trim() || undefined, page, limit: 25 })}`, { live: AI_LIVE_MS });
+  const { data, error, loading, reload } = useAdmin<any>(
+    `${AI}/requests${rangeQuery(range, {
+      status: status || undefined,
+      transportProvider: transportProvider || undefined,
+      keySource: keySource || undefined,
+      feature: feature.trim() || undefined,
+      page,
+      limit: 25,
+    })}`,
+    { live: AI_LIVE_MS },
+  );
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -455,7 +602,17 @@ function RequestLog() {
             </option>
           ))}
         </select>
-        <input value={feature} onChange={(e) => { setFeature(e.target.value); setPage(1); }} placeholder="Feature, e.g. tasks" aria-label="Feature" className="h-9 w-48 rounded-xl border border-border bg-input px-3 text-sm outline-none focus:border-primary" />
+        <select aria-label="Transport provider" value={transportProvider} onChange={(e) => { setTransportProvider(e.target.value); setPage(1); }} className="h-9 rounded-xl border border-border bg-input px-2.5 text-sm outline-none focus:border-primary">
+          <option value="">All transports</option>
+          <option value="OPENROUTER">OpenRouter</option>
+          <option value="GROQ">Groq</option>
+        </select>
+        <select aria-label="Credential source" value={keySource} onChange={(e) => { setKeySource(e.target.value); setPage(1); }} className="h-9 rounded-xl border border-border bg-input px-2.5 text-sm outline-none focus:border-primary">
+          <option value="">All credentials</option>
+          <option value="PLATFORM">Platform</option>
+          <option value="WORKSPACE">BYOK</option>
+        </select>
+        <input value={feature} onChange={(e) => { setFeature(e.target.value); setPage(1); }} placeholder="Feature, e.g. tasks" aria-label="Feature" className="h-9 w-44 rounded-xl border border-border bg-input px-3 text-sm outline-none focus:border-primary" />
       </div>
       <LoadState error={error} loading={loading} has={Boolean(data)} onRetry={reload}>
         <Panel>
@@ -465,9 +622,32 @@ function RequestLog() {
               { key: 'createdAt', name: 'Time', render: (r) => <span className="font-mono text-xs">{when(r.createdAt)}</span> },
               { key: 'workspaceName', name: 'Workspace', render: (r) => r.workspaceName || 'Platform' },
               { key: 'feature', name: 'Feature', render: (r) => <span className="font-mono text-xs">{r.feature}</span> },
-              { key: 'model', name: 'Model', render: (r) => <span className="font-mono text-xs">{r.model || r.requestedModel || '—'}</span> },
+              {
+                key: 'model',
+                name: 'Model · Transport',
+                render: (r) => (
+                  <div>
+                    <span className="font-mono text-xs">{r.model || r.requestedModel || '—'}</span>
+                    <span className="block text-[10px] text-muted-foreground">
+                      {providerLabel(r.transportProvider)} · {r.keySource === 'WORKSPACE' ? 'BYOK' : 'Platform'}
+                    </span>
+                  </div>
+                ),
+              },
               { key: 'status', name: 'Status', render: (r) => <Status value={r.status} /> },
-              { key: 'tokens', name: 'Tokens', right: true, render: (r) => (r.promptTokens || r.completionTokens ? `${tokens(r.promptTokens)} / ${tokens(r.completionTokens)}` : r.audioSeconds ? `${r.audioSeconds}s audio` : '—') },
+              {
+                key: 'tokens',
+                name: 'Units',
+                right: true,
+                render: (r) =>
+                  r.speechChars
+                    ? `${r.speechChars} ch`
+                    : r.audioSeconds
+                      ? `${r.audioSeconds}s audio`
+                      : r.promptTokens || r.completionTokens
+                        ? `${tokens(r.promptTokens)} / ${tokens(r.completionTokens)}`
+                        : '—',
+              },
               { key: 'latency', name: 'Latency', right: true, render: (r) => ms(r.latencyMs) },
               { key: 'cost', name: 'Cost', right: true, render: (r) => usd(r.costUsd) },
             ]}
@@ -501,33 +681,57 @@ function RequestLog() {
                 ['Member', open.userName || '—'],
                 ['Operation', label(open.operation)],
                 ['Prompt template', open.template || '—'],
-                ['Key', open.keySource === 'WORKSPACE' ? 'Workspace’s own key' : 'Platform key'],
+                ['Credential ownership', ownershipLabel(open.keySource)],
                 ['Language', open.language || '—'],
-                ['Input', open.inputChars ? `${open.inputChars.toLocaleString()} characters` : open.inputBytes ? `${open.inputBytes.toLocaleString()} bytes` : '—'],
+                ['Input size', open.inputChars ? `${open.inputChars.toLocaleString()} chars` : open.inputBytes ? `${open.inputBytes.toLocaleString()} bytes` : '—'],
               ]}
             />
           </Panel>
-          <Panel title="Model and outcome">
+          <Panel title="Routing, attempts & timings">
             <KeyValue
               items={[
+                ['Transport provider', providerLabel(open.transportProvider)],
+                ['Provider request ID', <span key="pid" className="font-mono text-xs">{open.providerRequestId || '—'}</span>],
                 ['Requested model', <span key="r" className="font-mono text-xs">{open.requestedModel || '—'}</span>],
                 ['Answered by', <span key="m" className="font-mono text-xs">{open.model || '—'}</span>],
-                ['Provider', open.provider || '—'],
-                ['Attempts', open.attempts],
-                ['Fell back', open.fallbackUsed ? 'Yes' : 'No'],
+                ['Upstream host', open.provider || '—'],
+                ['Attempts · fallback', `${open.attempts} · ${open.fallbackUsed ? 'Yes' : 'No'}`],
                 ['From cache', open.cacheHit ? 'Yes' : 'No'],
                 ['Error', open.errorCode ? `${open.errorCode}${open.errorMessage ? ` · ${open.errorMessage}` : ''}` : 'None'],
-                ['Latency', ms(open.latencyMs)],
+                ['App latency', ms(open.latencyMs)],
+                ['Provider queue time', ms(open.queueMs)],
+                ['Provider prompt time', ms(open.promptMs)],
+                ['Provider completion time', ms(open.completionMs)],
+                ['Provider total time', ms(open.providerTotalMs)],
               ]}
             />
           </Panel>
-          <Panel title="Cost">
+          {open.attemptDetails?.length > 0 && (
+            <Panel title="Provider invocations" hint="Recorded in attempt order">
+              <PlainTable
+                columns={[
+                  { key: 'attemptNo', name: '#', right: true },
+                  { key: 'transportProvider', name: 'Transport', render: (a) => providerLabel(a.transportProvider) },
+                  { key: 'model', name: 'Model', render: (a) => <span className="font-mono text-xs">{a.model}</span> },
+                  { key: 'status', name: 'Status', render: (a) => <Status value={a.status} /> },
+                  { key: 'errorCode', name: 'Error', render: (a) => a.errorCode || '—' },
+                  { key: 'latencyMs', name: 'Latency', right: true, render: (a) => ms(a.latencyMs) },
+                  { key: 'costUsd', name: 'Cost', right: true, render: (a) => (a.usageKnown ? usd(a.costUsd) : 'Uncertain') },
+                ]}
+                rows={open.attemptDetails.map((a: any) => ({ ...a, id: a.attemptNo }))}
+                empty="No attempts"
+              />
+            </Panel>
+          )}
+          <Panel title="Units & cost">
             <KeyValue
               items={[
-                ['Tokens in / out / reasoning', `${open.promptTokens} / ${open.completionTokens} / ${open.reasoningTokens}`],
-                ['Audio', open.audioSeconds ? `${open.audioSeconds} s` : '—'],
+                ['Tokens in / out / cached / reasoning', `${open.promptTokens} / ${open.completionTokens} / ${open.cachedTokens ?? 0} / ${open.reasoningTokens}`],
+                ['Audio seconds', open.audioSeconds ? `${open.audioSeconds} s` : '—'],
+                ['Speech characters', open.speechChars ? open.speechChars.toLocaleString() : '—'],
                 ['Reserved estimate', usd(open.estimatedUsd)],
-                ['Actual cost', `${usd(open.costUsd)} · ${label(open.costSource)}`],
+                ['Recorded cost', `${usd(open.costUsd)} · ${label(open.costSource)}`],
+                ['Uncertain exposure', open.uncertainCostUsd ? usd(open.uncertainCostUsd) : '$0.00'],
                 ['INR', inr(open.costInr)],
                 ['Charged to credits', open.billedUsd === null ? 'Not charged' : usd(open.billedUsd)],
               ]}
@@ -559,18 +763,22 @@ function Errors() {
   const [range, setRange] = useState<Range>(lastDays(7));
   const { data, error, loading, reload } = useAdmin<any[]>(`${AI}/errors${rangeQuery(range)}`);
   const hint: Record<string, string> = {
-    AI_KEY_INVALID: 'Rotate the OpenRouter key under API connections',
-    AI_PROVIDER_CREDITS: 'Top up the OpenRouter account',
-    AI_MODEL_UNAVAILABLE: 'Pick another model or add a fallback under Models',
-    AI_TIMEOUT: 'Raise the timeout or route to a faster model',
-    AI_INVALID_OUTPUT: 'Try a model that supports structured output',
-    AI_BUDGET_EXCEEDED: 'A budget or cost limit was reached',
-    AI_QUOTA_EXCEEDED: 'A limit under Limits & plans was reached',
-    AI_CREDITS_EXHAUSTED: 'The workspace has no credits left',
-    AI_DISABLED: 'Switched off by a feature rule or the global switch',
-    AI_NOT_CONFIGURED: 'No active OpenRouter key',
-    AI_RATE_LIMITED: 'Per-minute limit; usually harmless',
-    AI_DAILY_LIMIT_REACHED: 'A daily limit was reached',
+    AI_KEY_INVALID: 'Rotate the rejected provider key under Providers & Health',
+    AI_PROVIDER_CREDITS: 'Top up the provider account or switch routing',
+    AI_PROVIDER_RATE_LIMITED: 'Provider HTTP 429; add fallback model or adjust retries',
+    AI_MODEL_UNAVAILABLE: 'Pick another model or add a fallback under Models & Routing',
+    AI_CAPABILITY_UNSUPPORTED: 'Route to a model verified for vision, tools or JSON schema',
+    AI_CLOUD_AUDIO_DISABLED: 'Workspace enforces DEVICE_ONLY voice privacy',
+    AI_UNSUPPORTED_LANGUAGE: 'Requested language not documented by configured speech model',
+    AI_TIMEOUT: 'Raise route timeout or configure latency-first fallback',
+    AI_INVALID_OUTPUT: 'Enable a model verified for structured JSON outputs',
+    AI_BUDGET_EXCEEDED: 'A monthly budget or cost limit was reached',
+    AI_QUOTA_EXCEEDED: 'A quota under Limits & Policies was reached',
+    AI_CREDITS_EXHAUSTED: 'Workspace credit balance reached zero',
+    AI_DISABLED: 'Switched off by feature rule or global kill switch',
+    AI_NOT_CONFIGURED: 'Configure OpenRouter or Groq key under Providers & Health',
+    AI_RATE_LIMITED: 'Workspace/user per-minute throttle',
+    AI_DAILY_LIMIT_REACHED: 'Daily per-member request limit reached',
   };
   return (
     <div className="space-y-4">

@@ -7,6 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -1654,7 +1655,7 @@ export class AttendancePoliciesService {
             workMinutesDelta: simulated.outcome.workMinutes - baseline.outcome.workMinutes,
             lateMinutesDelta: simulated.outcome.lateMinutes - baseline.outcome.lateMinutes,
             overtimeMinutesDelta: simulated.outcome.overtimeMinutes - baseline.outcome.overtimeMinutes,
-            payableUnitsDelta: Number((simulated.outcome.payableUnits - baseline.outcome.payableUnits).toFixed(2)),
+            payableUnitsDelta: roundDec(dec(simulated.outcome.payableUnits).minus(dec(baseline.outcome.payableUnits)), 4).toNumber(),
             statusChanged: simulated.outcome.status !== baseline.outcome.status,
           }
         : null,

@@ -299,6 +299,15 @@ describe('SaaS platform (PostgreSQL)', () => {
     });
     it('keeps workspaces that existed before plans, unpaid, with the platform member allowance', async () => {
       const c = await customer('+14155570020', 'Olly Old', 'Old Co');
+      const existingSubs = await prisma.workspaceSubscription.findMany({
+        where: { workspaceId: c.ws },
+        select: { id: true },
+      });
+      if (existingSubs.length) {
+        const subIds = existingSubs.map((s) => s.id);
+        await prisma.subscriptionEvent.deleteMany({ where: { subscriptionId: { in: subIds } } });
+        await prisma.subscriptionItem.deleteMany({ where: { subscriptionId: { in: subIds } } });
+      }
       await prisma.workspaceSubscription.deleteMany({ where: { workspaceId: c.ws } });
       await prisma.workspace.update({ where: { id: c.ws }, data: { createdAt: new Date('2025-01-01') } });
       clear();

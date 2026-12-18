@@ -107,3 +107,123 @@ export function officialStatus(o: {enabled: boolean; emergencyStopped: boolean; 
   if (o.enabled && o.configured) return {tone: 'success', label: 'Available'};
   return {tone: 'neutral', label: 'Unavailable'};
 }
+
+// ---------------------------------------------------------------- Delivery center (Mobile Part 14)
+
+export const CHANNEL_LABEL: Record<string, string> = {
+  IN_APP: 'In-app',
+  MOBILE_PUSH: 'Mobile push',
+  WEB_PUSH: 'Web push',
+  EMAIL: 'Email',
+  WHATSAPP: 'WhatsApp',
+};
+export const channelLabel = (c: string): string => CHANNEL_LABEL[c] ?? c;
+
+/**
+ * What a delivery status may claim. "Delivered" and "Read" only when the provider reported it; a provider
+ * accepting a message is not delivery (B21).
+ */
+export function deliveryStatusView(status: string): {label: string; tone: 'success' | 'danger' | 'warning' | 'neutral'} {
+  switch (status) {
+    case 'DELIVERED':
+      return {label: 'Delivered (provider confirmed)', tone: 'success'};
+    case 'READ':
+      return {label: 'Read (provider confirmed)', tone: 'success'};
+    case 'ACCEPTED':
+    case 'SENT':
+      return {label: 'Sent · not confirmed', tone: 'neutral'};
+    case 'PENDING':
+    case 'SCHEDULED':
+      return {label: status === 'SCHEDULED' ? 'Scheduled' : 'Queued', tone: 'neutral'};
+    case 'PROCESSING':
+      return {label: 'Sending', tone: 'neutral'};
+    case 'RETRYING':
+      return {label: 'Retrying', tone: 'warning'};
+    case 'FAILED':
+    case 'EXPIRED':
+      return {label: status === 'EXPIRED' ? 'Expired' : 'Failed', tone: 'danger'};
+    case 'UNKNOWN_OUTCOME':
+      return {label: 'Outcome unknown', tone: 'warning'};
+    case 'SUPPRESSED':
+      return {label: 'Not sent (rules or preferences)', tone: 'neutral'};
+    case 'CANCELLED':
+      return {label: 'Cancelled', tone: 'neutral'};
+    default:
+      return {label: status.charAt(0) + status.slice(1).toLowerCase().replace(/_/g, ' '), tone: 'neutral'};
+  }
+}
+
+export const DELIVERY_STATUS_FILTERS: ReadonlyArray<{value: string | null; label: string}> = [
+  {value: null, label: 'All'},
+  {value: 'FAILED', label: 'Failed'},
+  {value: 'UNKNOWN_OUTCOME', label: 'Unknown'},
+  {value: 'RETRYING', label: 'Retrying'},
+  {value: 'PENDING', label: 'Queued'},
+  {value: 'SENT', label: 'Sent'},
+  {value: 'DELIVERED', label: 'Delivered'},
+  {value: 'SUPPRESSED', label: 'Not sent'},
+];
+
+export const DELIVERY_CHANNEL_FILTERS: ReadonlyArray<{value: string | null; label: string}> = [
+  {value: null, label: 'All channels'},
+  {value: 'IN_APP', label: 'In-app'},
+  {value: 'MOBILE_PUSH', label: 'Mobile push'},
+  {value: 'EMAIL', label: 'Email'},
+  {value: 'WHATSAPP', label: 'WhatsApp'},
+  {value: 'WEB_PUSH', label: 'Web push'},
+];
+
+export const DELIVERY_MODULE_FILTERS: ReadonlyArray<{value: string | null; label: string}> = [
+  {value: null, label: 'All modules'},
+  {value: 'task.', label: 'Tasks'},
+  {value: 'project.', label: 'Projects'},
+  {value: 'approval.', label: 'Approvals'},
+  {value: 'attendance.', label: 'Attendance'},
+  {value: 'leave.', label: 'Leave'},
+  {value: 'payroll.', label: 'Payroll'},
+  {value: 'automation.', label: 'Automations'},
+  {value: 'billing.', label: 'Billing'},
+];
+
+/** "Showing x of total" from the server's total, never from the loaded rows alone (B25). */
+export function pageSummary(loaded: number, total: number): string {
+  return total === 0 ? 'No deliveries' : loaded >= total ? `${total} ${total === 1 ? 'delivery' : 'deliveries'}` : `Showing ${loaded} of ${total}`;
+}
+
+export interface AnalyticsTotals {
+  readonly generated: number;
+  readonly delivered: number;
+  readonly sentUnconfirmed: number;
+  readonly failed: number;
+  readonly suppressed: number;
+  readonly queued: number;
+  /** Confirmed deliveries over messages that reached a final state; null with nothing final. */
+  readonly confirmedRate: number | null;
+}
+
+/** Sums the server's daily series (it already covers the whole window). */
+export function analyticsTotals(
+  series: ReadonlyArray<{readonly date?: string; delivered: number; accepted: number; failed: number; suppressed: number; queued: number; other: number}>,
+): AnalyticsTotals {
+  const t = series.reduce(
+    (a, p) => ({
+      delivered: a.delivered + p.delivered,
+      accepted: a.accepted + p.accepted,
+      failed: a.failed + p.failed,
+      suppressed: a.suppressed + p.suppressed,
+      queued: a.queued + p.queued,
+      other: a.other + p.other,
+    }),
+    {delivered: 0, accepted: 0, failed: 0, suppressed: 0, queued: 0, other: 0},
+  );
+  const finalCount = t.delivered + t.accepted + t.failed;
+  return {
+    generated: t.delivered + t.accepted + t.failed + t.suppressed + t.queued + t.other,
+    delivered: t.delivered,
+    sentUnconfirmed: t.accepted,
+    failed: t.failed,
+    suppressed: t.suppressed,
+    queued: t.queued,
+    confirmedRate: finalCount === 0 ? null : Math.round((t.delivered / finalCount) * 1000) / 10,
+  };
+}

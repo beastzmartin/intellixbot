@@ -611,9 +611,70 @@ export const HrmsExpenseCategorySchema = z
     maxPerClaim: z.union([z.string(), z.number()]).nullable().optional(),
     maxPerMonth: z.union([z.string(), z.number()]).nullable().optional(),
     requiresReceipt: z.boolean().default(true),
+    /** Money string; a receipt is required when the claim amount is above it (server rule). */
+    receiptRequiredAbove: z.union([z.string(), z.number()]).nullable().optional(),
   })
   .passthrough();
 export type HrmsExpenseCategory = z.infer<typeof HrmsExpenseCategorySchema>;
+
+/**
+ * Mirrors the server rule (hrms-expenses-benefits.service.ts: requiresReceipt && amount > receiptRequiredAbove)
+ * so the form can ask for the receipt before submitting. The server still decides.
+ */
+export function receiptRequiredFor(category: HrmsExpenseCategory | null | undefined, amount: number): boolean {
+  if (category == null || category.requiresReceipt === false || !Number.isFinite(amount)) {
+    return false;
+  }
+  const threshold = Number(category.receiptRequiredAbove ?? 0);
+  return amount > (Number.isFinite(threshold) ? threshold : 0);
+}
+
+export interface ReceiptFile {
+  uri: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+/** Receipt upload limit of POST hrms/payroll/expenses (FileInterceptor 10 MB). */
+export const RECEIPT_MAX_BYTES = 10 * 1024 * 1024;
+
+function receiptPart(file: ReceiptFile): Blob {
+  // React Native's FormData streams {uri, name, type} from disk; bytes never enter JS.
+  return {uri: file.uri, name: file.name, type: file.mimeType} as unknown as Blob;
+}
+
+export const ExpenseReceiptExtractionSchema = z
+  .object({
+    advisory: z.literal(true),
+    humanReviewRequired: z.literal(true),
+    notice: z.string(),
+    checks: z.object({consistent: z.boolean().nullable(), issues: z.array(z.string()).catch([])}).passthrough(),
+    draft: z.object({
+      title: z.string().nullable(),
+      expenseDate: z.string().nullable(),
+      amount: z.string().nullable(),
+      currency: z.string().nullable(),
+      categoryId: z.string().nullable(),
+      needsAttention: z.boolean(),
+    }),
+  })
+  .passthrough();
+export type ExpenseReceiptExtraction = z.infer<typeof ExpenseReceiptExtractionSchema>;
+
+/**
+ * POST hrms/payroll/expenses/ai-extract (multipart "receipt", JPEG/PNG/WebP photo). Advisory draft only:
+ * nothing is created; the person checks every value. Charged through the central AI engine and wallet.
+ */
+export function extractExpenseReceipt(scope: ConfirmedScope, receipt: ReceiptFile): Promise<ScopedWriteResult<ExpenseReceiptExtraction>> {
+  const form = new FormData();
+  form.append('receipt', receiptPart(receipt));
+  return scopedWrite(scope, `${apiPaths.workspaceHrmsExpenses(scope.workspaceId)}/ai-extract`, ExpenseReceiptExtractionSchema, {
+    method: 'POST',
+    body: form,
+    timeout: 120_000,
+  });
+}
 
 export const HrmsExpenseClaimSchema = z
   .object({
@@ -642,10 +703,65 @@ export const HrmsLoanItemSchema = z
     installmentAmount: z.union([z.string(), z.number()]),
     installmentsCount: z.number(),
     status: z.string(),
-    employee: z.object({id: z.string(), fullName: z.string(), employeeCode: z.string()}).nullable().optional(),
+    employee: z.object({id: z.string(), userId: z.string().nullable().optional(), fullName: z.string(), employeeCode: z.string()}).nullable().optional(),
   })
   .passthrough();
 export type HrmsLoanItem = z.infer<typeof HrmsLoanItemSchema>;
+
+export interface LoanRequestInput {
+  loanType: 'SALARY_ADVANCE' | 'EMPLOYEE_LOAN';
+  title: string;
+  principalAmount: number;
+  installmentCount: number;
+  /** YYYY-MM payroll period of the first deduction. */
+  repaymentStartPeriod: string;
+  reason?: string;
+}
+
+/**
+ * POST hrms/payroll/loans — the person's own salary advance or loan request (the server refuses other
+ * employees with LOAN_SELF_ONLY unless the caller manages loans). Interest terms are left to the server
+ * and HR. The idempotency key makes a retried tap one request.
+ */
+export function requestHrmsLoan(scope: ConfirmedScope, input: LoanRequestInput, idempotencyKey: string): Promise<ScopedWriteResult<HrmsLoanItem>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsLoans(scope.workspaceId), HrmsLoanItemSchema, {
+    method: 'POST',
+    body: {...input, idempotencyKey},
+    idempotencyKey,
+  });
+}
+
+/** POST hrms/payroll/loans/{id}/withdraw — only while PENDING_APPROVAL (server-checked). */
+export function withdrawHrmsLoan(scope: ConfirmedScope, loanId: string, reason?: string): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, `${apiPaths.workspaceHrmsLoans(scope.workspaceId)}/${encodeURIComponent(loanId)}/withdraw`, z.unknown(), {
+    method: 'POST',
+    body: reason != null && reason.trim() !== '' ? {reason: reason.trim()} : {},
+  });
+}
+
+/** Next calendar month as YYYY-MM (default first deduction period; the person can change it). */
+export function nextPayrollPeriod(now: Date = new Date()): string {
+  const d = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function validateLoanRequest(input: {title: string; amount: string; installments: string; period: string}): string | null {
+  const amount = Number(input.amount);
+  const n = Number(input.installments);
+  if (input.title.trim().length < 2) {
+    return 'Give the request a short title.';
+  }
+  if (!Number.isFinite(amount) || amount < 1) {
+    return 'Enter an amount of at least 1.';
+  }
+  if (!Number.isInteger(n) || n < 1 || n > 120) {
+    return 'Installments must be a whole number from 1 to 120.';
+  }
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.period.trim())) {
+    return 'Enter the first deduction month as YYYY-MM.';
+  }
+  return null;
+}
 
 export function fetchHrmsPayslips(
   scope: ConfirmedScope,
@@ -691,10 +807,28 @@ export function fetchHrmsExpenses(
 export function createHrmsExpenseClaim(
   scope: ConfirmedScope,
   body: {categoryId: string; title: string; expenseDate: string; amount: number; description?: string},
+  receipt?: ReceiptFile | null,
 ): Promise<ScopedWriteResult<HrmsExpenseClaim>> {
+  if (receipt == null) {
+    return scopedWrite(scope, apiPaths.workspaceHrmsExpenses(scope.workspaceId), HrmsExpenseClaimSchema, {
+      method: 'POST',
+      body,
+    });
+  }
+  // With a receipt the claim goes as multipart (field "receipt"); the server converts the text fields.
+  const form = new FormData();
+  form.append('categoryId', body.categoryId);
+  form.append('title', body.title);
+  form.append('expenseDate', body.expenseDate);
+  form.append('amount', String(body.amount));
+  if (body.description != null) {
+    form.append('description', body.description);
+  }
+  form.append('receipt', receiptPart(receipt));
   return scopedWrite(scope, apiPaths.workspaceHrmsExpenses(scope.workspaceId), HrmsExpenseClaimSchema, {
     method: 'POST',
-    body,
+    body: form,
+    timeout: 120_000,
   });
 }
 

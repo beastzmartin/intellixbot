@@ -4,7 +4,8 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
-import { ACCOUNT_PRESETS, AccessConfig } from '../../people/people.constants';
+import { ACCOUNT_PRESETS, AccessConfig, memberTypeForRole } from '../../people/people.constants';
+import { RESTRICTED_MEMBER_TYPES } from '../../people/member-types';
 import { AccountNoticeService } from '../../auth/services/account-notice.service';
 import { assertInvitationRecipient } from '../../../common/utils/invitation-recipient.util';
 import { SecurityEventType } from '../../auth/auth.constants';
@@ -173,7 +174,7 @@ export class InvitationsService {
         workspaceId,
         userId: { in: users },
         status: 'ACTIVE',
-        memberType: { notIn: ['GUEST', 'EXTERNAL_CLIENT'] },
+        memberType: { notIn: [...RESTRICTED_MEMBER_TYPES] },
       },
       'people',
     );
@@ -1956,6 +1957,18 @@ export class InvitationsService {
                 : invitation!.expiresAt);
             const noEmployee = preset ? !preset.employee : false;
             const isCollaborator = invType === 'PROJECT_COLLABORATOR';
+            const invitedRole =
+              !preset && invitation!.roleId && typeof (tx as any).role?.findUnique === 'function'
+                ? await (tx as any).role
+                    .findUnique({
+                      where: { id: invitation!.roleId },
+                      select: { key: true, isSystemRole: true },
+                    })
+                    .catch(() => null)
+                : null;
+            const roleDerivedMemberType = invitedRole
+              ? memberTypeForRole(invitedRole.key, invitedRole.isSystemRole)
+              : null;
             const memberType = preset
               ? preset.memberType
               : isGuest
@@ -1966,7 +1979,11 @@ export class InvitationsService {
                     ? 'ADMIN'
                     : invType === 'MANAGER'
                       ? 'MANAGER'
-                      : 'EMPLOYEE';
+                      : roleDerivedMemberType &&
+                          !RESTRICTED_MEMBER_TYPES.includes(roleDerivedMemberType) &&
+                          roleDerivedMemberType !== 'OWNER'
+                        ? roleDerivedMemberType
+                        : 'EMPLOYEE';
 
             const mem = await tx.workspaceMembership.upsert({
               where: {
@@ -2048,13 +2065,17 @@ export class InvitationsService {
               await tx.memberPermissionOverride.deleteMany({ where: { membershipId: mem.id } });
             }
 
-            // If external client user also joins an internal workspace elsewhere, maintain clean separation with HYBRID flag
-            if ((tx as any).user?.findUnique && (tx as any).user?.update) {
+            // If external/scoped user also joins an internal workspace elsewhere, maintain clean separation with HYBRID flag
+            if ((tx as any).user?.findUnique && (tx as any).user?.update && !isGuest && !isCollaborator) {
               const acct = await tx.user.findUnique({
                 where: { id: userId },
                 select: { accountType: true },
               });
-              if ((acct as any)?.accountType === 'EXTERNAL_CLIENT') {
+              if (
+                ['EXTERNAL_CLIENT', 'GUEST', 'PROJECT_COLLABORATOR'].includes(
+                  (acct as any)?.accountType,
+                )
+              ) {
                 await tx.user.update({
                   where: { id: userId },
                   data: { accountType: 'HYBRID' } as any,

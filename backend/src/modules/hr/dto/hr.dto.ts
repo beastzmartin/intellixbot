@@ -1185,6 +1185,12 @@ export class CreateAttendanceCorrectionDto {
   @MaxLength(40)
   @IsOptional()
   correctionCategory?: string;
+
+  @ApiPropertyOptional({ description: 'Optional idempotency key to prevent duplicate regularization submissions.' })
+  @IsString()
+  @MaxLength(120)
+  @IsOptional()
+  idempotencyKey?: string;
 }
 
 export class DecideAttendanceCorrectionDto {

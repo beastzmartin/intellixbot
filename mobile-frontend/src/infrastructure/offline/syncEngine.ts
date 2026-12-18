@@ -116,7 +116,10 @@ class OfflineSyncEngineImpl {
     return this.scopeChecker == null || this.scopeChecker(scope);
   }
 
-  async flushScope(scope: ConfirmedScope): Promise<void> {
+  async flushScope(
+    scope: ConfirmedScope,
+    options?: {ignoreBackoff?: boolean | undefined},
+  ): Promise<void> {
     if (this.inFlight != null && this.inFlightEpoch === scope.epoch) {
       return this.inFlight;
     }
@@ -129,7 +132,7 @@ class OfflineSyncEngineImpl {
       if (!this.scopeMatches(scope)) {
         return;
       }
-      await this.runFlush(scope);
+      await this.runFlush(scope, options);
     })().finally(() => {
       if (this.inFlight === next) {
         this.inFlight = null;
@@ -140,7 +143,10 @@ class OfflineSyncEngineImpl {
     return next;
   }
 
-  private async runFlush(scope: ConfirmedScope): Promise<void> {
+  private async runFlush(
+    scope: ConfirmedScope,
+    options?: {ignoreBackoff?: boolean | undefined},
+  ): Promise<void> {
     if (this.revalidator == null || !this.scopeMatches(scope)) {
       return;
     }
@@ -148,6 +154,7 @@ class OfflineSyncEngineImpl {
     if (!this.scopeMatches(scope)) {
       return;
     }
+    const nowMs = Date.now();
     const pending = outboxQueue
       .getForScope(scope)
       .filter(
@@ -156,6 +163,10 @@ class OfflineSyncEngineImpl {
           item.accountId === scope.accountId &&
           item.workspaceId === scope.workspaceId &&
           item.organizationId === scope.organizationId &&
+          (options?.ignoreBackoff ||
+            item.nextRetryAt == null ||
+            !Number.isFinite(Date.parse(item.nextRetryAt)) ||
+            Date.parse(item.nextRetryAt) <= nowMs) &&
           this.executorFor(item.kind) != null,
       );
 
@@ -172,6 +183,11 @@ class OfflineSyncEngineImpl {
         return;
       }
 
+      let attendanceHaltedInScope = false;
+      const scopeAttendance = outboxQueue
+        .getForScope(scope)
+        .filter(i => i.kind === 'attendance.punch');
+
       for (const item of pending) {
         if (!this.scopeMatches(scope)) {
           break;
@@ -183,20 +199,70 @@ class OfflineSyncEngineImpl {
         ) {
           continue;
         }
+        if (item.kind === 'attendance.punch' && attendanceHaltedInScope) {
+          continue;
+        }
+        if (item.kind === 'attendance.punch') {
+          const itemIdx = scopeAttendance.findIndex(a => a.localMutationId === item.localMutationId);
+          const isDependentPunch =
+            item.payload.eventType === 'CHECK_OUT' ||
+            item.payload.eventType === 'BREAK_START' ||
+            item.payload.eventType === 'BREAK_END';
+          const hasUnresolvedPredecessor =
+            isDependentPunch &&
+            scopeAttendance
+              .slice(0, itemIdx >= 0 ? itemIdx : undefined)
+              .some(
+                prev =>
+                  prev.status === 'failed' ||
+                  prev.status === 'conflict' ||
+                  prev.status === 'expired' ||
+                  prev.status === 'auth_required',
+              );
+          if (hasUnresolvedPredecessor) {
+            attendanceHaltedInScope = true;
+            continue;
+          }
+        }
         if (this.capabilityChecker != null && !this.capabilityChecker(item.kind, scope)) {
           await outboxQueue.updateStatus(item.localMutationId, 'failed', {
             conflictCode: 'PERMISSION_REVOKED',
             lastError: 'Your permission for this action changed before it could sync.',
           });
+          if (item.kind === 'attendance.punch') {
+            attendanceHaltedInScope = true;
+          }
           continue;
         }
-        await outboxQueue.updateStatus(item.localMutationId, 'syncing');
         const executor = this.executorFor(item.kind);
         if (executor == null) {
           await outboxQueue.updateStatus(item.localMutationId, 'queued');
           continue;
         }
-        const result = await executor(scope, item);
+        await outboxQueue.updateStatus(item.localMutationId, 'syncing', {
+          lastAttemptAt: new Date().toISOString(),
+        });
+
+        let result: SyncHandlerOutcome;
+        try {
+          result = await executor(scope, item);
+        } catch (err) {
+          const message =
+            err instanceof Error && err.message
+              ? err.message
+              : 'Interrupted before synchronization completed.';
+          const nextRetries = (item.retryCount ?? 0) + 1;
+          await outboxQueue.updateStatus(item.localMutationId, 'queued', {
+            retryCount: nextRetries,
+            lastAttemptAt: new Date().toISOString(),
+            nextRetryAt: new Date(Date.now() + 15_000 * 2 ** Math.min(4, nextRetries - 1)).toISOString(),
+            lastError: message,
+          });
+          if (item.kind === 'attendance.punch') {
+            attendanceHaltedInScope = true;
+          }
+          break;
+        }
 
         if (result.outcome === 'succeeded') {
           if (item.kind === 'attendance.punch') {
@@ -223,26 +289,60 @@ class OfflineSyncEngineImpl {
             conflictCode: result.code ?? 'OFFLINE_EVENT_EXPIRED',
             lastError: result.message ?? 'Offline capture exceeded policy retention window.',
           });
+          if (item.kind === 'attendance.punch') {
+            attendanceHaltedInScope = true;
+          }
         } else if (result.outcome === 'conflict') {
           await outboxQueue.updateStatus(item.localMutationId, 'conflict', {
             conflictCode: result.code,
             lastError: result.message ?? 'The server state changed before this queued change synced.',
           });
+          if (item.kind === 'attendance.punch') {
+            attendanceHaltedInScope = true;
+          }
         } else if (result.outcome === 'reauth_required') {
-          await outboxQueue.updateStatus(item.localMutationId, 'failed', {
+          await outboxQueue.updateStatus(item.localMutationId, 'auth_required', {
             conflictCode: 'REAUTH_REQUIRED',
-            lastError: 'Fresh authentication is required to submit this queued change.',
+            lastError: result.message ?? 'Fresh authentication is required to submit this queued change.',
           });
+          if (item.kind === 'attendance.punch') {
+            attendanceHaltedInScope = true;
+          }
+          break;
         } else if (result.outcome === 'retry_later') {
+          const nextRetries = (item.retryCount ?? 0) + 1;
+          const maxAutoRetries = 8;
+          if (item.kind === 'attendance.punch' && nextRetries > maxAutoRetries) {
+            await outboxQueue.updateStatus(item.localMutationId, 'failed', {
+              conflictCode: 'RETRY_LIMIT_EXCEEDED',
+              retryCount: nextRetries,
+              lastAttemptAt: new Date().toISOString(),
+              lastError:
+                result.message ??
+                'Automatic sync retry limit reached. Review connectivity and tap Retry manually.',
+            });
+            attendanceHaltedInScope = true;
+            break;
+          }
+          const backoffMs = Math.min(240_000, 15_000 * 2 ** Math.min(4, Math.max(0, nextRetries - 1)));
           await outboxQueue.updateStatus(item.localMutationId, 'queued', {
+            retryCount: nextRetries,
+            lastAttemptAt: new Date().toISOString(),
+            nextRetryAt: new Date(Date.now() + backoffMs).toISOString(),
             lastError: result.message,
           });
+          if (item.kind === 'attendance.punch') {
+            attendanceHaltedInScope = true;
+          }
           break;
         } else {
           await outboxQueue.updateStatus(item.localMutationId, 'failed', {
             conflictCode: result.code,
             lastError: result.message ?? 'Could not synchronize this queued change.',
           });
+          if (item.kind === 'attendance.punch') {
+            attendanceHaltedInScope = true;
+          }
         }
       }
       this.lastRunAt = Date.now();

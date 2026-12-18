@@ -17,7 +17,6 @@ import {
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import {
   resolveVisibleEmployeeIds,
-  resolveVisibleEmployeeUserIds,
 } from '../../hr/services/employee-scope.helper';
 import { ProjectAccessService } from '../../projects/services/project-access.service';
 import { TaskConfigurationService } from '../../task-settings/services/task-configuration.service';
@@ -25,6 +24,13 @@ import { getTimezoneDayBoundsUtc } from '../../task-settings/task-settings.const
 import { TasksService } from '../../tasks/services/tasks.service';
 import { Prisma } from '@prisma/client';
 import { ideaVisibilityWhere, loadIdeaViewerSafe } from '../../ideas/idea-visibility';
+import {
+  readableTaskWhere,
+  resolveInheritedHiddenTaskIds,
+  resolveTaskReadContext,
+  taskProjectBoundaryWhere,
+  taskReadScopeWhere,
+} from '../../tasks/services/task-read-policy.helper';
 
 @Injectable()
 export class ProductivityViewsService {
@@ -95,20 +101,21 @@ export class ProductivityViewsService {
     const in7Days = new Date(endOfToday.getTime() + 7 * 24 * 60 * 60 * 1000);
 
     try {
-      const accessibleProjectIds = new Set<string>();
-      if (this.projectAccess) {
-        for (const wsId of workspaceIds) {
-          const ids = await this.projectAccess.getAccessibleProjectIds(userId, wsId, {
-            includeArchived: true,
-          });
-          ids.forEach((id) => accessibleProjectIds.add(id));
-        }
+      // Assigned work in a project the person has since left is not listed, and must not use up the page either
+      const open: Prisma.TaskWhereInput[] = [];
+      for (const wsId of workspaceIds) {
+        const ids = this.projectAccess
+          ? await this.projectAccess.getAccessibleProjectIds(userId, wsId, { includeArchived: true })
+          : null;
+        const hidden = await resolveInheritedHiddenTaskIds({ prisma: this.prisma, devStore: this.devStore }, wsId, ids);
+        open.push({ workspaceId: wsId, ...taskProjectBoundaryWhere(ids, hidden) });
       }
 
       const where: Prisma.TaskWhereInput = {
         workspaceId: { in: workspaceIds },
         deletedAt: null,
         isArchived: false,
+        AND: [{ OR: open }],
       };
 
       if (filter === 'following') {
@@ -122,6 +129,7 @@ export class ProductivityViewsService {
 
       if (filter === 'today') {
         where.AND = [
+          { OR: open },
           { status: { category: { notIn: ['DONE', 'CANCELLED'] } } },
           {
             OR: [
@@ -141,7 +149,7 @@ export class ProductivityViewsService {
         where.status = { category: 'DONE' };
       }
 
-      const tasks = await this.prisma.task.findMany({
+      return await this.prisma.task.findMany({
         where,
         include: {
           status: true,
@@ -154,9 +162,6 @@ export class ProductivityViewsService {
         orderBy: [{ dueDate: 'asc' }, { priority: 'asc' }, { createdAt: 'desc' }],
         take: 150,
       });
-
-      if (!this.projectAccess) return tasks;
-      return tasks.filter((t) => !t.projectId || accessibleProjectIds.has(t.projectId));
     } catch (err: any) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
         this.devStore.warnFallback('getMyTasks');
@@ -201,9 +206,13 @@ export class ProductivityViewsService {
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const in14Days = new Date(now.getTime() + 14 * 86400000);
 
-    const accessibleProjectIds = this.projectAccess
-      ? await this.projectAccess.getAccessibleProjectIds(userId, workspaceId)
-      : null;
+    const readCtx = await resolveTaskReadContext(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      workspaceId,
+      { includeArchivedProjects: false },
+    );
+    const accessibleProjectIds = readCtx.accessibleProjectIds;
 
     const [taskScope, canReadTasks, canReadProjects, showActivity, showDepartments, showPeople, showWorkload] = await Promise.all([
       this.authz.getEffectiveScope?.(userId, PermissionKey.TASK_READ, { workspaceId }),
@@ -216,33 +225,18 @@ export class ProductivityViewsService {
     ]);
     const ownWork = ['OWN', 'ASSIGNED'].includes(String(taskScope || ''));
 
-    const projectScopeFilter: Prisma.TaskWhereInput = accessibleProjectIds
-      ? {
-          OR: [
-            { projectId: null },
-            { projectId: { in: accessibleProjectIds } },
-          ],
-        }
-      : {};
+    const boundary = taskProjectBoundaryWhere(accessibleProjectIds, readCtx.inheritedHiddenTaskIds);
 
     const taskWhereBase: Prisma.TaskWhereInput = {
       workspaceId,
       deletedAt: null,
       isArchived: false,
-      ...projectScopeFilter,
-      ...(ownWork
-        ? {
-            AND: [
-              {
-                OR: [
-                  { assignments: { some: { userId } } },
-                  { ownerId: userId },
-                  { createdBy: userId },
-                ],
-              },
-            ],
-          }
-        : {}),
+      AND: [
+        boundary,
+        ownWork
+          ? { OR: [{ assignments: { some: { userId } } }, { ownerId: userId }, { createdBy: userId }] }
+          : (taskReadScopeWhere(readCtx, userId) as Prisma.TaskWhereInput),
+      ],
     };
 
     const projectWhereBase: Prisma.ProjectWhereInput = {
@@ -502,36 +496,21 @@ export class ProductivityViewsService {
     ]);
 
     try {
-      const [accessibleProjectIds, taskVisibleUserIds, visibleEmployeeIds] = await Promise.all([
-        this.projectAccess ? this.projectAccess.getAccessibleProjectIds(userId, workspaceId) : Promise.resolve(null),
-        canReadTasks && (taskScope === PermissionScope.TEAM || taskScope === PermissionScope.DEPARTMENT)
-          ? resolveVisibleEmployeeUserIds(this.prisma, userId, workspaceId, taskScope as PermissionScope, this.devStore)
-          : Promise.resolve(null),
+      const [readCtx, visibleEmployeeIds] = await Promise.all([
+        resolveTaskReadContext(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          userId,
+          workspaceId,
+          { includeArchivedProjects: false },
+        ),
         canReadEmployees
           ? resolveVisibleEmployeeIds(this.prisma, userId, workspaceId, (empScope || PermissionScope.NO_ACCESS) as PermissionScope, this.devStore)
           : Promise.resolve([] as string[]),
       ]);
 
-      const projectFilter = accessibleProjectIds
-        ? { OR: [{ projectId: null }, { projectId: { in: accessibleProjectIds } }] }
-        : {};
-
-      const taskScopeWhere: Prisma.TaskWhereInput =
-        taskScope === PermissionScope.OWN
-          ? { OR: [{ ownerId: userId }, { createdBy: userId }] }
-          : taskScope === PermissionScope.ASSIGNED
-            ? { OR: [{ assignments: { some: { userId } } }, { ownerId: userId }, { createdBy: userId }] }
-            : (taskScope === PermissionScope.TEAM || taskScope === PermissionScope.DEPARTMENT) && taskVisibleUserIds !== null
-              ? {
-                  OR: [
-                    { ownerId: { in: taskVisibleUserIds } },
-                    { createdBy: { in: taskVisibleUserIds } },
-                    { assignments: { some: { userId: { in: taskVisibleUserIds } } } },
-                  ],
-                }
-              : taskScope === PermissionScope.NO_ACCESS
-                ? { id: '__no_access__' }
-                : {};
+      const accessibleProjectIds = readCtx.accessibleProjectIds;
+      // PHX-007: the same rule as opening the task, applied before the text match, the order and the limit
+      const readableTasks = readableTaskWhere(readCtx, userId);
 
       // Projects shared with the actor as a client (same rule as the file access controller)
       const clientLinks: Array<{ projectId: string; clientId: string }> =
@@ -557,8 +536,7 @@ export class ProductivityViewsService {
                   deletedAt: null,
                   // Preserve project and task-scope filters alongside text match
                   AND: [
-                    projectFilter,
-                    taskScopeWhere,
+                    readableTasks,
                     {
                       OR: [
                         { title: { contains: q, mode: 'insensitive' } },
@@ -683,9 +661,7 @@ export class ProductivityViewsService {
                     workspaceId,
                     deletedAt: null,
                     originalFileName: { contains: q, mode: 'insensitive' },
-                    task: {
-                      AND: [projectFilter, taskScopeWhere],
-                    },
+                    task: { deletedAt: null, AND: [readableTasks] },
                   },
                   select: { id: true, originalFileName: true, taskId: true, mimeType: true, sizeBytes: true },
                   take: 10,
@@ -1481,12 +1457,12 @@ export class ProductivityViewsService {
       isArchived: false,
     };
 
-    const accessibleProjectIds = this.projectAccess
-      ? await this.projectAccess.getAccessibleProjectIds(userId, workspaceId, { includeArchived: true })
-      : null;
-    if (accessibleProjectIds) {
-      andClauses.push({ OR: [{ projectId: null }, { projectId: { in: accessibleProjectIds } }] });
-    }
+    const readCtx = await resolveTaskReadContext(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      workspaceId,
+    );
+    andClauses.push(readableTaskWhere(readCtx, userId));
 
     switch (normalizedKey) {
       case 'DUE_TODAY':

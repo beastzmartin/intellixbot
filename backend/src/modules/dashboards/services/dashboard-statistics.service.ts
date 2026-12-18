@@ -6,8 +6,11 @@ import {
   Optional,
   Logger,
   OnModuleInit,
+  Inject,
+  forwardRef,
 } from '@nestjs/common';
 import { maskFieldActivity } from '../../custom-fields/custom-field-visibility';
+import { createHash } from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { RedisService } from '../../../core/cache/redis.service';
@@ -17,6 +20,7 @@ import {
   UserWorkspaceSecurityContext,
 } from '../../rbac/services/authorization.service';
 import {
+  BILLING_DELEGATE_PERMISSIONS,
   DASHBOARD_REGISTRY,
   DASHBOARD_WIDGET_CATALOG,
   DashboardPerspectiveKey,
@@ -26,6 +30,8 @@ import {
   PART3_WIDGET_REGISTRY,
   resolveAuthorizedWidgetsForContext,
 } from '../constants/dashboard-widget-registry.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
+import { isClientMemberType, isScopedMemberType } from '../../people/member-types';
 import {
   DashboardDateRangePreset,
   applyGlobalFiltersToTasks,
@@ -42,6 +48,9 @@ import { DashboardTelemetryService } from './dashboard-telemetry.service';
 import { SmartActionCenterService } from './smart-action-center.service';
 import { AttendanceCommandCenterService } from '../../hr/services/attendance-command-center.service';
 import { ideaVisibilityWhere, loadIdeaViewerSafe } from '../../ideas/idea-visibility';
+import { ProjectAccessService } from '../../projects/services/project-access.service';
+import { resolveProjectBoundary } from '../../tasks/services/task-read-policy.helper';
+import { resolveVisibleTimeUserIds } from '../../time-tracking/helpers/time-visibility.helper';
 
 interface CachedDashboardEntry {
   expiresAt: number;
@@ -55,6 +64,9 @@ interface CachedDashboardEntry {
  */
 @Injectable()
 export class DashboardStatisticsService implements OnModuleInit {
+  // Property injection: these services are also built by hand in many tests
+  @Optional() @Inject(forwardRef(() => ProjectAccessService)) private readonly projectAccess?: ProjectAccessService;
+
   private readonly logger = new Logger(DashboardStatisticsService.name);
   private readonly memoryCache = new Map<string, CachedDashboardEntry>();
   private readonly preferredPrefCache = new Map<string, { expiresAt: number; val: string | null }>();
@@ -70,6 +82,260 @@ export class DashboardStatisticsService implements OnModuleInit {
     @Optional() private readonly actionCenter?: SmartActionCenterService,
     @Optional() private readonly commandCenter?: AttendanceCommandCenterService,
   ) { }
+
+  /** PHX-003/004: every figure below is taken over projects and tasks the reader may open, whatever the perspective. */
+  private boundary(userId: string, workspaceId: string) {
+    return resolveProjectBoundary(
+      { prisma: this.prisma, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      workspaceId,
+    );
+  }
+
+  private hasAnyPerm(secCtx: UserWorkspaceSecurityContext, perms: readonly string[]): boolean {
+    if (secCtx.isOwner) return true;
+    const set = new Set(secCtx.effectivePermissions || []);
+    return perms.some((p) => set.has(p));
+  }
+
+  private getEffectiveScope(
+    secCtx: UserWorkspaceSecurityContext,
+    perms: readonly string[],
+  ): PermissionScope {
+    if (secCtx.isOwner) return PermissionScope.ALL;
+    const set = new Set(secCtx.effectivePermissions || []);
+    const rank: Record<string, number> = {
+      [PermissionScope.NO_ACCESS]: 0,
+      [PermissionScope.OWN]: 1,
+      [PermissionScope.ASSIGNED]: 2,
+      [PermissionScope.SELECTED_PROJECTS]: 3,
+      [PermissionScope.TEAM]: 4,
+      [PermissionScope.DEPARTMENT]: 5,
+      [PermissionScope.ALL]: 6,
+    };
+    let best: PermissionScope = PermissionScope.NO_ACCESS;
+    let bestRank = -1;
+    for (const perm of perms) {
+      if (!set.has(perm)) continue;
+      const raw = String(secCtx.permissionScopes?.[perm] || PermissionScope.OWN).toUpperCase() as PermissionScope;
+      const r = rank[raw] ?? 1;
+      if (r > bestRank) {
+        bestRank = r;
+        best = raw in rank ? raw : PermissionScope.OWN;
+      }
+    }
+    return best;
+  }
+
+  private async resolveScopedPeopleTargetIds(
+    secCtx: UserWorkspaceSecurityContext,
+    scope: PermissionScope,
+    mode: 'PEOPLE' | 'TEAM_ONLY' | 'DEPT_PREFERRED' | 'PROJECT_MEMBERS',
+    requestedDeptId?: string,
+    projectMemberIds?: string[],
+  ): Promise<{ userIds: string[] | null; deptIds: string[] | null }> {
+    if (secCtx.isOwner || scope === PermissionScope.ALL) {
+      return {
+        userIds: null,
+        deptIds: requestedDeptId ? [requestedDeptId] : null,
+      };
+    }
+    if (scope === PermissionScope.NO_ACCESS) {
+      return { userIds: [], deptIds: [] };
+    }
+    if (scope === PermissionScope.OWN || scope === PermissionScope.ASSIGNED) {
+      return { userIds: [secCtx.userId], deptIds: [] };
+    }
+    if (mode === 'PROJECT_MEMBERS' || scope === PermissionScope.SELECTED_PROJECTS) {
+      return {
+        userIds: Array.from(new Set(projectMemberIds || [])),
+        deptIds: requestedDeptId ? [requestedDeptId] : [],
+      };
+    }
+    if (mode === 'TEAM_ONLY' || scope === PermissionScope.TEAM) {
+      const teamIds = Array.from(new Set([secCtx.userId, ...(secCtx.managedTeamScope || [])]));
+      return {
+        userIds: teamIds,
+        deptIds:
+          requestedDeptId && (secCtx.managedDepartmentIds || []).includes(requestedDeptId)
+            ? [requestedDeptId]
+            : [],
+      };
+    }
+    // DEPARTMENT scope
+    const allowedDepts = Array.from(
+      new Set([...(secCtx.managedDepartmentIds || []), ...(secCtx.departmentIds || [])]),
+    );
+    const effectiveDepts = requestedDeptId
+      ? allowedDepts.includes(requestedDeptId)
+        ? [requestedDeptId]
+        : []
+      : mode === 'DEPT_PREFERRED' && (secCtx.managedDepartmentIds || []).length > 0
+        ? secCtx.managedDepartmentIds
+        : allowedDepts;
+
+    if (effectiveDepts.length === 0) {
+      return {
+        userIds: Array.from(new Set([secCtx.userId, ...(secCtx.managedTeamScope || [])])),
+        deptIds: [],
+      };
+    }
+    const membersInDepts = new Set<string>([secCtx.userId, ...(secCtx.managedTeamScope || [])]);
+    try {
+      const [dmRows, empRows] = await Promise.all([
+        typeof this.prisma.departmentMember?.findMany === 'function'
+          ? this.prisma.departmentMember.findMany({
+              where: { departmentId: { in: effectiveDepts } },
+              select: { userId: true },
+            })
+          : Promise.resolve([]),
+        typeof this.prisma.employee?.findMany === 'function'
+          ? this.prisma.employee.findMany({
+              where: { workspaceId: secCtx.workspaceId, deletedAt: null, departmentId: { in: effectiveDepts } },
+              select: { userId: true },
+            })
+          : Promise.resolve([]),
+      ]);
+      for (const r of dmRows || []) if (r?.userId) membersInDepts.add(r.userId);
+      for (const e of empRows || []) if (e?.userId) membersInDepts.add(e.userId);
+    } catch {
+      if (this.devStore) {
+        for (const deptId of effectiveDepts) {
+          for (const m of this.devStore.departmentMembers.get(deptId) || []) {
+            if (m?.userId) membersInDepts.add(m.userId);
+          }
+        }
+        for (const emp of this.devStore.employees.values()) {
+          if (emp.workspaceId === secCtx.workspaceId && !emp.deletedAt && emp.departmentId && effectiveDepts.includes(emp.departmentId) && emp.userId) {
+            membersInDepts.add(emp.userId);
+          }
+        }
+      }
+    }
+    return { userIds: Array.from(membersInDepts), deptIds: effectiveDepts };
+  }
+
+  private readableTasksForContext(
+    secCtx: UserWorkspaceSecurityContext,
+    openBoundary: { task: Record<string, any> },
+    extraDeptIds?: string[],
+  ): Record<string, any> {
+    const scope = this.getEffectiveScope(secCtx, [PermissionKey.TASK_READ]);
+    if (!secCtx.isOwner && scope === PermissionScope.NO_ACCESS) {
+      return { id: '__none__' };
+    }
+    if (secCtx.isOwner || scope === PermissionScope.ALL) {
+      return openBoundary.task;
+    }
+    if (scope === PermissionScope.SELECTED_PROJECTS) {
+      const allowedProjIds = Array.from(
+        new Set([
+          ...(secCtx.projectAccess || []).map((p) => p.projectId),
+          ...(secCtx.clientAccess || []).map((c) => c.projectId),
+          ...(secCtx.guestAccess?.scopedProjectIds || []),
+        ]),
+      );
+      return {
+        AND: [
+          openBoundary.task,
+          { projectId: { in: allowedProjIds.length > 0 ? allowedProjIds : ['__none__'] } },
+        ],
+      };
+    }
+    if (scope === PermissionScope.DEPARTMENT) {
+      const deptIds = Array.from(
+        new Set([
+          ...(extraDeptIds || []),
+          ...(secCtx.managedDepartmentIds || []),
+          ...(secCtx.departmentIds || []),
+        ]),
+      );
+      const teamIds = Array.from(new Set([secCtx.userId, ...(secCtx.managedTeamScope || [])]));
+      return {
+        AND: [
+          openBoundary.task,
+          {
+            OR: [
+              ...(deptIds.length > 0
+                ? [
+                    { departmentId: { in: deptIds } },
+                    { departments: { some: { departmentId: { in: deptIds } } } },
+                  ]
+                : []),
+              { primaryAssigneeId: { in: teamIds } },
+              { ownerId: { in: teamIds } },
+              { assignments: { some: { userId: { in: teamIds } } } },
+            ],
+          },
+        ],
+      };
+    }
+    if (scope === PermissionScope.TEAM) {
+      const teamIds = Array.from(new Set([secCtx.userId, ...(secCtx.managedTeamScope || [])]));
+      return {
+        AND: [
+          openBoundary.task,
+          {
+            OR: [
+              { primaryAssigneeId: { in: teamIds } },
+              { ownerId: { in: teamIds } },
+              { createdBy: { in: teamIds } },
+              { assignments: { some: { userId: { in: teamIds } } } },
+            ],
+          },
+        ],
+      };
+    }
+    return {
+      AND: [
+        openBoundary.task,
+        {
+          OR: [
+            { primaryAssigneeId: secCtx.userId },
+            { ownerId: secCtx.userId },
+            { createdBy: secCtx.userId },
+            { assignments: { some: { userId: secCtx.userId } } },
+          ],
+        },
+      ],
+    };
+  }
+
+  private taskMatchesScopeInDevStore(
+    task: any,
+    secCtx: UserWorkspaceSecurityContext,
+    scope: PermissionScope,
+  ): boolean {
+    if (secCtx.isOwner || scope === PermissionScope.ALL) return true;
+    if (scope === PermissionScope.NO_ACCESS) return false;
+    if (scope === PermissionScope.SELECTED_PROJECTS) {
+      const allowed = new Set([
+        ...(secCtx.projectAccess || []).map((p) => p.projectId),
+        ...(secCtx.clientAccess || []).map((c) => c.projectId),
+        ...(secCtx.guestAccess?.scopedProjectIds || []),
+      ]);
+      return Boolean(task.projectId && allowed.has(task.projectId));
+    }
+    const teamSet = new Set([secCtx.userId, ...(secCtx.managedTeamScope || [])]);
+    if (scope === PermissionScope.DEPARTMENT) {
+      const deptSet = new Set([...(secCtx.managedDepartmentIds || []), ...(secCtx.departmentIds || [])]);
+      if (task.departmentId && deptSet.has(task.departmentId)) return true;
+    }
+    if (scope === PermissionScope.TEAM || scope === PermissionScope.DEPARTMENT) {
+      return (
+        teamSet.has(task.primaryAssigneeId) ||
+        teamSet.has(task.ownerId) ||
+        teamSet.has(task.createdBy) ||
+        (task.assignments || []).some((a: any) => teamSet.has(a.userId))
+      );
+    }
+    return (
+      task.primaryAssigneeId === secCtx.userId ||
+      task.ownerId === secCtx.userId ||
+      task.createdBy === secCtx.userId ||
+      (task.assignments || []).some((a: any) => a.userId === secCtx.userId)
+    );
+  }
 
   onModuleInit() {
     this.outboxService?.subscribe('*', async (ev) => {
@@ -131,40 +397,46 @@ export class DashboardStatisticsService implements OnModuleInit {
     }
 
     const canAllDepts = secCtx.isOwner || (secCtx.permissionScopes?.['departments.view'] || '') === 'ALL';
-    const canAllProjects = secCtx.isOwner || (secCtx.permissionScopes?.['project.read'] || '') === 'ALL';
-    const empPermScope = secCtx.permissionScopes?.['employees.view'] || '';
-    const memPermScope = secCtx.permissionScopes?.['workspace.members.read'] || '';
+    const deptCapable =
+      secCtx.isOwner ||
+      this.hasAnyPerm(secCtx, [
+        PermissionKey.DEPARTMENT_VIEW,
+        PermissionKey.DEPARTMENT_VIEW_REPORTS,
+        PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+        PermissionKey.DEPARTMENT_UPDATE,
+      ]);
+    const canAllProjects =
+      secCtx.isOwner ||
+      ((secCtx.permissionScopes?.['project.read'] || '') === 'ALL' &&
+        this.hasAnyPerm(secCtx, [PermissionKey.PROJECT_READ]));
+    const projCapable =
+      secCtx.isOwner ||
+      perspective === 'CLIENT_PORTAL' ||
+      this.hasAnyPerm(secCtx, [PermissionKey.PROJECT_READ, PermissionKey.TASK_READ]);
+    const peopleScope = this.getEffectiveScope(secCtx, [
+      PermissionKey.EMPLOYEES_VIEW,
+      PermissionKey.WORKSPACE_MEMBERS_READ,
+    ]);
     const canViewMembers =
       secCtx.isOwner ||
-      ((['MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW', 'PROJECT_MANAGER_OVERVIEW', 'HR_ATTENDANCE_OVERVIEW', 'OWNER_OVERVIEW', 'ADMIN_OVERVIEW'].includes(perspective)) &&
-        (Boolean(empPermScope) || Boolean(memPermScope)));
+      (['MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW', 'PROJECT_MANAGER_OVERVIEW', 'HR_ATTENDANCE_OVERVIEW', 'OWNER_OVERVIEW', 'ADMIN_OVERVIEW'].includes(perspective) &&
+        peopleScope !== PermissionScope.NO_ACCESS &&
+        peopleScope !== PermissionScope.OWN &&
+        peopleScope !== PermissionScope.ASSIGNED);
 
-    const scopedPeopleIds = (() => {
-      if (secCtx.isOwner) return null;
-      const effectivePeopleScope = (() => {
-        if (empPermScope && memPermScope) {
-          const rank: Record<string, number> = {
-            NO_ACCESS: 0,
-            OWN: 1,
-            ASSIGNED: 2,
-            SELECTED_PROJECTS: 2,
-            TEAM: 3,
-            DEPARTMENT: 4,
-            ALL: 5,
-          };
-          return (rank[empPermScope] ?? 0) <= (rank[memPermScope] ?? 0) ? empPermScope : memPermScope;
-        }
-        return empPermScope || memPermScope;
-      })();
-      if (effectivePeopleScope === 'ALL') return null;
-      if (!effectivePeopleScope || effectivePeopleScope === 'NO_ACCESS') return [] as string[];
-      if (effectivePeopleScope === 'OWN' || effectivePeopleScope === 'ASSIGNED') {
-        return [] as string[];
-      }
-      // TEAM / DEPARTMENT: empty managed scope yields empty dashboard people options (no fallback leak).
-      const teamIds = Array.from(new Set(secCtx.managedTeamScope || []));
-      return teamIds;
-    })();
+    const openBoundaryForFilter =
+      projCapable && !['PERSONAL_OVERVIEW'].includes(perspective)
+        ? await this.boundary(userId, workspaceId)
+        : null;
+
+    const scopedPeople = canViewMembers && secCtx.workspaceType !== 'PERSONAL'
+      ? await this.resolveScopedPeopleTargetIds(
+          secCtx,
+          peopleScope,
+          perspective === 'MANAGER_OVERVIEW' ? 'TEAM_ONLY' : 'DEPT_PREFERRED',
+        )
+      : { userIds: [] as string[], deptIds: [] as string[] };
+    const scopedPeopleIds = scopedPeople.userIds;
 
     let departments: Array<{ id: string; name: string }> = [];
     let projects: Array<{ id: string; name: string; color?: string | null }> = [];
@@ -173,66 +445,98 @@ export class DashboardStatisticsService implements OnModuleInit {
     let statuses: Array<{ id: string; name: string; category: string; color?: string | null }> = [];
 
     try {
-      const allowedProjIds = canAllProjects
-        ? null
-        : Array.from(
-          new Set([
-            ...(secCtx.projectAccess || []).map((p) => p.projectId),
-            ...(secCtx.clientAccess || []).map((c) => c.projectId),
-            ...(secCtx.guestAccess?.scopedProjectIds || []),
-          ]),
-        );
+      const allowedProjIds = !projCapable
+        ? []
+        : canAllProjects
+          ? openBoundaryForFilter?.projectIds ?? null
+          : Array.from(
+              new Set([
+                ...(secCtx.projectAccess || []).map((p) => p.projectId),
+                ...(secCtx.clientAccess || []).map((c) => c.projectId),
+                ...(secCtx.guestAccess?.scopedProjectIds || []),
+              ]),
+            );
 
-      const allowedDeptIds = canAllDepts
-        ? null
-        : Array.from(new Set([...(secCtx.departmentIds || []), ...(secCtx.managedDepartmentIds || [])]));
+      const allowedDeptIds = !deptCapable
+        ? []
+        : canAllDepts
+          ? null
+          : perspective === 'MANAGER_OVERVIEW'
+            ? Array.from(new Set(secCtx.managedDepartmentIds || []))
+            : Array.from(new Set([...(secCtx.departmentIds || []), ...(secCtx.managedDepartmentIds || [])]));
+
+      const canReadClients =
+        secCtx.isOwner ||
+        (secCtx.effectivePermissions.includes(PermissionKey.CLIENT_READ) &&
+          (secCtx.permissionScopes?.[PermissionKey.CLIENT_READ] || '') === 'ALL');
+      const allowedClientIds = (secCtx.clientAccess || []).map((c) => c.clientId);
 
       const [deptRows, projRows, memberRows, clientRows, statusRows] = await Promise.all([
-        secCtx.workspaceType === 'PERSONAL' || perspective === 'CLIENT_PORTAL' || perspective === 'GUEST_WORKSPACE'
+        secCtx.workspaceType === 'PERSONAL' ||
+        perspective === 'CLIENT_PORTAL' ||
+        perspective === 'GUEST_WORKSPACE' ||
+        !deptCapable
           ? Promise.resolve([])
           : this.prisma.department.findMany({
-            where: {
-              workspaceId,
-              deletedAt: null,
-              ...(allowedDeptIds ? { id: { in: allowedDeptIds.length ? allowedDeptIds : ['__none__'] } } : {}),
-            },
-            select: { id: true, name: true },
-            orderBy: { name: 'asc' },
-          }),
-        this.prisma.project.findMany({
-          where: {
-            workspaceId,
-            deletedAt: null,
-            status: { not: 'ARCHIVED' },
-            ...(allowedProjIds ? { id: { in: allowedProjIds.length ? allowedProjIds : ['__none__'] } } : {}),
-          },
-          select: { id: true, name: true, color: true },
-          orderBy: { name: 'asc' },
-        }),
+              where: {
+                workspaceId,
+                deletedAt: null,
+                ...(allowedDeptIds !== null
+                  ? { id: { in: allowedDeptIds.length ? allowedDeptIds : ['__none__'] } }
+                  : {}),
+              },
+              select: { id: true, name: true },
+              orderBy: { name: 'asc' },
+            }),
+        !projCapable
+          ? Promise.resolve([])
+          : this.prisma.project.findMany({
+              where: {
+                workspaceId,
+                deletedAt: null,
+                status: { not: 'ARCHIVED' },
+                ...(allowedProjIds !== null
+                  ? { id: { in: allowedProjIds.length ? allowedProjIds : ['__none__'] } }
+                  : {}),
+              },
+              select: { id: true, name: true, color: true },
+              orderBy: { name: 'asc' },
+            }),
         canViewMembers &&
         secCtx.workspaceType !== 'PERSONAL' &&
         (scopedPeopleIds === null || scopedPeopleIds.length > 0)
           ? this.prisma.workspaceMembership.findMany({
-            where: {
-              workspaceId,
-              status: 'ACTIVE',
-              ...(scopedPeopleIds !== null ? { userId: { in: scopedPeopleIds } } : {}),
-            },
-            include: { user: { select: { id: true, displayName: true } } },
-          })
+              orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
+              where: {
+                workspaceId,
+                status: 'ACTIVE',
+                ...(scopedPeopleIds !== null ? { userId: { in: scopedPeopleIds } } : {}),
+              },
+              include: { user: { select: { id: true, displayName: true } } },
+            })
           : Promise.resolve([]),
-        secCtx.isOwner || secCtx.effectivePermissions.includes('clients.read')
-          ? this.prisma.client.findMany({
-            where: { workspaceId, deletedAt: null, status: 'ACTIVE' },
-            select: { id: true, name: true },
-            orderBy: { name: 'asc' },
-          })
+        secCtx.workspaceType === 'PERSONAL' || perspective === 'GUEST_WORKSPACE'
+          ? Promise.resolve([])
+          : canReadClients
+            ? this.prisma.client.findMany({
+                where: { workspaceId, deletedAt: null, status: 'ACTIVE' },
+                select: { id: true, name: true },
+                orderBy: { name: 'asc' },
+              })
+            : perspective === 'CLIENT_PORTAL' && allowedClientIds.length > 0
+              ? this.prisma.client.findMany({
+                  where: { id: { in: allowedClientIds }, workspaceId, deletedAt: null, status: 'ACTIVE' },
+                  select: { id: true, name: true },
+                  orderBy: { name: 'asc' },
+                })
+              : Promise.resolve([]),
+        secCtx.isOwner || secCtx.effectivePermissions.includes(PermissionKey.TASK_READ)
+          ? this.prisma.taskStatus.findMany({
+              where: { workspaceId },
+              select: { id: true, name: true, category: true, color: true },
+              orderBy: { sortOrder: 'asc' },
+            })
           : Promise.resolve([]),
-        this.prisma.taskStatus.findMany({
-          where: { workspaceId },
-          select: { id: true, name: true, category: true, color: true },
-          orderBy: { sortOrder: 'asc' },
-        }),
       ]);
 
       departments = deptRows;
@@ -313,7 +617,7 @@ export class DashboardStatisticsService implements OnModuleInit {
       workspaceType: secCtx.workspaceType,
       isOwner: secCtx.isOwner,
       isExternalClientOnly:
-        secCtx.memberType === 'EXTERNAL_CLIENT' ||
+        isClientMemberType(secCtx.memberType) ||
         (!secCtx.membershipId && (secCtx.clientAccess || []).length > 0),
       membershipStatus: secCtx.membershipStatus,
       memberType: secCtx.memberType,
@@ -330,7 +634,7 @@ export class DashboardStatisticsService implements OnModuleInit {
     };
   }
 
-  private assertFiltersWithinScope(
+  private async assertFiltersWithinScope(
     secCtx: UserWorkspaceSecurityContext,
     perspective: DashboardPerspectiveKey,
     query: DashboardOverviewQueryDto,
@@ -363,9 +667,27 @@ export class DashboardStatisticsService implements OnModuleInit {
           message: 'Department filter is not permitted in this perspective.',
         });
       }
+      const deptPermCapable =
+        secCtx.isOwner ||
+        this.hasAnyPerm(secCtx, [
+          PermissionKey.DEPARTMENT_VIEW,
+          PermissionKey.DEPARTMENT_VIEW_REPORTS,
+          PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+          PermissionKey.DEPARTMENT_UPDATE,
+        ]);
       const canAll = secCtx.isOwner || (secCtx.permissionScopes?.['departments.view'] || '') === 'ALL';
+      if (!deptPermCapable) {
+        this.telemetry?.recordAuthDenial('FILTER_SCOPE_FORBIDDEN', secCtx.workspaceId, secCtx.userId);
+        throw new ForbiddenException({
+          code: 'FILTER_SCOPE_FORBIDDEN',
+          message: 'Requested department filter is outside your authorized scope.',
+        });
+      }
       if (!canAll) {
-        const allowed = new Set([...(secCtx.departmentIds || []), ...(secCtx.managedDepartmentIds || [])]);
+        const allowed =
+          perspective === 'MANAGER_OVERVIEW'
+            ? new Set([...(secCtx.managedDepartmentIds || [])])
+            : new Set([...(secCtx.departmentIds || []), ...(secCtx.managedDepartmentIds || [])]);
         if (!allowed.has(query.departmentId)) {
           this.telemetry?.recordAuthDenial('FILTER_SCOPE_FORBIDDEN', secCtx.workspaceId, secCtx.userId);
           throw new ForbiddenException({
@@ -377,7 +699,16 @@ export class DashboardStatisticsService implements OnModuleInit {
     }
 
     if (query.projectId) {
+      const openProj = await this.boundary(secCtx.userId, secCtx.workspaceId);
       const canAllProj = secCtx.isOwner || (secCtx.permissionScopes?.['project.read'] || '') === 'ALL';
+      const boundaryAllows = openProj.projectIds === null || openProj.projectIds.includes(query.projectId);
+      if (!boundaryAllows) {
+        this.telemetry?.recordAuthDenial('FILTER_SCOPE_FORBIDDEN', secCtx.workspaceId, secCtx.userId);
+        throw new ForbiddenException({
+          code: 'FILTER_SCOPE_FORBIDDEN',
+          message: 'Requested project filter is outside your authorized scope.',
+        });
+      }
       if (!canAllProj) {
         const allowedProj = new Set([
           ...(secCtx.projectAccess || []).map((p) => p.projectId),
@@ -395,16 +726,29 @@ export class DashboardStatisticsService implements OnModuleInit {
     }
 
     if (query.employeeId) {
-      if (['MY_WORK', 'PERSONAL_OVERVIEW'].includes(perspective) && query.employeeId !== secCtx.userId) {
+      if (
+        ['MY_WORK', 'PERSONAL_OVERVIEW', 'CLIENT_PORTAL', 'GUEST_WORKSPACE'].includes(perspective) &&
+        query.employeeId !== secCtx.userId
+      ) {
         this.telemetry?.recordAuthDenial('FILTER_SCOPE_FORBIDDEN', secCtx.workspaceId, secCtx.userId);
         throw new ForbiddenException({
           code: 'FILTER_SCOPE_FORBIDDEN',
           message: 'You cannot inspect another employee inside your personal work perspective.',
         });
       }
-      if (!secCtx.isOwner && !secCtx.effectivePermissions.includes('employees.view')) {
-        const team = new Set([secCtx.userId, ...(secCtx.managedTeamScope || [])]);
-        if (!team.has(query.employeeId)) {
+      if (!secCtx.isOwner && query.employeeId !== secCtx.userId) {
+        const empScope = this.getEffectiveScope(secCtx, [
+          PermissionKey.EMPLOYEES_VIEW,
+          PermissionKey.WORKLOAD_READ,
+          PermissionKey.ATTENDANCE_VIEW,
+          PermissionKey.TASK_READ,
+        ]);
+        const targetScope = await this.resolveScopedPeopleTargetIds(
+          secCtx,
+          empScope,
+          perspective === 'MANAGER_OVERVIEW' ? 'TEAM_ONLY' : 'DEPT_PREFERRED',
+        );
+        if (targetScope.userIds !== null && !targetScope.userIds.includes(query.employeeId)) {
           this.telemetry?.recordAuthDenial('FILTER_SCOPE_FORBIDDEN', secCtx.workspaceId, secCtx.userId);
           throw new ForbiddenException({
             code: 'FILTER_SCOPE_FORBIDDEN',
@@ -415,7 +759,15 @@ export class DashboardStatisticsService implements OnModuleInit {
     }
 
     if (query.clientId) {
-      if (!secCtx.isOwner && !secCtx.effectivePermissions.includes('clients.read')) {
+      if (['MY_WORK', 'PERSONAL_OVERVIEW', 'GUEST_WORKSPACE'].includes(perspective)) {
+        this.telemetry?.recordAuthDenial('FILTER_SCOPE_FORBIDDEN', secCtx.workspaceId, secCtx.userId);
+        throw new ForbiddenException({
+          code: 'FILTER_SCOPE_FORBIDDEN',
+          message: 'Client filter is not permitted in this perspective.',
+        });
+      }
+      const clientScope = this.getEffectiveScope(secCtx, [PermissionKey.CLIENT_READ]);
+      if (!secCtx.isOwner && clientScope !== PermissionScope.ALL) {
         const allowedClient = new Set((secCtx.clientAccess || []).map((c) => c.clientId));
         if (!allowedClient.has(query.clientId)) {
           this.telemetry?.recordAuthDenial('FILTER_SCOPE_FORBIDDEN', secCtx.workspaceId, secCtx.userId);
@@ -475,24 +827,32 @@ export class DashboardStatisticsService implements OnModuleInit {
       });
     }
 
-    this.assertFiltersWithinScope(secCtx, requestedPerspective, query);
+    await this.assertFiltersWithinScope(secCtx, requestedPerspective, query);
 
     const period = (query.period || 'THIS_MONTH') as DashboardDateRangePreset;
-    const filterSig = [
-      period,
-      query.startDate || '',
-      query.endDate || '',
-      query.departmentId || '',
-      query.projectId || '',
-      query.employeeId || '',
-      query.clientId || '',
-      query.status || '',
-      query.priority || '',
-      query.approvalStatus || '',
-      query.tag || '',
-      query.search || '',
-    ].join('|');
-    const cacheKey = `dash:${workspaceId}:${userId}:rev${secCtx.permissionRevision}:${requestedPerspective}:${filterSig}`;
+    const filterSig = createHash('sha256')
+      .update(
+        JSON.stringify([
+          period,
+          query.startDate || '',
+          query.endDate || '',
+          query.departmentId || '',
+          query.projectId || '',
+          query.employeeId || '',
+          query.clientId || '',
+          query.status || '',
+          query.priority || '',
+          query.approvalStatus || '',
+          query.tag || '',
+          query.search || '',
+        ]),
+      )
+      .digest('hex')
+      .slice(0, 24);
+    // Part of the key: a kept copy must not outlive the project access it was made with
+    const open = await this.boundary(userId, workspaceId);
+    const access = createHash('sha256').update(JSON.stringify([open.projectIds, open.task])).digest('hex').slice(0, 16);
+    const cacheKey = `dash:${workspaceId}:${userId}:rev${secCtx.permissionRevision}:${access}:${requestedPerspective}:${filterSig}`;
     const forceFresh = query.fresh === '1' || query.fresh === 'true';
     const cached = forceFresh ? null : await this.readCache(cacheKey);
     if (cached) {
@@ -648,7 +1008,7 @@ export class DashboardStatisticsService implements OnModuleInit {
       query.endDate,
     );
 
-    const { tasks: rawTasks, projects, departments, members, employees, clientCount, pendingInvites, approvals, clientApprovals, recentActivity, todayAttendance, todayLeaves, unconfiguredAlerts } =
+    const { tasks: rawTasks, projects, departments, members, activeMemberCount, employees, clientCount, pendingInvites, approvals, clientApprovals, recentActivity, todayAttendance, todayLeaves, unconfiguredAlerts } =
       await this.fetchWorkspaceOperationalDataset(secCtx, boundaries, query, isOwnerView);
 
     const tasks = applyGlobalFiltersToTasks(rawTasks, query, boundaries);
@@ -672,7 +1032,17 @@ export class DashboardStatisticsService implements OnModuleInit {
     if (!hasMod('clients')) unavailableModules.push({ module: 'clients', reason: 'MODULE_DISABLED' });
 
     const canViewBilling =
-      isOwnerView && (secCtx.isOwner || hasPerm('workspace.billing.view') || hasPerm('billing.manage'));
+      secCtx.isOwner || this.hasAnyPerm(secCtx, BILLING_DELEGATE_PERMISSIONS);
+    const canManageBilling =
+      secCtx.isOwner ||
+      this.hasAnyPerm(secCtx, [
+        PermissionKey.BILLING_MANAGE,
+        PermissionKey.BILLING_SUBSCRIPTION_MANAGE,
+        PermissionKey.BILLING_SEATS_MANAGE,
+        PermissionKey.BILLING_PAYMENTS_MAKE,
+        PermissionKey.BILLING_DETAILS_UPDATE,
+        PermissionKey.BILLING_AI_REQUEST,
+      ]);
     const billingSummary = canViewBilling
       ? {
         available: true,
@@ -680,7 +1050,7 @@ export class DashboardStatisticsService implements OnModuleInit {
         planName: workspace.subscription?.planName || 'Free Plan',
         status: workspace.subscription?.status || 'ACTIVE',
         memberLimit: workspace.subscription?.memberLimit ?? 25,
-        activeMembers: members.filter((m) => m.status === 'ACTIVE').length,
+        activeMembers: activeMemberCount,
         storageLimitMb: workspace.subscription?.storageLimitMb ?? 5120,
         walletBalanceCents: workspace.subscription?.walletBalanceCents ?? 0,
         walletCurrency: workspace.subscription?.walletCurrency || 'USD',
@@ -719,6 +1089,16 @@ export class DashboardStatisticsService implements OnModuleInit {
     }
     alerts.push(...unconfiguredAlerts);
 
+    const hasEmpPerm =
+      this.hasAnyPerm(secCtx, [PermissionKey.EMPLOYEES_VIEW, PermissionKey.EMPLOYEES_MANAGE]) ||
+      (hasMod('attendance') && hasPerm(PermissionKey.ATTENDANCE_VIEW));
+    const hasMemPerm = this.hasAnyPerm(secCtx, [PermissionKey.WORKSPACE_MEMBERS_READ, PermissionKey.EMPLOYEES_VIEW]);
+    const hasDeptPerm = this.hasAnyPerm(secCtx, [
+      PermissionKey.DEPARTMENT_VIEW,
+      PermissionKey.DEPARTMENT_VIEW_REPORTS,
+      PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+      PermissionKey.DEPARTMENT_UPDATE,
+    ]);
     const activeMembersCount = members.filter((m) => m.status === 'ACTIVE').length;
     const suspendedMembersCount = members.filter((m) => m.status === 'SUSPENDED').length;
 
@@ -731,17 +1111,20 @@ export class DashboardStatisticsService implements OnModuleInit {
         timezone: boundaries.timezone,
       },
       summary: {
-        totalEmployees: employees.length,
-        activeEmployees: employees.filter((e) => e.status === 'ACTIVE').length,
-        activeMembers: activeMembersCount,
-        suspendedMembers: suspendedMembersCount,
-        totalDepartments: hasMod('departments') ? departments.length : null,
+        totalEmployees: hasEmpPerm ? employees.length : null,
+        activeEmployees: hasEmpPerm ? employees.filter((e) => e.status === 'ACTIVE').length : null,
+        activeMembers: hasMemPerm ? activeMembersCount : null,
+        suspendedMembers: hasMemPerm ? suspendedMembersCount : null,
+        totalDepartments: hasMod('departments') && hasDeptPerm ? departments.length : null,
         totalClients: hasMod('clients') && hasPerm('clients.read') ? clientCount : null,
-        activeProjects: projects.filter((p) => p.status === 'ACTIVE').length,
-        totalProjects: projects.length,
-        pendingInvitations: pendingInvites,
-        pendingApprovals: approvals.filter((a) => ['PENDING', 'IN_REVIEW'].includes(a.status)).length,
-        pendingClientApprovals: hasMod('clients') ? clientApprovals : null,
+        activeProjects: hasMod('projects') && hasPerm(PermissionKey.PROJECT_READ) ? projects.filter((p) => p.status === 'ACTIVE').length : null,
+        totalProjects: hasMod('projects') && hasPerm(PermissionKey.PROJECT_READ) ? projects.length : null,
+        pendingInvitations: hasPerm(PermissionKey.INVITATION_READ) ? pendingInvites : null,
+        pendingApprovals:
+          hasMod('approvals') && this.hasAnyPerm(secCtx, [PermissionKey.APPROVAL_READ, PermissionKey.APPROVAL_DECIDE])
+            ? approvals.filter((a) => ['PENDING', 'IN_REVIEW'].includes(a.status)).length
+            : null,
+        pendingClientApprovals: hasMod('clients') && hasPerm(PermissionKey.CLIENT_READ) ? clientApprovals : null,
         ...taskMetrics,
       },
       charts: {
@@ -749,35 +1132,41 @@ export class DashboardStatisticsService implements OnModuleInit {
         statusDistribution: taskMetrics.statusDistribution,
         priorityBreakdown: taskMetrics.priorityBreakdown,
         upcomingDeadlines: taskMetrics.upcomingDeadlines,
-        departmentPerformance: departmentSummaries.map((d) => ({
-          id: d.id,
-          name: d.name,
-          completed: d.completedTasks,
-          pending: d.pendingTasks,
-          overdue: d.overdueTasks,
-          completionRate: d.completionRate ?? 0,
-        })),
+        departmentPerformance: hasMod('departments') && hasDeptPerm
+          ? departmentSummaries.map((d) => ({
+              id: d.id,
+              name: d.name,
+              completed: d.completedTasks,
+              pending: d.pendingTasks,
+              overdue: d.overdueTasks,
+              completionRate: d.completionRate ?? 0,
+            }))
+          : [],
         projectCompletionRates: projectCards.slice(0, 8).map((p) => ({
           id: p.id,
           name: p.name,
           progress: p.progress,
           health: p.health,
         })),
-        workloadDistribution: this.computeTeamWorkloadRows(members, employees, tasks, boundaries).slice(0, 10),
+        workloadDistribution: hasPerm(PermissionKey.WORKLOAD_READ)
+          ? this.computeTeamWorkloadRows(members, employees, tasks, boundaries).slice(0, 10)
+          : [],
       },
       sections: {
-        departments: departmentSummaries,
+        departments: hasMod('departments') && hasDeptPerm ? departmentSummaries : [],
         projects: projectCards.slice(0, 8),
         pendingApprovals: approvals.slice(0, 8),
-        recentActivity: (await maskFieldActivity(this.prisma, secCtx.userId, secCtx.workspaceId, recentActivity as any[])).slice(0, 12),
+        recentActivity: hasPerm(PermissionKey.ACTIVITY_VIEW)
+          ? (await maskFieldActivity(this.prisma, secCtx.userId, secCtx.workspaceId, recentActivity as any[])).slice(0, 12)
+          : [],
         attendanceSummary,
         operationsHealth: {
           integrations: workspace.integrationHealth,
         },
         billingSummary,
         restrictions: isOwnerView
-          ? { canTransferOwnership: true, canDeleteWorkspace: true, canManageBilling: canViewBilling }
-          : { canTransferOwnership: false, canDeleteWorkspace: false, canManageBilling: false },
+          ? { canTransferOwnership: true, canDeleteWorkspace: true, canManageBilling }
+          : { canTransferOwnership: false, canDeleteWorkspace: false, canManageBilling },
       },
       alerts,
       unavailableModules,
@@ -923,7 +1312,10 @@ export class DashboardStatisticsService implements OnModuleInit {
         checklistReviewQueue: data.checklistReviewQueue.slice(0, 10),
         projectSummaries: this.buildProjectCardSummaries(data.projects, data.tasks).slice(0, 6),
         attendanceSummary,
-        pendingLeaveRequests: hasMod('leave') && hasPerm('leave.view') ? data.pendingLeaves : null,
+        pendingLeaveRequests:
+          (hasMod('leave') || hasMod('attendance')) && this.hasAnyPerm(secCtx, [PermissionKey.LEAVE_VIEW, PermissionKey.LEAVE_APPROVE])
+            ? data.pendingLeaves
+            : null,
       },
       alerts: [],
       unavailableModules: [
@@ -958,13 +1350,21 @@ export class DashboardStatisticsService implements OnModuleInit {
       .filter((p) => ['OWNER', 'MANAGER', 'PROJECT_MANAGER'].includes((p.role || '').toUpperCase()))
       .map((p) => p.projectId);
 
+    const projReadScope = this.getEffectiveScope(secCtx, [PermissionKey.PROJECT_READ]);
     const canManageAll =
-      secCtx.isOwner || (secCtx.permissionScopes?.['project.update'] || '') === 'ALL';
+      secCtx.isOwner ||
+      (projReadScope === PermissionScope.ALL &&
+        this.hasAnyPerm(secCtx, [
+          PermissionKey.PROJECT_UPDATE,
+          PermissionKey.PROJECT_CREATE,
+          PermissionKey.PROJECT_MANAGE_MEMBERS,
+          PermissionKey.PROJECT_VIEW_REPORTS,
+        ]));
+    const showPmWorkload = this.hasAnyPerm(secCtx, [PermissionKey.WORKLOAD_READ, PermissionKey.WORKLOAD_VIEW]);
 
     const { projects, tasks: rawTasks, milestones, approvals, clientApprovals, timeEntries, members } =
       await this.fetchProjectManagerDataset(
-        secCtx.workspaceId,
-        userId,
+        secCtx,
         canManageAll ? null : managedProjectIds,
         query,
       );
@@ -1044,7 +1444,9 @@ export class DashboardStatisticsService implements OnModuleInit {
         pendingDeliverables: clientApprovals.slice(0, 8),
         pendingInternalApprovals: approvals.slice(0, 8),
         departmentContributions: Array.from(deptContributionMap.values()),
-        projectTeamWorkload: this.computeTeamWorkloadRows(members, [], tasks, boundaries).slice(0, 10),
+        projectTeamWorkload: showPmWorkload
+          ? this.computeTeamWorkloadRows(members, [], tasks, boundaries).slice(0, 10)
+          : [],
       },
       alerts: [],
       unavailableModules: [],
@@ -1077,13 +1479,14 @@ export class DashboardStatisticsService implements OnModuleInit {
     const hasPerm = (p: string) => secCtx.isOwner || permSet.has(p);
 
     const data = await this.fetchMyWorkDataset(
-      secCtx.workspaceId,
-      userId,
+      secCtx,
       boundaries,
       hasMod('attendance') && hasPerm('attendance.view'),
-      hasMod('leave') && hasPerm('leave.view'),
-      hasMod('time_tracking'),
-      hasMod('checklists'),
+      (hasMod('leave') || hasMod('attendance')) && hasPerm('leave.view'),
+      hasMod('time_tracking') &&
+        this.hasAnyPerm(secCtx, [PermissionKey.TIME_TRACKING_READ, PermissionKey.TIME_TRACKING_CREATE, PermissionKey.TIME_TRACKING_MANAGE]),
+      hasMod('checklists') &&
+        this.hasAnyPerm(secCtx, [PermissionKey.TASK_READ, PermissionKey.CHECKLIST_COMPLETE, PermissionKey.CHECKLIST_MANAGE, PermissionKey.CHECKLIST_CONFIGURE, PermissionKey.CHECKLIST_SUBMIT_PROOF]),
       query,
     );
 
@@ -1226,7 +1629,7 @@ export class DashboardStatisticsService implements OnModuleInit {
     const boundaries = resolveWorkspaceTimeBoundaries(workspace.timezone || 'UTC');
 
     const { employees, todayRecords, historicalRecords, approvedLeavesToday, pendingLeaves, upcomingApprovedLeaves, departments } =
-      await this.fetchHrDataset(secCtx.workspaceId, boundaries, query);
+      await this.fetchHrDataset(secCtx, boundaries, query);
 
     const summary = computeAttendanceSummary({
       employees,
@@ -1236,8 +1639,13 @@ export class DashboardStatisticsService implements OnModuleInit {
       boundaries,
     });
 
+    const canViewDevices = this.hasAnyPerm(secCtx, [
+      PermissionKey.ATTENDANCE_MANAGE,
+      PermissionKey.ATTENDANCE_DEVICES_MANAGE,
+      PermissionKey.ATTENDANCE_SETTINGS_MANAGE,
+    ]);
     const activeAdapters =
-      typeof (this.prisma as any).attendanceDeviceAdapter?.findMany === 'function'
+      canViewDevices && typeof (this.prisma as any).attendanceDeviceAdapter?.findMany === 'function'
         ? await (this.prisma as any).attendanceDeviceAdapter
             .findMany({
               where: { workspaceId: secCtx.workspaceId, isActive: true },
@@ -1373,12 +1781,16 @@ export class DashboardStatisticsService implements OnModuleInit {
       const memberships = await this.prisma.projectClient.findMany({
         where: {
           userId,
+          ...(secCtx.workspaceId && !secCtx.workspaceId.startsWith('client-')
+            ? { workspaceId: secCtx.workspaceId }
+            : {}),
           status: 'ACTIVE',
           client: { status: 'ACTIVE', deletedAt: null },
           project: {
             deletedAt: null,
             status: { not: 'ARCHIVED' },
             clientPortalEnabled: true,
+            workspace: { status: 'ACTIVE', deletedAt: null },
           },
         },
         include: {
@@ -1548,28 +1960,41 @@ export class DashboardStatisticsService implements OnModuleInit {
 
     const scopedProjectIds = secCtx.guestAccess?.scopedProjectIds || [];
     const scopedTaskIds = secCtx.guestAccess?.scopedTaskIds || [];
+    const hasTaskRead = secCtx.isOwner || secCtx.effectivePermissions.includes(PermissionKey.TASK_READ);
     const workspace = await this.safeLoadWorkspaceMeta(secCtx.workspaceId);
     const boundaries = resolveWorkspaceTimeBoundaries(workspace.timezone || 'UTC');
 
     let projects: any[] = [];
     let tasks: any[] = [];
 
-    try {
-      if (scopedProjectIds.length > 0) {
-        projects = await this.prisma.project.findMany({
-          where: { id: { in: scopedProjectIds }, workspaceId: secCtx.workspaceId, deletedAt: null },
-          select: { id: true, name: true, status: true, progress: true, dueDate: true, description: true },
-        });
-      }
-      if (scopedProjectIds.length > 0 || scopedTaskIds.length > 0) {
+    if (hasTaskRead && (scopedProjectIds.length > 0 || scopedTaskIds.length > 0)) {
+      try {
+        const open = await this.boundary(userId, secCtx.workspaceId);
+        if (scopedProjectIds.length > 0) {
+          projects = await this.prisma.project.findMany({
+            where: {
+              id: { in: scopedProjectIds },
+              workspaceId: secCtx.workspaceId,
+              deletedAt: null,
+              status: { not: 'ARCHIVED' },
+              AND: [open.project],
+            },
+            select: { id: true, name: true, status: true, progress: true, dueDate: true, description: true },
+          });
+        }
         tasks = await this.prisma.task.findMany({
           where: {
             workspaceId: secCtx.workspaceId,
             deletedAt: null,
             isArchived: false,
-            OR: [
-              ...(scopedTaskIds.length > 0 ? [{ id: { in: scopedTaskIds } }] : []),
-              ...(scopedProjectIds.length > 0 ? [{ projectId: { in: scopedProjectIds } }] : []),
+            AND: [
+              open.task,
+              {
+                OR: [
+                  ...(scopedTaskIds.length > 0 ? [{ id: { in: scopedTaskIds } }] : []),
+                  ...(scopedProjectIds.length > 0 ? [{ projectId: { in: scopedProjectIds } }] : []),
+                ],
+              },
             ],
           },
           include: {
@@ -1579,20 +2004,21 @@ export class DashboardStatisticsService implements OnModuleInit {
           orderBy: { updatedAt: 'desc' },
           take: 50,
         });
-      }
-    } catch (err) {
-      if (this.devStore?.isDatabaseConnectionError(err)) {
-        projects = this.devStore
-          .getWorkspaceProjects(secCtx.workspaceId)
-          .filter((p) => scopedProjectIds.includes(p.id));
-        tasks = Array.from(this.devStore.tasks.values()).filter(
-          (t) =>
-            t.workspaceId === secCtx.workspaceId &&
-            !t.deletedAt &&
-            (scopedTaskIds.includes(t.id) || (t.projectId && scopedProjectIds.includes(t.projectId))),
-        );
-      } else {
-        throw err;
+      } catch (err) {
+        if (this.devStore?.isDatabaseConnectionError(err)) {
+          projects = this.devStore
+            .getWorkspaceProjects(secCtx.workspaceId)
+            .filter((p) => scopedProjectIds.includes(p.id) && p.status !== 'ARCHIVED');
+          tasks = Array.from(this.devStore.tasks.values()).filter(
+            (t) =>
+              t.workspaceId === secCtx.workspaceId &&
+              !t.deletedAt &&
+              !t.isArchived &&
+              (scopedTaskIds.includes(t.id) || (t.projectId && scopedProjectIds.includes(t.projectId))),
+          );
+        } else {
+          throw err;
+        }
       }
     }
 
@@ -1819,20 +2245,95 @@ export class DashboardStatisticsService implements OnModuleInit {
     const hasMod = (m: string) => modSet.has(m) && secCtx.memberModuleAccess?.[m] !== false;
     const hasPerm = (p: string) => secCtx.isOwner || permSet.has(p);
 
+    const canReadTasks = hasMod('tasks') && hasPerm(PermissionKey.TASK_READ);
+    const canReadProjects = hasMod('projects') && hasPerm(PermissionKey.PROJECT_READ);
+    const canReadDepartments =
+      hasMod('departments') &&
+      this.hasAnyPerm(secCtx, [
+        PermissionKey.DEPARTMENT_VIEW,
+        PermissionKey.DEPARTMENT_VIEW_REPORTS,
+        PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+        PermissionKey.DEPARTMENT_UPDATE,
+      ]);
+    const canReadMembers = this.hasAnyPerm(secCtx, [
+      PermissionKey.WORKSPACE_MEMBERS_READ,
+      PermissionKey.EMPLOYEES_VIEW,
+      PermissionKey.WORKLOAD_READ,
+    ]);
+    const canReadEmployees =
+      this.hasAnyPerm(secCtx, [PermissionKey.EMPLOYEES_VIEW, PermissionKey.EMPLOYEES_MANAGE]) ||
+      (hasMod('attendance') && hasPerm(PermissionKey.ATTENDANCE_VIEW));
+    const canReadInvites = hasPerm(PermissionKey.INVITATION_READ);
+    const canReadApprovals =
+      hasMod('approvals') && this.hasAnyPerm(secCtx, [PermissionKey.APPROVAL_READ, PermissionKey.APPROVAL_DECIDE]);
+    const canReadClients = hasMod('clients') && hasPerm(PermissionKey.CLIENT_READ);
+    const canReadActivity = hasPerm(PermissionKey.ACTIVITY_VIEW);
+    const canReadAttendance = hasMod('attendance') && hasPerm(PermissionKey.ATTENDANCE_VIEW);
+    const canReadLeave = (hasMod('leave') || hasMod('attendance')) && hasPerm(PermissionKey.LEAVE_VIEW);
+    const canViewBilling = secCtx.isOwner || this.hasAnyPerm(secCtx, BILLING_DELEGATE_PERMISSIONS);
+
+    const deptScope = this.getEffectiveScope(secCtx, [
+      PermissionKey.DEPARTMENT_VIEW,
+      PermissionKey.DEPARTMENT_VIEW_REPORTS,
+      PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+      PermissionKey.DEPARTMENT_UPDATE,
+    ]);
+    const peopleScope = this.getEffectiveScope(secCtx, [
+      PermissionKey.EMPLOYEES_VIEW,
+      PermissionKey.WORKSPACE_MEMBERS_READ,
+      PermissionKey.WORKLOAD_READ,
+    ]);
+    const attScope = this.getEffectiveScope(secCtx, [PermissionKey.ATTENDANCE_VIEW, PermissionKey.ATTENDANCE_MANAGE]);
+    const leaveScope = this.getEffectiveScope(secCtx, [PermissionKey.LEAVE_VIEW, PermissionKey.LEAVE_APPROVE, PermissionKey.LEAVE_MANAGE]);
+
     try {
-      const taskWhere: any = {
-        workspaceId: wsId,
-        deletedAt: null,
-        isArchived: false,
-        ...(query.departmentId ? { departmentId: query.departmentId } : {}),
-        ...(query.projectId ? { projectId: query.projectId } : {}),
-      };
+      const [open, peopleTarget, attTarget, leaveTarget] = await Promise.all([
+        this.boundary(secCtx.userId, wsId),
+        canReadMembers || canReadEmployees
+          ? this.resolveScopedPeopleTargetIds(secCtx, peopleScope, 'DEPT_PREFERRED', query.departmentId)
+          : Promise.resolve({ userIds: [] as string[], deptIds: [] as string[] }),
+        canReadAttendance
+          ? this.resolveScopedPeopleTargetIds(secCtx, attScope, 'DEPT_PREFERRED', query.departmentId)
+          : Promise.resolve({ userIds: [] as string[], deptIds: [] as string[] }),
+        canReadLeave
+          ? this.resolveScopedPeopleTargetIds(secCtx, leaveScope, 'DEPT_PREFERRED', query.departmentId)
+          : Promise.resolve({ userIds: [] as string[], deptIds: [] as string[] }),
+      ]);
+
+      const scopedTaskWhere = canReadTasks
+        ? {
+            workspaceId: wsId,
+            deletedAt: null,
+            isArchived: false,
+            AND: [
+              this.readableTasksForContext(secCtx, open),
+              ...(query.departmentId
+                ? [
+                    {
+                      OR: [
+                        { departmentId: query.departmentId },
+                        { departments: { some: { departmentId: query.departmentId } } },
+                      ],
+                    },
+                  ]
+                : []),
+            ],
+            ...(query.projectId ? { projectId: query.projectId } : {}),
+          }
+        : null;
+
+      const allowedDeptIds = !canReadDepartments
+        ? []
+        : deptScope === PermissionScope.ALL
+          ? null
+          : Array.from(new Set([...(secCtx.managedDepartmentIds || []), ...(secCtx.departmentIds || [])]));
 
       const [
         tasks,
         projects,
         departments,
         members,
+        activeMemberCountScalar,
         employees,
         clientCount,
         pendingInvites,
@@ -1842,81 +2343,123 @@ export class DashboardStatisticsService implements OnModuleInit {
         todayAttendance,
         todayLeaves,
       ] = await Promise.all([
-        this.prisma.task.findMany({
-          where: taskWhere,
-          include: {
-            status: { select: { id: true, name: true, category: true, color: true } },
-            project: { select: { id: true, name: true, color: true } },
-            department: { select: { id: true, name: true } },
-            assignments: { select: { userId: true } },
-            checklists: { include: { items: { select: { id: true, isCompleted: true } } } },
-          },
-          take: 2500,
-        }),
-        this.prisma.project.findMany({
-          where: { workspaceId: wsId, deletedAt: null, status: { not: 'ARCHIVED' } },
-          include: {
-            owner: { select: { id: true, displayName: true, avatarUrl: true } },
-            members: { select: { userId: true, role: true } },
-          },
-          orderBy: { updatedAt: 'desc' },
-        }),
-        hasMod('departments')
-          ? this.prisma.department.findMany({
-            where: { workspaceId: wsId, deletedAt: null },
-            include: { members: { select: { userId: true, departmentRole: true } } },
-          })
+        scopedTaskWhere
+          ? this.prisma.task.findMany({
+              where: scopedTaskWhere as any,
+              include: {
+                status: { select: { id: true, name: true, category: true, color: true } },
+                project: { select: { id: true, name: true, color: true } },
+                department: { select: { id: true, name: true } },
+                assignments: { select: { userId: true } },
+                checklists: { include: { items: { select: { id: true, isCompleted: true } } } },
+              },
+              take: 2500,
+            })
           : Promise.resolve([]),
-        this.prisma.workspaceMembership.findMany({
-          where: { workspaceId: wsId, status: { not: 'REMOVED' } },
-          include: {
-            user: { select: { id: true, displayName: true, avatarUrl: true } },
-            role: { select: { id: true, name: true, key: true } },
-          },
-        }),
-        this.prisma.employee.findMany({
-          where: { workspaceId: wsId, deletedAt: null },
-          include: { department: { select: { id: true, name: true } } },
-        }),
-        hasMod('clients') && hasPerm('clients.read')
+        canReadProjects
+          ? this.prisma.project.findMany({
+              where: { workspaceId: wsId, deletedAt: null, status: { not: 'ARCHIVED' }, AND: [open.project] },
+              include: {
+                owner: { select: { id: true, displayName: true, avatarUrl: true } },
+                members: { select: { userId: true, role: true } },
+              },
+              orderBy: { updatedAt: 'desc' },
+            })
+          : Promise.resolve([]),
+        canReadDepartments
+          ? this.prisma.department.findMany({
+              where: {
+                workspaceId: wsId,
+                deletedAt: null,
+                ...(allowedDeptIds !== null
+                  ? { id: { in: allowedDeptIds.length > 0 ? allowedDeptIds : ['__none__'] } }
+                  : {}),
+              },
+              include: { members: { select: { userId: true, departmentRole: true } } },
+            })
+          : Promise.resolve([]),
+        canReadMembers && (peopleTarget.userIds === null || peopleTarget.userIds.length > 0)
+          ? this.prisma.workspaceMembership.findMany({
+              orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
+              where: {
+                workspaceId: wsId,
+                status: { not: 'REMOVED' },
+                ...(peopleTarget.userIds !== null ? { userId: { in: peopleTarget.userIds } } : {}),
+              },
+              include: {
+                user: { select: { id: true, displayName: true, avatarUrl: true } },
+                role: { select: { id: true, name: true, key: true } },
+              },
+            })
+          : Promise.resolve([]),
+        canViewBilling
+          ? this.prisma.workspaceMembership.count({ where: { workspaceId: wsId, status: 'ACTIVE' } })
+          : Promise.resolve(0),
+        canReadEmployees && (peopleTarget.userIds === null || peopleTarget.userIds.length > 0)
+          ? this.prisma.employee.findMany({
+              where: {
+                workspaceId: wsId,
+                deletedAt: null,
+                ...(peopleTarget.userIds !== null ? { userId: { in: peopleTarget.userIds } } : {}),
+                ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+              },
+              include: { department: { select: { id: true, name: true } } },
+            })
+          : Promise.resolve([]),
+        canReadClients
           ? this.prisma.client.count({ where: { workspaceId: wsId, deletedAt: null, status: 'ACTIVE' } })
           : Promise.resolve(0),
-        this.prisma.invitation.count({ where: { workspaceId: wsId, status: 'PENDING' } }),
-        hasMod('approvals')
-          ? this.prisma.approvalRequest.findMany({
-            where: { workspaceId: wsId, module: { not: 'IDEA' }, status: { in: ['PENDING', 'IN_REVIEW'] } },
-            orderBy: { requestedAt: 'desc' },
-            take: 20,
-          })
-          : Promise.resolve([]),
-        hasMod('clients')
-          ? this.prisma.clientApproval.count({
-            where: { workspaceId: wsId, status: 'AWAITING_CLIENT_APPROVAL' },
-          })
+        canReadInvites
+          ? this.prisma.invitation.count({ where: { workspaceId: wsId, status: 'PENDING' } })
           : Promise.resolve(0),
-        this.prisma.taskActivity.findMany({
-          where: { workspaceId: wsId },
-          include: { actor: { select: { id: true, displayName: true, avatarUrl: true } } },
-          orderBy: { createdAt: 'desc' },
-          take: 15,
-        }),
-        hasMod('attendance') && hasPerm('attendance.view')
-          ? this.prisma.attendanceRecord.findMany({
-            where: {
-              workspaceId: wsId,
-              date: { gte: boundaries.startOfTodayUtc, lte: boundaries.endOfTodayUtc },
-            },
-          })
+        canReadApprovals
+          ? this.prisma.approvalRequest.findMany({
+              where: {
+                workspaceId: wsId,
+                module: { not: 'IDEA' },
+                status: { in: ['PENDING', 'IN_REVIEW'] },
+                AND: [open.byProjectId, { OR: [{ taskId: null }, { task: open.task }] }],
+              },
+              orderBy: { requestedAt: 'desc' },
+              take: 20,
+            })
           : Promise.resolve([]),
-        hasMod('attendance') && hasPerm('leave.view')
+        canReadClients
+          ? this.prisma.clientApproval.count({
+              where: {
+                workspaceId: wsId,
+                status: 'AWAITING_CLIENT_APPROVAL',
+                ...(open.projectIds ? { projectId: { in: open.projectIds } } : {}),
+              },
+            })
+          : Promise.resolve(0),
+        canReadActivity
+          ? this.prisma.taskActivity.findMany({
+              where: { workspaceId: wsId, task: scopedTaskWhere || open.task },
+              include: { actor: { select: { id: true, displayName: true, avatarUrl: true } } },
+              orderBy: { createdAt: 'desc' },
+              take: 15,
+            })
+          : Promise.resolve([]),
+        canReadAttendance && (attTarget.userIds === null || attTarget.userIds.length > 0)
+          ? this.prisma.attendanceRecord.findMany({
+              where: {
+                workspaceId: wsId,
+                date: { gte: boundaries.startOfTodayUtc, lte: boundaries.endOfTodayUtc },
+                ...(attTarget.userIds !== null ? { userId: { in: attTarget.userIds } } : {}),
+              },
+            })
+          : Promise.resolve([]),
+        canReadLeave && (leaveTarget.userIds === null || leaveTarget.userIds.length > 0)
           ? this.prisma.leaveRequest.findMany({
-            where: {
-              workspaceId: wsId,
-              status: 'APPROVED',
-              startDate: { lte: boundaries.endOfTodayUtc },
-              endDate: { gte: boundaries.startOfTodayUtc },
-            },
-          })
+              where: {
+                workspaceId: wsId,
+                status: 'APPROVED',
+                startDate: { lte: boundaries.endOfTodayUtc },
+                endDate: { gte: boundaries.startOfTodayUtc },
+                ...(leaveTarget.userIds !== null ? { userId: { in: leaveTarget.userIds } } : {}),
+              },
+            })
           : Promise.resolve([]),
       ]);
 
@@ -1925,6 +2468,10 @@ export class DashboardStatisticsService implements OnModuleInit {
         projects,
         departments,
         members,
+        activeMemberCount:
+          members.length > 0
+            ? members.filter((m) => m.status === 'ACTIVE').length
+            : activeMemberCountScalar,
         employees,
         clientCount,
         pendingInvites,
@@ -1938,43 +2485,90 @@ export class DashboardStatisticsService implements OnModuleInit {
     } catch (err) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
         this.devStore.warnFallback('fetchWorkspaceOperationalDataset');
-        const tasks = Array.from(this.devStore.tasks.values()).filter(
-          (t) =>
-            t.workspaceId === wsId &&
-            !t.deletedAt &&
-            !t.isArchived &&
-            (!query.departmentId || t.departmentId === query.departmentId) &&
-            (!query.projectId || t.projectId === query.projectId),
-        );
-        const projects = this.devStore.getWorkspaceProjects(wsId);
-        const departments = hasMod('departments')
-          ? Array.from(this.devStore.departments.values())
-            .filter((d) => d.workspaceId === wsId && !d.deletedAt)
-            .map((d) => ({ ...d, members: this.devStore!.departmentMembers.get(d.id) || [] }))
+        const taskScope = this.getEffectiveScope(secCtx, [PermissionKey.TASK_READ]);
+        const openDev = await this.boundary(secCtx.userId, wsId);
+        const tasks = canReadTasks
+          ? Array.from(this.devStore.tasks.values()).filter(
+              (t) =>
+                t.workspaceId === wsId &&
+                !t.deletedAt &&
+                !t.isArchived &&
+                (openDev.projectIds === null || !t.projectId || openDev.projectIds.includes(t.projectId)) &&
+                this.taskMatchesScopeInDevStore(t, secCtx, taskScope) &&
+                (!query.departmentId || t.departmentId === query.departmentId) &&
+                (!query.projectId || t.projectId === query.projectId),
+            )
           : [];
-        const members = this.devStore.getWorkspaceMembers(wsId);
-        const employees = Array.from(this.devStore.employees.values()).filter(
-          (e) => e.workspaceId === wsId && !e.deletedAt,
-        );
-        const clientCount = hasMod('clients')
+        const projects = canReadProjects
+          ? this.devStore
+              .getWorkspaceProjects(wsId)
+              .filter((p) => openDev.projectIds === null || openDev.projectIds.includes(p.id))
+          : [];
+        const allowedDeptIds =
+          !canReadDepartments
+            ? []
+            : deptScope === PermissionScope.ALL
+              ? null
+              : Array.from(new Set([...(secCtx.managedDepartmentIds || []), ...(secCtx.departmentIds || [])]));
+        const departments = canReadDepartments
+          ? Array.from(this.devStore.departments.values())
+              .filter(
+                (d) =>
+                  d.workspaceId === wsId &&
+                  !d.deletedAt &&
+                  (allowedDeptIds === null || allowedDeptIds.includes(d.id)),
+              )
+              .map((d) => ({ ...d, members: this.devStore!.departmentMembers.get(d.id) || [] }))
+          : [];
+        const devPeopleTarget =
+          canReadMembers || canReadEmployees
+            ? await this.resolveScopedPeopleTargetIds(secCtx, peopleScope, 'DEPT_PREFERRED', query.departmentId)
+            : { userIds: [] as string[] };
+        const allWsMembers = this.devStore.getWorkspaceMembers(wsId);
+        const members = canReadMembers
+          ? allWsMembers.filter(
+              (m) => devPeopleTarget.userIds === null || devPeopleTarget.userIds.includes(m.userId),
+            )
+          : [];
+        const employees = canReadEmployees
+          ? Array.from(this.devStore.employees.values()).filter(
+              (e) =>
+                e.workspaceId === wsId &&
+                !e.deletedAt &&
+                (devPeopleTarget.userIds === null || devPeopleTarget.userIds.includes(e.userId)),
+            )
+          : [];
+        const clientCount = canReadClients
           ? (this.devStore.clients.get(wsId) || []).filter((c) => !c.deletedAt && c.status !== 'ARCHIVED').length
           : 0;
-        const pendingInvites = Array.from(this.devStore.invitations.values()).filter(
-          (i) => i.workspaceId === wsId && i.status === 'PENDING',
-        ).length;
-        const todayAttendance = hasMod('attendance') && hasPerm('attendance.view')
+        const pendingInvites = canReadInvites
+          ? Array.from(this.devStore.invitations.values()).filter(
+              (i) => i.workspaceId === wsId && i.status === 'PENDING',
+            ).length
+          : 0;
+        const devAttTarget = canReadAttendance
+          ? await this.resolveScopedPeopleTargetIds(secCtx, attScope, 'DEPT_PREFERRED', query.departmentId)
+          : { userIds: [] as string[] };
+        const todayAttendance = canReadAttendance
           ? Array.from(this.devStore.attendanceRecords.values()).filter(
-            (r) => r.workspaceId === wsId && String(r.date).slice(0, 10) === boundaries.todayKey,
-          )
+              (r) =>
+                r.workspaceId === wsId &&
+                String(r.date).slice(0, 10) === boundaries.todayKey &&
+                (devAttTarget.userIds === null || devAttTarget.userIds.includes(r.userId)),
+            )
           : [];
-        const todayLeaves = hasMod('attendance') && hasPerm('leave.view')
+        const devLeaveTarget = canReadLeave
+          ? await this.resolveScopedPeopleTargetIds(secCtx, leaveScope, 'DEPT_PREFERRED', query.departmentId)
+          : { userIds: [] as string[] };
+        const todayLeaves = canReadLeave
           ? Array.from(this.devStore.leaveRequests.values()).filter(
-            (l) =>
-              l.workspaceId === wsId &&
-              l.status === 'APPROVED' &&
-              String(l.startDate).slice(0, 10) <= boundaries.todayKey &&
-              String(l.endDate).slice(0, 10) >= boundaries.todayKey,
-          )
+              (l) =>
+                l.workspaceId === wsId &&
+                l.status === 'APPROVED' &&
+                String(l.startDate).slice(0, 10) <= boundaries.todayKey &&
+                String(l.endDate).slice(0, 10) >= boundaries.todayKey &&
+                (devLeaveTarget.userIds === null || devLeaveTarget.userIds.includes(l.userId)),
+            )
           : [];
 
         return {
@@ -1982,6 +2576,10 @@ export class DashboardStatisticsService implements OnModuleInit {
           projects,
           departments,
           members,
+          activeMemberCount:
+            members.length > 0
+              ? members.filter((m) => m.status === 'ACTIVE').length
+              : allWsMembers.filter((m) => m.status === 'ACTIVE').length,
           employees,
           clientCount,
           pendingInvites,
@@ -2013,154 +2611,258 @@ export class DashboardStatisticsService implements OnModuleInit {
     boundaries: ReturnType<typeof resolveWorkspaceTimeBoundaries>,
   ) {
     const wsId = secCtx.workspaceId;
-    const deptIds = query.departmentId
-      ? (secCtx.isOwner || secCtx.managedDepartmentIds.includes(query.departmentId)
+    const modSet = new Set((secCtx.enabledModules || []).map((m) => m.toLowerCase()));
+    const permSet = new Set(secCtx.effectivePermissions || []);
+    const hasMod = (m: string) => modSet.has(m) && secCtx.memberModuleAccess?.[m] !== false;
+    const hasPerm = (p: string) => secCtx.isOwner || permSet.has(p);
+
+    const deptScope = this.getEffectiveScope(secCtx, [
+      PermissionKey.DEPARTMENT_VIEW_REPORTS,
+      PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+      PermissionKey.DEPARTMENT_UPDATE,
+      PermissionKey.DEPARTMENT_VIEW,
+    ]);
+    const canAllDepts = secCtx.isOwner || deptScope === PermissionScope.ALL;
+
+    // TEAM scope (MANAGER_OVERVIEW) strictly uses reporting/led team scope unless explicitly filtering a managed department.
+    // Never expand TEAM scope into all workspace or colleague departments!
+    const deptIds: string[] | null = isDeptHead
+      ? query.departmentId
+        ? canAllDepts || (secCtx.managedDepartmentIds || []).includes(query.departmentId)
+          ? [query.departmentId]
+          : []
+        : (secCtx.managedDepartmentIds || []).length > 0
+          ? secCtx.managedDepartmentIds
+          : canAllDepts
+            ? null
+            : []
+      : query.departmentId && (secCtx.isOwner || (secCtx.managedDepartmentIds || []).includes(query.departmentId))
         ? [query.departmentId]
-        : [])
-      : isDeptHead && secCtx.managedDepartmentIds.length > 0
-        ? secCtx.managedDepartmentIds
-        : secCtx.departmentIds;
+        : [];
 
     const authorizedSet = new Set<string>([secCtx.userId, ...(secCtx.managedTeamScope || [])]);
+    const canReadTasks = hasMod('tasks') && hasPerm(PermissionKey.TASK_READ);
+    const canReadProjects = hasMod('projects') && hasPerm(PermissionKey.PROJECT_READ);
+    const canReadApprovals =
+      hasMod('approvals') && this.hasAnyPerm(secCtx, [PermissionKey.APPROVAL_READ, PermissionKey.APPROVAL_DECIDE]);
+    const canReadChecklists =
+      hasMod('checklists') &&
+      this.hasAnyPerm(secCtx, [
+        PermissionKey.TASK_READ,
+        PermissionKey.CHECKLIST_MANAGE,
+        PermissionKey.CHECKLIST_REVIEW,
+      ]);
+    const canReadAttendance = hasMod('attendance') && hasPerm(PermissionKey.ATTENDANCE_VIEW);
+    const canReadLeave =
+      (hasMod('leave') || hasMod('attendance')) &&
+      this.hasAnyPerm(secCtx, [PermissionKey.LEAVE_VIEW, PermissionKey.LEAVE_APPROVE, PermissionKey.LEAVE_MANAGE]);
+    const canReadEmployees = this.hasAnyPerm(secCtx, [
+      PermissionKey.EMPLOYEES_VIEW,
+      PermissionKey.EMPLOYEES_MANAGE,
+      PermissionKey.WORKLOAD_READ,
+      PermissionKey.ATTENDANCE_VIEW,
+    ]);
+    const attScope = this.getEffectiveScope(secCtx, [PermissionKey.ATTENDANCE_VIEW, PermissionKey.ATTENDANCE_MANAGE]);
+    const leaveScope = this.getEffectiveScope(secCtx, [
+      PermissionKey.LEAVE_VIEW,
+      PermissionKey.LEAVE_APPROVE,
+      PermissionKey.LEAVE_MANAGE,
+    ]);
 
     try {
       let departments: any[] = [];
-      if (deptIds.length > 0) {
+      if (deptIds === null) {
+        departments = await this.prisma.department.findMany({
+          where: { workspaceId: wsId, deletedAt: null },
+          include: { members: { select: { userId: true, departmentRole: true } } },
+        });
+        departments.forEach((d) => d.members.forEach((m: any) => authorizedSet.add(m.userId)));
+        const allMems = await this.prisma.workspaceMembership.findMany({
+          orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
+          where: { workspaceId: wsId, status: 'ACTIVE' },
+          select: { userId: true },
+        });
+        allMems.forEach((m) => authorizedSet.add(m.userId));
+      } else if (deptIds.length > 0) {
         departments = await this.prisma.department.findMany({
           where: { workspaceId: wsId, deletedAt: null, id: { in: deptIds } },
           include: { members: { select: { userId: true, departmentRole: true } } },
         });
         departments.forEach((d) => d.members.forEach((m: any) => authorizedSet.add(m.userId)));
-      } else if (secCtx.isOwner || (secCtx.permissionScopes?.['task.read'] || '') === 'ALL') {
-        departments = await this.prisma.department.findMany({
-          where: { workspaceId: wsId, deletedAt: null },
-          include: { members: { select: { userId: true, departmentRole: true } } },
-        });
-        const allMems = await this.prisma.workspaceMembership.findMany({
-          where: { workspaceId: wsId, status: 'ACTIVE' },
-          select: { userId: true },
-        });
-        allMems.forEach((m) => authorizedSet.add(m.userId));
       }
 
+      const [open, visibleTimeUsers] = await Promise.all([
+        this.boundary(secCtx.userId, wsId),
+        resolveVisibleTimeUserIds(this.prisma, this.authz, secCtx.userId, wsId, this.devStore),
+      ]);
       const authorizedUserIds = Array.from(authorizedSet);
+      const attAuthorizedIds =
+        !canReadAttendance
+          ? []
+          : attScope === PermissionScope.OWN || attScope === PermissionScope.ASSIGNED
+            ? [secCtx.userId]
+            : authorizedUserIds;
+      const leaveAuthorizedIds =
+        !canReadLeave
+          ? []
+          : leaveScope === PermissionScope.OWN || leaveScope === PermissionScope.ASSIGNED
+            ? [secCtx.userId]
+            : authorizedUserIds;
+      const visibleTimeUserList =
+        visibleTimeUsers === null ? authorizedUserIds : authorizedUserIds.filter((id) => visibleTimeUsers.has(id));
+      const readableTaskConstraint = this.readableTasksForContext(
+        secCtx,
+        open,
+        deptIds && deptIds.length > 0 ? deptIds : undefined,
+      );
       const taskOrScope: any[] = [
         { assignments: { some: { userId: { in: authorizedUserIds } } } },
         { primaryAssigneeId: { in: authorizedUserIds } },
         { ownerId: { in: authorizedUserIds } },
       ];
-      if (deptIds.length > 0) {
+      if (deptIds && deptIds.length > 0) {
         taskOrScope.push({ departmentId: { in: deptIds } });
+        taskOrScope.push({ departments: { some: { departmentId: { in: deptIds } } } });
       }
 
       const [tasks, teamMembers, employees, projects, approvals, checklistReviewQueue, timeEntries, todayAttendance, todayLeaves, pendingLeaves] =
         await Promise.all([
-          this.prisma.task.findMany({
-            where: {
-              workspaceId: wsId,
-              deletedAt: null,
-              isArchived: false,
-              OR: taskOrScope,
-              ...(query.projectId ? { projectId: query.projectId } : {}),
-            },
-            include: {
-              status: { select: { id: true, name: true, category: true, color: true } },
-              project: { select: { id: true, name: true, color: true } },
-              department: { select: { id: true, name: true } },
-              assignments: { select: { userId: true } },
-              checklists: { include: { items: { select: { id: true, isCompleted: true } } } },
-            },
-            take: 1500,
-          }),
-          this.prisma.workspaceMembership.findMany({
-            where: { workspaceId: wsId, status: 'ACTIVE', userId: { in: authorizedUserIds } },
-            include: {
-              user: { select: { id: true, displayName: true, avatarUrl: true } },
-              role: { select: { id: true, name: true, key: true } },
-            },
-          }),
-          this.prisma.employee.findMany({
-            where: {
-              workspaceId: wsId,
-              deletedAt: null,
-              OR: [
-                { userId: { in: authorizedUserIds } },
-                ...(deptIds.length > 0 ? [{ departmentId: { in: deptIds } }] : []),
-              ],
-            },
-            include: { department: { select: { id: true, name: true } } },
-          }),
-          this.prisma.project.findMany({
-            where: {
-              workspaceId: wsId,
-              deletedAt: null,
-              status: { not: 'ARCHIVED' },
-              OR: [
-                { members: { some: { userId: { in: authorizedUserIds } } } },
-                ...(deptIds.length > 0 ? [{ departments: { some: { departmentId: { in: deptIds } } } }] : []),
-              ],
-            },
-            include: { owner: { select: { id: true, displayName: true, avatarUrl: true } } },
-          }),
-          this.prisma.approvalRequest.findMany({
-            where: {
-              workspaceId: wsId,
-              module: { not: 'IDEA' },
-              status: { in: ['PENDING', 'IN_REVIEW'] },
-              OR: [
-                { requestedById: { in: authorizedUserIds } },
-                ...(deptIds.length > 0 ? [{ departmentId: { in: deptIds } }] : []),
-              ],
-            },
-            orderBy: { requestedAt: 'desc' },
-            take: 15,
-          }),
-          this.prisma.checklistItemSubmission.findMany({
-            where: {
-              workspaceId: wsId,
-              status: { in: ['SUBMITTED_FOR_REVIEW', 'PENDING'] },
-              submittedById: { in: authorizedUserIds },
-            },
-            include: {
-              checklistItem: { select: { id: true, title: true } },
-              task: { select: { id: true, title: true, taskKey: true } },
-            },
-            orderBy: { createdAt: 'desc' },
-            take: 15,
-          }),
-          this.prisma.timeEntry.findMany({
-            where: {
-              workspaceId: wsId,
-              userId: { in: authorizedUserIds },
-              startedAt: { gte: boundaries.startOfMonthUtc },
-            },
-            select: { durationSeconds: true, userId: true },
-          }),
-          this.prisma.attendanceRecord.findMany({
-            where: {
-              workspaceId: wsId,
-              userId: { in: authorizedUserIds },
-              date: { gte: boundaries.startOfTodayUtc, lte: boundaries.endOfTodayUtc },
-            },
-          }),
-          this.prisma.leaveRequest.findMany({
-            where: {
-              workspaceId: wsId,
-              userId: { in: authorizedUserIds },
-              status: 'APPROVED',
-              startDate: { lte: boundaries.endOfTodayUtc },
-              endDate: { gte: boundaries.startOfTodayUtc },
-            },
-          }),
-          this.prisma.leaveRequest.findMany({
-            where: {
-              workspaceId: wsId,
-              userId: { in: authorizedUserIds },
-              status: 'PENDING',
-            },
-            include: { employee: { select: { id: true, fullName: true } } },
-            take: 10,
-          }),
+          canReadTasks
+            ? this.prisma.task.findMany({
+                where: {
+                  workspaceId: wsId,
+                  deletedAt: null,
+                  isArchived: false,
+                  OR: taskOrScope,
+                  AND: [readableTaskConstraint],
+                  ...(query.projectId ? { projectId: query.projectId } : {}),
+                },
+                include: {
+                  status: { select: { id: true, name: true, category: true, color: true } },
+                  project: { select: { id: true, name: true, color: true } },
+                  department: { select: { id: true, name: true } },
+                  assignments: { select: { userId: true } },
+                  checklists: { include: { items: { select: { id: true, isCompleted: true } } } },
+                },
+                take: 1500,
+              })
+            : Promise.resolve([]),
+          canReadEmployees && authorizedUserIds.length > 0
+            ? this.prisma.workspaceMembership.findMany({
+                orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
+                where: { workspaceId: wsId, status: 'ACTIVE', userId: { in: authorizedUserIds } },
+                include: {
+                  user: { select: { id: true, displayName: true, avatarUrl: true } },
+                  role: { select: { id: true, name: true, key: true } },
+                },
+              })
+            : Promise.resolve([]),
+          canReadEmployees && (authorizedUserIds.length > 0 || (deptIds && deptIds.length > 0))
+            ? this.prisma.employee.findMany({
+                where: {
+                  workspaceId: wsId,
+                  deletedAt: null,
+                  OR: [
+                    { userId: { in: authorizedUserIds } },
+                    ...(deptIds && deptIds.length > 0 ? [{ departmentId: { in: deptIds } }] : []),
+                  ],
+                },
+                include: { department: { select: { id: true, name: true } } },
+              })
+            : Promise.resolve([]),
+          canReadProjects
+            ? this.prisma.project.findMany({
+                where: {
+                  workspaceId: wsId,
+                  deletedAt: null,
+                  status: { not: 'ARCHIVED' },
+                  OR: [
+                    { members: { some: { userId: { in: authorizedUserIds } } } },
+                    ...(deptIds && deptIds.length > 0
+                      ? [{ departments: { some: { departmentId: { in: deptIds } } } }]
+                      : []),
+                  ],
+                  AND: [open.project],
+                },
+                include: { owner: { select: { id: true, displayName: true, avatarUrl: true } } },
+              })
+            : Promise.resolve([]),
+          canReadApprovals
+            ? this.prisma.approvalRequest.findMany({
+                where: {
+                  workspaceId: wsId,
+                  module: { not: 'IDEA' },
+                  status: { in: ['PENDING', 'IN_REVIEW'] },
+                  OR: [
+                    { requestedById: { in: authorizedUserIds } },
+                    ...(deptIds && deptIds.length > 0 ? [{ departmentId: { in: deptIds } }] : []),
+                  ],
+                  AND: [open.byProjectId, { OR: [{ taskId: null }, { task: open.task }] }],
+                },
+                orderBy: { requestedAt: 'desc' },
+                take: 15,
+              })
+            : Promise.resolve([]),
+          canReadChecklists
+            ? this.prisma.checklistItemSubmission.findMany({
+                where: {
+                  workspaceId: wsId,
+                  status: { in: ['SUBMITTED_FOR_REVIEW', 'PENDING'] },
+                  submittedById: { in: authorizedUserIds },
+                  task: readableTaskConstraint as any,
+                },
+                include: {
+                  checklistItem: { select: { id: true, title: true } },
+                  task: { select: { id: true, title: true, taskKey: true } },
+                },
+                orderBy: { createdAt: 'desc' },
+                take: 15,
+              })
+            : Promise.resolve([]),
+          hasMod('time_tracking') && visibleTimeUserList.length > 0
+            ? this.prisma.timeEntry.findMany({
+                where: {
+                  workspaceId: wsId,
+                  deletedAt: null,
+                  approvalStatus: { not: 'REJECTED' },
+                  userId: { in: visibleTimeUserList },
+                  startedAt: { gte: boundaries.startOfMonthUtc },
+                  task: readableTaskConstraint as any,
+                },
+                select: { durationSeconds: true, userId: true },
+              })
+            : Promise.resolve([]),
+          canReadAttendance && attAuthorizedIds.length > 0
+            ? this.prisma.attendanceRecord.findMany({
+                where: {
+                  workspaceId: wsId,
+                  userId: { in: attAuthorizedIds },
+                  date: { gte: boundaries.startOfTodayUtc, lte: boundaries.endOfTodayUtc },
+                },
+              })
+            : Promise.resolve([]),
+          canReadLeave && leaveAuthorizedIds.length > 0
+            ? this.prisma.leaveRequest.findMany({
+                where: {
+                  workspaceId: wsId,
+                  userId: { in: leaveAuthorizedIds },
+                  status: 'APPROVED',
+                  startDate: { lte: boundaries.endOfTodayUtc },
+                  endDate: { gte: boundaries.startOfTodayUtc },
+                },
+              })
+            : Promise.resolve([]),
+          canReadLeave && leaveAuthorizedIds.length > 0
+            ? this.prisma.leaveRequest.findMany({
+                where: {
+                  workspaceId: wsId,
+                  userId: { in: leaveAuthorizedIds },
+                  status: 'PENDING',
+                },
+                include: { employee: { select: { id: true, fullName: true } } },
+                take: 10,
+              })
+            : Promise.resolve([]),
         ]);
 
       return {
@@ -2179,42 +2881,75 @@ export class DashboardStatisticsService implements OnModuleInit {
       };
     } catch (err) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
-        const departments = Array.from(this.devStore.departments.values())
-          .filter((d) => d.workspaceId === wsId && !d.deletedAt && (deptIds.length === 0 || deptIds.includes(d.id)))
-          .map((d) => ({ ...d, members: this.devStore!.departmentMembers.get(d.id) || [] }));
+        const departments =
+          deptIds === null || deptIds.length > 0
+            ? Array.from(this.devStore.departments.values())
+                .filter((d) => d.workspaceId === wsId && !d.deletedAt && (deptIds === null || deptIds.includes(d.id)))
+                .map((d) => ({ ...d, members: this.devStore!.departmentMembers.get(d.id) || [] }))
+            : [];
         departments.forEach((d) => d.members.forEach((m: any) => authorizedSet.add(m.userId)));
         const authorizedUserIds = Array.from(authorizedSet);
-        const tasks = Array.from(this.devStore.tasks.values()).filter(
-          (t) =>
-            t.workspaceId === wsId &&
-            !t.deletedAt &&
-            !t.isArchived &&
-            (authorizedUserIds.includes(t.ownerId) ||
-              (t.assignments || []).some((a: any) => authorizedUserIds.includes(a.userId)) ||
-              (t.departmentId && deptIds.includes(t.departmentId))),
-        );
-        const teamMembers = this.devStore
-          .getWorkspaceMembers(wsId)
-          .filter((m) => authorizedUserIds.includes(m.userId));
-        const employees = Array.from(this.devStore.employees.values()).filter(
-          (e) => e.workspaceId === wsId && !e.deletedAt && authorizedUserIds.includes(e.userId),
-        );
+        const openDev = await this.boundary(secCtx.userId, wsId);
+        const taskScope = this.getEffectiveScope(secCtx, [PermissionKey.TASK_READ]);
+        const tasks = canReadTasks
+          ? Array.from(this.devStore.tasks.values()).filter(
+              (t) =>
+                t.workspaceId === wsId &&
+                !t.deletedAt &&
+                !t.isArchived &&
+                (openDev.projectIds === null || !t.projectId || openDev.projectIds.includes(t.projectId)) &&
+                this.taskMatchesScopeInDevStore(t, secCtx, taskScope) &&
+                (authorizedUserIds.includes(t.ownerId) ||
+                  authorizedUserIds.includes(t.primaryAssigneeId) ||
+                  (t.assignments || []).some((a: any) => authorizedUserIds.includes(a.userId)) ||
+                  (deptIds !== null && deptIds.length > 0 && t.departmentId && deptIds.includes(t.departmentId))),
+            )
+          : [];
+        const teamMembers = canReadEmployees
+          ? this.devStore.getWorkspaceMembers(wsId).filter((m) => authorizedUserIds.includes(m.userId))
+          : [];
+        const employees = canReadEmployees
+          ? Array.from(this.devStore.employees.values()).filter(
+              (e) =>
+                e.workspaceId === wsId &&
+                !e.deletedAt &&
+                (authorizedUserIds.includes(e.userId) ||
+                  (deptIds && deptIds.length > 0 && e.departmentId && deptIds.includes(e.departmentId))),
+            )
+          : [];
+        const attIds =
+          !canReadAttendance
+            ? []
+            : attScope === PermissionScope.OWN || attScope === PermissionScope.ASSIGNED
+              ? [secCtx.userId]
+              : authorizedUserIds;
+        const leaveIds =
+          !canReadLeave
+            ? []
+            : leaveScope === PermissionScope.OWN || leaveScope === PermissionScope.ASSIGNED
+              ? [secCtx.userId]
+              : authorizedUserIds;
         const todayAttendance = Array.from(this.devStore.attendanceRecords.values()).filter(
           (r) =>
             r.workspaceId === wsId &&
-            authorizedUserIds.includes(r.userId) &&
+            attIds.includes(r.userId) &&
             String(r.date).slice(0, 10) === boundaries.todayKey,
         );
         const pendingLeaves = Array.from(this.devStore.leaveRequests.values()).filter(
-          (l) => l.workspaceId === wsId && l.status === 'PENDING' && authorizedUserIds.includes(l.userId),
+          (l) => l.workspaceId === wsId && l.status === 'PENDING' && leaveIds.includes(l.userId),
         );
+        const projects = canReadProjects
+          ? this.devStore
+              .getWorkspaceProjects(wsId)
+              .filter((p) => openDev.projectIds === null || openDev.projectIds.includes(p.id))
+          : [];
         return {
           authorizedUserIds,
           departments,
           tasks,
           teamMembers,
           employees,
-          projects: this.devStore.getWorkspaceProjects(wsId),
+          projects,
           approvals: [],
           checklistReviewQueue: [],
           timeEntries: [],
@@ -2228,17 +2963,36 @@ export class DashboardStatisticsService implements OnModuleInit {
   }
 
   private async fetchProjectManagerDataset(
-    wsId: string,
-    userId: string,
+    secCtx: UserWorkspaceSecurityContext,
     explicitManagedProjectIds: string[] | null,
     query: DashboardOverviewQueryDto,
   ) {
+    const wsId = secCtx.workspaceId;
+    const userId = secCtx.userId;
+    const modSet = new Set((secCtx.enabledModules || []).map((m) => m.toLowerCase()));
+    const permSet = new Set(secCtx.effectivePermissions || []);
+    const hasMod = (m: string) => modSet.has(m) && secCtx.memberModuleAccess?.[m] !== false;
+    const hasPerm = (p: string) => secCtx.isOwner || permSet.has(p);
+
+    const canReadProjects = hasMod('projects') && this.hasAnyPerm(secCtx, [PermissionKey.PROJECT_READ, PermissionKey.TASK_READ]);
+    const canReadTasks = hasMod('tasks') && hasPerm(PermissionKey.TASK_READ);
+    const canReadApprovals = hasMod('approvals') && this.hasAnyPerm(secCtx, [PermissionKey.APPROVAL_READ, PermissionKey.APPROVAL_DECIDE]);
+    const canReadClients = hasMod('clients') && hasPerm(PermissionKey.CLIENT_READ);
+    const canReadTime = hasMod('time_tracking') && this.hasAnyPerm(secCtx, [PermissionKey.TIME_TRACKING_READ, PermissionKey.TIME_TRACKING_CREATE, PermissionKey.TIME_TRACKING_MANAGE]);
+    const canReadMembers = this.hasAnyPerm(secCtx, [PermissionKey.WORKLOAD_READ, PermissionKey.WORKLOAD_VIEW, PermissionKey.EMPLOYEES_VIEW, PermissionKey.WORKSPACE_MEMBERS_READ]);
+
+    if (!canReadProjects) {
+      return { projects: [], tasks: [], milestones: [], approvals: [], clientApprovals: [], timeEntries: [], members: [] };
+    }
+
     try {
+      const open = await this.boundary(userId, wsId);
       const projWhere: any = {
         workspaceId: wsId,
         deletedAt: null,
         status: { not: 'ARCHIVED' },
         ...(query.projectId ? { id: query.projectId } : {}),
+        AND: [open.project],
       };
       if (explicitManagedProjectIds !== null) {
         projWhere.id = query.projectId
@@ -2262,59 +3016,129 @@ export class DashboardStatisticsService implements OnModuleInit {
         return { projects: [], tasks: [], milestones: [], approvals: [], clientApprovals: [], timeEntries: [], members: [] };
       }
 
-      const [tasks, milestones, approvals, clientApprovals, timeEntries, members] = await Promise.all([
-        this.prisma.task.findMany({
-          where: { workspaceId: wsId, projectId: { in: projectIds }, deletedAt: null, isArchived: false },
-          include: {
-            status: { select: { id: true, name: true, category: true, color: true } },
-            project: { select: { id: true, name: true, color: true } },
-            department: { select: { id: true, name: true } },
-            assignments: { select: { userId: true } },
-          },
-          take: 2000,
-        }),
+      const projectParticipantIds = new Set<string>();
+      for (const p of projects) {
+        if (p.ownerId) projectParticipantIds.add(p.ownerId);
+        for (const m of p.members || []) {
+          if (m.userId) projectParticipantIds.add(m.userId);
+        }
+      }
+
+      const visibleTimeUsers = canReadTime
+        ? await resolveVisibleTimeUserIds(this.prisma, this.authz, userId, wsId, this.devStore)
+        : new Set<string>();
+      const readableTaskConstraint = this.readableTasksForContext(secCtx, open);
+      const [tasks, milestones, approvals, clientApprovals, timeEntries] = await Promise.all([
+        canReadTasks
+          ? this.prisma.task.findMany({
+              where: {
+                workspaceId: wsId,
+                projectId: { in: projectIds },
+                deletedAt: null,
+                isArchived: false,
+                AND: [readableTaskConstraint],
+              },
+              include: {
+                status: { select: { id: true, name: true, category: true, color: true } },
+                project: { select: { id: true, name: true, color: true } },
+                department: { select: { id: true, name: true } },
+                assignments: { select: { userId: true } },
+              },
+              take: 2000,
+            })
+          : Promise.resolve([]),
         this.prisma.milestone.findMany({
           where: { projectId: { in: projectIds } },
           orderBy: { targetDate: 'asc' },
           take: 30,
         }),
-        this.prisma.approvalRequest.findMany({
-          where: { workspaceId: wsId, projectId: { in: projectIds }, status: { in: ['PENDING', 'IN_REVIEW'] } },
-          orderBy: { requestedAt: 'desc' },
-          take: 20,
-        }),
-        this.prisma.clientApproval.findMany({
-          where: { projectId: { in: projectIds }, status: 'AWAITING_CLIENT_APPROVAL' },
-          orderBy: { createdAt: 'desc' },
-          take: 20,
-        }),
-        this.prisma.timeEntry.findMany({
-          where: { workspaceId: wsId, task: { projectId: { in: projectIds } } },
-          select: { durationSeconds: true, userId: true },
-        }),
-        this.prisma.workspaceMembership.findMany({
-          where: { workspaceId: wsId, status: 'ACTIVE' },
-          include: {
-            user: { select: { id: true, displayName: true, avatarUrl: true } },
-            role: { select: { id: true, name: true, key: true } },
-          },
-        }),
+        canReadApprovals
+          ? this.prisma.approvalRequest.findMany({
+              where: { workspaceId: wsId, projectId: { in: projectIds }, status: { in: ['PENDING', 'IN_REVIEW'] } },
+              orderBy: { requestedAt: 'desc' },
+              take: 20,
+            })
+          : Promise.resolve([]),
+        canReadClients
+          ? this.prisma.clientApproval.findMany({
+              where: { projectId: { in: projectIds }, status: 'AWAITING_CLIENT_APPROVAL' },
+              orderBy: { createdAt: 'desc' },
+              take: 20,
+            })
+          : Promise.resolve([]),
+        canReadTime
+          ? this.prisma.timeEntry.findMany({
+              where: {
+                workspaceId: wsId,
+                deletedAt: null,
+                approvalStatus: { not: 'REJECTED' },
+                ...(visibleTimeUsers === null ? {} : { userId: { in: [...visibleTimeUsers] } }),
+                task: { projectId: { in: projectIds } },
+              },
+              select: { durationSeconds: true, userId: true },
+            })
+          : Promise.resolve([]),
       ]);
+
+      for (const t of tasks) {
+        if ((t as any).primaryAssigneeId) projectParticipantIds.add((t as any).primaryAssigneeId);
+        for (const a of t.assignments || []) {
+          if (a.userId) projectParticipantIds.add(a.userId);
+        }
+      }
+
+      const allowedMemberIds = Array.from(projectParticipantIds);
+      const members =
+        canReadMembers && allowedMemberIds.length > 0
+          ? await this.prisma.workspaceMembership.findMany({
+              orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
+              where: {
+                workspaceId: wsId,
+                status: 'ACTIVE',
+                userId: { in: allowedMemberIds },
+              },
+              include: {
+                user: { select: { id: true, displayName: true, avatarUrl: true } },
+                role: { select: { id: true, name: true, key: true } },
+              },
+            })
+          : [];
 
       return { projects, tasks, milestones, approvals, clientApprovals, timeEntries, members };
     } catch (err) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
+        const openDev = await this.boundary(userId, wsId);
         const projects = this.devStore
           .getWorkspaceProjects(wsId)
           .filter(
             (p) =>
+              (openDev.projectIds === null || openDev.projectIds.includes(p.id)) &&
               (explicitManagedProjectIds === null || explicitManagedProjectIds.includes(p.id) || p.ownerId === userId) &&
               (!query.projectId || p.id === query.projectId),
           );
         const projectIds = projects.map((p) => p.id);
-        const tasks = Array.from(this.devStore.tasks.values()).filter(
-          (t) => t.workspaceId === wsId && !t.deletedAt && !t.isArchived && t.projectId && projectIds.includes(t.projectId),
-        );
+        const taskScope = this.getEffectiveScope(secCtx, [PermissionKey.TASK_READ]);
+        const tasks = canReadTasks
+          ? Array.from(this.devStore.tasks.values()).filter(
+              (t) =>
+                t.workspaceId === wsId &&
+                !t.deletedAt &&
+                !t.isArchived &&
+                t.projectId &&
+                projectIds.includes(t.projectId) &&
+                this.taskMatchesScopeInDevStore(t, secCtx, taskScope),
+            )
+          : [];
+        const participantSet = new Set<string>();
+        for (const p of projects) {
+          if (p.ownerId) participantSet.add(p.ownerId);
+        }
+        for (const t of tasks) {
+          if (t.primaryAssigneeId) participantSet.add(t.primaryAssigneeId);
+          for (const a of t.assignments || []) {
+            if (a.userId) participantSet.add(a.userId);
+          }
+        }
         return {
           projects,
           tasks,
@@ -2322,7 +3146,9 @@ export class DashboardStatisticsService implements OnModuleInit {
           approvals: [],
           clientApprovals: [],
           timeEntries: [],
-          members: this.devStore.getWorkspaceMembers(wsId),
+          members: canReadMembers
+            ? this.devStore.getWorkspaceMembers(wsId).filter((m) => participantSet.has(m.userId))
+            : [],
         };
       }
       throw err;
@@ -2330,8 +3156,7 @@ export class DashboardStatisticsService implements OnModuleInit {
   }
 
   private async fetchMyWorkDataset(
-    wsId: string,
-    userId: string,
+    secCtx: UserWorkspaceSecurityContext,
     boundaries: ReturnType<typeof resolveWorkspaceTimeBoundaries>,
     canViewAttendance: boolean,
     canViewLeave: boolean,
@@ -2339,79 +3164,101 @@ export class DashboardStatisticsService implements OnModuleInit {
     checklistsEnabled: boolean,
     query: DashboardOverviewQueryDto,
   ) {
+    const wsId = secCtx.workspaceId;
+    const userId = secCtx.userId;
+    const modSet = new Set((secCtx.enabledModules || []).map((m) => m.toLowerCase()));
+    const permSet = new Set(secCtx.effectivePermissions || []);
+    const hasMod = (m: string) => modSet.has(m) && secCtx.memberModuleAccess?.[m] !== false;
+    const hasPerm = (p: string) => secCtx.isOwner || permSet.has(p);
+    const canReadTasks = hasMod('tasks') && hasPerm(PermissionKey.TASK_READ);
+    const canReadNotifications = hasPerm(PermissionKey.NOTIFICATIONS_VIEW);
+
     try {
+      const open = await this.boundary(userId, wsId);
       const [tasks, checklists, activeTimer, timeLogs, todayAtt, myLeaves, notifications] =
         await Promise.all([
-          this.prisma.task.findMany({
-            where: {
-              workspaceId: wsId,
-              deletedAt: null,
-              isArchived: false,
-              // Same definition as the task list's "My work" view (P2-2)
-              ...myWorkTaskWhere(userId),
-              ...(query.projectId ? { projectId: query.projectId } : {}),
-            },
-            include: {
-              status: { select: { id: true, name: true, category: true, color: true } },
-              project: { select: { id: true, name: true, color: true, status: true, progress: true, dueDate: true } },
-              checklists: { include: { items: { select: { id: true, isCompleted: true } } } },
-            },
-            orderBy: { updatedAt: 'desc' },
-            take: 500,
-          }),
+          canReadTasks
+            ? this.prisma.task.findMany({
+                where: {
+                  workspaceId: wsId,
+                  deletedAt: null,
+                  isArchived: false,
+                  // Same definition as the task list's "My work" view (P2-2)
+                  ...myWorkTaskWhere(userId),
+                  ...(query.projectId ? { projectId: query.projectId } : {}),
+                  AND: [open.task],
+                },
+                include: {
+                  status: { select: { id: true, name: true, category: true, color: true } },
+                  project: { select: { id: true, name: true, color: true, status: true, progress: true, dueDate: true } },
+                  checklists: { include: { items: { select: { id: true, isCompleted: true } } } },
+                },
+                orderBy: { updatedAt: 'desc' },
+                take: 500,
+              })
+            : Promise.resolve([]),
           checklistsEnabled
             ? this.prisma.checklistItem.findMany({
-              where: {
-                checklist: {
-                  task: {
-                    workspaceId: wsId,
-                    deletedAt: null,
-                    ...myWorkTaskWhere(userId),
+                where: {
+                  checklist: {
+                    task: {
+                      workspaceId: wsId,
+                      deletedAt: null,
+                      ...myWorkTaskWhere(userId),
+                      AND: [open.task],
+                    },
                   },
                 },
-              },
-              include: {
-                checklist: { select: { title: true, task: { select: { id: true, title: true, taskKey: true } } } },
-              },
-              orderBy: { createdAt: 'desc' },
-              take: 30,
-            })
+                include: {
+                  checklist: { select: { title: true, task: { select: { id: true, title: true, taskKey: true } } } },
+                },
+                orderBy: { createdAt: 'desc' },
+                take: 30,
+              })
             : Promise.resolve([]),
           timeTrackingEnabled
             ? this.prisma.timeEntry.findFirst({
-              where: { workspaceId: wsId, userId, endedAt: null, entryType: 'TIMER' },
-              include: { task: { select: { id: true, title: true, taskKey: true } } },
-            })
+                where: { workspaceId: wsId, userId, deletedAt: null, endedAt: null, entryType: 'TIMER' },
+                include: { task: { select: { id: true, title: true, taskKey: true } } },
+              })
             : Promise.resolve(null),
           timeTrackingEnabled
             ? this.prisma.timeEntry.findMany({
-              where: { workspaceId: wsId, userId, startedAt: { gte: boundaries.startOfWeekUtc } },
-              include: { task: { select: { id: true, title: true, taskKey: true } } },
-              orderBy: { startedAt: 'desc' },
-              take: 25,
-            })
+                where: {
+                  workspaceId: wsId,
+                  userId,
+                  deletedAt: null,
+                  approvalStatus: { not: 'REJECTED' },
+                  startedAt: { gte: boundaries.startOfWeekUtc },
+                },
+                include: { task: { select: { id: true, title: true, taskKey: true } } },
+                orderBy: { startedAt: 'desc' },
+                take: 25,
+              })
             : Promise.resolve([]),
           canViewAttendance
             ? this.prisma.attendanceRecord.findUnique({
-              where: { workspaceId_userId_date: { workspaceId: wsId, userId, date: new Date(Date.UTC(parseInt(boundaries.todayKey.slice(0, 4), 10), parseInt(boundaries.todayKey.slice(5, 7), 10) - 1, parseInt(boundaries.todayKey.slice(8, 10), 10))) } },
-            })
+                where: { workspaceId_userId_date: { workspaceId: wsId, userId, date: new Date(Date.UTC(parseInt(boundaries.todayKey.slice(0, 4), 10), parseInt(boundaries.todayKey.slice(5, 7), 10) - 1, parseInt(boundaries.todayKey.slice(8, 10), 10))) } },
+              })
             : Promise.resolve(null),
           canViewLeave
             ? this.prisma.leaveRequest.findMany({
-              where: { workspaceId: wsId, userId, status: { in: ['PENDING', 'APPROVED'] } },
-              orderBy: { createdAt: 'desc' },
-              take: 5,
-            })
+                where: { workspaceId: wsId, userId, status: { in: ['PENDING', 'APPROVED'] } },
+                orderBy: { createdAt: 'desc' },
+                take: 5,
+              })
             : Promise.resolve([]),
-          this.prisma.notification.findMany({
-            where: {
-              recipientUserId: userId,
-              archivedAt: null,
-              workspaceId: wsId,
-            },
-            orderBy: { createdAt: 'desc' },
-            take: 20,
-          }),
+          canReadNotifications
+            ? this.prisma.notification.findMany({
+                where: {
+                  recipientUserId: userId,
+                  archivedAt: null,
+                  workspaceId: wsId,
+                },
+                orderBy: { createdAt: 'desc' },
+                take: 20,
+              })
+            : Promise.resolve([]),
         ]);
 
       const projById = new Map<string, any>();
@@ -2448,22 +3295,26 @@ export class DashboardStatisticsService implements OnModuleInit {
       };
     } catch (err) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
-        const tasks = Array.from(this.devStore.tasks.values()).filter(
-          (t) =>
-            t.workspaceId === wsId &&
-            !t.deletedAt &&
-            !t.isArchived &&
-            (t.ownerId === userId ||
-              t.primaryAssigneeId === userId ||
-              (t.assignments || []).some((a: any) => a.userId === userId)),
-        );
+        const openDev = await this.boundary(userId, wsId);
+        const tasks = canReadTasks
+          ? Array.from(this.devStore.tasks.values()).filter(
+              (t) =>
+                t.workspaceId === wsId &&
+                !t.deletedAt &&
+                !t.isArchived &&
+                (openDev.projectIds === null || !t.projectId || openDev.projectIds.includes(t.projectId)) &&
+                (t.ownerId === userId ||
+                  t.primaryAssigneeId === userId ||
+                  (t.assignments || []).some((a: any) => a.userId === userId)),
+            )
+          : [];
         const todayAtt = canViewAttendance
           ? this.devStore.attendanceRecords.get(`${wsId}:${userId}:${boundaries.todayKey}`) || null
           : null;
         const myLeaves = canViewLeave
           ? Array.from(this.devStore.leaveRequests.values()).filter(
-            (l) => l.workspaceId === wsId && l.userId === userId && l.status === 'PENDING',
-          )
+              (l) => l.workspaceId === wsId && l.userId === userId && l.status === 'PENDING',
+            )
           : [];
         const projIds = new Set(tasks.map((t) => t.projectId).filter(Boolean));
         const projects = this.devStore.getWorkspaceProjects(wsId).filter((p) => projIds.has(p.id));
@@ -2495,65 +3346,158 @@ export class DashboardStatisticsService implements OnModuleInit {
   }
 
   private async fetchHrDataset(
-    wsId: string,
+    secCtx: UserWorkspaceSecurityContext,
     boundaries: ReturnType<typeof resolveWorkspaceTimeBoundaries>,
     query: DashboardOverviewQueryDto,
   ) {
+    const wsId = secCtx.workspaceId;
+    const modSet = new Set((secCtx.enabledModules || []).map((m) => m.toLowerCase()));
+    const hasMod = (m: string) => modSet.has(m) && secCtx.memberModuleAccess?.[m] !== false;
+
+    const attScope = this.getEffectiveScope(secCtx, [
+      PermissionKey.ATTENDANCE_MANAGE,
+      PermissionKey.ATTENDANCE_VIEW,
+      PermissionKey.ATTENDANCE_APPROVE,
+      PermissionKey.ATTENDANCE_EXPORT,
+      PermissionKey.HRMS_ATTENDANCE_SYNC,
+    ]);
+    const leaveScope = this.getEffectiveScope(secCtx, [
+      PermissionKey.LEAVE_MANAGE,
+      PermissionKey.HRMS_LEAVE_MANAGE,
+      PermissionKey.LEAVE_APPROVE,
+      PermissionKey.HRMS_LEAVE_APPROVE,
+      PermissionKey.LEAVE_VIEW,
+      PermissionKey.HRMS_LEAVE_VIEW,
+    ]);
+    const deptScope = this.getEffectiveScope(secCtx, [
+      PermissionKey.DEPARTMENT_VIEW,
+      PermissionKey.DEPARTMENT_VIEW_REPORTS,
+      PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+      PermissionKey.DEPARTMENT_UPDATE,
+    ]);
+
+    const [attTarget, leaveTarget] = await Promise.all([
+      this.resolveScopedPeopleTargetIds(secCtx, attScope, 'DEPT_PREFERRED', query.departmentId),
+      this.resolveScopedPeopleTargetIds(secCtx, leaveScope, 'DEPT_PREFERRED', query.departmentId),
+    ]);
+
+    const canAtt = hasMod('attendance') && attScope !== PermissionScope.NO_ACCESS && (attTarget.userIds === null || attTarget.userIds.length > 0);
+    const canLeave = (hasMod('leave') || hasMod('attendance')) && leaveScope !== PermissionScope.NO_ACCESS && (leaveTarget.userIds === null || leaveTarget.userIds.length > 0);
+    const allowedDeptIds =
+      attScope === PermissionScope.ALL || deptScope === PermissionScope.ALL
+        ? query.departmentId
+          ? [query.departmentId]
+          : null
+        : attTarget.deptIds || [];
+
     try {
       const weekAgo = new Date(boundaries.startOfTodayUtc.getTime() - 6 * 86400_000);
       const [employees, todayRecords, historicalRecords, approvedLeavesToday, pendingLeaves, upcomingApprovedLeaves, departments] =
         await Promise.all([
-          this.prisma.employee.findMany({
-            where: {
-              workspaceId: wsId,
-              deletedAt: null,
-              status: 'ACTIVE',
-              ...(query.departmentId ? { departmentId: query.departmentId } : {}),
-            },
-            include: { department: { select: { id: true, name: true } } },
-          }),
-          this.prisma.attendanceRecord.findMany({
-            where: {
-              workspaceId: wsId,
-              date: { gte: boundaries.startOfTodayUtc, lte: boundaries.endOfTodayUtc },
-            },
-          }),
-          this.prisma.attendanceRecord.findMany({
-            where: { workspaceId: wsId, date: { gte: weekAgo, lte: boundaries.endOfTodayUtc } },
-          }),
-          this.prisma.leaveRequest.findMany({
-            where: {
-              workspaceId: wsId,
-              status: 'APPROVED',
-              startDate: { lte: boundaries.endOfTodayUtc },
-              endDate: { gte: boundaries.startOfTodayUtc },
-            },
-          }),
-          this.prisma.leaveRequest.findMany({
-            where: { workspaceId: wsId, status: 'PENDING' },
-            include: { employee: { select: { id: true, fullName: true, department: { select: { name: true } } } } },
-            orderBy: { createdAt: 'desc' },
-            take: 15,
-          }),
-          this.prisma.leaveRequest.findMany({
-            where: { workspaceId: wsId, status: 'APPROVED', startDate: { gte: boundaries.startOfTodayUtc } },
-            include: { employee: { select: { id: true, fullName: true } } },
-            orderBy: { startDate: 'asc' },
-            take: 10,
-          }),
-          this.prisma.department.findMany({ where: { workspaceId: wsId, deletedAt: null } }),
+          canAtt
+            ? this.prisma.employee.findMany({
+                where: {
+                  workspaceId: wsId,
+                  deletedAt: null,
+                  status: 'ACTIVE',
+                  ...(attTarget.userIds !== null ? { userId: { in: attTarget.userIds } } : {}),
+                  ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+                },
+                include: { department: { select: { id: true, name: true } } },
+              })
+            : Promise.resolve([]),
+          canAtt
+            ? this.prisma.attendanceRecord.findMany({
+                where: {
+                  workspaceId: wsId,
+                  date: { gte: boundaries.startOfTodayUtc, lte: boundaries.endOfTodayUtc },
+                  ...(attTarget.userIds !== null ? { userId: { in: attTarget.userIds } } : {}),
+                },
+              })
+            : Promise.resolve([]),
+          canAtt
+            ? this.prisma.attendanceRecord.findMany({
+                where: {
+                  workspaceId: wsId,
+                  date: { gte: weekAgo, lte: boundaries.endOfTodayUtc },
+                  ...(attTarget.userIds !== null ? { userId: { in: attTarget.userIds } } : {}),
+                },
+              })
+            : Promise.resolve([]),
+          canLeave
+            ? this.prisma.leaveRequest.findMany({
+                where: {
+                  workspaceId: wsId,
+                  status: 'APPROVED',
+                  startDate: { lte: boundaries.endOfTodayUtc },
+                  endDate: { gte: boundaries.startOfTodayUtc },
+                  ...(leaveTarget.userIds !== null ? { userId: { in: leaveTarget.userIds } } : {}),
+                },
+              })
+            : Promise.resolve([]),
+          canLeave
+            ? this.prisma.leaveRequest.findMany({
+                where: {
+                  workspaceId: wsId,
+                  status: 'PENDING',
+                  ...(leaveTarget.userIds !== null ? { userId: { in: leaveTarget.userIds } } : {}),
+                },
+                include: { employee: { select: { id: true, fullName: true, department: { select: { name: true } } } } },
+                orderBy: { createdAt: 'desc' },
+                take: 15,
+              })
+            : Promise.resolve([]),
+          canLeave
+            ? this.prisma.leaveRequest.findMany({
+                where: {
+                  workspaceId: wsId,
+                  status: 'APPROVED',
+                  startDate: { gte: boundaries.startOfTodayUtc },
+                  ...(leaveTarget.userIds !== null ? { userId: { in: leaveTarget.userIds } } : {}),
+                },
+                include: { employee: { select: { id: true, fullName: true } } },
+                orderBy: { startDate: 'asc' },
+                take: 10,
+              })
+            : Promise.resolve([]),
+          allowedDeptIds === null || allowedDeptIds.length > 0
+            ? this.prisma.department.findMany({
+                where: {
+                  workspaceId: wsId,
+                  deletedAt: null,
+                  ...(allowedDeptIds !== null ? { id: { in: allowedDeptIds } } : {}),
+                },
+              })
+            : Promise.resolve([]),
         ]);
       return { employees, todayRecords, historicalRecords, approvedLeavesToday, pendingLeaves, upcomingApprovedLeaves, departments };
     } catch (err) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
-        const employees = Array.from(this.devStore.employees.values()).filter(
-          (e) => e.workspaceId === wsId && !e.deletedAt && e.status === 'ACTIVE',
-        );
-        const allAtt = Array.from(this.devStore.attendanceRecords.values()).filter(
-          (r) => r.workspaceId === wsId,
-        );
+        const employees = canAtt
+          ? Array.from(this.devStore.employees.values()).filter(
+              (e) =>
+                e.workspaceId === wsId &&
+                !e.deletedAt &&
+                e.status === 'ACTIVE' &&
+                (attTarget.userIds === null || attTarget.userIds.includes(e.userId)) &&
+                (!query.departmentId || e.departmentId === query.departmentId),
+            )
+          : [];
+        const allAtt = canAtt
+          ? Array.from(this.devStore.attendanceRecords.values()).filter(
+              (r) =>
+                r.workspaceId === wsId &&
+                (attTarget.userIds === null || attTarget.userIds.includes(r.userId)),
+            )
+          : [];
         const todayRecords = allAtt.filter((r) => String(r.date).slice(0, 10) === boundaries.todayKey);
-        const allLeaves = Array.from(this.devStore.leaveRequests.values()).filter((l) => l.workspaceId === wsId);
+        const allLeaves = canLeave
+          ? Array.from(this.devStore.leaveRequests.values()).filter(
+              (l) =>
+                l.workspaceId === wsId &&
+                (leaveTarget.userIds === null || leaveTarget.userIds.includes(l.userId)),
+            )
+          : [];
         return {
           employees,
           todayRecords,
@@ -2566,7 +3510,15 @@ export class DashboardStatisticsService implements OnModuleInit {
           ),
           pendingLeaves: allLeaves.filter((l) => l.status === 'PENDING'),
           upcomingApprovedLeaves: allLeaves.filter((l) => l.status === 'APPROVED'),
-          departments: Array.from(this.devStore.departments.values()).filter((d) => d.workspaceId === wsId && !d.deletedAt),
+          departments:
+            allowedDeptIds === null || allowedDeptIds.length > 0
+              ? Array.from(this.devStore.departments.values()).filter(
+                  (d) =>
+                    d.workspaceId === wsId &&
+                    !d.deletedAt &&
+                    (allowedDeptIds === null || allowedDeptIds.includes(d.id)),
+                )
+              : [],
         };
       }
       throw err;
@@ -2612,11 +3564,17 @@ export class DashboardStatisticsService implements OnModuleInit {
           take: 25,
         }),
         this.prisma.timeEntry.findFirst({
-          where: { workspaceId: wsId, userId, endedAt: null, entryType: 'TIMER' },
+          where: { workspaceId: wsId, userId, deletedAt: null, endedAt: null, entryType: 'TIMER' },
           include: { task: { select: { id: true, title: true, taskKey: true } } },
         }),
         this.prisma.timeEntry.findMany({
-          where: { workspaceId: wsId, userId, startedAt: { gte: boundaries.startOfWeekUtc } },
+          where: {
+            workspaceId: wsId,
+            userId,
+            deletedAt: null,
+            approvalStatus: { not: 'REJECTED' },
+            startedAt: { gte: boundaries.startOfWeekUtc },
+          },
           include: { task: { select: { id: true, title: true, taskKey: true } } },
           orderBy: { startedAt: 'desc' },
           take: 20,

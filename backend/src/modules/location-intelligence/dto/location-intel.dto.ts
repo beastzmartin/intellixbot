@@ -209,6 +209,9 @@ export class PlatformProvidersDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) googleMapId?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsInt() googlePlacesDailyLimit?: number;
   @ApiPropertyOptional() @IsOptional() @IsInt() googleRoutesDailyLimit?: number;
+  @ApiPropertyOptional({ description: 'Weekly cap for one workspace (Monday 00:00 UTC); null means a quarter of a week of the platform daily cap' }) @IsOptional() @IsInt() googlePlacesWorkspaceWeeklyLimit?: number | null;
+  @ApiPropertyOptional({ description: 'Weekly cap for one workspace (Monday 00:00 UTC); null means a quarter of a week of the platform daily cap' }) @IsOptional() @IsInt() googleRoutesWorkspaceWeeklyLimit?: number | null;
+  @ApiPropertyOptional({ description: 'Weekly cap for one workspace (Monday 00:00 UTC); null means a quarter of a week of the platform daily cap' }) @IsOptional() @IsInt() geocodingWorkspaceWeeklyLimit?: number | null;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) tileUrlTemplate?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) tileAttribution?: string | null;
   @ApiPropertyOptional({ enum: ['NONE', 'NOMINATIM', 'GOOGLE_MAPS'] }) @IsOptional() @IsIn(['NONE', 'NOMINATIM', 'GOOGLE_MAPS']) geocodingProvider?: string;

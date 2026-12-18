@@ -158,7 +158,9 @@ export class AccountActivationService {
         ...(name ? { displayName: name.slice(0, 50) } : {}),
         ...(inv.invitationType === 'GUEST' && !inv.recipientPhoneNumber
           ? { accountType: 'GUEST' }
-          : {}),
+          : inv.invitationType === 'PROJECT_COLLABORATOR' && !inv.recipientPhoneNumber
+            ? { accountType: 'PROJECT_COLLABORATOR' }
+            : {}),
         termsAcceptedAt: new Date(),
       },
       meta,

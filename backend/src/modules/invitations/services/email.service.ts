@@ -5,6 +5,7 @@ import { PlatformIntegrationsService } from '../../integrations/platform-integra
 import { NotificationProviderService } from '../../notifications/services/notification-provider.service';
 import { SmtpEncryptionMode, SmtpTransportService } from '../../notifications/services/smtp-transport.service';
 import { RouteMeta, channelRouterRegistry } from '../../integrations-hub/core/channel-router.registry';
+import { sanitizeEmailImageUrl, sanitizeEmailUrl } from '../../../common/utils/html-sanitizer';
 
 export interface EmailSendResult {
   success: boolean;
@@ -147,19 +148,21 @@ export class EmailService {
     const inviter = this.escapeHtml(params.inviterName);
     const role = this.escapeHtml(params.roleName);
     const msg = params.personalMessage ? this.escapeHtml(params.personalMessage) : '';
+    const safeLogoUrl = sanitizeEmailImageUrl(params.workspaceLogoUrl);
+    const safeAcceptUrl = sanitizeEmailUrl(params.acceptUrl, '#');
     const expiry = params.expiresAt.toUTCString();
-    const subject = `You're invited to join ${params.workspaceName} as ${params.roleName}`;
+    const subject = `You're invited to join ${params.workspaceName} as ${params.roleName}`.replace(/[\r\n]+/g, ' ').trim();
 
     const html = `
       <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:16px;background:#ffffff;">
-        ${params.workspaceLogoUrl ? `<img src="${this.escapeHtml(params.workspaceLogoUrl)}" alt="${wsName}" style="height:40px;border-radius:8px;margin-bottom:16px;" />` : ''}
+        ${safeLogoUrl ? `<img src="${this.escapeHtml(safeLogoUrl)}" alt="${wsName}" style="height:40px;border-radius:8px;margin-bottom:16px;" />` : ''}
         <h2 style="margin:0 0 8px;color:#111827;font-size:20px;">Join ${wsName}</h2>
         <p style="color:#4b5563;font-size:14px;line-height:1.6;">
           <strong>${inviter}</strong> has invited you to join <strong>${wsName}</strong> with the role <strong>${role}</strong>.
         </p>
         ${msg ? `<blockquote style="margin:16px 0;padding:12px 16px;background:#f9fafb;border-left:3px solid #4f46e5;color:#374151;font-size:13px;">${msg}</blockquote>` : ''}
         <div style="margin:24px 0;">
-          <a href="${this.escapeHtml(params.acceptUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:10px;font-weight:600;font-size:14px;">
+          <a href="${this.escapeHtml(safeAcceptUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:10px;font-weight:600;font-size:14px;">
             Accept Invitation
           </a>
         </div>
@@ -260,6 +263,7 @@ export class EmailService {
             Authorization: `Bearer ${this.apiKey}`,
             'Content-Type': 'application/json',
           },
+          redirect: 'manual',
           signal: AbortSignal.timeout(10_000),
           body: JSON.stringify({
             from: this.fromAddress,
@@ -269,6 +273,13 @@ export class EmailService {
             text: content.text,
           }),
         });
+        if (response.status >= 300 && response.status < 400) {
+          return {
+            success: false,
+            status: 'FAILED',
+            errorMessage: `Email API unexpected redirect (${response.status}).`,
+          };
+        }
 
         const body = await response.json().catch(() => null);
         if (response.ok) {
@@ -306,21 +317,23 @@ export class EmailService {
     workspaceId?: string | null;
     source?: RouteMeta['source'];
   }): Promise<EmailSendResult> {
+    const safeActionUrl = sanitizeEmailUrl(params.actionUrl, '');
+    const safeSubject = String(params.subject || '').replace(/[\r\n]+/g, ' ').trim();
     const html = `
       <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:16px;background:#ffffff;">
         ${params.workspaceName ? `<p style="margin:0 0 6px;color:#4f46e5;font-size:12px;font-weight:700;text-transform:uppercase;">${this.escapeHtml(params.workspaceName)}</p>` : ''}
         <h2 style="margin:0 0 10px;color:#111827;font-size:18px;">${this.escapeHtml(params.title)}</h2>
         <p style="color:#4b5563;font-size:14px;line-height:1.6;">${this.escapeHtml(params.bodyText)}</p>
-        ${params.actionUrl ? `<div style="margin:20px 0;"><a href="${this.escapeHtml(params.actionUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:10px;font-weight:600;font-size:13px;">${this.escapeHtml(params.actionLabel || 'Open Client Portal')}</a></div>` : ''}
+        ${safeActionUrl ? `<div style="margin:20px 0;"><a href="${this.escapeHtml(safeActionUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:10px;font-weight:600;font-size:13px;">${this.escapeHtml(params.actionLabel || 'Open Client Portal')}</a></div>` : ''}
       </div>
     `.trim();
-    const text = `${params.title}\n\n${params.bodyText}${params.actionUrl ? `\n\n${params.actionLabel || 'Open'}: ${params.actionUrl}` : ''}`;
-    const mail = { to: params.toEmail, subject: params.subject, html, text };
+    const text = `${params.title}\n\n${params.bodyText}${safeActionUrl ? `\n\n${params.actionLabel || 'Open'}: ${safeActionUrl}` : ''}`;
+    const mail = { to: params.toEmail, subject: safeSubject, html, text };
     return this.viaWorkspaceSmtp(params.workspaceId, params.source || 'OTHER', mail, async () => {
 
       const platformRes = await this.trySendViaPlatformIntegration({
         to: params.toEmail,
-        subject: params.subject,
+        subject: safeSubject,
         html,
         text,
       });
@@ -332,7 +345,7 @@ export class EmailService {
         const smtpRes = await this.notificationProviders
           .sendEmailViaConfiguredProviders({
             to: params.toEmail,
-            subject: params.subject,
+            subject: safeSubject,
             html,
             text,
           })
@@ -362,15 +375,23 @@ export class EmailService {
             Authorization: `Bearer ${this.apiKey}`,
             'Content-Type': 'application/json',
           },
+          redirect: 'manual',
           signal: AbortSignal.timeout(10_000),
           body: JSON.stringify({
             from: this.fromAddress,
             to: params.toEmail,
-            subject: params.subject,
+            subject: safeSubject,
             html,
             text,
           }),
         });
+        if (response.status >= 300 && response.status < 400) {
+          return {
+            success: false,
+            status: 'FAILED',
+            errorMessage: `Email API unexpected redirect (${response.status}).`,
+          };
+        }
         const body = await response.json().catch(() => null);
         if (response.ok) {
           return {

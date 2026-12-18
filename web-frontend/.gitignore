@@ -1,6 +1,8 @@
 node_modules
 .next
-.next-verify
+.next-*/
+private/
+tsconfig.tsbuildinfo
 out
 .DS_Store
 *.pem

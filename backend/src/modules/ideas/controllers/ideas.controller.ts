@@ -20,6 +20,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { applySafeDownloadHeaders } from '../../integrations/file-security.util';
 import {
   AssignIdeaReviewerDto,
   BulkIdeaDto,
@@ -349,13 +350,12 @@ export class IdeasController {
     @Res() res: Response,
   ) {
     const { asset, buffer } = await this.collaboration.download(u, w, i, a);
-    res.setHeader('Content-Type', asset.mimeType || 'application/octet-stream');
-    res.setHeader('Content-Length', String(buffer.byteLength));
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="${encodeURIComponent(asset.originalFileName)}"`,
-    );
-    res.setHeader('X-Content-Type-Options', 'nosniff');
+    applySafeDownloadHeaders(res, {
+      mimeType: asset.mimeType,
+      fileName: asset.originalFileName,
+      buffer,
+      inlineRequested: false,
+    });
     return res.send(buffer);
   }
 

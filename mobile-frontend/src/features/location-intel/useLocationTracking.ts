@@ -46,7 +46,8 @@ export function engineFor(scope: ConfirmedScope): TrackingEngine {
     },
     upload: async points => {
       if (!online) {return 'offline';}
-      const {result} = await uploadPoints(scope, points, platform);
+      const {result, stillCurrent} = await uploadPoints(scope, points, platform);
+      if (!stillCurrent) {return 'error';}
       if (result.ok) {return result.data;}
       return result.status === 0 ? 'offline' : 'error';
     },

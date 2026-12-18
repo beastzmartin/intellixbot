@@ -80,12 +80,8 @@ export function DashboardFilterBar({
 
   const showDept = supported.has('departmentId') && Boolean(opts?.departments?.length);
   const showProj = supported.has('projectId') && Boolean(opts?.projects?.length);
-  const showMember =
-    (supported.has('employeeId') || !options?.supportedFilters || supported.has('status')) &&
-    Boolean(opts?.employees?.length);
-  const showClient =
-    (supported.has('clientId') || !options?.supportedFilters || supported.has('status')) &&
-    Boolean(opts?.clients?.length);
+  const showMember = supported.has('employeeId') && Boolean(opts?.employees?.length);
+  const showClient = supported.has('clientId') && Boolean(opts?.clients?.length);
   const showStatus = supported.has('status');
   const showPriority = supported.has('priority');
   const showApproval =

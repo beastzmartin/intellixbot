@@ -22,8 +22,12 @@ import {
   isPermanent,
 } from './automation-actions.service';
 import { AutomationPolicyService } from './automation-policy.service';
-import { EntitlementsService } from '../../saas/core/entitlements.service';
+import { EntitlementsService, WorkspaceEntitlements } from '../../saas/core/entitlements.service';
 import { isIdempotentIntegrationAction } from '../domain/registry';
+import {
+  recordWorkerTelemetry,
+  sanitizeWorkerError,
+} from '../../../core/database/worker-lease.util';
 
 /** Actions safe to repeat when a worker died mid-action: they look up their own earlier result or are no-ops. */
 const IDEMPOTENT_ACTIONS = new Set([
@@ -153,12 +157,104 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
     this.timers = [];
   }
 
+  // ------------------------------------------------------------------------------------------ entitlement helpers
+
+  private requiredEntitlementsForRule(
+    trig?: Pick<TriggerDef, 'key' | 'module'> | null,
+    def?: RuleDefinition | null,
+  ): { modules: string[]; requiresPremium: boolean } {
+    const mods = new Set<string>(['automation']);
+    let requiresPremium = false;
+
+    const mapModule = (m?: string | null) => {
+      if (m === 'Tasks') mods.add('tasks');
+      else if (m === 'Ideas') mods.add('ideas');
+      else if (m === 'Approvals') mods.add('approvals');
+      else if (m === 'Integrations') {
+        mods.add('integrations');
+        requiresPremium = true;
+      }
+    };
+
+    if (trig) {
+      mapModule(trig.module);
+      if (trig.key === 'webhook.received') {
+        mods.add('integrations');
+        requiresPremium = true;
+      }
+    }
+
+    for (const action of def?.actions || []) {
+      const ad = actionByKey.get(action.key);
+      mapModule(ad?.module);
+      if (action.key === 'webhook.send') {
+        mods.add('integrations');
+        requiresPremium = true;
+      }
+      if (action.key === 'notify.email' || action.key === 'notify.whatsapp') {
+        mods.add('integrations');
+      }
+      if (action.key === 'task.complete_checklist') {
+        mods.add('checklists');
+      }
+    }
+
+    return { modules: Array.from(mods), requiresPremium };
+  }
+
+  /**
+   * Validates workspace active state, subscription access, and required module entitlements.
+   * Returns a human-readable refusal reason when disabled, or null when allowed.
+   */
+  private async checkWorkspaceAutomationEligibility(
+    workspaceId: string,
+    trig?: Pick<TriggerDef, 'key' | 'module'> | null,
+    def?: RuleDefinition | null,
+  ): Promise<string | null> {
+    if (typeof (this.prisma as any).workspace?.findUnique === 'function') {
+      const ws = await (this.prisma as any).workspace
+        .findUnique({ where: { id: workspaceId }, select: { status: true, deletedAt: true } })
+        .catch(() => null);
+      if (ws && (ws.deletedAt || ws.status !== 'ACTIVE')) {
+        return `Workspace is ${ws.deletedAt ? 'deleted' : String(ws.status).toLowerCase()} and cannot execute automations.`;
+      }
+    }
+
+    if (!this.entitlements) return null;
+    const ent: WorkspaceEntitlements | null = await this.entitlements
+      .forWorkspace(workspaceId)
+      .catch(() => null);
+    if (!ent) return null;
+
+    if (ent.access && ent.access !== 'FULL') {
+      return ent.access === 'BLOCKED'
+        ? 'Workspace is suspended; automations cannot execute.'
+        : 'Workspace subscription is read-only; automations cannot execute.';
+    }
+
+    const req = this.requiredEntitlementsForRule(trig, def);
+    if (ent.modules instanceof Set) {
+      for (const mod of req.modules) {
+        if (!ent.modules.has(mod)) {
+          return `Required module "${mod}" is not enabled for this workspace.`;
+        }
+      }
+    }
+    if (req.requiresPremium && ent.limits?.automation_premium === 0) {
+      return 'Webhooks and integrations are not included in this workspace plan.';
+    }
+
+    return null;
+  }
+
   // ------------------------------------------------------------------------------------------ intake
 
   async onEvent(e: DomainEvent): Promise<void> {
     if (isSimulated() || !e?.workspaceId) return;
     const triggers = triggersForEvent(e);
     if (!triggers.length) return;
+    const baseBlocked = await this.checkWorkspaceAutomationEligibility(e.workspaceId);
+    if (baseBlocked) return;
     const data = (e.data || {}) as Record<string, unknown>;
     const depth = Number.isInteger(data._chainDepth) ? (data._chainDepth as number) : 0;
     if (depth >= LIMITS.maxChainDepth) {
@@ -232,6 +328,19 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
         def,
         false,
       );
+
+    // Avoid consuming quota or evaluating when this exact occurrence was already recorded
+    if (typeof (this.prisma.automationRun as any).findFirst === 'function') {
+      const existingDup = await this.prisma.automationRun
+        .findFirst({ where: { ruleId: rule.id, dedupeKey: input.dedupeKey }, select: { id: true } })
+        .catch(() => null);
+      if (existingDup) return null;
+    }
+
+    const entitlementError = await this.checkWorkspaceAutomationEligibility(rule.workspaceId, trig, def);
+    if (entitlementError) {
+      return skip(entitlementError);
+    }
 
     const policy = await this.policy.get();
     if (!policy.enabled)
@@ -310,14 +419,15 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
         conditionResults: evaluation.results as unknown as Prisma.InputJsonValue,
       });
     }
-    // Monthly plan allowance, reserved atomically so concurrent events cannot overshoot it
+    // Monthly plan allowance, reserved atomically so concurrent events cannot overshoot it.
+    // Reversed immediately if createRun hits a duplicate (P2002) race.
     if (!(await this.reserveMonthlyRun(rule.workspaceId, now))) {
       return skip("The plan's monthly automation runs are used up.", {
         context: vars as Prisma.InputJsonValue,
         conditionResults: evaluation.results as unknown as Prisma.InputJsonValue,
       });
     }
-    return this.createRun(
+    const createdId = await this.createRun(
       {
         ...base,
         status: 'QUEUED',
@@ -331,6 +441,10 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
       def,
       true,
     );
+    if (!createdId) {
+      await this.releaseMonthlyRun(rule.workspaceId, now).catch(() => undefined);
+    }
+    return createdId;
   }
 
   private async createRun(
@@ -380,31 +494,65 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
   async workOnce(limit = 10): Promise<number> {
     if (this.working) return 0;
     this.working = true;
+    const tickStart = Date.now();
+    const executionId = randomUUID();
+    let totalClaimed = 0;
+    let totalFailed = 0;
+    let totalRecovered = 0;
+    let lastError: string | null = null;
     try {
       // Timestamps come from the app (UTC), never from NOW(): these columns are timestamp without time zone
       const now = this.now();
       const leaseUntil = new Date(now.getTime() + LEASE_MS);
-      const claimed = await this.prisma.$queryRaw<Array<{ id: string; prev: string }>>`
-        WITH c AS (
-          SELECT id, status AS prev FROM "automation_runs"
-          WHERE "mode" = 'LIVE' AND (
-            ("status" IN ('QUEUED', 'WAITING') AND ("wake_at" IS NULL OR "wake_at" <= ${utc(now)}))
-            OR ("status" = 'RUNNING' AND "lease_until" < ${utc(now)})
+      const seenRunIds = new Set<string>();
+      for (let pass = 0; pass < 4; pass++) {
+        const excludeSql =
+          seenRunIds.size > 0
+            ? Prisma.sql`AND id NOT IN (${Prisma.join(Array.from(seenRunIds))})`
+            : Prisma.empty;
+        const claimed = await this.prisma.$queryRaw<Array<{ id: string; prev: string }>>`
+          WITH c AS (
+            SELECT id, status AS prev FROM "automation_runs"
+            WHERE "mode" = 'LIVE' AND (
+              ("status" IN ('QUEUED', 'WAITING') AND ("wake_at" IS NULL OR "wake_at" <= ${utc(now)}))
+              OR ("status" = 'RUNNING' AND "lease_until" < ${utc(now)})
+            )
+            ${excludeSql}
+            ORDER BY "created_at" LIMIT ${limit}
+            FOR UPDATE SKIP LOCKED
           )
-          ORDER BY "created_at" LIMIT ${limit}
-          FOR UPDATE SKIP LOCKED
-        )
-        UPDATE "automation_runs" r SET "status" = 'RUNNING', "lease_owner" = ${this.workerId},
-          "lease_until" = ${utc(leaseUntil)}, "started_at" = COALESCE(r."started_at", ${utc(now)}), "updated_at" = ${utc(now)}
-        FROM c WHERE r.id = c.id
-        RETURNING r.id, c.prev`;
-      for (const c of claimed) {
-        await this.process(c.id, c.prev === 'RUNNING').catch((err) =>
-          this.logger.warn(`Run ${c.id}: ${err?.message}`),
-        );
+          UPDATE "automation_runs" r SET "status" = 'RUNNING', "lease_owner" = ${this.workerId},
+            "lease_until" = ${utc(leaseUntil)}, "started_at" = COALESCE(r."started_at", ${utc(now)}), "updated_at" = ${utc(now)}
+          FROM c WHERE r.id = c.id
+          RETURNING r.id, c.prev`;
+        if (!claimed.length) break;
+        totalClaimed += claimed.length;
+        for (const c of claimed) {
+          seenRunIds.add(c.id);
+          if (c.prev === 'RUNNING') totalRecovered++;
+          await this.process(c.id, c.prev === 'RUNNING').catch((err) => {
+            totalFailed++;
+            lastError = sanitizeWorkerError(err);
+            this.logger.warn(`Run ${c.id}: ${sanitizeWorkerError(err)}`);
+          });
+        }
+        if (claimed.length < limit) break;
       }
-      return claimed.length;
+      return totalClaimed;
     } finally {
+      await recordWorkerTelemetry(this.prisma, {
+        workerKey: 'automations',
+        instanceId: this.workerId,
+        executionId,
+        lastRunAt: new Date().toISOString(),
+        lastDurationMs: Date.now() - tickStart,
+        lastSuccessAt: lastError ? null : new Date().toISOString(),
+        lastError,
+        claimedCount: totalClaimed,
+        processedCount: Math.max(0, totalClaimed - totalFailed),
+        failedCount: totalFailed,
+        recoveredStaleCount: totalRecovered,
+      });
       this.working = false;
     }
   }
@@ -445,8 +593,22 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
     }
     if (!run.version) return finish('FAILED', 'This run has no published version.');
     const def = normalizeDefinition(run.version.definition);
-    // Delayed and resumed runs see the record as it is now
     const trig = triggerByKey.get(run.triggerKey);
+    // Re-validate workspace status and required module entitlements at execution time (module may have been disabled
+    // or workspace suspended between enqueue and execution / wait wakeup)
+    const runtimeEntitlementError = await this.checkWorkspaceAutomationEligibility(
+      run.workspaceId,
+      trig,
+      def,
+    );
+    if (runtimeEntitlementError) {
+      await this.prisma.automationRunStep.updateMany({
+        where: { runId: run.id, status: { in: ['PENDING', 'WAITING'] } },
+        data: { status: 'SKIPPED' },
+      });
+      return finish('CANCELLED', runtimeEntitlementError);
+    }
+    // Delayed and resumed runs see the record as it is now
     const fresh = trig
       ? await this.context.load(trig, run.workspaceId, run.resourceId, this.now())
       : null;
@@ -734,16 +896,19 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
       take: 200,
     });
     const trig = triggerByKey.get('schedule')!;
+    const versionIds = Array.from(
+      new Set(due.map((r) => r.publishedVersionId).filter((id): id is string => Boolean(id))),
+    );
+    const versions = versionIds.length
+      ? await this.prisma.automationRuleVersion.findMany({ where: { id: { in: versionIds } } })
+      : [];
+    const versionById = new Map(versions.map((v) => [v.id, v]));
     for (const rule of due) {
       const slot = rule.nextFireAt!.toISOString();
       await this.enqueue(rule, trig, { dedupeKey: `schedule:${slot}`, resourceId: null }).catch(
         (e) => this.logger.warn(`Schedule ${rule.id}: ${e?.message}`),
       );
-      const version = rule.publishedVersionId
-        ? await this.prisma.automationRuleVersion.findUnique({
-            where: { id: rule.publishedVersionId },
-          })
-        : null;
+      const version = rule.publishedVersionId ? versionById.get(rule.publishedVersionId) || null : null;
       const sched = version
         ? normalizeDefinition(version.definition).trigger.config?.schedule
         : undefined;
@@ -774,12 +939,19 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
         publishedVersionId: true,
         triggerKey: true,
       },
+      orderBy: { updatedAt: 'asc' },
+      take: 200,
     });
+    const versionIds = Array.from(
+      new Set(rules.map((r) => r.publishedVersionId).filter((id): id is string => Boolean(id))),
+    );
+    const versions = versionIds.length
+      ? await this.prisma.automationRuleVersion.findMany({ where: { id: { in: versionIds } } })
+      : [];
+    const versionById = new Map(versions.map((v) => [v.id, v]));
     let created = 0;
     for (const rule of rules) {
-      const version = await this.prisma.automationRuleVersion.findUnique({
-        where: { id: rule.publishedVersionId! },
-      });
+      const version = rule.publishedVersionId ? versionById.get(rule.publishedVersionId) : null;
       if (!version) continue;
       const def = normalizeDefinition(version.definition);
       const overdue = rule.triggerKey === 'task.overdue';
@@ -788,7 +960,7 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
         where: {
           workspaceId: rule.workspaceId,
           deletedAt: null,
-          archivedAt: null,
+          isArchived: false,
           status: { category: { notIn: ['DONE', 'CANCELLED'] } },
           dueDate: overdue
             ? { lt: now }
@@ -861,6 +1033,17 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
       data: { value: { increment: 1 } },
     });
     return moved.count === 1;
+  }
+
+  /** Refunds a monthly run slot reserved just before a P2002 duplicate collision. */
+  async releaseMonthlyRun(workspaceId: string, now = this.now()): Promise<void> {
+    const period = MONTH(now);
+    await this.prisma.usageCounter
+      .updateMany({
+        where: { workspaceId, metric: 'automation_runs', period, value: { gt: 0 } },
+        data: { value: { decrement: 1 } },
+      })
+      .catch(() => undefined);
   }
 
   /** Deletes finished runs past the platform retention (skipped runs sooner). Waiting and queued runs are kept. */

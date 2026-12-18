@@ -316,6 +316,7 @@ export default function AttendanceOperationsPage() {
           {activeTab === 'ledger' && (
             <AdjustmentLedgerPanel
               workspaceId={activeWorkspaceId}
+              employees={employees}
               canApprove={canApprove}
               onSuccess={(t) => {
                 notify('success', t);

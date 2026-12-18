@@ -563,7 +563,7 @@ describe('Part 08B: Scheduling, Recurrence, WhatsApp Reminders, Location Verific
         originalname: 'site-photo.png',
         mimetype: 'image/png',
         size: 16,
-        buffer: Buffer.from([1, 2, 3, 4]),
+        buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]),
       },
       {},
     );
@@ -574,7 +574,7 @@ describe('Part 08B: Scheduling, Recurrence, WhatsApp Reminders, Location Verific
         originalname: 'memo.webm',
         mimetype: 'audio/webm',
         size: 12,
-        buffer: Buffer.from([5, 6, 7, 8]),
+        buffer: Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81]),
       },
       {},
     );

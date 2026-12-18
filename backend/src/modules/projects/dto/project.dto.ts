@@ -864,10 +864,11 @@ export class CreateProjectFileDto {
   @MaxLength(150)
   mimeType!: string;
 
+  @IsOptional()
   @IsInt()
   @Min(1)
   @Max(25 * 1024 * 1024)
-  sizeBytes!: number;
+  sizeBytes?: number;
 
   @IsOptional()
   @IsString()

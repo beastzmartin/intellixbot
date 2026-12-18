@@ -1,5 +1,4 @@
-import { apiClient, getAccessToken } from './client';
-import { API_CONFIG } from './config';
+import { apiClient, apiDownloadBlob, triggerBrowserBlobDownload } from './client';
 
 export type ProjectStatus =
   | 'PLANNING'
@@ -501,18 +500,8 @@ export const projectsApi = {
   },
 
   downloadReportCsv: async (id: string, filename = 'project-report.csv') => {
-    const token = getAccessToken();
-    const res = await fetch(`${API_CONFIG.baseUrl}/projects/${id}/reports?format=csv`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) throw new Error('Failed to export CSV report');
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    const { blob, filename: serverName } = await apiDownloadBlob(`/projects/${id}/reports?format=csv`);
+    triggerBrowserBlobDownload(blob, serverName || filename);
   },
 
   getActivity: async (
@@ -719,19 +708,15 @@ export const projectsApi = {
     });
   },
 
+  downloadFileBlob: async (projectId: string, fileId: string, inline = false) => {
+    return apiDownloadBlob(
+      `/projects/${projectId}/files/${fileId}/download${inline ? '?inline=1' : ''}`,
+    );
+  },
+
   downloadFile: async (projectId: string, fileId: string, fileName: string) => {
-    const token = getAccessToken();
-    const res = await fetch(`${API_CONFIG.baseUrl}/projects/${projectId}/files/${fileId}/download`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) throw new Error('Download failed or unauthorized');
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    URL.revokeObjectURL(url);
+    const { blob, filename: serverName } = await projectsApi.downloadFileBlob(projectId, fileId, false);
+    triggerBrowserBlobDownload(blob, serverName || fileName || 'project-file');
   },
 
   deleteFile: async (projectId: string, fileId: string) => {

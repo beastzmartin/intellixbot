@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -179,86 +180,108 @@ export class LocationIngestService {
     });
     if (!inSchedule.length) return result;
 
-    // 3. Flags (never silently corrected)
-    const state = await this.prisma.locationTrackerState.findUnique({
-      where: { workspaceId_userId: { workspaceId, userId } },
-    });
-    type Ref = { lat: number; lng: number; at: number; acc: number };
-    let prev: Ref | null =
-      state?.latitude != null && state.longitude != null && state.recordedAt
-        ? { lat: state.latitude, lng: state.longitude, at: state.recordedAt.getTime(), acc: state.accuracyMeters ?? 0 }
-        : null;
-    // The last reading flagged as an impossible jump: if the next one agrees with it, the jump was real
-    let jumped: Ref | null = null;
-    const impossible = (from: Ref, p: { latitude: number; longitude: number; at: Date; accuracyMeters: number }) => {
-      const dt = (p.at.getTime() - from.at) / 1000;
-      if (dt <= 0) return false;
-      const d = haversineMeters(from.lat, from.lng, p.latitude, p.longitude);
-      // Allow for the accuracy of both readings before calling a jump impossible
-      return (d - p.accuracyMeters - from.acc) / dt > LI_BOUNDS.impossibleSpeedMps;
-    };
-    const rows = inSchedule.map((p) => {
-      const flags: string[] = [];
-      if (p.accuracyMeters > config.maxAccuracyMeters) flags.push('LOW_ACCURACY');
-      if (p.isMocked) flags.push('MOCKED');
-      if (now.getTime() - p.at.getTime() > 120_000) flags.push('BUFFERED');
-      const here: Ref = { lat: p.latitude, lng: p.longitude, at: p.at.getTime(), acc: p.accuracyMeters };
-      if (prev && p.at.getTime() > prev.at && impossible(prev, p)) {
-        if (jumped && !impossible(jumped, p)) {
-          // Two consistent readings after a jump: re-anchor on the new position
+    // 3–5. Persist batch, tracker state, and geofence state under a per-(workspace, user) advisory lock
+    const persistBatch = async (db: Prisma.TransactionClient | PrismaService) => {
+      const state = await db.locationTrackerState.findUnique({
+        where: { workspaceId_userId: { workspaceId, userId } },
+      });
+      type Ref = { lat: number; lng: number; at: number; acc: number };
+      let prev: Ref | null =
+        state?.latitude != null && state.longitude != null && state.recordedAt
+          ? { lat: state.latitude, lng: state.longitude, at: state.recordedAt.getTime(), acc: state.accuracyMeters ?? 0 }
+          : null;
+      // The last reading flagged as an impossible jump: if the next one agrees with it, the jump was real
+      let jumped: Ref | null = null;
+      const impossible = (from: Ref, p: { latitude: number; longitude: number; at: Date; accuracyMeters: number }) => {
+        const dt = (p.at.getTime() - from.at) / 1000;
+        if (dt <= 0) return false;
+        const d = haversineMeters(from.lat, from.lng, p.latitude, p.longitude);
+        // Allow for the accuracy of both readings before calling a jump impossible
+        return (d - p.accuracyMeters - from.acc) / dt > LI_BOUNDS.impossibleSpeedMps;
+      };
+      const rows = inSchedule.map((p) => {
+        const flags: string[] = [];
+        if (p.accuracyMeters > config.maxAccuracyMeters) flags.push('LOW_ACCURACY');
+        if (p.isMocked) flags.push('MOCKED');
+        if (now.getTime() - p.at.getTime() > 120_000) flags.push('BUFFERED');
+        const here: Ref = { lat: p.latitude, lng: p.longitude, at: p.at.getTime(), acc: p.accuracyMeters };
+        if (prev && p.at.getTime() > prev.at && impossible(prev, p)) {
+          if (jumped && !impossible(jumped, p)) {
+            // Two consistent readings after a jump: re-anchor on the new position
+            prev = here;
+            jumped = null;
+          } else {
+            flags.push('IMPOSSIBLE_SPEED');
+            jumped = here;
+          }
+        } else if (!flags.includes('LOW_ACCURACY')) {
           prev = here;
           jumped = null;
-        } else {
-          flags.push('IMPOSSIBLE_SPEED');
-          jumped = here;
         }
-      } else if (!flags.includes('LOW_ACCURACY')) {
-        prev = here;
-        jumped = null;
-      }
-      return {
-        workspaceId,
-        userId,
-        clientPointId: p.clientPointId,
-        recordedAt: p.at,
-        receivedAt: now,
-        latitude: p.latitude,
-        longitude: p.longitude,
-        accuracyMeters: p.accuracyMeters,
-        altitude: num(p.altitude),
-        speedMps: num(p.speedMps, 0, 150),
-        headingDeg: num(p.headingDeg, 0, 360),
-        batteryPct: p.batteryPct == null ? null : Math.round(Math.max(0, Math.min(100, Number(p.batteryPct)))) || null,
-        isCharging: typeof p.isCharging === 'boolean' ? p.isCharging : null,
-        source: p.source,
-        isMocked: !!p.isMocked,
-        flags: flags.length ? flags.join(',') : null,
-        deviceId: batch.deviceId ? String(batch.deviceId).slice(0, 100) : null,
-        policyId: decision.policy!.id,
-      };
-    });
-
-    // 4. Insert; retries of the same reading are dropped by the unique key
-    const created = await this.prisma.locationPoint.createMany({ data: rows, skipDuplicates: true });
-    result.accepted = created.count;
-    result.duplicates = rows.length - created.count;
-    result.settledClientPointIds.push(...rows.map((r) => r.clientPointId));
-
-    if (created.count > 0) {
-      const stored = await this.prisma.locationPoint.findMany({
-        where: { workspaceId, userId, clientPointId: { in: rows.map((r) => r.clientPointId) } },
-        orderBy: { recordedAt: 'asc' },
+        return {
+          workspaceId,
+          userId,
+          clientPointId: p.clientPointId,
+          recordedAt: p.at,
+          receivedAt: now,
+          latitude: p.latitude,
+          longitude: p.longitude,
+          accuracyMeters: p.accuracyMeters,
+          altitude: num(p.altitude),
+          speedMps: num(p.speedMps, 0, 150),
+          headingDeg: num(p.headingDeg, 0, 360),
+          batteryPct: p.batteryPct == null ? null : Math.round(Math.max(0, Math.min(100, Number(p.batteryPct)))) || null,
+          isCharging: typeof p.isCharging === 'boolean' ? p.isCharging : null,
+          source: p.source,
+          isMocked: !!p.isMocked,
+          flags: flags.length ? flags.join(',') : null,
+          deviceId: batch.deviceId ? String(batch.deviceId).slice(0, 100) : null,
+          policyId: decision.policy!.id,
+        };
       });
-      const fresh = stored.filter((p) => !state?.recordedAt || p.recordedAt > state.recordedAt);
-      await this.updateState(workspaceId, userId, state, fresh, config, batch, now);
-      if (fresh.length) {
-        await this.geofence
-          .process(workspaceId, userId, fresh, config)
-          .catch((e) => this.logger.warn(`Geofence evaluation failed: ${e?.message}`));
+
+      const created = await db.locationPoint.createMany({ data: rows, skipDuplicates: true });
+      result.accepted = created.count;
+      result.duplicates = rows.length - created.count;
+      result.settledClientPointIds.push(...rows.map((r) => r.clientPointId));
+
+      let sideEffects: Array<() => Promise<void>> = [];
+      if (created.count > 0) {
+        const stored = await db.locationPoint.findMany({
+          where: { workspaceId, userId, clientPointId: { in: rows.map((r) => r.clientPointId) } },
+          orderBy: { recordedAt: 'asc' },
+        });
+        const fresh = stored.filter((p) => !state?.recordedAt || p.recordedAt > state.recordedAt);
+        await this.updateState(workspaceId, userId, state, fresh, config, batch, now, db);
+        if (fresh.length) {
+          sideEffects = await this.geofence
+            .processInTx(db, workspaceId, userId, fresh, config)
+            .catch((e) => {
+              this.logger.warn(`Geofence evaluation failed: ${e?.message}`);
+              return [];
+            });
+        }
+      } else {
+        await this.touchSync(workspaceId, userId, batch, now, db);
       }
+      return { createdCount: created.count, sideEffects };
+    };
+
+    const persisted =
+      typeof (this.prisma as any).$transaction === 'function'
+        ? await this.prisma.$transaction(async (tx) => {
+            if (typeof (tx as any).$executeRaw === 'function') {
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('li:ingest'), hashtext(${`${workspaceId}:${userId}`}))`;
+            }
+            return persistBatch(tx);
+          })
+        : await persistBatch(this.prisma);
+
+    if (persisted.sideEffects.length) {
+      await this.geofence.flushSideEffects(persisted.sideEffects);
+    }
+    if (persisted.createdCount > 0) {
       this.signalLive(workspaceId, userId);
-    } else {
-      await this.touchSync(workspaceId, userId, batch, now);
     }
     return result;
   }
@@ -271,11 +294,12 @@ export class LocationIngestService {
     config: { stopRadiusMeters: number },
     batch: IngestBatch,
     now: Date,
+    db: Prisma.TransactionClient | PrismaService = this.prisma,
   ): Promise<void> {
     // The live position never moves to a reading flagged as an impossible jump
     const usable = fresh.filter((p) => !/IMPOSSIBLE_SPEED/.test(p.flags || ''));
     const latest = usable[usable.length - 1];
-    if (!latest) return this.touchSync(workspaceId, userId, batch, now);
+    if (!latest) return this.touchSync(workspaceId, userId, batch, now, db);
     // Moving when the device reports speed, or the person moved beyond the stop radius in the last 10 minutes
     const windowStart = latest.recordedAt.getTime() - 600_000;
     const recent = usable.filter((p) => p.recordedAt.getTime() >= windowStart);
@@ -307,15 +331,21 @@ export class LocationIngestService {
       deviceStatus: 'OK',
       deviceStatusAt: now,
     };
-    await this.prisma.locationTrackerState.upsert({
+    await db.locationTrackerState.upsert({
       where: { workspaceId_userId: { workspaceId, userId } },
       create: { workspaceId, userId, ...data },
       update: data,
     });
   }
 
-  private async touchSync(workspaceId: string, userId: string, batch: IngestBatch, now: Date) {
-    await this.prisma.locationTrackerState.upsert({
+  private async touchSync(
+    workspaceId: string,
+    userId: string,
+    batch: IngestBatch,
+    now: Date,
+    db: Prisma.TransactionClient | PrismaService = this.prisma,
+  ) {
+    await db.locationTrackerState.upsert({
       where: { workspaceId_userId: { workspaceId, userId } },
       create: { workspaceId, userId, lastSyncAt: now, devicePlatform: batch.devicePlatform ?? null },
       update: { lastSyncAt: now },

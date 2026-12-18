@@ -21,8 +21,19 @@ import { NotificationsService } from '../../notifications/services/notifications
 import { ProjectAccessService } from '../../projects/services/project-access.service';
 import { ProjectProgressService } from '../../projects/services/project-progress.service';
 import { TaskCompletionEngineService } from '../../tasks/services/task-completion-engine.service';
-import { assertTaskReadable, isTaskEligibleForReadScope, resolveTaskReadContext, taskReadScopeWhere } from '../../tasks/services/task-read-policy.helper';
+import {
+  assertTaskReadable,
+  isTaskEligibleForReadScope,
+  readableTaskWhere,
+  resolveTaskReadContext,
+} from '../../tasks/services/task-read-policy.helper';
 import { assertTaskReferencesInWorkspace } from '../../tasks/services/task-reference-policy.helper';
+import {
+  FORBIDDEN_TASK_LINK_ENTITY_TYPES,
+  isBlockedFilename,
+  isDangerousMimeType,
+  normalizeAndValidateStorageKey,
+} from '../../integrations/file-security.util';
 import {
   CreateChecklistDto,
   CreateChecklistItemDto,
@@ -108,7 +119,63 @@ export class ChecklistsService {
   }
 
   private async lockItem(tx: Prisma.TransactionClient, itemId: string): Promise<void> {
-    await tx.$queryRaw`SELECT id FROM checklist_items WHERE id = ${itemId} FOR UPDATE`;
+    if (typeof (tx as any).$queryRaw === 'function') {
+      await tx.$queryRaw`SELECT id FROM checklist_items WHERE id = ${itemId} FOR UPDATE`;
+    }
+  }
+
+  private async lockChecklist(tx: Prisma.TransactionClient, checklistId: string): Promise<void> {
+    if (typeof (tx as any).$queryRaw === 'function') {
+      await tx.$queryRaw`SELECT id FROM checklists WHERE id = ${checklistId} FOR UPDATE`;
+    }
+  }
+
+  private async runChecklistTx<T>(
+    externalDb: any | undefined,
+    fn: (tx: any) => Promise<T>,
+  ): Promise<T> {
+    if (externalDb) return fn(externalDb);
+    if (typeof this.prisma.$transaction === 'function') {
+      return this.prisma.$transaction((tx) => fn(tx));
+    }
+    return fn(this.prisma);
+  }
+
+  /**
+   * The task as a reviewer of one of its items sees it: the item's current assignee counts as one of its people, so a
+   * manager reviews work assigned to their team even when the task's own people are outside it. Everything else that
+   * decides access (project, department, parent task) is loaded as the read policy would load it.
+   */
+  private async withItemAssignee<T extends { id?: string }>(
+    task: T,
+    item: { assignedUserId?: string | null } | undefined,
+  ): Promise<T> {
+    const assignee: string | null | undefined = item?.assignedUserId;
+    if (!assignee || !task?.id || typeof this.prisma.task?.findUnique !== 'function') return task;
+    if (this.devStore?.isDevModeActive() && this.devStore.tasks.has(task.id)) return task;
+    const people = {
+      assignments: { select: { userId: true } },
+      watchers: { select: { userId: true } },
+      departments: { select: { departmentId: true } },
+    };
+    const loaded = await this.prisma.task.findUnique({
+      where: { id: task.id },
+      select: {
+        ...people,
+        parentTask: {
+          select: {
+            id: true,
+            projectId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            ...people,
+          },
+        },
+      },
+    });
+    if (!loaded) return task;
+    return { ...task, ...loaded, assignments: [...loaded.assignments, { userId: assignee }] } as T;
   }
 
   /** Seeing a task is not enough to review it: one of the permissions to review has to reach it as well. */
@@ -253,12 +320,17 @@ export class ChecklistsService {
     }
 
     if (resolvedTask) {
+      // Decision of 15 Dec: a review follows the item's current assignee as well as the task's people
+      const reviewing = mode === 'review' || mode === 'approve';
+      const seen = reviewing
+        ? await this.withItemAssignee(resolvedTask, context?.item)
+        : resolvedTask;
       await assertTaskReadable(
         { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
         userId,
-        resolvedTask,
+        seen,
       );
-      if (mode === 'review' || mode === 'approve') await this.assertReviewScope(userId, resolvedTask);
+      if (reviewing) await this.assertReviewScope(userId, seen);
     } else if (projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, projectId, 'view');
     }
@@ -275,47 +347,61 @@ export class ChecklistsService {
     action: string,
     metadata?: Record<string, any>,
     bumpTaskVersion = true,
+    db?: any,
   ) {
+    const client = db || this.prisma;
     if (bumpTaskVersion) {
       const devTask = this.devStore?.tasks.get(taskId);
       if (devTask) {
         devTask.version = (devTask.version || 1) + 1;
         devTask.updatedAt = new Date();
       } else {
-        await this.prisma.task
-          .update({
-            where: { id: taskId },
-            data: { version: { increment: 1 } },
-          })
-          .catch(() => null);
+        const upd = client.task.update({
+          where: { id: taskId },
+          data: { version: { increment: 1 } },
+        });
+        if (db) await upd;
+        else await upd.catch(() => null);
       }
     }
 
     if (metadata?.activityType) {
-      await this.recordActivity(workspaceId, taskId, userId, metadata.activityType, {
-        changedField: metadata.changedField,
-        previousValue: metadata.previousValue,
-        newValue: metadata.newValue,
-        extra: metadata,
-      });
+      await this.recordActivity(
+        workspaceId,
+        taskId,
+        userId,
+        metadata.activityType,
+        {
+          changedField: metadata.changedField,
+          previousValue: metadata.previousValue,
+          newValue: metadata.newValue,
+          extra: metadata,
+        },
+        db,
+      );
     }
 
-    await this.outboxService
-      ?.recordEvent({
-        eventType: 'task.checklist.updated',
-        workspaceId,
-        resourceType: 'task',
-        resourceId: taskId,
-        resourceVersion: this.devStore?.tasks.get(taskId)?.version || 1,
-        data: {
-          taskId,
+    if (this.outboxService) {
+      const ev = this.outboxService.recordEvent(
+        {
+          eventType: 'task.checklist.updated',
           workspaceId,
-          actorId: userId,
-          action,
-          ...(metadata || {}),
+          resourceType: 'task',
+          resourceId: taskId,
+          resourceVersion: this.devStore?.tasks.get(taskId)?.version || 1,
+          data: {
+            taskId,
+            workspaceId,
+            actorId: userId,
+            action,
+            ...(metadata || {}),
+          },
         },
-      })
-      .catch(() => null);
+        db || undefined,
+      );
+      if (db) await ev;
+      else await ev.catch(() => null);
+    }
   }
 
   private async recordActivity(
@@ -329,6 +415,7 @@ export class ChecklistsService {
       newValue?: string | null;
       extra?: Record<string, any>;
     } = {},
+    db?: any,
   ) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
@@ -351,20 +438,21 @@ export class ChecklistsService {
       return;
     }
 
-    await this.prisma.taskActivity
-      .create({
-        data: {
-          workspaceId,
-          taskId,
-          actorId,
-          activityType,
-          changedField: details.changedField || null,
-          previousValue: details.previousValue ?? null,
-          newValue: details.newValue ?? null,
-          metadata: details.extra ? JSON.stringify(details.extra) : null,
-        },
-      })
-      .catch(() => null);
+    const client = db || this.prisma;
+    const createOp = client.taskActivity.create({
+      data: {
+        workspaceId,
+        taskId,
+        actorId,
+        activityType,
+        changedField: details.changedField || null,
+        previousValue: details.previousValue ?? null,
+        newValue: details.newValue ?? null,
+        metadata: details.extra ? JSON.stringify(details.extra) : null,
+      },
+    });
+    if (db) await createOp;
+    else await createOp.catch(() => null);
   }
 
   private findDevChecklistById(checklistId: string): { task: any; checklist: any } | null {
@@ -388,7 +476,7 @@ export class ChecklistsService {
     return null;
   }
 
-  private async updateTaskProgressIfChecklistBased(taskId: string) {
+  private async updateTaskProgressIfChecklistBased(taskId: string, db?: any) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
       const allItems = (devTask.checklists || [])
@@ -407,7 +495,8 @@ export class ChecklistsService {
       return;
     }
 
-    const task = await this.prisma.task.findUnique({
+    const client = db || this.prisma;
+    const task = await client.task.findUnique({
       where: { id: taskId },
       select: { id: true, projectId: true, progressStrategy: true },
     });
@@ -415,24 +504,24 @@ export class ChecklistsService {
     if (!task) return;
 
     if (task.progressStrategy === 'CHECKLIST_BASED') {
-      const checklists = await this.prisma.checklist.findMany({
+      const checklists = await client.checklist.findMany({
         where: { taskId },
         include: { items: true },
       });
 
-      const allItems = checklists.flatMap((c) => c.items).filter((i: any) => !i.isArchived);
+      const allItems = checklists.flatMap((c: any) => c.items).filter((i: any) => !i.isArchived);
       const progress =
         allItems.length === 0
           ? 0
-          : Math.round((allItems.filter((i) => i.isCompleted).length / allItems.length) * 100);
+          : Math.round((allItems.filter((i: any) => i.isCompleted).length / allItems.length) * 100);
 
-      await this.prisma.task.update({
+      await client.task.update({
         where: { id: taskId },
         data: { progress },
       });
     }
 
-    if (task.projectId) {
+    if (!db && task.projectId) {
       await this.projectProgress?.recalculateProjectProgress(task.projectId).catch(() => null);
     }
   }
@@ -474,6 +563,67 @@ export class ChecklistsService {
     return Boolean(item.approvalRequired);
   }
 
+  /**
+   * Verifies that any storageKey submitted in a PostgreSQL checklist proof resolves to an authorized,
+   * non-expired asset in the same workspace (or an attachment on the owning task) rather than a fabricated key.
+   */
+  private async assertPrismaChecklistProofStorageAuthorized(
+    userId: string,
+    workspaceId: string,
+    taskId: string | null,
+    attachments?: Array<{ storageKey?: string | null; fileName?: string; mimeType?: string }>,
+  ): Promise<void> {
+    if (!attachments?.length) return;
+    if (this.devStore?.isDevModeActive()) return;
+
+    for (const att of attachments) {
+      if (!att.storageKey) {
+        throw new ForbiddenException({
+          code: 'STORAGE_KEY_FORBIDDEN',
+          message: 'Checklist proof attachment requires a valid uploaded storage reference.',
+        });
+      }
+      const key = normalizeAndValidateStorageKey(att.storageKey);
+
+      if (taskId && typeof (this.prisma as any).taskAttachment?.findFirst === 'function') {
+        const taskAtt = await this.prisma.taskAttachment
+          .findFirst({ where: { workspaceId, taskId, storageKey: key, deletedAt: null }, select: { id: true } })
+          .catch(() => null);
+        if (taskAtt) continue;
+      }
+
+      if (typeof (this.prisma as any).storedFileAsset?.findFirst === 'function') {
+        const asset = await (this.prisma as any).storedFileAsset
+          .findFirst({ where: { workspaceId, storageKey: key, deletedAt: null } })
+          .catch(() => null);
+        if (asset) {
+          if (asset.expiresAt && new Date(asset.expiresAt).getTime() <= Date.now()) {
+            throw new ForbiddenException({
+              code: 'FILE_ASSET_EXPIRED',
+              message: 'Checklist proof attachment reference has expired.',
+            });
+          }
+          const kind = String(asset.entityType || '').toUpperCase();
+          if (FORBIDDEN_TASK_LINK_ENTITY_TYPES.has(kind)) {
+            throw new ForbiddenException({
+              code: 'STORAGE_KEY_FORBIDDEN',
+              message: 'Protected workspace assets cannot be linked as checklist proofs.',
+            });
+          }
+          if (kind === 'GENERAL' && asset.ownerUserId === userId) continue;
+          if (taskId && (kind === 'TASK_ATTACHMENT' || kind === 'TASK_PROOF') && asset.entityId === taskId) {
+            continue;
+          }
+        }
+      }
+
+      throw new ForbiddenException({
+        code: 'STORAGE_KEY_FORBIDDEN',
+        message: 'Checklist proof attachment does not belong to an authorized workspace upload or task.',
+      });
+    }
+  }
+
   private validateProofSubmissionPayload(
     requiredType: string,
     payload: SubmitChecklistProofDto | undefined,
@@ -489,6 +639,22 @@ export class ChecklistsService {
 
     const attachments = payload.attachments || [];
     for (const att of attachments) {
+      if (isBlockedFilename(att.fileName) || isDangerousMimeType(att.mimeType)) {
+        throw new BadRequestException({
+          code: 'DISALLOWED_FILE_TYPE',
+          message: `Proof attachment "${att.fileName}" has a blocked extension or content type.`,
+        });
+      }
+      if (att.storageKey) {
+        try {
+          normalizeAndValidateStorageKey(att.storageKey);
+        } catch {
+          throw new ForbiddenException({
+            code: 'STORAGE_KEY_FORBIDDEN',
+            message: 'Proof attachment contains an invalid storage key.',
+          });
+        }
+      }
       if (att.sizeBytes > MAX_PROOF_FILE_SIZE_BYTES || att.sizeBytes <= 0) {
         throw new BadRequestException({
           code: 'INVALID_PROOF_FILE_SIZE',
@@ -582,7 +748,7 @@ export class ChecklistsService {
   /**
    * Checks if any mandatory/unapproved checklist item blocks task completion under workspace/project policy.
    */
-  async assertNoBlockingOpenChecklists(taskId: string) {
+  async assertNoBlockingOpenChecklists(taskId: string, db?: any) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
       const policy = await this.getEffectiveChecklistPolicy(devTask);
@@ -623,7 +789,8 @@ export class ChecklistsService {
       return;
     }
 
-    const task = await this.prisma.task.findUnique({
+    const client = db || this.prisma;
+    const task = await client.task.findUnique({
       where: { id: taskId },
       select: { id: true, workspaceId: true, projectId: true, departmentId: true },
     });
@@ -632,12 +799,21 @@ export class ChecklistsService {
     const policy = await this.getEffectiveChecklistPolicy(task);
     if (!policy.checklistBlockCompletionOpen) return;
 
-    const checklists = await this.prisma.checklist.findMany({
+    const checklists = await client.checklist.findMany({
       where: { taskId },
-      include: { items: true },
+      include: {
+        items: {
+          include: {
+            submissions: {
+              orderBy: { version: 'desc' },
+              take: 1,
+            },
+          },
+        },
+      },
     });
 
-    const items = checklists.flatMap((c) => c.items).filter((i: any) => !i.isArchived);
+    const items = checklists.flatMap((c: any) => c.items).filter((i: any) => !i.isArchived);
     if (items.length === 0) return;
 
     const openOrUnapproved = items.filter((item: any) => {
@@ -647,6 +823,12 @@ export class ChecklistsService {
       }
       if (!isReq && !policy.checklistRequireApprovalItem && !policy.checklistRequireProof) return false;
       if (!item.isCompleted) return true;
+      if (item.proofRequired || policy.checklistRequireProof) {
+        const subs = item.submissions || [];
+        if (subs.length === 0 || ['REJECTED', 'CHANGES_REQUESTED'].includes(subs[0]?.status)) {
+          return true;
+        }
+      }
       const reqAppr = this.isApprovalRequiredForItem(item, policy);
       if (reqAppr && item.approvalStatus !== 'APPROVED') return true;
       return false;
@@ -825,7 +1007,7 @@ export class ChecklistsService {
   /**
    * Resets checklist completion & approval statuses cleanly when spawning a recurring task occurrence.
    */
-  async cloneChecklistsResetForOccurrence(sourceTaskId: string, targetTaskId: string) {
+  async cloneChecklistsResetForOccurrence(sourceTaskId: string, targetTaskId: string, db?: any) {
     const devSrc = this.devStore?.tasks.get(sourceTaskId);
     const devDst = this.devStore?.tasks.get(targetTaskId);
     if (devSrc && devDst && this.devStore?.isDevModeActive()) {
@@ -855,20 +1037,21 @@ export class ChecklistsService {
       return;
     }
 
-    const sourceChecklists = await this.prisma.checklist.findMany({
+    const client = db || this.prisma;
+    const sourceChecklists = await client.checklist.findMany({
       where: { taskId: sourceTaskId },
       include: { items: { orderBy: { sortOrder: 'asc' } } },
       orderBy: { sortOrder: 'asc' },
     });
 
-    const targetTask = await this.prisma.task.findUnique({
+    const targetTask = await client.task.findUnique({
       where: { id: targetTaskId },
       select: { workspaceId: true },
     });
     if (!targetTask || sourceChecklists.length === 0) return;
 
     for (const cl of sourceChecklists) {
-      const cloned = await this.prisma.checklist.create({
+      const cloned = await client.checklist.create({
         data: {
           workspaceId: targetTask.workspaceId,
           taskId: targetTaskId,
@@ -878,7 +1061,7 @@ export class ChecklistsService {
       });
       const activeItems = cl.items.filter((i: any) => !i.isArchived);
       if (activeItems.length > 0) {
-        await this.prisma.checklistItem.createMany({
+        await client.checklistItem.createMany({
           data: activeItems.map((item: any) => ({
             checklistId: cloned.id,
             title: item.title,
@@ -965,7 +1148,7 @@ export class ChecklistsService {
   /**
    * Creates a checklist on a task (optionally with initial items).
    */
-  async createChecklist(userId: string, taskId: string, dto: CreateChecklistDto) {
+  async createChecklist(userId: string, taskId: string, dto: CreateChecklistDto, db?: any) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
       await this.assertChecklistPermission(userId, devTask.workspaceId, devTask.projectId, 'edit', { task: devTask });
@@ -995,7 +1178,8 @@ export class ChecklistsService {
       return { ...created, items: created.items.map((i) => this.normalizeItemShape(i)) };
     }
 
-    const task = await this.prisma.task.findUnique({
+    const client = db || this.prisma;
+    const task = await client.task.findUnique({
       where: { id: taskId },
       select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true },
     });
@@ -1007,37 +1191,55 @@ export class ChecklistsService {
     await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit', { task });
     const policy = await this.getEffectiveChecklistPolicy(task);
 
-    const created = await this.prisma.checklist.create({
-      data: {
-        workspaceId: task.workspaceId,
+    const created = await this.runChecklistTx(db, async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId} FOR UPDATE`;
+      }
+      const row = await tx.checklist.create({
+        data: {
+          workspaceId: task.workspaceId,
+          taskId,
+          title: dto.title.trim(),
+          sortOrder: dto.sortOrder || 0,
+          ...(dto.items && dto.items.length > 0
+            ? {
+                items: {
+                  create: dto.items.map((itemDto, idx) =>
+                    this.buildPrismaItemData(itemDto, idx + 1, policy),
+                  ),
+                },
+              }
+            : {}),
+        },
+        include: {
+          items: { orderBy: { sortOrder: 'asc' } },
+        },
+      });
+
+      await this.updateTaskProgressIfChecklistBased(taskId, tx);
+      await this.emitChecklistUpdate(
+        task.workspaceId,
         taskId,
-        title: dto.title.trim(),
-        sortOrder: dto.sortOrder || 0,
-        ...(dto.items && dto.items.length > 0
-          ? {
-            items: {
-              create: dto.items.map((itemDto, idx) =>
-                this.buildPrismaItemData(itemDto, idx + 1, policy),
-              ),
-            },
-          }
-          : {}),
-      },
-      include: {
-        items: { orderBy: { sortOrder: 'asc' } },
-      },
+        userId,
+        'checklist.created',
+        {
+          activityType: 'checklist.created',
+          changedField: 'checklists',
+          newValue: row.title,
+        },
+        true,
+        tx,
+      );
+      return row;
     });
 
-    await this.updateTaskProgressIfChecklistBased(taskId);
-    await this.emitChecklistUpdate(task.workspaceId, taskId, userId, 'checklist.created', {
-      activityType: 'checklist.created',
-      changedField: 'checklists',
-      newValue: created.title,
-    });
+    if (!db && task.projectId) {
+      await this.projectProgress?.recalculateProjectProgress(task.projectId).catch(() => null);
+    }
 
     return {
       ...created,
-      items: created.items.map((i) => this.normalizeItemShape(i)),
+      items: created.items.map((i: any) => this.normalizeItemShape(i)),
     };
   }
 
@@ -1101,7 +1303,7 @@ export class ChecklistsService {
   /**
    * Updates checklist title, sort order, or syncs nested items cleanly while preserving existing IDs/history.
    */
-  async updateChecklist(userId: string, checklistId: string, dto: UpdateChecklistDto) {
+  async updateChecklist(userId: string, checklistId: string, dto: UpdateChecklistDto, db?: any) {
     const devFound = this.findDevChecklistById(checklistId);
     if (devFound && this.devStore?.isDevModeActive()) {
       const { task, checklist } = devFound;
@@ -1131,7 +1333,8 @@ export class ChecklistsService {
       };
     }
 
-    const checklist = await this.prisma.checklist.findUnique({
+    const client = db || this.prisma;
+    const checklist = await client.checklist.findUnique({
       where: { id: checklistId },
       include: { task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } } },
     });
@@ -1148,39 +1351,53 @@ export class ChecklistsService {
       { task: checklist.task },
     );
 
-    const updated = await this.prisma.checklist.update({
-      where: { id: checklistId },
-      data: {
-        ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
-        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
-      },
-      include: { items: { orderBy: { sortOrder: 'asc' } } },
-    });
+    const refreshed = await this.runChecklistTx(db, async (tx) => {
+      await this.lockChecklist(tx, checklistId);
+      const updated = await tx.checklist.update({
+        where: { id: checklistId },
+        data: {
+          ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
+          ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+        },
+        include: { items: { orderBy: { sortOrder: 'asc' } } },
+      });
 
-    if (dto.items) {
-      for (const itemDto of dto.items) {
-        if (itemDto.id) {
-          await this.updateItem(userId, itemDto.id, itemDto);
-        } else if (itemDto.title) {
-          await this.addItem(userId, checklistId, itemDto as CreateChecklistItemDto);
+      if (dto.items) {
+        for (const itemDto of dto.items) {
+          if (itemDto.id) {
+            await this.updateItem(userId, itemDto.id, itemDto, tx);
+          } else if (itemDto.title) {
+            await this.addItem(userId, checklistId, itemDto as CreateChecklistItemDto, tx);
+          }
         }
       }
-    }
 
-    await this.emitChecklistUpdate(checklist.workspaceId, checklist.taskId, userId, 'checklist.updated', {
-      activityType: dto.title && dto.title !== checklist.title ? 'checklist.renamed' : 'checklist.updated',
-      changedField: 'checklistTitle',
-      previousValue: checklist.title,
-      newValue: updated.title,
+      await this.emitChecklistUpdate(
+        checklist.workspaceId,
+        checklist.taskId,
+        userId,
+        'checklist.updated',
+        {
+          activityType: dto.title && dto.title !== checklist.title ? 'checklist.renamed' : 'checklist.updated',
+          changedField: 'checklistTitle',
+          previousValue: checklist.title,
+          newValue: updated.title,
+        },
+        true,
+        tx,
+      );
+
+      return (
+        (await tx.checklist.findUnique({
+          where: { id: checklistId },
+          include: { items: { orderBy: { sortOrder: 'asc' } } },
+        })) || updated
+      );
     });
 
-    const refreshed = await this.prisma.checklist.findUnique({
-      where: { id: checklistId },
-      include: { items: { orderBy: { sortOrder: 'asc' } } },
-    });
     return {
-      ...(refreshed || updated),
-      items: (refreshed || updated).items.map((i) => this.normalizeItemShape(i)),
+      ...refreshed,
+      items: refreshed.items.map((i: any) => this.normalizeItemShape(i)),
     };
   }
 
@@ -1211,17 +1428,25 @@ export class ChecklistsService {
     }
     await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit', { task });
 
-    await Promise.all(
-      orderedChecklistIds.map((id, index) =>
-        this.prisma.checklist.updateMany({
-          where: { id, taskId },
+    await this.runChecklistTx(undefined, async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId} FOR UPDATE`;
+      }
+      for (let index = 0; index < orderedChecklistIds.length; index++) {
+        await tx.checklist.updateMany({
+          where: { id: orderedChecklistIds[index], taskId },
           data: { sortOrder: index + 1 },
-        }),
-      ),
-    );
-
-    await this.emitChecklistUpdate(task.workspaceId, taskId, userId, 'checklists.reordered', {
-      activityType: 'checklist.reordered',
+        });
+      }
+      await this.emitChecklistUpdate(
+        task.workspaceId,
+        taskId,
+        userId,
+        'checklists.reordered',
+        { activityType: 'checklist.reordered' },
+        true,
+        tx,
+      );
     });
 
     return this.getTaskChecklists(userId, taskId);
@@ -1282,49 +1507,62 @@ export class ChecklistsService {
     }
     await this.assertChecklistPermission(userId, src.workspaceId, src.task?.projectId, 'edit', { task: src.task });
 
-    const created = await this.prisma.checklist.create({
-      data: {
-        workspaceId: src.workspaceId,
-        taskId: src.taskId,
-        title: `${src.title} (Copy)`,
-        sortOrder: (src.sortOrder || 0) + 1,
-        items: {
-          create: src.items.map((item: any) => ({
-            title: item.title,
-            instructions: item.instructions,
-            isRequired: item.isRequired !== undefined ? item.isRequired : true,
-            assignedUserId: item.assignedUserId,
-            dueDate: item.dueDate,
-            sortOrder: item.sortOrder,
-            approvalRequired: item.approvalRequired,
-            approvalStatus: item.approvalRequired ? 'PENDING' : 'NOT_REQUIRED',
-            proofRequired: item.proofRequired,
-            proofType: item.proofType,
-            proofTypes: item.proofTypes,
-            proofPrompt: item.proofPrompt,
-            attachments: item.attachments,
-          })),
+    const created = await this.runChecklistTx(undefined, async (tx) => {
+      await this.lockChecklist(tx, checklistId);
+      const row = await tx.checklist.create({
+        data: {
+          workspaceId: src.workspaceId,
+          taskId: src.taskId,
+          title: `${src.title} (Copy)`,
+          sortOrder: (src.sortOrder || 0) + 1,
+          items: {
+            create: src.items.map((item: any) => ({
+              title: item.title,
+              instructions: item.instructions,
+              isRequired: item.isRequired !== undefined ? item.isRequired : true,
+              assignedUserId: item.assignedUserId,
+              dueDate: item.dueDate,
+              sortOrder: item.sortOrder,
+              approvalRequired: item.approvalRequired,
+              approvalStatus: item.approvalRequired ? 'PENDING' : 'NOT_REQUIRED',
+              proofRequired: item.proofRequired,
+              proofType: item.proofType,
+              proofTypes: item.proofTypes,
+              proofPrompt: item.proofPrompt,
+              attachments: item.attachments,
+            })),
+          },
         },
-      },
-      include: { items: { orderBy: { sortOrder: 'asc' } } },
+        include: { items: { orderBy: { sortOrder: 'asc' } } },
+      });
+
+      await this.updateTaskProgressIfChecklistBased(src.taskId, tx);
+      await this.emitChecklistUpdate(
+        src.workspaceId,
+        src.taskId,
+        userId,
+        'checklist.duplicated',
+        { activityType: 'checklist.duplicated', newValue: row.title },
+        true,
+        tx,
+      );
+      return row;
     });
 
-    await this.updateTaskProgressIfChecklistBased(src.taskId);
-    await this.emitChecklistUpdate(src.workspaceId, src.taskId, userId, 'checklist.duplicated', {
-      activityType: 'checklist.duplicated',
-      newValue: created.title,
-    });
+    if (src.task?.projectId) {
+      await this.projectProgress?.recalculateProjectProgress(src.task.projectId).catch(() => null);
+    }
 
     return {
       ...created,
-      items: created.items.map((i) => this.normalizeItemShape(i)),
+      items: created.items.map((i: any) => this.normalizeItemShape(i)),
     };
   }
 
   /**
    * Deletes a checklist and recalculates task progress if needed.
    */
-  async deleteChecklist(userId: string, checklistId: string) {
+  async deleteChecklist(userId: string, checklistId: string, db?: any) {
     const devFound = this.findDevChecklistById(checklistId);
     if (devFound && this.devStore?.isDevModeActive()) {
       const { task, checklist } = devFound;
@@ -1348,7 +1586,8 @@ export class ChecklistsService {
       return { success: true, message: 'Checklist deleted.' };
     }
 
-    const checklist = await this.prisma.checklist.findUnique({
+    const client = db || this.prisma;
+    const checklist = await client.checklist.findUnique({
       where: { id: checklistId },
       include: {
         task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } },
@@ -1371,21 +1610,112 @@ export class ChecklistsService {
       { task: checklist.task },
     );
 
-    await this.prisma.checklist.delete({ where: { id: checklistId } });
-    await this.updateTaskProgressIfChecklistBased(checklist.taskId);
-    await this.emitChecklistUpdate(checklist.workspaceId, checklist.taskId, userId, 'checklist.deleted', {
-      activityType: 'checklist.deleted',
-      changedField: 'checklists',
-      previousValue: checklist.title,
+    await this.runChecklistTx(db, async (tx) => {
+      await this.lockChecklist(tx, checklistId);
+      await tx.checklist.delete({ where: { id: checklistId } });
+      await this.updateTaskProgressIfChecklistBased(checklist.taskId, tx);
+      await this.emitChecklistUpdate(
+        checklist.workspaceId,
+        checklist.taskId,
+        userId,
+        'checklist.deleted',
+        {
+          activityType: 'checklist.deleted',
+          changedField: 'checklists',
+          previousValue: checklist.title,
+        },
+        true,
+        tx,
+      );
     });
+
+    if (!db && checklist.task?.projectId) {
+      await this.projectProgress?.recalculateProjectProgress(checklist.task.projectId).catch(() => null);
+    }
 
     return { success: true, message: 'Checklist deleted.' };
   }
 
   /**
+   * PHX-020 (phase 04): the checklists sent with a new task, checked before the task is written. The same checks as
+   * `createChecklist` and `addItem` (the task does not exist yet, so its project decides access). The result is
+   * written by `writeNewTaskChecklists` inside the task's own transaction, so the task never exists without them.
+   */
+  async prepareNewTaskChecklists(
+    userId: string,
+    task: { workspaceId: string; projectId?: string | null; departmentId?: string | null },
+    checklists: Array<{ title: string; items?: CreateChecklistItemDto[] }>,
+  ): Promise<Array<{ title: string; items: Array<Record<string, unknown>> }>> {
+    if (!checklists.length) return [];
+    await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'edit');
+    const all = checklists.flatMap((cl) => cl.items || []);
+    if (all.some((i) => i.approvalRequired || i.proofRequired)) {
+      await this.assertChecklistPermission(userId, task.workspaceId, task.projectId, 'configure');
+    }
+    const assignees = all.map((i) => i.assignedUserId).filter((id): id is string => Boolean(id));
+    if (assignees.length) {
+      await assertTaskReferencesInWorkspace(this.prisma, {
+        workspaceId: task.workspaceId,
+        checklistAssigneeIds: assignees,
+      });
+    }
+    const policy = await this.getEffectiveChecklistPolicy(task);
+    return checklists.map((cl) => ({
+      title: cl.title.trim(),
+      items: (cl.items || []).map((i) => this.buildPrismaItemData(i, i.sortOrder || 0, policy)),
+    }));
+  }
+
+  /** Writes prepared checklists inside the caller's transaction. */
+  async writeNewTaskChecklists(
+    tx: Prisma.TransactionClient,
+    workspaceId: string,
+    taskId: string,
+    prepared: Array<{ title: string; items: Array<Record<string, unknown>> }>,
+  ): Promise<void> {
+    for (const cl of prepared) {
+      const items = cl.items as unknown as Prisma.ChecklistItemCreateWithoutChecklistInput[];
+      await tx.checklist.create({
+        data: {
+          workspaceId,
+          taskId,
+          title: cl.title,
+          sortOrder: 0,
+          ...(items.length ? { items: { create: items } } : {}),
+        },
+      });
+    }
+  }
+
+  /** After the task's commit: what `createChecklist` and `addItem` did after their own writes. */
+  async afterNewTaskChecklists(
+    userId: string,
+    workspaceId: string,
+    taskId: string,
+    prepared: Array<{ title: string; items: Array<{ title?: unknown }> }>,
+  ): Promise<void> {
+    if (!prepared.length) return;
+    await this.updateTaskProgressIfChecklistBased(taskId);
+    for (const cl of prepared) {
+      await this.emitChecklistUpdate(workspaceId, taskId, userId, 'checklist.created', {
+        activityType: 'checklist.created',
+        changedField: 'checklists',
+        newValue: cl.title,
+      });
+      for (const item of cl.items) {
+        await this.emitChecklistUpdate(workspaceId, taskId, userId, 'checklist_item.added', {
+          activityType: 'checklist_item.added',
+          changedField: 'checklistItems',
+          newValue: String(item.title ?? ''),
+        });
+      }
+    }
+  }
+
+  /**
    * Adds a checklist item with optional instructions, requiredness, assignee, proof & approval rules.
    */
-  async addItem(userId: string, checklistId: string, dto: CreateChecklistItemDto) {
+  async addItem(userId: string, checklistId: string, dto: CreateChecklistItemDto, db?: any) {
     const devFound = this.findDevChecklistById(checklistId);
     if (devFound && this.devStore?.isDevModeActive()) {
       const { task, checklist } = devFound;
@@ -1410,7 +1740,8 @@ export class ChecklistsService {
       return this.normalizeItemShape(item);
     }
 
-    const checklist = await this.prisma.checklist.findUnique({
+    const client = db || this.prisma;
+    const checklist = await client.checklist.findUnique({
       where: { id: checklistId },
       include: { task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } } },
     });
@@ -1429,7 +1760,7 @@ export class ChecklistsService {
     );
 
     if (dto.assignedUserId) {
-      await assertTaskReferencesInWorkspace(this.prisma, { workspaceId: checklist.workspaceId, checklistAssigneeIds: [dto.assignedUserId] });
+      await assertTaskReferencesInWorkspace(client, { workspaceId: checklist.workspaceId, checklistAssigneeIds: [dto.assignedUserId] });
     }
 
     const policy = await this.getEffectiveChecklistPolicy(
@@ -1437,19 +1768,34 @@ export class ChecklistsService {
     );
 
     const data = this.buildPrismaItemData(dto, dto.sortOrder || 0, policy);
-    const item = await this.prisma.checklistItem.create({
-      data: {
-        checklistId,
-        ...data,
-      },
+    const item = await this.runChecklistTx(db, async (tx) => {
+      await this.lockChecklist(tx, checklistId);
+      const createdItem = await tx.checklistItem.create({
+        data: {
+          checklistId,
+          ...data,
+        },
+      });
+      await this.updateTaskProgressIfChecklistBased(checklist.taskId, tx);
+      await this.emitChecklistUpdate(
+        checklist.workspaceId,
+        checklist.taskId,
+        userId,
+        'checklist_item.added',
+        {
+          activityType: 'checklist_item.added',
+          changedField: 'checklistItems',
+          newValue: createdItem.title,
+        },
+        true,
+        tx,
+      );
+      return createdItem;
     });
 
-    await this.updateTaskProgressIfChecklistBased(checklist.taskId);
-    await this.emitChecklistUpdate(checklist.workspaceId, checklist.taskId, userId, 'checklist_item.added', {
-      activityType: 'checklist_item.added',
-      changedField: 'checklistItems',
-      newValue: item.title,
-    });
+    if (!db && checklist.task?.projectId) {
+      await this.projectProgress?.recalculateProjectProgress(checklist.task.projectId).catch(() => null);
+    }
 
     return this.normalizeItemShape(item);
   }
@@ -1488,24 +1834,29 @@ export class ChecklistsService {
       { task: checklist.task },
     );
 
-    await Promise.all(
-      orderedItemIds.map((id, index) =>
-        this.prisma.checklistItem.updateMany({
-          where: { id, checklistId },
+    const refreshed = await this.runChecklistTx(undefined, async (tx) => {
+      await this.lockChecklist(tx, checklistId);
+      for (let index = 0; index < orderedItemIds.length; index++) {
+        await tx.checklistItem.updateMany({
+          where: { id: orderedItemIds[index], checklistId },
           data: { sortOrder: index + 1 },
-        }),
-      ),
-    );
-
-    await this.emitChecklistUpdate(checklist.workspaceId, checklist.taskId, userId, 'checklist_items.reordered', {
-      activityType: 'checklist_item.reordered',
+        });
+      }
+      await this.emitChecklistUpdate(
+        checklist.workspaceId,
+        checklist.taskId,
+        userId,
+        'checklist_items.reordered',
+        { activityType: 'checklist_item.reordered' },
+        true,
+        tx,
+      );
+      return tx.checklistItem.findMany({
+        where: { checklistId, isArchived: false },
+        orderBy: { sortOrder: 'asc' },
+      });
     });
-
-    const refreshed = await this.prisma.checklistItem.findMany({
-      where: { checklistId, isArchived: false },
-      orderBy: { sortOrder: 'asc' },
-    });
-    return refreshed.map((i) => this.normalizeItemShape(i));
+    return refreshed.map((i: any) => this.normalizeItemShape(i));
   }
 
   /**
@@ -1556,30 +1907,41 @@ export class ChecklistsService {
       { task: src.checklist.task, item: src },
     );
 
-    const dup = await this.prisma.checklistItem.create({
-      data: {
-        checklistId: src.checklistId,
-        title: `${src.title} (Copy)`,
-        instructions: (src as any).instructions || null,
-        isRequired: (src as any).isRequired !== undefined ? (src as any).isRequired : true,
-        assignedUserId: src.assignedUserId,
-        dueDate: src.dueDate,
-        sortOrder: (src.sortOrder || 0) + 0.5,
-        approvalRequired: src.approvalRequired,
-        approvalStatus: src.approvalRequired ? 'PENDING' : 'NOT_REQUIRED',
-        proofRequired: src.proofRequired,
-        proofType: src.proofType,
-        proofTypes: (src as any).proofTypes || null,
-        proofPrompt: src.proofPrompt,
-        attachments: (src as any).attachments || null,
-      },
+    const dup = await this.runChecklistTx(undefined, async (tx) => {
+      await this.lockItem(tx, itemId);
+      const createdDup = await tx.checklistItem.create({
+        data: {
+          checklistId: src.checklistId,
+          title: `${src.title} (Copy)`,
+          instructions: (src as any).instructions || null,
+          isRequired: (src as any).isRequired !== undefined ? (src as any).isRequired : true,
+          assignedUserId: src.assignedUserId,
+          dueDate: src.dueDate,
+          sortOrder: (src.sortOrder || 0) + 0.5,
+          approvalRequired: src.approvalRequired,
+          approvalStatus: src.approvalRequired ? 'PENDING' : 'NOT_REQUIRED',
+          proofRequired: src.proofRequired,
+          proofType: src.proofType,
+          proofTypes: (src as any).proofTypes || null,
+          proofPrompt: src.proofPrompt,
+          attachments: (src as any).attachments || null,
+        },
+      });
+      await this.updateTaskProgressIfChecklistBased(src.checklist.taskId, tx);
+      await this.emitChecklistUpdate(
+        src.checklist.workspaceId,
+        src.checklist.taskId,
+        userId,
+        'checklist_item.duplicated',
+        { activityType: 'checklist_item.duplicated', newValue: createdDup.title },
+        true,
+        tx,
+      );
+      return createdDup;
     });
-
-    await this.updateTaskProgressIfChecklistBased(src.checklist.taskId);
-    await this.emitChecklistUpdate(src.checklist.workspaceId, src.checklist.taskId, userId, 'checklist_item.duplicated', {
-      activityType: 'checklist_item.duplicated',
-      newValue: dup.title,
-    });
+    if (src.checklist.task?.projectId) {
+      await this.projectProgress?.recalculateProjectProgress(src.checklist.task.projectId).catch(() => null);
+    }
     return this.normalizeItemShape(dup);
   }
 
@@ -1631,31 +1993,40 @@ export class ChecklistsService {
       { task: item.checklist.task, item },
     );
 
-    const updated = await this.prisma.checklistItem.update({
-      where: { id: itemId },
-      data: {
-        isArchived,
-        archivedAt: isArchived ? new Date() : null,
-      },
+    const updated = await this.runChecklistTx(undefined, async (tx) => {
+      await this.lockItem(tx, itemId);
+      const row = await tx.checklistItem.update({
+        where: { id: itemId },
+        data: {
+          isArchived,
+          archivedAt: isArchived ? new Date() : null,
+        },
+      });
+      await this.updateTaskProgressIfChecklistBased(item.checklist.taskId, tx);
+      await this.emitChecklistUpdate(
+        item.checklist.workspaceId,
+        item.checklist.taskId,
+        userId,
+        isArchived ? 'checklist_item.archived' : 'checklist_item.restored',
+        {
+          activityType: isArchived ? 'checklist_item.archived' : 'checklist_item.restored',
+          newValue: item.title,
+        },
+        true,
+        tx,
+      );
+      return row;
     });
-    await this.updateTaskProgressIfChecklistBased(item.checklist.taskId);
-    await this.emitChecklistUpdate(
-      item.checklist.workspaceId,
-      item.checklist.taskId,
-      userId,
-      isArchived ? 'checklist_item.archived' : 'checklist_item.restored',
-      {
-        activityType: isArchived ? 'checklist_item.archived' : 'checklist_item.restored',
-        newValue: item.title,
-      },
-    );
+    if (item.checklist.task?.projectId) {
+      await this.projectProgress?.recalculateProjectProgress(item.checklist.task.projectId).catch(() => null);
+    }
     return this.normalizeItemShape(updated);
   }
 
   /**
    * Submits proof/evidence for a checklist item (supports dev mode + Prisma).
    */
-  async submitItemProof(userId: string, itemId: string, dto: SubmitChecklistProofDto) {
+  async submitItemProof(userId: string, itemId: string, dto: SubmitChecklistProofDto, db?: any) {
     const devFound = this.findDevItemById(itemId);
     if (devFound && this.devStore?.isDevModeActive()) {
       const { task, item } = devFound;
@@ -1667,6 +2038,7 @@ export class ChecklistsService {
         (policy.checklistRequireProof ? policy.checklistAllowedProofTypes[0] || 'COMMENT' : 'COMMENT');
 
       this.validateProofSubmissionPayload(proofType, dto);
+
       const existingSubs = this.devStore.checklistSubmissions.get(itemId) || [];
       const requiresApproval =
         dto.submitForReview !== false && this.isApprovalRequiredForItem(item, policy);
@@ -1720,7 +2092,8 @@ export class ChecklistsService {
       };
     }
 
-    const item = await this.prisma.checklistItem.findUnique({
+    const client = db || this.prisma;
+    const item = await client.checklistItem.findUnique({
       where: { id: itemId },
       include: {
         checklist: {
@@ -1753,16 +2126,65 @@ export class ChecklistsService {
 
     this.validateProofSubmissionPayload(proofType, dto);
 
+    await this.assertPrismaChecklistProofStorageAuthorized(
+      userId,
+      item.checklist.workspaceId,
+      item.checklist.task?.id || null,
+      dto.attachments,
+    );
+
     const requiresApproval =
       dto.submitForReview !== false && this.isApprovalRequiredForItem(item, policy);
 
     // The proof and the state of its item are one change, and the item is locked so versions follow each other
-    const { submission, updatedItem } = await this.prisma.$transaction(async (tx) => {
+    const { submission, updatedItem, replayed } = await this.runChecklistTx(db, async (tx) => {
       await this.lockItem(tx, itemId);
+      // PHX-023/C10 (phase 04): who may send this proof was decided on the item as read above. If it was reassigned
+      // or its review setting changed before this lock was taken, that decision no longer holds.
+      const now = await tx.checklistItem.findUnique({
+        where: { id: itemId },
+        select: { assignedUserId: true, approvalRequired: true },
+      });
+      if (
+        !now ||
+        now.assignedUserId !== item.assignedUserId ||
+        now.approvalRequired !== item.approvalRequired
+      ) {
+        throw new ConflictException({
+          code: 'CHECKLIST_ITEM_CHANGED',
+          message:
+            'This checklist item was changed or reassigned a moment ago. Refresh and try again.',
+        });
+      }
+      // PHX-023 (phase 04): the same proof delivered again by the same person, while the newest submission still is
+      // that proof in the state it left, is the same submission: answer with it instead of adding a version.
+      // A proof sent again after a rejection or a request for changes is a new version, as before.
+      const last = await tx.checklistItemSubmission.findFirst({
+        where: { checklistItemId: itemId },
+        orderBy: { version: 'desc' },
+        include: { submittedBy: { select: { id: true, displayName: true, avatarUrl: true } } },
+      });
+      const json = (v: unknown) => (v ? JSON.stringify(v) : null);
+      const current = await tx.checklistItem.findUniqueOrThrow({ where: { id: itemId } });
+      const leftAsSubmitted = requiresApproval
+        ? current.approvalStatus === 'SUBMITTED_FOR_REVIEW'
+        : current.isCompleted;
+      if (
+        leftAsSubmitted &&
+        last &&
+        last.submittedById === userId &&
+        last.status === (requiresApproval ? 'SUBMITTED' : 'APPROVED') &&
+        last.proofType === proofType &&
+        (last.comment || null) === (dto.comment || null) &&
+        (last.proofData || null) === json(dto.proofData) &&
+        (last.attachments || null) === json(dto.attachments)
+      ) {
+        return { submission: last, updatedItem: current, replayed: true };
+      }
       const prevCount = await (tx as any).checklistItemSubmission.count({
         where: { checklistItemId: itemId },
       });
-      const submission = await (tx as any).checklistItemSubmission.create({
+      const subRow = await (tx as any).checklistItemSubmission.create({
         data: {
           workspaceId: item.checklist.workspaceId,
           checklistItemId: itemId,
@@ -1779,42 +2201,56 @@ export class ChecklistsService {
           submittedBy: { select: { id: true, displayName: true, avatarUrl: true } },
         },
       });
-      const updatedItem = await tx.checklistItem.update({
+      const itemRow = await tx.checklistItem.update({
         where: { id: itemId },
         data: requiresApproval
           ? {
-            approvalStatus: 'SUBMITTED_FOR_REVIEW',
-            isCompleted: false,
-            completedBy: userId,
-          }
+              approvalStatus: 'SUBMITTED_FOR_REVIEW',
+              isCompleted: false,
+              completedBy: userId,
+            }
           : {
-            approvalStatus: item.approvalRequired ? 'APPROVED' : 'NOT_REQUIRED',
-            isCompleted: true,
-            completedBy: userId,
-            completedAt: new Date(),
-          },
+              approvalStatus: item.approvalRequired ? 'APPROVED' : 'NOT_REQUIRED',
+              isCompleted: true,
+              completedBy: userId,
+              completedAt: new Date(),
+            },
       });
-      return { submission, updatedItem };
+      await this.updateTaskProgressIfChecklistBased(item.checklist.taskId, tx);
+      await this.emitChecklistUpdate(
+        item.checklist.workspaceId,
+        item.checklist.taskId,
+        userId,
+        'checklist_item.proof_submitted',
+        {
+          activityType: 'checklist_item.proof_submitted',
+          changedField: 'checklistProof',
+          newValue: `${item.title} (${proofType})`,
+        },
+        true,
+        tx,
+      );
+      return { submission: subRow, updatedItem: itemRow, replayed: false };
     });
-
-    await this.updateTaskProgressIfChecklistBased(item.checklist.taskId);
-
-    let autoCompletedTask = null;
-    if (!requiresApproval) {
-      autoCompletedTask = await this.checkAndApplyTaskAutoCompletion(item.checklist.taskId, userId);
+    if (replayed) {
+      return {
+        item: this.normalizeItemShape(updatedItem),
+        submission,
+        awaitingReview: requiresApproval,
+        autoCompletedTask: null,
+        replayed: true,
+      };
     }
 
-    await this.emitChecklistUpdate(
-      item.checklist.workspaceId,
-      item.checklist.taskId,
-      userId,
-      'checklist_item.proof_submitted',
-      {
-        activityType: 'checklist_item.proof_submitted',
-        changedField: 'checklistProof',
-        newValue: `${item.title} (${proofType})`,
-      },
-    );
+    let autoCompletedTask = null;
+    if (!db) {
+      if (item.checklist.task?.projectId) {
+        await this.projectProgress?.recalculateProjectProgress(item.checklist.task.projectId).catch(() => null);
+      }
+      if (!requiresApproval) {
+        autoCompletedTask = await this.checkAndApplyTaskAutoCompletion(item.checklist.taskId, userId);
+      }
+    }
 
     return {
       item: this.normalizeItemShape(updatedItem),
@@ -1919,7 +2355,12 @@ export class ChecklistsService {
     const latestSub = (item as any).submissions?.[0];
     const submitterId = latestSub?.submittedById || item.completedBy;
 
-    if (dto.decision === 'APPROVE' && submitterId === userId && !policy.checklistAllowSelfApproval) {
+    // Separation of duties: neither whoever sent the proof nor the person the item is assigned to signs it off
+    if (
+      dto.decision === 'APPROVE' &&
+      (submitterId === userId || item.assignedUserId === userId) &&
+      !policy.checklistAllowSelfApproval
+    ) {
       const ws = await this.prisma.workspace.findUnique({
         where: { id: item.checklist.workspaceId },
         select: { ownerId: true },
@@ -1944,6 +2385,7 @@ export class ChecklistsService {
 
     const outcome = isApproved ? 'APPROVED' : 'CHANGES_REQUESTED';
 
+    const assignedWhenRead = item.assignedUserId;
     // One decision per submission: of several reviews at once the first counts, and a resent one changes nothing
     const decided = await this.prisma.$transaction(async (tx) => {
       await this.lockItem(tx, itemId);
@@ -1952,6 +2394,13 @@ export class ChecklistsService {
         include: { submissions: { orderBy: { version: 'desc' }, take: 1 }, reviewer: { select: { id: true, displayName: true, avatarUrl: true } } },
       });
       const sub = current?.submissions?.[0];
+      // The review was allowed for the item as it was assigned when it was read: a reassignment since decides again
+      if (current && current.assignedUserId !== assignedWhenRead) {
+        throw new ConflictException({
+          code: 'CHECKLIST_ITEM_CHANGED',
+          message: 'This checklist item was reassigned a moment ago. Refresh and review it again.',
+        });
+      }
       const settled = sub ? sub.status !== 'SUBMITTED' : ['APPROVED', 'CHANGES_REQUESTED'].includes(current?.approvalStatus || '');
       if (!current || sub?.id !== latestSub?.id) {
         throw new ConflictException({ code: 'CHECKLIST_REVIEW_STALE', message: 'A newer submission exists. Reload the checklist.' });
@@ -2043,13 +2492,14 @@ export class ChecklistsService {
    * Updates a checklist item cleanly: separates completion/proof vs edit vs configure permissions,
    * persists all metadata fields without early-return drops, and invalidates approval on material change.
    */
-  async updateItem(userId: string, itemId: string, dto: UpdateChecklistItemDto) {
+  async updateItem(userId: string, itemId: string, dto: UpdateChecklistItemDto, db?: any) {
     const devFound = this.findDevItemById(itemId);
     if (devFound && this.devStore?.isDevModeActive()) {
       return this.updateItemInDevStore(userId, devFound, dto);
     }
 
-    const item = await this.prisma.checklistItem.findUnique({
+    const client = db || this.prisma;
+    const preItem = await client.checklistItem.findUnique({
       where: { id: itemId },
       include: {
         checklist: {
@@ -2061,7 +2511,7 @@ export class ChecklistsService {
       },
     });
 
-    if (!item) {
+    if (!preItem) {
       throw new NotFoundException({ code: 'CHECKLIST_ITEM_NOT_FOUND', message: 'Checklist item not found.' });
     }
 
@@ -2072,8 +2522,8 @@ export class ChecklistsService {
       dto.proofType !== undefined ||
       dto.proofTypes !== undefined ||
       dto.proofPrompt !== undefined ||
-      (dto.isArchived === true && ((item as any).isRequired !== false || Boolean(item.approvalRequired))) ||
-      takesFromOther(item, dto, userId);
+      (dto.isArchived === true && ((preItem as any).isRequired !== false || Boolean(preItem.approvalRequired))) ||
+      takesFromOther(preItem, dto, userId);
     const hasStructureEdit =
       dto.title !== undefined ||
       dto.instructions !== undefined ||
@@ -2087,33 +2537,32 @@ export class ChecklistsService {
     if (hasGovernanceEdit) {
       await this.assertChecklistPermission(
         userId,
-        item.checklist.workspaceId,
-        item.checklist.task?.projectId,
+        preItem.checklist.workspaceId,
+        preItem.checklist.task?.projectId,
         'configure',
-        { task: item.checklist.task, item },
+        { task: preItem.checklist.task, item: preItem },
       );
     } else if (hasStructureEdit) {
       await this.assertChecklistPermission(
         userId,
-        item.checklist.workspaceId,
-        item.checklist.task?.projectId,
+        preItem.checklist.workspaceId,
+        preItem.checklist.task?.projectId,
         'edit',
-        { task: item.checklist.task, item },
+        { task: preItem.checklist.task, item: preItem },
       );
     }
-    // A tick or proof sent along with an edit is still a tick or proof
     if (hasCompletionToggle) {
       await this.assertChecklistPermission(
         userId,
-        item.checklist.workspaceId,
-        item.checklist.task?.projectId,
+        preItem.checklist.workspaceId,
+        preItem.checklist.task?.projectId,
         'complete',
-        { task: item.checklist.task, item },
+        { task: preItem.checklist.task, item: preItem },
       );
     }
 
     const policy = await this.getEffectiveChecklistPolicy(
-      item.checklist.task || { workspaceId: item.checklist.workspaceId },
+      preItem.checklist.task || { workspaceId: preItem.checklist.workspaceId },
     );
 
     if (dto.approvalRequired === false && policy.checklistRequireApprovalItem) {
@@ -2129,207 +2578,248 @@ export class ChecklistsService {
       });
     }
 
-    if (dto.assignedUserId && dto.assignedUserId !== item.assignedUserId) {
-      await assertTaskReferencesInWorkspace(this.prisma, { workspaceId: item.checklist.workspaceId, checklistAssigneeIds: [dto.assignedUserId] });
+    if (dto.assignedUserId && dto.assignedUserId !== preItem.assignedUserId) {
+      await assertTaskReferencesInWorkspace(client, { workspaceId: preItem.checklist.workspaceId, checklistAssigneeIds: [dto.assignedUserId] });
     }
 
-    // Apply all metadata & rule updates cleanly FIRST so early completion/proof branches never drop them
-    const nextApprovalRequired =
-      dto.approvalRequired !== undefined ? dto.approvalRequired : item.approvalRequired;
-    const nextProofRequired =
-      dto.proofRequired !== undefined ? dto.proofRequired : item.proofRequired;
-    const nextProofType =
-      dto.proofType !== undefined
-        ? dto.proofType
-        : dto.proofTypes && dto.proofTypes.length > 0
-          ? dto.proofTypes[0]
-          : item.proofType;
-
-    const materialRequirementChanged =
-      (dto.title !== undefined && dto.title.trim() !== item.title) ||
-      (dto.instructions !== undefined && (dto.instructions || null) !== ((item as any).instructions || null)) ||
-      (dto.approvalRequired !== undefined && Boolean(dto.approvalRequired) !== Boolean(item.approvalRequired)) ||
-      (dto.proofRequired !== undefined && Boolean(dto.proofRequired) !== Boolean(item.proofRequired)) ||
-      (dto.proofType !== undefined && (dto.proofType || null) !== (item.proofType || null)) ||
-      (dto.proofTypes !== undefined && JSON.stringify(dto.proofTypes) !== ((item as any).proofTypes || null)) ||
-      (dto.proofPrompt !== undefined && (dto.proofPrompt || null) !== (item.proofPrompt || null));
-
-    const effectiveNextApproval = policy.checklistRequireApprovalItem ? true : Boolean(nextApprovalRequired);
-    let approvalInvalidated = false;
-
-    const updatePayload: any = {
-      ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
-      ...(dto.instructions !== undefined ? { instructions: dto.instructions } : {}),
-      ...(dto.isRequired !== undefined ? { isRequired: dto.isRequired } : {}),
-      ...(dto.assignedUserId !== undefined ? { assignedUserId: dto.assignedUserId } : {}),
-      ...(dto.dueDate !== undefined ? { dueDate: dto.dueDate ? new Date(dto.dueDate) : null } : {}),
-      ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
-      ...(dto.approvalRequired !== undefined ? { approvalRequired: dto.approvalRequired } : {}),
-      ...(dto.proofRequired !== undefined ? { proofRequired: dto.proofRequired } : {}),
-      ...(nextProofType !== item.proofType ? { proofType: nextProofType } : {}),
-      ...(dto.proofTypes !== undefined
-        ? { proofTypes: dto.proofTypes ? JSON.stringify(dto.proofTypes) : null }
-        : {}),
-      ...(dto.proofPrompt !== undefined ? { proofPrompt: dto.proofPrompt } : {}),
-      ...(dto.attachments !== undefined
-        ? { attachments: dto.attachments ? JSON.stringify(dto.attachments) : null }
-        : {}),
-      ...(dto.isArchived !== undefined
-        ? { isArchived: dto.isArchived, archivedAt: dto.isArchived ? new Date() : null }
-        : {}),
-    };
-
-    if (item.approvalStatus === 'APPROVED' && (materialRequirementChanged || dto.isCompleted === false)) {
-      approvalInvalidated = true;
-      updatePayload.approvalStatus = effectiveNextApproval ? 'PENDING' : 'NOT_REQUIRED';
-      updatePayload.reviewedById = null;
-      updatePayload.reviewedAt = null;
-      updatePayload.reviewComment = null;
-      updatePayload.rejectionReason = null;
-      updatePayload.isCompleted = dto.isCompleted === true && !effectiveNextApproval ? true : false;
-      if (!updatePayload.isCompleted) updatePayload.completedAt = null;
-    } else if (dto.approvalRequired !== undefined && !item.isCompleted) {
-      updatePayload.approvalStatus = effectiveNextApproval ? 'PENDING' : 'NOT_REQUIRED';
-    }
-
-    if (Object.keys(updatePayload).length > 0 && !dto.proofSubmission) {
-      await this.prisma.checklistItem.update({
+    const txOutcome = await this.runChecklistTx(db, async (tx) => {
+      await this.lockItem(tx, itemId);
+      const item = await tx.checklistItem.findUnique({
         where: { id: itemId },
-        data: updatePayload,
+        include: {
+          checklist: {
+            include: {
+              task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } },
+            },
+          },
+          submissions: { orderBy: { version: 'desc' }, take: 1 },
+        },
       });
-    }
+      if (!item) {
+        throw new NotFoundException({ code: 'CHECKLIST_ITEM_NOT_FOUND', message: 'Checklist item not found.' });
+      }
 
-    if (approvalInvalidated) {
-      await this.recordActivity(
+      const nextApprovalRequired =
+        dto.approvalRequired !== undefined ? dto.approvalRequired : item.approvalRequired;
+      const nextProofRequired =
+        dto.proofRequired !== undefined ? dto.proofRequired : item.proofRequired;
+      const nextProofType =
+        dto.proofType !== undefined
+          ? dto.proofType
+          : dto.proofTypes && dto.proofTypes.length > 0
+            ? dto.proofTypes[0]
+            : item.proofType;
+
+      const materialRequirementChanged =
+        (dto.title !== undefined && dto.title.trim() !== item.title) ||
+        (dto.instructions !== undefined && (dto.instructions || null) !== ((item as any).instructions || null)) ||
+        (dto.approvalRequired !== undefined && Boolean(dto.approvalRequired) !== Boolean(item.approvalRequired)) ||
+        (dto.proofRequired !== undefined && Boolean(dto.proofRequired) !== Boolean(item.proofRequired)) ||
+        (dto.proofType !== undefined && (dto.proofType || null) !== (item.proofType || null)) ||
+        (dto.proofTypes !== undefined && JSON.stringify(dto.proofTypes) !== ((item as any).proofTypes || null)) ||
+        (dto.proofPrompt !== undefined && (dto.proofPrompt || null) !== (item.proofPrompt || null));
+
+      const effectiveNextApproval = policy.checklistRequireApprovalItem ? true : Boolean(nextApprovalRequired);
+      let approvalInvalidated = false;
+
+      const updatePayload: any = {
+        ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
+        ...(dto.instructions !== undefined ? { instructions: dto.instructions } : {}),
+        ...(dto.isRequired !== undefined ? { isRequired: dto.isRequired } : {}),
+        ...(dto.assignedUserId !== undefined ? { assignedUserId: dto.assignedUserId } : {}),
+        ...(dto.dueDate !== undefined ? { dueDate: dto.dueDate ? new Date(dto.dueDate) : null } : {}),
+        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+        ...(dto.approvalRequired !== undefined ? { approvalRequired: dto.approvalRequired } : {}),
+        ...(dto.proofRequired !== undefined ? { proofRequired: dto.proofRequired } : {}),
+        ...(nextProofType !== item.proofType ? { proofType: nextProofType } : {}),
+        ...(dto.proofTypes !== undefined
+          ? { proofTypes: dto.proofTypes ? JSON.stringify(dto.proofTypes) : null }
+          : {}),
+        ...(dto.proofPrompt !== undefined ? { proofPrompt: dto.proofPrompt } : {}),
+        ...(dto.attachments !== undefined
+          ? { attachments: dto.attachments ? JSON.stringify(dto.attachments) : null }
+          : {}),
+        ...(dto.isArchived !== undefined
+          ? { isArchived: dto.isArchived, archivedAt: dto.isArchived ? new Date() : null }
+          : {}),
+      };
+
+      if (item.approvalStatus === 'APPROVED' && (materialRequirementChanged || dto.isCompleted === false)) {
+        approvalInvalidated = true;
+        updatePayload.approvalStatus = effectiveNextApproval ? 'PENDING' : 'NOT_REQUIRED';
+        updatePayload.reviewedById = null;
+        updatePayload.reviewedAt = null;
+        updatePayload.reviewComment = null;
+        updatePayload.rejectionReason = null;
+        updatePayload.isCompleted = dto.isCompleted === true && !effectiveNextApproval ? true : false;
+        if (!updatePayload.isCompleted) {
+          updatePayload.completedAt = null;
+          updatePayload.completedBy = null;
+        }
+      } else if (dto.approvalRequired !== undefined && !item.isCompleted) {
+        updatePayload.approvalStatus = effectiveNextApproval ? 'PENDING' : 'NOT_REQUIRED';
+      }
+
+      if (Object.keys(updatePayload).length > 0) {
+        await tx.checklistItem.update({
+          where: { id: itemId },
+          data: updatePayload,
+        });
+      }
+
+      if (approvalInvalidated) {
+        await this.recordActivity(
+          item.checklist.workspaceId,
+          item.checklist.taskId,
+          userId,
+          'checklist_item.approval_invalidated',
+          {
+            changedField: 'approvalStatus',
+            previousValue: 'APPROVED',
+            newValue: updatePayload.approvalStatus,
+            extra: { checklistItemId: itemId, title: updatePayload.title || item.title },
+          },
+          tx,
+        );
+      }
+
+      // Process proofSubmission even when item was already completed (matches devStore + policy)
+      if (dto.proofSubmission) {
+        const proofRes = await this.submitItemProof(userId, itemId, dto.proofSubmission, tx);
+        return { kind: 'PROOF' as const, proofRes, approvalInvalidated, item };
+      }
+
+      const togglingComplete = dto.isCompleted === true && !item.isCompleted && !approvalInvalidated;
+      const mergedItem = {
+        ...item,
+        proofRequired: nextProofRequired,
+        approvalRequired: nextApprovalRequired,
+        proofType: nextProofType,
+      };
+      const requiresProof = this.isProofRequiredForItem(mergedItem, policy);
+      const requiresApproval = this.isApprovalRequiredForItem(mergedItem, policy);
+      const proofType =
+        nextProofType ||
+        policy.checklistAllowedProofTypes[0] ||
+        'COMMENT';
+
+      if (togglingComplete) {
+        const latestSub = (item as any).submissions?.[0];
+        if (requiresProof && (!latestSub || ['REJECTED', 'CHANGES_REQUESTED'].includes(latestSub.status))) {
+          this.validateProofSubmissionPayload(proofType, undefined);
+        }
+
+        if (requiresApproval && (approvalInvalidated || item.approvalStatus !== 'APPROVED')) {
+          if (latestSub || !requiresProof) {
+            const subCount = await (tx as any).checklistItemSubmission?.count
+              ? await (tx as any).checklistItemSubmission.count({ where: { checklistItemId: itemId } })
+              : 0;
+            if (!latestSub && (tx as any).checklistItemSubmission?.create) {
+              await (tx as any).checklistItemSubmission.create({
+                data: {
+                  workspaceId: item.checklist.workspaceId,
+                  checklistItemId: itemId,
+                  taskId: item.checklist.taskId,
+                  submittedById: userId,
+                  version: subCount + 1,
+                  proofType: 'NO_PROOF',
+                  comment: 'Marked ready for review',
+                  status: 'SUBMITTED',
+                },
+              });
+            }
+
+            const updatedPending = await tx.checklistItem.update({
+              where: { id: itemId },
+              data: {
+                isCompleted: false,
+                completedBy: userId,
+                approvalStatus: 'SUBMITTED_FOR_REVIEW',
+              },
+            });
+            await this.emitChecklistUpdate(
+              item.checklist.workspaceId,
+              item.checklist.taskId,
+              userId,
+              'checklist_item.submitted_for_review',
+              undefined,
+              true,
+              tx,
+            );
+            return {
+              kind: 'AWAITING_APPROVAL' as const,
+              updatedPending,
+              approvalInvalidated,
+              item,
+            };
+          }
+        }
+      }
+
+      const isCompleted =
+        approvalInvalidated
+          ? Boolean(updatePayload.isCompleted)
+          : dto.isCompleted !== undefined
+            ? dto.isCompleted
+            : item.isCompleted;
+      const completedAt =
+        isCompleted && !item.isCompleted ? new Date() : !isCompleted ? null : item.completedAt;
+      const completedBy =
+        isCompleted && !item.isCompleted ? userId : !isCompleted ? null : item.completedBy;
+
+      const updated = await tx.checklistItem.update({
+        where: { id: itemId },
+        data: {
+          isCompleted,
+          completedAt,
+          completedBy,
+        },
+      });
+
+      await this.updateTaskProgressIfChecklistBased(item.checklist.taskId, tx);
+      await this.emitChecklistUpdate(
         item.checklist.workspaceId,
         item.checklist.taskId,
         userId,
-        'checklist_item.approval_invalidated',
+        'checklist_item.updated',
         {
-          changedField: 'approvalStatus',
-          previousValue: 'APPROVED',
-          newValue: updatePayload.approvalStatus,
-          extra: { checklistItemId: itemId, title: updatePayload.title || item.title },
+          activityType: dto.title && dto.title !== item.title ? 'checklist_item.updated' : undefined,
+          changedField: dto.title ? 'title' : 'isCompleted',
+          previousValue: dto.title ? item.title : String(item.isCompleted),
+          newValue: dto.title || String(isCompleted),
         },
+        true,
+        tx,
       );
-    }
 
-    const togglingComplete = dto.isCompleted === true && !item.isCompleted && !approvalInvalidated;
-    const mergedItem = {
-      ...item,
-      proofRequired: nextProofRequired,
-      approvalRequired: nextApprovalRequired,
-      proofType: nextProofType,
-    };
-    const requiresProof = this.isProofRequiredForItem(mergedItem, policy);
-    const requiresApproval = this.isApprovalRequiredForItem(mergedItem, policy);
-    const proofType =
-      dto.proofSubmission?.proofType ||
-      nextProofType ||
-      policy.checklistAllowedProofTypes[0] ||
-      'COMMENT';
-
-    if (togglingComplete) {
-      if (dto.proofSubmission) {
-        if (Object.keys(updatePayload).length > 0) {
-          await this.prisma.checklistItem.update({
-            where: { id: itemId },
-            data: updatePayload,
-          });
-        }
-        return this.submitItemProof(userId, itemId, dto.proofSubmission);
-      }
-
-      const latestSub = (item as any).submissions?.[0];
-      if (requiresProof && !latestSub) {
-        this.validateProofSubmissionPayload(proofType, undefined);
-      }
-
-      if (requiresApproval && (approvalInvalidated || item.approvalStatus !== 'APPROVED')) {
-        if (latestSub || !requiresProof) {
-          const subCount = await (this.prisma as any).checklistItemSubmission?.count
-            ? await (this.prisma as any).checklistItemSubmission.count({ where: { checklistItemId: itemId } })
-            : 0;
-          if (!latestSub && (this.prisma as any).checklistItemSubmission?.create) {
-            await (this.prisma as any).checklistItemSubmission.create({
-              data: {
-                workspaceId: item.checklist.workspaceId,
-                checklistItemId: itemId,
-                taskId: item.checklist.taskId,
-                submittedById: userId,
-                version: subCount + 1,
-                proofType: 'NO_PROOF',
-                comment: 'Marked ready for review',
-                status: 'SUBMITTED',
-              },
-            });
-          }
-
-          const updatedPending = await this.prisma.checklistItem.update({
-            where: { id: itemId },
-            data: {
-              isCompleted: false,
-              completedBy: userId,
-              approvalStatus: 'SUBMITTED_FOR_REVIEW',
-            },
-          });
-          await this.emitChecklistUpdate(
-            item.checklist.workspaceId,
-            item.checklist.taskId,
-            userId,
-            'checklist_item.submitted_for_review',
-          );
-          return {
-            ...this.normalizeItemShape(updatedPending),
-            awaitingApproval: true,
-            approvalInvalidated,
-          };
-        }
-      }
-    }
-
-    const isCompleted =
-      approvalInvalidated
-        ? Boolean(updatePayload.isCompleted)
-        : dto.isCompleted !== undefined
-          ? dto.isCompleted
-          : item.isCompleted;
-    const completedAt =
-      isCompleted && !item.isCompleted ? new Date() : !isCompleted ? null : item.completedAt;
-    const completedBy =
-      isCompleted && !item.isCompleted ? userId : !isCompleted ? null : item.completedBy;
-
-    const updated = await this.prisma.checklistItem.update({
-      where: { id: itemId },
-      data: {
-        isCompleted,
-        completedAt,
-        completedBy,
-      },
+      return { kind: 'UPDATED' as const, updated, isCompleted, approvalInvalidated, item };
     });
 
-    await this.updateTaskProgressIfChecklistBased(item.checklist.taskId);
-
-    if (isCompleted) {
-      await this.checkAndApplyTaskAutoCompletion(item.checklist.taskId, userId);
+    if (!db && txOutcome.item.checklist.task?.projectId) {
+      await this.projectProgress?.recalculateProjectProgress(txOutcome.item.checklist.task.projectId).catch(() => null);
     }
 
-    await this.emitChecklistUpdate(
-      item.checklist.workspaceId,
-      item.checklist.taskId,
-      userId,
-      'checklist_item.updated',
-      {
-        activityType: dto.title && dto.title !== item.title ? 'checklist_item.updated' : undefined,
-        changedField: dto.title ? 'title' : 'isCompleted',
-        previousValue: dto.title ? item.title : String(item.isCompleted),
-        newValue: dto.title || String(isCompleted),
-      },
-    );
+    if (txOutcome.kind === 'PROOF') {
+      if (!db && !txOutcome.proofRes.awaitingReview && !txOutcome.proofRes.replayed) {
+        await this.checkAndApplyTaskAutoCompletion(txOutcome.item.checklist.taskId, userId);
+      }
+      return { ...txOutcome.proofRes, approvalInvalidated: txOutcome.approvalInvalidated };
+    }
+    if (txOutcome.kind === 'AWAITING_APPROVAL') {
+      return {
+        ...this.normalizeItemShape(txOutcome.updatedPending),
+        awaitingApproval: true,
+        approvalInvalidated: txOutcome.approvalInvalidated,
+      };
+    }
+
+    if (!db && txOutcome.isCompleted) {
+      await this.checkAndApplyTaskAutoCompletion(txOutcome.item.checklist.taskId, userId);
+    }
 
     return {
-      ...this.normalizeItemShape(updated),
-      approvalInvalidated,
+      ...this.normalizeItemShape(txOutcome.updated),
+      approvalInvalidated: txOutcome.approvalInvalidated,
     };
   }
 
@@ -2564,6 +3054,7 @@ export class ChecklistsService {
       };
     }
 
+    const reach = [userId, ...(readCtx.readScope === 'TEAM' ? readCtx.teamReportUserSet : [])];
     let items: any[] = [];
     let dbOffline = false;
     try {
@@ -2577,14 +3068,13 @@ export class ChecklistsService {
               isArchived: false,
               ...(query?.projectId ? { projectId: query.projectId } : {}),
               ...(query?.departmentId ? { departmentId: query.departmentId } : {}),
-              AND: [
-                taskReadScopeWhere(readCtx, userId),
-                ...(readCtx.accessibleProjectSet
-                  ? [{ OR: [{ projectId: null }, { projectId: { in: Array.from(readCtx.accessibleProjectSet) } }] }]
-                  : []),
-              ],
             },
           },
+          // Decision of 15 Dec: items of readable tasks, and items assigned to the reader or to their team
+          OR: [
+            { checklist: { task: { AND: [readableTaskWhere(readCtx, userId)] } } },
+            { assignedUserId: { in: reach } },
+          ],
           ...(query?.status && query.status !== 'ALL' ? { approvalStatus: query.status } : {}),
           ...(query?.assigneeId ? { assignedUserId: query.assigneeId } : {}),
           ...(query?.search ? { title: { contains: query.search, mode: 'insensitive' } } : {}),
@@ -2638,17 +3128,30 @@ export class ChecklistsService {
         orderBy: [{ updatedAt: 'desc' }],
         take: 400,
       });
+      const visible = (task: unknown) =>
+        isTaskEligibleForReadScope({
+          task,
+          userId,
+          readScope: readCtx.readScope,
+          myDeptSet: readCtx.myDeptSet,
+          teamReportUserSet: readCtx.teamReportUserSet,
+          accessibleProjectSet: readCtx.accessibleProjectSet,
+          inheritedHiddenTaskSet: readCtx.inheritedHiddenTaskSet,
+        });
+      // The item's current assignee counts as one of the task's people, with every project boundary still applied:
+      // a previous assignee no longer finds it this way
       items = rawItems
-        .filter((item: any) =>
-          isTaskEligibleForReadScope({
-            task: item.checklist?.task,
-            userId,
-            readScope: readCtx.readScope,
-            myDeptSet: readCtx.myDeptSet,
-            teamReportUserSet: readCtx.teamReportUserSet,
-            accessibleProjectSet: readCtx.accessibleProjectSet,
-          }),
-        )
+        .filter((item) => {
+          const task = item.checklist?.task;
+          if (visible(task)) return true;
+          return (
+            Boolean(task && item.assignedUserId) &&
+            visible({
+              ...task,
+              assignments: [...(task.assignments || []), { userId: item.assignedUserId }],
+            })
+          );
+        })
         .slice(0, 150);
     } catch (err: any) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
@@ -2671,6 +3174,7 @@ export class ChecklistsService {
             myDeptSet: readCtx.myDeptSet,
             teamReportUserSet: readCtx.teamReportUserSet,
             accessibleProjectSet: readCtx.accessibleProjectSet,
+            inheritedHiddenTaskSet: readCtx.inheritedHiddenTaskSet,
           })
         ) {
           continue;
@@ -2727,7 +3231,7 @@ export class ChecklistsService {
   /**
    * Deletes a checklist item permanently (blocks deletion of mandatory/approval items without configure rights).
    */
-  async deleteItem(userId: string, itemId: string) {
+  async deleteItem(userId: string, itemId: string, db?: any) {
     const devFound = this.findDevItemById(itemId);
     if (devFound && this.devStore?.isDevModeActive()) {
       const { task, checklist, item } = devFound;
@@ -2749,7 +3253,8 @@ export class ChecklistsService {
       return { success: true, message: 'Checklist item deleted.' };
     }
 
-    const item = await this.prisma.checklistItem.findUnique({
+    const client = db || this.prisma;
+    const item = await client.checklistItem.findUnique({
       where: { id: itemId },
       include: {
         checklist: { include: { task: { select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true, isArchived: true } } } },
@@ -2769,19 +3274,28 @@ export class ChecklistsService {
       { task: item.checklist.task, item },
     );
 
-    await this.prisma.checklistItem.delete({ where: { id: itemId } });
-    await this.updateTaskProgressIfChecklistBased(item.checklist.taskId);
-    await this.emitChecklistUpdate(
-      item.checklist.workspaceId,
-      item.checklist.taskId,
-      userId,
-      'checklist_item.deleted',
-      {
-        activityType: 'checklist_item.deleted',
-        changedField: 'checklistItems',
-        previousValue: item.title,
-      },
-    );
+    await this.runChecklistTx(db, async (tx) => {
+      await this.lockItem(tx, itemId);
+      await tx.checklistItem.delete({ where: { id: itemId } });
+      await this.updateTaskProgressIfChecklistBased(item.checklist.taskId, tx);
+      await this.emitChecklistUpdate(
+        item.checklist.workspaceId,
+        item.checklist.taskId,
+        userId,
+        'checklist_item.deleted',
+        {
+          activityType: 'checklist_item.deleted',
+          changedField: 'checklistItems',
+          previousValue: item.title,
+        },
+        true,
+        tx,
+      );
+    });
+
+    if (!db && item.checklist.task?.projectId) {
+      await this.projectProgress?.recalculateProjectProgress(item.checklist.task.projectId).catch(() => null);
+    }
 
     return { success: true, message: 'Checklist item deleted.' };
   }

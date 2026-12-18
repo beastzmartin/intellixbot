@@ -1,0 +1,1423 @@
+[
+  {
+    "finding_id": "PHX-001",
+    "historical_aliases": [
+      "AUD-01",
+      "HIER-010"
+    ],
+    "title": "Cross-workspace task injection via duplicateTask targetTaskListId",
+    "severity": "P0",
+    "affected_modules": [
+      "Tasks"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "uncommitted_working_tree",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/src/modules/tasks/tasks.service.ts (5649-5685)"
+    ],
+    "test_references": [
+      "task-684:phoenix-tenant-isolation-postgres.e2e-spec.ts (6/6 PHX-001)"
+    ],
+    "evidence_type": "unit+pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Uncommitted working tree (PHX-N01); run PHOENIX_05 SQL #4 legacy DB check before deploy",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Commit & push working tree",
+      "Legacy SQL #4 check"
+    ]
+  },
+  {
+    "finding_id": "PHX-002",
+    "historical_aliases": [
+      "HIER-001"
+    ],
+    "title": "Private parent project leak via direct subtask ID access",
+    "severity": "P0",
+    "affected_modules": [
+      "Tasks"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774+M",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/src/modules/tasks/helpers/task-read-policy.helper.ts; backend/src/modules/tasks/tasks.service.ts (task-read-policy.helper.ts:234-240,264-305; tasks.service.ts:4441-4625)"
+    ],
+    "test_references": [
+      "task-684:phoenix-tenant-isolation-postgres.e2e-spec.ts (4/4 PHX-002)"
+    ],
+    "evidence_type": "unit+pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Partial uncommitted deltas (PHX-N01)",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Commit & push working tree"
+    ]
+  },
+  {
+    "finding_id": "PHX-003",
+    "historical_aliases": [
+      "HIER-016",
+      "DEPT-004"
+    ],
+    "title": "Department tasks and reports leak private/restricted project tasks",
+    "severity": "P0",
+    "affected_modules": [
+      "Departments"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "uncommitted_working_tree",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/src/modules/departments/departments.service.ts (1223-1365)"
+    ],
+    "test_references": [
+      "task-684:phoenix-tenant-isolation-postgres",
+      "probe_phoenix.js SIBLING_PATH_TEST"
+    ],
+    "evidence_type": "unit+pg16_e2e+live_probe",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Uncommitted working tree (PHX-N01)",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Commit & push working tree"
+    ]
+  },
+  {
+    "finding_id": "PHX-004",
+    "historical_aliases": [
+      "HIER-016"
+    ],
+    "title": "Workload endpoint aggregates tasks from PRIVATE/RESTRICTED projects",
+    "severity": "P0",
+    "affected_modules": [
+      "Workload"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "uncommitted_working_tree",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/src/modules/workload/workload.service.ts (28-56,183-217)"
+    ],
+    "test_references": [
+      "task-684:phoenix-tenant-isolation-postgres",
+      "probe_phoenix.js SIBLING_PATH_TEST"
+    ],
+    "evidence_type": "unit+pg16_e2e+live_probe",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Uncommitted working tree (PHX-N01)",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Commit & push working tree"
+    ]
+  },
+  {
+    "finding_id": "PHX-005",
+    "historical_aliases": [
+      "HIER-003"
+    ],
+    "title": "HR employee document upload/delete omit team/department scope filter",
+    "severity": "P1",
+    "affected_modules": [
+      "HR Employees",
+      "HRMS Documents",
+      "Files Assets"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "fixed_verified_pg16_uncommitted",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/hr/services/employees.service.ts",
+      "backend/src/modules/hr/controllers/hr.controller.ts",
+      "backend/src/modules/integrations/files.controller.ts",
+      "backend/src/modules/hrms/services/hrms-documents.service.ts",
+      "backend/src/modules/hrms/controllers/hrms.controller.ts"
+    ],
+    "test_references": [
+      "backend/test/unit/hrms/hr-lifecycle-part04.spec.ts (7/7)",
+      "backend/test/e2e/employee-lifecycle-part04-postgres.e2e-spec.ts (DOC-01..11, STORAGE-01..09: 6/6)",
+      "backend/test/e2e/phoenix-tenant-isolation-postgres.e2e-spec.ts (2/2 PHX-005)",
+      "backend/test/unit/phoenix-authz-policy.spec.ts",
+      "web-frontend/tests/unit/phx027-hr-lifecycle.test.ts",
+      "docs/project-phoenix/phase-06/part-04/06-PART-04-COMPLETION-REPORT.md"
+    ],
+    "evidence_type": "unit+pg16_e2e+concurrency",
+    "audited_commit": "2401b668e0d5ab87bdb42fe768022da41224a278 (+uncommitted Phase 02-06 Part 04 working tree)",
+    "remaining_risks": "Uncommitted working tree; short-lived presigned asset URLs expire at configured TTL",
+    "remediation_phase": "Phase 0 / Phase 6 Part 04",
+    "missing_prerequisites": [
+      "Commit & push working tree"
+    ],
+    "evidence_components": {
+      "employee_scope_upload_and_delete": "VERIFIED_FIXED",
+      "cross_route_hr_hrms_doc_parity": "VERIFIED_FIXED",
+      "employee_document_relationship_binding": "VERIFIED_FIXED",
+      "confidential_and_self_service_isolation": "VERIFIED_FIXED",
+      "storage_write_ordering_and_rollback": "VERIFIED_FIXED",
+      "replacement_valid_file_preservation": "VERIFIED_FIXED",
+      "concurrent_doc_delete_and_retry_safety": "VERIFIED_FIXED"
+    }
+  },
+  {
+    "finding_id": "PHX-006",
+    "historical_aliases": [
+      "DEC-368"
+    ],
+    "title": "Unvalidated foreign relation IDs across tasks and task settings",
+    "severity": "P1",
+    "affected_modules": [
+      "Tasks & Task Settings"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774+M",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/tasks/tasks.service.ts; backend/src/modules/task-settings/task-settings.service.ts (tasks.service.ts:859-860,912,955-995,3620-3669; task-settings.service.ts:424-451)"
+    ],
+    "test_references": [
+      "task-684:phoenix-tenant-isolation-postgres",
+      "task-661:task-lifecycle-approvals-postgres"
+    ],
+    "evidence_type": "unit+pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Post-commit inline checklist/dependency tail tracked in PHX-N02",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Commit & push working tree"
+    ]
+  },
+  {
+    "finding_id": "PHX-007",
+    "historical_aliases": [
+      "SEC-005",
+      "HIER-001"
+    ],
+    "title": "Global search leaks projectId:null lists and internal task attachments",
+    "severity": "P1",
+    "affected_modules": [
+      "Search / Productivity Views"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "uncommitted_working_tree",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/productivity-views/productivity-views.service.ts (570-580,672-685)"
+    ],
+    "test_references": [
+      "task-684:phoenix-tenant-isolation-postgres (PHX-007)"
+    ],
+    "evidence_type": "pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Uncommitted working tree",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Commit & push working tree"
+    ]
+  },
+  {
+    "finding_id": "PHX-008",
+    "historical_aliases": [
+      "HIER-002"
+    ],
+    "title": "Activity CSV export lacks PII export permission, includes phone/email, and lacks CSV formula escaping",
+    "severity": "P1",
+    "affected_modules": [
+      "Activity Feed"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "uncommitted_working_tree",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/activity-feed/activity-feed.service.ts (952-1023,1055)"
+    ],
+    "test_references": [
+      "task-684:phoenix-tenant-isolation-postgres (PHX-008)"
+    ],
+    "evidence_type": "pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Uncommitted working tree",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Commit & push working tree"
+    ]
+  },
+  {
+    "finding_id": "PHX-009",
+    "historical_aliases": [
+      "DEC-368"
+    ],
+    "title": "Time tracking list omits task scope and entries remain mutable post-approval",
+    "severity": "P1",
+    "affected_modules": [
+      "Time Tracking"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774+M",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/tasks/time-tracking.service.ts (655-657,801-832,928-941)"
+    ],
+    "test_references": [
+      "task-684:phoenix-tenant-isolation-postgres (PHX-009)",
+      "phoenix-scope-postgres (517e9e4)",
+      "attendance-adjustments-time-part02-postgres (13/13)",
+      "attendance-final-reconciliation-part04-postgres §46 (1/1)"
+    ],
+    "evidence_type": "pg16_e2e",
+    "audited_commit": "2401b66 (+uncommitted Phase 02-05 working tree)",
+    "remaining_risks": "Commit & push working tree",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Commit & push working tree"
+    ]
+  },
+  {
+    "finding_id": "PHX-010",
+    "historical_aliases": [
+      "DEC-368"
+    ],
+    "title": "Personal task template deletion lacks creator ownership check",
+    "severity": "P1",
+    "affected_modules": [
+      "Task Templates"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774+M",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/tasks/task-unified.service.ts (707-722)"
+    ],
+    "test_references": [
+      "task-684:phoenix-tenant-isolation-postgres (PHX-010)"
+    ],
+    "evidence_type": "pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Commit & push working tree",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Commit & push working tree"
+    ]
+  },
+  {
+    "finding_id": "PHX-011",
+    "historical_aliases": [],
+    "title": "Global cross-tenant Google Maps quota counter causes noisy-neighbor DoS",
+    "severity": "P2",
+    "affected_modules": [
+      "Location Intelligence"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "current_disposition": "VERIFIED_FIXED",
+    "working_tree_state": "uncommitted_working_tree",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/location-intelligence/services/location-google.service.ts",
+      "backend/src/modules/location-intelligence/services/location-quota.service.ts",
+      "backend/src/modules/location-intelligence/services/location-geocoding.service.ts",
+      "backend/src/modules/location-intelligence/services/location-platform.service.ts"
+    ],
+    "test_references": [
+      "backend/test/e2e/phx011-location-quotas-privacy-postgres.e2e-spec.ts (9/9 PASS)",
+      "backend/test/e2e/phoenix-tenant-isolation-postgres.e2e-spec.ts (4/4 PHX-011 PASS)",
+      "backend/test/unit/location-intelligence-google.spec.ts (PASS)",
+      "backend/test/unit/phoenix-authz-policy.spec.ts (PASS)"
+    ],
+    "evidence_type": "unit+pg16_e2e+concurrency",
+    "audited_commit": "2401b668e0d5ab87bdb42fe768022da41224a278 (+uncommitted Phase 02-07 Part 1 working tree)",
+    "evidence": "docs/project-phoenix/phase-07/part-01/01-MAPS-QUOTA-ISOLATION-AND-BILLING-ACCOUNTING.md",
+    "evidence_components": {
+      "workspace_quota_isolation": "VERIFIED_IN_PG16 (wsA vs wsB)",
+      "shared_places_pool": "VERIFIED_IN_PG16 (PLACES_AUTOCOMPLETE + PLACE_DETAILS)",
+      "global_ceiling_and_ws_rollback": "VERIFIED_IN_PG16 (PLATFORM_LIMIT rolls back workspace count)",
+      "multi_instance_advisory_locks": "VERIFIED_IN_PG16 (dual-instance parallel CT-Q01..10)",
+      "daily_utc_and_monday_rollover": "VERIFIED_IN_PG16",
+      "zero_cost_cache_hits": "VERIFIED_IN_PG16 (reverse + estimatedRoutes)",
+      "failed_provider_accounting": "VERIFIED_IN_PG16 (failures++ without retry spend)",
+      "fail_closed_counter_outage": "VERIFIED_IN_PG16 (GOOGLE_USAGE_UNAVAILABLE / QUOTA_UNAVAILABLE)",
+      "zero_vs_null_25pct_allowance": "VERIFIED_IN_UNIT_AND_PG16",
+      "authorized_ws_resolution_and_admin_usage": "VERIFIED_IN_PG16 (403 non-admin + per-ws usage())"
+    },
+    "remaining_risks": "Requires uncommitted migration 20270125000000_phx011_workspace_map_allowance committed & deployed; MAP_LOAD browser JS remains log-only by approved Phase 02 policy",
+    "remediation_phase": "Phase 02 / Phase 07 Part 01",
+    "missing_prerequisites": [
+      "Commit working tree & migration 20270125000000",
+      "prisma migrate deploy"
+    ]
+  },
+  {
+    "finding_id": "PHX-012",
+    "historical_aliases": [
+      "AUD-04"
+    ],
+    "title": "Global throttle TTL configured as 60 ms instead of 60000 ms",
+    "severity": "P0",
+    "affected_modules": [
+      "Security / Rate Limiting"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/src/config/app.config.ts; backend/src/app.module.ts; backend/src/config/env.validation.ts; backend/.env.example (app.config.ts:17; app.module.ts:79; env.validation.ts:60; .env.example:18)"
+    ],
+    "test_references": [
+      "backend:runtime-and-throttle.spec.ts (517e9e4)",
+      "app.config.ts:17-19",
+      "env.validation.ts:60-64"
+    ],
+    "evidence_type": "source+unit",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Verify prod .env THROTTLE_TTL in seconds (1-3600) and monitor Cloudflare IP 429s",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Prod env check",
+      "CF IP header verification"
+    ]
+  },
+  {
+    "finding_id": "PHX-013",
+    "historical_aliases": [
+      "SEC-001",
+      "HIER-008"
+    ],
+    "title": "Role reset/hierarchy actorRank=0 skip, org delegation scope, and missing org cache invalidation",
+    "severity": "P1",
+    "affected_modules": [
+      "RBAC & Roles"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774+M",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/roles/roles.service.ts; backend/src/modules/authorization/authorization.service.ts (roles.service.ts:116-128,202-216,669-702; authorization.service.ts:1388-1420)"
+    ],
+    "test_references": [
+      "task-685:phoenix-authz-policy & module-switch-rbac-hardening",
+      "auth-membership-permissions-postgres (517e9e4 22/22)"
+    ],
+    "evidence_type": "unit+pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Re-run auth-membership PG16 E2E on unified commit before deploy",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Unified commit E2E run"
+    ]
+  },
+  {
+    "finding_id": "PHX-014",
+    "historical_aliases": [],
+    "title": "EXTERNAL_CLIENT role omitted from restricted-scope enforcement",
+    "severity": "P1",
+    "affected_modules": [
+      "RBAC & Restricted Scope"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774+M",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/authorization/restricted-scope.service.ts; backend/src/modules/roles/roles.service.ts (restricted-scope.service.ts:4,29-42; roles.service.ts:744-756)"
+    ],
+    "test_references": [
+      "task-685:phoenix-authz-policy.spec.ts",
+      "auth-membership-permissions-postgres (517e9e4 22/22)"
+    ],
+    "evidence_type": "unit+pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Re-run full PG16 gate on unified commit",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Unified commit E2E run"
+    ]
+  },
+  {
+    "finding_id": "PHX-015",
+    "historical_aliases": [
+      "P0-4",
+      "NCC",
+      "P1-4"
+    ],
+    "title": "reactivateMember bypasses seats on SUSPENDED; convertGuestToMember skips owner/seat/override guards",
+    "severity": "P1",
+    "affected_modules": [
+      "Workspaces & Billing"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/workspaces/workspaces.service.ts (2532-2540,3049-3163)"
+    ],
+    "test_references": [
+      "auth-membership-permissions-postgres (517e9e4 22/22)",
+      "PHOENIX_05 seat race report"
+    ],
+    "evidence_type": "pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Re-run full PG16 gate on unified commit",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Unified commit E2E run"
+    ]
+  },
+  {
+    "finding_id": "PHX-016",
+    "historical_aliases": [
+      "HIER-007",
+      "HIER-011",
+      "HIER-012"
+    ],
+    "title": "Organization perm cache invalidation, suspended org check, and active invite role overwrite",
+    "severity": "P1",
+    "affected_modules": [
+      "Organizations & Invitations"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/organizations/organizations.service.ts; backend/src/modules/invitations/invitations.service.ts (organizations.service.ts:543-860; invitations.service.ts:1788-1808,1849,1913-1956)"
+    ],
+    "test_references": [
+      "auth-membership-permissions-postgres (517e9e4 22/22)"
+    ],
+    "evidence_type": "unit+pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Multi-instance Redis pub/sub eviction unverified offline (live Redis absent)",
+    "remediation_phase": "Phase 2B",
+    "missing_prerequisites": [
+      "Live Redis multi-process pub/sub E2E"
+    ]
+  },
+  {
+    "finding_id": "PHX-017",
+    "historical_aliases": [],
+    "title": "OTP resend race condition & optional Google OAuth nonce verification",
+    "severity": "P1",
+    "affected_modules": [
+      "Authentication"
+    ],
+    "platform": "Backend",
+    "verification_status": "PARTIALLY_FIXED",
+    "working_tree_state": "committed_47d2774+blocked_sdk",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/src/modules/auth/challenge.service.ts; backend/src/modules/auth/google-oauth.service.ts (challenge.service.ts:260-276; google-oauth.service.ts:267-269)"
+    ],
+    "test_references": [
+      "auth-membership-permissions-postgres (517e9e4)",
+      "PHOENIX_05 lines 77-78"
+    ],
+    "evidence_type": "pg16_e2e+source",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "OTP resend race fixed, but OTP provider docs BLOCKED (AGENTS.md) and Mobile Google Sign-In 13.3.1 lacks nonce support",
+    "remediation_phase": "Phase 2B / Phase 5",
+    "missing_prerequisites": [
+      "Owner OTP docs (FD-01)",
+      "Google Sign-In SDK upgrade"
+    ]
+  },
+  {
+    "finding_id": "PHX-018",
+    "historical_aliases": [],
+    "title": "NODE_ENV defaults to development, weakening env validation, secret-box, SSRF, and platform admin guards",
+    "severity": "P1",
+    "affected_modules": [
+      "Configuration & Security"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/src/config/env.validation.ts; backend/src/common/crypto/secret-box.service.ts; net-guard.ts; platform-admin.guard.ts (env.validation.ts:25,428-470; secret-box.service.ts:11-16; net-guard.ts:18-20; platform-admin.guard.ts:36-37)"
+    ],
+    "test_references": [
+      "env.validation.ts:23-28",
+      "net-guard.ts:19-21",
+      "runtime-and-throttle.spec.ts (517e9e4)"
+    ],
+    "evidence_type": "source+unit",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Must verify production/staging env vars set explicit NODE_ENV & strong secrets before boot",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Verify staging/prod env"
+    ]
+  },
+  {
+    "finding_id": "PHX-019",
+    "historical_aliases": [
+      "HIER-014",
+      "SEC-009"
+    ],
+    "title": "RESTRICTED project list/detail asymmetry and permanent unrevokable createdBy access",
+    "severity": "P2",
+    "affected_modules": [
+      "Projects"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774+M",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/projects/project-access.service.ts (622-634,724-753)"
+    ],
+    "test_references": [
+      "task-684",
+      "task-685:phoenix-authz-policy",
+      "phoenix-scope-postgres (517e9e4)"
+    ],
+    "evidence_type": "unit+pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Run PHOENIX_05 SQL #1 check for legacy private project creators in prod DB",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Legacy SQL #1 check"
+    ]
+  },
+  {
+    "finding_id": "PHX-020",
+    "historical_aliases": [
+      "AUD-02",
+      "AUD-08",
+      "HIER-010",
+      "F1-F13"
+    ],
+    "title": "duplicateTask bypasses approvalGate.created/assign and drops subtasks/evidence; non-atomic creation hold",
+    "severity": "P0",
+    "affected_modules": [
+      "Tasks & Approvals"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774+M",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/src/modules/tasks/tasks.service.ts (1099-1237,5660-5785)"
+    ],
+    "test_references": [
+      "task-661:task-lifecycle-approvals-postgres (18/18 PASS)"
+    ],
+    "evidence_type": "pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Commit 47d2774+M; move post-commit checklists/deps/recurrence inside tx (PHX-N02)",
+    "remediation_phase": "Phase 0 / Phase 3",
+    "missing_prerequisites": [
+      "Commit working tree",
+      "Resolve PHX-N02"
+    ]
+  },
+  {
+    "finding_id": "PHX-021",
+    "historical_aliases": [
+      "F1-F13"
+    ],
+    "title": "Assignee can disable mandatory completion proof, GPS verification, and client approval via updateTask",
+    "severity": "P0",
+    "affected_modules": [
+      "Tasks & Governance"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774+M",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/src/modules/tasks/tasks.service.ts (3620-3669)",
+      "backend/src/modules/tasks/services/task-location.service.ts"
+    ],
+    "test_references": [
+      "task-661:task-lifecycle-approvals-postgres (18/18 PASS)",
+      "backend/test/e2e/task-location-postgres.e2e-spec.ts (10/10 PASS - Phase 07 Part 01)",
+      "backend/test/e2e/completion-engine-2-postgres.e2e-spec.ts (11/11 PASS - Phase 07 Part 01)",
+      "backend/test/unit/task-location-policy.spec.ts (PASS - Phase 07 Part 01)"
+    ],
+    "evidence_type": "pg16_e2e",
+    "audited_commit": "2401b668e0d5ab87bdb42fe768022da41224a278 (+uncommitted Phase 02-07 Part 1 working tree)",
+    "remaining_risks": "Commit working tree & verify UI disables locked fields via actionCapabilities",
+    "remediation_phase": "Phase 04 / Phase 07 Part 01 Regression",
+    "missing_prerequisites": [
+      "Commit working tree"
+    ]
+  },
+  {
+    "finding_id": "PHX-022",
+    "historical_aliases": [
+      "F1-F13"
+    ],
+    "title": "Client portal decideApproval lacks terminal status lock (replayable decision)",
+    "severity": "P1",
+    "affected_modules": [
+      "Client Portal & Approvals"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774+M",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/client-portal/client-portal.service.ts (799-839)"
+    ],
+    "test_references": [
+      "task-661:task-lifecycle-approvals-postgres (18/18 PASS)"
+    ],
+    "evidence_type": "pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Commit working tree",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Commit working tree"
+    ]
+  },
+  {
+    "finding_id": "PHX-023",
+    "historical_aliases": [
+      "HIER-001"
+    ],
+    "title": "Checklists skip assignee check when !requiresApproval and listReviewQueue omits teamReportUserSet",
+    "severity": "P1",
+    "affected_modules": [
+      "Checklists"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "committed_47d2774+M",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/checklists/checklists.service.ts (1730-1744,2559-2566)"
+    ],
+    "test_references": [
+      "task-661:task-lifecycle-approvals-postgres (18/18 PASS)"
+    ],
+    "evidence_type": "pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Commit working tree",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Commit working tree"
+    ]
+  },
+  {
+    "finding_id": "PHX-024",
+    "historical_aliases": [],
+    "title": "Payslip number collision (P2002) crashes second, off-cycle, or post-reversal payroll run in same period",
+    "severity": "P0",
+    "affected_modules": [
+      "HRMS Payroll"
+    ],
+    "platform": "Backend / PostgreSQL",
+    "verification_status": "VERIFIED_FIXED",
+    "current_disposition": "VERIFIED_FIXED",
+    "working_tree_state": "fixed_verified_pg16_uncommitted",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/hrms/domain/payroll-payslip-identity.ts; backend/src/modules/hrms/services/hrms-payroll-runs.service.ts; backend/src/modules/hrms/services/hrms-audit.service.ts; backend/src/modules/hrms/services/hrms-payroll-pdf.service.ts; backend/src/modules/hrms/services/my-workplace.service.ts; backend/src/modules/hrms/services/hrms-self-service.service.ts; backend/src/modules/hrms/services/hrms-workforce-integration.service.ts; backend/src/modules/hrms/services/hrms-analytics.service.ts; backend/prisma/schema.prisma; backend/prisma/migrations/20270129000000_phx024_payslip_issuance_identity/migration.sql"
+    ],
+    "test_references": [
+      "backend/test/unit/hrms/payroll-payslip-identity-part01.spec.ts (9/9)",
+      "backend/test/e2e/payroll-payslip-identity-part01-postgres.e2e-spec.ts (PAY-01..13, CT-01..09, SEC-01..08, §31/§40/§42: 4/4)",
+      "backend/test/e2e/payroll-payslip-migration-part01-postgres.e2e-spec.ts (MIG-01..10: 1/1)",
+      "web-frontend/tests/unit/phx024-payroll-payslips.test.ts (5/5)",
+      "docs/project-phoenix/phase-06/part-01/05-PART-01-COMPLETION-REPORT.md",
+      "backend/test/e2e/employee-lifecycle-part04-postgres.e2e-spec.ts (Part 6.4 regression + §71 integrated flow)"
+    ],
+    "evidence_type": "unit+pg16_e2e+concurrency+migration_rehearsal",
+    "evidence_components": {
+      "regular_and_off_cycle_issuance_identity": "VERIFIED_FIXED",
+      "authorized_replacement_issuance": "VERIFIED_FIXED",
+      "same_run_finalization_idempotency": "VERIFIED_FIXED",
+      "concurrent_financial_effect_protection": "VERIFIED_FIXED",
+      "historical_document_stability": "VERIFIED_FIXED",
+      "employee_self_service_and_publication_visibility": "VERIFIED_FIXED",
+      "migration_compatibility": "VERIFIED_FIXED"
+    },
+    "audited_commit": "2401b668e0d5ab87bdb42fe768022da41224a278 (+uncommitted Phase 02-06 Part 01 working tree)",
+    "remaining_risks": "Uncommitted working tree; run read-only duplicate preflight SQL and apply migration 20270129000000_phx024_payslip_issuance_identity via prisma migrate deploy before deploying; PHX-025 (Part 6.2), PHX-026 (Part 6.3), PHX-027 (Part 6.4), PHX-033, and PHX-037 remain separate",
+    "remediation_phase": "Phase 6 Part 01",
+    "missing_prerequisites": [
+      "Commit & push working tree",
+      "Run read-only preflight duplicate SQL on production",
+      "Apply 20270129000000_phx024_payslip_issuance_identity via prisma migrate deploy"
+    ]
+  },
+  {
+    "finding_id": "PHX-025",
+    "historical_aliases": [],
+    "title": "Retro payroll adjustment & full run reversal bypass maker-checker separation of duties",
+    "severity": "P0",
+    "affected_modules": [
+      "HRMS Payroll"
+    ],
+    "platform": "Backend / PostgreSQL",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "fixed_verified_pg16_uncommitted",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/hrms/domain/payroll-maker-checker.ts; backend/src/modules/hrms/services/hrms-payroll-runs.service.ts; backend/src/modules/hrms/controllers/hrms-payroll.controller.ts; backend/src/modules/hrms/dto/hrms-payroll.dto.ts; backend/src/modules/hrms/dto/hrms-part10.dto.ts; backend/src/modules/hrms/services/hrms-access.service.ts; backend/src/modules/hr/services/attendance-reconciliation.service.ts; web-frontend/src/app/hrms/payroll/runs/page.tsx"
+    ],
+    "test_references": [
+      "backend/test/unit/hrms/payroll-maker-checker-part02.spec.ts (5/5)",
+      "backend/test/e2e/payroll-maker-checker-part02-postgres.e2e-spec.ts (MC-01..10, RETRO-01..08, REV-01..10, CT-01..11, FAIL-01..06, SEC-01..10, §46 A/B/C: 4/4)",
+      "backend/test/e2e/payroll-payslip-identity-part01-postgres.e2e-spec.ts (4/4) + 6 Phase 05/HRMS PG16 regression suites (40/40)",
+      "web-frontend/tests/unit/phx025-payroll-maker-checker.test.ts (4/4)",
+      "docs/project-phoenix/phase-06/part-02/05-PART-02-COMPLETION-REPORT.md",
+      "backend/test/e2e/employee-lifecycle-part04-postgres.e2e-spec.ts (Part 6.4 regression + §71 integrated flow)"
+    ],
+    "evidence_type": "unit+pg16_e2e+concurrency+failure_injection",
+    "audited_commit": "2401b668e0d5ab87bdb42fe768022da41224a278 (+uncommitted Phase 02-06 Part 02 working tree)",
+    "remaining_risks": "Uncommitted working tree; Founder decision FD-02 (single-owner SMB policy) remains unresolved governance choice and stays fail-closed in code; account identity is User.id (unlinked multi-phone accounts outside current identity model); PHX-026 (Part 6.3), PHX-005/PHX-027 (Part 6.4), PHX-033, and PHX-037 remain separate",
+    "remediation_phase": "Phase 6 Part 02",
+    "missing_prerequisites": [
+      "Commit & push working tree",
+      "Founder governance sign-off on FD-02 if single-seat SMB exception is ever desired (currently fail-closed)"
+    ],
+    "current_disposition": "VERIFIED_FIXED",
+    "evidence_components": {
+      "pending_correction_initiation": "VERIFIED_FIXED",
+      "stable_initiator_identity": "VERIFIED_FIXED",
+      "role_switch_self_approval_protection": "VERIFIED_FIXED",
+      "legitimate_independent_approval": "VERIFIED_FIXED",
+      "conflict_of_interest_enforcement": "VERIFIED_FIXED",
+      "retro_reversal_authorization": "VERIFIED_FIXED",
+      "full_payroll_reversal_authorization": "VERIFIED_FIXED",
+      "compensating_financial_effect_consistency": "VERIFIED_FIXED",
+      "concurrent_approval_protection": "VERIFIED_FIXED",
+      "historical_financial_preservation": "VERIFIED_FIXED",
+      "single_owner_policy_disposition": "VERIFIED_FIXED"
+    }
+  },
+  {
+    "finding_id": "PHX-026",
+    "historical_aliases": [
+      "AUD-03",
+      "AUD-05",
+      "AUD-06",
+      "SEC-007"
+    ],
+    "title": "Expenses, benefits, and performance bypass decideLinkedApproval, swallow errors, and allow approval races",
+    "severity": "P0",
+    "affected_modules": [
+      "HRMS Expenses/Benefits/Performance"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "fixed_verified_pg16_uncommitted",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/hrms/domain/hr-approval-consistency.ts",
+      "backend/src/modules/hrms/services/hrms-expenses-benefits.service.ts",
+      "backend/src/modules/hrms/services/hrms-performance.service.ts",
+      "backend/src/modules/approvals/services/linked-approval.helper.ts",
+      "backend/src/modules/approvals/services/approval-engine.service.ts",
+      "backend/src/modules/hrms/services/hrms-workforce-coordinator.service.ts",
+      "backend/src/modules/hrms/services/hrms-access.service.ts",
+      "backend/src/modules/hrms/controllers/hrms-payroll.controller.ts",
+      "backend/src/modules/hrms/controllers/hrms-lifecycle.controller.ts"
+    ],
+    "test_references": [
+      "backend/test/unit/hrms/hr-approval-consistency-part03.spec.ts",
+      "backend/test/e2e/hr-approval-consistency-part03-postgres.e2e-spec.ts (SUB-01..10, EXP-01..07, LOAN-01..08, BEN-01..06, PERF-01..08, CT-01..12, FAIL-01..08, SEC-01..12, IN_REVIEW, §61/§62: 4/4)",
+      "Part 6.2 + Part 6.1 + Phase 05 PG16 regressions",
+      "web-frontend/tests/unit/phx026-hr-approvals.test.ts (3/3)",
+      "docs/project-phoenix/phase-06/part-03/05-PART-03-COMPLETION-REPORT.md",
+      "backend/test/e2e/employee-lifecycle-part04-postgres.e2e-spec.ts (Part 6.4 regression + §71 integrated flow)"
+    ],
+    "evidence_type": "unit+pg16_e2e+concurrency+failure_injection",
+    "audited_commit": "2401b668e0d5ab87bdb42fe768022da41224a278 (+uncommitted Phase 02-06 Part 03 working tree)",
+    "remaining_risks": "Uncommitted working tree; no schema migration required; pre-existing LocationPlatformConfig.google_places_workspace_weekly_limit column mismatch flagged in attendance-hrms-security afterAll badQueries (21/21 tests passed); PHX-005/PHX-027 (Part 6.4), PHX-028 Facet 2, PHX-033, and PHX-037 remain separate",
+    "remediation_phase": "Phase 6 Part 03",
+    "missing_prerequisites": [
+      "Commit & push working tree"
+    ],
+    "evidence_components": {
+      "expense_linked_approval_consistency": "VERIFIED_FIXED",
+      "expense_reimbursement_integrity": "VERIFIED_FIXED",
+      "loan_advance_linked_approval_consistency": "VERIFIED_FIXED",
+      "loan_repayment_schedule_integrity": "VERIFIED_FIXED",
+      "benefit_request_approval_consistency": "VERIFIED_FIXED",
+      "performance_recommendation_consistency": "VERIFIED_FIXED",
+      "linked_approval_submission_atomicity": "VERIFIED_FIXED",
+      "submission_retry_and_stale_cycle_protection": "VERIFIED_FIXED",
+      "reviewed_payload_integrity": "VERIFIED_FIXED",
+      "documented_no_workflow_preservation": "VERIFIED_FIXED",
+      "maker_checker_and_scope_enforcement": "VERIFIED_FIXED",
+      "concurrent_decision_and_callback_idempotency": "VERIFIED_FIXED"
+    }
+  },
+  {
+    "finding_id": "PHX-027",
+    "historical_aliases": [
+      "SEC-008",
+      "SEC-010"
+    ],
+    "title": "Recruitment/Offboarding omit self-approval, state transitions, linked approval & exit scope; Public Careers exposes suspended workspaces",
+    "severity": "P1",
+    "affected_modules": [
+      "HRMS Recruitment & Offboarding"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "fixed_verified_pg16_uncommitted",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/hrms/domain/hr-lifecycle-consistency.ts",
+      "backend/src/modules/hrms/services/hrms-recruitment.service.ts",
+      "backend/src/modules/hrms/services/hrms-offboarding.service.ts",
+      "backend/src/modules/hrms/services/hrms-onboarding.service.ts",
+      "backend/src/modules/hrms/services/hrms-employees.service.ts",
+      "backend/src/modules/hrms/services/hrms-access.service.ts",
+      "backend/src/modules/hrms/controllers/hrms-public-careers.controller.ts",
+      "backend/src/modules/hrms/services/hrms-workforce-coordinator.service.ts"
+    ],
+    "test_references": [
+      "backend/test/unit/hrms/hr-lifecycle-part04.spec.ts (7/7)",
+      "backend/test/e2e/employee-lifecycle-part04-postgres.e2e-spec.ts (REC-01..12, CAREER-01..10, ONBOARD-01..06, EXIT-01..13, CT-01..12, §70, §71: 6/6)",
+      "backend/test/e2e/hrms-ecosystem-postgres.e2e-spec.ts (4/4)",
+      "web-frontend/tests/unit/phx027-hr-lifecycle.test.ts (4/4)",
+      "docs/project-phoenix/phase-06/part-04/06-PART-04-COMPLETION-REPORT.md"
+    ],
+    "evidence_type": "unit+pg16_e2e+concurrency",
+    "audited_commit": "2401b668e0d5ab87bdb42fe768022da41224a278 (+uncommitted Phase 02-06 Part 04 working tree)",
+    "remaining_risks": "Uncommitted working tree; no schema migration required; PHX-033 (schema onDelete:Cascade overhaul), PHX-028 Facet 2 (LocationRetention), and PHX-037 (Web Next 16 build deps) remain separate",
+    "remediation_phase": "Phase 6 Part 04",
+    "missing_prerequisites": [
+      "Commit & push working tree"
+    ],
+    "evidence_components": {
+      "recruitment_requisition_lifecycle_and_sod": "VERIFIED_FIXED",
+      "offer_lifecycle_and_maker_checker": "VERIFIED_FIXED",
+      "department_scope_on_hiring_decisions": "VERIFIED_FIXED",
+      "public_careers_active_workspace_eligibility": "VERIFIED_FIXED",
+      "public_job_detail_and_apply_parity": "VERIFIED_FIXED",
+      "atomic_onboarding_conversion_and_seat_lock": "VERIFIED_FIXED",
+      "probation_review_no_owner_bypass": "VERIFIED_FIXED",
+      "offboarding_initiation_and_exit_scope": "VERIFIED_FIXED",
+      "exit_approval_and_premature_revocation_guard": "VERIFIED_FIXED",
+      "historical_financial_record_preservation": "VERIFIED_FIXED"
+    }
+  },
+  {
+    "finding_id": "PHX-028",
+    "historical_aliases": [
+      "BUG-01..19"
+    ],
+    "title": "16 Float attendance/leave/retro columns and LocationRetentionService missing orphan LocationPoint purge",
+    "severity": "P2",
+    "affected_modules": [
+      "Attendance / HRMS / Location"
+    ],
+    "platform": "Backend / PostgreSQL",
+    "verification_status": "VERIFIED_FIXED",
+    "current_disposition": "VERIFIED_FIXED",
+    "working_tree_state": "precision_and_location_retention_facets_verified",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/prisma/schema.prisma; backend/src/modules/hr/domain/attendance-precision-reconciliation.ts; backend/src/modules/location-intelligence/services/location-retention.service.ts (20270124000000; location-retention.service.ts:69)"
+    ],
+    "test_references": [
+      "migration 20270124000000 rehearsal (MIG-01..10)",
+      "attendance-leave-decimal-part03.spec.ts (11/11)",
+      "attendance-decimal-part03-postgres.e2e-spec.ts (7/7)",
+      "attendance-final-reconciliation-part04-postgres.e2e-spec.ts (1/1)",
+      "location-retention-domain.spec.ts (4/4)",
+      "phx028-location-retention-postgres.e2e-spec.ts (9/9)"
+    ],
+    "evidence_type": "decimal_remediation+pg16_e2e+migration_rehearsal+retention_pg16_e2e",
+    "audited_commit": "2401b66 + uncommitted Phase 02-07 working tree",
+    "evidence": "docs/project-phoenix/phase-05/part-03/; docs/project-phoenix/phase-07/part-02/",
+    "evidence_components": {
+      "precision_facet": "VERIFIED_FIXED (exact Decimal math across HR/HRMS, Level 1-6 reconciliation, MIG-01..10 disposable rehearsal, IT-01..IT-12 PG16)",
+      "location_retention_facet": "VERIFIED_FIXED (Phase 07 Part 2: stored-fact workspace discovery, policy capped by platform ceiling, legal hold/open review exemptions, bounded SKIP LOCKED batches, durable lease, UTC cutoffs; phx028 PG16 9/9)"
+    },
+    "remaining_risks": "None for PHX-028; schema cascade/index overhaul tracked separately under PHX-033",
+    "remediation_phase": "Phase 5 Part 03 (precision) / Phase 7 Part 2 (retention)",
+    "missing_prerequisites": []
+  },
+  {
+    "finding_id": "PHX-029",
+    "historical_aliases": [
+      "WA-1..13",
+      "NCC-X1..X3"
+    ],
+    "title": "WhatsApp STOP/START opt-out uses slice(-10) collision match plus 3 split webhook controllers",
+    "severity": "P1",
+    "affected_modules": [
+      "WhatsApp Integration"
+    ],
+    "platform": "Backend",
+    "verification_status": "NOT_FIXED",
+    "working_tree_state": "open_unfixed",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/src/modules/whatsapp/whatsapp-cloud.service.ts; whatsapp-identity.service.ts (whatsapp-cloud.service.ts:776-778 (vs whatsapp-identity.service.ts:44-48))"
+    ],
+    "test_references": [
+      "whatsapp-cloud.service.ts:776-778",
+      "notification-webhook.service.ts:212",
+      "4 callback routes across 3 controllers"
+    ],
+    "evidence_type": "source_inspection",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Multi-country STOP/START opt-out suffix collision across countries; 4 fragmented webhook URLs",
+    "remediation_phase": "Phase 2B",
+    "missing_prerequisites": [
+      "Use WhatsAppIdentityService full E.164",
+      "Founder FD-07 live webhook check"
+    ]
+  },
+  {
+    "finding_id": "PHX-030",
+    "historical_aliases": [],
+    "title": "guardedFetch lacks DNS-pinned IP connect (SSRF TOCTOU) & McpServerController unconstrained CORS",
+    "severity": "P2",
+    "affected_modules": [
+      "SSRF Guard & MCP Server"
+    ],
+    "platform": "Backend",
+    "verification_status": "NOT_FIXED",
+    "working_tree_state": "open_unfixed",
+    "release_blocking": false,
+    "source_locations": [
+      "net-guard.ts; mcp-server (net-guard.ts:160-176)"
+    ],
+    "test_references": [
+      "integrations-hub/core/net-guard.ts:160-176",
+      "public-integrations.controller.ts:119"
+    ],
+    "evidence_type": "source_inspection",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "DNS-rebinding SSRF TOCTOU lacks connect-time IP pinning; /mcp CORS allows any Origin if CORS_ALLOWED_ORIGINS unset",
+    "remediation_phase": "Phase 4",
+    "missing_prerequisites": [
+      "Pinned IP HTTP dispatcher",
+      "Explicit MCP CORS policy"
+    ]
+  },
+  {
+    "finding_id": "PHX-031",
+    "historical_aliases": [],
+    "title": "AI nano-dollar float conversion & AutomationRuntimeService executes active rules for disabled modules",
+    "severity": "P2",
+    "affected_modules": [
+      "AI Billing & Automations"
+    ],
+    "platform": "Backend",
+    "verification_status": "NOT_FIXED",
+    "working_tree_state": "open_unfixed",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/ai-billing/ai-billing.service.ts; platform-ai-control.controller.ts; automation-runtime.service.ts (ai-billing.service.ts:813; platform-ai-control.controller.ts:399; automation-runtime.service.ts:208-305)"
+    ],
+    "test_references": [
+      "automation-runtime.service.ts:208-305",
+      "ai-billing.service.ts:813",
+      "platform-ai-control.controller.ts:399"
+    ],
+    "evidence_type": "source_inspection",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Active automations execute on disabled workspace modules; AI nano-dollar ::float8 math",
+    "remediation_phase": "Phase 4",
+    "missing_prerequisites": [
+      "Module entitlement check in runtime",
+      "Decimal/BigInt AI accounting"
+    ]
+  },
+  {
+    "finding_id": "PHX-032",
+    "historical_aliases": [
+      "AUD-07"
+    ],
+    "title": "Redis permanently stops reconnecting after 3 retries in production",
+    "severity": "P1",
+    "affected_modules": [
+      "Redis Infrastructure"
+    ],
+    "platform": "Backend / Infra",
+    "verification_status": "NOT_FIXED",
+    "working_tree_state": "open_unfixed",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/src/common/redis/redis.service.ts (28-33)"
+    ],
+    "test_references": [
+      "core/cache/redis.service.ts:28-33"
+    ],
+    "evidence_type": "source_inspection",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Redis client stops reconnecting permanently after 3 retries in production",
+    "remediation_phase": "Phase 2B",
+    "missing_prerequisites": [
+      "Bounded backoff strategy",
+      "Real Redis failover chaos test"
+    ]
+  },
+  {
+    "finding_id": "PHX-033",
+    "historical_aliases": [],
+    "title": "onDelete:Cascade on payroll/audit/AI ledger models & 787 foreign-key columns missing leading index",
+    "severity": "P1",
+    "affected_modules": [
+      "Database Schema"
+    ],
+    "platform": "Backend / PostgreSQL",
+    "verification_status": "PARTIALLY_FIXED",
+    "working_tree_state": "open_unfixed",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/prisma/schema.prisma (398 models across schema.prisma)"
+    ],
+    "test_references": [
+      "backend/prisma/schema.prisma (503 Cascade; 224/640 @relation FK groups missing leading idx)",
+      "task-845:hrms-ecosystem-postgres (4/4)",
+      "backend/test/e2e/employee-lifecycle-part04-postgres.e2e-spec.ts (§70 runtime offboarding/archival financial retention verified; schema cascade migration pending)",
+      "backend/test/e2e/phx028-location-retention-postgres.e2e-spec.ts (Phase 07 Part 2: location retention leaves financial/attendance history intact)"
+    ],
+    "evidence_type": "schema_scan+pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "503 onDelete:Cascade incl 45 on payroll/audit/AI ledgers; 224 relation FK groups unindexed; runtime offboarding/archival financial retention verified in Phase 06 Part 4 while schema onDelete:Cascade & composite index overhaul remains open",
+    "remediation_phase": "Phase 3",
+    "missing_prerequisites": [
+      "onDelete:Restrict migration",
+      "CONCURRENTLY composite index migration"
+    ]
+  },
+  {
+    "finding_id": "PHX-034",
+    "historical_aliases": [
+      "AUD-09"
+    ],
+    "title": "Dockerfile healthcheck hits /live not /ready, deploy lacks rollback, single-VPS SPOF, CI omits Web/Mobile/DB/Redis",
+    "severity": "P1",
+    "affected_modules": [
+      "DevOps & CI/CD"
+    ],
+    "platform": "Infrastructure",
+    "verification_status": "NOT_FIXED",
+    "working_tree_state": "open_unfixed",
+    "release_blocking": true,
+    "source_locations": [
+      "backend/Dockerfile; backend/compose.yaml; infrastructure/deploy/deploy-backend.sh; .github/workflows/backend-ci.yml (Dockerfile:62; deploy-backend.sh:65-72; backend-ci.yml:1-56)"
+    ],
+    "test_references": [
+      "backend/Dockerfile:62",
+      "infrastructure/deploy/deploy-backend.sh:65-72",
+      ".github/workflows/backend-ci.yml:1-56"
+    ],
+    "evidence_type": "source_inspection",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Healthcheck probes /live not /ready; no automated rollback tag; single VPS SPOF; 29 setInterval timers in API; CI skips PG/Redis/Web/Mobile",
+    "remediation_phase": "Phase 2B",
+    "missing_prerequisites": [
+      "Docker /health/ready",
+      "Deploy rollback tag",
+      "Full multi-surface CI"
+    ]
+  },
+  {
+    "finding_id": "PHX-035",
+    "historical_aliases": [
+      "BUG-01..19"
+    ],
+    "title": "Web Attendance CSV Export & Import Template Download fail with 401 using empty localStorage.getItem('token')",
+    "severity": "P1",
+    "affected_modules": [
+      "Attendance Web UI"
+    ],
+    "platform": "Web Frontend",
+    "verification_status": "VERIFIED_FIXED",
+    "current_disposition": "VERIFIED_FIXED",
+    "working_tree_state": "fixed_in_working_tree_verified_browser_and_pg16",
+    "release_blocking": false,
+    "source_locations": [
+      "web-frontend/src/lib/api/client.ts (apiDownloadBlob); web-frontend/src/lib/api/hr.api.ts; web-frontend/src/components/attendance/operations/AdjustmentLedgerPanel.tsx; web-frontend/src/components/attendance/operations/ImportWizardPanel.tsx; backend/src/modules/hr/domain/attendance-operations.domain.ts; backend/src/modules/hr/services/attendance-operations.service.ts"
+    ],
+    "test_references": [
+      "phx035_browser_verify.mjs (BROWSER-01..BROWSER-10 10/10 PASS)",
+      "web-frontend/tests/unit/phx035-csv-downloads.test.ts (4/4 PASS)",
+      "backend/test/e2e/attendance-v3-part07-postgres.e2e-spec.ts (5/5 PASS)"
+    ],
+    "evidence_type": "real_browser_e2e+unit+pg16_e2e",
+    "audited_commit": "2401b66 + uncommitted Phase 02-05 working tree",
+    "evidence": "docs/project-phoenix/phase-05/part-04/03-AUTHENTICATED-CSV-DOWNLOADS.md",
+    "remaining_risks": "Commit and deploy Web & Backend updates cleanly before release",
+    "remediation_phase": "Phase 5 Part 04",
+    "missing_prerequisites": []
+  },
+  {
+    "finding_id": "PHX-036",
+    "historical_aliases": [
+      "DEC-132",
+      "DEC-369"
+    ],
+    "title": "Mobile native release blockers: Android FCM & QR ML Kit PROPOSED, iOS APNS rejected by backend, zero device builds",
+    "severity": "P1",
+    "affected_modules": [
+      "Mobile Native Bridge & Push"
+    ],
+    "platform": "Mobile / Backend Push",
+    "verification_status": "PARTIALLY_FIXED",
+    "current_disposition": "PARTIALLY_FIXED",
+    "working_tree_state": "attendance_location_verified_native_push_builds_blocked",
+    "release_blocking": true,
+    "source_locations": [
+      "mobile-frontend/android/.../{AtmpPushModule,AtmpQrScannerModule,AtmpLocationModule}.kt; ios/AtmpNative/{AtmpMediaAndLocationModules,AtmpPlatformModules}.swift; src/infrastructure/{offline/outboxQueue,offline/syncEngine,camera/attendanceCaptureAdapter,location/locationAdapter,permissions/attendancePermissions}.ts; src/features/location-intel/{trackingEngine,useLocationTracking}.ts; backend/src/modules/notifications/push-transport.service.ts; backend/src/modules/hr/services/attendance.service.ts"
+    ],
+    "test_references": [
+      "mobile-frontend/tests/unit/part13-attendance/phx036-offline-sync.test.ts (6/6 PASS)",
+      "mobile-frontend/tests/unit/part13-attendance/phx036-qr-and-permissions.test.tsx (4/4 mocked bridge PASS)",
+      "mobile-frontend/tests/unit/location/tracking-engine.test.ts (PASS - bg decision refresh + flush stop guard, mocked AtmpLocation)",
+      "mobile-frontend/tests/unit/native-platform-readiness.test.ts (PASS)",
+      "backend/test/e2e/phx011-location-quotas-privacy-postgres.e2e-spec.ts (9/9 PASS)",
+      "backend/test/e2e/attendance-offline-part04-postgres.e2e-spec.ts (5/5 PASS)",
+      "backend/test/e2e/attendance-qr-part04-postgres.e2e-spec.ts (2/2 PASS)",
+      "backend/test/e2e/attendance-final-reconciliation-part04-postgres.e2e-spec.ts (1/1 PASS)",
+      "swiftc -parse ios/AtmpNative/*.swift && node -c plugins/withAtmpNative.js (PASS)"
+    ],
+    "evidence_type": "source+unit+mocked_bridge+pg16_e2e+toolchain_blocked",
+    "audited_commit": "2401b668e0d5ab87bdb42fe768022da41224a278 (+uncommitted Phase 02-07 Part 1 working tree)",
+    "evidence": "docs/project-phoenix/phase-05/part-04/04-DEVICE-VERIFICATION-MATRIX.md; docs/project-phoenix/phase-07/part-01/03-MOBILE-NATIVE-TRACKING-AND-OFFLINE-REPLAY.md",
+    "evidence_components": {
+      "attendance_offline_sync": "VERIFIED_IN_UNIT_AND_PG16 (OFF-01..12, CT-01..05)",
+      "attendance_qr_and_permissions": "VERIFIED_SOURCE_MOCKED_AND_PG16_SERVER (QR-01..13; physical camera/GPS BLOCKED)",
+      "mobile_location_consent_bg_stop_and_offline_replay": "VERIFIED_IN_MOCKED_UNIT_AND_PG16 (tracking-engine.test.ts + phx011-location-quotas-privacy-postgres; physical GPS/OS battery BLOCKED)",
+      "push_fcm_apns": "OPEN (outside Phase 07 Part 1 location scope)",
+      "native_builds_and_physical_devices": "BLOCKED (missing ANDROID_HOME, kotlinc, adb, CocoaPods, Xcode .xcodeproj, physical devices)"
+    },
+    "remaining_risks": "Android FCM & QR MLKit PROPOSED; iOS missing Xcode project/CocoaPods & emits APNS rejected; 0 physical device builds or hardware GPS tests",
+    "remediation_phase": "Phase 5 Part 04 & Phase 7 Part 01 (partial) / Dedicated Mobile Phase (push, device builds)",
+    "missing_prerequisites": [
+      "Founder FD-03 & FD-04",
+      "expo prebuild",
+      "Physical device QA"
+    ]
+  },
+  {
+    "finding_id": "PHX-037",
+    "historical_aliases": [],
+    "title": "Web dep/Cloudflare skew (Next 14 vs 16, 10 TS errors), dead api-client.ts, 3787L TaskDetailDrawer w/ alert(), dual reporting/billing portals",
+    "severity": "P2",
+    "affected_modules": [
+      "Web Platform & UX"
+    ],
+    "platform": "Web Frontend",
+    "verification_status": "NOT_FIXED",
+    "working_tree_state": "build_and_tsc_fail",
+    "release_blocking": true,
+    "source_locations": [
+      "web-frontend/package.json; open-next.config.ts; src/lib/api-client.ts; TaskDetailDrawer.tsx (open-next.config.ts:4-5; api-client.ts:1-111; TaskDetailDrawer.tsx:725-825)"
+    ],
+    "test_references": [
+      "task-697: web tsc (8 errors in open-next.config.ts & stale .next-*)",
+      "web next build failed under local Next 14.2.35 vs ^16.5.1",
+      "TaskDetailDrawer.tsx:731-950 (6 alert())",
+      "dead api-client.ts"
+    ],
+    "evidence_type": "tsc+build_failure",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Web local build/tsc broken; dead api-client.ts; dual reporting/billing portals; alert() UX",
+    "remediation_phase": "Phase 2B / Phase 4",
+    "missing_prerequisites": [
+      "Founder FD-05",
+      "Align Next 16 + CF deps",
+      "Delete api-client.ts"
+    ]
+  },
+  {
+    "finding_id": "PHX-038",
+    "historical_aliases": [
+      "AUD-10",
+      "HIER-030"
+    ],
+    "title": "Non-RFC-7807 errors, false Slack claim in parity registry, 40+ fallback nav items, 2 mobile ESLint errors, 12 skipped suites",
+    "severity": "P2",
+    "affected_modules": [
+      "Cross-Platform Governance & UX"
+    ],
+    "platform": "Backend / Web / Mobile",
+    "verification_status": "NOT_FIXED",
+    "working_tree_state": "lint_fail_and_governance",
+    "release_blocking": false,
+    "source_locations": [
+      "http-exception.filter.ts; featureParityRegistry.ts; navigation-fallback.ts; AttendanceHomeScreen.tsx; attendance-security.test.ts (featureParityRegistry.ts:331-335; navigation-fallback.ts:1-100; AttendanceHomeScreen.tsx:66; attendance-security.test.ts:4)"
+    ],
+    "test_references": [
+      "mobile npm run lint (4 import/order errors in TaskDetailScreen.tsx:14-15 & attendance-security.test.ts:4)",
+      "http-exception.filter.ts:121-136",
+      "featureParityRegistry.ts:335"
+    ],
+    "evidence_type": "eslint+source",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "4 mobile lint errors; 12 skipped env-gated mobile suites; non-RFC-7807 errors; false Slack copy; 40+ fallback nav items",
+    "remediation_phase": "Phase 4 / Phase 6",
+    "missing_prerequisites": [
+      "Fix mobile lint errors",
+      "Remove false Slack text",
+      "Founder FD-08"
+    ]
+  },
+  {
+    "finding_id": "PHX-039",
+    "historical_aliases": [],
+    "title": "getSharedReportByToken omits visibility===PRIVATE check",
+    "severity": "P2",
+    "affected_modules": [
+      "Reports"
+    ],
+    "platform": "Backend",
+    "verification_status": "VERIFIED_FIXED",
+    "working_tree_state": "uncommitted_working_tree",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/reports/reports.service.ts (524-537,571-596)"
+    ],
+    "test_references": [
+      "task-684:phoenix-tenant-isolation-postgres (2/2 PHX-039)"
+    ],
+    "evidence_type": "pg16_e2e",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Uncommitted working tree (PHX-N01)",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Commit & push working tree"
+    ]
+  },
+  {
+    "finding_id": "PHX-N01",
+    "historical_aliases": [],
+    "title": "49 modified and 4 untracked Phase 02 remediation files remain uncommitted/unpushed in shared dirty working tree",
+    "severity": "P1",
+    "affected_modules": [
+      "All Backend",
+      "Web Frontend",
+      "Mobile Frontend",
+      "Deploy Scripts"
+    ],
+    "platform": "Repository / GitOps",
+    "verification_status": "NOT_FIXED",
+    "working_tree_state": "dirty_uncommitted",
+    "release_blocking": true,
+    "source_locations": [
+      "HEAD 47d2774 vs working tree (49 M, 4 untracked)",
+      "infrastructure/deploy/deploy-backend.sh:21-31"
+    ],
+    "test_references": [
+      "task-684",
+      "task-661",
+      "task-685"
+    ],
+    "evidence_type": "git_state+deploy_script_inspection",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "deploy-backend.sh refuses unpushed changes; deploying HEAD misses PHX-001/003/004/005/007/008/011/039 uncommitted fixes",
+    "remediation_phase": "Phase 0",
+    "missing_prerequisites": [
+      "Reconcile concurrent agent edits",
+      "Run full CI gate",
+      "Commit & push"
+    ]
+  },
+  {
+    "finding_id": "PHX-N02",
+    "historical_aliases": [
+      "PHOENIX_06_Open"
+    ],
+    "title": "TasksService writes inline checklists, dependencies and recurrence rules after main transaction commits",
+    "severity": "P2",
+    "affected_modules": [
+      "Tasks"
+    ],
+    "platform": "Backend",
+    "verification_status": "SOURCE_ONLY_VERIFIED",
+    "working_tree_state": "open_unfixed",
+    "release_blocking": false,
+    "source_locations": [
+      "backend/src/modules/tasks/services/tasks.service.ts:1197-1259"
+    ],
+    "test_references": [
+      "docs/audits/PHOENIX_06_TASK_LIFECYCLE_RESULTS.md:76-80"
+    ],
+    "evidence_type": "source_inspection",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "Failure after main commit leaves created task without inline checklists/dependencies/recurrence",
+    "remediation_phase": "Phase 3",
+    "missing_prerequisites": [
+      "Accept Prisma tx in checklist/relation/recurrence helpers"
+    ]
+  },
+  {
+    "finding_id": "PHX-N03",
+    "historical_aliases": [],
+    "title": "Web frontend has 11 workspace sub-pages lacking explicit route-access prefix and 30 raw fetch() calls outside apiClient",
+    "severity": "P2",
+    "affected_modules": [
+      "Web Routing",
+      "Web API Clients"
+    ],
+    "platform": "Web Frontend",
+    "verification_status": "SOURCE_ONLY_VERIFIED",
+    "working_tree_state": "open_unfixed",
+    "release_blocking": false,
+    "source_locations": [
+      "web-frontend/src/lib/workspace/route-access.ts",
+      "web-frontend/src/lib/api/*.ts (13 files, 30 fetch calls)"
+    ],
+    "test_references": [
+      "route-access inspection",
+      "grep direct fetch() scan"
+    ],
+    "evidence_type": "static_code_scan",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "11 workspace sub-routes rely on fallback/parent gates cleanly in UX; direct fetch calls duplicate auth/refresh logic",
+    "remediation_phase": "Phase 4",
+    "missing_prerequisites": [
+      "Register all 11 sub-routes",
+      "Centralize multipart/blob fetches in api/client.ts"
+    ]
+  },
+  {
+    "finding_id": "PHX-N04",
+    "historical_aliases": [
+      "AGENTS-1.4"
+    ],
+    "title": "Primary OTP provider docs BLOCKED & internal HRMS service methods omit DTO enum re-validation when called internally",
+    "severity": "P1",
+    "affected_modules": [
+      "Auth",
+      "HRMS Expenses",
+      "HRMS Payroll"
+    ],
+    "platform": "Backend / External Provider",
+    "verification_status": "BLOCKED",
+    "working_tree_state": "blocked_and_open",
+    "release_blocking": true,
+    "source_locations": [
+      "AGENTS.md:27-35",
+      "backend/src/modules/hrms/services/hrms-expenses-benefits.service.ts:393-448"
+    ],
+    "test_references": [
+      "probe_phoenix.js"
+    ],
+    "evidence_type": "governance_doc+live_service_probe",
+    "audited_commit": "47d2774edf20eac70ac8e0eb294bf5f87c11ed49 (+uncommitted Phase 02 working tree)",
+    "remaining_risks": "OTP delivery unimplementable without vendor docs (FD-01); non-controller callers can persist invalid status strings bypassing @IsIn DTO guards",
+    "remediation_phase": "Phase 2A / Phase 2B",
+    "missing_prerequisites": [
+      "Owner OTP provider documentation (FD-01)",
+      "Service-level decision enum assertion"
+    ]
+  }
+]

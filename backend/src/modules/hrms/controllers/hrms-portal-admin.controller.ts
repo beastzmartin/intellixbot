@@ -7,11 +7,14 @@ import {
   Query,
   Res,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { DecimalNumberInterceptor } from '../../../common/interceptors/decimal-number.interceptor';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { applySafeDownloadHeaders } from '../../integrations/file-security.util';
 import {
   CreateProfileCorrectionDto,
   CreateTeamTransferRequestDto,
@@ -32,6 +35,7 @@ import { HrmsSelfServiceService } from '../services/hrms-self-service.service';
 @ApiTags('HRMS Self-Service, Administration, Analytics & Automation')
 @Controller('workspaces/:workspaceId/hrms')
 @UseGuards(JwtAuthGuard)
+@UseInterceptors(DecimalNumberInterceptor)
 @ApiBearerAuth('JWT-Auth')
 export class HrmsPortalAdminController {
   constructor(
@@ -247,8 +251,12 @@ export class HrmsPortalAdminController {
   ) {
     const safeFormat: 'csv' | 'xlsx' | 'pdf' = format === 'xlsx' || format === 'pdf' ? format : 'csv';
     const file = await this.analytics.exportCustomReport(user.id, workspaceId, dto, safeFormat);
-    res.setHeader('Content-Type', file.mimeType);
-    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    applySafeDownloadHeaders(res, {
+      mimeType: file.mimeType,
+      fileName: file.filename,
+      buffer: file.buffer,
+      inlineRequested: false,
+    });
     res.send(file.buffer);
   }
 

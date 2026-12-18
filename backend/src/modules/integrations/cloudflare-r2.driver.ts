@@ -29,7 +29,7 @@ export interface CloudflareR2Config {
 export class CloudflareR2Driver implements StorageDriver {
   readonly providerKey = 'CLOUDFLARE_R2';
 
-  constructor(private readonly config: CloudflareR2Config) {}
+  constructor(private readonly config: CloudflareR2Config) { }
 
   private buildError(status: number, bodyText: string, method: string): Error {
     const clean = sanitizeIntegrationError(bodyText || `HTTP ${status}`, [
@@ -233,10 +233,16 @@ export class CloudflareR2Driver implements StorageDriver {
 
   async getPresignedUrl(
     key: string,
-    opts?: { expiresSeconds?: number; bucketName?: string | null },
+    opts?: {
+      expiresSeconds?: number;
+      bucketName?: string | null;
+      responseContentDisposition?: string;
+      responseContentType?: string;
+    },
   ): Promise<string> {
     const bucket = opts?.bucketName || this.config.bucket;
-    const expiresSeconds = opts?.expiresSeconds ?? this.config.signedUrlExpirationSeconds ?? 900;
+    const rawExpires = opts?.expiresSeconds ?? this.config.signedUrlExpirationSeconds ?? 300;
+    const expiresSeconds = Math.max(30, Math.min(900, Math.round(Number(rawExpires) || 300)));
     return generateS3PresignedUrl({
       method: 'GET',
       endpoint: this.config.endpoint,
@@ -246,6 +252,8 @@ export class CloudflareR2Driver implements StorageDriver {
       accessKeyId: this.config.accessKeyId,
       secretAccessKey: this.config.secretAccessKey,
       expiresSeconds,
+      responseContentDisposition: opts?.responseContentDisposition,
+      responseContentType: opts?.responseContentType,
     });
   }
 }

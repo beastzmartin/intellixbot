@@ -6,18 +6,61 @@ on:
     paths:
       - 'backend/**'
       - 'contracts/**'
+      - 'infrastructure/**'
       - '.github/workflows/backend-ci.yml'
   pull_request:
     branches: [main, develop]
     paths:
       - 'backend/**'
       - 'contracts/**'
+      - 'infrastructure/**'
       - '.github/workflows/backend-ci.yml'
 
 jobs:
   validate:
-    name: Backend Lint, Typecheck, Test & Build
+    name: Backend Lint, Typecheck, Migration & Integration Gate
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: task_management_ci_clean
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ci_user -d task_management_ci_clean"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      redis:
+        image: redis:7.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      NODE_ENV: test
+      APP_NAME: task-management-backend
+      APP_HOST: 127.0.0.1
+      APP_PORT: 4000
+      DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/task_management_ci_clean?schema=public
+      TEST_DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/task_management_ci_test?schema=public
+      RETENTION_TEST_DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/task_management_retention_test?schema=public
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+      CORS_ALLOWED_ORIGINS: http://localhost:3000
+      OTP_HASH_SECRET: ci_test_otp_hash_secret_minimum_32_characters_12345
+      AUTH_ACCESS_TOKEN_SECRET: ci_test_jwt_secret_minimum_32_characters_1234567890
+      NODE_OPTIONS: --max-old-space-size=4096
 
     defaults:
       run:
@@ -48,6 +91,27 @@ jobs:
 
       - name: Generate Prisma Client
         run: npx prisma generate
+
+      - name: Verify Migration Naming, Ordering, Clean Deploy & Schema Drift
+        run: npm run db:check-migrations -- --verify-db
+
+      - name: Verify Representative Upgrade Database Migration Path
+        env:
+          PGPASSWORD: ci_password
+        run: |
+          psql -h 127.0.0.1 -U ci_user -d task_management_ci_clean -c "DROP DATABASE IF EXISTS task_management_ci_test;"
+          psql -h 127.0.0.1 -U ci_user -d task_management_ci_clean -c "CREATE DATABASE task_management_ci_test;"
+          # Deploy pre-20270201 migrations into staging dir, then upgrade to current HEAD via prisma migrate deploy
+          STAGING_DIR="$(mktemp -d)"
+          mkdir -p "$STAGING_DIR/prisma/migrations"
+          cp prisma/schema.prisma "$STAGING_DIR/prisma/schema.prisma"
+          cp prisma/migrations/migration_lock.toml "$STAGING_DIR/prisma/migrations/migration_lock.toml" 2>/dev/null || true
+          for dir in $(ls -1 prisma/migrations | sort | grep -E '^202[67](01|1[12])'); do
+            cp -r "prisma/migrations/${dir}" "$STAGING_DIR/prisma/migrations/"
+          done
+          DATABASE_URL="$TEST_DATABASE_URL" npx prisma migrate deploy --schema "$STAGING_DIR/prisma/schema.prisma"
+          rm -rf "$STAGING_DIR"
+          DATABASE_URL="$TEST_DATABASE_URL" npm run db:check-migrations -- --verify-db
 
       - name: Run Unit Tests
         run: npm run test:unit -- --passWithNoTests

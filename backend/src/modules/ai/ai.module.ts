@@ -2,6 +2,10 @@ import { Global, Module } from '@nestjs/common';
 import { PlatformAiController } from './controllers/platform-ai.controller';
 import { WorkspaceAiController } from './controllers/workspace-ai.controller';
 import { OpenRouterClient } from './openrouter/openrouter.client';
+import { GroqClient } from './groq/groq.client';
+import { AiProviderRegistry } from './providers/ai-provider.registry';
+import { AiProvidersAdminService } from './services/ai-providers-admin.service';
+import { PlatformAiProvidersController } from './controllers/platform-ai-providers.controller';
 import { AiAdminService } from './services/ai-admin.service';
 import { AiCacheService } from './services/ai-cache.service';
 import { AiCatalogService } from './services/ai-catalog.service';
@@ -11,6 +15,9 @@ import { AiPromptsService } from './services/ai-prompts.service';
 import { AiSchedulerService } from './services/ai-scheduler.service';
 import { AiSettingsService } from './services/ai-settings.service';
 import { AiTextService } from './services/ai-text.service';
+import { AiToolRegistryService } from './services/ai-tool-registry.service';
+import { AiAssistantToolsService } from './services/ai-assistant-tools.service';
+import { AiAssistantService } from './services/ai-assistant.service';
 import { AI_CONTROL_HOOKS } from './core/ai-hooks';
 import { AiAlertsService } from './management/ai-alerts.service';
 import { AiAnalyticsService } from './management/ai-analytics.service';
@@ -35,6 +42,7 @@ import { WorkspaceAiControlController } from './management/workspace-ai-control.
   controllers: [
     WorkspaceAiController,
     PlatformAiController,
+    PlatformAiProvidersController,
     WorkspaceAiControlController,
     PlatformAiControlController,
     WorkspaceAiBillingController,
@@ -48,13 +56,23 @@ import { WorkspaceAiControlController } from './management/workspace-ai-control.
           appTitle: process.env.OPENROUTER_APP_TITLE || 'Intellix.Bot',
         }),
     },
+    {
+      // GROQ_API_BASE is validated against Groq's own host; an untrusted base disables Groq instead of leaking keys
+      provide: GroqClient,
+      useFactory: () => new GroqClient({ baseUrl: process.env.GROQ_API_BASE }),
+    },
+    AiProviderRegistry,
+    AiProvidersAdminService,
     AiSettingsService,
     AiCatalogService,
     AiPromptsService,
     AiLedgerService,
     AiCacheService,
+    AiToolRegistryService,
     AiEngineService,
     AiTextService,
+    AiAssistantToolsService,
+    AiAssistantService,
     AiAdminService,
     AiSchedulerService,
     // AI Management & Control Center
@@ -69,6 +87,15 @@ import { WorkspaceAiControlController } from './management/workspace-ai-control.
     AiControlSchedulerService,
     AiBillingService,
   ],
-  exports: [AiEngineService, AiTextService, AiPromptsService, AiCatalogService, AiSettingsService],
+  exports: [
+    AiEngineService,
+    AiToolRegistryService,
+    AiAssistantService,
+    AiTextService,
+    AiPromptsService,
+    AiCatalogService,
+    AiSettingsService,
+    AiProviderRegistry,
+  ],
 })
 export class AiModule {}

@@ -125,45 +125,156 @@ export function AnalyticsPage() {
 }
 
 export function HealthPage() {
-  const { data: h, error, loading, reload } = useAdmin<any>('/health');
+  const { can } = useAdminAccess();
+  const { data: h, error, loading, reload } = useAdmin<any>('/health', { live: 30_000 });
+  const [busy, setBusy] = useState(false);
+  const [opMsg, setOpMsg] = useState<string | null>(null);
   const counts = (o: Record<string, number> | undefined) => {
     const e = Object.entries(o || {}).filter(([, v]) => typeof v === 'number');
     return e.length ? e.map(([k, v]) => `${label(k)} ${num(v)}`).join(' · ') : 'No activity';
   };
+  const triggerRecoverStale = async () => {
+    const reason = window.prompt('Release expired background worker locks so stalled jobs retry. Reason (min 5 chars):');
+    if (!reason || reason.trim().length < 5) return;
+    setBusy(true);
+    setOpMsg(null);
+    try {
+      const res = await adminSend<any>('POST', '/health/recover-stale-jobs', { reason: reason.trim() });
+      setOpMsg(`Recovered ${num(res.total)} stale claim(s).`);
+      reload();
+    } catch (e: any) {
+      setOpMsg(e?.detail || e?.message || 'Recovery action failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const triggerBackupCheck = async () => {
+    setBusy(true);
+    setOpMsg(null);
+    try {
+      const res = await adminSend<any>('POST', '/health/check-backups', {});
+      setOpMsg(`Backup check completed: ${label(res.state)}${res.alerted ? ' (alert sent)' : ''}.`);
+      reload();
+    } catch (e: any) {
+      setOpMsg(e?.detail || e?.message || 'Backup check failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const workerEntries = Object.entries((h?.workers || {}) as Record<string, any>);
+  const alerts: Array<any> = h?.alerts || [];
   return (
     <>
-      <PageHeader title="System Health" hint="Live checks and the last 24 hours of operational records." />
+      <PageHeader
+        title="System Health"
+        hint="Live infrastructure checks, PostgreSQL pool telemetry, Redis memory, worker leases, and backup DR verification."
+        actions={
+          <div className="flex flex-wrap gap-2">
+            {can('health.read') && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={triggerBackupCheck}
+                className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+              >
+                Verify backups
+              </button>
+            )}
+            {can('jobs.manage') && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={triggerRecoverStale}
+                className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+              >
+                Recover stale jobs
+              </button>
+            )}
+          </div>
+        }
+      />
       <LoadState error={error} loading={loading} has={Boolean(h)} onRetry={reload}>
         {h && (
           <div className="grid gap-6 lg:grid-cols-2">
-            <Panel title="Core services">
+            {opMsg && (
+              <p role="status" className="lg:col-span-2 rounded-xl border border-border bg-surface px-4 py-2 text-sm">
+                {opMsg}
+              </p>
+            )}
+            {alerts.length > 0 && (
+              <Panel title={`Operational alerts (${num(alerts.length)})`} className="lg:col-span-2">
+                <ul className="space-y-2 text-sm" role="alert">
+                  {alerts.map((al) => (
+                    <li key={al.code} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
+                      <span>
+                        <Status value={al.severity === 'CRITICAL' ? 'FAILED' : 'DEGRADED'} />{' '}
+                        <span className="ml-2 font-medium">{label(al.component)}:</span> {al.message}
+                      </span>
+                      {al.recoverable === 'RECOVER_STALE_CLAIMS' && can('jobs.manage') && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={triggerRecoverStale}
+                          className="text-xs font-medium text-primary hover:underline"
+                        >
+                          Recover locks
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </Panel>
+            )}
+            <Panel title="Core services & PostgreSQL">
               <Facts
                 items={[
-                  ['Application', <Status key="a" value={h.application.status} />],
+                  ['Overall state', <Status key="ov" value={h.status || h.application?.state || h.application?.status} />],
+                  ['Release', `${h.application?.version || h.release?.version || '—'}${h.application?.commitSha ? ` (${String(h.application.commitSha).slice(0, 7)})` : ''} · ${h.application?.releaseStage || h.release?.releaseStage || '—'}`],
                   ['Uptime', `${Math.floor(h.application.uptimeSeconds / 3600)} h ${Math.floor((h.application.uptimeSeconds % 3600) / 60)} min`],
-                  ['Database', <span key="d"><Status value={h.database.status} /> {h.database.latencyMs} ms · {bytes(h.database.sizeBytes)}</span>],
-                  ['Redis', <span key="r"><Status value={h.redis.status} /> {h.redis.note}</span>],
-                  ['Memory', bytes(h.application.memoryBytes)],
+                  ['Database', <span key="d"><Status value={h.database.state || h.database.status} /> {h.database.latencyMs !== null && h.database.latencyMs !== undefined ? `${h.database.latencyMs} ms` : '—'} · {bytes(h.database.sizeBytes)}</span>],
+                  ['PG connections', h.database.maxConnections ? `${num(h.database.activeConnections)} active · ${num(h.database.idleConnections)} idle of ${num(h.database.maxConnections)} (${h.database.utilizationPercent ?? '—'}%)` : 'Unavailable'],
+                  ['Prisma pool limit', h.database.poolConfig ? `${num(h.database.poolConfig.connectionLimit)} connections · ${num(h.database.poolConfig.poolTimeoutSeconds)}s timeout` : 'Unknown'],
+                  ['Cache hit / dead tuples', `${h.database.cacheHitRatio !== null && h.database.cacheHitRatio !== undefined ? `${h.database.cacheHitRatio}%` : 'Unknown'} · ${h.database.deadTuples !== null && h.database.deadTuples !== undefined ? num(h.database.deadTuples) : 'Unknown'}`],
+                  ['Query monitor', h.database.slowQueryMonitorState === 'AVAILABLE' ? `${num((h.database.slowQueries || []).length)} tracked queries` : label(h.database.slowQueryMonitorState || 'UNKNOWN')],
+                  ['Process memory', bytes(h.application.memoryBytes)],
                   ['Environment', `${h.application.environment} · Node ${h.application.node}`],
                 ]}
               />
             </Panel>
-            <Panel title="Storage and backup">
+            <Panel title="Redis & caching">
+              <Facts
+                items={[
+                  ['Redis state', <span key="r"><Status value={h.redis.state || h.redis.status} /> {h.redis.latencyMs !== null && h.redis.latencyMs !== undefined ? `${h.redis.latencyMs} ms` : ''} {h.redis.note}</span>],
+                  ['Connection status', `${label(h.redis.connectionState || 'unknown')}${h.redis.reconnectAttempts ? ` · ${num(h.redis.reconnectAttempts)} reconnects` : ''}`],
+                  ['Memory / limit', h.redis.usedMemoryBytes !== null && h.redis.usedMemoryBytes !== undefined ? `${bytes(h.redis.usedMemoryBytes)}${h.redis.maxMemoryBytes ? ` / ${bytes(h.redis.maxMemoryBytes)}` : ''}` : 'Unavailable'],
+                  ['Eviction policy', h.redis.maxmemoryPolicy ? `${h.redis.maxmemoryPolicy} · ${num(h.redis.evictedKeys)} evicted` : 'Unknown'],
+                  ['Hit rate / clients', `${h.redis.hitRatePercent !== null && h.redis.hitRatePercent !== undefined ? `${h.redis.hitRatePercent}%` : 'Unknown'} · ${h.redis.connectedClients !== null && h.redis.connectedClients !== undefined ? `${num(h.redis.connectedClients)} clients` : '—'}`],
+                  ['Last Redis error', h.redis.lastError || 'None'],
+                ]}
+              />
+            </Panel>
+            <Panel title="Storage and disaster recovery" className="lg:col-span-2">
               <Facts
                 items={[
                   ['Attachments', bytes(h.storage.attachmentBytes)],
-                  ['Server disk free', h.storage.disk ? `${bytes(h.storage.disk.freeBytes)} of ${bytes(h.storage.disk.totalBytes)}` : 'Not available'],
+                  ['Server disk free', h.storage.disk ? `${bytes(h.storage.disk.freeBytes)} of ${bytes(h.storage.disk.totalBytes)} (${h.storage.disk.freePercent ?? '—'}%)` : 'Not available'],
+                  ['RPO / RTO targets', `${num(h.backup.rpoTargetHours)}h RPO · ${num(h.backup.rtoTargetMinutes)} min RTO · PITR ${label(h.backup.pitrStatus || 'UNAVAILABLE')}`],
                   ['Last recorded backup', h.backup.lastRecordedAt ? when(h.backup.lastRecordedAt) : h.backup.note],
                   ...(h.backup.configured
                     ? ([
-                        ['Backup state', h.backup.state === 'OK' ? 'OK' : <span key="bs" className="font-medium text-destructive">{label(h.backup.state)}</span>],
+                        ['Backup state', <Status key="bs" value={h.backup.state} />],
+                        ['Recoverability', h.backup.verifiedRecoverable ? <Status key="vr" value="VERIFIED" /> : <Status key="ur" value={h.backup.drillFreshness || 'NOT_RUN'} />],
+                        ['Coverage', `DB: ${h.backup.coverage?.database ? 'Yes' : 'No'} · Uploads: ${h.backup.coverage?.uploads ? 'Yes' : 'No'} · Config: ${h.backup.coverage?.config ? 'Yes' : 'No'}`],
                         ['Last backup run', h.backup.lastRun ? `${label(h.backup.lastRun.kind)} · ${label(h.backup.lastRun.status)} · ${when(h.backup.lastRun.finishedAt)}${h.backup.lastRun.sizeBytes ? ` · ${bytes(h.backup.lastRun.sizeBytes)}` : ''}` : 'None yet'],
-                        ['Restore drill', h.backup.lastRestoreDrill ? `${label(h.backup.lastRestoreDrill.status)} · ${when(h.backup.lastRestoreDrill.at)}` : 'Not run yet'],
+                        ['Restore drill', h.backup.lastRestoreDrill ? `${label(h.backup.lastRestoreDrill.status)} · ${when(h.backup.lastRestoreDrill.at)}${h.backup.lastRestoreDrill.detail ? ` — ${h.backup.lastRestoreDrill.detail}` : ''}` : 'Not run yet'],
                         ['Schedule', h.backup.schedule],
                       ] as Array<[string, React.ReactNode]>)
                     : []),
                 ]}
               />
+              {h.backup.workspaceExportDistinction && (
+                <p className="mt-3 text-xs text-muted-foreground">{h.backup.workspaceExportDistinction}</p>
+              )}
               {h.backup.problems?.length > 0 && (
                 <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-destructive" role="alert">
                   {h.backup.problems.map((p: string) => (
@@ -185,13 +296,20 @@ export function HealthPage() {
             <Panel title="Payments">
               <Facts items={[...h.payments.providers.map((p: any) => [label(p.provider), p.configured ? 'Configured' : 'Not configured'] as [string, string]), ['Webhooks, 24 h', counts(h.payments.webhooks24h)]]} />
             </Panel>
-            <Panel title="Background work" className="lg:col-span-2" actions={<Link href="/super-admin/jobs" className="text-sm text-primary hover:underline">Failed jobs</Link>}>
+            <Panel title="Background queues & workers" className="lg:col-span-2" actions={<Link href="/super-admin/jobs" className="text-sm text-primary hover:underline">Failed jobs</Link>}>
               <Facts
                 items={[
                   ['Event queue', counts(h.outbox)],
                   ['Oldest waiting event', h.outbox.oldestPendingAt ? when(h.outbox.oldestPendingAt) : 'None waiting'],
                   ['Reminders', counts(h.reminders)],
+                  ['Escalations', counts(h.escalations)],
+                  ['Deliveries, 24 h', counts(h.deliveries24h)],
+                  ['Automations, 24 h', counts(h.automations24h)],
                   ['Scheduled reports, 24 h', counts(h.reports24h)],
+                  ...(workerEntries.map(([name, w]) => [
+                    `Worker: ${label(name)}`,
+                    <span key={name}><Status value={w.state || 'UNKNOWN'} /> last run {w.lastRunAt ? when(w.lastRunAt) : 'unknown'} · processed {num(w.processedCount)}{w.lastError ? ` · error: ${w.lastError}` : ''}</span>,
+                  ]) as Array<[string, React.ReactNode]>),
                 ]}
               />
             </Panel>

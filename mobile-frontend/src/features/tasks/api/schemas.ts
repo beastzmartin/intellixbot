@@ -349,6 +349,8 @@ export const TimeEntrySchema = z.object({
   description: nstr,
   isBillable: nbool,
   approvalStatus: nstr,
+  approvedAt: nstr.optional(),
+  approvedById: nstr.optional(),
   user: UserRefSchema.nullable().optional(),
 });
 export type TimeEntry = z.infer<typeof TimeEntrySchema>;

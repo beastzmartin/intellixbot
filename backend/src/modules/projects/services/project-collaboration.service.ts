@@ -2,11 +2,16 @@ import { isLocalRuntime } from '../../../config/runtime-mode';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { storageProviderUnavailable } from '../../integrations/storage-errors';
+import {
+  DEFAULT_MAX_UPLOAD_BYTES,
+  inspectAndValidateUpload,
+  normalizeAndValidateStorageKey,
+  resolveContainedStoragePath,
+} from '../../integrations/file-security.util';
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, HttpException, forwardRef } from '@nestjs/common';
 import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as crypto from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuditService } from '../../audit/audit.service';
@@ -42,7 +47,7 @@ import {
 const ALLOWED_FILE_EXTENSIONS = new Set([
   '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
   '.txt', '.md', '.csv', '.json', '.png', '.jpg', '.jpeg',
-  '.gif', '.webp', '.svg', '.zip',
+  '.gif', '.webp', '.zip',
 ]);
 
 @Injectable()
@@ -62,7 +67,7 @@ export class ProjectCollaborationService {
     @Optional() private readonly outboxService?: OutboxService,
     @Optional() private readonly devStore?: DevFallbackStore,
     @Optional() private readonly authz?: AuthorizationService,
-  ) {}
+  ) { }
 
   async logProjectActivity(params: {
     workspaceId: string;
@@ -191,8 +196,8 @@ export class ProjectCollaborationService {
           m.isDirect && inheritedDepartmentIds.length > 0
             ? 'BOTH'
             : m.isDirect
-            ? 'DIRECT'
-            : 'DEPARTMENT';
+              ? 'DIRECT'
+              : 'DEPARTMENT';
 
         return {
           ...m,
@@ -623,6 +628,22 @@ export class ProjectCollaborationService {
     }
 
     if (transferTasksToUserId) {
+      // PHX-006: the work goes to somebody of this workspace who may hold tasks of this project
+      const active = await this.prisma.workspaceMembership.count({
+        where: {
+          workspaceId: project.workspaceId,
+          userId: transferTasksToUserId,
+          status: 'ACTIVE',
+        },
+      });
+      if (!active || transferTasksToUserId === targetUserId) {
+        throw new BadRequestException({
+          code: 'INVALID_TASK_REFERENCE',
+          message: 'Choose an active member of this workspace to take over the tasks.',
+          field: 'transferTasksToUserId',
+        });
+      }
+      await this.access.validateAssigneesForProject(projectId, [transferTasksToUserId]);
       const projectTasks = await this.prisma.task.findMany({
         where: { projectId, deletedAt: null, assignments: { some: { userId: targetUserId } } },
         select: { id: true },
@@ -712,9 +733,9 @@ export class ProjectCollaborationService {
     );
     const users = userIds.length
       ? await this.prisma.user.findMany({
-          where: { id: { in: userIds } },
-          select: { id: true, displayName: true, avatarUrl: true },
-        })
+        where: { id: { in: userIds } },
+        select: { id: true, displayName: true, avatarUrl: true },
+      })
       : [];
     const userMap = new Map(users.map((u) => [u.id, u]));
 
@@ -1214,33 +1235,73 @@ export class ProjectCollaborationService {
       await this.approvalGate?.milestone(userId, { id: milestoneId, projectId, workspaceId: existing.workspaceId, title: existing.title }, dto.status!);
     }
 
-    const updated = await this.prisma.milestone.update({
-      where: { id: milestoneId },
-      data: {
-        title: dto.title?.trim(),
-        description: dto.description !== undefined ? dto.description : undefined,
-        deliverables: dto.deliverables !== undefined ? dto.deliverables : undefined,
-        startDate: dto.startDate !== undefined ? (dto.startDate ? new Date(dto.startDate) : null) : undefined,
-        targetDate: dto.targetDate ? new Date(dto.targetDate) : undefined,
-        completionDate: isCompleting
-          ? new Date()
-          : dto.completionDate !== undefined
+    const data = {
+      title: dto.title?.trim(),
+      description: dto.description !== undefined ? dto.description : undefined,
+      deliverables: dto.deliverables !== undefined ? dto.deliverables : undefined,
+      startDate: dto.startDate !== undefined ? (dto.startDate ? new Date(dto.startDate) : null) : undefined,
+      targetDate: dto.targetDate ? new Date(dto.targetDate) : undefined,
+      completionDate: isCompleting
+        ? new Date()
+        : dto.completionDate !== undefined
           ? (dto.completionDate ? new Date(dto.completionDate) : null)
           : undefined,
-        status: dto.status,
-        priority: dto.priority,
-        responsibleUserId: dto.responsibleUserId !== undefined ? dto.responsibleUserId : undefined,
-        visibility: dto.visibility,
-        visibleClientIds:
-          dto.visibleClientIds !== undefined
-            ? dto.visibleClientIds.length > 0
-              ? JSON.stringify(dto.visibleClientIds)
-              : null
-            : undefined,
-        requiresClientApproval: dto.requiresClientApproval,
-        progress: dto.progress,
-      },
-    });
+      status: dto.status,
+      priority: dto.priority,
+      responsibleUserId: dto.responsibleUserId !== undefined ? dto.responsibleUserId : undefined,
+      visibility: dto.visibility,
+      visibleClientIds:
+        dto.visibleClientIds !== undefined
+          ? dto.visibleClientIds.length > 0
+            ? JSON.stringify(dto.visibleClientIds)
+            : null
+          : undefined,
+      requiresClientApproval: dto.requiresClientApproval,
+      progress: dto.progress,
+    };
+    // Phase 04: completing checks again what it was decided on, under locks. The milestone row also serialises client
+    // sign-off changes (they write it), and its tasks are held FOR SHARE so that none is reopened in between. Of two
+    // completions at once the second changes nothing and announces nothing.
+    const written = !isCompleting
+      ? {
+        milestone: await this.prisma.milestone.update({ where: { id: milestoneId }, data }),
+        repeated: false,
+      }
+      : await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM milestones WHERE id = ${milestoneId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM tasks WHERE milestone_id = ${milestoneId} AND deleted_at IS NULL FOR SHARE`;
+        const now = await tx.milestone.findUniqueOrThrow({ where: { id: milestoneId } });
+        if (['COMPLETED', 'ACHIEVED'].includes(now.status))
+          return { milestone: now, repeated: true };
+        if (now.requiresClientApproval && now.clientApprovalStatus !== 'APPROVED') {
+          throw new BadRequestException({
+            code: 'MILESTONE_CLIENT_APPROVAL_REQUIRED',
+            message:
+              'Milestone requires client deliverable approval before marking as completed.',
+          });
+        }
+        const open = await tx.task.count({
+          where: {
+            milestoneId,
+            deletedAt: null,
+            isArchived: false,
+            status: { category: { notIn: ['DONE', 'CANCELLED'] } },
+          },
+        });
+        if (open > 0 && !dto.forceCompleteWithPendingTasks) {
+          throw new BadRequestException({
+            code: 'MILESTONE_HAS_INCOMPLETE_TASKS',
+            message: `This milestone still has ${open} incomplete task(s). Complete them first or confirm manual milestone completion.`,
+            incompleteTaskCount: open,
+          });
+        }
+        return {
+          milestone: await tx.milestone.update({ where: { id: milestoneId }, data }),
+          repeated: false,
+        };
+      });
+    const updated = written.milestone;
+    if (written.repeated) return updated;
 
     await this.progress.recalculateProjectProgress(projectId);
 
@@ -1392,68 +1453,127 @@ export class ProjectCollaborationService {
     }
   }
 
+  private async createProjectAttachmentValidated(params: {
+    userId: string;
+    workspaceId: string;
+    projectId: string;
+    dto: CreateProjectFileDto;
+    milestoneId: string | null;
+    category: string;
+    description: string | null;
+    visibility: string;
+    visibleClientIds: string | null;
+    downloadEnabled: boolean;
+    versionNumber?: number;
+    versionGroupId?: string | null;
+  }) {
+    const {
+      userId,
+      workspaceId,
+      projectId,
+      dto,
+      milestoneId,
+      category,
+      description,
+      visibility,
+      visibleClientIds,
+      downloadEnabled,
+      versionNumber,
+      versionGroupId,
+    } = params;
+
+    if (!dto.contentBase64) {
+      throw new BadRequestException({
+        code: 'MISSING_UPLOAD_CONTENT',
+        message: 'File contentBase64 payload is required.',
+      });
+    }
+    if (!this.platformStorage) {
+      throw storageProviderUnavailable();
+    }
+
+    const inspected = inspectAndValidateUpload({
+      originalFileName: dto.originalFileName,
+      mimeType: dto.mimeType,
+      contentBase64: dto.contentBase64,
+      maxBytes: DEFAULT_MAX_UPLOAD_BYTES,
+      allowedExtensions: ALLOWED_FILE_EXTENSIONS,
+    });
+
+    const executeCreate = async () => {
+      const stored = await this.platformStorage!.uploadFile({
+        workspaceId,
+        ownerUserId: userId,
+        entityType: 'PROJECT_ATTACHMENT',
+        entityId: projectId,
+        originalFileName: inspected.cleanFileName,
+        mimeType: inspected.verifiedMimeType,
+        buffer: inspected.buffer,
+        visibility,
+        isPrivate: true,
+        skipQuotaCheck: true,
+      });
+
+      try {
+        return await this.prisma.projectAttachment.create({
+          data: {
+            workspaceId,
+            projectId,
+            milestoneId,
+            uploadedBy: userId,
+            storageKey: stored.storageKey,
+            storageProvider: stored.providerKey,
+            storageBucket: stored.bucketName,
+            originalFileName: stored.originalFileName,
+            mimeType: stored.mimeType,
+            sizeBytes: stored.sizeBytes,
+            checksum: stored.checksumSha256,
+            category,
+            description,
+            ...(versionNumber !== undefined ? { versionNumber } : {}),
+            ...(versionGroupId !== undefined ? { versionGroupId } : {}),
+            visibility,
+            visibleClientIds,
+            downloadEnabled,
+          },
+          include: {
+            uploader: { select: { id: true, displayName: true, avatarUrl: true } },
+          },
+        });
+      } catch (err) {
+        await this.platformStorage!
+          .deleteObject({
+            providerKey: stored.providerKey,
+            storageKey: stored.storageKey,
+            bucketName: stored.bucketName,
+            assetId: stored.assetId,
+          })
+          .catch(() => undefined);
+        throw err;
+      }
+    };
+
+    if (this.entitlements && typeof this.entitlements.withStorageReservation === 'function') {
+      return this.entitlements.withStorageReservation(workspaceId, inspected.sizeBytes, executeCreate);
+    }
+    await this.entitlements?.assertStorage(workspaceId, inspected.sizeBytes);
+    return executeCreate();
+  }
+
   async uploadFile(userId: string, projectId: string, dto: CreateProjectFileDto) {
     const { project } = await this.access.assertProjectAction(userId, projectId, 'manage_files');
 
-    const cleanName = path.basename(dto.originalFileName).replace(/[^a-zA-Z0-9._-]/g, '_');
-    const ext = path.extname(cleanName).toLowerCase();
-    if (!ALLOWED_FILE_EXTENSIONS.has(ext)) {
-      throw new BadRequestException({
-        code: 'UNSUPPORTED_FILE_TYPE',
-        message: `File extension "${ext || 'unknown'}" is not allowed.`,
-      });
-    }
-
-    let storageKey = `${projectId}/${Date.now()}-${crypto.randomBytes(6).toString('hex')}-${cleanName}`;
-    let storageProvider = 'LOCAL_STORAGE';
-    let storageBucket: string | null = null;
-    let checksum: string | null = null;
-
-    if (dto.contentBase64) {
-      if (this.platformStorage) {
-        const uploaded = await this.platformStorage.uploadFile({
-          workspaceId: project.workspaceId,
-          ownerUserId: userId,
-          entityType: 'PROJECT_ATTACHMENT',
-          entityId: projectId,
-          originalFileName: cleanName,
-          mimeType: dto.mimeType,
-          contentBase64: dto.contentBase64,
-          visibility: dto.visibility || 'INTERNAL_ONLY',
-          isPrivate: true,
-        });
-        storageKey = uploaded.storageKey;
-        storageProvider = uploaded.providerKey;
-        storageBucket = uploaded.bucketName;
-        checksum = uploaded.checksumSha256;
-      } else {
-        throw storageProviderUnavailable();
-      }
-    }
-
-    await this.entitlements?.assertStorage(project.workspaceId, dto.sizeBytes || 0);
-    const attachment = await this.prisma.projectAttachment.create({
-      data: {
-        workspaceId: project.workspaceId,
-        projectId,
-        milestoneId: dto.milestoneId || null,
-        uploadedBy: userId,
-        storageKey,
-        storageProvider,
-        storageBucket,
-        originalFileName: cleanName,
-        mimeType: dto.mimeType,
-        sizeBytes: dto.sizeBytes,
-        checksum,
-        category: dto.category || 'GENERAL',
-        description: dto.description?.trim() || null,
-        visibility: dto.visibility || 'INTERNAL_ONLY',
-        visibleClientIds: dto.visibleClientIds?.length ? JSON.stringify(dto.visibleClientIds) : null,
-        downloadEnabled: dto.downloadEnabled ?? true,
-      },
-      include: {
-        uploader: { select: { id: true, displayName: true, avatarUrl: true } },
-      },
+    const attachment = await this.createProjectAttachmentValidated({
+      userId,
+      workspaceId: project.workspaceId,
+      projectId,
+      dto,
+      milestoneId: dto.milestoneId || null,
+      category: dto.category || 'GENERAL',
+      description: dto.description?.trim() || null,
+      visibility: dto.visibility || 'INTERNAL_ONLY',
+      visibleClientIds: dto.visibleClientIds?.length ? JSON.stringify(dto.visibleClientIds) : null,
+      downloadEnabled: dto.downloadEnabled ?? true,
     });
 
     await this.logProjectActivity({
@@ -1463,7 +1583,7 @@ export class ProjectCollaborationService {
       activityType: 'project.file.uploaded',
       entityType: 'file',
       entityId: attachment.id,
-      newValue: cleanName,
+      newValue: attachment.originalFileName,
       visibility: dto.visibility || 'INTERNAL_ONLY',
       visibleClientIds: dto.visibleClientIds || null,
     });
@@ -1532,61 +1652,19 @@ export class ProjectCollaborationService {
     });
     const nextVersion = (maxVersion._max.versionNumber ?? 1) + 1;
 
-    const cleanName = path.basename(dto.originalFileName).replace(/[^a-zA-Z0-9._-]/g, '_');
-    const ext = path.extname(cleanName).toLowerCase();
-    if (!ALLOWED_FILE_EXTENSIONS.has(ext)) {
-      throw new BadRequestException({ code: 'UNSUPPORTED_FILE_TYPE', message: `Unsupported file "${ext}".` });
-    }
-
-    let storageKey = `${projectId}/v${nextVersion}-${Date.now()}-${crypto.randomBytes(5).toString('hex')}-${cleanName}`;
-    let storageProvider = 'LOCAL_STORAGE';
-    let storageBucket: string | null = null;
-    let checksum: string | null = null;
-    if (dto.contentBase64) {
-      if (this.platformStorage) {
-        const uploaded = await this.platformStorage.uploadFile({
-          workspaceId: project.workspaceId,
-          ownerUserId: userId,
-          entityType: 'PROJECT_ATTACHMENT',
-          entityId: projectId,
-          originalFileName: cleanName,
-          mimeType: dto.mimeType,
-          contentBase64: dto.contentBase64,
-          visibility: dto.visibility || parent.visibility || 'INTERNAL_ONLY',
-          isPrivate: true,
-        });
-        storageKey = uploaded.storageKey;
-        storageProvider = uploaded.providerKey;
-        storageBucket = uploaded.bucketName;
-        checksum = uploaded.checksumSha256;
-      } else {
-        throw storageProviderUnavailable();
-      }
-    }
-
-    await this.entitlements?.assertStorage(project.workspaceId, dto.sizeBytes || 0);
-    const created = await this.prisma.projectAttachment.create({
-      data: {
-        workspaceId: project.workspaceId,
-        projectId,
-        milestoneId: dto.milestoneId ?? parent.milestoneId,
-        uploadedBy: userId,
-        storageKey,
-        storageProvider,
-        storageBucket,
-        originalFileName: cleanName,
-        mimeType: dto.mimeType,
-        sizeBytes: dto.sizeBytes,
-        checksum,
-        category: dto.category || parent.category,
-        description: dto.description || parent.description,
-        versionNumber: nextVersion,
-        versionGroupId,
-        visibility: dto.visibility || parent.visibility,
-        visibleClientIds: parent.visibleClientIds,
-        downloadEnabled: dto.downloadEnabled ?? parent.downloadEnabled,
-      },
-      include: { uploader: { select: { id: true, displayName: true, avatarUrl: true } } },
+    const created = await this.createProjectAttachmentValidated({
+      userId,
+      workspaceId: project.workspaceId,
+      projectId,
+      dto,
+      milestoneId: dto.milestoneId ?? parent.milestoneId,
+      category: dto.category || parent.category,
+      description: dto.description || parent.description,
+      visibility: dto.visibility || parent.visibility,
+      visibleClientIds: parent.visibleClientIds,
+      downloadEnabled: dto.downloadEnabled ?? parent.downloadEnabled,
+      versionNumber: nextVersion,
+      versionGroupId,
     });
 
     await this.logProjectActivity({
@@ -1596,7 +1674,7 @@ export class ProjectCollaborationService {
       activityType: 'project.file.version_uploaded',
       entityType: 'file',
       entityId: created.id,
-      newValue: `${cleanName} (v${nextVersion})`,
+      newValue: `${created.originalFileName} (v${nextVersion})`,
     });
 
     return created;
@@ -1619,10 +1697,14 @@ export class ProjectCollaborationService {
           })
           .catch(() => null);
       }
-      if (!buffer) {
-        const fullPath = path.resolve(this.uploadsRoot, projectFile.storageKey);
-        const exists = fullPath.startsWith(this.uploadsRoot) && fs.existsSync(fullPath);
-        buffer = exists ? fs.readFileSync(fullPath) : null;
+      if (!buffer && projectFile.storageKey) {
+        try {
+          const cleanKey = normalizeAndValidateStorageKey(projectFile.storageKey).replace(/^uploads\//, '');
+          const fullPath = resolveContainedStoragePath(this.uploadsRoot, cleanKey);
+          buffer = fs.existsSync(fullPath) ? fs.readFileSync(fullPath) : null;
+        } catch {
+          buffer = null;
+        }
       }
       return {
         file: projectFile,
@@ -1682,6 +1764,24 @@ export class ProjectCollaborationService {
       where: { id: fileId },
       data: { deletedAt: new Date() },
     });
+    if (file.storageKey && typeof (this.prisma as any).storedFileAsset?.updateMany === 'function') {
+      const remainingRefs = await this.prisma.projectAttachment
+        .count({ where: { workspaceId: project.workspaceId, storageKey: file.storageKey, deletedAt: null } })
+        .catch(() => 1);
+      if (remainingRefs === 0) {
+        await (this.prisma as any).storedFileAsset
+          .updateMany({
+            where: {
+              workspaceId: project.workspaceId,
+              storageKey: file.storageKey,
+              entityType: 'PROJECT_ATTACHMENT',
+              deletedAt: null,
+            },
+            data: { deletedAt: new Date() },
+          })
+          .catch(() => undefined);
+      }
+    }
 
     await this.logProjectActivity({
       workspaceId: project.workspaceId,
@@ -1766,11 +1866,11 @@ export class ProjectCollaborationService {
       const q = filters?.search?.trim().toLowerCase();
       const filtered = q
         ? comments.filter(
-            (c: any) =>
-              c.content.toLowerCase().includes(q) ||
-              c.author?.displayName?.toLowerCase().includes(q) ||
-              c.replies?.some((r: any) => r.content.toLowerCase().includes(q)),
-          )
+          (c: any) =>
+            c.content.toLowerCase().includes(q) ||
+            c.author?.displayName?.toLowerCase().includes(q) ||
+            c.replies?.some((r: any) => r.content.toLowerCase().includes(q)),
+        )
         : comments;
 
       return {
@@ -1822,7 +1922,7 @@ export class ProjectCollaborationService {
     for (const mentionedUserId of mentionedUserIds) {
       await (this.prisma as any).projectCommentMention
         .create({ data: { commentId: comment.id, mentionedUserId } })
-        .catch(() => {});
+        .catch(() => { });
       await this.outboxService?.recordEvent({
         eventType: 'project.comment.mention',
         workspaceId: project.workspaceId,
@@ -2008,10 +2108,10 @@ export class ProjectCollaborationService {
       }),
       dto.includeTasks !== false
         ? this.prisma.task.findMany({
-            where: { projectId, deletedAt: null, isArchived: false, parentTaskId: null },
-            include: { checklists: { include: { items: true } } },
-            orderBy: { sortOrder: 'asc' },
-          })
+          where: { projectId, deletedAt: null, isArchived: false, parentTaskId: null },
+          include: { checklists: { include: { items: true } } },
+          orderBy: { sortOrder: 'asc' },
+        })
         : Promise.resolve([]),
       dto.includeMilestones !== false
         ? this.prisma.milestone.findMany({ where: { projectId }, orderBy: { sortOrder: 'asc' } })

@@ -1,5 +1,4 @@
-import { API_CONFIG, apiClient, getAccessToken, refreshAccessToken } from './client';
-import { ApiError } from './errors';
+import { apiClient, apiFetch, triggerBrowserBlobDownload } from './client';
 
 export type ReportFormat = 'CSV' | 'XLSX' | 'PDF';
 export type ReportVisibility = 'PRIVATE' | 'RESTRICTED' | 'WORKSPACE' | 'DEPARTMENT' | 'PROJECT';
@@ -244,27 +243,8 @@ export function reportCenterApi(workspaceId: string) {
     /** Asks for a short-lived link, then fetches it with the session. No time limit: files can be large. */
     download: async (id: string) => {
       const link = await send<{ url: string; fileName: string }>(r(id, '/download-link'), 'POST');
-      const go = () =>
-        fetch(`${API_CONFIG.baseUrl}${link.url}`, {
-          credentials: 'include',
-          headers: { Authorization: `Bearer ${getAccessToken() || ''}` },
-        });
-      let res = await go();
-      if (res.status === 401 && (await refreshAccessToken())) res = await go();
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        throw new ApiError({
-          status: res.status,
-          code: body?.error?.code || 'DOWNLOAD_FAILED',
-          title: body?.error?.message || 'The report could not be downloaded.',
-        });
-      }
-      const url = URL.createObjectURL(await res.blob());
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = link.fileName;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const res = await apiFetch(link.url, { method: 'GET', noTimeout: true });
+      triggerBrowserBlobDownload(await res.blob(), link.fileName);
     },
   };
 }

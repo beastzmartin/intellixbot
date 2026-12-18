@@ -99,9 +99,15 @@ export class HrmsAnalyticsService {
         : Promise.resolve([]),
       canSeePayroll
         ? this.prisma.hrmsPayrollRun.findMany({
-            where: { workspaceId, status: { in: ['APPROVED', 'LOCKED', 'FINALIZED'] }, createdAt: { gte: fromDate, lte: toDate } },
+            where: {
+              workspaceId,
+              status: { in: ['APPROVED', 'LOCKED', 'FINALIZED'] },
+              reversedByRunId: null,
+              runType: { not: 'REVERSAL' },
+              createdAt: { gte: fromDate, lte: toDate },
+            },
             select: { periodKey: true, totalGross: true, totalDeductions: true, totalNetPay: true, totalCtcCost: true, employeeCount: true },
-            orderBy: { periodKey: 'asc' },
+            orderBy: [{ periodKey: 'asc' }, { createdAt: 'asc' }],
           })
         : Promise.resolve([]),
       canSeePayroll

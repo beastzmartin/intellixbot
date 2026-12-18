@@ -130,7 +130,15 @@ const MESSAGES: Record<string, string> = {
   PHONE_BELONGS_TO_ANOTHER_ACCOUNT:
     'This mobile number belongs to a different account. Sign in with that mobile number instead.',
   ACCOUNT_ALREADY_EXISTS: 'An account already uses this contact. Sign in instead.',
+  ACCOUNT_CONFLICT:
+    'These contacts are tied to different pending invitations. Contact your workspace administrator.',
   PASSWORD_MISMATCH: 'Passwords do not match.',
+  GOOGLE_CHALLENGE_INVALID: 'Google sign-in expired. Please try again.',
+  REGISTRATION_EXPIRED: 'Your registration session expired. Please verify your contact again.',
+  REGISTRATION_DISABLED: 'New sign-ups are disabled right now. Ask your workspace for an invitation.',
+  PHONE_REGISTRATION_ONLY: 'Start your account with a mobile number, then add email later.',
+  RESET_EXPIRED: 'Your password reset session expired. Please start again.',
+  MEMBERSHIP_INACTIVE: 'Your workspace membership has expired or is inactive.',
 };
 
 export function authErrorMessage(code: string): string {

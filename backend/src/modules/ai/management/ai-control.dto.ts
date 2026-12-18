@@ -1,4 +1,5 @@
-import { Type } from 'class-transformer';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -27,6 +28,7 @@ import {
   POLICY_RULE_PATTERN,
   POLICY_SCOPES,
   ROUTING_PROFILES,
+  SELECTION_STRATEGIES,
 } from './control.core';
 import { USAGE_DIMENSIONS } from './ai-analytics.service';
 
@@ -130,6 +132,38 @@ export class RouteDto extends ReasonDto {
     'NONE' | 'LOW' | 'MEDIUM' | 'HIGH' | null;
   @IsOptional() @IsInt() @Min(2000) @Max(180000) timeoutMs?: number | null;
   @IsOptional() @IsInt() @Min(0) @Max(5) maxRetries?: number | null;
+  @ApiPropertyOptional({
+    enum: ['AUTO', 'OPENROUTER', 'GROQ'],
+    nullable: true,
+    description: 'Provider routing for this feature; null follows the platform strategy',
+  })
+  @IsOptional()
+  @IsIn(['AUTO', 'OPENROUTER', 'GROQ', null])
+  routingStrategy?: 'AUTO' | 'OPENROUTER' | 'GROQ' | null;
+  @ApiPropertyOptional({
+    enum: SELECTION_STRATEGIES,
+    description:
+      'Candidate ordering strategy: PRIMARY_WITH_FALLBACK, COST_FIRST or LATENCY_FIRST',
+  })
+  @IsOptional()
+  @IsIn(SELECTION_STRATEGIES as unknown as string[])
+  selectionStrategy?: (typeof SELECTION_STRATEGIES)[number];
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Optimistic concurrency token: previous route updatedAt ISO timestamp, or "NONE" when creating',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  expectedUpdatedAt?: string | null;
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Allow a failure to move to another provider; null follows the platform setting',
+  })
+  @IsOptional()
+  @IsBoolean()
+  crossProviderFallback?: boolean | null;
 }
 
 export class ModelUpdateDto extends ReasonDto {
@@ -138,6 +172,10 @@ export class ModelUpdateDto extends ReasonDto {
   @IsOptional() @IsIn(['ECONOMY', 'BALANCED', 'QUALITY', null, '']) tier?: string | null;
   @IsOptional() @IsString() @MaxLength(500) notes?: string | null;
   @IsOptional() @IsBoolean() allowListed?: boolean;
+}
+
+export class ModelOverrideByIdDto extends ModelUpdateDto {
+  @IsString() @Matches(MODEL_ID_PATTERN) modelId!: string;
 }
 
 export class DefaultsDto extends ReasonDto {
@@ -165,14 +203,45 @@ export class VoiceSettingsDto extends ReasonDto {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(10)
-  @IsIn(['auto', 'en', 'hi', 'hinglish', 'as'], { each: true })
+  @IsIn(['auto', 'en', 'hi', 'bn', 'hinglish', 'as'], { each: true })
   voiceLanguages?: string[];
 }
 
+export const MODEL_CAPABILITY_FILTERS = [
+  'text',
+  'reasoning',
+  'vision',
+  'transcription',
+  'translation',
+  'speech',
+  'structured_outputs',
+  'tools',
+] as const;
+
 export class ModelsQueryDto {
-  @IsOptional() @IsIn(['TEXT', 'TRANSCRIPTION']) kind?: 'TEXT' | 'TRANSCRIPTION';
+  @IsOptional()
+  @IsIn(['TEXT', 'TRANSCRIPTION', 'SPEECH', 'MODERATION'])
+  kind?: 'TEXT' | 'TRANSCRIPTION' | 'SPEECH' | 'MODERATION';
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.toUpperCase() : value))
+  @IsIn(['OPENROUTER', 'GROQ'])
+  provider?: 'OPENROUTER' | 'GROQ';
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.toUpperCase() : value))
+  @IsIn(['AVAILABLE', 'UNAVAILABLE', 'ALL'])
+  availability?: 'AVAILABLE' | 'UNAVAILABLE' | 'ALL';
+  @IsOptional()
+  @IsIn(MODEL_CAPABILITY_FILTERS as unknown as string[])
+  capability?: (typeof MODEL_CAPABILITY_FILTERS)[number];
   @IsOptional() @IsString() @MaxLength(80) search?: string;
-  @IsOptional() @Type(() => Boolean) @IsBoolean() includeUnavailable?: boolean;
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  includeUnavailable?: boolean;
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  onlyEnabled?: boolean;
 }
 
 export class PlanAllowanceDto extends ReasonDto {
@@ -280,6 +349,14 @@ export class UsageFilterDto {
   @IsOptional() @IsString() @MaxLength(80) feature?: string;
   @IsOptional() @IsString() @Matches(MODEL_ID_PATTERN) model?: string;
   @IsOptional() @IsIn(['PENDING', 'SUCCESS', 'FAILED', 'CACHED', 'REJECTED']) status?: string;
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.toUpperCase() : value))
+  @IsIn(['OPENROUTER', 'GROQ'])
+  transportProvider?: 'OPENROUTER' | 'GROQ';
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.toUpperCase() : value))
+  @IsIn(['PLATFORM', 'WORKSPACE'])
+  keySource?: 'PLATFORM' | 'WORKSPACE';
 }
 
 export class BreakdownQueryDto extends UsageFilterDto {
@@ -300,9 +377,55 @@ export class AlertsQueryDto {
 }
 
 export class SmokeTestDto {
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.toUpperCase() : value))
+  @IsIn(['OPENROUTER', 'GROQ'])
+  provider?: 'OPENROUTER' | 'GROQ';
   @IsOptional() @IsBoolean() includeTranscription?: boolean;
   @IsOptional() @IsString() @Matches(MODEL_ID_PATTERN) textModel?: string;
   @IsOptional() @IsString() @Matches(MODEL_ID_PATTERN) transcriptionModel?: string;
+}
+
+export const CONTROLLED_TEST_MODES = [
+  'TEXT',
+  'STRUCTURED_JSON',
+  'TRANSCRIPTION',
+  'TRANSLATION',
+  'SPEECH',
+  'VISION',
+  'ROUTE_CHECK',
+] as const;
+
+export class ControlledTestPreflightDto {
+  @IsIn(CONTROLLED_TEST_MODES as unknown as string[])
+  mode!: (typeof CONTROLLED_TEST_MODES)[number];
+  @IsUUID() workspaceId!: string;
+  @IsOptional() @IsString() @MaxLength(80) feature?: string;
+  @IsOptional() @IsString() @Matches(MODEL_ID_PATTERN) model?: string;
+}
+
+export class ControlledTestDto extends ControlledTestPreflightDto {
+  @IsOptional() @IsString() @MaxLength(12_000) prompt?: string;
+  @IsOptional() @IsObject() schema?: Record<string, unknown>;
+  /** Optional base64 audio for TRANSCRIPTION/TRANSLATION; synthetic 1s WAV used when omitted. */
+  @IsOptional() @IsString() @MaxLength(12_000_000) audioBase64?: string;
+  /** Optional base64 PNG/JPEG/WebP for VISION; synthetic 32x32 PNG used when omitted. */
+  @IsOptional() @IsString() @MaxLength(12_000_000) imageBase64?: string;
+  @IsOptional() @IsString() @MaxLength(40) imageMimeType?: string;
+  @IsOptional() @IsString() @MaxLength(16) language?: string;
+  @IsOptional() @IsString() @MaxLength(40) voice?: string;
+  @IsOptional() @IsInt() @Min(16) @Max(2_000) maxOutputTokens?: number;
+  @IsOptional() @IsNumber() @Min(0) @Max(1.5) temperature?: number;
+}
+
+export class AuditHistoryQueryDto {
+  @IsOptional() @IsString() @MaxLength(40) targetType?: string;
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.toUpperCase() : value))
+  @IsIn(['OPENROUTER', 'GROQ'])
+  provider?: 'OPENROUTER' | 'GROQ';
+  @IsOptional() @IsUUID() workspaceId?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
 }
 
 class DraftDto {

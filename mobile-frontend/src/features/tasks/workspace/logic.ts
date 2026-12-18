@@ -6,7 +6,19 @@
 
 import type {TaskRow, TaskStatus} from '../api/schemas';
 
-export type TaskScopeTab = 'all' | 'mine' | 'created';
+/**
+ * Primary scopes (segmented control) plus secondary views from the task menu. All map onto
+ * `POST /tasks/query` scope/mineMode, which the server applies on top of read access.
+ */
+export type TaskScopeTab = 'all' | 'mine' | 'created' | 'assigned_by_me' | 'watching' | 'team';
+export const PRIMARY_SCOPE_TABS: ReadonlyArray<TaskScopeTab> = ['all', 'mine', 'created'];
+export const SECONDARY_SCOPE_NAMES: Record<'assigned_by_me' | 'watching' | 'team', string> = {
+  assigned_by_me: 'Assigned by me',
+  watching: 'Watching',
+  team: 'Team tasks',
+};
+export type ApprovalFilter = 'AWAITING_APPROVAL' | 'CHANGES_REQUESTED';
+export const APPROVAL_NAMES: Record<ApprovalFilter, string> = {AWAITING_APPROVAL: 'Awaiting approval', CHANGES_REQUESTED: 'Changes requested'};
 export type TaskLayout = 'list' | 'board';
 export type GroupKey = 'status' | 'due' | 'priority' | 'project' | 'assignee';
 export type SortKey = 'OVERDUE_FIRST' | 'DUE_DATE' | 'PRIORITY' | 'NEWEST' | 'RECENTLY_UPDATED' | 'ALPHABETICAL';
@@ -25,9 +37,13 @@ export interface TaskFilters {
   project: Named | null;
   due: DueFilter | null;
   completion: CompletionFilter | null;
+  /** Optional so views saved before these filters existed still load. */
+  recurring?: boolean;
+  needsProof?: boolean;
+  approval?: ApprovalFilter | null;
 }
 
-export const EMPTY_FILTERS: TaskFilters = {statuses: [], priorities: [], assignee: null, project: null, due: null, completion: null};
+export const EMPTY_FILTERS: TaskFilters = {statuses: [], priorities: [], assignee: null, project: null, due: null, completion: null, recurring: false, needsProof: false, approval: null};
 
 export const PAGE_SIZE = 50;
 
@@ -45,8 +61,10 @@ export const SORT_NAMES: Record<SortKey, string> = {
 };
 
 export interface TaskQueryBody {
-  scope?: 'ALL' | 'MINE';
-  mineMode?: 'ASSIGNED_TO_ME' | 'CREATED_BY_ME';
+  scope?: 'ALL' | 'MINE' | 'DEPT';
+  mineMode?: 'ASSIGNED_TO_ME' | 'CREATED_BY_ME' | 'ASSIGNED_BY_ME' | 'FOLLOWING';
+  isRecurring?: boolean;
+  requiresCompletionProof?: boolean;
   includeSubtasks?: boolean;
   statusIds?: string[];
   priorities?: string[];
@@ -70,6 +88,15 @@ export function scopeBody(tab: TaskScopeTab): TaskQueryBody {
   }
   if (tab === 'created') {
     return {scope: 'MINE', mineMode: 'CREATED_BY_ME'};
+  }
+  if (tab === 'assigned_by_me') {
+    return {scope: 'MINE', mineMode: 'ASSIGNED_BY_ME'};
+  }
+  if (tab === 'watching') {
+    return {scope: 'MINE', mineMode: 'FOLLOWING'};
+  }
+  if (tab === 'team') {
+    return {scope: 'DEPT'};
   }
   return {scope: 'ALL'};
 }
@@ -105,10 +132,29 @@ export function buildQuery(args: {
   if (filters.completion != null) {
     body.statusFilter = filters.completion;
   }
+  if (filters.recurring === true) {
+    body.isRecurring = true;
+  }
+  if (filters.needsProof === true) {
+    body.requiresCompletionProof = true;
+  }
+  const approval = filters.approval ?? null;
+  if (approval != null) {
+    body.presetKey = approval;
+  }
   if (filters.due === 'overdue') {
     body.statusFilter = 'OVERDUE';
-  } else if (filters.due === 'today') {
+  } else if (filters.due === 'today' && approval == null) {
     body.presetKey = 'DUE_TODAY';
+  } else if (filters.due === 'today') {
+    // The approval preset already uses presetKey: ask for today's window by date instead.
+    const now = args.now ?? new Date();
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setHours(23, 59, 59, 999);
+    body.dueAfter = start.toISOString();
+    body.dueBefore = end.toISOString();
   } else if (filters.due === 'next7') {
     const now = args.now ?? new Date();
     const start = new Date(now);
@@ -145,6 +191,15 @@ export function filterChips(f: TaskFilters): FilterChip[] {
   }
   if (f.due != null) {
     chips.push({key: 'due', label: DUE_NAMES[f.due], next: {...f, due: null}});
+  }
+  if (f.recurring === true) {
+    chips.push({key: 'recurring', label: 'Recurring', next: {...f, recurring: false}});
+  }
+  if (f.needsProof === true) {
+    chips.push({key: 'proof', label: 'Needs proof', next: {...f, needsProof: false}});
+  }
+  if (f.approval != null) {
+    chips.push({key: 'approval', label: APPROVAL_NAMES[f.approval], next: {...f, approval: null}});
   }
   if (f.completion != null) {
     chips.push({key: 'completion', label: COMPLETION_NAMES[f.completion], next: {...f, completion: null}});

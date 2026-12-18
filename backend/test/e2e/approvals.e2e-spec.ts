@@ -215,6 +215,8 @@ describe('Task approvals (PostgreSQL)', () => {
   beforeEach(async () => {
     token = u.owner.token;
     await flush();
+    await prisma.approvalAuditLog.deleteMany({});
+    await prisma.approvalDecision.deleteMany({});
     await prisma.approvalRequest.deleteMany({});
     await prisma.approvalWorkflow.deleteMany({});
     await prisma.approvalSettings.deleteMany({});

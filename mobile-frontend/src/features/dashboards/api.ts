@@ -98,7 +98,16 @@ export async function fetchUpcomingTasks(
 
 // ------------------------------------------------------------------ custom dashboards
 
-export const SUPPORTED_WIDGET_TYPES = ['KPI_CARD', 'BAR_CHART', 'DONUT_CHART', 'APPROVAL_QUEUE'] as const;
+export const SUPPORTED_WIDGET_TYPES = [
+  'KPI_CARD',
+  'TASK_LIST',
+  'BAR_CHART',
+  'LINE_CHART',
+  'DONUT_CHART',
+  'WORKLOAD_SUMMARY',
+  'APPROVAL_QUEUE',
+  'RECENT_ACTIVITY',
+] as const;
 export type SupportedWidgetType = (typeof SUPPORTED_WIDGET_TYPES)[number];
 
 export const DashboardListSchema = z.array(
@@ -120,7 +129,40 @@ export const DashboardQuerySchema = z.object({
 export type DashboardQuery = z.infer<typeof DashboardQuerySchema>;
 
 export const KpiWidgetDataSchema = z.object({total: num, completed: num, overdue: num, completionRate: nnum});
+export const TaskListWidgetDataSchema = z.array(
+  z.object({
+    id: z.string(),
+    taskKey: nstr,
+    title: z.string(),
+    priority: nstr,
+    dueDate: nstr,
+    status: z.object({id: z.string().optional(), name: nstr, category: nstr}).nullable().optional(),
+    project: z.object({id: z.string().optional(), name: nstr}).nullable().optional(),
+  }),
+);
 export const DistributionWidgetDataSchema = z.object({priorities: z.record(num), categories: z.record(num)});
+export const LineChartWidgetDataSchema = z.object({
+  series: z.array(z.object({date: z.string(), created: num, completed: num})),
+  totalCreated: num,
+  totalCompleted: num,
+});
+export const WorkloadSummaryWidgetDataSchema = z.object({
+  available: z.boolean(),
+  reason: nstr,
+  members: z
+    .array(
+      z.object({
+        userId: z.string(),
+        displayName: z.string(),
+        avatarUrl: nstr,
+        activeTasks: num,
+        overdueTasks: num,
+        estimatedHours: nnum,
+      }),
+    )
+    .optional()
+    .default([]),
+});
 export const ApprovalQueueWidgetDataSchema = z.array(
   z.object({
     id: z.string(),
@@ -129,6 +171,22 @@ export const ApprovalQueueWidgetDataSchema = z.array(
     requester: named,
   }),
 );
+export const RecentActivityWidgetDataSchema = z.object({
+  available: z.boolean(),
+  reason: nstr,
+  items: z
+    .array(
+      z.object({
+        id: z.string(),
+        activityType: z.string(),
+        createdAt: nstr,
+        actor: named,
+        task: z.object({id: z.string().optional(), taskKey: nstr, title: z.string()}).nullable().optional(),
+      }),
+    )
+    .optional()
+    .default([]),
+});
 
 export function fetchDashboards(
   scope: ConfirmedScope,

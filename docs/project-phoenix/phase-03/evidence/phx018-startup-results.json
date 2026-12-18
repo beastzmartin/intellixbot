@@ -1,0 +1,108 @@
+[
+  {
+    "name": "API: NODE_ENV missing",
+    "expect": "fail",
+    "exit": 1,
+    "signal": null,
+    "routesMapped": false,
+    "listening": false,
+    "seconds": 12,
+    "reason": [
+      "Property \"NODE_ENV\": NODE_ENV must be set to development, test, staging or production",
+      "Property \"NODE_ENV\": NODE_ENV must be set to development, test, staging or production"
+    ],
+    "result": "PASS"
+  },
+  {
+    "name": "API: NODE_ENV=prod (unknown)",
+    "expect": "fail",
+    "exit": 1,
+    "signal": null,
+    "routesMapped": false,
+    "listening": false,
+    "seconds": 9,
+    "reason": [
+      "Property \"NODE_ENV\": NODE_ENV must be set to development, test, staging or production",
+      "Property \"NODE_ENV\": NODE_ENV must be set to development, test, staging or production"
+    ],
+    "result": "PASS"
+  },
+  {
+    "name": "API: staging without OTP_HASH_SECRET",
+    "expect": "fail",
+    "exit": 1,
+    "signal": null,
+    "routesMapped": false,
+    "listening": false,
+    "seconds": 14,
+    "reason": [
+      "SECURITY INVARIANT VIOLATION: Production and staging require a dedicated, cryptographically strong OTP_HASH_SECRET (min 32 characters).",
+      "SECURITY INVARIANT VIOLATION: Production and staging require a dedicated, cryptographically strong OTP_HASH_SECRET (min 32 characters)."
+    ],
+    "result": "PASS"
+  },
+  {
+    "name": "API: production with DEFAULT_TEST_OTP",
+    "expect": "fail",
+    "exit": 1,
+    "signal": null,
+    "routesMapped": false,
+    "listening": false,
+    "seconds": 15,
+    "reason": [
+      "SECURITY INVARIANT VIOLATION: DEFAULT_TEST_OTP must not be set outside local development.",
+      "SECURITY INVARIANT VIOLATION: DEFAULT_TEST_OTP must not be set outside local development."
+    ],
+    "result": "PASS"
+  },
+  {
+    "name": "API: production with PLATFORM_ADMIN_MFA_OPTIONAL=true",
+    "expect": "fail",
+    "exit": 1,
+    "signal": null,
+    "routesMapped": false,
+    "listening": false,
+    "seconds": 12,
+    "reason": [
+      "SECURITY INVARIANT VIOLATION: PLATFORM_ADMIN_MFA_OPTIONAL must not be set outside local development.",
+      "SECURITY INVARIANT VIOLATION: PLATFORM_ADMIN_MFA_OPTIONAL must not be set outside local development."
+    ],
+    "result": "PASS"
+  },
+  {
+    "name": "Admin script: NODE_ENV missing",
+    "expect": "fail",
+    "exit": 1,
+    "signal": null,
+    "routesMapped": false,
+    "listening": false,
+    "seconds": 1,
+    "reason": [
+      "Property \"NODE_ENV\": NODE_ENV must be set to development, test, staging or production",
+      "Property \"NODE_ENV\": NODE_ENV must be set to development, test, staging or production"
+    ],
+    "result": "PASS"
+  },
+  {
+    "name": "API: explicit test mode (control)",
+    "expect": "start",
+    "exit": null,
+    "signal": "SIGTERM",
+    "routesMapped": true,
+    "listening": true,
+    "seconds": 19,
+    "reason": [],
+    "result": "PASS"
+  },
+  {
+    "name": "API: explicit development mode (control)",
+    "expect": "start",
+    "exit": null,
+    "signal": "SIGTERM",
+    "routesMapped": true,
+    "listening": true,
+    "seconds": 11,
+    "reason": [],
+    "result": "PASS"
+  }
+]

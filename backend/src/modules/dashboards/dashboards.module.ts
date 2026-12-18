@@ -7,9 +7,10 @@ import { SmartActionCenterService } from './services/smart-action-center.service
 import { DashboardTelemetryService } from './services/dashboard-telemetry.service';
 import { RbacModule } from '../rbac/rbac.module';
 import { HrModule } from '../hr/hr.module';
+import { ProjectsModule } from '../projects/projects.module';
 
 @Module({
-  imports: [RbacModule, forwardRef(() => HrModule)],
+  imports: [RbacModule, forwardRef(() => HrModule), forwardRef(() => ProjectsModule)],
   controllers: [DashboardsController],
   providers: [
     DashboardsService,

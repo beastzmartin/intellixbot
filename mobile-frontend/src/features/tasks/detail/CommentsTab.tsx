@@ -46,8 +46,10 @@ import {realtimeClient} from '../../../infrastructure/realtime';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {
   deleteComment,
+  editVoiceTranscript,
   fetchComments,
   postComment,
+  retryVoiceTranscript,
   toggleReaction,
   uploadTaskAttachment,
 } from '../api/collaboration';
@@ -447,6 +449,19 @@ export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabi
     });
   }, [uploadAndPostVoice]);
 
+  const transcriptAction = useCallback<TranscriptAction>(
+    async (commentId, action, text) => {
+      const {result, stillCurrent} =
+        action === 'retry'
+          ? await retryVoiceTranscript(scope, taskId, commentId)
+          : await editVoiceTranscript(scope, taskId, commentId, text ?? '');
+      if (!stillCurrent) return;
+      q.refresh();
+      if (!result.ok) throw new Error(result.problem.detail ?? 'Transcript not updated. Try again.');
+    },
+    [scope, taskId, q],
+  );
+
   const react = useCallback(
     async (commentId: string, emoji: string) => {
       if (busyComment != null) {
@@ -535,6 +550,7 @@ export function CommentsTab({scope, taskId, projectId, typingNames, actionCapabi
               onReply={() => setReplyingTo({id: item.id, author: item.author?.displayName ?? 'Member'})}
               onReact={emoji => void react(item.id, emoji)}
               onDelete={targetId => setConfirmDeleteId(targetId)}
+              onTranscript={transcriptAction}
             />
           )}
           ListFooterComponent={
@@ -737,6 +753,7 @@ function CommentItem({
   onReply,
   onReact,
   onDelete,
+  onTranscript,
   nested = false,
 }: {
   comment: TaskComment;
@@ -751,6 +768,8 @@ function CommentItem({
   onReply?: (() => void) | undefined;
   onReact: (emoji: string) => void;
   onDelete: (commentId: string) => void;
+  /** Retry or correct a voice note transcript (author only; the server enforces it too). */
+  onTranscript?: TranscriptAction | undefined;
   nested?: boolean;
 }): React.JSX.Element {
   const tokens = useTheme();
@@ -793,6 +812,8 @@ function CommentItem({
           durationSeconds={comment.voiceDurationSeconds ?? null}
           transcript={comment.transcript ?? null}
           transcriptStatus={comment.transcriptStatus ?? null}
+          edited={comment.transcriptEditedAt != null}
+          onTranscript={me !== '' && comment.authorId === me && onTranscript ? (a, text) => onTranscript(comment.id, a, text) : undefined}
         />
       )}
 
@@ -870,18 +891,42 @@ function CommentItem({
   );
 }
 
+type TranscriptAction = (commentId: string, action: 'retry' | 'edit', text?: string) => Promise<void>;
+
 function VoiceNoteBubble({
   attachmentId,
   durationSeconds,
   transcript,
   transcriptStatus,
+  edited = false,
+  onTranscript,
 }: {
   attachmentId: string;
   durationSeconds: number | null;
   transcript: string | null;
   transcriptStatus: string | null;
+  edited?: boolean;
+  /** Present only for the person who recorded the note. */
+  onTranscript?: ((action: 'retry' | 'edit', text?: string) => Promise<void>) | undefined;
 }): React.JSX.Element {
   const tokens = useTheme();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(transcript ?? '');
+  const [working, setWorking] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const run = async (action: 'retry' | 'edit', text?: string): Promise<void> => {
+    if (onTranscript == null || working) return;
+    setWorking(true);
+    setActionError(null);
+    try {
+      await onTranscript(action, text);
+      setEditing(false);
+    } catch (e) {
+      setActionError(e instanceof Error && e.message !== '' ? e.message : 'That did not work. Try again.');
+    } finally {
+      setWorking(false);
+    }
+  };
   const [snap, setSnap] = useState<PlaybackSnapshot>({
     status: getAudioPlayer().isSupported() ? 'idle' : 'unavailable',
     positionSeconds: 0,
@@ -911,8 +956,10 @@ function VoiceNoteBubble({
   const totalSec = snap.durationSeconds > 0 ? snap.durationSeconds : durationSeconds ?? 0;
   const ratio = totalSec > 0 ? Math.min(1, Math.max(0, snap.positionSeconds / totalSec)) : 0;
   const statusTag =
-    transcriptStatus === 'DONE'
-      ? ({label: 'Transcribed', semantic: 'success' as const})
+    transcriptStatus === 'PROCESSING'
+      ? ({label: 'Transcribing…', semantic: 'info' as const})
+      : transcriptStatus === 'DONE'
+      ? ({label: edited ? 'Transcript edited' : 'Transcribed', semantic: 'success' as const})
       : transcriptStatus === 'FAILED'
         ? ({label: 'Transcript failed', semantic: 'danger' as const})
         : transcriptStatus === 'UNAVAILABLE'
@@ -990,9 +1037,30 @@ function VoiceNoteBubble({
         </View>
       )}
 
-      {showTranscript && transcript != null && transcript.trim() !== '' && (
+      {showTranscript && !editing && transcript != null && transcript.trim() !== '' && (
         <Text variant="bodySm" color="secondary" selectable>
           {transcript}
+        </Text>
+      )}
+
+      {onTranscript != null && (transcriptStatus === 'FAILED' || transcriptStatus === 'UNAVAILABLE') && (
+        <Button label={working ? 'Trying again…' : 'Try transcribing again'} size="sm" variant="ghost" disabled={working} onPress={() => void run('retry')} />
+      )}
+      {onTranscript != null && transcriptStatus === 'DONE' && !editing && (
+        <Button label="Edit transcript" size="sm" variant="ghost" onPress={() => { setDraft(transcript ?? ''); setEditing(true); }} />
+      )}
+      {editing && (
+        <View>
+          <TextField label="Transcript" value={draft} onChangeText={setDraft} multiline maxLength={20000} />
+          <View style={styles.transcriptMetaRow}>
+            <Button label={working ? 'Saving…' : 'Save'} size="sm" disabled={working || draft.trim() === ''} onPress={() => void run('edit', draft.trim())} />
+            <Button label="Cancel" size="sm" variant="ghost" disabled={working} onPress={() => setEditing(false)} />
+          </View>
+        </View>
+      )}
+      {actionError != null && (
+        <Text variant="caption" color="danger">
+          {actionError}
         </Text>
       )}
     </View>

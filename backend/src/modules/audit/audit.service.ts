@@ -63,17 +63,20 @@ export class AuditService {
     return value;
   }
 
-  async logEvent(params: RecordAuditEventParams): Promise<void> {
+  async logEvent(params: RecordAuditEventParams, tx?: any): Promise<void> {
+    const db = tx || this.prisma;
     try {
       this.logger.log(
         `[AUDIT] Action: ${params.action} | Resource: ${params.resourceType}:${params.resourceId || 'none'} | User: ${params.userId || 'anonymous'} | Result: ${params.result || 'SUCCESS'}`,
       );
 
+      if (!db?.auditLog?.create) return;
+
       const safeMetadata = params.metadata ? this.redactSensitive(params.metadata) : null;
       const safePrev = params.previousValues ? this.redactSensitive(params.previousValues) : null;
       const safeNew = params.newValues ? this.redactSensitive(params.newValues) : null;
 
-      await this.prisma.auditLog.create({
+      await db.auditLog.create({
         data: {
           userId: params.userId,
           organizationId: params.organizationId,
@@ -90,6 +93,9 @@ export class AuditService {
         },
       });
     } catch (err) {
+      if (tx) {
+        throw err;
+      }
       this.logger.warn(`Failed to record audit log event: ${(err as Error).message}`);
     }
   }

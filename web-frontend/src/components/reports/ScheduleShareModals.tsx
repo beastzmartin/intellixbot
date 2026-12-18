@@ -413,7 +413,7 @@ export function PinToDashboardModal({
       await apiClient(`/dashboards/${selectedDashId}/widgets`, {
         method: 'POST',
         body: JSON.stringify({
-          widgetType: reportType === 'EMPLOYEE' ? 'WORKLOAD_BAR' : 'KPI_CARD',
+          widgetType: reportType === 'EMPLOYEE' ? 'WORKLOAD_SUMMARY' : 'KPI_CARD',
           title: reportTitle,
           queryConfig: { source: 'REPORTS', reportType },
         }),

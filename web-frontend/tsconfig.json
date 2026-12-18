@@ -34,15 +34,15 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    ".next-location-qa/types/**/*.ts",
-    ".next-notif-qa/types/**/*.ts",
-    ".next-li/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
     "tests",
+    ".next-*",
+    ".next-*/**",
     ".open-next",
-    ".wrangler"
+    ".wrangler",
+    "private"
   ]
 }

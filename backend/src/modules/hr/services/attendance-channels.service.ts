@@ -931,10 +931,14 @@ export class AttendanceChannelsService {
         : Promise.resolve(null),
     ]);
 
-    const placesRaw = placesAll.filter((p) => {
+    const activePlacesAll = placesAll.filter((p) => {
       if (p.status && String(p.status).toUpperCase() !== 'ACTIVE') return false;
       if (p.effectiveFrom && evalAt.getTime() < new Date(p.effectiveFrom).getTime()) return false;
       if (p.effectiveTo && evalAt.getTime() > new Date(p.effectiveTo).getTime()) return false;
+      return true;
+    });
+
+    const placesRaw = activePlacesAll.filter((p) => {
       const empScope = Array.isArray(p.assignedEmployeeIds) ? p.assignedEmployeeIds : [];
       const deptScope = Array.isArray(p.assignedDepartmentIds) ? p.assignedDepartmentIds : [];
       if ((empScope.length > 0 || deptScope.length > 0) && options?.employeeId) {
@@ -945,6 +949,7 @@ export class AttendanceChannelsService {
       return true;
     });
 
+    const hasUnpermittedWorkspaceGeofences = activePlacesAll.length > 0 && placesRaw.length === 0;
     const workspaceMaxAcc = Math.max(10, Number(locConfig?.maxAccuracyMeters || 150));
     const effectiveAcc = rawAcc !== null ? Math.max(0, rawAcc) : 100;
     const toleranceMeters = Math.max(0, Math.min(250, Number(options?.boundaryToleranceMeters ?? 0)));
@@ -963,17 +968,18 @@ export class AttendanceChannelsService {
         effectiveAcc > workspaceMaxAcc ? 'LOW_ACCURACY' : null,
         isMocked ? 'MOCKED' : null,
         tempEval.deniedReason ? `TEMP_AUTH_${tempEval.deniedReason}` : null,
-        allowedIds.length > 0 ? 'NO_PERMITTED_GEOFENCES' : null,
+        allowedIds.length > 0 || hasUnpermittedWorkspaceGeofences ? 'NO_PERMITTED_GEOFENCES' : null,
       ].filter(Boolean);
       const hasDeniedTemp =
         tempEval.deniedReason === 'PENDING_APPROVAL' ||
         tempEval.deniedReason === 'EXPIRED' ||
         tempEval.deniedReason === 'REVOKED' ||
         tempEval.deniedReason === 'OUTSIDE_TIME_WINDOW';
+      const hasRestrictedScope = allowedIds.length > 0 || hasUnpermittedWorkspaceGeofences || hasDeniedTemp;
       return {
         evaluated: true,
-        insidePlace: allowedIds.length > 0 || hasDeniedTemp ? false : null,
-        containment: allowedIds.length > 0 || hasDeniedTemp ? 'OUTSIDE' : 'NO_GEOFENCES',
+        insidePlace: hasRestrictedScope ? false : null,
+        containment: hasRestrictedScope ? 'OUTSIDE' : 'NO_GEOFENCES',
         distanceMeters: tempEval.distanceMeters ?? null,
         radiusMeters: null,
         placeId: null,

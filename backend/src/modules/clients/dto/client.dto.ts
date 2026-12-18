@@ -12,6 +12,8 @@ import {
   IsObject,
   IsInt,
   Min,
+  Max,
+  MinLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -445,4 +447,57 @@ export class ClientPortalPreferencesDto {
   @IsOptional()
   @IsBoolean()
   receiveEmailUpdates?: boolean;
+}
+
+export class UploadClientPortalFileDto {
+  @ApiProperty({ description: 'Original uploaded file name' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  originalFileName!: string;
+
+  @ApiProperty({ description: 'Declared MIME type' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  mimeType!: string;
+
+  @ApiPropertyOptional({ description: 'Client-reported byte size (verified server-side from decoded content)' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(25 * 1024 * 1024)
+  sizeBytes?: number;
+
+  @ApiPropertyOptional({ description: 'Base64-encoded file bytes' })
+  @IsString()
+  @IsNotEmpty()
+  contentBase64!: string;
+
+  @ApiPropertyOptional({ description: 'Optional file description' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  description?: string;
+}
+
+export class UpdateClientPortalProfileDto {
+  @ApiPropertyOptional({ description: 'Client display name' })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  displayName?: string;
+
+  @ApiPropertyOptional({ description: 'Verified account email address' })
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(254)
+  email?: string;
+
+  @ApiPropertyOptional({ description: 'Preferred IANA timezone identifier' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  timezone?: string;
 }

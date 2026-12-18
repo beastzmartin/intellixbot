@@ -35,7 +35,8 @@
     "members:integrity-audit:prod": "node dist/scripts/member-integrity-audit.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "prisma:deploy": "prisma migrate deploy"
+    "prisma:deploy": "prisma migrate deploy",
+    "db:check-migrations": "ts-node --transpile-only src/scripts/check-migrations.ts"
   },
   "dependencies": {
     "@fontsource/noto-sans": "^5.3.0",

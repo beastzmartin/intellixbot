@@ -55,6 +55,7 @@ export const LIMIT_METRICS: Array<[string, string]> = [
   ['INPUT_TOKENS', 'Input tokens'],
   ['OUTPUT_TOKENS', 'Output tokens'],
   ['AUDIO_MINUTES', 'Voice minutes'],
+  ['SPEECH_CHARS', 'Speech synthesis characters'],
 ];
 export const LIMIT_PERIODS: Array<[string, string]> = [
   ['DAY', 'Per day'],
@@ -70,7 +71,76 @@ export function limitUnit(metric: string, v: number | null | undefined): string 
   if (v === null || v === undefined) return '—';
   if (metric === 'COST_USD' || metric === 'CHARGE_USD') return usd(v);
   if (metric === 'AUDIO_MINUTES') return `${v.toLocaleString('en-US', { maximumFractionDigits: 1 })} min`;
+  if (metric === 'SPEECH_CHARS') return `${Math.round(v).toLocaleString('en-US')} chars`;
   return Math.round(v).toLocaleString('en-US');
+}
+
+export const SELECTION_STRATEGIES: Array<[string, string]> = [
+  ['PRIMARY_WITH_FALLBACK', 'Primary with fallback'],
+  ['COST_FIRST', 'Cost-first (unit-verified)'],
+  ['LATENCY_FIRST', 'Latency-first (measured p50)'],
+];
+
+export const PROVIDER_SCOPES: Array<[string, string]> = [
+  ['AUTO', 'Automatic (OpenRouter + Groq)'],
+  ['OPENROUTER', 'OpenRouter only'],
+  ['GROQ', 'Groq only'],
+];
+
+export const MODEL_CAPABILITY_OPTIONS: Array<[string, string]> = [
+  ['', 'All capabilities'],
+  ['text', 'Text generation'],
+  ['reasoning', 'Reasoning'],
+  ['vision', 'Vision (image input)'],
+  ['transcription', 'Speech-to-text'],
+  ['translation', 'Audio translation (→ EN)'],
+  ['speech', 'Text-to-speech'],
+  ['structured_outputs', 'Structured JSON outputs'],
+  ['tools', 'Tool calling'],
+];
+
+export function ownershipLabel(status: string | null | undefined): string {
+  switch (status) {
+    case 'PLATFORM':
+      return 'Platform-managed';
+    case 'WORKSPACE':
+      return 'Workspace-managed (BYOK)';
+    case 'DISABLED':
+      return 'Disabled';
+    case 'UNAVAILABLE':
+      return 'Unavailable';
+    default:
+      return status || '—';
+  }
+}
+
+/** Unit-appropriate display of verified catalog pricing; UNKNOWN is never rendered as $0 / free. */
+export function formatModelPricing(model: {
+  kind?: string;
+  pricing?: {
+    status?: string;
+    promptPerMillionUsd?: number | null;
+    completionPerMillionUsd?: number | null;
+    audioPerSecondUsd?: number | null;
+    audioPerHourUsd?: number | null;
+    perMillionCharactersUsd?: number | null;
+  } | null;
+}): string {
+  const p = model?.pricing;
+  if (!p || p.status === 'UNKNOWN') return 'Unverified (BYOK only)';
+  const fmt = (n: number | null | undefined, max = 3) =>
+    n === null || n === undefined ? '—' : `$${n.toLocaleString('en-US', { maximumFractionDigits: max })}`;
+  if (model.kind === 'TRANSCRIPTION') {
+    const hr = p.audioPerHourUsd ?? (p.audioPerSecondUsd != null ? p.audioPerSecondUsd * 3600 : null);
+    return hr !== null ? `${fmt(hr, 4)} / hr` : '—';
+  }
+  if (model.kind === 'SPEECH') {
+    return p.perMillionCharactersUsd != null ? `${fmt(p.perMillionCharactersUsd, 2)} / 1M chars` : '—';
+  }
+  if (model.kind === 'TEXT') {
+    return `${fmt(p.promptPerMillionUsd)} / ${fmt(p.completionPerMillionUsd)} per 1M`;
+  }
+  return p.status === 'PUBLISHED' ? 'Included' : '—';
 }
 
 export const BILLING_MODES: Array<[string, string]> = [
@@ -108,7 +178,23 @@ export function recentMonths(n: number, now = new Date()): string[] {
 }
 
 /** Feature groups from the server. `crossGroup` entries (voice, insights) are switches that span groups. */
-export type AiFeatureCatalog = Array<{ key: string; label: string; crossGroup?: boolean; features: Array<{ key: string; label: string }> }>;
+export type AiFeatureCatalog = Array<{
+  key: string;
+  label: string;
+  crossGroup?: boolean;
+  kind?: string;
+  requiredCapability?: string;
+  privacyRestriction?: string;
+  enabled?: boolean;
+  features: Array<{
+    key: string;
+    label: string;
+    kind?: string;
+    requiredCapability?: string;
+    privacyRestriction?: string;
+    enabled?: boolean;
+  }>;
+}>;
 
 /**
  * Choices for a feature rule: optionally "all", then each group with its features. A cross-group switch is one

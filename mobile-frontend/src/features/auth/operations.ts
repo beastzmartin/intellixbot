@@ -11,7 +11,14 @@ import {rawRequest} from '../../api/client';
 import type {ApiResult} from '../../api/client';
 import type {Schemas} from '../../api/generated';
 import {mapResult, parseResult} from '../../api/parse';
-import {ChallengeSchema, ProvidersSchema, type Challenge, type Providers} from '../../api/responses';
+import {
+  ChallengeSchema,
+  GoogleNativeStartSchema,
+  ProvidersSchema,
+  type Challenge,
+  type GoogleNativeStart,
+  type Providers,
+} from '../../api/responses';
 import {API_PATHS, getClientPlatform} from '../../config/api';
 
 import {parseAuthOutcome, type AuthOutcome} from './outcome';
@@ -89,12 +96,29 @@ export async function requestEmailOtp(
   return parseResult(result, ChallengeSchema);
 }
 
+/** POST /auth/google/native/start — GoogleController_startNative */
+export async function startGoogleNativeChallenge(
+  signal?: AbortSignal,
+): Promise<ApiResult<GoogleNativeStart>> {
+  const result = await rawRequest<unknown>(API_PATHS.AUTH_GOOGLE_NATIVE_START, {
+    method: 'POST',
+    body: {},
+    signal,
+  });
+  return parseResult(result, GoogleNativeStartSchema);
+}
+
 /** POST /auth/google/native — GoogleController_nativeLogin (GoogleNativeDto) */
 export async function loginWithGoogleIdToken(
   idToken: string,
+  challengeToken?: string,
   signal?: AbortSignal,
 ): Promise<ApiResult<AuthOutcome>> {
-  const body: Schemas['GoogleNativeDto'] = {idToken, clientPlatform: getClientPlatform()};
+  const body: Schemas['GoogleNativeDto'] = {
+    idToken,
+    ...(challengeToken != null ? {challengeToken} : {}),
+    clientPlatform: getClientPlatform(),
+  };
   const result = await rawRequest<unknown>(API_PATHS.AUTH_GOOGLE_NATIVE, {
     method: 'POST',
     body,

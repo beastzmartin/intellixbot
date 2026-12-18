@@ -1,51 +1,40 @@
 # Push notifications setup (Firebase Cloud Messaging)
 
-Status: server side and app logic are done and tested. **Native wiring is not
-done**: this repository has no Android or iOS projects yet (MOB3-001), and the
-React Native Firebase packages are `PROPOSED` (not installed). Until both
-exist, the app reports "Push not available in this build" and the inbox,
-counts and live updates keep working over REST and the socket.
+Status (2026-12-18): server side, app logic and native wiring are done.
+`@react-native-firebase/app` and `@react-native-firebase/messaging` 21.14.0 are installed, `index.js`
+calls `installFirebasePush()`, both native projects exist, and Android creates the `general` and
+`important` channels at startup. **Push stays off until the Firebase config files are supplied** (steps
+below); until then the app reports "Push not available in this build" and the inbox, counts and live
+updates keep working over REST and the socket. The app never registers a raw APNs token (the backend
+accepts FCM tokens only; on iOS Firebase turns APNs into an FCM token).
 
 ## What is already in the code
 
 | Piece | File |
 | --- | --- |
 | Adapter for `@react-native-firebase/messaging` (permission per platform, FCM token on Android and iOS, Firebase Installation ID, token refresh, foreground messages, opened-from-tray, cold start) | `src/infrastructure/push/firebaseAdapter.ts` |
-| One-call installer, not imported yet | `src/infrastructure/push/firebaseBootstrap.ts` |
+| One-call installer, called from `index.js`; no-op without Firebase config | `src/infrastructure/push/firebaseBootstrap.ts` |
 | Registration, rotation, sign-out removal, delivery receipts | `src/features/notifications/pushRegistration.ts` |
 | Deep links from a tapped push (workspace-checked) | `src/navigation/TenantNavigator.tsx` |
 | Tests | `tests/unit/notifications-v2/firebase-push.test.ts` |
 
-## Steps for the native build
+## Steps to turn push on
 
-1. Create the native projects (`npx @react-native-community/cli init` output
-   merged into `android/` and `ios/`), keeping `NATIVE_CONFIG.md`.
-2. Install (needs owner approval: new dependencies):
-   `@react-native-firebase/app`, `@react-native-firebase/messaging`, and
-   optionally `@react-native-firebase/installations`.
-3. Firebase console: add an Android app (package name) and an iOS app (bundle
-   id). Put `google-services.json` in `android/app/` and
-   `GoogleService-Info.plist` in the iOS target. Do not commit them if your
-   policy treats them as secrets.
-4. iOS: upload an APNs authentication key (.p8) in Firebase console → Project
-   settings → Cloud Messaging. In Xcode enable **Push Notifications** and
-   **Background Modes → Remote notifications**.
-5. Android: create notification channels at startup: `general` (default) and
-   `important` (high importance). The server sends `important` for high and
-   urgent notifications. Android 13+ asks for `POST_NOTIFICATIONS`; the
-   adapter handles the prompt, and the app only asks after the person taps
-   "Turn on" in notification settings.
-6. In `index.js`, before `AppRegistry.registerComponent`:
-
-   ```js
-   import {installFirebasePush} from './src/infrastructure/push/firebaseBootstrap';
-   installFirebasePush();
-   ```
-
-7. Server: Platform Admin → Notifications → Push → Firebase Cloud Messaging.
-   Paste the service account key JSON (Firebase console → Project settings →
-   Service accounts → Generate new private key), save, **Check connection**,
-   enable, then **Send test to my devices** with a signed-in phone.
+1. Firebase console: add an Android app (`com.intellixbot.mobile`) and an iOS app
+   (`com.intellixbot.mobile`). Download `google-services.json` and `GoogleService-Info.plist`.
+2. Put both files in `mobile-frontend/firebase/` (git-ignored). `app.config.js` then adds the React
+   Native Firebase config plugins and `googleServicesFile` for each platform. Also copy
+   `google-services.json` to `android/app/` (the committed Android project applies the Google Services
+   Gradle plugin only when that file exists).
+3. iOS: upload an APNs authentication key (.p8) in Firebase console → Project settings → Cloud
+   Messaging. Run `npx expo prebuild --platform ios` (never `--clean`) so the Firebase plugin adds the
+   plist and `[FIRApp configure]`, then `cd ios && pod install`. The App ID needs the Push Notifications
+   capability (already in `IntellixBot.entitlements`).
+4. Android 13+ asks for `POST_NOTIFICATIONS` only after the person taps "Turn on" in notification
+   settings (the adapter handles the prompt). The default channel is set in `firebase.json`.
+5. Server: Platform Admin → Notifications → Push → Firebase Cloud Messaging. Paste the service account
+   key JSON (Firebase console → Project settings → Service accounts → Generate new private key), save,
+   **Check connection**, enable, then **Send test to my devices** with a signed-in phone.
 
 ## How delivery works
 

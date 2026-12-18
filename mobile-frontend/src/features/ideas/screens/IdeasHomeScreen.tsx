@@ -276,7 +276,7 @@ function FilterSheet({filters, meta, onApply, onClose}: {filters: IdeaFilters; m
   );
 }
 
-export function IdeasHomeScreen({navigation}: Props): React.JSX.Element {
+export function IdeasHomeScreen({navigation, route}: Props): React.JSX.Element {
   const scope = useScope();
   const tokens = useTheme();
   const isOnline = useIsOnline();
@@ -288,6 +288,16 @@ export function IdeasHomeScreen({navigation}: Props): React.JSX.Element {
   const [filters, setFilters] = useState<IdeaFilters>(NO_IDEA_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [capture, setCapture] = useState<{draft: OfflineIdeaDraft | null} | null>(null);
+  // Quick create arrives with `compose`: open New idea once, then drop the param.
+  const composeRequested = route?.params?.compose === true;
+  useEffect(() => {
+    if (composeRequested) {
+      if (canCreate) {
+        setCapture({draft: null});
+      }
+      navigation.setParams({compose: undefined});
+    }
+  }, [composeRequested, canCreate, navigation]);
   const [overflowIdea, setOverflowIdea] = useState<IdeaItem | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const {canRead, meta, list, cached, drafts, reloadDrafts} = useIdeasInbox(scope, view, search, filters);

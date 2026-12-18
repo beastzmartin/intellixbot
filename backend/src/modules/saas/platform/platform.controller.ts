@@ -54,6 +54,8 @@ export class PlatformAdminController {
   @Get('overview') @Can('analytics.read') overview() { return this.ops.overview(); }
   @Get('trends') @Can('analytics.read') trends(@Query() q: ListQuery) { return this.ops.trends(q.limit || 12); }
   @Get('health') @Can('health.read') health() { return this.ops.health(); }
+  @Post('health/recover-stale-jobs') @Can('jobs.manage') @Sensitive() @ApiOperation({ summary: 'Release expired stale background worker locks safely with audit logging' }) recoverStaleJobs(@Admin() a: AdminContext, @Body() d: ReasonDto) { return this.ops.recoverStaleClaims(a, d.reason); }
+  @Post('health/check-backups') @Can('health.read') @ApiOperation({ summary: 'Evaluate offsite backup freshness & restore-drill state now' }) checkBackups(@Admin() a: AdminContext) { return this.ops.checkBackupAlerts(a); }
 
   // Users
   @Get('users') @Can('users.read') users(@Query() q: ListQuery) { return this.directory.users(q); }

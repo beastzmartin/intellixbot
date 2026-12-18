@@ -3,6 +3,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import * as fs from 'fs';
 import * as path from 'path';
 import { AppModule } from '../app.module';
+import { getReleaseMetadata } from '../config/release-metadata';
 
 async function generateOpenApi() {
   const app = await NestFactory.create(AppModule, { logger: false });
@@ -13,7 +14,7 @@ async function generateOpenApi() {
     .setDescription(
       'Authoritative Centralized Backend REST API specification for Web, Android, and iOS clients.',
     )
-    .setVersion('1.0.0')
+    .setVersion(getReleaseMetadata().version)
     .addBearerAuth(
       {
         type: 'http',

@@ -998,10 +998,31 @@ export class TaskLocationService implements OnModuleInit, OnModuleDestroy {
    * are not personal data, so they are kept.
    */
   async purgeExpired(onlyWorkspaceId?: string): Promise<number> {
-    const settings = await this.prisma.workspaceLocationSettings.findMany({
-      where: onlyWorkspaceId ? { workspaceId: onlyWorkspaceId } : {},
-    });
-    const custom = new Map(settings.map((s) => [s.workspaceId, s.retentionDays]));
+    const [settings, heldRows] = await Promise.all([
+      this.prisma.workspaceLocationSettings.findMany({
+        where: onlyWorkspaceId ? { workspaceId: onlyWorkspaceId } : {},
+      }),
+      typeof (this.prisma as any).workspaceDataRetentionSetting?.findMany === 'function'
+        ? this.prisma.workspaceDataRetentionSetting
+            .findMany({
+              where: {
+                legalHold: true,
+                ...(onlyWorkspaceId ? { workspaceId: onlyWorkspaceId } : {}),
+              },
+              select: { workspaceId: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+    const heldWorkspaces = new Set(heldRows.map((h) => h.workspaceId));
+    if (onlyWorkspaceId && heldWorkspaces.has(onlyWorkspaceId)) {
+      return 0;
+    }
+    const custom = new Map(
+      settings.filter((s) => !heldWorkspaces.has(s.workspaceId)).map((s) => [s.workspaceId, s.retentionDays]),
+    );
+    const BATCH_LIMIT = 1000;
+    const now = new Date();
     const erase = {
       capturedLatitude: null,
       capturedLongitude: null,
@@ -1009,32 +1030,48 @@ export class TaskLocationService implements OnModuleInit, OnModuleDestroy {
       distanceMeters: null,
       marginMeters: null,
       deviceHint: null,
-      coordinatesPurgedAt: new Date(),
+      coordinatesPurgedAt: now,
+    };
+    const purgeWhereBatched = async (where: Prisma.TaskLocationVerificationWhereInput): Promise<number> => {
+      let purged = 0;
+      for (;;) {
+        const batch = await this.prisma.taskLocationVerification.findMany({
+          where,
+          select: { id: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          take: BATCH_LIMIT,
+        });
+        if (!batch.length) break;
+        const r = await this.prisma.taskLocationVerification.updateMany({
+          where: { id: { in: batch.map((b) => b.id) }, coordinatesPurgedAt: null },
+          data: erase,
+        });
+        purged += r.count;
+        if (batch.length < BATCH_LIMIT || r.count === 0) break;
+      }
+      return purged;
     };
     let total = 0;
     for (const [workspaceId, days] of custom) {
-      const r = await this.prisma.taskLocationVerification.updateMany({
-        where: {
-          workspaceId,
-          coordinatesPurgedAt: null,
-          createdAt: { lt: new Date(Date.now() - days * 86400_000) },
-        },
-        data: erase,
+      total += await purgeWhereBatched({
+        workspaceId,
+        coordinatesPurgedAt: null,
+        status: { not: 'EXCEPTION_REQUESTED' },
+        createdAt: { lt: new Date(now.getTime() - days * 86400_000) },
       });
-      total += r.count;
     }
-    if (!onlyWorkspaceId || !custom.has(onlyWorkspaceId)) {
-      const r = await this.prisma.taskLocationVerification.updateMany({
-        where: {
-          coordinatesPurgedAt: null,
-          createdAt: { lt: new Date(Date.now() - RETENTION_BOUNDS.default * 86400_000) },
-          ...(onlyWorkspaceId
-            ? { workspaceId: onlyWorkspaceId }
-            : { workspaceId: { notIn: Array.from(custom.keys()) } }),
-        },
-        data: erase,
+    if (!onlyWorkspaceId || (!custom.has(onlyWorkspaceId) && !heldWorkspaces.has(onlyWorkspaceId))) {
+      const excludedWorkspaces = [...new Set([...custom.keys(), ...heldWorkspaces])];
+      total += await purgeWhereBatched({
+        coordinatesPurgedAt: null,
+        status: { not: 'EXCEPTION_REQUESTED' },
+        createdAt: { lt: new Date(now.getTime() - RETENTION_BOUNDS.default * 86400_000) },
+        ...(onlyWorkspaceId
+          ? { workspaceId: onlyWorkspaceId }
+          : excludedWorkspaces.length
+            ? { workspaceId: { notIn: excludedWorkspaces } }
+            : {}),
       });
-      total += r.count;
     }
     return total;
   }

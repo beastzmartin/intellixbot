@@ -469,24 +469,40 @@ export class TaskDependencyInputDto {
 }
 
 export class CreateTaskAttachmentDto {
+  @ApiPropertyOptional({ description: 'Existing attachment ID (preserved on task edits)' })
+  @NormalizeOptionalId()
+  @IsOptional()
+  @IsEntityId()
+  id?: string;
+
+  @ApiPropertyOptional({ description: 'Pre-uploaded StoredFileAsset ID' })
+  @NormalizeOptionalId()
+  @IsOptional()
+  @IsEntityId()
+  assetId?: string;
+
   @ApiProperty({ description: 'Original file name' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(255)
   originalFileName!: string;
 
   @ApiProperty({ description: 'MIME content type' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(150)
   mimeType!: string;
 
-  @ApiProperty({ description: 'File size in bytes' })
+  @ApiPropertyOptional({ description: 'File size in bytes (verified server-side from actual uploaded bytes)' })
+  @IsOptional()
   @IsInt()
   @Min(1)
-  sizeBytes!: number;
+  sizeBytes?: number;
 
-  @ApiPropertyOptional({ description: 'Storage key or path' })
+  @ApiPropertyOptional({ description: 'Pre-uploaded storage key' })
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   storageKey?: string;
 
   @ApiPropertyOptional({ enum: ['INTERNAL_ONLY', 'CLIENT_VISIBLE', 'SELECTED_CLIENTS'], default: 'INTERNAL_ONLY' })
@@ -950,6 +966,14 @@ export class CreateUnifiedTaskDto extends CreateTaskDto {
 }
 
 export class UpdateTaskDto {
+  @ApiPropertyOptional({
+    description:
+      'Workload confirmation for assignee changes. Send false to have a CONFIRM workload policy answered with WORKLOAD_CONFIRMATION_REQUIRED, then true after the person confirms. Omitted keeps the earlier behaviour (no confirmation step) for older clients. A BLOCK policy always applies.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  overrideOverloadWarning?: boolean;
+
   @ApiPropertyOptional({ description: 'Task title' })
   @IsOptional()
   @IsString()
@@ -1460,6 +1484,15 @@ export class AssignTaskDto {
   @IsArray()
   @IsEntityId({ each: true })
   userIds!: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'Confirm assigning people over the workload threshold when the workspace policy is CONFIRM (answer to WORKLOAD_CONFIRMATION_REQUIRED). A BLOCK policy is never overridden.',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  overrideOverloadWarning?: boolean;
 }
 
 export class CustomFieldFilterItemDto {
@@ -1913,6 +1946,14 @@ export class CreateTaskCommentDto {
   @IsArray()
   @IsEntityId({ each: true })
   visibleClientIds?: string[];
+}
+
+export class EditVoiceTranscriptDto {
+  @ApiProperty({ description: 'Corrected transcript text for a voice comment' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(20000)
+  transcript!: string;
 }
 
 export class ToggleCommentReactionDto {

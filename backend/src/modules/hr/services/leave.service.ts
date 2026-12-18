@@ -249,9 +249,12 @@ export class LeaveService {
       }
 
       let resolvedTotalHours: number | null = null;
+      let exactHourlyRatio: Prisma.Decimal | null = null;
       if (durationMode === 'HOURLY') {
         if (typeof dto.totalHours === 'number' && Number.isFinite(dto.totalHours) && dto.totalHours > 0) {
-          resolvedTotalHours = Number(dto.totalHours.toFixed(2));
+          const hrsDec = dec(dto.totalHours);
+          resolvedTotalHours = roundDec(hrsDec, 2).toNumber();
+          exactHourlyRatio = hrsDec.dividedBy(dec(standardDailyHours));
         } else if (dto.startTime && dto.endTime) {
           const [sh, sm] = dto.startTime.split(':').map(Number);
           const [eh, em] = dto.endTime.split(':').map(Number);
@@ -261,11 +264,16 @@ export class LeaveService {
               message: 'Hourly leave endTime must be after startTime (HH:mm).',
             });
           }
-          resolvedTotalHours = Number(((eh * 60 + em - (sh * 60 + sm)) / 60).toFixed(2));
+          const exactHours = dec(eh * 60 + em - (sh * 60 + sm)).dividedBy(60);
+          resolvedTotalHours = roundDec(exactHours, 2).toNumber();
+          exactHourlyRatio = exactHours.dividedBy(dec(standardDailyHours));
         } else if (typeof dto.totalDays === 'number' && Number.isFinite(dto.totalDays) && dto.totalDays > 0 && dto.totalDays <= 1) {
-          resolvedTotalHours = Number((dto.totalDays * standardDailyHours).toFixed(2));
+          const daysDec = dec(dto.totalDays);
+          resolvedTotalHours = roundDec(daysDec.times(dec(standardDailyHours)), 2).toNumber();
+          exactHourlyRatio = daysDec;
         } else {
           resolvedTotalHours = 1;
+          exactHourlyRatio = dec(1).dividedBy(dec(standardDailyHours));
         }
       }
 
@@ -274,7 +282,7 @@ export class LeaveService {
         durationMode === 'HALF_DAY'
           ? 0.5
           : durationMode === 'HOURLY'
-            ? Number(Math.min(1, (resolvedTotalHours || 1) / standardDailyHours).toFixed(3))
+            ? roundDec(Prisma.Decimal.min(dec(1), exactHourlyRatio || dec(1).dividedBy(dec(standardDailyHours))), 4).toNumber()
             : Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / msPerDay) + 1);
       const totalDays =
         durationMode === 'HOURLY'
@@ -412,7 +420,7 @@ export class LeaveService {
               leaveTypeId: matchedType.id,
               year: leaveYear,
               entryType: 'DEBIT_HOLD',
-              deltaDays: -totalDays,
+              deltaDays: dec(totalDays).negated(),
               balanceAfter: holdBalanceAfter,
               referenceType: 'LEAVE_REQUEST',
               referenceId: request.id,

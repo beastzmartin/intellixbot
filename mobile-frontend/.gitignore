@@ -1,0 +1,6 @@
+
+# Firebase app config (per-environment, from the Firebase console; never committed)
+android/app/google-services.json
+ios/GoogleService-Info.plist
+ios/IntellixBot/GoogleService-Info.plist
+firebase/

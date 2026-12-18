@@ -4,6 +4,7 @@ import { SecretBoxService } from '../../auth/services/secret-box.service';
 import { GoogleMapsService } from '../../integrations/google-maps.service';
 import { cellKey, isLat, isLng } from '../domain/geo';
 import { LocationAccessService } from './location-access.service';
+import { LocationQuotaService } from './location-quota.service';
 
 export const GEOCODING_PROVIDERS = ['NONE', 'NOMINATIM', 'GOOGLE_MAPS'] as const;
 export const SECRET_CONTEXT = 'location-intel:geocoding-key';
@@ -12,8 +13,14 @@ export interface GeocodeResult {
   label: string | null;
   provider: string;
   cached: boolean;
-  /** Why there is no label (provider off, limit reached, provider error) */
-  unavailableReason?: 'NOT_CONFIGURED' | 'DAILY_LIMIT' | 'PROVIDER_ERROR' | 'DISABLED_BY_WORKSPACE';
+  /** Why there is no label (provider off, limit reached, counter outage, provider error) */
+  unavailableReason?:
+    | 'NOT_CONFIGURED'
+    | 'DAILY_LIMIT'
+    | 'WORKSPACE_WEEKLY_LIMIT'
+    | 'QUOTA_UNAVAILABLE'
+    | 'PROVIDER_ERROR'
+    | 'DISABLED_BY_WORKSPACE';
   /** Shown next to the address when it comes from a provider that requires attribution */
   attribution?: string;
 }
@@ -25,7 +32,7 @@ interface ReverseProvider {
 /**
  * Reverse geocoding behind an interchangeable provider: any Nominatim-compatible server
  * (OpenStreetMap data) or Google Maps (credentials from the existing platform integration).
- * Results are cached per ~11 m cell; calls are counted per day and capped by the platform limit.
+ * Results are cached per ~11 m cell; calls are counted per day and capped per workspace and for the platform.
  */
 @Injectable()
 export class LocationGeocodingService {
@@ -35,17 +42,18 @@ export class LocationGeocodingService {
     private readonly prisma: PrismaService,
     private readonly access: LocationAccessService,
     private readonly secrets: SecretBoxService,
+    private readonly quota: LocationQuotaService,
     @Optional() private readonly googleMaps?: GoogleMapsService,
   ) {}
 
-  async reverse(lat: number, lng: number, workspaceId?: string): Promise<GeocodeResult> {
+  async reverse(lat: number, lng: number, workspaceId: string): Promise<GeocodeResult> {
     if (!isLat(lat) || !isLng(lng)) return { label: null, provider: 'NONE', cached: false, unavailableReason: 'PROVIDER_ERROR' };
     const platform = await this.access.platformConfig();
     const providerKey = platform.geocodingProvider as string;
     if (!providerKey || providerKey === 'NONE') {
       return { label: null, provider: 'NONE', cached: false, unavailableReason: 'NOT_CONFIGURED' };
     }
-    if (providerKey === 'GOOGLE_MAPS' && workspaceId) {
+    if (providerKey === 'GOOGLE_MAPS') {
       const ws = await this.access.workspaceConfig(workspaceId);
       if (!ws.googleMapsEnabled) return { label: null, provider: providerKey, cached: false, unavailableReason: 'DISABLED_BY_WORKSPACE' };
     }
@@ -54,29 +62,41 @@ export class LocationGeocodingService {
     const hit = await this.prisma.locationGeocodeCache.findUnique({ where: { key } });
     if (hit) return { label: hit.label, provider: providerKey, cached: true, attribution };
 
-    const day = new Date().toISOString().slice(0, 10);
-    const usage = await this.prisma.locationProviderUsage.findUnique({
-      where: { day_provider_kind: { day, provider: providerKey, kind: 'REVERSE_GEOCODE' } },
+    const provider = await this.providerFor(platform).catch((e: any) => {
+      this.logger.warn(`Reverse geocoding provider unavailable (${providerKey}): ${e?.message}`);
+      return null;
     });
-    if ((usage?.calls ?? 0) >= platform.geocodingDailyLimit) {
+    if (!provider) return { label: null, provider: providerKey, cached: false, unavailableReason: 'PROVIDER_ERROR' };
+    // PHX-011: an address already in the cache costs nothing; a new one is taken from the allowance first
+    let reserved: Awaited<ReturnType<LocationQuotaService['reserve']>>;
+    try {
+      reserved = await this.quota.reserve(workspaceId, providerKey, 'REVERSE_GEOCODE', {
+        platform: platform.geocodingDailyLimit,
+        workspace: platform.geocodingWorkspaceWeeklyLimit,
+      });
+    } catch (e: any) {
+      this.logger.error(`Reverse geocoding usage could not be counted (${providerKey}): ${e?.message}`);
+      return { label: null, provider: providerKey, cached: false, unavailableReason: 'QUOTA_UNAVAILABLE' };
+    }
+    if (reserved === 'WORKSPACE_LIMIT') {
+      return { label: null, provider: providerKey, cached: false, unavailableReason: 'WORKSPACE_WEEKLY_LIMIT' };
+    }
+    if (reserved === 'PLATFORM_LIMIT') {
       return { label: null, provider: providerKey, cached: false, unavailableReason: 'DAILY_LIMIT' };
     }
+
     let label: string | null = null;
     let failed = false;
     try {
-      const provider = await this.providerFor(platform);
-      label = provider ? await provider.reverse(lat, lng) : null;
-      if (!provider) failed = true;
+      label = await provider.reverse(lat, lng);
     } catch (e: any) {
       failed = true;
       this.logger.warn(`Reverse geocoding failed (${providerKey}): ${e?.message}`);
     }
-    await this.prisma.locationProviderUsage.upsert({
-      where: { day_provider_kind: { day, provider: providerKey, kind: 'REVERSE_GEOCODE' } },
-      create: { day, provider: providerKey, kind: 'REVERSE_GEOCODE', calls: 1, failures: failed ? 1 : 0 },
-      update: { calls: { increment: 1 }, ...(failed ? { failures: { increment: 1 } } : {}) },
-    });
-    if (failed) return { label: null, provider: providerKey, cached: false, unavailableReason: 'PROVIDER_ERROR' };
+    if (failed) {
+      await this.quota.failed(workspaceId, providerKey, 'REVERSE_GEOCODE');
+      return { label: null, provider: providerKey, cached: false, unavailableReason: 'PROVIDER_ERROR' };
+    }
     if (label) {
       await this.prisma.locationGeocodeCache
         .create({ data: { key, provider: providerKey, label: label.slice(0, 300) } })

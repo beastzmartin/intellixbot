@@ -1,5 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import {
+  normalizeAndValidateStorageKey,
+  resolveContainedStoragePath,
+} from './file-security.util';
 import * as crypto from 'crypto';
 import { pipeline } from 'stream/promises';
 import {
@@ -15,36 +19,55 @@ export class LocalStorageDriver implements StorageDriver {
   private readonly uploadsRoot: string;
 
   constructor(uploadsRoot?: string) {
-    this.uploadsRoot = uploadsRoot || path.resolve(process.cwd(), 'uploads');
+    this.uploadsRoot =
+      uploadsRoot ||
+      (process.env.LOCAL_STORAGE_PATH
+        ? path.resolve(process.env.LOCAL_STORAGE_PATH)
+        : path.resolve(process.cwd(), 'uploads'));
+  }
+
+  private toLocalError(message: string): Error {
+    const err: any = new Error(message);
+    err.retryable = false;
+    return err;
+  }
+
+  private cleanLocalKey(storageKey: string): string {
+    try {
+      const normalized = normalizeAndValidateStorageKey(storageKey);
+      return normalized.startsWith('uploads/') ? normalized.slice('uploads/'.length) : normalized;
+    } catch {
+      throw this.toLocalError('Invalid local storage path.');
+    }
   }
 
   private resolveSafePath(storageKey: string): string {
-    const cleaned = String(storageKey || '').replace(/^\/+/, '').replace(/^uploads\//, '');
-    const candidates = [
-      path.resolve(this.uploadsRoot, cleaned),
-      path.resolve(this.uploadsRoot, 'projects', cleaned),
-    ];
-    for (const candidate of candidates) {
-      if (candidate.startsWith(this.uploadsRoot + path.sep) && fs.existsSync(candidate)) {
-        return candidate;
+    const cleaned = this.cleanLocalKey(storageKey);
+    const candidates = [cleaned, `projects/${cleaned}`];
+    for (const rel of candidates) {
+      try {
+        const candidate = resolveContainedStoragePath(this.uploadsRoot, rel);
+        if (fs.existsSync(candidate)) {
+          return candidate;
+        }
+      } catch {
+        throw this.toLocalError('Invalid local storage path.');
       }
     }
-    const primary = path.resolve(this.uploadsRoot, cleaned);
-    if (!primary.startsWith(this.uploadsRoot + path.sep)) {
-      const err: any = new Error('Invalid local storage path.');
-      err.retryable = false;
-      throw err;
+    try {
+      return resolveContainedStoragePath(this.uploadsRoot, cleaned);
+    } catch {
+      throw this.toLocalError('Invalid local storage path.');
     }
-    return primary;
   }
 
   async putObject(input: StorageUploadInput): Promise<StorageUploadResult> {
-    const cleaned = String(input.key || '').replace(/^\/+/, '').replace(/^uploads\//, '');
-    const targetPath = path.resolve(this.uploadsRoot, cleaned);
-    if (!targetPath.startsWith(this.uploadsRoot + path.sep)) {
-      const err: any = new Error('Invalid local storage path.');
-      err.retryable = false;
-      throw err;
+    const cleaned = this.cleanLocalKey(input.key);
+    let targetPath: string;
+    try {
+      targetPath = resolveContainedStoragePath(this.uploadsRoot, cleaned);
+    } catch {
+      throw this.toLocalError('Invalid local storage path.');
     }
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     fs.writeFileSync(targetPath, input.buffer);
@@ -59,9 +82,13 @@ export class LocalStorageDriver implements StorageDriver {
   }
 
   async putFile(input: StorageFileInput): Promise<StorageUploadResult> {
-    const cleaned = String(input.key || '').replace(/^\/+/, '').replace(/^uploads\//, '');
-    const targetPath = path.resolve(this.uploadsRoot, cleaned);
-    if (!targetPath.startsWith(this.uploadsRoot + path.sep)) throw new Error('Invalid local storage path.');
+    const cleaned = this.cleanLocalKey(input.key);
+    let targetPath: string;
+    try {
+      targetPath = resolveContainedStoragePath(this.uploadsRoot, cleaned);
+    } catch {
+      throw this.toLocalError('Invalid local storage path.');
+    }
     await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
     const hash = crypto.createHash('sha256');
     let sizeBytes = 0;

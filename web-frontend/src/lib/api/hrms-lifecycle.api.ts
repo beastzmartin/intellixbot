@@ -1,7 +1,9 @@
-import { apiClient, getAccessToken } from './client';
-import { API_CONFIG } from './config';
-
-const API_BASE_URL = API_CONFIG.baseUrl;
+import {
+  apiClient,
+  apiDownloadBlob,
+  apiFetch,
+  triggerBrowserBlobDownload,
+} from './client';
 const http = {
   get: <T>(url: string) => apiClient.get<T>(url).then((r) => r.data),
   post: <T>(url: string, body?: unknown) => apiClient.post<T>(url, body).then((r) => r.data),
@@ -13,25 +15,8 @@ const http = {
 const base = (wsId: string) => `/workspaces/${wsId}/hrms/lifecycle`;
 
 async function downloadAuthBlob(path: string, fallbackName: string): Promise<void> {
-  const token = getAccessToken();
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    method: 'GET',
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    credentials: 'include',
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err?.message || 'Failed to download file');
-  }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fallbackName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  const { blob, filename } = await apiDownloadBlob(path, { timeoutMs: 60_000 });
+  triggerBrowserBlobDownload(blob, filename || fallbackName);
 }
 
 export const hrmsLifecycleApi = {
@@ -42,7 +27,11 @@ export const hrmsLifecycleApi = {
   listRequisitions: (wsId: string, status?: string) =>
     http.get<any[]>(`${base(wsId)}/recruitment/requisitions${status && status !== 'ALL' ? `?status=${status}` : ''}`),
   createRequisition: (wsId: string, body: any) => http.post<any>(`${base(wsId)}/recruitment/requisitions`, body),
-  decideRequisition: (wsId: string, id: string, body: { decision: 'APPROVED' | 'REJECTED' | 'CLOSED'; comment?: string }) =>
+  decideRequisition: (
+    wsId: string,
+    id: string,
+    body: { decision: 'APPROVED' | 'REJECTED' | 'CLOSED'; comment?: string; expectedReviewHash?: string; idempotencyKey?: string },
+  ) =>
     http.post<any>(`${base(wsId)}/recruitment/requisitions/${id}/decide`, body),
   listOpenings: (wsId: string, status?: string) =>
     http.get<any[]>(`${base(wsId)}/recruitment/openings${status && status !== 'ALL' ? `?status=${status}` : ''}`),
@@ -56,18 +45,11 @@ export const hrmsLifecycleApi = {
       if (v !== undefined && v !== null) form.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
     });
     form.append('resume', resumeFile);
-    const token = getAccessToken();
-    const res = await fetch(`${API_BASE_URL}${base(wsId)}/recruitment/applications`, {
+    return apiClient<any>(`${base(wsId)}/recruitment/applications`, {
       method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       body: form,
-      credentials: 'include',
+      timeoutMs: 60_000,
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.message || 'Failed to add candidate');
-    }
-    return res.json();
   },
   moveStage: (wsId: string, applicationId: string, body: { targetStage: string; status?: string; note?: string; rejectionReason?: string }) =>
     http.post<any>(`${base(wsId)}/recruitment/applications/${applicationId}/stage`, body),
@@ -79,7 +61,17 @@ export const hrmsLifecycleApi = {
   submitInterviewFeedback: (wsId: string, interviewId: string, body: any) =>
     http.post<any>(`${base(wsId)}/recruitment/interviews/${interviewId}/feedback`, body),
   createOffer: (wsId: string, body: any) => http.post<any>(`${base(wsId)}/recruitment/offers`, body),
-  actOnOffer: (wsId: string, offerId: string, body: { action: 'APPROVE' | 'SEND' | 'ACCEPT' | 'DECLINE' | 'EXPIRE'; reason?: string }) =>
+  actOnOffer: (
+    wsId: string,
+    offerId: string,
+    body: {
+      action: 'APPROVE' | 'SEND' | 'ACCEPT' | 'DECLINE' | 'EXPIRE' | 'WITHDRAW';
+      reason?: string;
+      expectedAnnualCtc?: number;
+      expectedReviewHash?: string;
+      idempotencyKey?: string;
+    },
+  ) =>
     http.post<any>(`${base(wsId)}/recruitment/offers/${offerId}/action`, body),
   downloadOfferPdf: (wsId: string, offerId: string, offerNumber?: string) =>
     downloadAuthBlob(`${base(wsId)}/recruitment/offers/${offerId}/pdf`, `${offerNumber || offerId}.pdf`),
@@ -90,11 +82,16 @@ export const hrmsLifecycleApi = {
 
   // Public Careers Portal (unauthenticated)
   getPublicCareers: async (workspaceSlug: string) => {
-    const res = await fetch(`${API_BASE_URL}/public/careers/${encodeURIComponent(workspaceSlug)}`);
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.message || 'Careers portal not available');
-    }
+    const res = await apiFetch(`/public/careers/${encodeURIComponent(workspaceSlug)}`, {
+      authMode: 'public',
+    });
+    return res.json();
+  },
+  getPublicJobDetail: async (workspaceSlug: string, openingId: string) => {
+    const res = await apiFetch(
+      `/public/careers/${encodeURIComponent(workspaceSlug)}/jobs/${encodeURIComponent(openingId)}`,
+      { authMode: 'public' },
+    );
     return res.json();
   },
   applyPublicJob: async (workspaceSlug: string, openingId: string, data: Record<string, any>, resumeFile?: File | null) => {
@@ -103,14 +100,10 @@ export const hrmsLifecycleApi = {
       if (v !== undefined && v !== null && v !== '') form.append(k, String(v));
     });
     if (resumeFile) form.append('resume', resumeFile);
-    const res = await fetch(
-      `${API_BASE_URL}/public/careers/${encodeURIComponent(workspaceSlug)}/jobs/${encodeURIComponent(openingId)}/apply`,
-      { method: 'POST', body: form },
+    const res = await apiFetch(
+      `/public/careers/${encodeURIComponent(workspaceSlug)}/jobs/${encodeURIComponent(openingId)}/apply`,
+      { method: 'POST', body: form, authMode: 'public', timeoutMs: 60_000 },
     );
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.message || 'Application submission failed');
-    }
     return res.json();
   },
 
@@ -159,8 +152,20 @@ export const hrmsLifecycleApi = {
     http.post<any>(`${base(wsId)}/performance/reviews/${reviewId}/acknowledge`, { employeeComments }),
   submitRecommendation: (wsId: string, reviewId: string, body: any) =>
     http.post<any>(`${base(wsId)}/performance/reviews/${reviewId}/recommendation`, body),
-  decideRecommendation: (wsId: string, reviewId: string, decision: 'APPROVED' | 'REJECTED') =>
-    http.post<any>(`${base(wsId)}/performance/reviews/${reviewId}/recommendation/decide`, { decision }),
+  decideRecommendation: (
+    wsId: string,
+    reviewId: string,
+    decisionOrBody:
+      | 'APPROVED'
+      | 'REJECTED'
+      | { decision: 'APPROVED' | 'REJECTED'; comment?: string; expectedCycleVersion?: number; expectedReviewHash?: string; idempotencyKey?: string },
+  ) =>
+    http.post<any>(
+      `${base(wsId)}/performance/reviews/${reviewId}/recommendation/decide`,
+      typeof decisionOrBody === 'string' ? { decision: decisionOrBody } : decisionOrBody,
+    ),
+  withdrawRecommendation: (wsId: string, reviewId: string, reason?: string) =>
+    http.post<any>(`${base(wsId)}/performance/reviews/${reviewId}/recommendation/withdraw`, { reason }),
   getTaskInsights: (wsId: string, employeeId: string) =>
     http.get<any>(`${base(wsId)}/performance/employees/${employeeId}/task-insights`),
   listPips: (wsId: string) => http.get<any[]>(`${base(wsId)}/performance/pips`),
@@ -215,7 +220,18 @@ export const hrmsLifecycleApi = {
       `${base(wsId)}/offboarding/cases${status && status !== 'ALL' ? `?status=${status}` : ''}`,
     ),
   initiateOffboarding: (wsId: string, body: any) => http.post<any>(`${base(wsId)}/offboarding/cases`, body),
-  decideOffboarding: (wsId: string, caseId: string, body: any) =>
+  decideOffboarding: (
+    wsId: string,
+    caseId: string,
+    body: {
+      decision: 'APPROVE' | 'REJECT' | 'WITHDRAW';
+      approvedLastWorkingDate?: string;
+      noticeBuyoutDays?: number;
+      comment?: string;
+      expectedReviewHash?: string;
+      idempotencyKey?: string;
+    },
+  ) =>
     http.post<any>(`${base(wsId)}/offboarding/cases/${caseId}/decide`, body),
   updateClearance: (wsId: string, itemId: string, body: any) =>
     http.patch<any>(`${base(wsId)}/offboarding/clearances/${itemId}`, body),

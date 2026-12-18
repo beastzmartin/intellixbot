@@ -23,6 +23,7 @@ import { DashboardLayoutService } from '../services/dashboard-layout.service';
 import { SmartActionCenterService } from '../services/smart-action-center.service';
 import { DashboardTelemetryService } from '../services/dashboard-telemetry.service';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import {
   CreateDashboardDto,
   UpdateDashboardDto,
@@ -198,8 +199,9 @@ export class DashboardsController {
     const secCtx = await this.authz.resolveUserSecurityContext(userId, workspaceId);
     if (
       !secCtx.isOwner &&
-      !secCtx.effectivePermissions.includes('workspace.settings.update') &&
-      !secCtx.effectivePermissions.includes('workspace.update')
+      !secCtx.effectivePermissions.includes(PermissionKey.SETTINGS_UPDATE) &&
+      !secCtx.effectivePermissions.includes(PermissionKey.WORKSPACE_UPDATE) &&
+      !secCtx.effectivePermissions.includes(PermissionKey.WORKSPACE_ROLES_UPDATE)
     ) {
       throw new ForbiddenException({
         code: 'TELEMETRY_FORBIDDEN',

@@ -104,6 +104,16 @@ export class TimeTrackingController {
     return this.timeTrackingService.listTaskTimeEntries(userId, taskId);
   }
 
+  @Get('time-entries/:entryId')
+  @ApiOperation({ summary: 'Get a single time entry within task and time-tracking scope' })
+  @ApiParam({ name: 'entryId', description: 'Time Entry UUID' })
+  async getTimeEntry(
+    @CurrentUser('id') userId: string,
+    @Param('entryId') entryId: string,
+  ) {
+    return this.timeTrackingService.getTimeEntry(userId, entryId);
+  }
+
   @Patch('time-entries/:entryId')
   @ApiOperation({ summary: 'Update a time entry with revision history and optional approval submission' })
   @ApiParam({ name: 'entryId', description: 'Time Entry UUID' })

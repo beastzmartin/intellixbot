@@ -110,6 +110,13 @@ export interface StructuredIdea {
   tags: string[];
   /** What the person still needs to decide or check; never filled in by guessing. */
   openQuestions: string[];
+  /** What the AI added that the author did not say (Part 03): shown apart from the author's own content. */
+  assumptions: string[];
+  /**
+   * Deterministic review notes (Part 03): figures such as amounts or percentages that appear in the AI's text but
+   * not in what the person wrote. They are flagged, never silently kept as facts.
+   */
+  reviewNotes: string[];
 }
 
 export function structuredIdeaSchema(categories: string[]): JsonSchema {
@@ -139,6 +146,7 @@ export function structuredIdeaSchema(categories: string[]): JsonSchema {
       'priority',
       'tags',
       'openQuestions',
+      // assumptions is optional: answers without it (older templates, other models) stay valid
     ],
     properties: {
       title: text(120, 'A clear, specific title under 100 characters'),
@@ -167,8 +175,23 @@ export function structuredIdeaSchema(categories: string[]): JsonSchema {
       priority: { type: 'string', enum: [...IDEA_PRIORITY_KEYS] },
       tags: items(30, 6),
       openQuestions: items(200, 5),
+      assumptions: items(200, 5),
     },
   };
+}
+
+/** Money amounts, percentages and large-number words in a text (₹5 lakh, $200, 30%, 2 crore). */
+const FIGURE =
+  /(?:₹|rs\.?|inr|\$|usd|€|eur|£)\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:lakhs?|crores?|million|billion|thousand|k\b))?|\d[\d,]*(?:\.\d+)?\s?(?:%|percent|lakhs?|crores?|million|billion|thousand|k\b)/giu;
+const digits = (s: string) => s.replace(/[^\d.]/g, '').replace(/^\.+|\.+$/g, '');
+
+/** Figures in `texts` whose number does not occur in `source`: invented estimates to flag for review. */
+export function figuresNotInSource(texts: string[], source: string): string[] {
+  const known = new Set((source.match(/\d[\d,]*(?:\.\d+)?/g) || []).map(digits));
+  const out = new Set<string>();
+  for (const t of texts)
+    for (const m of t.match(FIGURE) || []) if (!known.has(digits(m))) out.add(m.trim());
+  return [...out].slice(0, 5);
 }
 
 /** Matches an existing category case-insensitively, else makes a clean new one (as the form would). */
@@ -206,6 +229,28 @@ export function resolveStructuredIdea(raw: unknown, categories: string[]): Struc
     priority: oneOf(o.priority, IDEA_PRIORITY_KEYS, 'MEDIUM'),
     tags: [...new Set(list(o.tags, 6, 30).map((t) => t.replace(/^#/, '').toLowerCase()))],
     openQuestions: list(o.openQuestions, 5, 200),
+    assumptions: list(o.assumptions, 5, 200),
+    reviewNotes: [],
+  };
+}
+
+/** Adds review notes for figures the author never wrote (used with the author's text as `source`). */
+export function withFigureReview(idea: StructuredIdea, source: string): StructuredIdea {
+  const generated = [
+    idea.summary,
+    idea.objective,
+    idea.implementationApproach,
+    idea.estimatedEffort.rationale,
+    ...idea.expectedBenefits,
+    ...idea.risks,
+    ...idea.nextSteps,
+  ];
+  const figures = figuresNotInSource(generated, source);
+  return {
+    ...idea,
+    reviewNotes: figures.map(
+      (f) => `The AI wrote “${f}”, which is not in your text. Check it or remove it before saving.`,
+    ),
   };
 }
 
@@ -227,6 +272,8 @@ export function composeIdeaDescription(
   section('Risks', bullets(s.risks));
   section('Suggested next steps', s.nextSteps.map((n, i) => `${i + 1}. ${n}`).join('\n'));
   section('Open questions', bullets(s.openQuestions));
+  // Kept apart so readers can tell what the author said from what the AI assumed
+  section('Assumptions (added by AI, to be checked)', bullets(s.assumptions || []));
   return parts.join('\n\n').slice(0, 20_000);
 }
 
@@ -725,7 +772,7 @@ const RULES =
 
 export const STRUCTURE_TEMPLATE: PromptTemplate = {
   key: 'ideas.ai_structure',
-  version: 1,
+  version: 2,
   description: 'Turns rough thoughts (typed or transcribed) into a structured idea.',
   required: ['text', 'categories', 'languageInstruction'],
   optional: [],
@@ -733,6 +780,8 @@ export const STRUCTURE_TEMPLATE: PromptTemplate = {
     'You are an innovation coach who turns rough thoughts into clear, well-structured ideas for a team’s idea board. ' +
     RULES +
     ' Keep the author’s intent; improve clarity, not substance. Estimate effort only from what is described and explain the estimate. ' +
+    'Never state budgets, costs, prices, savings, revenue, percentages, headcount, approvals or commitments of named people unless the author wrote them. ' +
+    'assumptions: every point you added that the author did not say (for example a likely audience or a dependency), each written as an assumption; the rest of the answer must stay close to the author’s own words. ' +
     'Priority is MEDIUM unless the text signals urgency or importance. {{languageInstruction}}',
   user: 'Existing categories: {{categories}}\n\nRough thoughts:\n<input>{{text}}</input>\n\nAnswer with JSON that matches the schema exactly.',
 };

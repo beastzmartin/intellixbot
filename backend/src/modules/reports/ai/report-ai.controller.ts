@@ -16,6 +16,7 @@ import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { AiException } from '../../ai/core/ai-errors';
+import { assertAudioUpload } from '../../ai/core/audio';
 import {
   ReportAiAnalyzeDto,
   ReportAiBuildDto,
@@ -65,11 +66,12 @@ export class ReportAiController {
   transcribeUpload(
     @CurrentUser('id') u: string,
     @Param('workspaceId', ParseUUIDPipe) w: string,
-    @UploadedFile() file: { buffer: Buffer } | undefined,
+    @UploadedFile() file: { buffer: Buffer; mimetype?: string } | undefined,
     @Body() dto: ReportAiTranscribeDto,
   ) {
     if (!file?.buffer?.length)
       throw new AiException('AI_INVALID_INPUT', 'Attach an audio file in the "file" field.');
+    assertAudioUpload(file.mimetype);
     return this.reports.transcribe(w, u, file.buffer, dto.language);
   }
 

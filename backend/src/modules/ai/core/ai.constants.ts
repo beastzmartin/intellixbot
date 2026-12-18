@@ -5,9 +5,19 @@
  * read from the live OpenRouter catalog (see AiCatalogService); nothing here is a price.
  */
 
-export type AiModelKind = 'TEXT' | 'TRANSCRIPTION';
+import type { AiRoutingStrategy, AiTransportProvider } from './ai-provider';
+
+/** SPEECH: text-to-speech models (never chosen for TEXT or TRANSCRIPTION features). */
+export type AiModelKind = 'TEXT' | 'TRANSCRIPTION' | 'SPEECH';
 export type AiOperation =
-  'GENERATE' | 'REWRITE' | 'SUMMARIZE' | 'TRANSLATE' | 'EXTRACT' | 'TRANSCRIBE' | 'TEST';
+  | 'GENERATE'
+  | 'REWRITE'
+  | 'SUMMARIZE'
+  | 'TRANSLATE'
+  | 'EXTRACT'
+  | 'TRANSCRIBE'
+  | 'SYNTHESIZE'
+  | 'TEST';
 export type AiKeySource = 'PLATFORM' | 'WORKSPACE';
 
 /** Built-in features. Other modules use their own feature keys (for example `tasks.ai_create`). */
@@ -18,6 +28,8 @@ export const BUILTIN_FEATURES = {
   'text.translate': { operation: 'TRANSLATE', kind: 'TEXT' },
   'text.extract': { operation: 'EXTRACT', kind: 'TEXT' },
   'audio.transcribe': { operation: 'TRANSCRIBE', kind: 'TRANSCRIPTION' },
+  'audio.translate': { operation: 'TRANSLATE', kind: 'TRANSCRIPTION' },
+  'audio.synthesize': { operation: 'SYNTHESIZE', kind: 'SPEECH' },
 } as const;
 
 export const FEATURE_KEY_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){1,3}$/;
@@ -37,6 +49,7 @@ export const AI_FEATURE_GROUPS: Record<
       'tasks.ai_comment_transcribe': 'Voice comment transcription',
       'tasks.ai_assist.improve': 'Description improvement',
       'tasks.ai_assist.breakdown': 'Subtasks and checklists',
+      'tasks.ai_proof_summary': 'Advisory summaries of completion evidence for reviewers',
     },
   },
   ideas: {
@@ -54,6 +67,8 @@ export const AI_FEATURE_GROUPS: Record<
     label: 'WhatsApp assistant',
     features: {
       'assistant.whatsapp_intent': 'Tell whether a WhatsApp message is a task, an idea or neither',
+      'assistant.whatsapp_voice_reply': 'Spoken replies to WhatsApp messages (opt-in)',
+      'assistant.ask': 'Answer questions about your own work with read-only lookups',
     },
   },
   reports: {
@@ -71,6 +86,7 @@ export const AI_FEATURE_GROUPS: Record<
       'hrms.ai_jd': 'Draft job descriptions & interview criteria',
       'hrms.ai_resume_summary': 'Summarize candidate profile facts',
       'hrms.ai_review_draft': 'Polish developmental review feedback',
+      'hrms.ai_expense_extract': 'Read receipts into expense claim drafts',
     },
   },
 };
@@ -87,7 +103,10 @@ export const AI_FEATURE_SETS: Record<
     label: 'Voice transcription',
     kind: 'TRANSCRIPTION',
     // Any speech-to-text feature, including voice comment transcription (tasks.ai_comment_transcribe).
-    matches: (f) => f.startsWith('audio.') || /(^|[._])voice$/.test(f) || /_transcribe$/.test(f),
+    matches: (f) =>
+      (f.startsWith('audio.') && f !== 'audio.synthesize') ||
+      /(^|[._])voice$/.test(f) ||
+      /_transcribe$/.test(f),
   },
   insights: {
     label: 'AI Business Insights',
@@ -116,9 +135,16 @@ export function featureSetMembers(set: string): string[] {
 
 /** Speech-to-text features: `audio.*` and every `*_voice` feature. */
 export function featureKind(feature: string): AiModelKind {
+  if (feature === 'audio.synthesize' || /_voice_reply$/.test(feature)) return 'SPEECH';
   return feature.startsWith('audio.') || /(^|[._])voice$/.test(feature) ? 'TRANSCRIPTION' : 'TEXT';
 }
-export const MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._:-]*$/;
+/**
+ * Catalog model ids: OpenRouter's "vendor/model[:variant]", or a Groq model namespaced as "groq:<groq model id>"
+ * (Groq ids may or may not contain a vendor segment, e.g. "groq:llama-3.3-70b-versatile",
+ * "groq:openai/gpt-oss-120b").
+ */
+export const MODEL_ID_PATTERN =
+  /^(?:[a-z0-9][a-z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._:-]*|groq:[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]*)?)$/;
 
 export const PREFERRED_TEXT_MODEL = 'openai/gpt-oss-20b';
 export const PREFERRED_TEXT_FALLBACKS = ['google/gemini-2.5-flash-lite', 'openai/gpt-4.1-nano'];
@@ -196,6 +222,37 @@ export interface AiPlatformConfig {
   disabledFeatures: string[];
   /** Requests per member per UTC day for a feature rule, in every workspace. */
   featureDailyLimits: Record<string, number>;
+  /**
+   * Multi-provider routing. AUTO keeps the configured model chain whatever its providers; OPENROUTER or GROQ keeps
+   * only that provider's models. A per-feature route may override it.
+   */
+  routingStrategy: AiRoutingStrategy;
+  /** Transport providers switched on. A switched-off provider's models are never called. */
+  providers: Record<AiTransportProvider, { enabled: boolean }>;
+  /** May a failure on one provider move to a model of another provider? */
+  crossProviderFallback: boolean;
+  /** When the first text model is free, may a failure fall back to a paid model? */
+  textPaidFallback: boolean;
+  /** Workspaces may choose a provider preference (only among what the platform allows). */
+  allowWorkspaceProviderChoice: boolean;
+  /** Text-to-speech for every workspace; off until an administrator picks a model. */
+  speechEnabled: boolean;
+  defaultSpeechModel: string | null;
+  defaultSpeechVoice: string | null;
+  /** Server-owned read-only tools may be offered to models (Part 03); off refuses every tool-using request. */
+  toolsEnabled: boolean;
+  /** Image input to vision models (Part 03); off refuses every request that carries an image. */
+  visionEnabled: boolean;
+  /** Tried after a feature's own models for requests with images; must be a verified vision model. */
+  defaultVisionModel: string | null;
+  /** Most images one request may carry (a model's documented limit can lower it further). */
+  maxImagesPerRequest: number;
+  /** Largest image accepted, in bytes. */
+  maxImageBytes: number;
+  /** Total time one tool-using request may take, tool executions and provider calls included. */
+  agentDeadlineMs: number;
+  /** Most tool rounds one agent request may perform (1–3). */
+  maxToolHops: number;
 }
 
 export interface AiWorkspaceConfig {
@@ -221,6 +278,8 @@ export interface AiWorkspaceConfig {
   disabledFeatures: string[];
   /** Requests per member per UTC day for a feature rule; the lower of this and the platform limit applies. */
   featureDailyLimits: Record<string, number>;
+  /** Provider preference; applied only when the platform allows workspace provider choice. */
+  providerPreference: AiRoutingStrategy;
 }
 
 export const DEFAULT_PLATFORM_CONFIG: AiPlatformConfig = {
@@ -257,6 +316,22 @@ export const DEFAULT_PLATFORM_CONFIG: AiPlatformConfig = {
   catalogRefreshHours: 6,
   disabledFeatures: [],
   featureDailyLimits: {},
+  routingStrategy: 'AUTO',
+  // Groq stays off until an administrator configures a key and switches it on
+  providers: { OPENROUTER: { enabled: true }, GROQ: { enabled: false } },
+  crossProviderFallback: false,
+  textPaidFallback: true,
+  allowWorkspaceProviderChoice: false,
+  speechEnabled: false,
+  defaultSpeechModel: null,
+  defaultSpeechVoice: null,
+  toolsEnabled: false,
+  visionEnabled: false,
+  defaultVisionModel: null,
+  maxImagesPerRequest: 3,
+  maxImageBytes: 8 * 1024 * 1024,
+  agentDeadlineMs: 45_000,
+  maxToolHops: 3,
 };
 
 export const DEFAULT_WORKSPACE_CONFIG: AiWorkspaceConfig = {
@@ -272,6 +347,7 @@ export const DEFAULT_WORKSPACE_CONFIG: AiWorkspaceConfig = {
   voiceProcessing: 'CLOUD',
   disabledFeatures: [],
   featureDailyLimits: {},
+  providerPreference: 'AUTO',
 };
 
 export const NANOS_PER_USD = 1_000_000_000;

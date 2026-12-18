@@ -12,6 +12,7 @@ import {
 } from '../core/ai.constants';
 import { AiException } from '../core/ai-errors';
 import { AI_CONTROL_HOOKS, AiControlHooks } from '../core/ai-hooks';
+import type { AiTransportProvider } from '../core/ai-provider';
 import { OpenRouterClient } from '../openrouter/openrouter.client';
 import { AiSettingsService } from './ai-settings.service';
 
@@ -37,6 +38,39 @@ export interface ReserveInput {
   featureDailyLimit?: { rule: string; limit: number } | null;
   /** Expected audio length, for audio-minute quotas. */
   estimatedAudioSeconds?: number;
+  /** Expected speech synthesis characters, for SPEECH_CHARS quotas. */
+  estimatedSpeechChars?: number;
+  /** Transport provider of the first candidate (OPENROUTER when omitted, as before the Groq integration). */
+  transportProvider?: AiTransportProvider;
+}
+
+/** One provider invocation inside a logical request. */
+export interface AttemptInput {
+  requestId: string;
+  attemptNo: number;
+  workspaceId: string | null;
+  feature: string;
+  transportProvider: AiTransportProvider;
+  model: string;
+  keySource: AiKeySource;
+  status: 'SUCCESS' | 'FAILED' | 'UNCERTAIN';
+  errorCode?: string | null;
+  providerRequestId?: string | null;
+  usageKnown: boolean;
+  promptTokens?: number;
+  completionTokens?: number;
+  reasoningTokens?: number;
+  cachedTokens?: number;
+  audioSeconds?: number;
+  speechChars?: number;
+  costNanos?: bigint;
+  uncertainCostNanos?: bigint;
+  costSource?: string;
+  latencyMs?: number | null;
+  queueMs?: number | null;
+  promptMs?: number | null;
+  completionMs?: number | null;
+  providerTotalMs?: number | null;
 }
 
 export interface CompleteInput {
@@ -54,9 +88,19 @@ export interface CompleteInput {
   reasoningTokens?: number;
   cachedTokens?: number;
   audioSeconds?: number;
+  speechChars?: number;
   costNanos?: bigint;
-  costSource?: 'PROVIDER' | 'GENERATION' | 'ESTIMATED' | 'NONE';
+  costSource?: 'PROVIDER' | 'GENERATION' | 'ESTIMATED' | 'UNKNOWN' | 'NONE';
   latencyMs?: number;
+  queueMs?: number | null;
+  promptMs?: number | null;
+  completionMs?: number | null;
+  providerTotalMs?: number | null;
+  transportProvider?: AiTransportProvider;
+  providerRequestId?: string | null;
+  /** Upper bound of attempts whose outcome is unknown; counted against budgets, never charged. */
+  uncertainCostNanos?: bigint;
+  usageUncertain?: boolean;
 }
 
 interface TotalsRow {
@@ -121,7 +165,7 @@ export class AiLedgerService {
   private async monthSpend(tx: Prisma.TransactionClient, where: Prisma.Sql): Promise<bigint> {
     const since = monthStartUtc();
     const rows = await tx.$queryRaw<Array<{ total: bigint | null }>>`
-      SELECT COALESCE(SUM(CASE WHEN status = 'PENDING' THEN GREATEST(cost_nanos, estimated_cost_nanos) ELSE cost_nanos END), 0)::bigint AS total
+      SELECT COALESCE(SUM(CASE WHEN status = 'PENDING' THEN GREATEST(cost_nanos + uncertain_cost_nanos, estimated_cost_nanos) ELSE cost_nanos + uncertain_cost_nanos END), 0)::bigint AS total
       FROM ai_requests WHERE created_at >= ${since} AND ${where}`;
     return BigInt(rows[0]?.total ?? 0);
   }
@@ -139,6 +183,7 @@ export class AiLedgerService {
             templateVersion: input.templateVersion ?? null,
             requestedModel: input.requestedModel,
             keySource: input.keySource,
+            transportProvider: input.transportProvider ?? 'OPENROUTER',
             status: 'REJECTED',
             errorCode: code,
             errorMessage: message,
@@ -235,6 +280,7 @@ export class AiLedgerService {
             keySource: input.keySource,
             estimatedCostNanos: input.estimatedCostNanos,
             estimatedAudioSeconds: input.estimatedAudioSeconds ?? 0,
+            estimatedSpeechChars: input.estimatedSpeechChars ?? 0,
           });
         }
         return tx.aiRequest.create({
@@ -247,6 +293,7 @@ export class AiLedgerService {
             templateVersion: input.templateVersion ?? null,
             requestedModel: input.requestedModel,
             keySource: input.keySource,
+            transportProvider: input.transportProvider ?? 'OPENROUTER',
             status: 'PENDING',
             estimatedCostNanos: input.estimatedCostNanos,
             inputChars: input.inputChars ?? 0,
@@ -313,15 +360,73 @@ export class AiLedgerService {
         reasoningTokens: c.reasoningTokens ?? 0,
         cachedTokens: c.cachedTokens ?? 0,
         audioSeconds: c.audioSeconds ?? 0,
+        speechChars: c.speechChars ?? 0,
         costNanos: c.costNanos ?? 0n,
         costSource: c.costSource ?? 'NONE',
         latencyMs: c.latencyMs ?? null,
+        queueMs: c.queueMs ?? null,
+        promptMs: c.promptMs ?? null,
+        completionMs: c.completionMs ?? null,
+        providerTotalMs: c.providerTotalMs ?? null,
+        ...(c.transportProvider ? { transportProvider: c.transportProvider } : {}),
+        providerRequestId: c.providerRequestId ?? null,
+        uncertainCostNanos: c.uncertainCostNanos ?? 0n,
+        usageUncertain: c.usageUncertain ?? false,
         completedAt: new Date(),
       },
     });
     // Control center: credit debit (once per request) and budget/quota alerts; never fails the request
     if (this.hooks) await this.hooks.settle(id).catch(() => undefined);
     return row;
+  }
+
+  /**
+   * Records one provider invocation. Idempotent: the (request, attempt number) pair is unique, so a repeated write
+   * of the same attempt is ignored. Never throws: attribution must not fail the user's request.
+   */
+  async recordAttempt(a: AttemptInput): Promise<void> {
+    try {
+      const snap = await this.prisma.aiPriceSnapshot.findFirst({
+        where: { modelId: a.model },
+        orderBy: { capturedAt: 'desc' },
+        select: { id: true },
+      });
+      await this.prisma.aiRequestAttempt.createMany({
+        data: [
+          {
+            requestId: a.requestId,
+            attemptNo: a.attemptNo,
+            workspaceId: a.workspaceId,
+            feature: a.feature,
+            transportProvider: a.transportProvider,
+            model: a.model,
+            keySource: a.keySource,
+            status: a.status,
+            errorCode: a.errorCode ?? null,
+            providerRequestId: a.providerRequestId ?? null,
+            usageKnown: a.usageKnown,
+            promptTokens: a.promptTokens ?? 0,
+            completionTokens: a.completionTokens ?? 0,
+            reasoningTokens: a.reasoningTokens ?? 0,
+            cachedTokens: a.cachedTokens ?? 0,
+            audioSeconds: a.audioSeconds ?? 0,
+            speechChars: a.speechChars ?? 0,
+            costNanos: a.costNanos ?? 0n,
+            uncertainCostNanos: a.uncertainCostNanos ?? 0n,
+            costSource: a.costSource ?? 'NONE',
+            priceSnapshotId: snap?.id ?? null,
+            latencyMs: a.latencyMs ?? null,
+            queueMs: a.queueMs ?? null,
+            promptMs: a.promptMs ?? null,
+            completionMs: a.completionMs ?? null,
+            providerTotalMs: a.providerTotalMs ?? null,
+          },
+        ],
+        skipDuplicates: true,
+      });
+    } catch (err) {
+      this.logger.warn(`AI attempt could not be recorded: ${(err as Error).message}`);
+    }
   }
 
   /**
@@ -341,6 +446,8 @@ export class AiLedgerService {
     const rows = await this.prisma.aiRequest.findMany({
       where: {
         costSource: 'ESTIMATED',
+        // Generation stats exist only on OpenRouter; other providers' ids must never be sent there
+        transportProvider: 'OPENROUTER',
         generationId: { not: null },
         createdAt: { gt: new Date(Date.now() - 7 * 86_400_000) },
       },
@@ -516,10 +623,15 @@ export class AiLedgerService {
       reasoningTokens: r.reasoningTokens,
       cachedTokens: r.cachedTokens,
       audioSeconds: r.audioSeconds,
+      speechChars: r.speechChars,
       costUsd: nanosToUsd(r.costNanos),
       estimatedCostUsd: nanosToUsd(r.estimatedCostNanos),
       costSource: r.costSource,
       latencyMs: r.latencyMs,
+      queueMs: r.queueMs,
+      promptMs: r.promptMs,
+      completionMs: r.completionMs,
+      providerTotalMs: r.providerTotalMs,
       language: r.language,
       inputChars: r.inputChars,
       inputBytes: r.inputBytes,

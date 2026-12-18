@@ -235,18 +235,7 @@ export function parseHhMmMinutes(hhmm: string): number {
   return h * 60 + min;
 }
 
-/** Converts a YYYY-MM-DD local date + HH:mm time in a given IANA timezone to a UTC Date accurately. */
-export function localDateTimeInTzToUtc(dateKey: string, hhmm: string, timeZone?: string | null): Date {
-  const tz = resolveTimeZone(timeZone);
-  const mins = parseHhMmMinutes(hhmm);
-  if (Number.isNaN(mins)) throw new Error(`Invalid HH:mm time: ${hhmm}`);
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  const base = dateKeyToUtcDate(dateKey);
-  // First guess assuming UTC
-  const guess = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate(), h, m, 0, 0));
-  if (tz === 'UTC') return guess;
-  // Determine offset of tz at guess
+function getTimeZoneLocalParts(date: Date, tz: string) {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
     year: 'numeric',
@@ -255,16 +244,57 @@ export function localDateTimeInTzToUtc(dateKey: string, hhmm: string, timeZone?:
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-  }).formatToParts(guess);
+  }).formatToParts(date);
   const getPart = (type: string) => Number(parts.find((p) => p.type === type)?.value || 0);
-  const tzYear = getPart('year');
-  const tzMonth = getPart('month');
-  const tzDay = getPart('day');
-  const tzHour = getPart('hour') === 24 ? 0 : getPart('hour');
-  const tzMin = getPart('minute');
-  const tzAsUtc = Date.UTC(tzYear, tzMonth - 1, tzDay, tzHour, tzMin, 0, 0);
-  const offsetMs = tzAsUtc - guess.getTime();
-  return new Date(guess.getTime() - offsetMs);
+  const year = getPart('year');
+  const month = getPart('month');
+  const day = getPart('day');
+  const hour = getPart('hour') === 24 ? 0 : getPart('hour');
+  const minute = getPart('minute');
+  return { year, month, day, hour, minute };
+}
+
+/** Converts a YYYY-MM-DD local date + HH:mm time in a given IANA timezone to a UTC Date accurately (DST-safe two-pass conversion). */
+export function localDateTimeInTzToUtc(dateKey: string, hhmm: string, timeZone?: string | null): Date {
+  const tz = resolveTimeZone(timeZone);
+  const mins = parseHhMmMinutes(hhmm);
+  if (Number.isNaN(mins)) throw new Error(`Invalid HH:mm time: ${hhmm}`);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  const base = dateKeyToUtcDate(dateKey);
+  const targetY = base.getUTCFullYear();
+  const targetM = base.getUTCMonth() + 1;
+  const targetD = base.getUTCDate();
+  const targetAsUtc = Date.UTC(targetY, targetM - 1, targetD, h, m, 0, 0);
+  const guess = new Date(targetAsUtc);
+  if (tz === 'UTC') return guess;
+
+  const matchesTarget = (p: ReturnType<typeof getTimeZoneLocalParts>) =>
+    p.year === targetY && p.month === targetM && p.day === targetD && p.hour === h && p.minute === m;
+
+  const pickMatched = (cand: Date) => {
+    const earlier = new Date(cand.getTime() - 3600_000);
+    return matchesTarget(getTimeZoneLocalParts(earlier, tz)) ? earlier : cand;
+  };
+
+  // Pass 1: estimate offset at guess
+  const p1 = getTimeZoneLocalParts(guess, tz);
+  const offset1 = Date.UTC(p1.year, p1.month - 1, p1.day, p1.hour, p1.minute, 0, 0) - guess.getTime();
+  const c1 = new Date(targetAsUtc - offset1);
+  const p2 = getTimeZoneLocalParts(c1, tz);
+  if (matchesTarget(p2)) {
+    return pickMatched(c1);
+  }
+
+  // Pass 2: refine offset at c1 for DST transition dates
+  const offset2 = Date.UTC(p2.year, p2.month - 1, p2.day, p2.hour, p2.minute, 0, 0) - c1.getTime();
+  const c2 = new Date(targetAsUtc - offset2);
+  if (matchesTarget(getTimeZoneLocalParts(c2, tz))) {
+    return pickMatched(c2);
+  }
+
+  // Spring-forward missing local time (DST gap): advance across the skipped transition
+  return c1.getTime() >= c2.getTime() ? c1 : c2;
 }
 
 export interface BlackoutRangeInput {
@@ -405,7 +435,7 @@ export function calculateLeaveBreakdown(input: LeaveCalculationInput): LeaveBrea
       }
     }
 
-    const totalDays = Math.round((coveredDateKeys.length) * 100) / 100;
+    const totalDays = roundDec(coveredDateKeys.length, 4).toNumber();
     if (totalDays <= 0) {
       errors.push('Selected dates only fall on non-working days or holidays.');
     }
@@ -417,7 +447,7 @@ export function calculateLeaveBreakdown(input: LeaveCalculationInput): LeaveBrea
       weeklyOffDaysCount,
       sandwichDaysCount,
       totalDays,
-      totalHours: totalDays * dailyWorkHours,
+      totalHours: roundDec(dec(totalDays).times(dailyWorkHours), 2).toNumber(),
       blackoutHits,
       coveredDateKeys,
     };
@@ -435,7 +465,7 @@ export function calculateLeaveBreakdown(input: LeaveCalculationInput): LeaveBrea
       weeklyOffDaysCount,
       sandwichDaysCount: 0,
       totalDays: 0.5,
-      totalHours: Math.round((dailyWorkHours / 2) * 100) / 100,
+      totalHours: roundDec(dec(dailyWorkHours).dividedBy(2), 2).toNumber(),
       blackoutHits,
       coveredDateKeys: allKeys,
     };
@@ -462,8 +492,12 @@ export function calculateLeaveBreakdown(input: LeaveCalculationInput): LeaveBrea
   if (workingDaysCount === 0 && !input.includeHolidaysInCount && !input.includeWeeklyOffsInCount) {
     errors.push('Cannot apply for hourly leave on a holiday or weekly off.');
   }
-  const hours = Math.round(((eMin - sMin) / 60) * 100) / 100;
-  const fracDays = Math.min(1, Math.round((hours / dailyWorkHours) * 100) / 100);
+  const exactHours = dec(eMin - sMin).dividedBy(60);
+  const hours = roundDec(exactHours, 2).toNumber();
+  const fracDays = roundDec(
+    Prisma.Decimal.min(dec(1), exactHours.dividedBy(dec(dailyWorkHours))),
+    4,
+  ).toNumber();
   return {
     valid: errors.length === 0,
     errors,
@@ -603,14 +637,19 @@ export function calculateProratedQuota(params: {
   year: number;
   prorateOnJoin: boolean;
 }): number {
-  const quota = Math.max(0, Number(params.annualQuotaDays || 0));
-  if (!params.prorateOnJoin || !params.joinDate) return quota;
+  const quota = Prisma.Decimal.max(dec(0), dec(params.annualQuotaDays || 0));
+  if (!params.prorateOnJoin || !params.joinDate) return roundDec(quota, 4).toNumber();
   const joinYear = params.joinDate.getUTCFullYear();
-  if (joinYear < params.year) return quota;
+  if (joinYear < params.year) return roundDec(quota, 4).toNumber();
   if (joinYear > params.year) return 0;
   const remainingMonths = 12 - params.joinDate.getUTCMonth();
-  const ratio = Math.max(0, Math.min(1, remainingMonths / 12));
-  return Math.round(quota * ratio * 2) / 2;
+  const ratio = Prisma.Decimal.max(dec(0), Prisma.Decimal.min(dec(1), dec(remainingMonths).dividedBy(12)));
+  return quota
+    .times(ratio)
+    .times(2)
+    .toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP)
+    .dividedBy(2)
+    .toNumber();
 }
 
 /** Computes expected YTD accrued days for MONTHLY / QUARTERLY / YEARLY / UPFRONT policies. */
@@ -642,7 +681,13 @@ export function calculateExpectedAccrualYtd(params: {
   if (freq === 'QUARTERLY') {
     const totalQuarters = Math.max(1, Math.ceil(activeMonthsCount / 3));
     const elapsedQuarters = Math.min(totalQuarters, Math.ceil(elapsedMonths / 3));
-    return Math.round((effectiveAnnual * (elapsedQuarters / totalQuarters)) * 2) / 2;
+    return dec(effectiveAnnual)
+      .times(elapsedQuarters)
+      .dividedBy(totalQuarters)
+      .times(2)
+      .toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP)
+      .dividedBy(2)
+      .toNumber();
   }
   // MONTHLY
   return roundDec(dec(effectiveAnnual).times(elapsedMonths).dividedBy(activeMonthsCount), 4).toNumber();

@@ -3,12 +3,27 @@ import { isMyWorkTask } from '../domain/my-work-scope';
 import { TaskLocationService } from '../location/task-location.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { storageProviderUnavailable } from '../../integrations/storage-errors';
+import {
+  DEFAULT_MAX_UPLOAD_BYTES,
+  FORBIDDEN_TASK_LINK_ENTITY_TYPES,
+  inspectAndValidateUpload,
+  isBlockedFilename,
+  isDangerousMimeType,
+  normalizeAndValidateStorageKey,
+  resolveContainedStoragePath,
+  sanitizeOriginalFilename,
+} from '../../integrations/file-security.util';
 import { readEvidenceRules, validateEvidenceRules } from '../domain/evidence-rules';
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional, forwardRef } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
+import {
+  createWorkerInstanceId,
+  recordWorkerTelemetry,
+  sanitizeWorkerError,
+} from '../../../core/database/worker-lease.util';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { AuditService } from '../../audit/audit.service';
@@ -31,8 +46,11 @@ import { TaskCompletionEngineService } from './task-completion-engine.service';
 import {
   assertTaskReadable,
   isTaskEligibleForReadScope,
+  readableTaskWhere,
   resolveActorDepartmentIds,
+  resolveInheritedHiddenTaskIds,
   resolveTaskReadContext,
+  taskProjectBoundaryWhere,
 } from './task-read-policy.helper';
 import { resolveTaskActionCapabilities } from './task-action-capabilities.helper';
 import {
@@ -46,7 +64,7 @@ import {
   validateActiveInternalWorkspaceAssignees,
 } from './task-write-policy.helper';
 import { assertTaskReferencesInWorkspace } from './task-reference-policy.helper';
-import { asJsonText, checklistItemOf, changedCompletionRules, completionRulesLocked, completionRulesOf, mayChangeCompletionRules } from './task-completion-rules-policy.helper';
+import { COMPLETION_RULE_FIELDS, asJsonText, checklistItemOf, changedCompletionRules, completionRulesLocked, completionRulesOf, mayChangeCompletionRules } from './task-completion-rules-policy.helper';
 import { ChecklistsService } from '../../checklists/services/checklists.service';
 import { CustomFieldsService, FieldChange, TaskFieldContext } from '../../custom-fields/services/custom-fields.service';
 import { compareValues, matchesFilter, FieldShape, DisplayLookups } from '../../custom-fields/custom-field-types';
@@ -56,6 +74,7 @@ import { TimeTrackingService } from '../../time-tracking/services/time-tracking.
 import { WorkloadService } from '../../workload/services/workload.service';
 import { ApprovalsService } from '../../approvals/services/approvals.service';
 import { ApprovalGateService, CreationOutcome } from '../../approvals/services/approval-gate.service';
+import { lockSignOff, refreshSignOff } from '../../clients/services/client-signoff.helper';
 import { nextCompletionCycleData } from '../domain/completion-lifecycle';
 import {
   CreateTaskDto,
@@ -175,8 +194,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** While a task is held, its people are told about it by the release and not before. */
-  private async hearsOnRelease(taskId: string): Promise<boolean> {
-    return Boolean(await this.approvalGate?.holdOf?.(taskId));
+  private async hearsOnRelease(taskId: string, db?: any): Promise<boolean> {
+    return Boolean(await this.approvalGate?.holdOf?.(taskId, db));
   }
 
   /** Taking the approval off a task is a decision about the policy, not about the work. */
@@ -196,7 +215,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   }
 
   private readonly logger = new Logger(TasksService.name);
+  private readonly instanceId = createWorkerInstanceId('recurrence');
   private recurrenceScheduler?: ReturnType<typeof setInterval>;
+  private recurrenceTickInFlight = false;
   private readonly processingRecurrenceRules = new Set<string>();
 
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
@@ -237,9 +258,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     this.recurrenceScheduler = setInterval(() => {
-      this.processDueRecurrences().catch((err) => {
-        this.logger.warn(`Scheduled recurrence tick failed: ${err?.message}`);
-      });
+      if (this.recurrenceTickInFlight) return;
+      this.recurrenceTickInFlight = true;
+      this.processDueRecurrences()
+        .catch((err) => {
+          this.logger.warn(`Scheduled recurrence tick failed: ${sanitizeWorkerError(err)}`);
+        })
+        .finally(() => {
+          this.recurrenceTickInFlight = false;
+        });
     }, 60_000);
     if (typeof this.recurrenceScheduler.unref === 'function') {
       this.recurrenceScheduler.unref();
@@ -482,7 +509,11 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   /**
    * Generates next task key atomically.
    */
-  private async generateTaskKey(workspaceId: string, projectId: string | null): Promise<{ taskNumber: number; taskKey: string }> {
+  private async generateTaskKey(
+    workspaceId: string,
+    projectId: string | null,
+    db?: Prisma.TransactionClient,
+  ): Promise<{ taskNumber: number; taskKey: string }> {
     if (this.devStore?.isDevModeActive()) {
       if (projectId) {
         const proj = this.devStore.projects.get(projectId);
@@ -504,28 +535,29 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       };
     }
 
+    const client = (db || this.prisma) as any;
     if (projectId) {
       // Keys are unique per workspace, so a number already used under the same prefix is skipped
       for (let i = 0; ; i++) {
-        const project = await this.prisma.project.update({
+        const project = await client.project.update({
           where: { id: projectId },
           data: { taskCounter: { increment: 1 } },
           select: { identifierPrefix: true, taskCounter: true },
         });
         const taskKey = `${project.identifierPrefix}-${project.taskCounter}`;
         const used =
-          i < 200 && typeof (this.prisma.task as any)?.findFirst === 'function'
-            ? await this.prisma.task.findFirst({ where: { workspaceId, taskKey }, select: { id: true } })
+          i < 200 && typeof client.task?.findFirst === 'function'
+            ? await client.task.findFirst({ where: { workspaceId, taskKey }, select: { id: true } })
             : null;
         if (!used) return { taskNumber: project.taskCounter, taskKey };
       }
     } else {
-      if (typeof (this.prisma as any).$queryRaw !== 'function') {
-        const taskNumber = (await this.prisma.task.count({ where: { workspaceId } })) + 1;
+      if (typeof client.$queryRaw !== 'function') {
+        const taskNumber = (await client.task.count({ where: { workspaceId } })) + 1;
         return { taskNumber, taskKey: `TASK-${taskNumber}` };
       }
       // One atomic counter per workspace; never below the highest existing number
-      const [row] = await this.prisma.$queryRaw<Array<{ value: string }>>`
+      const [row] = await client.$queryRaw<Array<{ value: string }>>`
         INSERT INTO "system_settings" ("id","key","value","updated_at")
         VALUES (gen_random_uuid()::text, ${`taskkey.${workspaceId}`},
           (SELECT (COALESCE(MAX("task_number"), 0) + 1)::text FROM "tasks" WHERE "workspace_id" = ${workspaceId} AND "task_key" ~ '^TASK-[0-9]+$'), now())
@@ -916,6 +948,53 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       ? await Promise.all((dto.subtasks || []).map((sub) => this.openStatusFor({ workspaceId: taskList.workspaceId, statusId: sub.statusId || statusId })))
       : (dto.subtasks || []).map((sub) => sub.statusId || statusId);
 
+    // PHX-020 (phase 04): checklists and dependencies sent with the task are part of its commit, so nobody can see,
+    // start or complete the task without them, and a failure leaves no task behind for a retry to find incomplete
+    const newChecklists =
+      dto.checklists?.length && this.checklistsService
+        ? await this.checklistsService.prepareNewTaskChecklists(
+            userId,
+            {
+              workspaceId: taskList.workspaceId,
+              projectId: targetProjectId,
+              departmentId: primaryDepartmentId,
+            },
+            dto.checklists.map((cl) => ({
+              title: cl.title,
+              items: (cl.items || []).map((item) => ({
+                title: item.title,
+                instructions: item.instructions ?? undefined,
+                isRequired: item.isRequired ?? true,
+                assignedUserId: item.assignedUserId || undefined,
+                dueDate: item.dueDate || undefined,
+                sortOrder: item.sortOrder ?? undefined,
+                approvalRequired: item.approvalRequired ?? undefined,
+                proofRequired: item.proofRequired ?? undefined,
+                proofType: item.proofType ?? undefined,
+                proofTypes: item.proofTypes ?? undefined,
+                proofPrompt: item.proofPrompt ?? undefined,
+                attachments: item.attachments ?? undefined,
+              })),
+            })),
+          )
+        : [];
+
+    const preparedAttachments = await this.resolveAndPrepareTaskAttachments({
+      userId,
+      workspaceId: taskList.workspaceId,
+      projectId: targetProjectId,
+      attachments: dto.attachments,
+      attachmentIds: dto.attachmentIds,
+      devMode: false,
+    });
+
+    const askedReminders = Boolean(
+      this.taskRemindersService &&
+      dto.reminders?.length &&
+      !dto.remindersDisabled &&
+      (resolvedDue.dueDate ||
+        dto.reminders.some((r) => r.reminderType === 'SPECIFIC_TIME' && r.scheduledAt)),
+    );
     const writeTask = async (tx: Prisma.TransactionClient) => {
       const subtaskIds: string[] = [];
       const created = await tx.task.create({
@@ -1061,26 +1140,24 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         });
       }
 
-      // Attach inline attachment descriptors or staged attachment IDs
-      if (dto.attachmentIds?.length && typeof (tx as any).taskAttachment?.updateMany === 'function') {
+      // Attach validated staged attachment IDs or resolved attachment descriptors
+      if (preparedAttachments.validatedDraftIds.length && typeof (tx as any).taskAttachment?.updateMany === 'function') {
         await (tx as any).taskAttachment.updateMany({
-          where: { id: { in: dto.attachmentIds }, workspaceId: taskList.workspaceId, deletedAt: null },
+          where: {
+            id: { in: preparedAttachments.validatedDraftIds },
+            workspaceId: taskList.workspaceId,
+            taskId: null,
+            uploadedBy: userId,
+            deletedAt: null,
+          },
           data: { taskId: created.id, status: 'ATTACHED' },
         });
       }
-      if (dto.attachments?.length && typeof (tx as any).taskAttachment?.createMany === 'function') {
+      if (preparedAttachments.preparedRows.length && typeof (tx as any).taskAttachment?.createMany === 'function') {
         await (tx as any).taskAttachment.createMany({
-          data: dto.attachments.map((att) => ({
-            workspaceId: taskList.workspaceId,
+          data: preparedAttachments.preparedRows.map((row) => ({
+            ...row,
             taskId: created.id,
-            uploadedBy: userId,
-            originalFileName: att.originalFileName,
-            mimeType: att.mimeType,
-            sizeBytes: att.sizeBytes,
-            storageKey: att.storageKey || `uploads/${created.id}/${Date.now()}-${att.originalFileName}`,
-            visibility: att.visibility || 'INTERNAL_ONLY',
-            visibleClientIds: att.visibleClientIds?.length ? JSON.stringify(att.visibleClientIds) : null,
-            status: 'ATTACHED',
           })),
         });
       }
@@ -1163,9 +1240,66 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
-      // PHX-020: the hold is part of the same commit. Checklists are saved after it, so what rules may ask about
-      // them is passed along.
-      if (!this.approvalGate) return { task: created as any, outcomes: [] as CreationOutcome[], kept: uniqueAssigneeIds };
+      if (newChecklists.length) {
+        await this.checklistsService!.writeNewTaskChecklists(
+          tx,
+          taskList.workspaceId,
+          created.id,
+          newChecklists,
+        );
+      }
+      // Every reference was checked (workspace, existence, access, cycles) before the task was written
+      for (const dep of createDependencies) {
+        if (dep.taskId === created.id) continue;
+        await tx.taskDependency.create({
+          data: {
+            workspaceId: taskList.workspaceId,
+            predecessorTaskId: dep.direction === 'BLOCKING' ? created.id : dep.taskId,
+            successorTaskId: dep.direction === 'BLOCKING' ? dep.taskId : created.id,
+            dependencyType: dep.direction === 'RELATED_TO' ? 'RELATED_TO' : 'BLOCKS',
+            lagMinutes: (dep.lagHours || 0) * 60,
+            createdBy: userId,
+          },
+        });
+      }
+
+      // Decision of 15 Dec: a repeat rule and the reminders the request asked for commit with the task, or not at all.
+      // Reminders are rows the reminder worker picks up later; nothing is sent from inside this transaction.
+      const writeSchedule = async () => {
+        if (dto.recurrenceRule && tx.recurrenceRule) {
+          const rulePayload = this.buildRecurrenceRuleData(dto.recurrenceRule, {
+            fallbackTimezone: resolvedDue.dueTimezone || 'UTC',
+            fallbackStartsAt: resolvedDue.dueDate || parsedStartDate || new Date(),
+            taskSnapshot: created,
+          });
+          await tx.recurrenceRule.create({
+            data: { workspaceId: taskList.workspaceId, sourceTaskId: created.id, ...rulePayload },
+          });
+        }
+        if (askedReminders) {
+          await this.taskRemindersService!.syncRemindersForTask(
+            created.id,
+            dto.reminders!,
+            userId,
+            {
+              templateId: dto.templateId,
+              remindersDisabled: dto.remindersDisabled,
+              useSmartDefaults: false,
+              db: tx,
+            },
+          );
+        }
+      };
+
+      // PHX-020: the hold is part of the same commit, and so are the checklists above
+      if (!this.approvalGate) {
+        await writeSchedule();
+        return {
+          task: created as Record<string, unknown>,
+          outcomes: [] as CreationOutcome[],
+          kept: uniqueAssigneeIds,
+        };
+      }
       const items = (dto.checklists || []).flatMap((cl) => cl.items || []);
       const outcomes = [
         await this.approvalGate.created(userId, created.id, tx, {
@@ -1173,6 +1307,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         }),
       ];
       for (const id of subtaskIds) outcomes.push(await this.approvalGate.created(userId, id, tx));
+      // After the hold, so that reminders go to the people who stay on the task
+      await writeSchedule();
       const gated = await tx.task.findUniqueOrThrow({ where: { id: created.id }, include: CREATED_TASK_INCLUDE });
       const { assignments, ...task } = gated;
       return { task: task as any, outcomes, kept: assignments.map((a) => a.userId) };
@@ -1182,10 +1318,16 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     try {
       written = await this.writeNewWork(taskList.workspaceId, writeTask);
     } catch (err) {
+      await this.rollbackUploadedAttachments(preparedAttachments.newlyUploadedObjects);
       const existing = await this.resolveKeyRace(err, userId, taskList.workspaceId, dto.idempotencyKey);
       if (existing) return { ...existing, deduplicated: true };
       throw err;
     }
+    await this.consumePendingAssetsForTask(
+      taskList.workspaceId,
+      written.task.id,
+      preparedAttachments.consumedAssetIds,
+    );
     const outcome = written.outcomes[0];
     // Only the people who are on the task now; those whose assignment waits are told when it is approved
     const keptAssigneeIds = uniqueAssigneeIds.filter((id) => written.kept.includes(id));
@@ -1194,68 +1336,13 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       ? await this.prisma.task.findUniqueOrThrow({ where: { id: written.task.id }, include: { status: true, project: CREATED_TASK_INCLUDE.project, taskList: CREATED_TASK_INCLUDE.taskList, owner: CREATED_TASK_INCLUDE.owner, department: CREATED_TASK_INCLUDE.department } })
       : written.task;
 
-    if (createDependencies.length > 0 && typeof (this.prisma as any).taskDependency?.create === 'function') {
-      // Every reference was checked (workspace, existence, access, cycles) before the task was written.
-      for (const dep of createDependencies) {
-        if (dep.taskId === task.id) continue;
-        const predecessorTaskId = dep.direction === 'BLOCKING' ? task.id : dep.taskId;
-        const successorTaskId = dep.direction === 'BLOCKING' ? dep.taskId : task.id;
-        await (this.prisma as any).taskDependency
-          .create({
-            data: {
-              workspaceId: taskList.workspaceId,
-              predecessorTaskId,
-              successorTaskId,
-              dependencyType: dep.direction === 'RELATED_TO' ? 'RELATED_TO' : 'BLOCKS',
-              lagMinutes: (dep.lagHours || 0) * 60,
-              createdBy: userId,
-            },
-          })
-          .catch((err: any) =>
-            this.logger.warn(`Dependency link for task ${task.id} -> ${dep.taskId} was not saved: ${err?.message}`),
-          );
-      }
-    }
-
-    if (dto.recurrenceRule && (this.prisma as any).recurrenceRule?.create) {
-      const rulePayload = this.buildRecurrenceRuleData(dto.recurrenceRule, {
-        fallbackTimezone: resolvedDue.dueTimezone || 'UTC',
-        fallbackStartsAt: resolvedDue.dueDate || (parsedStartDate || new Date()),
-        taskSnapshot: task,
-      });
-      await (this.prisma as any).recurrenceRule
-        .create({
-          data: {
-            workspaceId: taskList.workspaceId,
-            sourceTaskId: task.id,
-            ...rulePayload,
-          },
-        })
-        .catch(() => null);
-    }
-
-    if (dto.checklists && dto.checklists.length > 0 && this.checklistsService) {
-      for (const cl of dto.checklists) {
-        const createdCl = await this.checklistsService.createChecklist(userId, task.id, {
-          title: cl.title,
-        });
-        for (const item of cl.items || []) {
-          await this.checklistsService.addItem(userId, createdCl.id, {
-            title: item.title,
-            instructions: item.instructions ?? undefined,
-            isRequired: item.isRequired ?? true,
-            assignedUserId: item.assignedUserId || undefined,
-            dueDate: item.dueDate || undefined,
-            sortOrder: item.sortOrder ?? undefined,
-            approvalRequired: item.approvalRequired ?? undefined,
-            proofRequired: item.proofRequired ?? undefined,
-            proofType: item.proofType ?? undefined,
-            proofTypes: item.proofTypes ?? undefined,
-            proofPrompt: item.proofPrompt ?? undefined,
-            attachments: item.attachments ?? undefined,
-          });
-        }
-      }
+    if (newChecklists.length) {
+      await this.checklistsService!.afterNewTaskChecklists(
+        userId,
+        taskList.workspaceId,
+        task.id,
+        newChecklists,
+      );
     }
 
     if (this.taskSettingsService && this.taskConfigService) {
@@ -1316,8 +1403,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (
+      !askedReminders &&
       this.taskRemindersService &&
-      (resolvedDue.dueDate || dto.reminders?.some((r) => r.reminderType === 'SPECIFIC_TIME' && r.scheduledAt)) &&
+      resolvedDue.dueDate &&
       !dto.remindersDisabled
     ) {
       await this.taskRemindersService
@@ -1419,19 +1507,26 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     taskId: string,
     resourceVersion: number,
     data: Record<string, any>,
+    prismaTx?: Prisma.TransactionClient,
   ) {
     if (!this.outboxService) return;
-    await this.outboxService
-      .recordEvent({
-        eventType,
-        workspaceId,
-        actorId,
-        resourceType: 'task',
-        resourceId: taskId,
-        resourceVersion,
-        data: { taskId, ...data },
-      })
-      .catch((err) => this.logger.warn(`Outbox emit failed (${eventType}): ${err?.message}`));
+    const payload = {
+      eventType,
+      workspaceId,
+      actorId,
+      resourceType: 'task',
+      resourceId: taskId,
+      resourceVersion,
+      data: { taskId, ...data },
+    };
+    const req = prismaTx
+      ? this.outboxService.recordEvent(payload, prismaTx)
+      : this.outboxService.recordEvent(payload);
+    if (prismaTx) {
+      await req;
+      return;
+    }
+    await req.catch((err) => this.logger.warn(`Outbox emit failed (${eventType}): ${sanitizeWorkerError(err)}`));
   }
 
   private recordDevActivity(
@@ -1955,21 +2050,34 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (dto.attachments?.length) {
+      const preparedDevAtts = await this.resolveAndPrepareTaskAttachments({
+        userId,
+        workspaceId,
+        projectId: targetProjectId,
+        taskId: id,
+        attachments: dto.attachments,
+        devMode: true,
+      });
       const existingAtts = store.taskAttachments.get(id) || [];
-      for (const att of dto.attachments) {
+      for (const row of preparedDevAtts.preparedRows) {
+        const attId = store.nextId('tatt');
         existingAtts.push({
-          id: store.nextId('tatt'),
+          id: attId,
           workspaceId,
           taskId: id,
           uploadedBy: userId,
           uploader: created.owner,
-          originalFileName: att.originalFileName,
-          mimeType: att.mimeType,
-          sizeBytes: att.sizeBytes,
-          storageKey: att.storageKey || `uploads/${id}/${Date.now()}-${att.originalFileName}`,
-          visibility: att.visibility || 'INTERNAL_ONLY',
-          visibleClientIds: att.visibleClientIds?.length ? JSON.stringify(att.visibleClientIds) : null,
-          status: 'ATTACHED',
+          originalFileName: row.originalFileName,
+          mimeType: row.mimeType,
+          sizeBytes: row.sizeBytes,
+          storageKey: row.storageKey,
+          storageProvider: row.storageProvider,
+          storageBucket: row.storageBucket,
+          checksum: row.checksum,
+          downloadUrl: `/api/v1/attachments/${attId}/download`,
+          visibility: row.visibility,
+          visibleClientIds: row.visibleClientIds,
+          status: row.status,
           deletedAt: null,
           createdAt: now,
         });
@@ -2209,10 +2317,38 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
       // Filter linked tasks/subtasks to projects accessible to this caller so links do not reveal hidden projects.
       if (this.projectAccess && typeof this.projectAccess.getAccessibleProjectIds === 'function') {
-        const accessibleSet = new Set(
-          await this.projectAccess.getAccessibleProjectIds(userId, task.workspaceId, { includeArchived: true }),
+        const accessibleIds = await this.projectAccess.getAccessibleProjectIds(
+          userId,
+          task.workspaceId,
+          { includeArchived: true },
         );
-        const allowLinked = (linked: any) => !linked?.projectId || accessibleSet.has(linked.projectId);
+        const accessibleSet = new Set(accessibleIds);
+        const hasLinks = [
+          task.subtasks,
+          task.predecessors,
+          task.successors,
+          task.relationshipsA,
+          task.relationshipsB,
+        ].some((l) => l?.length);
+        const hiddenBelow = new Set(
+          hasLinks
+            ? await resolveInheritedHiddenTaskIds(
+              { prisma: this.prisma, devStore: this.devStore },
+              task.workspaceId,
+              accessibleIds,
+            )
+            : [],
+        );
+        // Links select the project as a relation, subtasks as a column
+        const allowLinked = (
+          linked:
+            | { id?: string; projectId?: string | null; project?: { id?: string } | null }
+            | null
+            | undefined,
+        ) => {
+          const projectId = linked?.projectId ?? linked?.project?.id ?? null;
+          return (!projectId || accessibleSet.has(projectId)) && (!linked?.id || !hiddenBelow.has(linked.id));
+        };
         if (Array.isArray(task.subtasks)) task.subtasks = task.subtasks.filter(allowLinked);
         if (Array.isArray(task.predecessors)) task.predecessors = task.predecessors.filter((r: any) => allowLinked(r?.predecessor));
         if (Array.isArray(task.successors)) task.successors = task.successors.filter((r: any) => allowLinked(r?.successor));
@@ -2331,6 +2467,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     userId: string,
     existingTask: any,
     incomingChecklists: NonNullable<UpdateTaskDto['checklists']>,
+    db?: Prisma.TransactionClient,
   ) {
     if (!this.checklistsService) return;
     const existingList: any[] = existingTask.checklists || [];
@@ -2339,7 +2476,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     for (const oldCl of existingList) {
       if (!keepChecklistIds.has(oldCl.id)) {
-        await this.checklistsService.deleteChecklist(userId, oldCl.id);
+        await this.checklistsService.deleteChecklist(userId, oldCl.id, db);
       }
     }
 
@@ -2350,10 +2487,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
       if (existingCl) {
         if (cl.title.trim() !== existingCl.title || sortOrder !== existingCl.sortOrder) {
-          await this.checklistsService.updateChecklist(userId, existingCl.id, {
-            title: cl.title.trim(),
-            sortOrder,
-          });
+          await this.checklistsService.updateChecklist(
+            userId,
+            existingCl.id,
+            {
+              title: cl.title.trim(),
+              sortOrder,
+            },
+            db,
+          );
         }
         if (Array.isArray(cl.items)) {
           const existingItems: any[] = existingCl.items || [];
@@ -2362,7 +2504,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
           for (const oldIt of existingItems) {
             if (!oldIt.isArchived && !keepItemIds.has(oldIt.id)) {
-              await this.checklistsService.deleteItem(userId, oldIt.id);
+              await this.checklistsService.deleteItem(userId, oldIt.id, db);
             }
           }
 
@@ -2401,12 +2543,37 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
                 (it.isArchived !== undefined && Boolean(it.isArchived) !== Boolean(existingIt.isArchived));
 
               if (changed) {
-                await this.checklistsService.updateItem(userId, existingIt.id, {
+                await this.checklistsService.updateItem(
+                  userId,
+                  existingIt.id,
+                  {
+                    title: it.title.trim(),
+                    instructions: it.instructions ?? undefined,
+                    isRequired: it.isRequired,
+                    assignedUserId: it.assignedUserId ?? null,
+                    dueDate: it.dueDate ?? null,
+                    sortOrder: itemSort,
+                    approvalRequired: it.approvalRequired ?? undefined,
+                    proofRequired: it.proofRequired ?? undefined,
+                    proofType: it.proofType ?? undefined,
+                    proofTypes: it.proofTypes ?? undefined,
+                    proofPrompt: it.proofPrompt ?? undefined,
+                    attachments: it.attachments ?? undefined,
+                    isArchived: it.isArchived,
+                  },
+                  db,
+                );
+              }
+            } else {
+              await this.checklistsService.addItem(
+                userId,
+                existingCl.id,
+                {
                   title: it.title.trim(),
                   instructions: it.instructions ?? undefined,
-                  isRequired: it.isRequired,
-                  assignedUserId: it.assignedUserId ?? null,
-                  dueDate: it.dueDate ?? null,
+                  isRequired: it.isRequired ?? true,
+                  assignedUserId: it.assignedUserId || undefined,
+                  dueDate: it.dueDate || undefined,
                   sortOrder: itemSort,
                   approvalRequired: it.approvalRequired ?? undefined,
                   proofRequired: it.proofRequired ?? undefined,
@@ -2414,46 +2581,36 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
                   proofTypes: it.proofTypes ?? undefined,
                   proofPrompt: it.proofPrompt ?? undefined,
                   attachments: it.attachments ?? undefined,
-                  isArchived: it.isArchived,
-                });
-              }
-            } else {
-              await this.checklistsService.addItem(userId, existingCl.id, {
-                title: it.title.trim(),
-                instructions: it.instructions ?? undefined,
-                isRequired: it.isRequired ?? true,
-                assignedUserId: it.assignedUserId || undefined,
-                dueDate: it.dueDate || undefined,
-                sortOrder: itemSort,
-                approvalRequired: it.approvalRequired ?? undefined,
-                proofRequired: it.proofRequired ?? undefined,
-                proofType: it.proofType ?? undefined,
-                proofTypes: it.proofTypes ?? undefined,
-                proofPrompt: it.proofPrompt ?? undefined,
-                attachments: it.attachments ?? undefined,
-              });
+                },
+                db,
+              );
             }
           }
         }
       } else {
-        await this.checklistsService.createChecklist(userId, existingTask.id, {
-          title: cl.title.trim(),
-          sortOrder,
-          items: (cl.items || []).map((it, itIdx) => ({
-            title: it.title.trim(),
-            instructions: it.instructions ?? undefined,
-            isRequired: it.isRequired ?? true,
-            assignedUserId: it.assignedUserId || undefined,
-            dueDate: it.dueDate || undefined,
-            sortOrder: it.sortOrder ?? (itIdx + 1) * 10,
-            approvalRequired: it.approvalRequired ?? undefined,
-            proofRequired: it.proofRequired ?? undefined,
-            proofType: it.proofType ?? undefined,
-            proofTypes: it.proofTypes ?? undefined,
-            proofPrompt: it.proofPrompt ?? undefined,
-            attachments: it.attachments ?? undefined,
-          })),
-        });
+        await this.checklistsService.createChecklist(
+          userId,
+          existingTask.id,
+          {
+            title: cl.title.trim(),
+            sortOrder,
+            items: (cl.items || []).map((it, itIdx) => ({
+              title: it.title.trim(),
+              instructions: it.instructions ?? undefined,
+              isRequired: it.isRequired ?? true,
+              assignedUserId: it.assignedUserId || undefined,
+              dueDate: it.dueDate || undefined,
+              sortOrder: it.sortOrder ?? (itIdx + 1) * 10,
+              approvalRequired: it.approvalRequired ?? undefined,
+              proofRequired: it.proofRequired ?? undefined,
+              proofType: it.proofType ?? undefined,
+              proofTypes: it.proofTypes ?? undefined,
+              proofPrompt: it.proofPrompt ?? undefined,
+              attachments: it.attachments ?? undefined,
+            })),
+          },
+          db,
+        );
       }
     }
   }
@@ -2462,6 +2619,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     userId: string,
     existingTask: any,
     incomingDeps: NonNullable<UpdateTaskDto['dependencies']>,
+    db?: Prisma.TransactionClient,
   ) {
     if (!this.relationsService) return;
     const existingPreds: any[] = existingTask.predecessors || [];
@@ -2481,20 +2639,113 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     const desiredKeySet = new Set(desiredPairs.map((p) => `${p.pred}->${p.succ}`));
     const existingKeySet = new Set(existingEdges.map((e) => `${e.pred}->${e.succ}`));
 
-    for (const edge of existingEdges) {
-      if (!desiredKeySet.has(`${edge.pred}->${edge.succ}`)) {
-        await this.relationsService.removeDependency(userId, edge.id).catch(() => null);
+    if (!db) {
+      for (const edge of existingEdges) {
+        if (!desiredKeySet.has(`${edge.pred}->${edge.succ}`)) {
+          await this.relationsService.removeDependency(userId, edge.id);
+        }
       }
-    }
-
-    for (const pair of desiredPairs) {
-      if (!existingKeySet.has(`${pair.pred}->${pair.succ}`)) {
-        await this.relationsService
-          .addDependency(userId, pair.pred, {
+      for (const pair of desiredPairs) {
+        if (!existingKeySet.has(`${pair.pred}->${pair.succ}`)) {
+          await this.relationsService.addDependency(userId, pair.pred, {
             successorTaskId: pair.succ,
             dependencyType: 'FINISH_TO_START',
+          });
+        }
+      }
+      return;
+    }
+
+    const removedIds = existingEdges
+      .filter((edge) => !desiredKeySet.has(`${edge.pred}->${edge.succ}`))
+      .map((e) => e.id);
+    const addedPairs = desiredPairs.filter((pair) => !existingKeySet.has(`${pair.pred}->${pair.succ}`));
+    if (removedIds.length === 0 && addedPairs.length === 0) return;
+
+    await this.authz.assertPermission(userId, PermissionKey.DEPENDENCY_MANAGE, {
+      workspaceId: existingTask.workspaceId,
+    });
+
+    if (removedIds.length > 0) {
+      await db.taskDependency.deleteMany({
+        where: { id: { in: removedIds }, workspaceId: existingTask.workspaceId },
+      });
+    }
+
+    if (addedPairs.length > 0) {
+      const targetIds = Array.from(
+        new Set(addedPairs.flatMap((p) => [p.pred, p.succ]).filter((id) => id !== existingTask.id)),
+      );
+      const targets = targetIds.length
+        ? await db.task.findMany({
+            where: { id: { in: targetIds }, workspaceId: existingTask.workspaceId, deletedAt: null },
+            select: {
+              id: true,
+              workspaceId: true,
+              projectId: true,
+              parentTaskId: true,
+              createdBy: true,
+              ownerId: true,
+              departmentId: true,
+              assignments: { select: { userId: true } },
+              watchers: { select: { userId: true } },
+              departments: { select: { departmentId: true } },
+            },
           })
-          .catch(() => null);
+        : [];
+      const targetById = new Map(targets.map((t: any) => [t.id, t]));
+      for (const tid of targetIds) {
+        const targetTask = targetById.get(tid);
+        if (!targetTask) {
+          throw invalidDependencyTaskError(tid);
+        }
+        await assertTaskReadable(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          userId,
+          targetTask,
+        );
+      }
+
+      const workspaceEdges = await db.taskDependency.findMany({
+        where: { workspaceId: existingTask.workspaceId },
+        select: { predecessorTaskId: true, successorTaskId: true },
+      });
+      const graph: DependencyEdge[] = workspaceEdges.map((e) => ({
+        predecessorTaskId: e.predecessorTaskId,
+        successorTaskId: e.successorTaskId,
+      }));
+      const hasPath = (from: string, target: string): boolean => {
+        if (from === target) return true;
+        const visited = new Set<string>();
+        const queue: string[] = [from];
+        while (queue.length > 0) {
+          const cur = queue.shift()!;
+          if (cur === target) return true;
+          if (visited.has(cur)) continue;
+          visited.add(cur);
+          for (const e of graph) {
+            if (e.predecessorTaskId === cur && !visited.has(e.successorTaskId)) {
+              queue.push(e.successorTaskId);
+            }
+          }
+        }
+        return false;
+      };
+      for (const pair of addedPairs) {
+        if (hasPath(pair.succ, pair.pred)) {
+          throw dependencyCycleError();
+        }
+        await db.taskDependency.create({
+          data: {
+            workspaceId: existingTask.workspaceId,
+            predecessorTaskId: pair.pred,
+            successorTaskId: pair.succ,
+            dependencyType: 'FINISH_TO_START',
+            lagMinutes: 0,
+            createdBy: userId,
+          },
+        });
+        graph.push({ predecessorTaskId: pair.pred, successorTaskId: pair.succ });
       }
     }
   }
@@ -2503,37 +2754,163 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     userId: string,
     parentTask: any,
     incomingSubtasks: NonNullable<UpdateTaskDto['subtasks']>,
+    db?: Prisma.TransactionClient,
   ) {
     const existingSubtasks: any[] = parentTask.subtasks || [];
     const existingMap = new Map(existingSubtasks.map((s) => [s.id, s]));
     const keepIds = new Set(incomingSubtasks.map((s) => s.id).filter(Boolean) as string[]);
 
-    for (const oldSub of existingSubtasks) {
-      if (!keepIds.has(oldSub.id)) {
-        await this.moveToTrash(userId, oldSub.id).catch(() => null);
+    if (!db) {
+      for (const oldSub of existingSubtasks) {
+        if (!keepIds.has(oldSub.id)) {
+          await this.moveToTrash(userId, oldSub.id);
+        }
       }
+      for (let i = 0; i < incomingSubtasks.length; i++) {
+        const sub = incomingSubtasks[i];
+        if (!sub.title?.trim()) continue;
+        if (sub.id && existingMap.has(sub.id)) {
+          await this.updateTask(userId, sub.id, {
+            title: sub.title.trim(),
+            priority: sub.priority,
+            dueDate: sub.dueDate !== undefined ? sub.dueDate : undefined,
+            statusId: sub.statusId,
+            ...(sub.assigneeId ? { assigneeIds: [sub.assigneeId] } : {}),
+          });
+        } else {
+          await this.createSubtask(userId, parentTask.id, {
+            title: sub.title.trim(),
+            priority: sub.priority || parentTask.priority || 'MEDIUM',
+            dueDate: sub.dueDate || undefined,
+            statusId: sub.statusId || undefined,
+            assigneeIds: sub.assigneeId ? [sub.assigneeId] : undefined,
+            sortOrder: (i + 1) * 100,
+          } as any);
+        }
+      }
+      return;
     }
+
+    const removed = existingSubtasks.filter((oldSub) => !keepIds.has(oldSub.id));
+    if (removed.length > 0) {
+      await this.authz.assertPermission(userId, PermissionKey.TASK_DELETE, {
+        workspaceId: parentTask.workspaceId,
+      });
+      await db.task.updateMany({
+        where: {
+          id: { in: removed.map((r) => r.id) },
+          parentTaskId: parentTask.id,
+          deletedAt: null,
+        },
+        data: { deletedAt: new Date(), version: { increment: 1 } },
+      });
+    }
+
+    const defaultStatus = await db.taskStatus.findFirst({
+      where: { workspaceId: parentTask.workspaceId, isDefault: true },
+    });
 
     for (let i = 0; i < incomingSubtasks.length; i++) {
       const sub = incomingSubtasks[i];
       if (!sub.title?.trim()) continue;
+
+      let validatedAssignees: string[] | undefined;
+      if (sub.assigneeId) {
+        const checked = await assertCanAssignTaskTargets(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          {
+            actorId: userId,
+            workspaceId: parentTask.workspaceId,
+            projectId: parentTask.projectId,
+            candidateAssigneeIds: [sub.assigneeId],
+            requireAssignPermissionForSelf: false,
+          },
+        );
+        validatedAssignees = checked;
+      }
+
+      if (sub.statusId) {
+        const st = await db.taskStatus.findFirst({
+          where: { id: sub.statusId, workspaceId: parentTask.workspaceId },
+          select: { id: true },
+        });
+        if (!st) {
+          throw new BadRequestException({ code: 'INVALID_STATUS', message: 'Subtask status not found in this workspace.' });
+        }
+      }
+
       if (sub.id && existingMap.has(sub.id)) {
-        await this.updateTask(userId, sub.id, {
-          title: sub.title.trim(),
-          priority: sub.priority,
-          dueDate: sub.dueDate !== undefined ? sub.dueDate : undefined,
-          statusId: sub.statusId,
-          ...(sub.assigneeId ? { assigneeIds: [sub.assigneeId] } : {}),
-        }).catch(() => null);
+        await db.task.update({
+          where: { id: sub.id },
+          data: {
+            title: sub.title.trim(),
+            ...(sub.priority !== undefined ? { priority: sub.priority } : {}),
+            ...(sub.dueDate !== undefined ? { dueDate: sub.dueDate ? new Date(sub.dueDate) : null } : {}),
+            ...(sub.statusId !== undefined ? { statusId: sub.statusId } : {}),
+            ...(validatedAssignees ? { primaryAssigneeId: validatedAssignees[0] || null } : {}),
+            version: { increment: 1 },
+          },
+        });
+        if (validatedAssignees) {
+          await db.taskAssignment.deleteMany({ where: { taskId: sub.id } });
+          if (validatedAssignees.length > 0) {
+            await db.taskAssignment.createMany({
+              data: validatedAssignees.map((uid) => ({
+                workspaceId: parentTask.workspaceId,
+                taskId: sub.id!,
+                userId: uid,
+                assignedBy: userId,
+              })),
+            });
+          }
+        }
       } else {
-        await this.createSubtask(userId, parentTask.id, {
-          title: sub.title.trim(),
-          priority: sub.priority || parentTask.priority || 'MEDIUM',
-          dueDate: sub.dueDate || undefined,
-          statusId: sub.statusId || undefined,
-          assigneeIds: sub.assigneeId ? [sub.assigneeId] : undefined,
-          sortOrder: (i + 1) * 100,
-        } as any).catch(() => null);
+        await this.authz.assertPermission(userId, PermissionKey.TASK_CREATE, {
+          workspaceId: parentTask.workspaceId,
+        });
+        const { taskNumber, taskKey } = await this.generateTaskKey(
+          parentTask.workspaceId,
+          parentTask.projectId || null,
+          db,
+        );
+        const created = await db.task.create({
+          data: {
+            workspaceId: parentTask.workspaceId,
+            projectId: parentTask.projectId || null,
+            taskListId: parentTask.taskListId,
+            parentTaskId: parentTask.id,
+            taskNumber,
+            taskKey,
+            title: sub.title.trim(),
+            priority: sub.priority || parentTask.priority || 'MEDIUM',
+            statusId: sub.statusId || defaultStatus?.id || parentTask.statusId,
+            dueDate: sub.dueDate ? new Date(sub.dueDate) : null,
+            primaryAssigneeId: validatedAssignees?.[0] || null,
+            createdBy: userId,
+            ownerId: userId,
+            sortOrder: (i + 1) * 100,
+          },
+        });
+        if (validatedAssignees && validatedAssignees.length > 0) {
+          await db.taskAssignment.createMany({
+            data: validatedAssignees.map((uid) => ({
+              workspaceId: parentTask.workspaceId,
+              taskId: created.id,
+              userId: uid,
+              assignedBy: userId,
+            })),
+          });
+        }
+        await db.taskActivity.create({
+          data: {
+            workspaceId: parentTask.workspaceId,
+            taskId: parentTask.id,
+            actorId: userId,
+            activityType: 'task.subtask.created',
+            newValue: created.title,
+            metadata: JSON.stringify({ subtaskKey: created.taskKey }),
+          },
+        });
       }
     }
   }
@@ -2634,7 +3011,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  async upsertTaskRecurrence(userId: string, taskId: string, dto: UpsertTaskRecurrenceDto) {
+  async upsertTaskRecurrence(
+    userId: string,
+    taskId: string,
+    dto: UpsertTaskRecurrenceDto,
+    db?: Prisma.TransactionClient,
+  ) {
     const task: any = await this.getTask(userId, taskId);
     await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
       workspaceId: task.workspaceId,
@@ -2658,7 +3040,6 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     // Handle scope splits cleanly
     if (editScope === 'THIS_ONLY') {
-      // Detach this single occurrence cleanly from parent series without altering parent series rule
       targetTaskId = taskId;
       if (isDev && this.devStore) {
         const dt = this.devStore.tasks.get(taskId);
@@ -2667,21 +3048,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           dt.recurrenceSeriesId = null;
           dt.recurrenceOccurrenceIndex = null;
         }
-      } else {
-        await this.prisma.task
-          .update({
-            where: { id: taskId },
-            data: { isRecurrenceOccurrence: false, recurrenceSeriesId: null, recurrenceOccurrenceIndex: null },
-          })
-          .catch(() => null);
       }
     } else if (editScope === 'THIS_AND_FOLLOWING' && task.recurrenceSeriesId && task.recurrenceSeriesId !== taskId) {
-      // Split previous series cleanly at predecessor index & elevate this task to new series root
-      const cutoffIndex = Math.max(0, Number(task.recurrenceOccurrenceIndex || 1) - 1);
-      const cutoffDate = task.dueDate ? new Date(task.dueDate) : new Date();
       targetTaskId = taskId;
-
       if (isDev && this.devStore) {
+        const cutoffIndex = Math.max(0, Number(task.recurrenceOccurrenceIndex || 1) - 1);
+        const cutoffDate = task.dueDate ? new Date(task.dueDate) : new Date();
         const prevRule = this.devStore.recurrenceRules.get(task.recurrenceSeriesId);
         if (prevRule) {
           prevRule.seriesCutoffIndex = cutoffIndex;
@@ -2695,31 +3067,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           dt.recurrenceSeriesId = null;
           dt.recurrenceOccurrenceIndex = 1;
         }
-      } else if (typeof (this.prisma as any).recurrenceRule?.updateMany === 'function') {
-        await (this.prisma as any).recurrenceRule
-          .updateMany({
-            where: { sourceTaskId: task.recurrenceSeriesId },
-            data: {
-              seriesCutoffIndex: cutoffIndex,
-              seriesCutoffDate: cutoffDate,
-              status: 'COMPLETED',
-            },
-          })
-          .catch(() => null);
-        await this.prisma.task
-          .update({
-            where: { id: taskId },
-            data: { isRecurrenceOccurrence: false, recurrenceSeriesId: null, recurrenceOccurrenceIndex: 1 },
-          })
-          .catch(() => null);
       }
     }
 
     const existingRule = isDev
       ? this.devStore!.recurrenceRules.get(targetTaskId) || task.recurrenceRule
-      : typeof (this.prisma as any).recurrenceRule?.findUnique === 'function'
-        ? (await (this.prisma as any).recurrenceRule.findUnique({ where: { sourceTaskId: targetTaskId } })) ||
-        task.recurrenceRule
+      : typeof (db || this.prisma as any).recurrenceRule?.findUnique === 'function'
+        ? (await ((db || this.prisma) as any).recurrenceRule.findUnique({ where: { sourceTaskId: targetTaskId } })) ||
+          task.recurrenceRule
         : task.recurrenceRule;
 
     const startsAt = dto.startsAt
@@ -2801,39 +3156,83 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       return null;
     }
 
-    const upserted = await (this.prisma as any).recurrenceRule.upsert({
-      where: { sourceTaskId: targetTaskId },
-      create: {
-        workspaceId: task.workspaceId,
-        sourceTaskId: targetTaskId,
-        ...mergedRule,
-      },
-      update: {
-        ...mergedRule,
-      },
-    });
+    const writeRecurrenceInTx = async (tx: any) => {
+      if (editScope === 'THIS_ONLY') {
+        await tx.task.update({
+          where: { id: taskId },
+          data: { isRecurrenceOccurrence: false, recurrenceSeriesId: null, recurrenceOccurrenceIndex: null },
+        });
+      } else if (editScope === 'THIS_AND_FOLLOWING' && task.recurrenceSeriesId && task.recurrenceSeriesId !== taskId) {
+        const cutoffIndex = Math.max(0, Number(task.recurrenceOccurrenceIndex || 1) - 1);
+        const cutoffDate = task.dueDate ? new Date(task.dueDate) : new Date();
+        await tx.recurrenceRule.updateMany({
+          where: { sourceTaskId: task.recurrenceSeriesId },
+          data: {
+            seriesCutoffIndex: cutoffIndex,
+            seriesCutoffDate: cutoffDate,
+            status: 'COMPLETED',
+          },
+        });
+        await tx.task.update({
+          where: { id: taskId },
+          data: { isRecurrenceOccurrence: false, recurrenceSeriesId: null, recurrenceOccurrenceIndex: 1 },
+        });
+      }
 
-    await this.prisma.task.update({
-      where: { id: taskId },
-      data: { version: { increment: 1 } },
-    });
-    await this.prisma.taskActivity.create({
-      data: {
-        workspaceId: task.workspaceId,
-        taskId,
-        actorId: userId,
-        activityType: 'task.recurrence.updated',
-        changedField: 'recurrenceRule',
-        newValue: `${mergedRule.recurrenceType} (every ${mergedRule.frequency}, ${editScope})`,
-      },
-    });
-    await this.emitTaskEvent('task.updated', task.workspaceId, userId, taskId, (task.version || 1) + 1, {
-      changedFields: ['recurrenceRule'],
-    });
-    return upserted;
+      const upserted = await tx.recurrenceRule.upsert({
+        where: { sourceTaskId: targetTaskId },
+        create: {
+          workspaceId: task.workspaceId,
+          sourceTaskId: targetTaskId,
+          ...mergedRule,
+        },
+        update: {
+          ...mergedRule,
+        },
+      });
+
+      if (!db) {
+        await tx.task.update({
+          where: { id: taskId },
+          data: { version: { increment: 1 } },
+        });
+      }
+      await tx.taskActivity.create({
+        data: {
+          workspaceId: task.workspaceId,
+          taskId,
+          actorId: userId,
+          activityType: 'task.recurrence.updated',
+          changedField: 'recurrenceRule',
+          newValue: `${mergedRule.recurrenceType} (every ${mergedRule.frequency}, ${editScope})`,
+        },
+      });
+      if (!db) {
+        await this.emitTaskEvent(
+          'task.updated',
+          task.workspaceId,
+          userId,
+          taskId,
+          (task.version || 1) + 1,
+          { changedFields: ['recurrenceRule'] },
+          tx,
+        );
+      }
+      return upserted;
+    };
+
+    if (db) {
+      return writeRecurrenceInTx(db);
+    }
+    const result =
+      typeof this.prisma.$transaction === 'function'
+        ? await this.prisma.$transaction((tx) => writeRecurrenceInTx(tx))
+        : await writeRecurrenceInTx(this.prisma);
+    await this.outboxService?.processPendingEvents?.().catch(() => null);
+    return result;
   }
 
-  async deleteTaskRecurrence(userId: string, taskId: string) {
+  async deleteTaskRecurrence(userId: string, taskId: string, db?: Prisma.TransactionClient) {
     const task: any = await this.getTask(userId, taskId);
     await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
       workspaceId: task.workspaceId,
@@ -2857,27 +3256,50 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       return { success: true };
     }
 
-    if (typeof (this.prisma as any).recurrenceRule?.deleteMany === 'function') {
-      await (this.prisma as any).recurrenceRule.deleteMany({
-        where: { sourceTaskId: taskId },
+    const deleteInTx = async (tx: any) => {
+      if (typeof tx.recurrenceRule?.deleteMany === 'function') {
+        await tx.recurrenceRule.deleteMany({
+          where: { sourceTaskId: taskId },
+        });
+      }
+      if (!db) {
+        await tx.task.update({
+          where: { id: taskId },
+          data: { version: { increment: 1 } },
+        });
+      }
+      await tx.taskActivity.create({
+        data: {
+          workspaceId: task.workspaceId,
+          taskId,
+          actorId: userId,
+          activityType: 'task.recurrence.removed',
+          changedField: 'recurrenceRule',
+        },
       });
+      if (!db) {
+        await this.emitTaskEvent(
+          'task.updated',
+          task.workspaceId,
+          userId,
+          taskId,
+          (task.version || 1) + 1,
+          { changedFields: ['recurrenceRule'] },
+          tx,
+        );
+      }
+    };
+
+    if (db) {
+      await deleteInTx(db);
+      return { success: true };
     }
-    await this.prisma.task.update({
-      where: { id: taskId },
-      data: { version: { increment: 1 } },
-    });
-    await this.prisma.taskActivity.create({
-      data: {
-        workspaceId: task.workspaceId,
-        taskId,
-        actorId: userId,
-        activityType: 'task.recurrence.removed',
-        changedField: 'recurrenceRule',
-      },
-    });
-    await this.emitTaskEvent('task.updated', task.workspaceId, userId, taskId, (task.version || 1) + 1, {
-      changedFields: ['recurrenceRule'],
-    });
+    if (typeof this.prisma.$transaction === 'function') {
+      await this.prisma.$transaction((tx) => deleteInTx(tx));
+    } else {
+      await deleteInTx(this.prisma);
+    }
+    await this.outboxService?.processPendingEvents?.().catch(() => null);
     return { success: true };
   }
 
@@ -3276,26 +3698,41 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       }
 
       if (dto.attachments?.length) {
-        const list = this.devStore.taskAttachments.get(taskId) || [];
-        for (const att of dto.attachments) {
-          list.push({
-            id: this.devStore.nextId('tatt'),
-            workspaceId: devTask.workspaceId,
-            taskId,
-            uploadedBy: userId,
-            originalFileName: att.originalFileName,
-            mimeType: att.mimeType,
-            sizeBytes: att.sizeBytes,
-            storageKey: att.storageKey || `uploads/${taskId}/${Date.now()}-${att.originalFileName}`,
-            visibility: att.visibility || 'INTERNAL_ONLY',
-            visibleClientIds: att.visibleClientIds?.length ? JSON.stringify(att.visibleClientIds) : null,
-            status: 'ATTACHED',
-            deletedAt: null,
-            createdAt: new Date(),
-          });
+        const preparedDevUpdateAtts = await this.resolveAndPrepareTaskAttachments({
+          userId,
+          workspaceId: devTask.workspaceId,
+          projectId: devTask.projectId,
+          taskId,
+          attachments: dto.attachments,
+          devMode: true,
+        });
+        if (preparedDevUpdateAtts.preparedRows.length > 0) {
+          const list = this.devStore.taskAttachments.get(taskId) || [];
+          for (const row of preparedDevUpdateAtts.preparedRows) {
+            const attId = this.devStore.nextId('tatt');
+            list.push({
+              id: attId,
+              workspaceId: devTask.workspaceId,
+              taskId,
+              uploadedBy: userId,
+              originalFileName: row.originalFileName,
+              mimeType: row.mimeType,
+              sizeBytes: row.sizeBytes,
+              storageKey: row.storageKey,
+              storageProvider: row.storageProvider,
+              storageBucket: row.storageBucket,
+              checksum: row.checksum,
+              downloadUrl: `/api/v1/attachments/${attId}/download`,
+              visibility: row.visibility,
+              visibleClientIds: row.visibleClientIds,
+              status: row.status,
+              deletedAt: null,
+              createdAt: new Date(),
+            });
+          }
+          this.devStore.taskAttachments.set(taskId, list);
+          changedFields.push('attachments');
         }
-        this.devStore.taskAttachments.set(taskId, list);
-        changedFields.push('attachments');
       }
 
       if (
@@ -3420,7 +3857,10 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           departmentId: dto.departmentId ?? task.departmentId,
           estimatedMinutes: dto.estimatedMinutes ?? task.estimatedMinutes,
           priority: dto.priority ?? task.priority,
-          overrideOverloadWarning: true,
+          // Was hard-coded true (no confirmation on reassignment). Clients that send an explicit
+          // `false` now get WORKLOAD_CONFIRMATION_REQUIRED; omitted keeps older clients working.
+          // BLOCK policies are enforced either way.
+          overrideOverloadWarning: dto.overrideOverloadWarning !== false,
         });
       }
     }
@@ -3469,23 +3909,16 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    // Handle explicit Project / TaskList move safely first if target changed
-    if (dto.projectId !== undefined || dto.taskListId !== undefined) {
-      const targetProjId = dto.projectId !== undefined ? dto.projectId || null : task.projectId;
-      if (
-        targetProjId !== task.projectId ||
-        (dto.taskListId !== undefined && dto.taskListId && dto.taskListId !== task.taskListId)
-      ) {
-        await this.moveTask(userId, taskId, {
-          targetProjectId: targetProjId,
-          targetTaskListId: dto.taskListId ?? undefined,
-          targetTaskGroupId: dto.taskGroupId !== undefined ? dto.taskGroupId : undefined,
-          targetMilestoneId: dto.milestoneId !== undefined ? dto.milestoneId : undefined,
-          detachFromProject: targetProjId === null,
-          assigneeConflictResolution: 'UNASSIGN_INELIGIBLE',
-        });
-      }
-    }
+    // Plan explicit Project / TaskList move so it executes atomically inside the update transaction below
+    const targetProjId = dto.projectId !== undefined ? dto.projectId || null : task.projectId;
+    const needsTaskMove =
+      (dto.projectId !== undefined || dto.taskListId !== undefined) &&
+      (targetProjId !== task.projectId ||
+        (dto.taskListId !== undefined && Boolean(dto.taskListId) && dto.taskListId !== task.taskListId));
+    const nextTaskListIdForMove =
+      targetProjId !== task.projectId && dto.taskListId === task.taskListId
+        ? undefined
+        : (dto.taskListId ?? undefined);
 
     if (dto.requiresApproval === false && task.requiresApproval) await this.assertMayDropApproval(userId, task);
     if (dto.approvalWorkflowId !== undefined && dto.approvalWorkflowId !== task.approvalWorkflowId && task.requiresApproval) await this.assertMayDropApproval(userId, task);
@@ -3720,10 +4153,79 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       visibleClientIds: dto.visibleClientIds,
     });
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const res = await tx.task.update({
-        where: { id: taskId },
-        data: {
+    const preparedUpdateAttachments = await this.resolveAndPrepareTaskAttachments({
+      userId,
+      workspaceId: task.workspaceId,
+      projectId: dto.projectId !== undefined ? dto.projectId : task.projectId,
+      taskId,
+      attachments: dto.attachments,
+      devMode: false,
+    });
+
+    const preparedMove = needsTaskMove
+      ? await this.prepareTaskMove(userId, task, {
+          targetProjectId: targetProjId,
+          targetTaskListId: nextTaskListIdForMove,
+          targetTaskGroupId: dto.taskGroupId !== undefined ? dto.taskGroupId : undefined,
+          targetMilestoneId: dto.milestoneId !== undefined ? dto.milestoneId : undefined,
+          detachFromProject: targetProjId === null,
+          assigneeConflictResolution: 'UNASSIGN_INELIGIBLE',
+        })
+      : null;
+
+    // PHX-021 (phase 04): a save that carries completion rules was checked against the task as read above. It is
+    // written only if nobody changed the task since, so an old form cannot put back rules an administrator tightened.
+    const carriesRules = COMPLETION_RULE_FIELDS.some(
+      (k) => (dto as Record<string, unknown>)[k] !== undefined,
+    );
+    const reopenSignOff = leavingDone ? this.signOffOf(task) : null;
+    const signOffLockTarget =
+      reopenSignOff ||
+      (dto.requiresClientApproval === false ? this.signOffOf(task) : null);
+    let updated: any;
+    try {
+      updated = await this.prisma.$transaction(async (tx) => {
+        // PHX-022: as in reopenTask, the lock comes first and the sign-off is worked out again after the write below
+        if (signOffLockTarget && typeof (tx as any).$executeRaw === 'function') {
+          await lockSignOff(tx, signOffLockTarget);
+        }
+
+        const moveApplied = preparedMove
+          ? await this.applyTaskMoveInTx(tx, userId, task, preparedMove, {
+              skipMainTaskUpdate: true,
+              skipUnassign: validatedAssigneeIds !== undefined,
+              emitOutbox: false,
+            })
+          : null;
+        if (moveApplied) {
+          if (preparedMove?.projectChanged) changedFields.push('projectId');
+          changedFields.push('taskListId');
+        }
+
+        let effectivePrimaryAssigneeId = nextPrimaryAssigneeId;
+        if (
+          effectivePrimaryAssigneeId === undefined &&
+          validatedAssigneeIds === undefined &&
+          preparedMove?.unassignUserIds.length &&
+          task.primaryAssigneeId &&
+          preparedMove.unassignUserIds.includes(task.primaryAssigneeId)
+        ) {
+          const remaining = await tx.taskAssignment.findFirst({
+            where: { taskId },
+            orderBy: { assignedAt: 'asc' },
+            select: { userId: true },
+          });
+          effectivePrimaryAssigneeId = remaining?.userId || null;
+        }
+
+        const res = await tx.task.update({
+          where: {
+            id: taskId,
+            ...(carriesRules && typeof task.version === 'number'
+              ? { version: task.version }
+              : {}),
+          },
+          data: {
           ...(leavingDone ? nextCompletionCycleData(task) : {}),
           title: dto.title !== undefined ? dto.title.trim() : undefined,
           description: dto.description,
@@ -3744,8 +4246,27 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           progressStrategy: dto.progressStrategy !== undefined ? dto.progressStrategy : undefined,
           completedAt,
           departmentId: primaryDepartmentId,
-          taskGroupId: dto.taskGroupId !== undefined ? (dto.taskGroupId ? dto.taskGroupId : null) : undefined,
-          milestoneId: dto.milestoneId !== undefined ? (dto.milestoneId ? dto.milestoneId : null) : undefined,
+          ...(moveApplied
+            ? {
+                taskListId: moveApplied.targetListId,
+                projectId: preparedMove!.resolvedProjectId,
+                taskGroupId:
+                  dto.taskGroupId !== undefined
+                    ? dto.taskGroupId || null
+                    : preparedMove!.projectChanged
+                      ? null
+                      : undefined,
+                milestoneId:
+                  dto.milestoneId !== undefined
+                    ? dto.milestoneId || null
+                    : preparedMove!.projectChanged
+                      ? null
+                      : undefined,
+              }
+            : {
+                taskGroupId: dto.taskGroupId !== undefined ? (dto.taskGroupId ? dto.taskGroupId : null) : undefined,
+                milestoneId: dto.milestoneId !== undefined ? (dto.milestoneId ? dto.milestoneId : null) : undefined,
+              }),
           weight: dto.weight !== undefined ? dto.weight : undefined,
           untilDone: dto.untilDone !== undefined ? dto.untilDone : undefined,
           isAllDay: dto.isAllDay !== undefined ? dto.isAllDay : undefined,
@@ -3754,19 +4275,26 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           sortOrder: dto.sortOrder !== undefined ? dto.sortOrder : undefined,
           ...(dto.remindersDisabled !== undefined ? { remindersDisabled: dto.remindersDisabled } : {}),
           ...(dto.reminders !== undefined ? { customReminderConfig: JSON.stringify(dto.reminders) } : {}),
-          visibility: dto.visibility,
+          visibility:
+            dto.visibility !== undefined
+              ? dto.visibility
+              : moveApplied && preparedMove!.resolvedProjectId === null
+                ? 'INTERNAL_ONLY'
+                : undefined,
           visibleClientIds:
             dto.visibleClientIds !== undefined
               ? dto.visibleClientIds.length > 0
                 ? JSON.stringify(dto.visibleClientIds)
                 : null
-              : undefined,
+              : moveApplied && preparedMove!.resolvedProjectId === null
+                ? null
+                : undefined,
           requiresClientApproval: dto.requiresClientApproval,
           ...(dto.requiresClientApproval === false && task.clientApprovalStatus === 'AWAITING_CLIENT_APPROVAL'
             ? { clientApprovalStatus: 'NOT_REQUESTED' }
             : {}),
           ...(dto.assignmentMode !== undefined ? { assignmentMode: dto.assignmentMode } : {}),
-          ...(nextPrimaryAssigneeId !== undefined ? { primaryAssigneeId: nextPrimaryAssigneeId } : {}),
+          ...(effectivePrimaryAssigneeId !== undefined ? { primaryAssigneeId: effectivePrimaryAssigneeId } : {}),
           ...(validatedAssigneeIds !== undefined
             ? {
               assignedById: validatedAssigneeIds.length > 0 ? userId : null,
@@ -3805,6 +4333,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           version: { increment: 1 },
         },
         include: { status: true },
+      }).catch((err: { code?: string }) => {
+        if (carriesRules && err?.code === 'P2025') {
+          throw new ConflictException({
+            code: 'TASK_VERSION_CONFLICT',
+            message: 'This task was changed while you were editing it. Refresh and try again.',
+          });
+        }
+        throw err;
       });
 
       if (validatedAssigneeIds !== undefined) {
@@ -3848,19 +4384,11 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         changedFields.push('departments');
       }
 
-      if (dto.attachments?.length && typeof (tx as any).taskAttachment?.createMany === 'function') {
+      if (preparedUpdateAttachments.preparedRows.length && typeof (tx as any).taskAttachment?.createMany === 'function') {
         await (tx as any).taskAttachment.createMany({
-          data: dto.attachments.map((att) => ({
-            workspaceId: task.workspaceId,
+          data: preparedUpdateAttachments.preparedRows.map((row) => ({
+            ...row,
             taskId,
-            uploadedBy: userId,
-            originalFileName: att.originalFileName,
-            mimeType: att.mimeType,
-            sizeBytes: att.sizeBytes,
-            storageKey: att.storageKey || `uploads/${taskId}/${Date.now()}-${att.originalFileName}`,
-            visibility: att.visibility || 'INTERNAL_ONLY',
-            visibleClientIds: att.visibleClientIds?.length ? JSON.stringify(att.visibleClientIds) : null,
-            status: 'ATTACHED',
           })),
         });
         changedFields.push('attachments');
@@ -3904,115 +4432,213 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       await logScalarDiff('requiresApproval', 'task.updated', task.requiresApproval, dto.requiresApproval);
       await logScalarDiff('requiresCompletionProof', 'task.updated', task.requiresCompletionProof, dto.requiresCompletionProof);
 
-      // Completing as part of this edit: checked against the edited task and written in the same commit. A refused
-      // completion throws here, which rolls the whole edit back.
+      // Synchronize related entities atomically inside the same transaction so partial updates roll back cleanly
+      if ((dto.labelIds !== undefined || dto.inlineTags !== undefined) && this.labelsService) {
+        const resolvedLabelIds = new Set<string>(
+          dto.labelIds !== undefined
+            ? dto.labelIds
+            : (task.labels || []).map((l: any) => l.labelId || l.label?.id).filter(Boolean),
+        );
+        if (dto.inlineTags?.length) {
+          for (const tag of dto.inlineTags) {
+            const cleanName = tag.name?.trim();
+            if (!cleanName) continue;
+            let found = await (tx as any).label.findFirst({
+              where: {
+                workspaceId: task.workspaceId,
+                name: { equals: cleanName, mode: 'insensitive' },
+              },
+            });
+            if (!found) {
+              found = await this.labelsService.createLabel(
+                userId,
+                task.workspaceId,
+                { name: cleanName, color: tag.color || '#4f46e5' },
+                { db: tx, skipAudit: true, returnExisting: true },
+              );
+            }
+            if (found?.id) resolvedLabelIds.add(found.id);
+          }
+        }
+        await this.labelsService.setTaskLabels(userId, taskId, Array.from(resolvedLabelIds), {
+          db: tx,
+          skipVersionBump: true,
+          skipOutbox: true,
+        });
+        changedFields.push('labels');
+      }
+
+      if (dto.watcherIds !== undefined && this.relationsService) {
+        await this.relationsService.setWatchers(userId, taskId, dto.watcherIds, {
+          db: tx,
+          skipVersionBump: true,
+          skipOutbox: true,
+        });
+        changedFields.push('watchers');
+      }
+
+      if (dto.checklists !== undefined) {
+        await this.syncChecklistsForTask(userId, task, dto.checklists, tx);
+        changedFields.push('checklists');
+      }
+
+      if (dto.subtasks !== undefined) {
+        await this.syncSubtasksForTask(userId, task, dto.subtasks, tx);
+        changedFields.push('subtasks');
+      }
+
+      if (dto.dependencies !== undefined) {
+        await this.syncDependenciesForTask(userId, task, dto.dependencies, tx);
+        changedFields.push('dependencies');
+      }
+
+      if (dto.recurrenceRule !== undefined) {
+        if (dto.recurrenceRule === null) {
+          await this.deleteTaskRecurrence(userId, taskId, tx);
+        } else {
+          await this.upsertTaskRecurrence(
+            userId,
+            taskId,
+            {
+              ...(dto.recurrenceRule as any),
+              editScope:
+                dto.editScope === 'THIS_ONLY'
+                  ? 'THIS_TASK'
+                  : dto.editScope === 'THIS_AND_FOLLOWING'
+                    ? 'FUTURE_OCCURRENCES'
+                    : 'ENTIRE_SERIES',
+            },
+            tx,
+          );
+        }
+        changedFields.push('recurrenceRule');
+      }
+
+      // Cancel stale client approval request if client approval requirement turned off cleanly
+      if (
+        dto.requiresClientApproval === false &&
+        typeof (tx as any).clientApproval?.updateMany === 'function'
+      ) {
+        await (tx as any).clientApproval.updateMany({
+          where: { entityType: 'TASK', entityId: taskId, status: 'AWAITING_CLIENT_APPROVAL' },
+          data: { status: 'NOT_REQUESTED' },
+        });
+      }
+
+      if (dto.editScope && ['THIS_AND_FOLLOWING', 'ENTIRE_SERIES'].includes(dto.editScope) && !dto.recurrenceRule) {
+        await this.propagateRecurringSeriesUpdates(userId, res, dto, dto.editScope, tx);
+      }
+
+      // Completing as part of this edit: checked against the edited task (including checklist/dependency updates)
+      // and written in the same commit. A refused completion throws here, which rolls the whole edit back.
       if (pendingDoneStatusId && this.completionEngine) {
         const done = await this.completionEngine.completeInTransaction(tx, userId, taskId, pendingDoneStatusId);
         if (!done.deferred) completedInEdit = { completedTask: done.completedTask, previousCategory: done.previousCategory };
       }
 
+      if (reopenSignOff) await refreshSignOff(tx, reopenSignOff);
+
+      const finalVersion = completedInEdit?.completedTask?.version ?? res.version;
+      if (validatedAssigneeIds && !(await this.hearsOnRelease(taskId, tx))) {
+        const addedIds = validatedAssigneeIds.filter((id) => !existingAssigneeIds.has(id));
+        const removedIds = Array.from(existingAssigneeIds).filter((id) => !validatedAssigneeIds.includes(id));
+        if (removedIds.length > 0 && addedIds.length > 0) {
+          await this.emitTaskEvent(
+            'task.reassigned',
+            task.workspaceId,
+            userId,
+            taskId,
+            finalVersion,
+            {
+              assignedUserId: addedIds[0],
+              assigneeIds: addedIds,
+              previousAssigneeIds: removedIds,
+              taskKey: task.taskKey,
+              taskTitle: res.title,
+              projectId: res.projectId || null,
+              departmentId: res.departmentId || null,
+            },
+            tx,
+          );
+        } else {
+          for (const assigneeId of addedIds) {
+            await this.emitTaskEvent(
+              'task.assignee.added',
+              task.workspaceId,
+              userId,
+              taskId,
+              finalVersion,
+              {
+                assignedUserId: assigneeId,
+                taskKey: task.taskKey,
+                taskTitle: res.title,
+                projectId: res.projectId || null,
+                departmentId: res.departmentId || null,
+              },
+              tx,
+            );
+          }
+        }
+      }
+
+      const statusOnlyChange = changedFields.length === 1 && changedFields[0] === 'statusId';
+      await this.emitTaskEvent(
+        'task.updated',
+        task.workspaceId,
+        userId,
+        taskId,
+        finalVersion,
+        {
+          changedFields,
+          statusId: completedInEdit?.completedTask?.statusId ?? res.statusId,
+          taskKey: task.taskKey,
+          taskTitle: res.title,
+          projectId: res.projectId || null,
+          departmentId: res.departmentId || null,
+          priority: res.priority,
+          dueDate: res.dueDate ? new Date(res.dueDate).toISOString() : null,
+          priorityChanged: changedFields.includes('priority'),
+          dueDateChanged: changedFields.includes('dueDate'),
+          suppressNotification: statusOnlyChange,
+        },
+        tx,
+      );
+      if (!pendingDoneStatusId && newStatusCategory && dto.statusId !== task.statusId) {
+        await this.emitTaskEvent(
+          'task.status.changed',
+          task.workspaceId,
+          userId,
+          taskId,
+          finalVersion,
+          {
+            previousStatusId: task.statusId,
+            newStatusId: res.statusId,
+            newStatusCategory,
+            taskKey: task.taskKey,
+            taskTitle: res.title,
+            oldStatus: task.status?.name || '',
+            newStatus: (res as any).status?.name || newStatusCategory,
+            projectId: res.projectId || null,
+            departmentId: res.departmentId || null,
+          },
+          tx,
+        );
+      }
+
       return res;
     }, pendingDoneStatusId ? { timeout: 30_000, maxWait: 15_000 } : undefined);
-
-    // Post-transaction non-destructive sync via modular services
-    if ((dto.labelIds !== undefined || dto.inlineTags !== undefined) && this.labelsService) {
-      const resolvedLabelIds = new Set<string>(
-        dto.labelIds !== undefined
-          ? dto.labelIds
-          : (task.labels || []).map((l: any) => l.labelId || l.label?.id).filter(Boolean),
-      );
-      if (dto.inlineTags?.length) {
-        const wsLabels = await this.labelsService.listLabels(userId, task.workspaceId).catch(() => []);
-        for (const tag of dto.inlineTags) {
-          const cleanName = tag.name?.trim();
-          if (!cleanName) continue;
-          let found = wsLabels.find((l: any) => l.name?.toLowerCase() === cleanName.toLowerCase());
-          if (!found) {
-            found = await this.labelsService
-              .createLabel(userId, task.workspaceId, { name: cleanName, color: tag.color || '#4f46e5' })
-              .catch(() => null);
-          }
-          if (found?.id) resolvedLabelIds.add(found.id);
-        }
-      }
-      await this.labelsService.setTaskLabels(userId, taskId, Array.from(resolvedLabelIds));
-      changedFields.push('labels');
+    } catch (err) {
+      await this.rollbackUploadedAttachments(preparedUpdateAttachments.newlyUploadedObjects);
+      throw err;
     }
+    await this.consumePendingAssetsForTask(
+      task.workspaceId,
+      taskId,
+      preparedUpdateAttachments.consumedAssetIds,
+    );
 
-    if (dto.watcherIds !== undefined && this.relationsService) {
-      await this.relationsService.setWatchers(userId, taskId, dto.watcherIds);
-      changedFields.push('watchers');
-    }
-
-    if (dto.checklists !== undefined) {
-      await this.syncChecklistsForTask(userId, task, dto.checklists);
-      changedFields.push('checklists');
-    }
-
-    if (dto.subtasks !== undefined) {
-      await this.syncSubtasksForTask(userId, task, dto.subtasks);
-      changedFields.push('subtasks');
-    }
-
-    if (dto.dependencies !== undefined) {
-      await this.syncDependenciesForTask(userId, task, dto.dependencies);
-      changedFields.push('dependencies');
-    }
-
-    if (dto.recurrenceRule !== undefined) {
-      if (dto.recurrenceRule === null) {
-        await this.deleteTaskRecurrence(userId, taskId);
-      } else {
-        await this.upsertTaskRecurrence(userId, taskId, {
-          ...(dto.recurrenceRule as any),
-          editScope:
-            dto.editScope === 'THIS_ONLY'
-              ? 'THIS_TASK'
-              : dto.editScope === 'THIS_AND_FOLLOWING'
-                ? 'FUTURE_OCCURRENCES'
-                : 'ENTIRE_SERIES',
-        });
-      }
-      changedFields.push('recurrenceRule');
-    }
-
-    // Cancel stale client approval request if client approval requirement turned off cleanly
-    if (
-      dto.requiresClientApproval === false &&
-      typeof (this.prisma as any).clientApproval?.updateMany === 'function'
-    ) {
-      await (this.prisma as any).clientApproval
-        .updateMany({
-          where: { entityType: 'TASK', entityId: taskId, status: 'AWAITING_CLIENT_APPROVAL' },
-          data: { status: 'NOT_REQUESTED' },
-        })
-        .catch(() => null);
-    }
-
-    if (validatedAssigneeIds && !(await this.hearsOnRelease(taskId))) {
-      const addedIds = validatedAssigneeIds.filter((id) => !existingAssigneeIds.has(id));
-      const removedIds = Array.from(existingAssigneeIds).filter((id) => !validatedAssigneeIds.includes(id));
-      if (removedIds.length > 0 && addedIds.length > 0) {
-        await this.emitTaskEvent('task.reassigned', task.workspaceId, userId, taskId, updated.version, {
-          assignedUserId: addedIds[0],
-          assigneeIds: addedIds,
-          previousAssigneeIds: removedIds,
-          taskKey: task.taskKey,
-          taskTitle: updated.title,
-          projectId: updated.projectId || null,
-          departmentId: updated.departmentId || null,
-        });
-      } else {
-        for (const assigneeId of addedIds) {
-          await this.emitTaskEvent('task.assignee.added', task.workspaceId, userId, taskId, updated.version, {
-            assignedUserId: assigneeId,
-            taskKey: task.taskKey,
-            taskTitle: updated.title,
-            projectId: updated.projectId || null,
-            departmentId: updated.departmentId || null,
-          });
-        }
-      }
+    if (preparedMove) {
+      await this.afterTaskMoveCommit(userId, task, preparedMove, true);
     }
 
     if (task.parentTaskId) {
@@ -4052,7 +4678,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         dto.dueTimezone !== undefined ||
         dto.remindersDisabled !== undefined ||
         validatedAssigneeIds !== undefined ||
-        uniqueDeptIds !== undefined
+        uniqueDeptIds !== undefined ||
+        (preparedMove?.unassignUserIds.length ?? 0) > 0 ||
+        Boolean(preparedMove?.projectChanged)
       ) {
         if (dto.reminders !== undefined) {
           await this.taskRemindersService
@@ -4073,10 +4701,6 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         .catch(() => null);
     }
 
-    if (dto.editScope && ['THIS_AND_FOLLOWING', 'ENTIRE_SERIES'].includes(dto.editScope) && !dto.recurrenceRule) {
-      await this.propagateRecurringSeriesUpdates(userId, updated, dto, dto.editScope).catch(() => null);
-    }
-
     await this.audit.logEvent({
       userId,
       workspaceId: task.workspaceId,
@@ -4085,34 +4709,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       resourceId: taskId,
       metadata: { newVersion: updated.version, changedFields },
     });
-
-    const statusOnlyChange = changedFields.length === 1 && changedFields[0] === 'statusId';
-    await this.emitTaskEvent('task.updated', task.workspaceId, userId, taskId, updated.version, {
-      changedFields,
-      statusId: updated.statusId,
-      taskKey: task.taskKey,
-      taskTitle: updated.title,
-      projectId: updated.projectId || null,
-      departmentId: updated.departmentId || null,
-      priority: updated.priority,
-      dueDate: updated.dueDate ? new Date(updated.dueDate).toISOString() : null,
-      priorityChanged: changedFields.includes('priority'),
-      dueDateChanged: changedFields.includes('dueDate'),
-      suppressNotification: statusOnlyChange,
-    });
-    if (!pendingDoneStatusId && newStatusCategory && dto.statusId !== task.statusId) {
-      await this.emitTaskEvent('task.status.changed', task.workspaceId, userId, taskId, updated.version, {
-        previousStatusId: task.statusId,
-        newStatusId: updated.statusId,
-        newStatusCategory,
-        taskKey: task.taskKey,
-        taskTitle: updated.title,
-        oldStatus: task.status?.name || '',
-        newStatus: (updated as any).status?.name || newStatusCategory,
-        projectId: updated.projectId || null,
-        departmentId: updated.departmentId || null,
-      });
-    }
+    await this.outboxService?.processPendingEvents?.().catch(() => null);
 
     if (completedInEdit && this.completionEngine) {
       const { completedTask, previousCategory } = completedInEdit;
@@ -4389,6 +4986,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   /**
    * Reopens a completed task.
    */
+  private signOffOf(task: { id: string; projectId?: string | null }) {
+    return task.projectId
+      ? { projectId: task.projectId, entityType: 'TASK', entityId: task.id }
+      : null;
+  }
+
   async reopenTask(userId: string, taskId: string) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
@@ -4501,22 +5104,28 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException({ code: 'NO_ACTIVE_STATUS', message: 'No active status found.' });
     }
 
-    // One conditional write: of two reopens at once only one starts the next completion cycle
-    const won = await this.prisma.task.updateMany({
-      where: { id: taskId, completionCycle: task.completionCycle ?? 1, status: { category: 'DONE' } },
-      data: {
-        ...nextCompletionCycleData(task),
-        statusId: targetStatus.id,
-        completedAt: null,
-        checklistAutoCompleted: false,
-        progress: 0,
-        version: { increment: 1 },
-      },
+    const target = this.signOffOf(task);
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (target) await lockSignOff(tx, target);
+      // One conditional write: of two reopens at once only one starts the next completion cycle
+      const won = await tx.task.updateMany({
+        where: { id: taskId, completionCycle: task.completionCycle ?? 1, status: { category: 'DONE' } },
+        data: {
+          ...nextCompletionCycleData(task),
+          statusId: targetStatus.id,
+          completedAt: null,
+          checklistAutoCompleted: false,
+          progress: 0,
+          version: { increment: 1 },
+        },
+      });
+      if (!won.count) {
+        throw new ConflictException({ code: 'TASK_NOT_COMPLETED', message: 'This task was reopened or changed a moment ago. Refresh to see it.' });
+      }
+      const res = await tx.task.findUniqueOrThrow({ where: { id: taskId }, include: { status: true } });
+      if (target) await refreshSignOff(tx, target);
+      return res;
     });
-    if (!won.count) {
-      throw new ConflictException({ code: 'TASK_NOT_COMPLETED', message: 'This task was reopened or changed a moment ago. Refresh to see it.' });
-    }
-    const updated = await this.prisma.task.findUniqueOrThrow({ where: { id: taskId }, include: { status: true } });
     await this.approvalGate?.reopened(taskId);
     await this.taskRemindersService?.rescheduleForTask(taskId).catch(() => null);
 
@@ -4729,6 +5338,19 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       departmentId: parent.departmentId,
       estimatedMinutes: dto.estimatedMinutes,
       priority: dto.priority,
+    });
+
+    await assertTaskReferencesInWorkspace(this.prisma, {
+      workspaceId: parent.workspaceId,
+      projectId: parent.projectId,
+      taskGroupId: dto.taskGroupId,
+      milestoneId: dto.milestoneId,
+      approvalWorkflowId: dto.approvalWorkflowId,
+      labelIds: dto.labelIds,
+      watcherIds: dto.watcherIds,
+      visibleClientIds: dto.visibleClientIds,
+      ownerId: dto.ownerId,
+      requestedByClientId: dto.requestedByClientId,
     });
 
     await this.calculateDepthAndVerifyNoCycle(null, parentTaskId);
@@ -5014,6 +5636,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     await this.assertWorkloadAllowedForAssignees(userId, task.workspaceId, uniqueUserIds, {
       projectId: task.projectId,
+      overrideOverloadWarning: dto.overrideOverloadWarning === true,
     });
 
     const there = new Set(
@@ -5272,6 +5895,20 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
    * verifying permissions, target project assignment policy & assignee compatibility,
    * cleaning incompatible project-scoped fields, cascading subtasks, and recalculating project progress.
    */
+  private async requireMoveTargetList(taskListId: string, workspaceId: string) {
+    const targetList = await this.prisma.taskList.findUnique({
+      where: { id: taskListId },
+      select: { id: true, workspaceId: true, projectId: true, status: true, deletedAt: true },
+    });
+    if (!targetList || targetList.deletedAt || targetList.status === 'ARCHIVED' || targetList.workspaceId !== workspaceId) {
+      throw new BadRequestException({
+        code: 'INVALID_TARGET_LIST',
+        message: 'Target task list not found or belongs to another workspace.',
+      });
+    }
+    return targetList;
+  }
+
   async moveTask(userId: string, taskId: string, dto: MoveTaskDto) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
@@ -5396,49 +6033,52 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
     }
 
+    const prepared = await this.prepareTaskMove(userId, task, dto);
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      return this.applyTaskMoveInTx(tx, userId, task, prepared, { emitOutbox: true });
+    });
+
+    await this.afterTaskMoveCommit(userId, task, prepared);
+
+    return updated;
+  }
+
+  private async prepareTaskMove(userId: string, task: any, dto: MoveTaskDto) {
     let targetList: any = null;
+    let createDefaultList: null | { kind: 'INBOX' | 'PROJECT_GENERAL'; projectColor?: string | null } = null;
     let resolvedProjectId: string | null = task.projectId;
 
     if (dto.detachFromProject || dto.targetProjectId === null) {
       resolvedProjectId = null;
-      if (dto.targetTaskListId) {
-        targetList = await this.prisma.taskList.findUnique({
-          where: { id: dto.targetTaskListId },
-          select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
-        });
-      }
+      if (dto.targetTaskListId)
+        targetList = await this.requireMoveTargetList(dto.targetTaskListId, task.workspaceId);
       if (!targetList || targetList.projectId) {
-        let inbox = await this.prisma.taskList.findFirst({
+        const inbox = await this.prisma.taskList.findFirst({
           where: { workspaceId: task.workspaceId, createdBy: userId, isInbox: true, deletedAt: null },
         });
-        if (!inbox) {
-          inbox = await this.prisma.taskList.create({
-            data: {
-              workspaceId: task.workspaceId,
-              projectId: null,
-              name: 'Inbox',
-              icon: '📥',
-              color: '#8b5cf6',
-              isInbox: true,
-              createdBy: userId,
-              status: 'ACTIVE',
-            },
-          });
-        }
-        targetList = inbox;
+        if (inbox) targetList = inbox;
+        else createDefaultList = { kind: 'INBOX' };
       }
     } else if (dto.targetTaskListId) {
-      targetList = await this.prisma.taskList.findUnique({
-        where: { id: dto.targetTaskListId },
-        select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
-      });
-      if (!targetList || targetList.deletedAt || targetList.workspaceId !== task.workspaceId) {
+      targetList = await this.requireMoveTargetList(dto.targetTaskListId, task.workspaceId);
+      // The list decides the project. Naming another project with it would split the task between the two.
+      if (
+        dto.targetProjectId &&
+        targetList.projectId &&
+        dto.targetProjectId !== targetList.projectId
+      ) {
         throw new BadRequestException({
           code: 'INVALID_TARGET_LIST',
-          message: 'Target task list not found or belongs to another workspace.',
+          message: 'Target task list does not belong to the target project.',
         });
       }
       resolvedProjectId = dto.targetProjectId ?? targetList.projectId ?? null;
+      await assertProjectInWorkspace(
+        { prisma: this.prisma, devStore: this.devStore },
+        task.workspaceId,
+        resolvedProjectId,
+      );
     } else if (dto.targetProjectId) {
       const targetProj = await this.prisma.project.findUnique({
         where: { id: dto.targetProjectId },
@@ -5451,22 +6091,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         });
       }
       resolvedProjectId = targetProj.id;
-      targetList = await this.prisma.taskList.findFirst({
+      const projList = await this.prisma.taskList.findFirst({
         where: { projectId: targetProj.id, deletedAt: null },
         orderBy: { sortOrder: 'asc' },
       });
-      if (!targetList) {
-        targetList = await this.prisma.taskList.create({
-          data: {
-            workspaceId: targetProj.workspaceId,
-            projectId: targetProj.id,
-            name: 'General Tasks',
-            icon: '📋',
-            color: targetProj.color || '#4f46e5',
-            createdBy: userId,
-          },
-        });
-      }
+      if (projList) targetList = projList;
+      else createDefaultList = { kind: 'PROJECT_GENERAL', projectColor: targetProj.color || '#4f46e5' };
     } else {
       throw new BadRequestException({
         code: 'MOVE_DESTINATION_REQUIRED',
@@ -5474,7 +6104,13 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
-    const sourceProjectId = task.projectId;
+    const sourceProjectId: string | null = task.projectId || null;
+    await assertTaskReferencesInWorkspace(this.prisma, {
+      workspaceId: task.workspaceId,
+      projectId: resolvedProjectId,
+      taskGroupId: dto.targetTaskGroupId,
+      milestoneId: dto.targetMilestoneId,
+    });
     let unassignUserIds: string[] = [];
 
     if (resolvedProjectId && this.projectAccess) {
@@ -5511,22 +6147,81 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      if (unassignUserIds.length > 0) {
-        await tx.taskAssignment.deleteMany({
-          where: { taskId, userId: { in: unassignUserIds } },
-        });
-      }
+    return {
+      dto,
+      targetList,
+      createDefaultList,
+      sourceProjectId,
+      resolvedProjectId,
+      projectChanged: resolvedProjectId !== sourceProjectId,
+      unassignUserIds,
+    };
+  }
 
-      const projectChanged = resolvedProjectId !== sourceProjectId;
-      const moved = await tx.task.update({
-        where: { id: taskId },
+  private async applyTaskMoveInTx(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    task: any,
+    prepared: Awaited<ReturnType<TasksService['prepareTaskMove']>>,
+    opts?: { skipMainTaskUpdate?: boolean; skipUnassign?: boolean; emitOutbox?: boolean },
+  ) {
+    let targetListId: string = prepared.targetList?.id;
+    if (!targetListId && prepared.createDefaultList) {
+      if (prepared.createDefaultList.kind === 'INBOX') {
+        const inbox = await tx.taskList.create({
+          data: {
+            workspaceId: task.workspaceId,
+            projectId: null,
+            name: 'Inbox',
+            icon: '📥',
+            color: '#8b5cf6',
+            isInbox: true,
+            createdBy: userId,
+            status: 'ACTIVE',
+          },
+        });
+        targetListId = inbox.id;
+      } else {
+        const projList = await tx.taskList.create({
+          data: {
+            workspaceId: task.workspaceId,
+            projectId: prepared.resolvedProjectId!,
+            name: 'General Tasks',
+            icon: '📋',
+            color: prepared.createDefaultList.projectColor || '#4f46e5',
+            createdBy: userId,
+          },
+        });
+        targetListId = projList.id;
+      }
+    }
+
+    if (!opts?.skipUnassign && prepared.unassignUserIds.length > 0) {
+      await tx.taskAssignment.deleteMany({
+        where: { taskId: task.id, userId: { in: prepared.unassignUserIds } },
+      });
+    }
+
+    let moved: any = null;
+    if (!opts?.skipMainTaskUpdate) {
+      moved = await tx.task.update({
+        where: { id: task.id },
         data: {
-          taskListId: targetList.id,
-          projectId: resolvedProjectId,
-          taskGroupId: dto.targetTaskGroupId !== undefined ? dto.targetTaskGroupId : projectChanged ? null : task.taskGroupId,
-          milestoneId: dto.targetMilestoneId !== undefined ? dto.targetMilestoneId : projectChanged ? null : task.milestoneId,
-          ...(resolvedProjectId === null ? { visibility: 'INTERNAL_ONLY', visibleClientIds: null } : {}),
+          taskListId: targetListId,
+          projectId: prepared.resolvedProjectId,
+          taskGroupId:
+            prepared.dto.targetTaskGroupId !== undefined
+              ? prepared.dto.targetTaskGroupId
+              : prepared.projectChanged
+                ? null
+                : task.taskGroupId,
+          milestoneId:
+            prepared.dto.targetMilestoneId !== undefined
+              ? prepared.dto.targetMilestoneId
+              : prepared.projectChanged
+                ? null
+                : task.milestoneId,
+          ...(prepared.resolvedProjectId === null ? { visibility: 'INTERNAL_ONLY', visibleClientIds: null } : {}),
           version: { increment: 1 },
         },
         include: {
@@ -5535,55 +6230,100 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           taskList: { select: { id: true, name: true } },
         },
       });
+    }
 
-      await tx.task.updateMany({
-        where: { parentTaskId: taskId },
-        data: {
-          taskListId: targetList.id,
-          projectId: resolvedProjectId,
-        },
-      });
+    // PHX-002: propagate container change across subtasks in the same source project
+    const seen = new Set([task.id]);
+    let level = [task.id];
+    while (level.length) {
+      const children = (
+        await tx.task.findMany({
+          where: {
+            parentTaskId: { in: level },
+            OR: [{ projectId: null }, { projectId: prepared.sourceProjectId }],
+          },
+          select: { id: true },
+        })
+      )
+        .map((c) => c.id)
+        .filter((id) => !seen.has(id));
+      children.forEach((id) => seen.add(id));
+      if (children.length) {
+        await tx.task.updateMany({
+          where: { id: { in: children } },
+          data: {
+            taskListId: targetListId,
+            projectId: prepared.resolvedProjectId,
+            ...(prepared.projectChanged ? { taskGroupId: null, milestoneId: null } : {}),
+            ...(prepared.resolvedProjectId === null
+              ? { visibility: 'INTERNAL_ONLY', visibleClientIds: null }
+              : {}),
+          },
+        });
+      }
+      level = children;
+    }
 
-      await tx.taskActivity.create({
-        data: {
-          workspaceId: task.workspaceId,
-          taskId,
-          actorId: userId,
-          activityType: 'task.moved',
-          changedField: 'projectId',
-          previousValue: sourceProjectId || 'inbox',
-          newValue: resolvedProjectId || 'inbox',
-          metadata: JSON.stringify({
-            targetTaskListId: targetList.id,
-            unassignedUserIds: unassignUserIds,
-          }),
-        },
-      });
-
-      return moved;
+    await tx.taskActivity.create({
+      data: {
+        workspaceId: task.workspaceId,
+        taskId: task.id,
+        actorId: userId,
+        activityType: 'task.moved',
+        changedField: 'projectId',
+        previousValue: prepared.sourceProjectId || 'inbox',
+        newValue: prepared.resolvedProjectId || 'inbox',
+        metadata: JSON.stringify({
+          targetTaskListId: targetListId,
+          unassignedUserIds: opts?.skipUnassign ? [] : prepared.unassignUserIds,
+        }),
+      },
     });
 
-    if (sourceProjectId) {
-      await this.projectProgress?.recalculateProjectProgress(sourceProjectId);
+    if (opts?.emitOutbox && moved) {
+      await this.emitTaskEvent(
+        'task.updated',
+        task.workspaceId,
+        userId,
+        task.id,
+        moved.version,
+        {
+          changedFields: ['projectId', 'taskListId'],
+          projectId: moved.projectId || null,
+          taskListId: moved.taskListId,
+        },
+        tx,
+      );
     }
-    if (resolvedProjectId && resolvedProjectId !== sourceProjectId) {
-      await this.projectProgress?.recalculateProjectProgress(resolvedProjectId);
+
+    return { moved, targetListId };
+  }
+
+  private async afterTaskMoveCommit(
+    userId: string,
+    task: any,
+    prepared: Awaited<ReturnType<TasksService['prepareTaskMove']>>,
+    skipReminders = false,
+  ) {
+    if (prepared.sourceProjectId) {
+      await this.projectProgress?.recalculateProjectProgress(prepared.sourceProjectId);
+    }
+    if (prepared.resolvedProjectId && prepared.resolvedProjectId !== prepared.sourceProjectId) {
+      await this.projectProgress?.recalculateProjectProgress(prepared.resolvedProjectId);
       await this.projectCollaboration?.logProjectActivity({
         workspaceId: task.workspaceId,
-        projectId: resolvedProjectId,
+        projectId: prepared.resolvedProjectId,
         actorId: userId,
         activityType: 'project.task.moved_in',
         entityType: 'task',
-        entityId: taskId,
+        entityId: task.id,
         newValue: `${task.taskKey}: ${task.title}`,
       });
     }
-
-    if (unassignUserIds.length > 0 || resolvedProjectId !== sourceProjectId) {
-      await this.taskRemindersService?.rescheduleForTask(taskId).catch(() => null);
+    if (!skipReminders && (prepared.unassignUserIds.length > 0 || prepared.resolvedProjectId !== prepared.sourceProjectId)) {
+      await this.taskRemindersService?.rescheduleForTask(task.id).catch(() => null);
     }
-
-    return updated;
+    await this.outboxService?.processPendingEvents?.().catch(() => null);
   }
 
   /**
@@ -6229,6 +6969,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     updatedTask: any,
     dto: UpdateTaskDto,
     editScope: string,
+    db?: Prisma.TransactionClient,
   ) {
     const seriesId = updatedTask.recurrenceSeriesId || updatedTask.id;
     const isThisAndFollowing = editScope === 'THIS_AND_FOLLOWING' || editScope === 'FUTURE_OCCURRENCES';
@@ -6314,21 +7055,20 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     if (Object.keys(patchData).length === 0) return;
 
-    await this.prisma.task
-      .updateMany({
-        where: {
-          workspaceId: updatedTask.workspaceId,
-          id: { not: updatedTask.id },
-          deletedAt: null,
-          status: { category: { notIn: ['DONE', 'CANCELLED'] } },
-          OR: [{ recurrenceSeriesId: seriesId }, { id: seriesId }],
-          ...(isThisAndFollowing && currentIndex > 0
-            ? { recurrenceOccurrenceIndex: { gte: currentIndex } }
-            : {}),
-        },
-        data: patchData,
-      })
-      .catch(() => null);
+    const client = (db || this.prisma) as any;
+    await client.task.updateMany({
+      where: {
+        workspaceId: updatedTask.workspaceId,
+        id: { not: updatedTask.id },
+        deletedAt: null,
+        status: { category: { notIn: ['DONE', 'CANCELLED'] } },
+        OR: [{ recurrenceSeriesId: seriesId }, { id: seriesId }],
+        ...(isThisAndFollowing && currentIndex > 0
+          ? { recurrenceOccurrenceIndex: { gte: currentIndex } }
+          : {}),
+      },
+      data: patchData,
+    });
   }
 
   /**
@@ -6337,6 +7077,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
    */
   async processDueRecurrences() {
     const now = new Date();
+    const startedMs = Date.now();
+    const executionId = randomUUID();
+    let processedCount = 0;
+    let failedCount = 0;
+    let lastError: string | null = null;
+
     if (this.devStore?.isDevModeActive()) {
       for (const rule of this.devStore.recurrenceRules.values()) {
         if (
@@ -6352,7 +7098,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
             if (source && !source.deletedAt && !source.isArchived) {
               await this.generateNextRecurrenceOccurrence(source.createdBy || source.ownerId, rule.sourceTaskId, {
                 skipPermissionCheck: true,
+                dueBefore: now,
               });
+              processedCount++;
             }
           } finally {
             this.processingRecurrenceRules.delete(rule.id);
@@ -6363,35 +7111,78 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (typeof (this.prisma as any).recurrenceRule?.findMany !== 'function') return;
+    const attemptedRuleIds: string[] = [];
+    const batchSize = 40;
+    const maxPasses = 10;
+
     try {
-      const dueRules = await (this.prisma as any).recurrenceRule.findMany({
-        where: {
-          status: 'ACTIVE',
-          behavior: 'SCHEDULE_BASED',
-          nextOccurrenceAt: { lte: now },
-        },
-        take: 40,
-      });
-      for (const rule of dueRules) {
-        if (this.processingRecurrenceRules.has(rule.id)) continue;
-        this.processingRecurrenceRules.add(rule.id);
-        try {
-          const source = await this.prisma.task.findUnique({
-            where: { id: rule.sourceTaskId },
-            select: { id: true, createdBy: true, ownerId: true, deletedAt: true, isArchived: true },
-          });
-          if (source && !source.deletedAt && !source.isArchived) {
-            await this.generateNextRecurrenceOccurrence(source.createdBy || source.ownerId, rule.sourceTaskId, {
-              skipPermissionCheck: true,
+      for (let pass = 0; pass < maxPasses; pass++) {
+        const dueRules = await (this.prisma as any).recurrenceRule.findMany({
+          where: {
+            status: 'ACTIVE',
+            behavior: 'SCHEDULE_BASED',
+            nextOccurrenceAt: { lte: now },
+            ...(attemptedRuleIds.length > 0 ? { id: { notIn: attemptedRuleIds } } : {}),
+          },
+          orderBy: [{ nextOccurrenceAt: 'asc' }, { id: 'asc' }],
+          take: batchSize,
+        });
+        if (!dueRules || dueRules.length === 0) break;
+
+        for (const rule of dueRules) {
+          attemptedRuleIds.push(rule.id);
+          try {
+            const source = await this.prisma.task.findUnique({
+              where: { id: rule.sourceTaskId },
+              select: { id: true, createdBy: true, ownerId: true, deletedAt: true, isArchived: true },
             });
+            if (!source || source.deletedAt || source.isArchived) {
+              await (this.prisma as any).recurrenceRule.updateMany({
+                where: { id: rule.id, status: 'ACTIVE' },
+                data: { status: 'PAUSED' },
+              });
+              continue;
+            }
+            const created = await this.generateNextRecurrenceOccurrence(
+              source.createdBy || source.ownerId,
+              rule.sourceTaskId,
+              {
+                skipPermissionCheck: true,
+                skipLocked: true,
+                ruleId: rule.id,
+                dueBefore: now,
+              },
+            );
+            if (created) processedCount++;
+          } catch (ruleErr: any) {
+            failedCount++;
+            lastError = sanitizeWorkerError(ruleErr);
+            this.logger.warn(`Recurrence rule ${rule.id} processing failed: ${lastError}`);
           }
-        } finally {
-          this.processingRecurrenceRules.delete(rule.id);
         }
+
+        if (dueRules.length < batchSize) break;
       }
     } catch (err: any) {
+      lastError = sanitizeWorkerError(err);
       if (!this.devStore?.isDatabaseConnectionError(err)) {
-        this.logger.warn(`processDueRecurrences failed: ${err?.message}`);
+        this.logger.warn(`processDueRecurrences failed: ${lastError}`);
+      }
+    } finally {
+      if (attemptedRuleIds.length > 0 || lastError) {
+        await recordWorkerTelemetry(this.prisma, {
+          workerKey: 'recurrences',
+          instanceId: this.instanceId,
+          executionId,
+          lastRunAt: now.toISOString(),
+          lastDurationMs: Date.now() - startedMs,
+          lastSuccessAt: lastError ? undefined : now.toISOString(),
+          lastError,
+          claimedCount: attemptedRuleIds.length,
+          processedCount,
+          failedCount,
+          recoveredStaleCount: 0,
+        });
       }
     }
   }
@@ -6403,13 +7194,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async generateNextRecurrenceOccurrence(
     userId: string,
     sourceTaskId: string,
-    options?: { skipPermissionCheck?: boolean },
+    options?: { skipPermissionCheck?: boolean; skipLocked?: boolean; ruleId?: string; dueBefore?: Date },
   ) {
     const devSourceRaw = this.devStore?.tasks.get(sourceTaskId);
     const isDev = Boolean(devSourceRaw && this.devStore?.isDevModeActive());
 
-    let source: any = null;
-    if (isDev) {
+    if (isDev && this.devStore) {
       if (!devSourceRaw || devSourceRaw.deletedAt) {
         throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Source task not found.' });
       }
@@ -6418,126 +7208,90 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           workspaceId: devSourceRaw.workspaceId,
         });
       }
-      source = this.hydrateDevTask(devSourceRaw);
-    } else {
-      source = await this.prisma.task.findUnique({
-        where: { id: sourceTaskId },
-        include: {
-          status: true,
-          assignments: { select: { userId: true } },
-          departments: { select: { departmentId: true } },
-          watchers: { select: { userId: true } },
-          labels: { select: { labelId: true } },
-          customValues: { select: { customFieldId: true, value: true } },
-          recurrenceRule: true,
-        },
-      });
-      if (!source || source.deletedAt) {
-        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Source task not found.' });
+      const source = this.hydrateDevTask(devSourceRaw);
+      const seriesRootId = source.recurrenceSeriesId || sourceTaskId;
+      const rule =
+        this.devStore.recurrenceRules.get(sourceTaskId) ||
+        this.devStore.recurrenceRules.get(seriesRootId) ||
+        source.recurrenceRule;
+
+      if (!rule || rule.status !== 'ACTIVE') return null;
+      if (
+        options?.dueBefore &&
+        rule.behavior === 'SCHEDULE_BASED' &&
+        rule.nextOccurrenceAt &&
+        new Date(rule.nextOccurrenceAt).getTime() > options.dueBefore.getTime()
+      ) {
+        return null;
       }
-      if (!options?.skipPermissionCheck) {
-        await this.authz.assertPermission(userId, PermissionKey.TASK_CREATE, {
-          workspaceId: source.workspaceId,
-        });
-      }
-    }
 
-    const seriesRootId = source.recurrenceSeriesId || sourceTaskId;
-    let rule: any = source.recurrenceRule;
-    if (isDev && this.devStore) {
-      rule = this.devStore.recurrenceRules.get(sourceTaskId) || this.devStore.recurrenceRules.get(seriesRootId) || rule;
-    } else if (!rule && typeof (this.prisma as any).recurrenceRule?.findUnique === 'function') {
-      rule =
-        (await (this.prisma as any).recurrenceRule.findUnique({ where: { sourceTaskId } }).catch(() => null)) ||
-        (await (this.prisma as any).recurrenceRule
-          .findUnique({ where: { sourceTaskId: seriesRootId } })
-          .catch(() => null));
-    }
-
-    if (!rule || rule.status !== 'ACTIVE') {
-      return null;
-    }
-
-    const nextIndex = (rule.occurrenceCount ?? source.recurrenceOccurrenceIndex ?? 0) + 1;
-    const markRuleCompleted = async () => {
-      if (isDev && this.devStore) {
+      const nextIndex = (rule.occurrenceCount ?? source.recurrenceOccurrenceIndex ?? 0) + 1;
+      if (
+        (rule.endMode === 'COUNT' && rule.maxOccurrences && nextIndex > rule.maxOccurrences) ||
+        (rule.seriesCutoffIndex && nextIndex > rule.seriesCutoffIndex)
+      ) {
         rule.status = 'COMPLETED';
         rule.updatedAt = new Date();
-      } else if (typeof (this.prisma as any).recurrenceRule?.update === 'function') {
-        await (this.prisma as any).recurrenceRule
-          .update({ where: { id: rule.id }, data: { status: 'COMPLETED' } })
-          .catch(() => null);
+        return null;
       }
-    };
 
-    if (
-      (rule.endMode === 'COUNT' && rule.maxOccurrences && nextIndex > rule.maxOccurrences) ||
-      (rule.seriesCutoffIndex && nextIndex > rule.seriesCutoffIndex)
-    ) {
-      await markRuleCompleted();
-      return null;
-    }
+      const zone = rule.timezone || source.dueTimezone || 'UTC';
+      const completedAt = new Date(source.completedAt || Date.now());
+      const anchorDate =
+        rule.behavior === 'COMPLETION_BASED'
+          ? source.dueDate
+            ? this.deadlines.at(
+                this.deadlines.dayOf(completedAt, zone),
+                this.deadlines.clock(new Date(source.dueDate), zone),
+                zone,
+              )
+            : completedAt
+          : source.dueDate
+            ? new Date(source.dueDate)
+            : rule.nextOccurrenceAt
+              ? new Date(rule.nextOccurrenceAt)
+              : rule.startsAt
+                ? new Date(rule.startsAt)
+                : new Date();
 
-    const zone = rule.timezone || source.dueTimezone || 'UTC';
-    const completedAt = new Date(source.completedAt || Date.now());
-    const anchorDate =
-      rule.behavior === 'COMPLETION_BASED'
-        ? // Counts from the day of completion, but keeps the time of day the series is due at
-          source.dueDate
-          ? this.deadlines.at(
-              this.deadlines.dayOf(completedAt, zone),
-              this.deadlines.clock(new Date(source.dueDate), zone),
-              zone,
-            )
-          : completedAt
-        : source.dueDate
-          ? new Date(source.dueDate)
-          : rule.nextOccurrenceAt
-            ? new Date(rule.nextOccurrenceAt)
-            : rule.startsAt
-              ? new Date(rule.startsAt)
-              : new Date();
+      let nextDue =
+        computeNextOccurrenceDate(anchorDate, rule) ||
+        this.computeNextRecurrenceAt({ ...rule, startsAt: anchorDate });
 
-    let nextDue =
-      computeNextOccurrenceDate(anchorDate, rule) ||
-      this.computeNextRecurrenceAt({ ...rule, startsAt: anchorDate });
-
-    if (rule.skipMissedOccurrences && rule.behavior !== 'COMPLETION_BASED') {
-      let guard = 0;
-      const nowBoundary = Date.now() - 60_000;
-      while (nextDue.getTime() < nowBoundary && guard < 120) {
-        guard++;
-        const stepped = computeNextOccurrenceDate(nextDue, rule);
-        if (!stepped || stepped.getTime() <= nextDue.getTime()) break;
-        if (rule.endsAt && stepped.getTime() > new Date(rule.endsAt).getTime()) {
+      if (rule.skipMissedOccurrences && rule.behavior !== 'COMPLETION_BASED') {
+        let guard = 0;
+        const nowBoundary = Date.now() - 60_000;
+        while (nextDue.getTime() < nowBoundary && guard < 120) {
+          guard++;
+          const stepped = computeNextOccurrenceDate(nextDue, rule);
+          if (!stepped || stepped.getTime() <= nextDue.getTime()) break;
+          if (rule.endsAt && stepped.getTime() > new Date(rule.endsAt).getTime()) {
+            nextDue = stepped;
+            break;
+          }
           nextDue = stepped;
-          break;
         }
-        nextDue = stepped;
       }
-    }
 
-    // A series with a picked time keeps it for ever. A date-only series takes the default of the day it is created.
-    let defaultApplied = false;
-    if (source.defaultDueTimeApplied && source.dueDate && !source.isAllDay) {
-      const next = await this.deadlines.defaultTime(source.workspaceId, source.createdBy || null, {
-        projectId: source.projectId,
-        departmentId: source.departmentId,
-      });
-      nextDue = this.deadlines.at(this.deadlines.dayOf(nextDue, zone), next.time, zone);
-      defaultApplied = true;
-    }
+      let defaultApplied = false;
+      if (source.defaultDueTimeApplied && source.dueDate && !source.isAllDay) {
+        const next = await this.deadlines.defaultTime(source.workspaceId, source.createdBy || null, {
+          projectId: source.projectId,
+          departmentId: source.departmentId,
+        });
+        nextDue = this.deadlines.at(this.deadlines.dayOf(nextDue, zone), next.time, zone);
+        defaultApplied = true;
+      }
 
-    if (
-      (rule.endMode === 'UNTIL_DATE' && rule.endsAt && nextDue.getTime() > new Date(rule.endsAt).getTime()) ||
-      (rule.seriesCutoffDate && nextDue.getTime() > new Date(rule.seriesCutoffDate).getTime())
-    ) {
-      await markRuleCompleted();
-      return null;
-    }
+      if (
+        (rule.endMode === 'UNTIL_DATE' && rule.endsAt && nextDue.getTime() > new Date(rule.endsAt).getTime()) ||
+        (rule.seriesCutoffDate && nextDue.getTime() > new Date(rule.seriesCutoffDate).getTime())
+      ) {
+        rule.status = 'COMPLETED';
+        rule.updatedAt = new Date();
+        return null;
+      }
 
-    // Duplicate prevention
-    if (isDev && this.devStore) {
       const occs = this.devStore.taskOccurrences.get(rule.id) || [];
       const dup = occs.find(
         (o) =>
@@ -6547,60 +7301,25 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       if (dup && this.devStore.tasks.has(dup.taskId)) {
         return this.hydrateDevTask(this.devStore.tasks.get(dup.taskId));
       }
-    } else if (typeof (this.prisma as any).taskOccurrence?.findFirst === 'function') {
-      const dup = await (this.prisma as any).taskOccurrence
-        .findFirst({
-          where: {
-            recurrenceRuleId: rule.id,
-            OR: [
-              { occurrenceIndex: nextIndex },
-              {
-                scheduledFor: {
-                  gte: new Date(nextDue.getTime() - 60_000),
-                  lte: new Date(nextDue.getTime() + 60_000),
-                },
-              },
-            ],
-          },
-        })
-        .catch(() => null);
-      if (dup?.taskId) {
-        const existingTask = await this.prisma.task.findUnique({
-          where: { id: dup.taskId },
-          include: { status: true },
-        });
-        if (existingTask && !existingTask.deletedAt) return existingTask;
-      }
-    }
 
-    const durationMs =
-      source.startDate && source.dueDate
-        ? new Date(source.dueDate).getTime() - new Date(source.startDate).getTime()
-        : null;
-    const nextStart = durationMs !== null ? new Date(nextDue.getTime() - durationMs) : null;
+      const durationMs =
+        source.startDate && source.dueDate
+          ? new Date(source.dueDate).getTime() - new Date(source.startDate).getTime()
+          : null;
+      const nextStart = durationMs !== null ? new Date(nextDue.getTime() - durationMs) : null;
+      const validAssigneeIds = await this.validateActiveInternalAssignees(
+        source.workspaceId,
+        (source.assignments || []).map((a: any) => a.userId).filter(Boolean),
+      ).catch(() => [] as string[]);
+      const watcherIds = (source.watchers || []).map((w: any) => w.userId).filter(Boolean);
+      const labelIds = (source.labels || []).map((l: any) => l.labelId || l.label?.id).filter(Boolean);
+      const followingDue = computeNextOccurrenceDate(nextDue, rule) || null;
+      const isExhaustedAfterThis = Boolean(
+        (rule.endMode === 'COUNT' && rule.maxOccurrences && nextIndex >= rule.maxOccurrences) ||
+        (rule.seriesCutoffIndex && nextIndex >= rule.seriesCutoffIndex) ||
+        (rule.endMode === 'UNTIL_DATE' && rule.endsAt && followingDue && followingDue.getTime() > new Date(rule.endsAt).getTime()),
+      );
 
-    const rawAssigneeIds = (source.assignments || []).map((a: any) => a.userId).filter(Boolean);
-    const validAssigneeIds = await this.validateActiveInternalAssignees(
-      source.workspaceId,
-      rawAssigneeIds,
-    ).catch(() => [] as string[]);
-
-    const rawDeptIds = Array.from(
-      new Set([
-        ...(source.departmentId ? [source.departmentId] : []),
-        ...((source.departments || []).map((d: any) => d.departmentId).filter(Boolean)),
-      ]),
-    );
-    const watcherIds = (source.watchers || []).map((w: any) => w.userId).filter(Boolean);
-    const labelIds = (source.labels || []).map((l: any) => l.labelId || l.label?.id).filter(Boolean);
-    const followingDue = computeNextOccurrenceDate(nextDue, rule) || null;
-    const isExhaustedAfterThis = Boolean(
-      (rule.endMode === 'COUNT' && rule.maxOccurrences && nextIndex >= rule.maxOccurrences) ||
-      (rule.seriesCutoffIndex && nextIndex >= rule.seriesCutoffIndex) ||
-      (rule.endMode === 'UNTIL_DATE' && rule.endsAt && followingDue && followingDue.getTime() > new Date(rule.endsAt).getTime()),
-    );
-
-    if (isDev && this.devStore) {
       const statuses = this.devStore.ensureStatuses(source.workspaceId);
       const openStatus = statuses.find((s) => s.category === 'NOT_STARTED') || statuses[0];
       const { taskNumber, taskKey } = await this.generateTaskKey(source.workspaceId, source.projectId);
@@ -6662,23 +7381,20 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       this.devStore.tasks.set(nextId, nextDevTask);
 
       if (watcherIds.length > 0 && this.relationsService) {
-        await this.relationsService.setWatchers(userId, nextId, watcherIds).catch(() => null);
+        await this.relationsService.setWatchers(userId, nextId, watcherIds);
       }
       if (labelIds.length > 0 && this.labelsService) {
-        await this.labelsService.setTaskLabels(userId, nextId, labelIds).catch(() => null);
+        await this.labelsService.setTaskLabels(userId, nextId, labelIds);
       }
       if (source.customValues?.length && this.customFieldsService) {
         for (const cv of source.customValues) {
-          await this.customFieldsService
-            .setTaskFieldValue(userId, nextId, cv.customFieldId, { value: cv.value })
-            .catch(() => null);
+          await this.customFieldsService.setTaskFieldValue(userId, nextId, cv.customFieldId, { value: cv.value });
         }
       }
       if (this.checklistsService) {
-        await this.checklistsService.cloneChecklistsResetForOccurrence(sourceTaskId, nextId).catch(() => null);
+        await this.checklistsService.cloneChecklistsResetForOccurrence(sourceTaskId, nextId);
       }
 
-      const occs = this.devStore.taskOccurrences.get(rule.id) || [];
       occs.push({
         id: this.devStore.nextId('tocc'),
         workspaceId: source.workspaceId,
@@ -6708,103 +7424,321 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       return this.hydrateDevTask(nextDevTask);
     }
 
-    await this.taskStatusesService.ensureDefaultStatuses(source.workspaceId);
-    const openStatus = await this.prisma.taskStatus.findFirst({
-      where: { workspaceId: source.workspaceId, category: 'NOT_STARTED' },
-      orderBy: { sortOrder: 'asc' },
-    });
-
-    const { taskNumber, taskKey } = await this.generateTaskKey(source.workspaceId, source.projectId);
-
-    const nextTask: any = await (this.prisma.task as any).create({
-      data: {
-        workspaceId: source.workspaceId,
-        projectId: source.projectId,
-        taskListId: source.taskListId,
-        taskGroupId: source.taskGroupId,
-        milestoneId: source.milestoneId,
-        departmentId: source.departmentId,
-        taskNumber,
-        taskKey,
-        title: source.title,
-        description: source.description,
-        descriptionFormat: source.descriptionFormat || 'MARKDOWN',
-        instructions: source.instructions ?? null,
-        links: source.links ?? null,
-        statusId: openStatus?.id || source.statusId,
-        priority: source.priority,
-        taskType: source.taskType,
-        category: source.category,
-        createdBy: userId || source.createdBy,
-        ownerId: source.ownerId,
-        assignmentMode: source.assignmentMode || 'COLLABORATIVE',
-        primaryAssigneeId:
-          source.primaryAssigneeId && validAssigneeIds.includes(source.primaryAssigneeId)
-            ? source.primaryAssigneeId
-            : validAssigneeIds[0] || null,
-        startDate: nextStart,
-        dueDate: nextDue,
-        originalDueDate: source.untilDone ? nextDue : null,
-        carriedForwardCount: 0,
-        untilDone: Boolean(source.untilDone),
-        dueTimezone: rule.timezone || source.dueTimezone,
-        defaultDueTimeApplied: defaultApplied,
-        isAllDay: source.isAllDay,
-        estimatedMinutes: source.estimatedMinutes,
-        weight: source.weight ?? 1,
-        progress: 0,
-        progressStrategy: source.progressStrategy,
-        visibility: source.visibility || 'INTERNAL_ONLY',
-        visibleClientIds: source.visibleClientIds ?? null,
-        isRecurrenceOccurrence: true,
-        recurrenceSeriesId: seriesRootId,
-        recurrenceOccurrenceIndex: nextIndex,
-        requiresApproval: source.requiresApproval,
-        approvalWorkflowId: source.approvalWorkflowId,
-        approvalStatus: 'NONE',
-        requiresClientApproval: source.requiresClientApproval,
-        clientApprovalStatus: 'NOT_REQUESTED',
-        requiresCompletionProof: source.requiresCompletionProof,
-        completionProofType: source.completionProofType,
-        completionProofMode: source.completionProofMode || 'ANY_ONE',
-        completionProofTypes:
-          typeof source.completionProofTypes === 'string'
-            ? source.completionProofTypes
-            : Array.isArray(source.completionProofTypes)
-              ? JSON.stringify(source.completionProofTypes)
-              : null,
-        completionProofMinAttachments: source.completionProofMinAttachments ?? 1,
-        completionEvidenceRules: copyEvidenceRules(source.completionEvidenceRules),
-        completionProofPrompt: source.completionProofPrompt,
-        completionProofStatus: 'NONE',
-        requiresLocationVerification: Boolean(source.requiresLocationVerification),
-        locationVerificationConfig:
-          typeof source.locationVerificationConfig === 'string'
-            ? source.locationVerificationConfig
-            : this.serializeJsonOrNull(source.locationVerificationConfig),
-        locationVerificationStatus: 'NONE',
-        customReminderConfig: source.customReminderConfig,
-        remindersDisabled: source.remindersDisabled,
-        version: 1,
+    const initialSource = await this.prisma.task.findUnique({
+      where: { id: sourceTaskId },
+      include: {
+        status: true,
+        assignments: { select: { userId: true } },
+        departments: { select: { departmentId: true } },
+        watchers: { select: { userId: true } },
+        labels: { select: { labelId: true } },
+        customValues: { select: { customFieldId: true, value: true } },
+        recurrenceRule: true,
       },
-      include: { status: true },
     });
-
-    if (validAssigneeIds.length > 0) {
-      await this.prisma.taskAssignment.createMany({
-        data: validAssigneeIds.map((uid: string) => ({
-          workspaceId: source.workspaceId,
-          taskId: nextTask.id,
-          userId: uid,
-          assignedBy: userId || source.createdBy,
-        })),
-        skipDuplicates: true,
+    if (!initialSource || initialSource.deletedAt) {
+      throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Source task not found.' });
+    }
+    if (!options?.skipPermissionCheck) {
+      await this.authz.assertPermission(userId, PermissionKey.TASK_CREATE, {
+        workspaceId: initialSource.workspaceId,
       });
     }
 
-    if (rawDeptIds.length > 0 && typeof (this.prisma as any).taskDepartment?.createMany === 'function') {
-      await (this.prisma as any).taskDepartment
-        .createMany({
+    const seriesRootId = initialSource.recurrenceSeriesId || sourceTaskId;
+    const rawAssigneeIds = (initialSource.assignments || []).map((a: any) => a.userId).filter(Boolean);
+    const validAssigneeIds = await this.validateActiveInternalAssignees(
+      initialSource.workspaceId,
+      rawAssigneeIds,
+    ).catch(() => [] as string[]);
+
+    await this.taskStatusesService.ensureDefaultStatuses(initialSource.workspaceId);
+
+    const runGeneration = async (tx: any): Promise<{ task: any; created: boolean }> => {
+      if (typeof tx.$queryRaw === 'function') {
+        const lockQuery = options?.ruleId
+          ? options.skipLocked
+            ? tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "recurrence_rules" WHERE "id" = ${options.ruleId} FOR UPDATE SKIP LOCKED`
+            : tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "recurrence_rules" WHERE "id" = ${options.ruleId} FOR UPDATE`
+          : options?.skipLocked
+            ? tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "recurrence_rules" WHERE "source_task_id" = ${seriesRootId} OR "source_task_id" = ${sourceTaskId} FOR UPDATE SKIP LOCKED`
+            : tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "recurrence_rules" WHERE "source_task_id" = ${seriesRootId} OR "source_task_id" = ${sourceTaskId} FOR UPDATE`;
+        const locked = await lockQuery;
+        if (options?.skipLocked && (!locked || locked.length === 0)) {
+          return { task: null, created: false };
+        }
+      }
+
+      const source = await tx.task.findUnique({
+        where: { id: sourceTaskId },
+        include: {
+          status: true,
+          assignments: { select: { userId: true } },
+          departments: { select: { departmentId: true } },
+          watchers: { select: { userId: true } },
+          labels: { select: { labelId: true } },
+          customValues: { select: { customFieldId: true, value: true } },
+          recurrenceRule: true,
+        },
+      });
+      if (!source || source.deletedAt) {
+        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Source task not found.' });
+      }
+
+      let rule: any = source.recurrenceRule;
+      if (!rule && typeof tx.recurrenceRule?.findUnique === 'function') {
+        rule =
+          (options?.ruleId
+            ? await tx.recurrenceRule.findUnique({ where: { id: options.ruleId } })
+            : null) ||
+          (await tx.recurrenceRule.findUnique({ where: { sourceTaskId } })) ||
+          (await tx.recurrenceRule.findUnique({ where: { sourceTaskId: seriesRootId } }));
+      }
+      if (!rule || rule.status !== 'ACTIVE') {
+        return { task: null, created: false };
+      }
+
+      if (
+        options?.dueBefore &&
+        rule.behavior === 'SCHEDULE_BASED' &&
+        (!rule.nextOccurrenceAt || new Date(rule.nextOccurrenceAt).getTime() > options.dueBefore.getTime())
+      ) {
+        return { task: null, created: false };
+      }
+
+      const nextIndex = (rule.occurrenceCount ?? source.recurrenceOccurrenceIndex ?? 0) + 1;
+      if (
+        (rule.endMode === 'COUNT' && rule.maxOccurrences && nextIndex > rule.maxOccurrences) ||
+        (rule.seriesCutoffIndex && nextIndex > rule.seriesCutoffIndex)
+      ) {
+        await tx.recurrenceRule.update({
+          where: { id: rule.id },
+          data: { status: 'COMPLETED' },
+        });
+        return { task: null, created: false };
+      }
+
+      const zone = rule.timezone || source.dueTimezone || 'UTC';
+      const completedAt = new Date(source.completedAt || Date.now());
+      const anchorDate =
+        rule.behavior === 'COMPLETION_BASED'
+          ? source.dueDate
+            ? this.deadlines.at(
+                this.deadlines.dayOf(completedAt, zone),
+                this.deadlines.clock(new Date(source.dueDate), zone),
+                zone,
+              )
+            : completedAt
+          : source.dueDate
+            ? new Date(source.dueDate)
+            : rule.nextOccurrenceAt
+              ? new Date(rule.nextOccurrenceAt)
+              : rule.startsAt
+                ? new Date(rule.startsAt)
+                : new Date();
+
+      let nextDue =
+        computeNextOccurrenceDate(anchorDate, rule) ||
+        this.computeNextRecurrenceAt({ ...rule, startsAt: anchorDate });
+
+      if (rule.skipMissedOccurrences && rule.behavior !== 'COMPLETION_BASED') {
+        let guard = 0;
+        const nowBoundary = Date.now() - 60_000;
+        while (nextDue.getTime() < nowBoundary && guard < 120) {
+          guard++;
+          const stepped = computeNextOccurrenceDate(nextDue, rule);
+          if (!stepped || stepped.getTime() <= nextDue.getTime()) break;
+          if (rule.endsAt && stepped.getTime() > new Date(rule.endsAt).getTime()) {
+            nextDue = stepped;
+            break;
+          }
+          nextDue = stepped;
+        }
+      }
+
+      let defaultApplied = false;
+      if (source.defaultDueTimeApplied && source.dueDate && !source.isAllDay) {
+        const next = await this.deadlines.defaultTime(source.workspaceId, source.createdBy || null, {
+          projectId: source.projectId,
+          departmentId: source.departmentId,
+        });
+        nextDue = this.deadlines.at(this.deadlines.dayOf(nextDue, zone), next.time, zone);
+        defaultApplied = true;
+      }
+
+      if (
+        (rule.endMode === 'UNTIL_DATE' && rule.endsAt && nextDue.getTime() > new Date(rule.endsAt).getTime()) ||
+        (rule.seriesCutoffDate && nextDue.getTime() > new Date(rule.seriesCutoffDate).getTime())
+      ) {
+        await tx.recurrenceRule.update({
+          where: { id: rule.id },
+          data: { status: 'COMPLETED' },
+        });
+        return { task: null, created: false };
+      }
+
+      if (typeof tx.taskOccurrence?.findFirst === 'function') {
+        const dup = await tx.taskOccurrence.findFirst({
+          where: {
+            recurrenceRuleId: rule.id,
+            OR: [
+              { occurrenceIndex: nextIndex },
+              {
+                scheduledFor: {
+                  gte: new Date(nextDue.getTime() - 60_000),
+                  lte: new Date(nextDue.getTime() + 60_000),
+                },
+              },
+            ],
+          },
+        });
+        if (dup?.taskId) {
+          const existingTask = await tx.task.findUnique({
+            where: { id: dup.taskId },
+            include: { status: true },
+          });
+          if (existingTask && !existingTask.deletedAt) {
+            return { task: existingTask, created: false };
+          }
+        }
+      }
+
+      const rawDeptIds = Array.from(
+        new Set([
+          ...(source.departmentId ? [source.departmentId] : []),
+          ...((source.departments || []).map((d: any) => d.departmentId).filter(Boolean)),
+        ]),
+      );
+      const watcherIds = (source.watchers || []).map((w: any) => w.userId).filter(Boolean);
+      const labelIds = (source.labels || []).map((l: any) => l.labelId || l.label?.id).filter(Boolean);
+      const followingDue = computeNextOccurrenceDate(nextDue, rule) || null;
+      const isExhaustedAfterThis = Boolean(
+        (rule.endMode === 'COUNT' && rule.maxOccurrences && nextIndex >= rule.maxOccurrences) ||
+        (rule.seriesCutoffIndex && nextIndex >= rule.seriesCutoffIndex) ||
+        (rule.endMode === 'UNTIL_DATE' && rule.endsAt && followingDue && followingDue.getTime() > new Date(rule.endsAt).getTime()),
+      );
+
+      const claimedFromCount: number = rule.occurrenceCount ?? 0;
+      const adv = await tx.recurrenceRule.updateMany({
+        where: { id: rule.id, status: 'ACTIVE', occurrenceCount: claimedFromCount },
+        data: {
+          occurrenceCount: nextIndex,
+          lastOccurrenceAt: new Date(),
+          nextOccurrenceAt: followingDue,
+          status: isExhaustedAfterThis ? 'COMPLETED' : 'ACTIVE',
+        },
+      });
+      if (!adv || adv.count === 0) {
+        const winner = await tx.taskOccurrence
+          ?.findFirst?.({ where: { recurrenceRuleId: rule.id, occurrenceIndex: nextIndex } })
+          .catch(() => null);
+        if (winner?.taskId) {
+          const existing = await tx.task.findUnique({ where: { id: winner.taskId }, include: { status: true } });
+          if (existing && !existing.deletedAt) return { task: existing, created: false };
+        }
+        return { task: null, created: false };
+      }
+
+      const openStatus = await tx.taskStatus.findFirst({
+        where: { workspaceId: source.workspaceId, category: 'NOT_STARTED' },
+        orderBy: { sortOrder: 'asc' },
+      });
+      const { taskNumber, taskKey } = await this.generateTaskKey(source.workspaceId, source.projectId, tx);
+
+      const durationMs =
+        source.startDate && source.dueDate
+          ? new Date(source.dueDate).getTime() - new Date(source.startDate).getTime()
+          : null;
+      const nextStart = durationMs !== null ? new Date(nextDue.getTime() - durationMs) : null;
+
+      const nextTask = await tx.task.create({
+        data: {
+          workspaceId: source.workspaceId,
+          projectId: source.projectId,
+          taskListId: source.taskListId,
+          taskGroupId: source.taskGroupId,
+          milestoneId: source.milestoneId,
+          departmentId: source.departmentId,
+          taskNumber,
+          taskKey,
+          title: source.title,
+          description: source.description,
+          descriptionFormat: source.descriptionFormat || 'MARKDOWN',
+          instructions: source.instructions ?? null,
+          links: source.links ?? null,
+          statusId: openStatus?.id || source.statusId,
+          priority: source.priority,
+          taskType: source.taskType,
+          category: source.category,
+          createdBy: userId || source.createdBy,
+          ownerId: source.ownerId,
+          assignmentMode: source.assignmentMode || 'COLLABORATIVE',
+          primaryAssigneeId:
+            source.primaryAssigneeId && validAssigneeIds.includes(source.primaryAssigneeId)
+              ? source.primaryAssigneeId
+              : validAssigneeIds[0] || null,
+          startDate: nextStart,
+          dueDate: nextDue,
+          originalDueDate: source.untilDone ? nextDue : null,
+          carriedForwardCount: 0,
+          untilDone: Boolean(source.untilDone),
+          dueTimezone: rule.timezone || source.dueTimezone,
+          defaultDueTimeApplied: defaultApplied,
+          isAllDay: source.isAllDay,
+          estimatedMinutes: source.estimatedMinutes,
+          weight: source.weight ?? 1,
+          progress: 0,
+          progressStrategy: source.progressStrategy,
+          visibility: source.visibility || 'INTERNAL_ONLY',
+          visibleClientIds: source.visibleClientIds ?? null,
+          isRecurrenceOccurrence: true,
+          recurrenceSeriesId: seriesRootId,
+          recurrenceOccurrenceIndex: nextIndex,
+          requiresApproval: source.requiresApproval,
+          approvalWorkflowId: source.approvalWorkflowId,
+          approvalStatus: 'NONE',
+          requiresClientApproval: source.requiresClientApproval,
+          clientApprovalStatus: 'NOT_REQUESTED',
+          requiresCompletionProof: source.requiresCompletionProof,
+          completionProofType: source.completionProofType,
+          completionProofMode: source.completionProofMode || 'ANY_ONE',
+          completionProofTypes:
+            typeof source.completionProofTypes === 'string'
+              ? source.completionProofTypes
+              : Array.isArray(source.completionProofTypes)
+                ? JSON.stringify(source.completionProofTypes)
+                : null,
+          completionProofMinAttachments: source.completionProofMinAttachments ?? 1,
+          completionEvidenceRules: copyEvidenceRules(source.completionEvidenceRules),
+          completionProofPrompt: source.completionProofPrompt,
+          completionProofStatus: 'NONE',
+          requiresLocationVerification: Boolean(source.requiresLocationVerification),
+          locationVerificationConfig:
+            typeof source.locationVerificationConfig === 'string'
+              ? source.locationVerificationConfig
+              : this.serializeJsonOrNull(source.locationVerificationConfig),
+          locationVerificationStatus: 'NONE',
+          customReminderConfig: source.customReminderConfig,
+          remindersDisabled: source.remindersDisabled,
+          version: 1,
+        },
+        include: { status: true },
+      });
+
+      if (validAssigneeIds.length > 0) {
+        await tx.taskAssignment.createMany({
+          data: validAssigneeIds.map((uid: string) => ({
+            workspaceId: source.workspaceId,
+            taskId: nextTask.id,
+            userId: uid,
+            assignedBy: userId || source.createdBy,
+          })),
+          skipDuplicates: true,
+        });
+      }
+
+      if (rawDeptIds.length > 0 && typeof tx.taskDepartment?.createMany === 'function') {
+        await tx.taskDepartment.createMany({
           data: rawDeptIds.map((departmentId: string) => ({
             workspaceId: source.workspaceId,
             taskId: nextTask.id,
@@ -6812,86 +7746,102 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
             assignedBy: userId || source.createdBy,
           })),
           skipDuplicates: true,
-        })
-        .catch(() => null);
-    }
+        });
+      }
 
-    if (watcherIds.length > 0 && typeof (this.prisma as any).taskWatcher?.createMany === 'function') {
-      await (this.prisma as any).taskWatcher
-        .createMany({
+      if (watcherIds.length > 0 && typeof tx.taskWatcher?.createMany === 'function') {
+        await tx.taskWatcher.createMany({
           data: watcherIds.map((uid: string) => ({
             workspaceId: source.workspaceId,
             taskId: nextTask.id,
             userId: uid,
           })),
           skipDuplicates: true,
-        })
-        .catch(() => null);
-    }
+        });
+      }
 
-    if (labelIds.length > 0 && typeof (this.prisma as any).taskLabel?.createMany === 'function') {
-      await (this.prisma as any).taskLabel
-        .createMany({
+      if (labelIds.length > 0 && typeof tx.taskLabel?.createMany === 'function') {
+        await tx.taskLabel.createMany({
           data: labelIds.map((labelId: string) => ({
             taskId: nextTask.id,
             labelId,
           })),
           skipDuplicates: true,
-        })
-        .catch(() => null);
-    }
+        });
+      }
 
-    if (source.customValues?.length > 0 && this.customFieldsService) {
-      await this.customFieldsService
-        .copyValues(
-          this.prisma,
+      if (source.customValues?.length > 0 && this.customFieldsService) {
+        await this.customFieldsService.copyValues(
+          tx,
           source.workspaceId,
           source.id,
           nextTask.id,
           { projectId: source.projectId, departmentIds: rawDeptIds as string[], taskType: source.taskType },
           null,
-        )
-        .catch((err: any) =>
-          this.logger.error(`Custom fields were not copied to recurring task ${nextTask.id}: ${err?.message}`),
         );
-    }
-
-    if (this.checklistsService) {
-      await this.checklistsService.cloneChecklistsResetForOccurrence(sourceTaskId, nextTask.id);
-    }
-
-    if (rule && (this.prisma as any).recurrenceRule?.update) {
-      await (this.prisma as any).recurrenceRule
-        .update({
-          where: { id: rule.id },
-          data: {
-            occurrenceCount: nextIndex,
-            lastOccurrenceAt: new Date(),
-            nextOccurrenceAt: followingDue,
-            status: isExhaustedAfterThis ? 'COMPLETED' : 'ACTIVE',
-          },
-        })
-        .catch(() => null);
-      if ((this.prisma as any).taskOccurrence?.create) {
-        await (this.prisma as any).taskOccurrence
-          .create({
-            data: {
-              workspaceId: source.workspaceId,
-              recurrenceRuleId: rule.id,
-              taskId: nextTask.id,
-              occurrenceIndex: nextIndex,
-              scheduledFor: nextDue,
-            },
-          })
-          .catch(() => null);
       }
+
+      if (this.checklistsService) {
+        await this.checklistsService.cloneChecklistsResetForOccurrence(sourceTaskId, nextTask.id, tx);
+      }
+
+      if (typeof tx.taskOccurrence?.create === 'function') {
+        await tx.taskOccurrence.create({
+          data: {
+            workspaceId: source.workspaceId,
+            recurrenceRuleId: rule.id,
+            taskId: nextTask.id,
+            occurrenceIndex: nextIndex,
+            scheduledFor: nextDue,
+          },
+        });
+      }
+
+      if (typeof tx.taskActivity?.create === 'function') {
+        await tx.taskActivity.create({
+          data: {
+            workspaceId: source.workspaceId,
+            taskId: nextTask.id,
+            actorId: userId || source.createdBy,
+            activityType: 'task.created',
+            newValue: nextTask.title,
+            metadata: JSON.stringify({ recurrenceOccurrenceIndex: nextIndex, seriesRootId }),
+          },
+        });
+      }
+
+      await this.emitTaskEvent(
+        'task.created',
+        source.workspaceId,
+        userId || source.createdBy,
+        nextTask.id,
+        1,
+        {
+          taskKey: nextTask.taskKey,
+          taskTitle: nextTask.title,
+          projectId: nextTask.projectId || null,
+          recurrenceOccurrenceIndex: nextIndex,
+          seriesRootId,
+        },
+        tx,
+      );
+
+      return { task: nextTask, created: true };
+    };
+
+    const res =
+      typeof this.prisma.$transaction === 'function'
+        ? await this.prisma.$transaction((tx) => runGeneration(tx), { timeout: 20_000 })
+        : await runGeneration(this.prisma);
+
+    if (res.created && res.task) {
+      if (this.taskRemindersService && !res.task.remindersDisabled) {
+        await this.taskRemindersService.rescheduleForTask(res.task.id).catch(() => null);
+      }
+      await this.outboxService?.processPendingEvents?.().catch(() => null);
     }
 
-    if (this.taskRemindersService && !nextTask.remindersDisabled) {
-      await this.taskRemindersService.rescheduleForTask(nextTask.id).catch(() => null);
-    }
-
-    return nextTask;
+    return res.task;
   }
 
   /**
@@ -7199,15 +8149,13 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
             myDeptSet: ctx.myDeptSet,
             teamReportUserSet: ctx.teamReportUserSet,
             accessibleProjectSet: ctx.accessibleProjectSet,
+            inheritedHiddenTaskSet: ctx.inheritedHiddenTaskSet,
             allowDeleted: kind === 'trash',
           }),
         );
     }
 
-    const and: Prisma.TaskWhereInput[] = [];
-    if (ctx.accessibleProjectSet) {
-      and.push({ OR: [{ projectId: null }, { projectId: { in: Array.from(ctx.accessibleProjectSet) } }] });
-    }
+    const and: Prisma.TaskWhereInput[] = [readableTaskWhere(ctx, userId)];
     const rows = await this.prisma.task.findMany({
       where: {
         workspaceId,
@@ -7247,6 +8195,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           myDeptSet: ctx.myDeptSet,
           teamReportUserSet: ctx.teamReportUserSet,
           accessibleProjectSet: ctx.accessibleProjectSet,
+          inheritedHiddenTaskSet: ctx.inheritedHiddenTaskSet,
           allowDeleted: kind === 'trash',
         }),
       )
@@ -7473,6 +8422,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     dto: TaskQueryDto,
     fields: Map<string, FieldShape & { look: DisplayLookups }> = new Map(),
     teamReportUserSet: Set<string> = new Set(),
+    inheritedHiddenTaskSet: Set<string> = new Set(),
   ) {
     const now = new Date();
     const nowMs = now.getTime();
@@ -7488,6 +8438,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         myDeptSet,
         teamReportUserSet,
         accessibleProjectSet: accessibleProjectIds,
+        inheritedHiddenTaskSet,
       }),
     );
 
@@ -7930,6 +8881,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       ]);
 
       const accessibleProjectSet = accessibleList ? new Set(accessibleList) : null;
+      const inheritedHiddenTaskIds = await resolveInheritedHiddenTaskIds(
+        { prisma: this.prisma, devStore: this.devStore },
+        workspaceId,
+        accessibleList,
+      );
+      const inheritedHiddenTaskSet = new Set(inheritedHiddenTaskIds);
 
       const where: Prisma.TaskWhereInput = {
         workspaceId,
@@ -7937,8 +8894,11 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       };
       if (dto.projectId) {
         where.projectId = dto.projectId;
-      } else if (accessibleProjectSet) {
-        where.OR = [{ projectId: null }, { projectId: { in: Array.from(accessibleProjectSet) } }];
+        if (inheritedHiddenTaskIds.length) {
+          where.id = { notIn: inheritedHiddenTaskIds };
+        }
+      } else if (accessibleList) {
+        Object.assign(where, taskProjectBoundaryWhere(accessibleList, inheritedHiddenTaskIds));
       }
 
       const rawTasks = await this.prisma.task.findMany({
@@ -8001,6 +8961,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         dto,
         fields,
         teamReportUserSet,
+        inheritedHiddenTaskSet,
       );
     } catch (err: any) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
@@ -8964,31 +9925,507 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   }
 
   private readonly uploadsRoot = path.resolve(process.cwd(), 'uploads');
-  private readonly maxAttachmentBytes = 25 * 1024 * 1024;
-  private readonly blockedAttachmentExts = new Set(['.exe', '.bat', '.cmd', '.msi', '.com', '.scr', '.ps1']);
+  private readonly maxAttachmentBytes = DEFAULT_MAX_UPLOAD_BYTES;
 
-  /**
-   * Attachment rows without file bytes (metadata only). File bytes always go through PlatformStorageService;
-   * there is no local-disk fallback, so bytes without a storage service are refused.
-   */
-  private metadataOnlyAttachmentKey(
+  private async rollbackUploadedAttachments(
+    objects: Array<{ providerKey: string; storageKey: string; bucketName: string | null; assetId: string }>,
+  ): Promise<void> {
+    if (!objects.length || !this.platformStorage) return;
+    for (const obj of objects) {
+      await this.platformStorage
+        .deleteObject({
+          providerKey: obj.providerKey,
+          storageKey: obj.storageKey,
+          bucketName: obj.bucketName,
+          assetId: obj.assetId,
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  private async consumePendingAssetsForTask(
+    workspaceId: string,
     taskId: string,
-    originalFileName: string,
-    buffer?: Buffer | null,
-    contentBase64?: string | null,
-  ): { storageKey: string; sizeBytes?: number; checksumSha256?: string } {
-    const cleanName = path.basename(originalFileName || 'file.bin').replace(/[^a-zA-Z0-9._-]/g, '_');
-    const ext = path.extname(cleanName).toLowerCase();
-    if (this.blockedAttachmentExts.has(ext)) {
-      throw new BadRequestException({
-        code: 'DISALLOWED_FILE_TYPE',
-        message: `File extension "${ext}" is blocked for security reasons.`,
+    assetIds: string[],
+  ): Promise<void> {
+    if (!assetIds.length) return;
+    if (this.devStore?.isDevModeActive()) {
+      for (const aid of assetIds) {
+        const devAsset = this.devStore.storedFileAssets.get(aid);
+        if (devAsset && devAsset.workspaceId === workspaceId && devAsset.entityType === 'GENERAL') {
+          devAsset.entityType = 'TASK_ATTACHMENT';
+          devAsset.entityId = taskId;
+        }
+      }
+      return;
+    }
+    if (typeof (this.prisma as any).storedFileAsset?.updateMany === 'function') {
+      await (this.prisma as any).storedFileAsset
+        .updateMany({
+          where: { id: { in: assetIds }, workspaceId, entityType: 'GENERAL', deletedAt: null },
+          data: { entityType: 'TASK_ATTACHMENT', entityId: taskId },
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  private async resolveExistingTaskAttachmentAuthorization(
+    userId: string,
+    workspaceId: string,
+    sourceTaskId: string | null | undefined,
+    currentTaskId?: string | null,
+  ): Promise<void> {
+    if (currentTaskId && sourceTaskId === currentTaskId) return;
+    if (!sourceTaskId) {
+      throw new ForbiddenException({
+        code: 'STORAGE_KEY_FORBIDDEN',
+        message: 'Referenced attachment does not belong to an accessible task.',
       });
     }
-    if ((buffer && buffer.byteLength > 0) || contentBase64) {
-      throw storageProviderUnavailable();
+    let sourceTask: any = null;
+    if (this.devStore?.isDevModeActive()) {
+      const devTask = this.devStore.tasks.get(sourceTaskId);
+      if (devTask && !devTask.deletedAt && devTask.workspaceId === workspaceId) {
+        sourceTask = this.hydrateDevTask(devTask);
+      }
     }
-    return { storageKey: `tasks/${taskId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${cleanName}` };
+    if (!sourceTask && typeof (this.prisma as any).task?.findFirst === 'function') {
+      sourceTask = await this.prisma.task
+        .findFirst({
+          where: { id: sourceTaskId, workspaceId, deletedAt: null },
+          select: {
+            id: true,
+            workspaceId: true,
+            projectId: true,
+            parentTaskId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            assignments: { select: { userId: true } },
+            watchers: { select: { userId: true } },
+            departments: { select: { departmentId: true } },
+          },
+        })
+        .catch(() => null);
+    }
+    if (!sourceTask) {
+      throw new ForbiddenException({
+        code: 'STORAGE_KEY_FORBIDDEN',
+        message: 'Referenced task attachment is inaccessible or deleted.',
+      });
+    }
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      sourceTask,
+      { permission: PermissionKey.ATTACHMENT_READ },
+    );
+  }
+
+  private async resolveAndPrepareTaskAttachments(params: {
+    userId: string;
+    workspaceId: string;
+    projectId?: string | null;
+    taskId?: string | null;
+    attachments?: CreateTaskAttachmentDto[];
+    attachmentIds?: string[];
+    devMode: boolean;
+  }) {
+    const { userId, workspaceId, projectId, taskId, attachments, attachmentIds, devMode } = params;
+    const preparedRows: Array<{
+      workspaceId: string;
+      uploadedBy: string;
+      originalFileName: string;
+      mimeType: string;
+      sizeBytes: number;
+      storageKey: string;
+      storageProvider: string;
+      storageBucket: string | null;
+      checksum: string | null;
+      visibility: string;
+      visibleClientIds: string | null;
+      status: string;
+    }> = [];
+    const validatedDraftIds: string[] = [];
+    const consumedAssetIds: string[] = [];
+    const newlyUploadedObjects: Array<{
+      providerKey: string;
+      storageKey: string;
+      bucketName: string | null;
+      assetId: string;
+    }> = [];
+
+    if (!attachments?.length && !attachmentIds?.length) {
+      return { preparedRows, validatedDraftIds, consumedAssetIds, newlyUploadedObjects };
+    }
+
+    await this.authz.assertPermission(userId, PermissionKey.ATTACHMENT_CREATE, { workspaceId });
+    if (projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, projectId, 'manage_files');
+    }
+
+    if (attachmentIds?.length) {
+      const uniqueIds = Array.from(new Set(attachmentIds.filter(Boolean)));
+      if (!devMode && typeof (this.prisma as any).taskAttachment?.findMany === 'function') {
+        const drafts = await (this.prisma as any).taskAttachment.findMany({
+          where: { id: { in: uniqueIds } },
+          select: {
+            id: true,
+            workspaceId: true,
+            taskId: true,
+            uploadedBy: true,
+            originalFileName: true,
+            mimeType: true,
+            deletedAt: true,
+          },
+        });
+        if (drafts.length !== uniqueIds.length) {
+          throw new ForbiddenException({
+            code: 'STORAGE_KEY_FORBIDDEN',
+            message: 'One or more staged attachment IDs do not exist.',
+          });
+        }
+        for (const draft of drafts) {
+          if (
+            draft.deletedAt ||
+            draft.workspaceId !== workspaceId ||
+            draft.taskId !== null ||
+            draft.uploadedBy !== userId
+          ) {
+            throw new ForbiddenException({
+              code: 'STORAGE_KEY_FORBIDDEN',
+              message: 'Staged attachment cannot be bound outside your own unattached workspace drafts.',
+            });
+          }
+          if (isBlockedFilename(draft.originalFileName) || isDangerousMimeType(draft.mimeType)) {
+            throw new BadRequestException({
+              code: 'DISALLOWED_FILE_TYPE',
+              message: 'Attachment file type is blocked for security reasons.',
+            });
+          }
+        }
+      }
+      validatedDraftIds.push(...uniqueIds);
+    }
+
+    if (!attachments?.length) {
+      return { preparedRows, validatedDraftIds, consumedAssetIds, newlyUploadedObjects };
+    }
+
+    // Load current task attachment IDs / keys when editing so existing attachments aren't duplicated
+    const existingOnTaskIds = new Set<string>();
+    const existingOnTaskKeys = new Set<string>();
+    if (taskId) {
+      if (devMode && this.devStore) {
+        for (const a of this.devStore.taskAttachments.get(taskId) || []) {
+          if (!a.deletedAt) {
+            if (a.id) existingOnTaskIds.add(a.id);
+            if (a.storageKey) existingOnTaskKeys.add(a.storageKey);
+          }
+        }
+      } else if (typeof (this.prisma as any).taskAttachment?.findMany === 'function') {
+        const existing = await this.prisma.taskAttachment
+          .findMany({ where: { taskId, workspaceId, deletedAt: null }, select: { id: true, storageKey: true } })
+          .catch(() => []);
+        for (const a of existing) {
+          if (a.id) existingOnTaskIds.add(a.id);
+          if (a.storageKey) existingOnTaskKeys.add(a.storageKey);
+        }
+      }
+    }
+
+    try {
+      for (const att of attachments) {
+        if (taskId && att.id) {
+          if (existingOnTaskIds.has(att.id)) {
+            continue;
+          }
+          throw new ForbiddenException({
+            code: 'STORAGE_KEY_FORBIDDEN',
+            message: 'Referenced attachment ID does not belong to this task.',
+          });
+        }
+        if (taskId && att.storageKey && !att.contentBase64 && existingOnTaskKeys.has(att.storageKey)) {
+          continue;
+        }
+
+        const cleanName = sanitizeOriginalFilename(att.originalFileName || 'attachment.bin', 'attachment.bin');
+        if (isBlockedFilename(cleanName) || isDangerousMimeType(att.mimeType)) {
+          throw new BadRequestException({
+            code: 'DISALLOWED_FILE_TYPE',
+            message: `File "${cleanName}" is blocked by security policy.`,
+          });
+        }
+
+        if (att.contentBase64) {
+          if (!this.platformStorage) {
+            throw storageProviderUnavailable();
+          }
+          const uploaded = await this.platformStorage.uploadFile({
+            workspaceId,
+            ownerUserId: userId,
+            entityType: 'TASK_ATTACHMENT',
+            entityId: taskId || null,
+            originalFileName: cleanName,
+            mimeType: att.mimeType,
+            contentBase64: att.contentBase64,
+            visibility: att.visibility || 'INTERNAL_ONLY',
+            isPrivate: true,
+          });
+          newlyUploadedObjects.push({
+            providerKey: uploaded.providerKey,
+            storageKey: uploaded.storageKey,
+            bucketName: uploaded.bucketName,
+            assetId: uploaded.assetId,
+          });
+          preparedRows.push({
+            workspaceId,
+            uploadedBy: userId,
+            originalFileName: uploaded.originalFileName,
+            mimeType: uploaded.mimeType,
+            sizeBytes: uploaded.sizeBytes,
+            storageKey: uploaded.storageKey,
+            storageProvider: uploaded.providerKey,
+            storageBucket: uploaded.bucketName,
+            checksum: uploaded.checksumSha256,
+            visibility: att.visibility || 'INTERNAL_ONLY',
+            visibleClientIds: att.visibleClientIds?.length ? JSON.stringify(att.visibleClientIds) : null,
+            status: 'ATTACHED',
+          });
+          continue;
+        }
+
+        if (!att.assetId && !att.storageKey) {
+          throw new BadRequestException({
+            code: 'ATTACHMENT_CONTENT_OR_ASSET_REQUIRED',
+            message: 'Attach file bytes or reference a valid uploaded workspace asset.',
+          });
+        }
+
+        let normalizedKey: string | undefined;
+        if (att.storageKey) {
+          try {
+            normalizedKey = normalizeAndValidateStorageKey(att.storageKey);
+          } catch {
+            throw new ForbiddenException({
+              code: 'STORAGE_KEY_FORBIDDEN',
+              message: 'Invalid storage key reference.',
+            });
+          }
+        }
+
+        const verified = await this.verifyExistingAssetOrAttachmentReference({
+          userId,
+          workspaceId,
+          currentTaskId: taskId || null,
+          assetId: att.assetId,
+          storageKey: normalizedKey,
+          devMode,
+        });
+
+        if (verified.consumeGeneralAssetId) {
+          consumedAssetIds.push(verified.consumeGeneralAssetId);
+        }
+
+        preparedRows.push({
+          workspaceId,
+          uploadedBy: userId,
+          originalFileName: verified.originalFileName,
+          mimeType: verified.mimeType,
+          sizeBytes: verified.sizeBytes,
+          storageKey: verified.storageKey,
+          storageProvider: verified.providerKey,
+          storageBucket: verified.bucketName,
+          checksum: verified.checksum,
+          visibility: att.visibility || 'INTERNAL_ONLY',
+          visibleClientIds: att.visibleClientIds?.length ? JSON.stringify(att.visibleClientIds) : null,
+          status: 'ATTACHED',
+        });
+      }
+    } catch (err) {
+      await this.rollbackUploadedAttachments(newlyUploadedObjects);
+      throw err;
+    }
+
+    return { preparedRows, validatedDraftIds, consumedAssetIds, newlyUploadedObjects };
+  }
+
+  private async verifyExistingAssetOrAttachmentReference(params: {
+    userId: string;
+    workspaceId: string;
+    currentTaskId?: string | null;
+    assetId?: string;
+    storageKey?: string;
+    devMode: boolean;
+  }): Promise<{
+    originalFileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    storageKey: string;
+    providerKey: string;
+    bucketName: string | null;
+    checksum: string | null;
+    consumeGeneralAssetId?: string;
+  }> {
+    const { userId, workspaceId, currentTaskId, assetId, storageKey, devMode } = params;
+
+    let asset: any = null;
+    if (devMode && this.devStore) {
+      if (assetId) {
+        const hit = this.devStore.storedFileAssets.get(assetId);
+        if (hit && !hit.deletedAt) asset = hit;
+      } else if (storageKey) {
+        for (const a of this.devStore.storedFileAssets.values()) {
+          if (!a.deletedAt && a.storageKey === storageKey && a.workspaceId === workspaceId) {
+            asset = a;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!asset && !devMode && typeof (this.prisma as any).storedFileAsset?.findFirst === 'function') {
+      asset = await (this.prisma as any).storedFileAsset
+        .findFirst({
+          where: assetId
+            ? { id: assetId, deletedAt: null }
+            : { workspaceId, storageKey, deletedAt: null },
+        })
+        .catch(() => null);
+    }
+
+    if (asset) {
+      if (asset.workspaceId !== workspaceId) {
+        throw new ForbiddenException({
+          code: 'STORAGE_KEY_FORBIDDEN',
+          message: 'Storage object belongs to a different workspace.',
+        });
+      }
+      if (asset.expiresAt && new Date(asset.expiresAt).getTime() <= Date.now()) {
+        throw new ForbiddenException({
+          code: 'FILE_ASSET_EXPIRED',
+          message: 'Referenced file upload has expired.',
+        });
+      }
+      if (isBlockedFilename(asset.originalFileName) || isDangerousMimeType(asset.mimeType)) {
+        throw new BadRequestException({
+          code: 'DISALLOWED_FILE_TYPE',
+          message: 'Referenced file type is blocked by security policy.',
+        });
+      }
+
+      const kind = String(asset.entityType || '').toUpperCase();
+      if (FORBIDDEN_TASK_LINK_ENTITY_TYPES.has(kind)) {
+        throw new ForbiddenException({
+          code: 'STORAGE_KEY_FORBIDDEN',
+          message: 'Protected HR, payroll, attendance, billing, or export files cannot be linked to tasks.',
+        });
+      }
+
+      let consumeGeneralAssetId: string | undefined;
+      if (kind === 'GENERAL' || kind === 'ATTENDANCE_CORRECTION_PROOF') {
+        if (asset.ownerUserId !== userId) {
+          throw new ForbiddenException({
+            code: 'STORAGE_KEY_FORBIDDEN',
+            message: 'You cannot link another user’s private uploaded draft.',
+          });
+        }
+        // Check if this draft was already attached to an existing task
+        if (!devMode && typeof (this.prisma as any).taskAttachment?.findFirst === 'function') {
+          const existingLink = await this.prisma.taskAttachment
+            .findFirst({ where: { workspaceId, storageKey: asset.storageKey, deletedAt: null }, select: { taskId: true } })
+            .catch(() => null);
+          if (existingLink && existingLink.taskId !== currentTaskId) {
+            await this.resolveExistingTaskAttachmentAuthorization(userId, workspaceId, existingLink.taskId, currentTaskId);
+          }
+        }
+        if (kind === 'GENERAL') {
+          consumeGeneralAssetId = asset.id;
+        }
+      } else if (kind === 'TASK_ATTACHMENT' || kind === 'TASK_PROOF' || kind === 'COMMENT_ATTACHMENT') {
+        let linkedTaskId = asset.entityId || null;
+        if (!devMode && typeof (this.prisma as any).taskAttachment?.findFirst === 'function') {
+          const attRow = await this.prisma.taskAttachment
+            .findFirst({ where: { workspaceId, storageKey: asset.storageKey, deletedAt: null }, select: { taskId: true } })
+            .catch(() => null);
+          if (attRow?.taskId) linkedTaskId = attRow.taskId;
+        }
+        await this.resolveExistingTaskAttachmentAuthorization(userId, workspaceId, linkedTaskId, currentTaskId);
+      } else if (kind === 'PROJECT_ATTACHMENT') {
+        let projectId = asset.entityId || null;
+        if (!projectId && !devMode && typeof (this.prisma as any).projectAttachment?.findFirst === 'function') {
+          const pRow = await this.prisma.projectAttachment
+            .findFirst({ where: { workspaceId, storageKey: asset.storageKey, deletedAt: null }, select: { projectId: true } })
+            .catch(() => null);
+          projectId = pRow?.projectId || null;
+        }
+        if (!projectId || !this.projectAccess) {
+          throw new ForbiddenException({ code: 'STORAGE_KEY_FORBIDDEN', message: 'Project attachment access denied.' });
+        }
+        await this.projectAccess.assertProjectAction(userId, projectId, 'view');
+      } else {
+        throw new ForbiddenException({
+          code: 'STORAGE_KEY_FORBIDDEN',
+          message: 'Referenced file asset cannot be linked to tasks.',
+        });
+      }
+
+      const verifiedSize = Number(asset.sizeBytes || 0);
+      if (!consumeGeneralAssetId && verifiedSize > 0) {
+        await this.entitlements?.assertStorage(workspaceId, verifiedSize);
+      }
+
+      return {
+        originalFileName: sanitizeOriginalFilename(asset.originalFileName, 'attachment.bin'),
+        mimeType: asset.mimeType || 'application/octet-stream',
+        sizeBytes: verifiedSize,
+        storageKey: asset.storageKey,
+        providerKey: asset.providerKey || 'LOCAL_STORAGE',
+        bucketName: asset.bucketName || null,
+        checksum: asset.checksum || null,
+        consumeGeneralAssetId,
+      };
+    }
+
+    // Fallback check against already-authorized TaskAttachment in this workspace (e.g. legacy historical attachment copy)
+    if (storageKey) {
+      let existingAtt: any = null;
+      if (devMode && this.devStore) {
+        for (const list of this.devStore.taskAttachments.values()) {
+          const found = list.find((a) => !a.deletedAt && a.workspaceId === workspaceId && a.storageKey === storageKey);
+          if (found) {
+            existingAtt = found;
+            break;
+          }
+        }
+      } else if (typeof (this.prisma as any).taskAttachment?.findFirst === 'function') {
+        existingAtt = await this.prisma.taskAttachment
+          .findFirst({ where: { workspaceId, storageKey, deletedAt: null } })
+          .catch(() => null);
+      }
+
+      if (existingAtt) {
+        await this.resolveExistingTaskAttachmentAuthorization(userId, workspaceId, existingAtt.taskId, currentTaskId);
+        const verifiedSize = Number(existingAtt.sizeBytes || 0);
+        if (verifiedSize > 0) {
+          await this.entitlements?.assertStorage(workspaceId, verifiedSize);
+        }
+        return {
+          originalFileName: sanitizeOriginalFilename(existingAtt.originalFileName, 'attachment.bin'),
+          mimeType: existingAtt.mimeType || 'application/octet-stream',
+          sizeBytes: verifiedSize,
+          storageKey: existingAtt.storageKey,
+          providerKey: existingAtt.storageProvider || 'LOCAL_STORAGE',
+          bucketName: existingAtt.storageBucket || null,
+          checksum: existingAtt.checksum || null,
+        };
+      }
+    }
+
+    throw new ForbiddenException({
+      code: 'STORAGE_KEY_FORBIDDEN',
+      message: 'Storage object does not exist or does not belong to an accessible resource in this workspace.',
+    });
   }
 
   async uploadTaskAttachmentBinary(
@@ -9003,23 +10440,23 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         message: 'Uploaded file is empty.',
       });
     }
-    if (file.buffer.byteLength > this.maxAttachmentBytes) {
-      throw new BadRequestException({
-        code: 'ATTACHMENT_TOO_LARGE',
-        message: 'Attachment exceeds the 25 MB maximum upload size limit.',
-      });
-    }
+    const inspected = inspectAndValidateUpload({
+      originalFileName: file.originalname || 'attachment.bin',
+      mimeType: file.mimetype || 'application/octet-stream',
+      buffer: file.buffer,
+      maxBytes: this.maxAttachmentBytes,
+    });
     return this.createTaskAttachment(
       userId,
       taskId,
       {
-        originalFileName: file.originalname || 'attachment.bin',
-        mimeType: file.mimetype || 'application/octet-stream',
-        sizeBytes: file.buffer.byteLength,
+        originalFileName: inspected.cleanFileName,
+        mimeType: inspected.verifiedMimeType,
+        sizeBytes: inspected.sizeBytes,
         visibility: opts?.visibility || 'INTERNAL_ONLY',
         visibleClientIds: opts?.visibleClientIds,
       },
-      file.buffer,
+      inspected.buffer,
       opts?.status,
     );
   }
@@ -9031,13 +10468,6 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     binaryBuffer?: Buffer,
     status: 'ATTACHED' | 'REVIEW' = 'ATTACHED',
   ) {
-    if (dto.sizeBytes > this.maxAttachmentBytes) {
-      throw new BadRequestException({
-        code: 'ATTACHMENT_TOO_LARGE',
-        message: 'Attachment exceeds the 25 MB maximum upload size limit.',
-      });
-    }
-
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
       if (devTask.deletedAt) {
@@ -9052,67 +10482,77 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       if (devTask.projectId && this.projectAccess) {
         await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'manage_files');
       }
-      let persisted: {
-        providerKey?: string;
-        bucketName?: string | null;
+
+      let resolvedMeta: {
+        originalFileName: string;
+        mimeType: string;
+        sizeBytes: number;
         storageKey: string;
-        sizeBytes?: number;
-        checksumSha256?: string;
+        providerKey: string;
+        bucketName: string | null;
+        checksum: string | null;
+        consumeGeneralAssetId?: string;
+        assetId?: string;
       };
-      if (this.platformStorage && (binaryBuffer?.byteLength || dto.contentBase64)) {
+
+      if (binaryBuffer?.byteLength || dto.contentBase64) {
+        if (!this.platformStorage) {
+          throw storageProviderUnavailable();
+        }
+        const inspected = inspectAndValidateUpload({
+          originalFileName: dto.originalFileName,
+          mimeType: dto.mimeType,
+          buffer: binaryBuffer,
+          contentBase64: dto.contentBase64,
+          maxBytes: this.maxAttachmentBytes,
+        });
         const uploaded = await this.platformStorage.uploadFile({
           workspaceId: devTask.workspaceId,
           ownerUserId: userId,
           entityType: 'TASK_ATTACHMENT',
           entityId: taskId,
-          originalFileName: dto.originalFileName,
-          mimeType: dto.mimeType,
-          buffer: binaryBuffer,
-          contentBase64: dto.contentBase64,
+          originalFileName: inspected.cleanFileName,
+          mimeType: inspected.verifiedMimeType,
+          buffer: inspected.buffer,
           visibility: dto.visibility || 'INTERNAL_ONLY',
           isPrivate: true,
         });
-        persisted = {
+        resolvedMeta = {
+          originalFileName: uploaded.originalFileName,
+          mimeType: uploaded.mimeType,
+          sizeBytes: uploaded.sizeBytes,
+          storageKey: uploaded.storageKey,
           providerKey: uploaded.providerKey,
           bucketName: uploaded.bucketName,
-          storageKey: uploaded.storageKey,
-          sizeBytes: uploaded.sizeBytes,
-          checksumSha256: uploaded.checksumSha256,
+          checksum: uploaded.checksumSha256,
+          assetId: uploaded.assetId,
         };
       } else {
-        persisted = this.metadataOnlyAttachmentKey(
-          taskId,
-          dto.originalFileName,
-          binaryBuffer,
-          dto.contentBase64,
-        );
+        if (!dto.assetId && !dto.storageKey) {
+          throw storageProviderUnavailable();
+        }
+        let normalizedKey: string | undefined;
+        if (dto.storageKey) {
+          try {
+            normalizedKey = normalizeAndValidateStorageKey(dto.storageKey);
+          } catch {
+            throw new ForbiddenException({ code: 'STORAGE_KEY_FORBIDDEN', message: 'Invalid storage key reference.' });
+          }
+        }
+        resolvedMeta = await this.verifyExistingAssetOrAttachmentReference({
+          userId,
+          workspaceId: devTask.workspaceId,
+          currentTaskId: taskId,
+          assetId: dto.assetId,
+          storageKey: normalizedKey,
+          devMode: true,
+        });
       }
-      let verifiedStorageKey = persisted.storageKey;
-      if (!persisted.checksumSha256 && dto.storageKey) {
-        const candidateKey = String(dto.storageKey);
-        if (candidateKey.includes('..') || candidateKey.startsWith('/')) {
-          throw new ForbiddenException({ code: 'STORAGE_KEY_FORBIDDEN', message: 'Invalid storage key reference.' });
-        }
-        const ownedPrefix =
-          candidateKey.startsWith(`tasks/${taskId}/`) ||
-          candidateKey.startsWith(`uploads/${devTask.workspaceId}/`) ||
-          candidateKey.startsWith(`workspaces/${devTask.workspaceId}/`);
-        let ownedObject = false;
-        if (!ownedPrefix && typeof (this.prisma as any).storageObject?.findFirst === 'function') {
-          const hit = await (this.prisma as any).storageObject
-            .findFirst({ where: { storageKey: candidateKey, workspaceId: devTask.workspaceId }, select: { id: true } })
-            .catch(() => null);
-          ownedObject = Boolean(hit);
-        }
-        if (!ownedPrefix && !ownedObject) {
-          throw new ForbiddenException({
-            code: 'STORAGE_KEY_FORBIDDEN',
-            message: 'Storage object does not belong to this workspace or task.',
-          });
-        }
-        verifiedStorageKey = candidateKey;
+
+      if (resolvedMeta.consumeGeneralAssetId) {
+        await this.consumePendingAssetsForTask(devTask.workspaceId, taskId, [resolvedMeta.consumeGeneralAssetId]);
       }
-      const finalStorageKey = verifiedStorageKey;
+
       const member = this.devStore.getWorkspaceMembers(devTask.workspaceId).find((m) => m.userId === userId);
       const attId = this.devStore.nextId('tatt');
       const attachment = {
@@ -9121,13 +10561,13 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         taskId,
         uploadedBy: userId,
         uploader: member?.user || { id: userId, displayName: 'Member', avatarUrl: null },
-        originalFileName: dto.originalFileName,
-        mimeType: dto.mimeType,
-        sizeBytes: persisted.sizeBytes || dto.sizeBytes,
-        storageKey: finalStorageKey,
-        storageProvider: persisted.providerKey || 'LOCAL_STORAGE',
-        storageBucket: persisted.bucketName || null,
-        checksum: persisted.checksumSha256 || dto.checksumSha256 || null,
+        originalFileName: resolvedMeta.originalFileName,
+        mimeType: resolvedMeta.mimeType,
+        sizeBytes: resolvedMeta.sizeBytes,
+        storageKey: resolvedMeta.storageKey,
+        storageProvider: resolvedMeta.providerKey,
+        storageBucket: resolvedMeta.bucketName,
+        checksum: resolvedMeta.checksum,
         downloadUrl: `/api/v1/attachments/${attId}/download`,
         visibility: dto.visibility || 'INTERNAL_ONLY',
         visibleClientIds: dto.visibleClientIds?.length ? JSON.stringify(dto.visibleClientIds) : null,
@@ -9139,7 +10579,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       this.devStore.taskAttachments.set(taskId, [attachment, ...existing]);
       devTask.version = (devTask.version || 1) + 1;
       this.recordDevActivity(devTask.workspaceId, taskId, userId, 'task.attachment.added', {
-        newValue: dto.originalFileName,
+        newValue: resolvedMeta.originalFileName,
       });
       await this.emitTaskEvent('task.updated', devTask.workspaceId, userId, taskId, devTask.version, {
         changedFields: ['attachments'],
@@ -9176,89 +10616,115 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'manage_files');
     }
 
-    await this.entitlements?.assertStorage(task.workspaceId, binaryBuffer?.byteLength || dto.sizeBytes || 0);
-    let persisted: {
-      providerKey?: string;
-      bucketName?: string | null;
+    let resolvedMeta: {
+      originalFileName: string;
+      mimeType: string;
+      sizeBytes: number;
       storageKey: string;
-      sizeBytes?: number;
-      checksumSha256?: string;
+      providerKey: string;
+      bucketName: string | null;
+      checksum: string | null;
+      consumeGeneralAssetId?: string;
+      assetId?: string;
     };
-    if (this.platformStorage && (binaryBuffer?.byteLength || dto.contentBase64)) {
+
+    if (binaryBuffer?.byteLength || dto.contentBase64) {
+      if (!this.platformStorage) {
+        throw storageProviderUnavailable();
+      }
+      const inspected = inspectAndValidateUpload({
+        originalFileName: dto.originalFileName,
+        mimeType: dto.mimeType,
+        buffer: binaryBuffer,
+        contentBase64: dto.contentBase64,
+        maxBytes: this.maxAttachmentBytes,
+      });
       const uploaded = await this.platformStorage.uploadFile({
         workspaceId: task.workspaceId,
         ownerUserId: userId,
         entityType: 'TASK_ATTACHMENT',
         entityId: taskId,
-        originalFileName: dto.originalFileName,
-        mimeType: dto.mimeType,
-        buffer: binaryBuffer,
-        contentBase64: dto.contentBase64,
+        originalFileName: inspected.cleanFileName,
+        mimeType: inspected.verifiedMimeType,
+        buffer: inspected.buffer,
         visibility: dto.visibility || 'INTERNAL_ONLY',
         isPrivate: true,
       });
-      persisted = {
+      resolvedMeta = {
+        originalFileName: uploaded.originalFileName,
+        mimeType: uploaded.mimeType,
+        sizeBytes: uploaded.sizeBytes,
+        storageKey: uploaded.storageKey,
         providerKey: uploaded.providerKey,
         bucketName: uploaded.bucketName,
-        storageKey: uploaded.storageKey,
-        sizeBytes: uploaded.sizeBytes,
-        checksumSha256: uploaded.checksumSha256,
+        checksum: uploaded.checksumSha256,
+        assetId: uploaded.assetId,
       };
     } else {
-      persisted = this.metadataOnlyAttachmentKey(
-        taskId,
-        dto.originalFileName,
-        binaryBuffer,
-        dto.contentBase64,
-      );
-    }
-    let verifiedStorageKey = persisted.storageKey;
-    if (!persisted.checksumSha256 && dto.storageKey) {
-      const candidateKey = String(dto.storageKey);
-      if (candidateKey.includes('..') || candidateKey.startsWith('/')) {
-        throw new ForbiddenException({ code: 'STORAGE_KEY_FORBIDDEN', message: 'Invalid storage key reference.' });
-      }
-      const ownedPrefix =
-        candidateKey.startsWith(`tasks/${taskId}/`) ||
-        candidateKey.startsWith(`uploads/${task.workspaceId}/`) ||
-        candidateKey.startsWith(`workspaces/${task.workspaceId}/`);
-      let ownedObject = false;
-      if (!ownedPrefix && typeof (this.prisma as any).storageObject?.findFirst === 'function') {
-        const hit = await (this.prisma as any).storageObject
-          .findFirst({ where: { storageKey: candidateKey, workspaceId: task.workspaceId }, select: { id: true } })
-          .catch(() => null);
-        ownedObject = Boolean(hit);
-      }
-      if (!ownedPrefix && !ownedObject) {
-        throw new ForbiddenException({
-          code: 'STORAGE_KEY_FORBIDDEN',
-          message: 'Storage object does not belong to this workspace or task.',
+      if (!dto.assetId && !dto.storageKey) {
+        throw new BadRequestException({
+          code: 'ATTACHMENT_CONTENT_OR_ASSET_REQUIRED',
+          message: 'Attach file bytes or reference a valid uploaded workspace asset.',
         });
       }
-      verifiedStorageKey = candidateKey;
-    }
-    const finalStorageKey = verifiedStorageKey;
-
-    const created = await this.prisma.taskAttachment.create({
-      data: {
-        status,
+      let normalizedKey: string | undefined;
+      if (dto.storageKey) {
+        try {
+          normalizedKey = normalizeAndValidateStorageKey(dto.storageKey);
+        } catch {
+          throw new ForbiddenException({ code: 'STORAGE_KEY_FORBIDDEN', message: 'Invalid storage key reference.' });
+        }
+      }
+      resolvedMeta = await this.verifyExistingAssetOrAttachmentReference({
+        userId,
         workspaceId: task.workspaceId,
-        taskId,
-        uploadedBy: userId,
-        originalFileName: dto.originalFileName,
-        mimeType: dto.mimeType,
-        sizeBytes: persisted.sizeBytes || dto.sizeBytes,
-        storageKey: finalStorageKey,
-        storageProvider: persisted.providerKey || 'LOCAL_STORAGE',
-        storageBucket: persisted.bucketName || null,
-        checksum: persisted.checksumSha256 || dto.checksumSha256 || null,
-        visibility: dto.visibility || 'INTERNAL_ONLY',
-        visibleClientIds: dto.visibleClientIds?.length ? JSON.stringify(dto.visibleClientIds) : null,
-      },
-      include: {
-        uploader: { select: { id: true, displayName: true, avatarUrl: true } },
-      },
-    });
+        currentTaskId: taskId,
+        assetId: dto.assetId,
+        storageKey: normalizedKey,
+        devMode: false,
+      });
+    }
+
+    let created: any;
+    try {
+      created = await this.prisma.taskAttachment.create({
+        data: {
+          status,
+          workspaceId: task.workspaceId,
+          taskId,
+          uploadedBy: userId,
+          originalFileName: resolvedMeta.originalFileName,
+          mimeType: resolvedMeta.mimeType,
+          sizeBytes: resolvedMeta.sizeBytes,
+          storageKey: resolvedMeta.storageKey,
+          storageProvider: resolvedMeta.providerKey,
+          storageBucket: resolvedMeta.bucketName,
+          checksum: resolvedMeta.checksum,
+          visibility: dto.visibility || 'INTERNAL_ONLY',
+          visibleClientIds: dto.visibleClientIds?.length ? JSON.stringify(dto.visibleClientIds) : null,
+        },
+        include: {
+          uploader: { select: { id: true, displayName: true, avatarUrl: true } },
+        },
+      });
+    } catch (err) {
+      if (resolvedMeta.assetId) {
+        await this.rollbackUploadedAttachments([
+          {
+            providerKey: resolvedMeta.providerKey,
+            storageKey: resolvedMeta.storageKey,
+            bucketName: resolvedMeta.bucketName,
+            assetId: resolvedMeta.assetId,
+          },
+        ]);
+      }
+      throw err;
+    }
+
+    if (resolvedMeta.consumeGeneralAssetId) {
+      await this.consumePendingAssetsForTask(task.workspaceId, taskId, [resolvedMeta.consumeGeneralAssetId]);
+    }
+
     await this.emitTaskEvent('task.updated', task.workspaceId, userId, taskId, 1, {
       changedFields: ['attachments'],
     });
@@ -9345,15 +10811,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         })
         .catch(() => null);
     }
-    if (!buffer) {
-      const candidatePath = path.resolve(this.uploadsRoot, storageKey.replace(/^\/+/, '').replace(/^uploads\//, ''));
-      if (candidatePath.startsWith(this.uploadsRoot + path.sep) && fs.existsSync(candidatePath)) {
-        buffer = fs.readFileSync(candidatePath);
-      } else {
-        const legacyPath = path.resolve(process.cwd(), storageKey);
-        if (legacyPath.startsWith(this.uploadsRoot + path.sep) && fs.existsSync(legacyPath)) {
-          buffer = fs.readFileSync(legacyPath);
+    if (!buffer && storageKey) {
+      try {
+        const cleanedKey = normalizeAndValidateStorageKey(storageKey).replace(/^uploads\//, '');
+        const candidatePath = resolveContainedStoragePath(this.uploadsRoot, cleanedKey);
+        if (fs.existsSync(candidatePath)) {
+          buffer = fs.readFileSync(candidatePath);
         }
+      } catch {
+        buffer = null;
       }
     }
 
@@ -9409,6 +10875,34 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       where: { id: attachmentId },
       data: { deletedAt: new Date() },
     });
+    if (
+      attachment.storageKey &&
+      typeof (this.prisma as any).taskAttachment?.count === 'function' &&
+      typeof (this.prisma as any).storedFileAsset?.updateMany === 'function'
+    ) {
+      const remainingRefs = await this.prisma.taskAttachment
+        .count({
+          where: {
+            workspaceId: attachment.workspaceId,
+            storageKey: attachment.storageKey,
+            deletedAt: null,
+          },
+        })
+        .catch(() => 1);
+      if (remainingRefs === 0) {
+        await (this.prisma as any).storedFileAsset
+          .updateMany({
+            where: {
+              workspaceId: attachment.workspaceId,
+              storageKey: attachment.storageKey,
+              entityType: 'TASK_ATTACHMENT',
+              deletedAt: null,
+            },
+            data: { deletedAt: new Date() },
+          })
+          .catch(() => undefined);
+      }
+    }
     return { success: true };
   }
 }

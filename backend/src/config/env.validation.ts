@@ -49,6 +49,26 @@ export class EnvironmentVariables {
   API_VERSION: string = 'v1';
 
   @IsString()
+  @IsOptional()
+  APP_VERSION?: string;
+
+  @IsString()
+  @IsOptional()
+  RELEASE_VERSION?: string;
+
+  @IsString()
+  @IsOptional()
+  APP_COMMIT_SHA?: string;
+
+  @IsString()
+  @IsOptional()
+  APP_BUILD_TIME?: string;
+
+  @IsString()
+  @IsOptional()
+  RELEASE_STAGE?: string;
+
+  @IsString()
   @IsNotEmpty()
   CORS_ALLOWED_ORIGINS: string = 'http://localhost:3000';
 
@@ -220,12 +240,12 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
-  OTP_HASH_SECRET: string = 'default_insecure_otp_secret_for_dev_min32chars';
+  OTP_HASH_SECRET?: string;
 
   // --- Phase 2: Authentication & Sessions ---
   @IsString()
   @IsOptional()
-  AUTH_ACCESS_TOKEN_SECRET: string = 'default_insecure_jwt_secret_for_dev_min32chars';
+  AUTH_ACCESS_TOKEN_SECRET?: string;
 
   @IsInt()
   @Min(60)
@@ -396,10 +416,42 @@ export class EnvironmentVariables {
   @IsOptional()
   INTELLIX_WEBHOOK_URL_KEY?: string;
 
+  @IsString()
+  @IsOptional()
+  EMAIL_WEBHOOK_SIGNING_SECRET?: string;
+
   /** Express "trust proxy" value (e.g. "1"). Required behind a proxy for correct per-IP limits. */
   @IsString()
   @IsOptional()
   TRUST_PROXY?: string;
+
+  @IsInt()
+  @Min(2)
+  @Max(100)
+  @IsOptional()
+  DB_POOL_SIZE?: number;
+
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  @IsOptional()
+  DB_POOL_TIMEOUT_SECONDS?: number;
+
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  @IsOptional()
+  DB_CONNECT_TIMEOUT_SECONDS?: number;
+
+  @IsInt()
+  @Min(1000)
+  @Max(300000)
+  @IsOptional()
+  DB_STATEMENT_TIMEOUT_MS?: number;
+
+  @IsString()
+  @IsOptional()
+  REDIS_REQUIRED?: string;
 }
 
 export function validateEnvironment(config: Record<string, unknown>) {
@@ -421,10 +473,10 @@ export function validateEnvironment(config: Record<string, unknown>) {
 
     throw new Error(
       `\n=======================================================\n` +
-        `CONFIG VALIDATION ERROR: Invalid environment variables!\n` +
-        `=======================================================\n` +
-        `${errorDetails}\n` +
-        `Please verify your .env file or environment definitions.\n`,
+      `CONFIG VALIDATION ERROR: Invalid environment variables!\n` +
+      `=======================================================\n` +
+      `${errorDetails}\n` +
+      `Please verify your .env file or environment definitions.\n`,
     );
   }
 
@@ -466,10 +518,46 @@ export function validateEnvironment(config: Record<string, unknown>) {
         'SECURITY INVARIANT VIOLATION: DEFAULT_TEST_OTP must not be set outside local development.',
       );
     }
-    if (validatedConfig.CORS_ALLOWED_ORIGINS.split(',').some((o) => o.trim() === '*')) {
+    if (
+      validatedConfig.AUTH_ACCESS_TOKEN_SECRET ===
+      'dev_test_jwt_access_token_secret_strictly_32_chars'
+    ) {
       throw new Error(
-        'SECURITY INVARIANT VIOLATION: CORS_ALLOWED_ORIGINS must list explicit origins because requests carry credentials.',
+        'SECURITY INVARIANT VIOLATION: Production and staging cannot use development fallback AUTH_ACCESS_TOKEN_SECRET.',
       );
+    }
+    if (
+      validatedConfig.CORS_ALLOWED_ORIGINS.split(',').some((o) => {
+        const t = o.trim();
+        return t === '*' || t.includes('*');
+      })
+    ) {
+      throw new Error(
+        'SECURITY INVARIANT VIOLATION: CORS_ALLOWED_ORIGINS must list explicit origins without wildcards because requests carry credentials.',
+      );
+    }
+    if (config.CORS_ALLOWED_ORIGINS !== undefined) {
+      const explicitRaw = String(config.CORS_ALLOWED_ORIGINS).trim();
+      const origins = explicitRaw
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean);
+      if (origins.length === 0) {
+        throw new Error(
+          'SECURITY INVARIANT VIOLATION: CORS_ALLOWED_ORIGINS cannot be empty when explicitly configured in production or staging.',
+        );
+      }
+      for (const origin of origins) {
+        let parsed: URL;
+        try {
+          parsed = new URL(origin);
+        } catch {
+          throw new Error(`SECURITY INVARIANT VIOLATION: Invalid CORS origin "${origin}".`);
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throw new Error(`SECURITY INVARIANT VIOLATION: Invalid CORS origin protocol "${origin}".`);
+        }
+      }
     }
   }
 

@@ -101,10 +101,15 @@ export class AttendanceCommandCenterService implements OnModuleInit {
     const entry = this.memoryEpochs.get(workspaceId) || { epoch: 1, cachedPayloads: new Map() };
     entry.epoch += 1;
     entry.cachedPayloads.clear();
-    this.memoryEpochs.set(workspaceId, entry);
     if (this.redis) {
-      await this.redis.set(`att:cc:epoch:${workspaceId}`, String(entry.epoch), 3600).catch(() => false);
+      const distributedEpoch = await this.redis
+        .incrWithTtl(`att:cc:epoch:${workspaceId}`, 3600)
+        .catch(() => null);
+      if (distributedEpoch !== null) {
+        entry.epoch = Math.max(entry.epoch, distributedEpoch);
+      }
     }
+    this.memoryEpochs.set(workspaceId, entry);
   }
 
   private async getWorkspaceEpoch(workspaceId: string): Promise<number> {

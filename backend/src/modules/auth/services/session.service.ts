@@ -1,5 +1,6 @@
 import { forwardRef, Inject, Injectable, UnauthorizedException, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { resolveJwtAccessSecret } from '../../../config/jwt-secret.util';
 import { JwtService } from '@nestjs/jwt';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
@@ -66,10 +67,7 @@ export class SessionService {
     private readonly notificationDevices?: NotificationDeviceService,
     @Optional() @Inject(PlatformSettingsService) private readonly settings?: PlatformSettingsService,
   ) {
-    this.jwtSecret = this.configService.get<string>(
-      'auth.jwtSecret',
-      'dev_test_jwt_access_token_secret_strictly_32_chars',
-    );
+    this.jwtSecret = resolveJwtAccessSecret(this.configService);
     this.accessTtlSeconds = this.configService.get<number>('auth.jwtTtlSeconds', 900);
     this.refreshTtlSeconds = this.configService.get<number>('auth.refreshTokenTtlSeconds', 2592000);
     this.shortRefreshTtlSeconds = this.configService.get<number>(
@@ -350,8 +348,12 @@ export class SessionService {
     }
 
     // Verify user account status
-    if (session.user.status !== 'ACTIVE') {
-      throw new UnauthorizedException(`Account is ${session.user.status}.`);
+    if (session.user.deletedAt || session.user.status !== 'ACTIVE') {
+      throw new UnauthorizedException(
+        session.user.deletedAt
+          ? 'Account is inactive or has been removed.'
+          : `Account is ${session.user.status}.`,
+      );
     }
 
     const rt = await this.runtimeTtls();

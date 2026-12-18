@@ -12,7 +12,6 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {generateUuidV4} from '../../../infrastructure/offline/outboxQueue';
 import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
@@ -33,6 +32,7 @@ import {Text} from '../../../design/components/Text';
 import {Toast} from '../../../design/components/Toast';
 import {radius, spacing, useTheme} from '../../../design/theme';
 import {triggerHaptic} from '../../../infrastructure/haptics/hapticsAdapter';
+import {generateUuidV4} from '../../../infrastructure/offline/outboxQueue';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {realtimeClient, useRealtimeEventSubscription, type RealtimeDomainEvent} from '../../../infrastructure/realtime';
 import type {TasksStackParamList} from '../../../navigation/types';

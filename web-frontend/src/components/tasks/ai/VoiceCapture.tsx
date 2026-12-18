@@ -13,6 +13,7 @@ import {
   pushLevel,
 } from '@/lib/tasks/ai-task-creator';
 import { cn } from '@/lib/utils';
+import { microphoneErrorMessage } from '@/lib/voice/voice-logic';
 import { LiveDictation } from '@/components/voice/LiveDictation';
 import {
   FALLBACK_LANGUAGES,
@@ -226,16 +227,7 @@ export function VoiceCapture({ workspaceId, maxSeconds, maxBytes, disabled, onTr
       startMeters();
     } catch (err) {
       releaseDevices();
-      const name = (err as { name?: string })?.name;
-      setError(
-        name === 'NotAllowedError'
-          ? 'Microphone access was blocked. Allow it in the browser’s site settings, or upload a recording.'
-          : name === 'NotFoundError'
-            ? 'No microphone was found. Connect one or upload a recording.'
-            : name === 'NotReadableError'
-              ? 'The microphone is in use by another app or tab. Close it and try again.'
-              : 'The microphone could not be started. Try again or upload a recording.',
-      );
+      setError(microphoneErrorMessage(err));
       setPhase('idle');
     }
   };

@@ -7,9 +7,11 @@ import { LifecycleStatusBadge, LifecycleSubNav } from '@/components/hrms/Lifecyc
 import { NativeModalDialog } from '@/components/hrms/PayrollSubNav';
 import { hrmsApi } from '@/lib/api/hrms.api';
 import { hrmsLifecycleApi } from '@/lib/api/hrms-lifecycle.api';
+import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
 export default function HrmsOffboardingPage() {
+  const { user } = useAuth();
   const { activeWorkspaceId: wsId, hasPermission } = useWorkspace();
   const canManage = hasPermission('hrms.offboarding.manage');
   const canPayroll = hasPermission('hrms.payroll.prepare') || hasPermission('hrms.payroll.approve');
@@ -122,16 +124,32 @@ export default function HrmsOffboardingPage() {
                     </button>
                   )}
                   {canManage && c.status === 'PENDING_APPROVAL' && (
-                    <button type="button" onClick={() => void hrmsLifecycleApi.decideOffboarding(wsId!, c.id, { decision: 'APPROVE' }).then(load)} className="rounded border border-emerald-300 px-2.5 py-1 text-[11px] text-emerald-700 hover:bg-emerald-50">
-                      Approve exit
-                    </button>
+                    <>
+                      {(!user?.id || (c.initiatedById !== user.id && c.employee?.userId !== user.id)) ? (
+                        <>
+                          <button type="button" onClick={() => void hrmsLifecycleApi.decideOffboarding(wsId!, c.id, { decision: 'APPROVE' }).then(load).catch((e: any) => setError(e?.message || 'Failed to approve exit.'))} className="rounded border border-emerald-300 px-2.5 py-1 text-[11px] text-emerald-700 hover:bg-emerald-50">
+                            Approve exit
+                          </button>
+                          <button type="button" onClick={() => void hrmsLifecycleApi.decideOffboarding(wsId!, c.id, { decision: 'REJECT' }).then(load).catch((e: any) => setError(e?.message || 'Failed to reject exit.'))} className="rounded border border-rose-300 px-2.5 py-1 text-[11px] text-rose-700 hover:bg-rose-50">
+                            Reject
+                          </button>
+                        </>
+                      ) : (
+                        <span className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800">
+                          Awaiting independent checker
+                        </span>
+                      )}
+                      <button type="button" onClick={() => void hrmsLifecycleApi.decideOffboarding(wsId!, c.id, { decision: 'WITHDRAW' }).then(load).catch((e: any) => setError(e?.message || 'Failed to withdraw exit.'))} className="rounded border border-border px-2.5 py-1 text-[11px]">
+                        Withdraw
+                      </button>
+                    </>
                   )}
                   {canManage && c.employee?.userId && (
                     <button type="button" onClick={() => setReassignCase(c)} className="inline-flex items-center gap-1 rounded border border-border px-2.5 py-1 text-[11px] hover:bg-surface-hover">
                       <Repeat className="h-3 w-3" /> Reassign tasks ({c.tasksReassignedCount})
                     </button>
                   )}
-                  {canManage && canPayroll && !c.fnfPayrollRunId && (
+                  {canManage && canPayroll && !c.fnfPayrollRunId && ['CLEARANCE_IN_PROGRESS', 'READY_FOR_FNF', 'NOTICE_PERIOD', 'COMPLETED'].includes(c.status) && (
                     <button
                       type="button"
                       onClick={() =>
@@ -159,7 +177,7 @@ export default function HrmsOffboardingPage() {
                       <FileCheck2 className="h-3 w-3" /> {c.relievingLetterDocId ? 'Regenerate exit letters' : 'Generate relieving & experience PDFs'}
                     </button>
                   )}
-                  {canManage && c.status !== 'COMPLETED' && (
+                  {canManage && ['CLEARANCE_IN_PROGRESS', 'READY_FOR_FNF', 'NOTICE_PERIOD'].includes(c.status) && (
                     <button
                       type="button"
                       onClick={() =>

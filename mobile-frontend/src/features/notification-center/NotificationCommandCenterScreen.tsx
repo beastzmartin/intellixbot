@@ -7,15 +7,19 @@
  * only hides what came back empty. Recharging and the full rule/template editors stay on the web.
  */
 
+import {useNavigation} from '@react-navigation/native';
+import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import React, {useState} from 'react';
 import {StyleSheet, View} from 'react-native';
 
+import {useCapability} from '../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../api/scoped';
 import {SheetModal} from '../../components/forms';
 import {ConfirmActionSheet} from '../../design/components/ActionMenuSheet';
 import {Text} from '../../design/components/Text';
 import {TextField} from '../../design/components/TextField';
 import {spacing} from '../../design/theme';
+import type {MoreStackParamList} from '../../navigation/types';
 import {ActionSheet, Group, Message, Page, Row, RowAction, Skeleton, type SheetItem} from '../account/ui';
 import {useScope} from '../workspaces';
 
@@ -30,6 +34,8 @@ type Pending =
 
 export function NotificationCommandCenterScreen(): React.JSX.Element {
   const scope = useScope();
+  const navigation = useNavigation<NativeStackNavigationProp<MoreStackParamList>>();
+  const canSeeLogs = useCapability('notifications.logs') === 'allowed';
   const overview = useScopedQuery({scope, key: ['ncc', 'overview'], enabled: !scope.isPersonal, load: s => loadOverview(scope, s)});
   const o = overview.data;
   const sections = o ? visibleSections(o) : null;
@@ -152,7 +158,7 @@ export function NotificationCommandCenterScreen(): React.JSX.Element {
             detail={spend?.monthlyBudgetMinor != null ? `Budget ${formatMoney(spend.monthlyBudgetMinor, f.currency)}, ${formatMoney(spend.monthlyRemainingMinor ?? 0, f.currency)} left` : 'No monthly budget'}
             trailing={<Text variant="labelMd">{formatMoney(spend?.monthlyUsedMinor ?? 0, f.currency)}</Text>}
           />
-          <Row label="Wallet runway" detail={f.runway.days == null ? f.runway.basis : `Based on the last 14 days of settled spend`} trailing={<Text variant="labelMd">{f.runway.days == null ? '—' : `${f.runway.days} days`}</Text>} />
+          <Row label="Wallet runway" detail={f.runway.days == null ? f.runway.basis : 'Based on the last 14 days of settled spend'} trailing={<Text variant="labelMd">{f.runway.days == null ? '—' : `${f.runway.days} days`}</Text>} />
           <Row
             label="Paid official messages"
             detail={spend?.paused === true ? spend.pausedReason ?? 'Paused: in-app notifications and your own accounts keep working' : 'On while the wallet and budget allow'}
@@ -225,7 +231,7 @@ export function NotificationCommandCenterScreen(): React.JSX.Element {
       )}
 
       {sections?.failures === true && (
-        <Group title="Recent failures" footer="Retry and the full delivery log are in the Notification Command Center on the web.">
+        <Group title="Recent failures" footer="Open the delivery center to see every delivery and retry failed ones.">
           {failures.data == null ? (
             <Row label={failures.status === 'loading' ? 'Loading…' : 'Could not load failures'} />
           ) : failures.data.items.length === 0 ? (
@@ -233,6 +239,8 @@ export function NotificationCommandCenterScreen(): React.JSX.Element {
           ) : (
             failures.data.items.map(d => <Row key={d.id} label={eventLabel(d.eventKey)} detail={deliveryDetail(d.channel, d.recipientMasked, d.createdAt)} status={{tone: 'danger', label: deliveryErrorLabel(d.errorCode)}} />)
           )}
+          {canSeeLogs && <RowAction label="Open delivery center" onPress={() => navigation.navigate('NotificationDeliveries', {status: 'FAILED'})} />}
+          {canSeeLogs && <RowAction label="Notification analytics" onPress={() => navigation.navigate('NotificationAnalytics')} />}
         </Group>
       )}
 

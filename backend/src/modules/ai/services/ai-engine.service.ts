@@ -21,16 +21,48 @@ import {
 } from '../core/ai.constants';
 import { AiErrorCode, AiException, ProviderError } from '../core/ai-errors';
 import { AI_CONTROL_HOOKS, AiControlHooks, AiRouteHint } from '../core/ai-hooks';
-import { sniffAudioFormat, wavDurationSeconds, whisperLanguage } from '../core/audio';
 import {
-  MODEL_HEALTH_CODES,
-  ModelCircuitBreaker,
+  isPcmCompatibleWav,
+  sniffAudioFormat,
+  wavDurationSeconds,
+  whisperLanguage,
+} from '../core/audio';
+import {
+  ProviderCircuitBreaker,
   TranscriptionBusyError,
   TranscriptionGate,
   applyPaidFallbackPolicy,
   buildVoiceCapabilities,
   type VoiceCapabilities,
 } from '../core/voice-routing';
+import {
+  AiCapability,
+  AiTransportProvider,
+  providerModelId,
+  providerOfModel,
+  UnifiedChatRequest,
+  UnifiedChatResult,
+} from '../core/ai-provider';
+import { AiProviderRegistry } from '../providers/ai-provider.registry';
+import { imageDataUrl, ValidatedImage } from '../core/image';
+import {
+  chooseOutputStrategy,
+  isTruncated,
+  OutputStrategy,
+  outputSupport,
+  providerSchema,
+} from '../core/structured-output';
+import {
+  AGENT_LIMITS,
+  RegisteredTool,
+  boundResult,
+  parseToolArgs,
+  toChatTool,
+  ToolExecutionContext,
+  ToolTimeoutError,
+  withToolTimeout,
+} from '../core/ai-tools';
+import { AiToolRegistryService } from './ai-tool-registry.service';
 import {
   JsonSchema,
   extractJson,
@@ -42,13 +74,14 @@ import { DetectedLanguage, detectLanguage } from '../core/language';
 import {
   estimateAudioCostNanos,
   estimateAudioSeconds,
+  estimateSpeechCostNanos,
   estimateTextCostNanos,
   estimateTokens,
 } from '../core/pricing';
 import { renderTemplate } from '../prompts/prompt-templates';
 import {
+  ChatContentPart,
   ChatMessage,
-  ChatRequest,
   OpenRouterClient,
   ProviderPreferences,
 } from '../openrouter/openrouter.client';
@@ -56,7 +89,7 @@ import { AiCacheService } from './ai-cache.service';
 import { AiCatalogService } from './ai-catalog.service';
 import { AiLedgerService } from './ai-ledger.service';
 import { AiPromptsService } from './ai-prompts.service';
-import { AiSettingsService } from './ai-settings.service';
+import { AiSettingsService, ProviderCredential } from './ai-settings.service';
 
 /** Who is asking. Every AI call runs as a real workspace member, with that member's permissions. */
 export interface AiActor {
@@ -82,6 +115,21 @@ export interface AiResultMeta {
   latencyMs: number;
   inputLanguage: DetectedLanguage;
   keySource: AiKeySource;
+  /** API the answer came through (OPENROUTER or GROQ). */
+  transportProvider: AiTransportProvider;
+  /** Structured requests: the output mode the answering model used (Part 03). */
+  outputStrategy?: OutputStrategy | null;
+  /** Images sent with the request (Part 03). */
+  imageCount?: number;
+  /** Speech synthesis character count when applicable. */
+  speechChars?: number;
+  /** Verified provider timing phases in ms (null when the provider did not report that phase). */
+  timings?: {
+    queueMs: number | null;
+    promptMs: number | null;
+    completionMs: number | null;
+    providerTotalMs: number | null;
+  } | null;
 }
 
 export interface TextRunOptions {
@@ -99,11 +147,59 @@ export interface TextRunOptions {
   model?: string | null;
   /** Cache the result for identical input (default: on when temperature is 0.3 or lower). */
   cache?: boolean;
+  /** Cancels the provider call; a cancelled request is recorded as potentially billed. */
+  signal?: AbortSignal;
+  /**
+   * Validated images (see core/image.ts) sent with the user message. Only verified vision models are used; with
+   * no such model the request is refused (AI_CAPABILITY_UNSUPPORTED), never answered without the images.
+   */
+  images?: ValidatedImage[];
+  /**
+   * WORKSPACE (default): a cached answer may serve anyone in the workspace with the identical input.
+   * USER: only the same person (personal data, images). Requests with images are always USER.
+   */
+  cacheScope?: 'WORKSPACE' | 'USER';
 }
 
 export interface StructuredRunOptions extends TextRunOptions {
   schema: JsonSchema;
   schemaName: string;
+  /**
+   * May a model without JSON modes answer in text from which JSON is extracted and validated? Existing features
+   * keep the previous behaviour (true); features that must not depend on prompt-only formatting pass false, and
+   * models without a verified JSON mode are then skipped.
+   */
+  allowTextExtraction?: boolean;
+}
+
+/** A tool-using request (Part 03): read-only server tools, bounded hops, time and cost. */
+export interface AgentRunOptions {
+  actor: AiActor;
+  feature: string;
+  template: string;
+  variables: Record<string, string | number | null | undefined>;
+  inputText: string;
+  /** Tool names offered; default every tool registered for the feature. */
+  tools?: string[];
+  /** Tool rounds before the model must answer (1–3). */
+  maxHops?: number;
+  temperature?: number;
+  maxOutputTokens?: number;
+  signal?: AbortSignal;
+}
+
+export interface AgentToolTrace {
+  name: string;
+  status: 'OK' | 'DENIED' | 'INVALID_ARGUMENTS' | 'TIMEOUT' | 'FAILED' | 'UNKNOWN_TOOL' | 'BUDGET';
+  truncated: boolean;
+  ms: number;
+}
+
+export interface AgentResult {
+  text: string;
+  hops: number;
+  tools: AgentToolTrace[];
+  meta: AiResultMeta;
 }
 
 export interface TranscribeOptions {
@@ -116,29 +212,95 @@ export interface TranscribeOptions {
   vocabulary?: string | null;
   model?: string | null;
   cache?: boolean;
+  /** Cancels the provider call; a cancelled call is recorded as potentially billed. */
+  signal?: AbortSignal;
+}
+
+interface AudioTextValue {
+  /** Transcript, or the English translation when `translated`. */
+  text: string;
+  language: string | null;
+  /** Language the provider detected in the audio (for translation: the spoken language). */
+  sourceLanguage?: string | null;
+  durationSeconds: number | null;
+  /** Provider timestamps; empty when the provider returns none (never invented). */
+  segments: Array<{ start: number; end: number; text: string }>;
+  translated?: boolean;
+}
+
+export type AudioTextResult = AudioTextValue & { meta: AiResultMeta };
+
+export interface SpeechOptions {
+  actor: AiActor;
+  /** Default "audio.synthesize"; WhatsApp replies use "assistant.whatsapp_voice_reply". */
+  feature?: string;
+  text: string;
+  voice?: string | null;
+  /** ISO-639-1 language of the text; refused when no configured speech model documents it. */
+  language?: string | null;
+  model?: string | null;
+  signal?: AbortSignal;
+}
+
+export interface SpeechResult {
+  audio: Buffer;
+  contentType: string;
+  voice: string;
+  characters: number;
+  meta: AiResultMeta;
+}
+
+/** A model candidate with its transport provider. */
+export interface ChainItem {
+  id: string;
+  row: AiModel | null;
+  provider: AiTransportProvider;
 }
 
 interface Context {
+  workspaceId: string;
   platform: AiPlatformConfig;
   workspace: AiWorkspaceConfig;
+  /** The funding source of this request and the first candidate's key (kept for existing callers). */
   key: { apiKey: string; source: AiKeySource };
-  chain: Array<{ id: string; row: AiModel | null }>;
+  /** One key per provider, all of the same funding source as `key.source`. */
+  credentials: Map<AiTransportProvider, string>;
+  chain: ChainItem[];
   /** Per-feature route from the control center (primary/fallbacks, ceilings, provider rules), if any. */
   route: AiRouteHint | null;
+  /** Fallback authorisation, re-checked before every fallback attempt. */
+  policy: { paidFallback: boolean; crossProvider: boolean };
 }
+
+type CostSource = 'PROVIDER' | 'ESTIMATED' | 'UNKNOWN';
+const COST_RANK: Record<CostSource, number> = { PROVIDER: 0, ESTIMATED: 1, UNKNOWN: 2 };
+const worse = (a: CostSource, b: CostSource): CostSource => (COST_RANK[a] >= COST_RANK[b] ? a : b);
 
 interface CallOutcome<T> {
   value: T;
   model: string;
   provider: string | null;
+  transportProvider: AiTransportProvider;
   generationId: string | null;
+  providerRequestId: string | null;
   promptTokens: number;
   completionTokens: number;
   reasoningTokens: number;
   cachedTokens: number;
   audioSeconds: number;
+  speechChars?: number;
+  timings?: {
+    queueMs: number | null;
+    promptMs: number | null;
+    completionMs: number | null;
+    providerTotalMs: number | null;
+  } | null;
   costNanos: bigint;
-  costSource: 'PROVIDER' | 'ESTIMATED';
+  costSource: CostSource;
+  /** False when the provider reported no usable usage: token counts are then not known. */
+  usageKnown: boolean;
+  /** Upper-bound exposure when the cost cannot be known (counted against budgets, never charged). */
+  uncertainNanos: bigint;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -148,10 +310,22 @@ class InvalidOutputError extends ProviderError {
   constructor(
     message: string,
     readonly spent: CallOutcome<unknown>,
+    code: AiErrorCode = 'AI_INVALID_OUTPUT',
+    fallbackable = true,
   ) {
-    super('AI_INVALID_OUTPUT', message, { retryable: false, fallbackable: true });
+    super(code, message, { retryable: false, fallbackable });
   }
 }
+
+/** Requirements a model must meet for this request; checked against verified catalog capabilities. */
+interface ModelNeeds {
+  images?: number;
+  tools?: boolean;
+  structured?: { schema: JsonSchema; allowText: boolean };
+}
+
+/** Rough input tokens per image for budget reservation (Groq documents 2,048 for qwen3.8-27b, the larger figure). */
+const IMAGE_TOKENS = 2_048;
 const MAX_CHAIN = 4;
 const MAX_BACKOFF_MS = 8_000;
 
@@ -164,8 +338,20 @@ const MAX_BACKOFF_MS = 8_000;
 @Injectable()
 export class AiEngineService {
   private readonly logger = new Logger(AiEngineService.name);
-  private readonly breaker = new ModelCircuitBreaker();
+  private readonly breaker = new ProviderCircuitBreaker();
   private readonly transcriptions = new TranscriptionGate();
+  /** In-flight transcriptions by user + recording, so a duplicate submission joins the running one. */
+  private readonly audioFlights = new Map<string, Promise<AudioTextResult>>();
+
+  /** Read-only operational snapshot of active/failing circuit breakers across providers and scopes. */
+  circuitBreakerSnapshot(now = Date.now()) {
+    return this.breaker.snapshot(now);
+  }
+
+  /** Resets in-memory circuit breakers when an administrator repairs a route, model, or provider credential. */
+  resetCircuit(filter?: { provider?: AiTransportProvider; modelId?: string; scope?: string }): number {
+    return this.breaker.reset(filter);
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -178,7 +364,9 @@ export class AiEngineService {
     private readonly authz: AuthorizationService,
     private readonly entitlements: EntitlementsService,
     private readonly limiter: RateLimiterService,
+    private readonly providers: AiProviderRegistry,
     @Optional() @Inject(AI_CONTROL_HOOKS) private readonly hooks?: AiControlHooks,
+    @Optional() private readonly toolRegistry?: AiToolRegistryService,
   ) {}
 
   // ---- public API ------------------------------------------------------------------------------------------
@@ -195,27 +383,360 @@ export class AiEngineService {
     return { data: r.value, meta: r.meta };
   }
 
-  async transcribe(o: TranscribeOptions): Promise<{
-    text: string;
-    language: string | null;
-    durationSeconds: number | null;
-    meta: AiResultMeta;
-  }> {
+  /**
+   * A question answered with server-owned, read-only tools (Part 03). The model may ask for registered tools of
+   * this feature; the server validates the arguments, re-checks permissions before every execution with the
+   * caller's own identity, bounds each result, and stops after `maxHops` tool rounds (at most 3), at the run
+   * deadline, or when the spend reaches the reservation. Never cached: answers depend on live permissions.
+   */
+  async runAgent(o: AgentRunOptions): Promise<AgentResult> {
+    this.assertFeature(o.feature);
+    const started = Date.now();
+    const registry = this.toolRegistry;
+    const offered: RegisteredTool[] = registry ? registry.forFeature(o.feature, o.tools) : [];
+    if (!offered.length)
+      throw new AiException(
+        'AI_CAPABILITY_UNSUPPORTED',
+        'No lookups are available for this feature.',
+      );
+    const ctx = await this.context(o.actor, o.feature, 'TEXT', 'GENERATE', null, { tools: true });
+    if (!o.inputText.trim())
+      throw new AiException('AI_INVALID_INPUT', 'There is no question to answer.');
+    if (o.inputText.length > Math.min(ctx.platform.maxInputChars, 4_000))
+      throw new AiException('AI_INPUT_TOO_LARGE', 'The question is too long.');
+    await this.rateLimit(o.actor, ctx.platform, o.feature, 'GENERATE', ctx);
+    const template = await this.prompts.resolve(o.template);
+    let rendered: { system: string; user: string };
+    try {
+      rendered = renderTemplate(template, o.variables);
+    } catch (err) {
+      throw new AiException('AI_INVALID_INPUT', (err as Error).message);
+    }
+    const platformMaxHops = Math.max(
+      1,
+      Math.min(AGENT_LIMITS.maxHops, ctx.platform.maxToolHops ?? AGENT_LIMITS.maxHops),
+    );
+    const maxHops = Math.max(1, Math.min(platformMaxHops, o.maxHops ?? platformMaxHops));
+    const maxOutput = Math.min(
+      4_000,
+      ctx.route?.maxOutputTokens ?? Number.MAX_SAFE_INTEGER,
+      o.maxOutputTokens ?? ctx.platform.maxOutputTokens,
+    );
+    const temperature = Math.min(1, Math.max(0, ctx.route?.temperature ?? o.temperature ?? 0.2));
+    const deadlineMs = Math.min(AGENT_LIMITS.maxDeadlineMs, ctx.platform.agentDeadlineMs);
+    const chatTools = offered.map(toChatTool);
+    const inputLanguage = detectLanguage(o.inputText);
+    const base: ChatMessage[] = [];
+    if (rendered.system) base.push({ role: 'system', content: rendered.system });
+    base.push({ role: 'user', content: rendered.user });
+    // Every round re-sends the conversation plus bounded tool results
+    const roundPromptTokens =
+      estimateTokens(`${rendered.system}\n${rendered.user}\n${JSON.stringify(chatTools)}`) +
+      Math.ceil(AGENT_LIMITS.maxTotalResultChars / 4);
+    const perCall = (m: ChainItem) => estimateTextCostNanos(m.row, roundPromptTokens, maxOutput);
+    // The reservation covers every round of the run; the run stops if its spend reaches it
+    const runEstimate = (m: ChainItem) => perCall(m) * BigInt(maxHops + 1);
+    const row = await this.ledger.reserve({
+      workspaceId: o.actor.workspaceId,
+      userId: o.actor.userId,
+      feature: o.feature,
+      operation: 'GENERATE',
+      templateKey: template.key,
+      templateVersion: template.version,
+      requestedModel: ctx.chain[0].id,
+      keySource: ctx.key.source,
+      estimatedCostNanos: ctx.chain.reduce((max, c) => {
+        const e = runEstimate(c);
+        return e > max ? e : max;
+      }, 0n),
+      inputChars: o.inputText.length,
+      inputHash: crypto.createHash('sha256').update(o.inputText).digest('hex'),
+      language: inputLanguage,
+      transportProvider: ctx.chain[0].provider,
+      ...this.limits(ctx, o.feature),
+    });
+
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), deadlineMs);
+    const onCallerAbort = () => deadline.abort();
+    o.signal?.addEventListener('abort', onCallerAbort, { once: true });
+    let traces: AgentToolTrace[] = [];
+    let hopsUsed = 0;
+    try {
+      const outcome = await this.withFallback(
+        row.id,
+        ctx,
+        o.feature,
+        Math.min(ctx.route?.timeoutMs ?? ctx.platform.requestTimeoutMs, deadlineMs),
+        async (model, timeoutMs, apiKey) => {
+          // A fallback model starts the run again from the question; earlier tool results are not reused
+          traces = [];
+          hopsUsed = 0;
+          const transport = this.providers.get(model.provider);
+          const isOpenRouter = model.provider === 'OPENROUTER';
+          const caps = isOpenRouter ? null : this.catalog.capabilities(model.row);
+          const priceKnown = Boolean(model.row) && !this.catalog.isPriceUnknown(model.row);
+          const ceiling = runEstimate(model);
+          const totals = {
+            prompt: 0,
+            completion: 0,
+            reasoning: 0,
+            cached: 0,
+            cost: 0n,
+            uncertain: 0n,
+            source: 'PROVIDER' as CostSource,
+            usageKnown: true,
+            provider: null as string | null,
+            requestId: null as string | null,
+            timings: null as CallOutcome<unknown>['timings'],
+          };
+          const finish = (value: unknown): CallOutcome<unknown> => ({
+            value,
+            model: model.id,
+            provider: totals.provider,
+            transportProvider: model.provider,
+            generationId: null,
+            providerRequestId: totals.requestId,
+            promptTokens: totals.prompt,
+            completionTokens: totals.completion,
+            reasoningTokens: totals.reasoning,
+            cachedTokens: totals.cached,
+            audioSeconds: 0,
+            timings: totals.timings,
+            costNanos: totals.cost,
+            costSource: totals.source,
+            usageKnown: totals.usageKnown,
+            uncertainNanos: totals.uncertain,
+          });
+          const account = (usage: UnifiedChatResult['usage']) => {
+            totals.prompt += usage.promptTokens;
+            totals.completion += usage.completionTokens;
+            totals.reasoning += usage.reasoningTokens;
+            totals.cached += usage.cachedTokens;
+            if (usage.costUsd !== null) totals.cost += usdToNanos(usage.costUsd);
+            else if (!usage.known) {
+              totals.usageKnown = false;
+              totals.uncertain += perCall(model);
+              totals.source = worse(totals.source, 'UNKNOWN');
+            } else if (priceKnown || isOpenRouter) {
+              totals.cost += estimateTextCostNanos(
+                model.row,
+                usage.promptTokens,
+                usage.completionTokens,
+              );
+              totals.source = worse(totals.source, 'ESTIMATED');
+            } else totals.source = worse(totals.source, 'UNKNOWN');
+          };
+          const limit = (message: string) =>
+            new InvalidOutputError(message, finish(null), 'AI_AGENT_LIMIT', false);
+          const messages: ChatMessage[] = [...base];
+          let resultChars = 0;
+          for (let hop = 0; hop <= maxHops; hop++) {
+            if (deadline.signal.aborted)
+              throw limit('The question took too long to answer. Try a narrower question.');
+            const lastRound = hop === maxHops;
+            const req: UnifiedChatRequest = {
+              model: providerModelId(model.id),
+              messages: [...messages],
+              temperature,
+              maxCompletionTokens: model.row?.maxCompletionTokens
+                ? Math.min(maxOutput, model.row.maxCompletionTokens)
+                : maxOutput,
+              routing: isOpenRouter ? this.providerPrefs(ctx, true) : undefined,
+              user: this.endUser(o.actor),
+              reasoning: ctx.route?.reasoningEffort ?? null,
+              capabilities: caps,
+              tools: chatTools,
+              // The last round must answer: no further tool calls are allowed
+              toolChoice: lastRound ? 'none' : 'auto',
+              parallelToolCalls: caps?.parallelTools === false ? false : undefined,
+            };
+            let res: UnifiedChatResult;
+            try {
+              res = await transport.chat(
+                apiKey,
+                req,
+                Math.max(1_000, Math.min(timeoutMs, deadlineMs - (Date.now() - started))),
+                deadline.signal,
+              );
+            } catch (err) {
+              const usage = (err as { usage?: UnifiedChatResult['usage'] }).usage;
+              if (err instanceof ProviderError && usage) {
+                account(usage);
+                throw new InvalidOutputError(err.message, finish(null));
+              }
+              if (deadline.signal.aborted && !o.signal?.aborted)
+                throw limit('The question took too long to answer. Try a narrower question.');
+              throw err;
+            }
+            account(res.usage);
+            totals.provider = res.provider;
+            totals.requestId = res.providerRequestId;
+            totals.timings = mergeTimings(totals.timings, res.timings);
+            if (totals.cost + totals.uncertain > ceiling)
+              throw limit('The question needed more AI work than one request may use.');
+            const calls = res.toolCalls || [];
+            if (!calls.length) {
+              const text = res.content.trim();
+              if (!text || isTruncated(res.finishReason))
+                throw new InvalidOutputError('The model did not finish its answer.', finish(null));
+              hopsUsed = hop;
+              return finish(text);
+            }
+            if (lastRound)
+              throw limit('The question needed more lookups than one request may make.');
+            messages.push({ role: 'assistant', content: res.content || '', tool_calls: calls });
+            for (const [i, call] of calls.entries()) {
+              const t0 = Date.now();
+              let status: AgentToolTrace['status'] = 'OK';
+              let content: string;
+              let truncated = false;
+              if (i >= AGENT_LIMITS.maxToolCallsPerHop) {
+                status = 'BUDGET';
+                content = JSON.stringify({ error: 'Too many lookups in one step.' });
+              } else if (resultChars >= AGENT_LIMITS.maxTotalResultChars) {
+                status = 'BUDGET';
+                content = JSON.stringify({
+                  error: 'The lookup budget of this request is used up.',
+                });
+              } else {
+                const r = await this.runTool(call.function.name, call.function.arguments, offered, {
+                  userId: o.actor.userId,
+                  workspaceId: o.actor.workspaceId,
+                  feature: o.feature,
+                  requestId: row.id,
+                  signal: deadline.signal,
+                });
+                status = r.status;
+                truncated = r.truncated;
+                content = r.content.slice(0, AGENT_LIMITS.maxTotalResultChars - resultChars + 200);
+              }
+              resultChars += content.length;
+              traces.push({
+                name: call.function.name.slice(0, 64),
+                status,
+                truncated,
+                ms: Date.now() - t0,
+              });
+              messages.push({
+                role: 'tool',
+                tool_call_id: call.id,
+                name: call.function.name,
+                content,
+              });
+            }
+          }
+          throw limit('The question needed more lookups than one request may make.');
+        },
+        started,
+        runEstimate,
+      );
+      const answer = outcome.value as string;
+      await this.hooks?.capture(row.id, o.actor.workspaceId, o.inputText, answer);
+      return {
+        text: answer,
+        hops: hopsUsed,
+        tools: traces,
+        meta: this.meta(
+          row.id,
+          o.feature,
+          outcome,
+          ctx,
+          template,
+          started,
+          inputLanguage,
+          false,
+          outcome.attempts,
+        ),
+      };
+    } finally {
+      clearTimeout(timer);
+      o.signal?.removeEventListener('abort', onCallerAbort);
+    }
+  }
+
+  /**
+   * One tool execution. Identity comes only from `ctx` (the authenticated caller); the model supplies a name and
+   * arguments, both checked here. Failures become short error results for the model: no stack traces, no data
+   * about records the caller may not see.
+   */
+  private async runTool(
+    name: string,
+    rawArgs: string,
+    offered: RegisteredTool[],
+    ctx: ToolExecutionContext,
+  ): Promise<{ status: AgentToolTrace['status']; content: string; truncated: boolean }> {
+    const err = (status: AgentToolTrace['status'], message: string) => ({
+      status,
+      content: JSON.stringify({ error: message }),
+      truncated: false,
+    });
+    const tool = offered.find((t) => t.name === name);
+    if (!tool) return err('UNKNOWN_TOOL', 'This lookup is not available.');
+    const args = parseToolArgs(rawArgs, tool.parameters);
+    if (!args.ok) return err('INVALID_ARGUMENTS', `Invalid arguments: ${args.error}`);
+    try {
+      // Permission is checked before every execution, with the caller's identity
+      const denied = await tool.authorize(ctx);
+      if (denied) return err('DENIED', denied);
+      const value = await withToolTimeout(tool.name, tool.timeoutMs, ctx.signal, () =>
+        tool.execute(ctx, args.args),
+      );
+      const bounded = boundResult(value, tool.maxResultChars);
+      this.logger.log(`AI tool ${tool.name} ran for request ${ctx.requestId}`);
+      return { status: 'OK', content: bounded.text, truncated: bounded.truncated };
+    } catch (e) {
+      if (e instanceof ToolTimeoutError) return err('TIMEOUT', 'The lookup took too long.');
+      if (e instanceof HttpException && [401, 403, 404].includes(e.getStatus()))
+        return err('DENIED', 'Not found or not permitted.');
+      this.logger.warn(`AI tool ${tool.name} failed: ${(e as Error).message}`);
+      return err('FAILED', 'The lookup failed.');
+    }
+  }
+
+  async transcribe(o: TranscribeOptions): Promise<AudioTextResult> {
+    return this.runAudio(o, 'TRANSCRIBE');
+  }
+
+  /**
+   * Explicit speech translation: audio in any supported language → English text (the only target Groq
+   * documents). Runs only on models whose provider offers translation (Groq `whisper-large-v3`); it never falls
+   * back to transcription and never runs for DEVICE_ONLY workspaces. Callers keep any original transcript apart.
+   */
+  async translateAudio(o: TranscribeOptions): Promise<AudioTextResult> {
+    return this.runAudio({ ...o, feature: o.feature || 'audio.translate' }, 'TRANSLATE');
+  }
+
+  /**
+   * One pipeline for every cloud speech-to-text feature: access and voice policy (context) → media validation
+   * (signature, size, WAV duration) → model routing by provider capability and audio format → rate limit → cache →
+   * single-flight → credit reservation → provider call with fallback → validation → ledger and settlement.
+   */
+  private async runAudio(
+    o: TranscribeOptions,
+    mode: 'TRANSCRIBE' | 'TRANSLATE',
+  ): Promise<AudioTextResult> {
     const feature = o.feature || 'audio.transcribe';
     this.assertFeature(feature);
     const started = Date.now();
-    const ctx = await this.context(o.actor, feature, 'TRANSCRIPTION', 'TRANSCRIBE', o.model);
+    const operation: AiOperation = mode === 'TRANSLATE' ? 'TRANSLATE' : 'TRANSCRIBE';
+    let ctx = await this.context(o.actor, feature, 'TRANSCRIPTION', operation, o.model);
     const format = sniffAudioFormat(o.audio);
     const reject = async (
-      code: 'AI_UNSUPPORTED_AUDIO' | 'AI_INPUT_TOO_LARGE' | 'AI_INVALID_INPUT' | 'AI_RATE_LIMITED',
+      code:
+        | 'AI_UNSUPPORTED_AUDIO'
+        | 'AI_INPUT_TOO_LARGE'
+        | 'AI_INVALID_INPUT'
+        | 'AI_RATE_LIMITED'
+        | 'AI_MODEL_UNAVAILABLE',
       message: string,
     ) => {
       await this.ledger.recordRejected({
         workspaceId: o.actor.workspaceId,
         userId: o.actor.userId,
         feature,
-        operation: 'TRANSCRIBE',
-        requestedModel: ctx.chain[0].id,
+        operation,
+        requestedModel: ctx.chain[0]?.id ?? null,
         keySource: ctx.key.source,
         code,
         message,
@@ -229,6 +750,8 @@ export class AiEngineService {
         `Unsupported audio. Use one of: ${AUDIO_FORMATS.join(', ')}.`,
       );
     }
+    if (format === 'wav' && !isPcmCompatibleWav(o.audio))
+      throw await reject('AI_UNSUPPORTED_AUDIO', 'This WAV file uses an unsupported encoding.');
     if (o.audio.length > ctx.platform.maxAudioBytes) {
       throw await reject(
         'AI_INPUT_TOO_LARGE',
@@ -242,18 +765,43 @@ export class AiEngineService {
         `Audio is longer than ${Math.floor(ctx.platform.maxAudioSeconds / 60)} minutes.`,
       );
     }
-    await this.rateLimit(o.actor, ctx.platform, feature, 'TRANSCRIBE', ctx);
+    // Only candidates whose provider accepts this container (and, for translation, offers translation)
+    const usable = ctx.chain.filter((c) => {
+      if (mode === 'TRANSLATE') {
+        if (!this.providers.supports(c.provider, 'TRANSLATION')) return false;
+        if (!this.catalog.capabilities(c.row)?.translation) return false;
+        return this.providers.translator(c.provider).audioFormats.has(format);
+      }
+      return this.providers.transcriber(c.provider).audioFormats.has(format);
+    });
+    if (!usable.length)
+      throw await reject(
+        mode === 'TRANSLATE' ? 'AI_MODEL_UNAVAILABLE' : 'AI_UNSUPPORTED_AUDIO',
+        mode === 'TRANSLATE'
+          ? 'Speech translation is not available: no configured speech model offers it.'
+          : `None of the configured speech models accepts ${format} audio.`,
+      );
+    ctx = {
+      ...ctx,
+      chain: usable,
+      key: { apiKey: ctx.credentials.get(usable[0].provider)!, source: ctx.key.source },
+    };
+    await this.rateLimit(o.actor, ctx.platform, feature, operation, ctx);
     const template = await this.prompts.resolve('audio.transcribe');
-    const prompt = o.vocabulary
-      ? renderTemplate(template, { vocabulary: o.vocabulary.slice(0, 600) }).user
-      : undefined;
-    const language = whisperLanguage(o.language);
+    const prompt = speechPrompt(
+      o.vocabulary
+        ? renderTemplate(template, { vocabulary: o.vocabulary.slice(0, 600) }).user
+        : null,
+      mode === 'TRANSLATE' ? null : o.language,
+    );
+    const language = mode === 'TRANSLATE' ? undefined : whisperLanguage(o.language);
     const audioHash = crypto.createHash('sha256').update(o.audio).digest('hex');
     const cacheOn =
       (o.cache ?? true) && ctx.workspace.cacheEnabled && ctx.platform.cacheTtlSeconds > 0;
     const cacheKey = this.cache.key([
       o.actor.workspaceId,
       feature,
+      mode,
       template.key,
       template.version,
       ctx.chain.map((c) => c.id),
@@ -262,16 +810,13 @@ export class AiEngineService {
       audioHash,
     ]);
     if (cacheOn) {
-      const hit = await this.cache.get<{
-        text: string;
-        language: string | null;
-        durationSeconds: number | null;
-      }>(o.actor.workspaceId, cacheKey);
+      // Only text is cached, never the audio
+      const hit = await this.cache.get<AudioTextValue>(o.actor.workspaceId, cacheKey);
       if (hit) {
         const meta = await this.recordCacheHit(
           o.actor,
           feature,
-          'TRANSCRIBE',
+          operation,
           ctx,
           hit.model,
           template,
@@ -280,11 +825,63 @@ export class AiEngineService {
           started,
           detectLanguage(hit.value.text),
         );
-        return { ...hit.value, meta };
+        // Entries cached before segments existed have none
+        return { ...hit.value, segments: hit.value.segments ?? [], meta };
       }
     }
+    // The same recording sent twice at once (double tap, client refresh, webhook retry) is paid for once
+    const flightKey = `${o.actor.userId}:${cacheKey}`;
+    const running = this.audioFlights.get(flightKey);
+    if (running) return running;
+    const work = this.runAudioCall(o, mode, ctx, {
+      feature,
+      operation,
+      format: format as AudioFormat,
+      exact,
+      template,
+      prompt,
+      language,
+      audioHash,
+      cacheOn,
+      cacheKey,
+      started,
+      reject,
+    });
+    this.audioFlights.set(flightKey, work);
+    try {
+      return await work;
+    } finally {
+      this.audioFlights.delete(flightKey);
+    }
+  }
+
+  private async runAudioCall(
+    o: TranscribeOptions,
+    mode: 'TRANSCRIBE' | 'TRANSLATE',
+    ctx: Context,
+    p: {
+      feature: string;
+      operation: AiOperation;
+      format: AudioFormat;
+      exact: number | null;
+      template: { key: string; version: number };
+      prompt: string | undefined;
+      language: string | undefined;
+      audioHash: string;
+      cacheOn: boolean;
+      cacheKey: string;
+      started: number;
+      reject: (code: 'AI_RATE_LIMITED', message: string) => Promise<AiException>;
+    },
+  ): Promise<AudioTextResult> {
     const seconds =
-      exact ?? Math.min(ctx.platform.maxAudioSeconds, estimateAudioSeconds(o.audio.length, format));
+      p.exact ??
+      Math.min(ctx.platform.maxAudioSeconds, estimateAudioSeconds(o.audio.length, p.format));
+    // A provider's minimum billed length (Groq: 10 s) is part of the estimate and the cost
+    const billed = (model: ChainItem, secs: number) =>
+      Math.max(secs, this.catalog.capabilities(model.row)?.minBilledSeconds ?? 0);
+    const estimate = (model: ChainItem) =>
+      estimateAudioCostNanos(model.row, billed(model, seconds));
     // Bounded concurrency with a bounded wait queue: a full queue is refused before anything is reserved
     let release: () => void;
     try {
@@ -293,80 +890,101 @@ export class AiEngineService {
         queue: ctx.platform.transcriptionQueueLimit,
       });
     } catch (err) {
-      if (err instanceof TranscriptionBusyError) throw await reject('AI_RATE_LIMITED', err.message);
+      if (err instanceof TranscriptionBusyError)
+        throw await p.reject('AI_RATE_LIMITED', err.message);
       throw err;
     }
     try {
       const row = await this.ledger.reserve({
         workspaceId: o.actor.workspaceId,
         userId: o.actor.userId,
-        feature,
-        operation: 'TRANSCRIBE',
-        templateKey: template.key,
-        templateVersion: template.version,
+        feature: p.feature,
+        operation: p.operation,
+        templateKey: p.template.key,
+        templateVersion: p.template.version,
         requestedModel: ctx.chain[0].id,
         keySource: ctx.key.source,
-        estimatedCostNanos: estimateAudioCostNanos(ctx.chain[0].row, seconds),
+        // Reserve for the priciest candidate so a fallback cannot exceed the budget
+        estimatedCostNanos: ctx.chain.reduce((m, c) => (estimate(c) > m ? estimate(c) : m), 0n),
         estimatedAudioSeconds: seconds,
         inputBytes: o.audio.length,
-        inputHash: audioHash,
+        inputHash: p.audioHash,
         language: o.language || null,
-        ...this.limits(ctx, feature),
+        transportProvider: ctx.chain[0].provider,
+        ...this.limits(ctx, p.feature),
       });
-      const base64 = o.audio.toString('base64');
       const outcome = await this.withFallback(
         row.id,
         ctx,
+        p.feature,
         ctx.route?.timeoutMs ?? ctx.platform.transcriptionTimeoutMs,
-        async (model, timeoutMs) => {
-          const r = await this.client
-            .transcribe(
-              ctx.key.apiKey,
-              {
-                model: model.id,
-                audioBase64: base64,
-                format: format as AudioFormat,
-                language,
-                prompt,
-                provider: this.providerPrefs(ctx, false),
-                user: this.endUser(o.actor),
-              },
-              timeoutMs,
-            )
-            .catch((err: unknown) => {
-              // A timed-out transcription may still be processed and billed by the provider; asking the same model
-              // again would pay twice for one recording, so a timeout only moves on to the next model.
-              if (err instanceof ProviderError && err.code === 'AI_TIMEOUT' && err.opts.retryable)
-                throw new ProviderError(err.code, err.message, { ...err.opts, retryable: false });
-              throw err;
-            });
+        async (model, timeoutMs, apiKey) => {
+          const req = {
+            model: providerModelId(model.id),
+            audio: o.audio,
+            format: p.format,
+            language: p.language,
+            prompt: p.prompt,
+            user: this.endUser(o.actor),
+            routing: model.provider === 'OPENROUTER' ? this.providerPrefs(ctx, false) : undefined,
+          };
+          const call =
+            mode === 'TRANSLATE'
+              ? this.providers
+                  .translator(model.provider)
+                  .translateAudio(apiKey, req, timeoutMs, o.signal)
+              : this.providers
+                  .transcriber(model.provider)
+                  .transcribeFile(apiKey, req, timeoutMs, o.signal);
+          const r = await call.catch((err: unknown) => {
+            // A timed-out transcription may still be processed and billed by the provider; asking the same model
+            // again would pay twice for one recording, so a timeout only moves on to the next model.
+            if (err instanceof ProviderError && err.code === 'AI_TIMEOUT' && err.opts.retryable)
+              throw new ProviderError(err.code, err.message, { ...err.opts, retryable: false });
+            throw err;
+          });
           const secs = r.usage.seconds ?? r.durationSeconds ?? seconds;
           const cost = r.usage.costUsd;
+          const priceKnown =
+            model.provider === 'OPENROUTER' || !this.catalog.isPriceUnknown(model.row);
           return {
             value: {
               text: r.text.trim(),
-              language: r.language,
+              language: mode === 'TRANSLATE' ? 'en' : r.language,
+              sourceLanguage: r.language,
               durationSeconds: r.durationSeconds ?? r.usage.seconds,
+              segments: r.segments,
+              translated: mode === 'TRANSLATE',
             },
             model: model.id,
             provider: null,
+            transportProvider: model.provider,
             generationId: r.generationId,
+            providerRequestId: r.providerRequestId,
             promptTokens: r.usage.inputTokens,
             completionTokens: r.usage.outputTokens,
             reasoningTokens: 0,
             cachedTokens: 0,
             audioSeconds: secs,
-            costNanos: cost !== null ? usdToNanos(cost) : estimateAudioCostNanos(model.row, secs),
-            costSource: cost !== null ? 'PROVIDER' : 'ESTIMATED',
+            costNanos:
+              cost !== null
+                ? usdToNanos(cost)
+                : priceKnown
+                  ? estimateAudioCostNanos(model.row, billed(model, secs))
+                  : 0n,
+            costSource: cost !== null ? 'PROVIDER' : priceKnown ? 'ESTIMATED' : 'UNKNOWN',
+            usageKnown: true,
+            uncertainNanos: 0n,
           };
         },
-        started,
+        p.started,
+        estimate,
       );
-      if (cacheOn && outcome.value.text)
+      if (p.cacheOn && outcome.value.text)
         await this.cache.set(
           o.actor.workspaceId,
-          cacheKey,
-          feature,
+          p.cacheKey,
+          p.feature,
           outcome.model,
           outcome.value,
           ctx.platform.cacheTtlSeconds,
@@ -382,11 +1000,11 @@ export class AiEngineService {
         ...outcome.value,
         meta: this.meta(
           row.id,
-          feature,
+          p.feature,
           outcome,
           ctx,
-          template,
-          started,
+          p.template,
+          p.started,
           inputLanguage,
           false,
           outcome.attempts,
@@ -395,6 +1013,152 @@ export class AiEngineService {
     } finally {
       release();
     }
+  }
+
+  /**
+   * Text-to-speech. Off until a platform administrator switches it on and picks a model. Input length, voice and
+   * language are checked against the model's documented capabilities before anything is reserved; a language no
+   * speech model documents is refused (no Hindi/Hinglish speech is promised). Audio is never cached or logged.
+   */
+  async synthesizeSpeech(o: SpeechOptions): Promise<SpeechResult> {
+    const feature = o.feature || 'audio.synthesize';
+    this.assertFeature(feature);
+    const started = Date.now();
+    let ctx = await this.context(o.actor, feature, 'SPEECH', 'SYNTHESIZE', o.model);
+    const reject = async (
+      code: 'AI_INVALID_INPUT' | 'AI_INPUT_TOO_LARGE' | 'AI_UNSUPPORTED_LANGUAGE',
+      message: string,
+    ) => {
+      await this.ledger.recordRejected({
+        workspaceId: o.actor.workspaceId,
+        userId: o.actor.userId,
+        feature,
+        operation: 'SYNTHESIZE',
+        requestedModel: ctx.chain[0]?.id ?? null,
+        keySource: ctx.key.source,
+        code,
+        message,
+      });
+      return new AiException(code, message);
+    };
+    const text = (o.text || '').replace(/\s+/g, ' ').trim();
+    if (!text) throw await reject('AI_INVALID_INPUT', 'There is no text to read aloud.');
+    const lang = o.language ? o.language.trim().toLowerCase() : null;
+    const fits = ctx.chain.filter((c) => {
+      const caps = this.catalog.capabilities(c.row);
+      if (!caps || !caps.voices?.length) return false; // voices must be documented to be validated
+      if (lang && !(caps.languages || []).includes(lang)) return false;
+      if (o.voice && !caps.voices.includes(o.voice)) return false;
+      return true;
+    });
+    if (!fits.length) {
+      if (lang)
+        throw await reject(
+          'AI_UNSUPPORTED_LANGUAGE',
+          `No configured speech model supports the language "${lang}". The text is returned instead.`,
+        );
+      throw await reject(
+        'AI_INVALID_INPUT',
+        'This voice is not offered by the configured speech model.',
+      );
+    }
+    const first = fits[0];
+    const caps = this.catalog.capabilities(first.row)!;
+    const limit = caps.maxInputChars ?? 200;
+    if (text.length > limit)
+      throw await reject(
+        'AI_INPUT_TOO_LARGE',
+        `Speech is limited to ${limit} characters per request (${text.length} given).`,
+      );
+    const voice = o.voice || ctx.platform.defaultSpeechVoice || caps.voices![0];
+    if (!caps.voices!.includes(voice))
+      throw await reject(
+        'AI_INVALID_INPUT',
+        'This voice is not offered by the configured speech model.',
+      );
+    const format = caps.outputFormats?.[0] || 'wav';
+    ctx = {
+      ...ctx,
+      chain: [first],
+      key: { apiKey: ctx.credentials.get(first.provider)!, source: ctx.key.source },
+    };
+    await this.rateLimit(o.actor, ctx.platform, feature, 'SYNTHESIZE', ctx);
+    const estimate = estimateSpeechCostNanos(first.row, text.length);
+    const row = await this.ledger.reserve({
+      workspaceId: o.actor.workspaceId,
+      userId: o.actor.userId,
+      feature,
+      operation: 'SYNTHESIZE',
+      requestedModel: first.id,
+      keySource: ctx.key.source,
+      estimatedCostNanos: estimate,
+      estimatedSpeechChars: text.length,
+      inputChars: text.length,
+      inputHash: crypto.createHash('sha256').update(text).digest('hex'),
+      language: lang,
+      transportProvider: first.provider,
+      ...this.limits(ctx, feature),
+    });
+    const priceKnown = !this.catalog.isPriceUnknown(first.row);
+    const outcome = await this.withFallback(
+      row.id,
+      ctx,
+      feature,
+      ctx.route?.timeoutMs ?? ctx.platform.requestTimeoutMs,
+      async (model, timeoutMs, apiKey) => {
+        const r = await this.providers
+          .speaker(model.provider)
+          .synthesize(
+            apiKey,
+            { model: providerModelId(model.id), input: text, voice, format },
+            timeoutMs,
+            o.signal,
+          );
+        return {
+          value: { audio: r.audio, contentType: r.contentType },
+          model: model.id,
+          provider: null,
+          transportProvider: model.provider,
+          generationId: null,
+          providerRequestId: r.providerRequestId,
+          promptTokens: 0,
+          completionTokens: 0,
+          reasoningTokens: 0,
+          cachedTokens: 0,
+          audioSeconds: 0,
+          speechChars: text.length,
+          costNanos: priceKnown ? estimate : 0n,
+          costSource: priceKnown ? 'ESTIMATED' : 'UNKNOWN',
+          usageKnown: true,
+          uncertainNanos: 0n,
+        };
+      },
+      started,
+      () => estimate,
+    );
+    await this.hooks?.capture(
+      row.id,
+      o.actor.workspaceId,
+      text,
+      `[audio ${outcome.value.audio.length} bytes]`,
+    );
+    return {
+      audio: outcome.value.audio,
+      contentType: outcome.value.contentType,
+      voice,
+      characters: text.length,
+      meta: this.meta(
+        row.id,
+        feature,
+        outcome,
+        ctx,
+        { key: 'audio.synthesize', version: 0 },
+        started,
+        detectLanguage(text),
+        false,
+        outcome.attempts,
+      ),
+    };
   }
 
   /**
@@ -410,7 +1174,7 @@ export class AiEngineService {
       platform.transcriptionEnabled &&
       workspace.enabled &&
       workspace.voiceProcessing === 'CLOUD';
-    let chain: Array<{ id: string; row: AiModel | null }> = [];
+    let chain: ChainItem[] = [];
     if (usable) {
       await this.catalog.ensureLoaded();
       const route = this.hooks ? await this.hooks.route('audio.transcribe', 'TRANSCRIPTION') : null;
@@ -443,7 +1207,8 @@ export class AiEngineService {
     await this.authz.assertPermission(actor.userId, 'ai.use', { workspaceId: actor.workspaceId });
     const platform = await this.settings.platformConfig();
     const workspace = await this.settings.workspaceConfig(actor.workspaceId);
-    return (await this.chain(platform, workspace, feature, kind, null)).map((c) => ({
+    const route = this.hooks ? await this.hooks.route(feature, kind) : null;
+    return (await this.chain(platform, workspace, feature, kind, null, route)).map((c) => ({
       id: c.id,
       inCatalog: Boolean(c.row),
     }));
@@ -457,7 +1222,12 @@ export class AiEngineService {
   ): Promise<{ value: T; meta: AiResultMeta }> {
     this.assertFeature(o.feature);
     const started = Date.now();
-    const ctx = await this.context(o.actor, o.feature, 'TEXT', o.operation, o.model);
+    const images = o.images || [];
+    const allowText = (o as StructuredRunOptions).allowTextExtraction ?? true;
+    const ctx = await this.context(o.actor, o.feature, 'TEXT', o.operation, o.model, {
+      images: images.length || undefined,
+      structured: structured ? { schema: structured.schema, allowText } : undefined,
+    });
     const inputLanguage = detectLanguage(o.inputText);
     if (!o.inputText.trim()) {
       await this.ledger.recordRejected({
@@ -496,9 +1266,20 @@ export class AiEngineService {
     } catch (err) {
       throw new AiException('AI_INVALID_INPUT', (err as Error).message);
     }
+    // Images travel as typed parts next to the user text, as data URLs of validated bytes only
+    const userContent = (text: string): string | ChatContentPart[] =>
+      images.length
+        ? [
+            { type: 'text', text },
+            ...images.map((img): ChatContentPart => ({
+              type: 'image_url',
+              image_url: { url: imageDataUrl(img) },
+            })),
+          ]
+        : text;
     const messages: ChatMessage[] = [];
     if (rendered.system) messages.push({ role: 'system', content: rendered.system });
-    messages.push({ role: 'user', content: rendered.user });
+    messages.push({ role: 'user', content: userContent(rendered.user) });
     // An administrator's per-feature temperature wins over the caller's default
     const temperature = Math.min(1.5, Math.max(0, ctx.route?.temperature ?? o.temperature ?? 0.3));
     // The platform value is the default; a feature that needs longer answers (multi-task drafts) may ask for
@@ -508,14 +1289,18 @@ export class AiEngineService {
       ctx.route?.maxOutputTokens ?? Number.MAX_SAFE_INTEGER,
       o.maxOutputTokens ?? ctx.platform.maxOutputTokens,
     );
-    const strict = structured ? toStrictSchema(structured.schema) : null;
-
+    const imageHashes = images.map((i) => i.sha256);
     const cacheOn =
       (o.cache ?? temperature <= 0.3) &&
       ctx.workspace.cacheEnabled &&
       ctx.platform.cacheTtlSeconds > 0;
+    // Images and personal requests are cached per person; images enter the key as hashes, never as bytes
+    const userScoped = images.length > 0 || o.cacheScope === 'USER';
     const cacheKey = this.cache.key([
       o.actor.workspaceId,
+      userScoped ? `user:${o.actor.userId}` : null,
+      imageHashes,
+      structured ? allowText : null,
       o.feature,
       template.key,
       template.version,
@@ -525,7 +1310,12 @@ export class AiEngineService {
       maxOutput,
       structured ? structured.schema : null,
       ctx.workspace.dataCollection ?? ctx.platform.provider.dataCollection,
-      messages,
+      // The rendered text only: image parts are represented by their hashes above
+      messages.map((m) =>
+        typeof m.content === 'string'
+          ? m.content
+          : m.content.map((p) => (p.type === 'text' ? p.text : 'image')),
+      ),
     ]);
     if (cacheOn) {
       const hit = await this.cache.get<T>(o.actor.workspaceId, cacheKey);
@@ -546,9 +1336,17 @@ export class AiEngineService {
       }
     }
 
-    const promptTokens = estimateTokens(
-      messages.map((m) => (typeof m.content === 'string' ? m.content : '')).join('\n'),
-    );
+    const promptTokens =
+      estimateTokens(
+        messages
+          .map((m) =>
+            typeof m.content === 'string'
+              ? m.content
+              : m.content.map((p) => (p.type === 'text' ? p.text : '')).join(''),
+          )
+          .join('\n'),
+      ) +
+      images.length * IMAGE_TOKENS;
     const row = await this.ledger.reserve({
       workspaceId: o.actor.workspaceId,
       userId: o.actor.userId,
@@ -564,45 +1362,70 @@ export class AiEngineService {
         return e > max ? e : max;
       }, 0n),
       inputChars: o.inputText.length,
-      inputHash: crypto.createHash('sha256').update(o.inputText).digest('hex'),
+      inputHash: crypto
+        .createHash('sha256')
+        .update(o.inputText)
+        .update(imageHashes.join(','))
+        .digest('hex'),
       language: inputLanguage,
+      transportProvider: ctx.chain[0].provider,
       ...this.limits(ctx, o.feature),
     });
 
+    const attemptEstimate = (model: ChainItem) =>
+      estimateTextCostNanos(model.row, promptTokens, maxOutput) * (structured ? 2n : 1n);
+    let usedStrategy: OutputStrategy | null = null;
     const outcome = await this.withFallback(
       row.id,
       ctx,
+      o.feature,
       ctx.route?.timeoutMs ?? ctx.platform.requestTimeoutMs,
-      async (model, timeoutMs) => {
-        const req: ChatRequest = {
-          model: model.id,
+      async (model, timeoutMs, apiKey) => {
+        const transport = this.providers.get(model.provider);
+        const isOpenRouter = model.provider === 'OPENROUTER';
+        const caps = isOpenRouter ? null : this.catalog.capabilities(model.row);
+        const req: UnifiedChatRequest = {
+          model: providerModelId(model.id),
           messages: [...messages],
           temperature,
-          max_completion_tokens: model.row?.maxCompletionTokens
+          maxCompletionTokens: model.row?.maxCompletionTokens
             ? Math.min(maxOutput, model.row.maxCompletionTokens)
             : maxOutput,
-          provider: this.providerPrefs(ctx, Boolean(structured)),
+          // OpenRouter routing preferences are never sent to other providers
+          routing: isOpenRouter ? this.providerPrefs(ctx, Boolean(structured)) : undefined,
           user: this.endUser(o.actor),
+          reasoning: ctx.route?.reasoningEffort ?? null,
+          capabilities: caps,
         };
-        const effort = ctx.route?.reasoningEffort;
-        if (effort === 'NONE') req.reasoning = { enabled: false };
-        else if (effort)
-          req.reasoning = { effort: effort.toLowerCase() as 'low' | 'medium' | 'high' };
-        if (structured && strict) {
-          const supportsSchema =
-            !model.row || this.catalog.supports(model.row, 'structured_outputs');
-          const supportsJson = model.row && this.catalog.supports(model.row, 'response_format');
-          if (supportsSchema)
-            req.response_format = {
+        let strategy: OutputStrategy | null = null;
+        if (structured) {
+          strategy = chooseOutputStrategy(
+            structured.schema,
+            this.outputSupportOf(model),
+            allowText,
+          );
+          if (!strategy) {
+            // Filtered out in context(); re-checked so a strategy is never silently dropped
+            throw new ProviderError(
+              'AI_CAPABILITY_UNSUPPORTED',
+              `${model.id} has no verified JSON mode for this request.`,
+              { retryable: false, fallbackable: true },
+            );
+          }
+          const sent = providerSchema(structured.schema, model.provider);
+          if (strategy === 'JSON_SCHEMA')
+            req.responseFormat = {
               type: 'json_schema',
-              json_schema: { name: structured.name, strict: true, schema: strict },
+              json_schema: { name: structured.name, strict: true, schema: sent },
             };
-          else if (supportsJson) req.response_format = { type: 'json_object' };
-          else req.provider = { ...req.provider, require_parameters: false };
-          if (!supportsSchema) {
+          else if (strategy === 'JSON_OBJECT') req.responseFormat = { type: 'json_object' };
+          else if (isOpenRouter) req.routing = { ...req.routing, require_parameters: false };
+          if (strategy !== 'JSON_SCHEMA') {
             req.messages[req.messages.length - 1] = {
               role: 'user',
-              content: `${rendered.user}\n\nReply with JSON only, matching this JSON Schema:\n${JSON.stringify(strict)}`,
+              content: userContent(
+                `${rendered.user}\n\nReply with JSON only, matching this JSON Schema:\n${JSON.stringify(toStrictSchema(structured.schema))}`,
+              ),
             };
           }
         }
@@ -612,49 +1435,91 @@ export class AiEngineService {
           reasoning: 0,
           cached: 0,
           cost: 0n,
-          estimated: false,
+          uncertain: 0n,
+          source: 'PROVIDER' as CostSource,
+          usageKnown: true,
           provider: null as string | null,
           gen: null as string | null,
+          requestId: null as string | null,
+          timings: null as CallOutcome<unknown>['timings'],
           calls: 0,
         };
-        const call = async (r: ChatRequest) => {
-          const res = await this.client.chat(ctx.key.apiKey, r, timeoutMs);
+        const priceKnown = Boolean(model.row) && !this.catalog.isPriceUnknown(model.row);
+        const account = (usage: UnifiedChatResult['usage']) => {
           totals.calls++;
-          totals.prompt += res.usage.promptTokens;
-          totals.completion += res.usage.completionTokens;
-          totals.reasoning += res.usage.reasoningTokens;
-          totals.cached += res.usage.cachedTokens;
-          if (res.usage.costUsd !== null) totals.cost += usdToNanos(res.usage.costUsd);
-          else {
+          totals.prompt += usage.promptTokens;
+          totals.completion += usage.completionTokens;
+          totals.reasoning += usage.reasoningTokens;
+          totals.cached += usage.cachedTokens;
+          if (usage.costUsd !== null) {
+            totals.cost += usdToNanos(usage.costUsd);
+          } else if (!usage.known) {
+            // No usage reported: nothing is invented; the worst case counts against budgets only
+            totals.usageKnown = false;
+            totals.uncertain += attemptEstimate(model);
+            totals.source = worse(totals.source, 'UNKNOWN');
+          } else if (priceKnown || isOpenRouter) {
             totals.cost += estimateTextCostNanos(
               model.row,
-              res.usage.promptTokens,
-              res.usage.completionTokens,
+              usage.promptTokens,
+              usage.completionTokens,
             );
-            totals.estimated = true;
+            totals.source = worse(totals.source, 'ESTIMATED');
+          } else {
+            totals.source = worse(totals.source, 'UNKNOWN');
           }
-          totals.provider = res.provider;
-          totals.gen = res.generationId;
-          return res;
         };
         const finish = (value: unknown): CallOutcome<unknown> => ({
           value,
           model: model.id,
           provider: totals.provider,
+          transportProvider: model.provider,
           // Generation stats can only correct the cost of a single call
           generationId: totals.calls === 1 ? totals.gen : null,
+          providerRequestId: totals.requestId,
           promptTokens: totals.prompt,
           completionTokens: totals.completion,
           reasoningTokens: totals.reasoning,
           cachedTokens: totals.cached,
           audioSeconds: 0,
+          timings: totals.timings,
           costNanos: totals.cost,
-          costSource: totals.estimated ? 'ESTIMATED' : 'PROVIDER',
+          costSource: totals.source,
+          usageKnown: totals.usageKnown,
+          uncertainNanos: totals.uncertain,
         });
+        const call = async (r: UnifiedChatRequest) => {
+          let res: UnifiedChatResult;
+          try {
+            res = await transport.chat(apiKey, r, timeoutMs, o.signal);
+          } catch (err) {
+            // A billed answer that carried usage but nothing usable: record what it cost
+            const usage = (err as { usage?: UnifiedChatResult['usage'] }).usage;
+            if (err instanceof ProviderError && usage) {
+              account(usage);
+              throw new InvalidOutputError(err.message, finish(null));
+            }
+            throw err;
+          }
+          account(res.usage);
+          totals.provider = res.provider;
+          totals.gen = res.generationId;
+          totals.requestId = res.providerRequestId;
+          totals.timings = mergeTimings(totals.timings, res.timings);
+          return res;
+        };
         const res = await call(req);
         if (!structured) {
           const text = res.content.trim();
           return finish(text);
+        }
+        usedStrategy = strategy;
+        // An answer cut off by the output limit is never accepted, and repairing it would be cut off again
+        if (isTruncated(res.finishReason)) {
+          throw new InvalidOutputError(
+            'The answer was cut off before it was complete.',
+            finish(null),
+          );
         }
         let problems = this.checkStructured(res.content, structured.schema);
         if (problems.ok) return finish(problems.value);
@@ -670,7 +1535,9 @@ export class AiEngineService {
             },
           ],
         });
-        problems = this.checkStructured(repaired.content, structured.schema);
+        problems = isTruncated(repaired.finishReason)
+          ? { ok: false, errors: ['the answer was cut off'] }
+          : this.checkStructured(repaired.content, structured.schema);
         if (problems.ok) return finish(problems.value);
         throw new InvalidOutputError(
           `The model's answer did not match the expected format (${problems.errors.slice(0, 3).join('; ')}).`,
@@ -678,6 +1545,7 @@ export class AiEngineService {
         );
       },
       started,
+      attemptEstimate,
     );
 
     if (cacheOn)
@@ -689,6 +1557,7 @@ export class AiEngineService {
         outcome.value,
         ctx.platform.cacheTtlSeconds,
       );
+    // Captured for review: the text input and the answer, never image bytes
     await this.hooks?.capture(
       row.id,
       o.actor.workspaceId,
@@ -697,18 +1566,83 @@ export class AiEngineService {
     );
     return {
       value: outcome.value as T,
-      meta: this.meta(
-        row.id,
-        o.feature,
-        outcome,
-        ctx,
-        template,
-        started,
-        inputLanguage,
-        false,
-        outcome.attempts,
-      ),
+      meta: {
+        ...this.meta(
+          row.id,
+          o.feature,
+          outcome,
+          ctx,
+          template,
+          started,
+          inputLanguage,
+          false,
+          outcome.attempts,
+        ),
+        ...(structured ? { outputStrategy: usedStrategy } : {}),
+        ...(images.length ? { imageCount: images.length } : {}),
+      },
     };
+  }
+
+  /** What one candidate's verified catalog data says about JSON modes. */
+  private outputSupportOf(model: ChainItem) {
+    return outputSupport(
+      model.provider,
+      model.provider === 'OPENROUTER' ? null : this.catalog.capabilities(model.row),
+      model.provider === 'OPENROUTER'
+        ? model.row
+          ? [
+              ...(this.catalog.supports(model.row, 'structured_outputs')
+                ? ['structured_outputs']
+                : []),
+              ...(this.catalog.supports(model.row, 'response_format') ? ['response_format'] : []),
+            ]
+          : null
+        : null,
+    );
+  }
+
+  /**
+   * Whether a candidate is verified for what the request needs. Unknown models (no catalog row) are never
+   * assumed to see images or call tools: those requests fail closed.
+   */
+  private meetsNeeds(model: ChainItem, needs: ModelNeeds, platform: AiPlatformConfig): boolean {
+    if (needs.images) {
+      if (!model.row) return false;
+      if (model.provider === 'OPENROUTER') {
+        let modalities: unknown = [];
+        try {
+          modalities = JSON.parse(model.row.inputModalities || '[]');
+        } catch {
+          modalities = [];
+        }
+        if (!Array.isArray(modalities) || !modalities.includes('image')) return false;
+      } else {
+        const caps = this.catalog.capabilities(model.row);
+        if (!caps?.vision) return false;
+        if (caps.maxImages && needs.images > caps.maxImages) return false;
+      }
+      if (needs.images > platform.maxImagesPerRequest) return false;
+    }
+    if (needs.tools) {
+      if (!model.row) return false;
+      const ok =
+        model.provider === 'OPENROUTER'
+          ? this.catalog.supports(model.row, 'tools')
+          : Boolean(this.catalog.capabilities(model.row)?.tools);
+      if (!ok) return false;
+    }
+    if (needs.structured) {
+      if (
+        !chooseOutputStrategy(
+          needs.structured.schema,
+          this.outputSupportOf(model),
+          needs.structured.allowText,
+        )
+      )
+        return false;
+    }
+    return true;
   }
 
   private checkStructured(
@@ -731,23 +1665,26 @@ export class AiEngineService {
   // ---- shared machinery ------------------------------------------------------------------------------------
 
   /**
-   * Runs `attempt` over the model chain: retries retryable failures on the same model with exponential backoff
-   * (honouring Retry-After), moves to the next model on model-level failures, and stops at once on account-level
-   * failures (bad key, no credits). Writes the final outcome to the ledger either way.
+   * Runs `attempt` over the model chain: retries retryable failures on the same model with exponential backoff and
+   * jitter (honouring Retry-After within the deadline), moves to the next model on model-level failures, and stops
+   * at once on account-level failures (bad key, no credits) and cancellations. Every provider invocation is
+   * recorded as an attempt; every fallback is re-authorised (paid-fallback policy, cross-provider permission,
+   * funding source) before it runs. Writes the final outcome to the ledger either way.
    */
   private async withFallback<T>(
     requestId: string,
     ctx: Context,
+    feature: string,
     timeoutMs: number,
-    attempt: (
-      model: { id: string; row: AiModel | null },
-      timeoutMs: number,
-    ) => Promise<CallOutcome<T>>,
+    attempt: (model: ChainItem, timeoutMs: number, apiKey: string) => Promise<CallOutcome<T>>,
     started: number,
+    estimateFor: (model: ChainItem) => bigint = () => 0n,
   ): Promise<CallOutcome<T> & { attempts: number }> {
     const deadline = started + timeoutMs * 3;
+    const scope = ctx.key.source === 'WORKSPACE' ? `ws:${ctx.workspaceId}` : 'platform';
     let attempts = 0;
     let lastError: ProviderError | null = null;
+    let lastProvider: AiTransportProvider = ctx.chain[0]?.provider ?? 'OPENROUTER';
     // Money spent on attempts that did not produce a usable answer is still recorded
     const spent = {
       prompt: 0,
@@ -756,7 +1693,9 @@ export class AiEngineService {
       cached: 0,
       audio: 0,
       cost: 0n,
-      estimated: false,
+      uncertain: 0n,
+      source: 'PROVIDER' as CostSource,
+      usageUncertain: false,
     };
     const addSpent = (o: CallOutcome<unknown> | undefined) => {
       if (!o) return;
@@ -766,13 +1705,28 @@ export class AiEngineService {
       spent.cached += o.cachedTokens;
       spent.audio += o.audioSeconds;
       spent.cost += o.costNanos;
-      if (o.costSource === 'ESTIMATED') spent.estimated = true;
+      spent.uncertain += o.uncertainNanos;
+      if (!o.usageKnown) spent.usageUncertain = true;
+      if (o.costSource !== 'PROVIDER') spent.source = worse(spent.source, o.costSource);
     };
-    // Models whose circuit is open (repeated provider failures just now) are skipped while others remain
-    const models = this.breaker.filter(ctx.chain);
+    const first = ctx.chain[0];
+    // Candidates whose circuit is open (repeated failures just now) are skipped while others remain
+    const closed = ctx.chain.filter((c) => !this.breaker.isOpen(c.provider, c.id, scope));
+    const models = closed.length ? closed : ctx.chain;
+    const visited = new Set<string>();
     for (let i = 0; i < models.length; i++) {
       const model = models[i];
-      if (!this.breaker.allow(model.id)) {
+      // No candidate is ever tried twice in one request (no recursive fallback loops)
+      if (visited.has(model.id)) continue;
+      visited.add(model.id);
+      const refusal = model.id === first?.id ? null : this.fallbackRefusal(ctx, first, model);
+      if (refusal) {
+        this.logger.warn(`AI fallback to ${model.id} refused: ${refusal}`);
+        continue;
+      }
+      const apiKey = ctx.credentials.get(model.provider);
+      if (!apiKey) continue;
+      if (!this.breaker.allow(model.provider, model.id, scope)) {
         lastError = new ProviderError(
           'AI_PROVIDER_UNAVAILABLE',
           'This model is paused for a minute after repeated provider failures.',
@@ -780,20 +1734,54 @@ export class AiEngineService {
         );
         continue;
       }
+      lastProvider = model.provider;
       const maxRetries = ctx.route?.maxRetries ?? ctx.platform.maxRetries;
       for (let retry = 0; retry <= maxRetries; retry++) {
         const remaining = deadline - Date.now();
         if (remaining < 1_000) break;
         attempts++;
+        const attemptStarted = Date.now();
         try {
-          const out = await attempt(model, Math.min(timeoutMs, remaining));
-          this.breaker.success(model.id);
+          const out = await attempt(model, Math.min(timeoutMs, remaining), apiKey);
+          this.breaker.success(model.provider, model.id, scope);
+          await this.ledger.recordAttempt({
+            requestId,
+            attemptNo: attempts,
+            workspaceId: ctx.workspaceId,
+            feature,
+            transportProvider: model.provider,
+            model: model.id,
+            keySource: ctx.key.source,
+            status: 'SUCCESS',
+            providerRequestId: out.providerRequestId,
+            usageKnown: out.usageKnown,
+            promptTokens: out.promptTokens,
+            completionTokens: out.completionTokens,
+            reasoningTokens: out.reasoningTokens,
+            cachedTokens: out.cachedTokens,
+            audioSeconds: out.audioSeconds,
+            speechChars: out.speechChars ?? 0,
+            costNanos: out.costNanos,
+            uncertainCostNanos: out.uncertainNanos,
+            costSource: out.costSource,
+            latencyMs: Date.now() - attemptStarted,
+            queueMs: out.timings?.queueMs ?? null,
+            promptMs: out.timings?.promptMs ?? null,
+            completionMs: out.timings?.completionMs ?? null,
+            providerTotalMs: out.timings?.providerTotalMs ?? null,
+          });
           const fallbackUsed = model.id !== ctx.chain[0]?.id;
           const totalCost = out.costNanos + spent.cost;
+          const costSource =
+            out.costSource === 'PROVIDER' && spent.source === 'PROVIDER'
+              ? 'PROVIDER'
+              : worse(out.costSource === 'PROVIDER' ? 'ESTIMATED' : out.costSource, spent.source);
           await this.ledger.complete(requestId, {
             status: 'SUCCESS',
             model: out.model,
             provider: out.provider,
+            transportProvider: model.provider,
+            providerRequestId: out.providerRequestId,
             generationId: spent.cost === 0n && spent.prompt === 0 ? out.generationId : null,
             attempts,
             fallbackUsed,
@@ -802,23 +1790,43 @@ export class AiEngineService {
             reasoningTokens: out.reasoningTokens + spent.reasoning,
             cachedTokens: out.cachedTokens + spent.cached,
             audioSeconds: out.audioSeconds,
+            speechChars: out.speechChars ?? 0,
             costNanos: totalCost,
-            costSource:
-              out.costSource === 'ESTIMATED' || spent.estimated ? 'ESTIMATED' : 'PROVIDER',
+            costSource,
+            uncertainCostNanos: out.uncertainNanos + spent.uncertain,
+            usageUncertain: !out.usageKnown || spent.usageUncertain,
             latencyMs: Date.now() - started,
+            queueMs: out.timings?.queueMs ?? null,
+            promptMs: out.timings?.promptMs ?? null,
+            completionMs: out.timings?.completionMs ?? null,
+            providerTotalMs: out.timings?.providerTotalMs ?? null,
           });
           return {
             ...out,
             promptTokens: out.promptTokens + spent.prompt,
             completionTokens: out.completionTokens + spent.completion,
             costNanos: totalCost,
-            costSource:
-              out.costSource === 'ESTIMATED' || spent.estimated ? 'ESTIMATED' : 'PROVIDER',
+            costSource,
             attempts,
           };
         } catch (err) {
           if (!(err instanceof ProviderError)) {
-            this.breaker.neutral(model.id);
+            this.breaker.neutral(model.provider, model.id, scope);
+            await this.ledger.recordAttempt({
+              requestId,
+              attemptNo: attempts,
+              workspaceId: ctx.workspaceId,
+              feature,
+              transportProvider: model.provider,
+              model: model.id,
+              keySource: ctx.key.source,
+              status: 'UNCERTAIN',
+              errorCode: 'INTERNAL',
+              usageKnown: false,
+              uncertainCostNanos: estimateFor(model),
+              costSource: 'UNKNOWN',
+              latencyMs: Date.now() - attemptStarted,
+            });
             await this.ledger.complete(requestId, {
               status: 'FAILED',
               errorCode: 'INTERNAL',
@@ -827,13 +1835,50 @@ export class AiEngineService {
               latencyMs: Date.now() - started,
               costNanos: spent.cost,
               costSource: spent.cost > 0n ? 'ESTIMATED' : 'NONE',
+              transportProvider: model.provider,
+              uncertainCostNanos: spent.uncertain + estimateFor(model),
+              usageUncertain: true,
             });
             throw err;
           }
-          if (err instanceof InvalidOutputError) addSpent(err.spent);
+          const failedSpend = err instanceof InvalidOutputError ? err.spent : undefined;
+          addSpent(failedSpend);
+          // A timeout, cut-off answer or cancellation may still have been processed and billed: never zero
+          const ambiguous = Boolean(err.opts.ambiguous) && !failedSpend;
+          const exposure = ambiguous ? estimateFor(model) : 0n;
+          if (ambiguous) {
+            spent.uncertain += exposure;
+            spent.usageUncertain = true;
+          }
+          await this.ledger.recordAttempt({
+            requestId,
+            attemptNo: attempts,
+            workspaceId: ctx.workspaceId,
+            feature,
+            transportProvider: model.provider,
+            model: model.id,
+            keySource: ctx.key.source,
+            status: ambiguous ? 'UNCERTAIN' : 'FAILED',
+            errorCode: err.code,
+            providerRequestId: failedSpend?.providerRequestId ?? null,
+            usageKnown: failedSpend ? failedSpend.usageKnown : !ambiguous,
+            promptTokens: failedSpend?.promptTokens ?? 0,
+            completionTokens: failedSpend?.completionTokens ?? 0,
+            reasoningTokens: failedSpend?.reasoningTokens ?? 0,
+            cachedTokens: failedSpend?.cachedTokens ?? 0,
+            audioSeconds: failedSpend?.audioSeconds ?? 0,
+            speechChars: failedSpend?.speechChars ?? 0,
+            costNanos: failedSpend?.costNanos ?? 0n,
+            uncertainCostNanos: (failedSpend?.uncertainNanos ?? 0n) + exposure,
+            costSource: failedSpend?.costSource ?? (ambiguous ? 'UNKNOWN' : 'NONE'),
+            latencyMs: Date.now() - attemptStarted,
+            queueMs: failedSpend?.timings?.queueMs ?? null,
+            promptMs: failedSpend?.timings?.promptMs ?? null,
+            completionMs: failedSpend?.timings?.completionMs ?? null,
+            providerTotalMs: failedSpend?.timings?.providerTotalMs ?? null,
+          });
           lastError = err;
-          if (MODEL_HEALTH_CODES.has(err.code)) this.breaker.failure(model.id);
-          else this.breaker.neutral(model.id);
+          this.breaker.failure(model.provider, model.id, scope, err.code);
           this.logger.warn(`AI ${model.id} attempt ${attempts} failed: ${err.code}`);
           if (!err.opts.fallbackable && !err.opts.retryable) break;
           if (!err.opts.retryable || retry === maxRetries) break;
@@ -841,6 +1886,8 @@ export class AiEngineService {
             err.opts.retryAfterMs ??
             ctx.platform.retryBaseDelayMs * 2 ** retry +
               Math.floor(Math.random() * ctx.platform.retryBaseDelayMs);
+          // A Retry-After beyond the deadline is not waited for: the next model is tried instead
+          if (err.opts.retryAfterMs && Date.now() + err.opts.retryAfterMs > deadline - 1_000) break;
           await sleep(
             Math.min(MAX_BACKOFF_MS, backoff, Math.max(0, deadline - Date.now() - 1_000)),
           );
@@ -866,7 +1913,17 @@ export class AiEngineService {
       cachedTokens: spent.cached,
       audioSeconds: spent.audio,
       costNanos: spent.cost,
-      costSource: spent.cost > 0n ? (spent.estimated ? 'ESTIMATED' : 'PROVIDER') : 'NONE',
+      costSource:
+        spent.cost > 0n
+          ? spent.source === 'PROVIDER'
+            ? 'PROVIDER'
+            : spent.source
+          : spent.uncertain > 0n
+            ? 'UNKNOWN'
+            : 'NONE',
+      transportProvider: lastProvider,
+      uncertainCostNanos: spent.uncertain,
+      usageUncertain: spent.usageUncertain,
       latencyMs: Date.now() - started,
     });
     throw new AiException(failure.code, this.publicMessage(failure), {
@@ -874,6 +1931,31 @@ export class AiEngineService {
         ? Math.ceil(failure.opts.retryAfterMs / 1000)
         : undefined,
     });
+  }
+
+  /**
+   * Why a fallback candidate may not run, or null. Re-checked before every fallback attempt even though the chain
+   * was filtered when it was built, so no later change can turn a failure into an unauthorised paid or
+   * cross-provider request.
+   */
+  private fallbackRefusal(
+    ctx: Context,
+    first: ChainItem | undefined,
+    model: ChainItem,
+  ): string | null {
+    if (!first) return null;
+    if (!applyPaidFallbackPolicy([first, model], ctx.policy.paidFallback).includes(model))
+      return 'paid fallback after a free model is not authorised';
+    if (model.provider !== first.provider && !ctx.policy.crossProvider)
+      return 'cross-provider fallback is not authorised';
+    if (!ctx.credentials.has(model.provider)) return 'no credential of the same funding source';
+    if (
+      ctx.key.source === 'PLATFORM' &&
+      model.provider !== 'OPENROUTER' &&
+      this.catalog.isPriceUnknown(model.row)
+    )
+      return 'price unknown on platform-funded credentials';
+    return null;
   }
 
   private publicMessage(e: ProviderError): string {
@@ -886,6 +1968,10 @@ export class AiEngineService {
         return 'The AI took too long to answer. Please try again.';
       case 'AI_INVALID_OUTPUT':
         return 'The AI could not produce a valid answer for this input. Please try again or rephrase.';
+      case 'AI_CANCELLED':
+        return 'The AI request was cancelled.';
+      case 'AI_CAPABILITY_UNSUPPORTED':
+        return 'No available AI model can handle this request.';
       case 'AI_NETWORK':
       case 'AI_PROVIDER_UNAVAILABLE':
       case 'AI_PROVIDER_RATE_LIMITED':
@@ -934,7 +2020,14 @@ export class AiEngineService {
           ? ['AI_DISABLED', 'AI features are switched off in this workspace.']
           : !canUse
             ? ['AI_FORBIDDEN', 'Your role does not include AI features.']
-            : !(keys.workspace.configured || (keys.platform.configured && !workspace.requireOwnKey))
+            : !(
+                  (platform.providers.OPENROUTER.enabled &&
+                    (keys.workspace.configured ||
+                      (keys.platform.configured && !workspace.requireOwnKey))) ||
+                  (platform.providers.GROQ.enabled &&
+                    (keys.workspaceGroq.configured ||
+                      (keys.platform.groqConfigured && !workspace.requireOwnKey)))
+                )
               ? ['AI_NOT_CONFIGURED', 'AI is not set up for this workspace yet.']
               : null;
     const out: Record<
@@ -984,6 +2077,7 @@ export class AiEngineService {
     kind: AiModelKind,
     operation: AiOperation,
     requested?: string | null,
+    needs: ModelNeeds = {},
   ): Promise<Context> {
     await this.authz.assertPermission(actor.userId, 'ai.use', { workspaceId: actor.workspaceId });
     const platform = await this.settings.platformConfig();
@@ -994,7 +2088,8 @@ export class AiEngineService {
         | 'AI_NOT_CONFIGURED'
         | 'AI_MODEL_UNAVAILABLE'
         | 'AI_INVALID_INPUT'
-        | 'AI_CLOUD_AUDIO_DISABLED',
+        | 'AI_CLOUD_AUDIO_DISABLED'
+        | 'AI_CAPABILITY_UNSUPPORTED',
       message: string,
       keySource: AiKeySource = 'PLATFORM',
     ) => {
@@ -1030,6 +2125,17 @@ export class AiEngineService {
       throw await refuse('AI_DISABLED', 'This AI feature is switched off in this workspace.');
     if (kind === 'TRANSCRIPTION' && !platform.transcriptionEnabled)
       throw await refuse('AI_DISABLED', 'Audio transcription is switched off on this platform.');
+    if (kind === 'SPEECH' && (!platform.speechEnabled || !platform.defaultSpeechModel))
+      throw await refuse('AI_DISABLED', 'Spoken replies are switched off on this platform.');
+    if (needs.images && !platform.visionEnabled)
+      throw await refuse('AI_DISABLED', 'Image analysis is switched off on this platform.');
+    if (needs.images && needs.images > platform.maxImagesPerRequest)
+      throw await refuse(
+        'AI_INVALID_INPUT',
+        `At most ${platform.maxImagesPerRequest} image(s) can be analysed in one request.`,
+      );
+    if (needs.tools && !platform.toolsEnabled)
+      throw await refuse('AI_DISABLED', 'AI lookups are switched off on this platform.');
     if (kind === 'TRANSCRIPTION' && workspace.voiceProcessing === 'DEVICE_ONLY') {
       // Privacy setting: never move this workspace's audio to a cloud model, not even as a fallback
       throw await refuse(
@@ -1039,15 +2145,30 @@ export class AiEngineService {
     }
     const policy = this.hooks ? await this.hooks.checkFeature(actor, feature) : null;
     if (policy) throw await refuse('AI_DISABLED', policy[1]);
-    const key = await this.settings.resolveKey(actor.workspaceId, platform, workspace);
-    if (!key) {
-      throw await refuse(
-        'AI_NOT_CONFIGURED',
-        workspace.requireOwnKey
-          ? 'This workspace uses its own OpenRouter key, and none is saved.'
-          : 'AI is not set up yet: no OpenRouter key is configured.',
+    // Credentials of every switched-on provider, resolved once (no key material leaves this method's context)
+    const creds = new Map<AiTransportProvider, ProviderCredential>();
+    for (const p of ['OPENROUTER', 'GROQ'] as const) {
+      if (!platform.providers[p].enabled) continue;
+      creds.set(
+        p,
+        await this.settings.resolveProviderCredential(actor.workspaceId, platform, workspace, p),
       );
     }
+    const anyKey = [...creds.values()].find((c) => c.ok);
+    if (!anyKey) {
+      const groqOn = platform.providers.GROQ.enabled;
+      throw await refuse(
+        'AI_NOT_CONFIGURED',
+        !groqOn
+          ? workspace.requireOwnKey
+            ? 'This workspace uses its own OpenRouter key, and none is saved.'
+            : 'AI is not set up yet: no OpenRouter key is configured.'
+          : workspace.requireOwnKey
+            ? 'This workspace uses its own AI keys, and none is saved.'
+            : 'AI is not set up yet: no AI provider key is configured.',
+      );
+    }
+    const key = { source: (anyKey as Extract<ProviderCredential, { ok: true }>).source };
     if (requested && !MODEL_ID_PATTERN.test(requested))
       throw await refuse('AI_INVALID_INPUT', 'Unknown model id.', key.source);
     await this.catalog.ensureLoaded();
@@ -1058,22 +2179,89 @@ export class AiEngineService {
         .catch((err) => this.logger.warn(`AI catalog refresh failed: ${err.message}`));
     }
     const route = this.hooks ? await this.hooks.route(feature, kind) : null;
-    const chain = await this.chain(platform, workspace, feature, kind, requested || null, route);
+    const allCandidates = await this.chain(
+      platform,
+      workspace,
+      feature,
+      kind,
+      requested || null,
+      route,
+      needs.images && platform.defaultVisionModel ? [platform.defaultVisionModel] : [],
+    );
+    // Only models verified for what this request needs (images, tools, a JSON mode) stay in the chain
+    const candidates = allCandidates.filter((c) => this.meetsNeeds(c, needs, platform));
+    const requestedDropped =
+      Boolean(requested) && allCandidates[0]?.id === requested && candidates[0]?.id !== requested;
+    if ((allCandidates.length && !candidates.length) || requestedDropped) {
+      throw await refuse(
+        'AI_CAPABILITY_UNSUPPORTED',
+        needs.images
+          ? 'No allowed AI model is verified to read images for this feature. An administrator can choose a vision model.'
+          : needs.tools
+            ? 'No allowed AI model is verified for lookups (tool calling) for this feature.'
+            : 'No allowed AI model is verified to return structured answers for this feature.',
+      );
+    }
+    // One request has one funding source, taken from the first candidate that has a credential. Candidates
+    // funded otherwise are dropped: a workspace key never silently falls back to platform-funded credentials.
+    const firstFunded = candidates.find((c) => creds.get(c.provider)?.ok);
+    const source = firstFunded
+      ? (creds.get(firstFunded.provider) as Extract<ProviderCredential, { ok: true }>).source
+      : key.source;
+    const credentials = new Map<AiTransportProvider, string>();
+    for (const [p, c] of creds) if (c.ok && c.source === source) credentials.set(p, c.apiKey);
+    let priceRefused = false;
+    const chain = candidates.filter((c) => {
+      if (!credentials.has(c.provider)) return false;
+      // Platform-funded requests never run on a model without a verified price: it could be neither
+      // budgeted nor charged. (OpenRouter rows without catalog data keep their previous behaviour.)
+      if (
+        source === 'PLATFORM' &&
+        c.provider !== 'OPENROUTER' &&
+        this.catalog.isPriceUnknown(c.row)
+      ) {
+        priceRefused = true;
+        return false;
+      }
+      return true;
+    });
     if (requested && chain[0]?.id !== requested) {
       throw await refuse(
         'AI_INVALID_INPUT',
         `The model ${requested} is not available or not allowed here.`,
-        key.source,
+        source,
       );
     }
     if (!chain.length) {
+      const missing = candidates.length ? creds.get(candidates[0].provider) : null;
+      if (missing && !missing.ok)
+        throw await refuse(
+          'AI_NOT_CONFIGURED',
+          AiSettingsService.credentialRefusal(missing),
+          source,
+        );
       throw await refuse(
         'AI_MODEL_UNAVAILABLE',
-        'None of the configured AI models is available right now.',
-        key.source,
+        priceRefused
+          ? 'The configured AI models have no verified price yet, so they cannot run on platform credits.'
+          : 'None of the configured AI models is available right now.',
+        source,
       );
     }
-    return { platform, workspace, key, chain, route };
+    return {
+      workspaceId: actor.workspaceId,
+      platform,
+      workspace,
+      key: { apiKey: credentials.get(chain[0].provider)!, source },
+      credentials,
+      chain,
+      route,
+      policy: {
+        paidFallback:
+          kind === 'TRANSCRIPTION' ? platform.transcriptionPaidFallback : platform.textPaidFallback,
+        crossProvider: route?.crossProviderFallback ?? platform.crossProviderFallback,
+      },
+    };
   }
 
   /**
@@ -1088,9 +2276,14 @@ export class AiEngineService {
     kind: AiModelKind,
     requested: string | null,
     route: AiRouteHint | null = null,
+    extra: string[] = [],
   ) {
     const allowed =
-      kind === 'TEXT' ? platform.allowedTextModels : platform.allowedTranscriptionModels;
+      kind === 'TEXT'
+        ? platform.allowedTextModels
+        : kind === 'TRANSCRIPTION'
+          ? platform.allowedTranscriptionModels
+          : [];
     const wsFeature = workspace.featureModels[feature];
     // A control-center route replaces the platform's per-feature model choice
     const routed = route
@@ -1105,7 +2298,11 @@ export class AiEngineService {
       requested,
       wsFeature?.model,
       ...(wsFeature?.fallbacks || []),
-      kind === 'TEXT' ? workspace.textModel : workspace.transcriptionModel,
+      kind === 'TEXT'
+        ? workspace.textModel
+        : kind === 'TRANSCRIPTION'
+          ? workspace.transcriptionModel
+          : null,
     ]
       .filter((m): m is string => Boolean(m))
       .filter((m) => !allowed.length || allowed.includes(m));
@@ -1114,28 +2311,129 @@ export class AiEngineService {
       ...(pfFeature?.fallbacks || []),
       ...(kind === 'TEXT'
         ? [platform.defaultTextModel, ...platform.textFallbackModels]
-        : [platform.defaultTranscriptionModel, ...platform.transcriptionFallbackModels]),
+        : kind === 'TRANSCRIPTION'
+          ? [platform.defaultTranscriptionModel, ...platform.transcriptionFallbackModels]
+          : [platform.defaultSpeechModel]),
+      // e.g. the platform's vision model, tried after the feature's own choices
+      ...extra,
     ].filter((m): m is string => Boolean(m));
     const disabled = this.hooks ? await this.hooks.disabledModels() : new Set<string>();
-    const ids = [...new Set([...chosenByWorkspace, ...platformChoice])].filter(
-      (m) => !disabled.has(m),
-    );
+    const capability: AiCapability =
+      kind === 'TRANSCRIPTION' ? 'TRANSCRIPTION' : kind === 'SPEECH' ? 'SPEECH' : 'CHAT';
+    const strategy =
+      route?.routingStrategy ??
+      (platform.allowWorkspaceProviderChoice && workspace.providerPreference !== 'AUTO'
+        ? workspace.providerPreference
+        : platform.routingStrategy);
+    const ids = [...new Set([...chosenByWorkspace, ...platformChoice])]
+      .filter((m) => !disabled.has(m))
+      .filter((m) => {
+        const p = providerOfModel(m);
+        // Provider switched on, strategy allows it, and its transport implements this operation
+        return (
+          platform.providers[p].enabled &&
+          (strategy === 'AUTO' || strategy === p) &&
+          this.providers.supports(p, capability)
+        );
+      });
+    const crossProvider = route?.crossProviderFallback ?? platform.crossProviderFallback;
+    const sameProvider = (list: ChainItem[]) =>
+      crossProvider || !list.length ? list : list.filter((c) => c.provider === list[0].provider);
     const catalog = await this.catalog.all();
     if (!catalog.length) {
-      // Catalog never loaded (OpenRouter's model list unreachable): use configured models without price data
-      return ids.slice(0, MAX_CHAIN).map((id) => ({ id, row: null }));
+      // Catalog never loaded (model list unreachable): use configured models without price data
+      return sameProvider(
+        ids.map((id) => ({ id, row: null, provider: providerOfModel(id) })),
+      ).slice(0, MAX_CHAIN);
     }
     const byId = new Map(catalog.map((m) => [m.id, m]));
     const usable = ids
-      .map((id) => ({ id, row: byId.get(id) || null }))
+      .map((id) => ({ id, row: byId.get(id) || null, provider: providerOfModel(id) }))
       .filter((c) => this.catalog.isUsable(c.row, kind))
       .filter((c) => !route || !c.row || kind !== 'TEXT' || withinPriceCeiling(route, c.row));
-    // A free first transcription model only falls back to paid models when the platform allows it
-    const policed =
-      kind === 'TRANSCRIPTION'
-        ? applyPaidFallbackPolicy(usable, platform.transcriptionPaidFallback)
-        : usable;
+    const providerFiltered = sameProvider(usable);
+    const ordered = requested
+      ? providerFiltered
+      : this.applySelectionStrategy(
+          providerFiltered,
+          kind,
+          route,
+          route?.maxOutputTokens ?? platform.maxOutputTokens,
+        );
+    // A free first model only falls back to paid models when the platform allows it
+    const policed = applyPaidFallbackPolicy(
+      ordered,
+      kind === 'TRANSCRIPTION' ? platform.transcriptionPaidFallback : platform.textPaidFallback,
+    );
     return policed.slice(0, MAX_CHAIN);
+  }
+
+  /**
+   * Reorders eligible candidates when a route chooses COST_FIRST or LATENCY_FIRST:
+   * - COST_FIRST compares only compatible modality pricing units (TOKEN vs AUDIO_SECOND vs CHARACTER) and never
+   *   treats UNKNOWN prices as free (unverified-price candidates sort after verified ones).
+   * - LATENCY_FIRST reorders only when >= 2 candidates have meaningful measured samples (>= 5 recent attempts),
+   *   keeping explicit fallback order when measured telemetry is insufficient.
+   */
+  private applySelectionStrategy(
+    list: ChainItem[],
+    kind: AiModelKind,
+    route: AiRouteHint | null,
+    maxOutputTokens: number,
+  ): ChainItem[] {
+    const strategy = route?.selectionStrategy ?? 'PRIMARY_WITH_FALLBACK';
+    if (strategy === 'PRIMARY_WITH_FALLBACK' || list.length <= 1) return list;
+    const expectedUnit =
+      kind === 'TRANSCRIPTION' ? 'AUDIO_SECOND' : kind === 'SPEECH' ? 'CHARACTER' : 'TOKEN';
+    if (strategy === 'COST_FIRST') {
+      const scored = list.map((item, idx) => {
+        if (!item.row || this.catalog.isPriceUnknown(item.row)) {
+          return { item, idx, cost: null as bigint | null };
+        }
+        const caps = this.catalog.capabilities(item.row);
+        const unit = caps?.pricingUnit ?? expectedUnit;
+        if (unit !== expectedUnit) {
+          return { item, idx, cost: null as bigint | null };
+        }
+        const cost =
+          kind === 'TRANSCRIPTION'
+            ? estimateAudioCostNanos(item.row, Math.max(60, caps?.minBilledSeconds ?? 0))
+            : kind === 'SPEECH'
+              ? estimateSpeechCostNanos(item.row, 200)
+              : estimateTextCostNanos(item.row, 1_000, Math.min(400, maxOutputTokens));
+        return { item, idx, cost };
+      });
+      return scored
+        .sort((a, b) => {
+          if (a.cost === null && b.cost === null) return a.idx - b.idx;
+          if (a.cost === null) return 1;
+          if (b.cost === null) return -1;
+          if (a.cost !== b.cost) return a.cost < b.cost ? -1 : 1;
+          return a.idx - b.idx;
+        })
+        .map((s) => s.item);
+    }
+    if (strategy === 'LATENCY_FIRST') {
+      const stats = route?.latencyByModel || {};
+      const MIN_SAMPLES = 5;
+      const measuredCount = list.filter((c) => (stats[c.id]?.sampleCount ?? 0) >= MIN_SAMPLES).length;
+      if (measuredCount < 2) return list;
+      return list
+        .map((item, idx) => {
+          const st = stats[item.id];
+          const median = st && st.sampleCount >= MIN_SAMPLES ? st.medianMs : null;
+          return { item, idx, median };
+        })
+        .sort((a, b) => {
+          if (a.median === null && b.median === null) return a.idx - b.idx;
+          if (a.median === null) return 1;
+          if (b.median === null) return -1;
+          if (a.median !== b.median) return a.median - b.median;
+          return a.idx - b.idx;
+        })
+        .map((s) => s.item);
+    }
+    return list;
   }
 
   private providerPrefs(ctx: Context, requireParameters: boolean): ProviderPreferences {
@@ -1244,6 +2542,7 @@ export class AiEngineService {
         requestedModel: ctx.chain[0].id,
         model,
         keySource: ctx.key.source,
+        transportProvider: providerOfModel(model),
         status: 'CACHED',
         cacheHit: true,
         inputBytes,
@@ -1271,6 +2570,7 @@ export class AiEngineService {
       latencyMs: Date.now() - started,
       inputLanguage: language,
       keySource: ctx.key.source,
+      transportProvider: providerOfModel(model),
     };
   }
 
@@ -1303,6 +2603,9 @@ export class AiEngineService {
       latencyMs: Date.now() - started,
       inputLanguage,
       keySource: ctx.key.source,
+      transportProvider: o.transportProvider,
+      ...(o.speechChars ? { speechChars: o.speechChars } : {}),
+      ...(o.timings ? { timings: o.timings } : {}),
     };
   }
 
@@ -1321,8 +2624,45 @@ export class AiEngineService {
   }
 }
 
-/** A model's published text price within a route's ceilings (USD per million tokens). */
+/** Sums nullable provider timing phases across repair/agent calls, keeping phases null when never reported. */
+function mergeTimings(
+  prev: CallOutcome<unknown>['timings'],
+  next?: {
+    queueMs: number | null;
+    promptMs: number | null;
+    completionMs: number | null;
+    totalMs: number | null;
+  } | null,
+): CallOutcome<unknown>['timings'] {
+  if (!next) return prev ?? null;
+  const add = (a: number | null | undefined, b: number | null | undefined): number | null => {
+    if (a == null && b == null) return null;
+    return Math.round((a ?? 0) + (b ?? 0));
+  };
+  const merged = {
+    queueMs: add(prev?.queueMs, next.queueMs),
+    promptMs: add(prev?.promptMs, next.promptMs),
+    completionMs: add(prev?.completionMs, next.completionMs),
+    providerTotalMs: add(prev?.providerTotalMs, next.totalMs),
+  };
+  if (
+    merged.queueMs === null &&
+    merged.promptMs === null &&
+    merged.completionMs === null &&
+    merged.providerTotalMs === null
+  ) {
+    return null;
+  }
+  return merged;
+}
+
+/** A model's published text price within a route's ceilings (USD per million tokens). Unknown prices fail. */
 function withinPriceCeiling(route: AiRouteHint, row: AiModel): boolean {
+  if (
+    row.priceStatus === 'UNKNOWN' &&
+    (route.maxPromptPerMillion !== null || route.maxOutputPerMillion !== null)
+  )
+    return false;
   const prompt = (Number(row.promptPrice) || 0) * 1e6;
   const completion = (Number(row.completionPrice) || 0) * 1e6;
   if (route.maxPromptPerMillion !== null && prompt > route.maxPromptPerMillion + 1e-9) return false;
@@ -1344,4 +2684,20 @@ export function strictestLimit(
     }
   }
   return best;
+}
+
+/** Example of romanised Hindi-English speech: Whisper follows the prompt's script, so Hinglish stays in Latin script. */
+const HINGLISH_STYLE =
+  'Haan ji, kal subah client ko call karna hai aur report Friday tak bhej dena. Meeting 5 baje hai.';
+
+/** The speech prompt: a Hinglish style example when asked for, then vocabulary; kept within ~224 tokens. */
+export function speechPrompt(
+  vocabularyPrompt: string | null,
+  language?: string | null,
+): string | undefined {
+  const parts: string[] = [];
+  if ((language || '').trim().toLowerCase() === 'hinglish') parts.push(HINGLISH_STYLE);
+  if (vocabularyPrompt) parts.push(vocabularyPrompt);
+  const out = parts.join(' ').trim();
+  return out ? out.slice(0, 800) : undefined;
 }

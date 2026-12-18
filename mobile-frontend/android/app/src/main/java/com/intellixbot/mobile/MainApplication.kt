@@ -1,6 +1,9 @@
 package com.intellixbot.mobile
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
 import android.content.res.Configuration
 
 import com.facebook.react.PackageList
@@ -47,6 +50,27 @@ class MainApplication : Application(), ReactApplication {
       load()
     }
     ApplicationLifecycleDispatcher.onApplicationCreate(this)
+    createNotificationChannels()
+  }
+
+  /**
+   * Channels the server targets in FCM messages (docs/NOTIFICATIONS_PUSH_SETUP.md): `general` for normal
+   * notifications and `important` for high and urgent ones. Creating an existing channel is a no-op, so the
+   * person's own channel settings are kept.
+   */
+  private fun createNotificationChannels() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val manager = getSystemService(NotificationManager::class.java) ?: return
+    manager.createNotificationChannel(
+      NotificationChannel("general", "General", NotificationManager.IMPORTANCE_DEFAULT).apply {
+        description = "Task, project and workspace updates"
+      },
+    )
+    manager.createNotificationChannel(
+      NotificationChannel("important", "Important", NotificationManager.IMPORTANCE_HIGH).apply {
+        description = "Approvals, urgent tasks and attendance alerts"
+      },
+    )
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {

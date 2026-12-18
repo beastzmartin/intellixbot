@@ -32,12 +32,15 @@ docker exec "$BE" $RESTORE --object "$KEY" \
 
 MANIFEST="$(docker exec "$BE" $RESTORE --object "$KEY" --manifest)" || fail "manifest not readable"
 q() { docker exec "$DRILL" psql -U drill -d drill -Atc "$1"; }
-HEAD="$(q "SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1")"
+HEAD="$(q "SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY finished_at DESC LIMIT 1")"
+FAILED_MIGS="$(q "SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL")"
 
-RESULT="$(MANIFEST="$MANIFEST" HEAD="$HEAD" DRILL="$DRILL" python3 - <<'PY'
+RESULT="$(MANIFEST="$MANIFEST" HEAD="$HEAD" FAILED_MIGS="$FAILED_MIGS" DRILL="$DRILL" python3 - <<'PY'
 import json, os, subprocess
 m = json.loads(os.environ["MANIFEST"])
 problems = []
+if int(os.environ.get("FAILED_MIGS") or "0") != 0:
+    problems.append(f"failed migrations present in _prisma_migrations: {os.environ['FAILED_MIGS']}")
 if m.get("migrationHead") and m["migrationHead"] != os.environ["HEAD"]:
     problems.append(f"migration head {os.environ['HEAD']} != manifest {m['migrationHead']}")
 for table, expected in (m.get("rowCounts") or {}).items():

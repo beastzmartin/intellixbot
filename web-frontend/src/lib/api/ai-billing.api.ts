@@ -19,6 +19,23 @@ export interface AiBillingLimit {
   resetsAt: string;
 }
 
+export interface AiCredentialGovernance {
+  effectiveOwnership: 'PLATFORM' | 'WORKSPACE' | 'DISABLED' | 'UNAVAILABLE';
+  platformFallbackAllowed: boolean;
+  byokAllowed: boolean;
+  requireOwnKey: boolean;
+  voiceProcessing: 'CLOUD' | 'DEVICE_ONLY';
+  providerPreference: 'AUTO' | 'OPENROUTER' | 'GROQ';
+  providers: Array<{
+    provider: 'OPENROUTER' | 'GROQ';
+    label: string;
+    providerEnabled: boolean;
+    effectiveOwnership: 'PLATFORM' | 'WORKSPACE' | 'DISABLED' | 'UNAVAILABLE';
+    workspaceKeyConfigured: boolean;
+    workspaceKeyDisabled: boolean;
+  }>;
+}
+
 export interface AiBillingOverview {
   rights: { canRequest: boolean; canDownloadInvoices: boolean };
   plan: { code: string; name: string } | null;
@@ -32,6 +49,7 @@ export interface AiBillingOverview {
   features: Array<{ key: string; label: string; features: Array<{ key: string; label: string; available: boolean; reason: string | null }> }>;
   pendingRequests: number;
   usdInrRate: number | null;
+  credentialGovernance?: AiCredentialGovernance;
 }
 
 export interface AiUsageRow {

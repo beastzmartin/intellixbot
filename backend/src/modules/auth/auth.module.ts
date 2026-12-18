@@ -24,6 +24,7 @@ import { LoginService } from './services/login.service';
 import { RecoveryService } from './services/recovery.service';
 import { PasswordService } from './services/password.service';
 import { SecretBoxService } from './services/secret-box.service';
+import { resolveJwtAccessSecret } from '../../config/jwt-secret.util';
 import { MfaService } from './services/mfa.service';
 import { SecurityEventService } from './services/security-event.service';
 import { GoogleOAuthService } from './services/google-oauth.service';
@@ -38,10 +39,7 @@ import { WorkspaceAuthPolicyAdminService } from './services/workspace-auth-polic
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        secret: config.get<string>(
-          'auth.jwtSecret',
-          'dev_test_jwt_access_token_secret_strictly_32_chars',
-        ),
+        secret: resolveJwtAccessSecret(config),
         signOptions: {
           expiresIn: config.get<number>('auth.jwtTtlSeconds', 900),
         },

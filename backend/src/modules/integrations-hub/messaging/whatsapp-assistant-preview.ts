@@ -102,7 +102,10 @@ export function ambiguousAssignees(
       (m) => m.name.trim().toLowerCase() !== name && said.includes(m.name.trim().toLowerCase()),
     );
     if (full.length) continue;
-    const asAssignee = task.assigneeIds.some((id) => alike.some((m) => m.id === id));
+    // The drafter leaves an ambiguous spoken name unassigned and flags it; that still asks who was meant
+    const flagged = task.warnings.some((w) => w.code === 'AMBIGUOUS_ASSIGNEE');
+    const asAssignee =
+      flagged || task.assigneeIds.some((id) => alike.some((m) => m.id === id));
     if (!asAssignee && (task.assigneeIds.length || !notes.includes(name))) continue;
     return alike.slice(0, 8).map((m) => ({
       value: m.id,

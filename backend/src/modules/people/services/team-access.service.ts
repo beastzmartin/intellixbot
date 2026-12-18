@@ -28,6 +28,7 @@ import {
 } from '../../rbac/constants/team-access.constant';
 import { AuthorizationService, EffectivePermissionMatrix } from '../../rbac/services/authorization.service';
 import { EntitlementsService, WorkspaceEntitlements } from '../../saas/core/entitlements.service';
+import { memberTypeForRole } from '../people.constants';
 import { PreviewTeamAccessQueryDto, UpdateTeamAccessDto } from '../dto/team-access.dto';
 
 export type AccessDiagnosisCategory =
@@ -532,7 +533,7 @@ export class TeamAccessService {
     const tier: 'full' | 'leads' | 'team' = isFullAccessRole(role.key) ? 'full' : projectTierFor(role.key);
     const isCustomRole = role.isSystemRole === false;
     const isOwnerRole = role.key === SystemRoleKey.OWNER;
-    const memberType = role.key === SystemRoleKey.GUEST ? 'GUEST' : 'EMPLOYEE';
+    const memberType = memberTypeForRole(role.key, role.isSystemRole) || 'EMPLOYEE';
 
     const sections: AccessDiagnosisItem[] = TEAM_ACCESS_SECTIONS.map((s) =>
       this.diagnosePermissionSet({

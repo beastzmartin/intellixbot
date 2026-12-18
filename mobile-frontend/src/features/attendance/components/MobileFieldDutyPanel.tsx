@@ -14,7 +14,7 @@ import {StatusTag, type StatusSemantic} from '../../../design/components/StatusT
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {radius, spacing, useTheme} from '../../../design/theme';
-import {outboxQueue} from '../../../infrastructure/offline/outboxQueue';
+import {generateUuidV4, outboxQueue} from '../../../infrastructure/offline/outboxQueue';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {
   captureVerifiedGpsWithGuidance,
@@ -193,25 +193,30 @@ export function MobileFieldDutyPanel({
       }
       const gps = assessment.capture.kind === 'reading' ? assessment.capture : null;
 
+      const occurredAt = new Date().toISOString();
+      const key = `wm-${generateUuidV4()}`;
       if (!online) {
-        const key = `wm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        await outboxQueue.enqueueAttendancePunch(
-          scope,
-          {
-            eventType: 'WORK_MODE_SWITCH',
-            occurredAt: new Date().toISOString(),
-            clientEventId: key,
-            sessionType: targetMode,
-            isPayableTravel: targetMode === 'TRAVEL',
-            latitude: gps?.latitude,
-            longitude: gps?.longitude,
-            accuracyMeters: gps?.accuracyMeters,
-            isMocked: gps?.isMocked,
-            clientRecordedAt: new Date().toISOString(),
-          },
-          {idempotencyKey: key},
-        );
-        setNotice({kind: 'info', text: `Offline: queued mode switch to ${targetMode}.`});
+        try {
+          await outboxQueue.enqueueAttendancePunch(
+            scope,
+            {
+              eventType: 'WORK_MODE_SWITCH',
+              occurredAt,
+              clientEventId: key,
+              sessionType: targetMode,
+              isPayableTravel: targetMode === 'TRAVEL',
+              latitude: gps?.latitude,
+              longitude: gps?.longitude,
+              accuracyMeters: gps?.accuracyMeters,
+              isMocked: gps?.isMocked,
+              clientRecordedAt: occurredAt,
+            },
+            {idempotencyKey: key},
+          );
+          setNotice({kind: 'info', text: `Offline: queued mode switch to ${targetMode}.`});
+        } catch {
+          setNotice({kind: 'error', text: 'Could not save offline mode switch to device storage.'});
+        }
         return;
       }
 
@@ -226,24 +231,27 @@ export function MobileFieldDutyPanel({
         await refresh();
         onChanged?.();
       } else if (result.isNetworkError) {
-        const key = `wm-net-${Date.now()}`;
-        await outboxQueue.enqueueAttendancePunch(
-          scope,
-          {
-            eventType: 'WORK_MODE_SWITCH',
-            occurredAt: new Date().toISOString(),
-            clientEventId: key,
-            sessionType: targetMode,
-            isPayableTravel: targetMode === 'TRAVEL',
-            latitude: gps?.latitude,
-            longitude: gps?.longitude,
-            accuracyMeters: gps?.accuracyMeters,
-            isMocked: gps?.isMocked,
-            clientRecordedAt: new Date().toISOString(),
-          },
-          {idempotencyKey: key},
-        );
-        setNotice({kind: 'error', text: 'Connection lost; queued work mode switch offline.'});
+        try {
+          await outboxQueue.enqueueAttendancePunch(
+            scope,
+            {
+              eventType: 'WORK_MODE_SWITCH',
+              occurredAt,
+              clientEventId: key,
+              sessionType: targetMode,
+              isPayableTravel: targetMode === 'TRAVEL',
+              latitude: gps?.latitude,
+              longitude: gps?.longitude,
+              accuracyMeters: gps?.accuracyMeters,
+              isMocked: gps?.isMocked,
+              clientRecordedAt: occurredAt,
+            },
+            {idempotencyKey: key},
+          );
+          setNotice({kind: 'error', text: 'Connection lost; queued work mode switch offline.'});
+        } catch {
+          setNotice({kind: 'error', text: 'Connection lost and offline storage failed to save mode switch.'});
+        }
       } else {
         setNotice({kind: 'error', text: result.problem.detail ?? 'Could not switch work mode.'});
       }
@@ -274,25 +282,30 @@ export function MobileFieldDutyPanel({
       }
       const gps = assessment.capture.kind === 'reading' ? assessment.capture : null;
 
+      const occurredAt = new Date().toISOString();
+      const key = `fv-${generateUuidV4()}`;
       if (!online) {
-        const key = `fv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        await outboxQueue.enqueueAttendancePunch(
-          scope,
-          {
-            eventType: action === 'CHECK_IN' ? 'FIELD_VISIT_CHECK_IN' : 'FIELD_VISIT_COMPLETE',
-            occurredAt: new Date().toISOString(),
-            clientEventId: key,
-            fieldVisitId: visitId,
-            visitOutcome: action === 'COMPLETE' ? outcome : undefined,
-            latitude: gps?.latitude,
-            longitude: gps?.longitude,
-            accuracyMeters: gps?.accuracyMeters,
-            isMocked: gps?.isMocked,
-            clientRecordedAt: new Date().toISOString(),
-          },
-          {idempotencyKey: key},
-        );
-        setNotice({kind: 'info', text: `Offline: queued visit ${action.toLowerCase().replace('_', ' ')}.`});
+        try {
+          await outboxQueue.enqueueAttendancePunch(
+            scope,
+            {
+              eventType: action === 'CHECK_IN' ? 'FIELD_VISIT_CHECK_IN' : 'FIELD_VISIT_COMPLETE',
+              occurredAt,
+              clientEventId: key,
+              fieldVisitId: visitId,
+              visitOutcome: action === 'COMPLETE' ? outcome : undefined,
+              latitude: gps?.latitude,
+              longitude: gps?.longitude,
+              accuracyMeters: gps?.accuracyMeters,
+              isMocked: gps?.isMocked,
+              clientRecordedAt: occurredAt,
+            },
+            {idempotencyKey: key},
+          );
+          setNotice({kind: 'info', text: `Offline: queued visit ${action.toLowerCase().replace('_', ' ')}.`});
+        } catch {
+          setNotice({kind: 'error', text: 'Could not persist field visit action to device storage.'});
+        }
         return;
       }
 
@@ -314,24 +327,27 @@ export function MobileFieldDutyPanel({
           });
           return;
         }
-        const key = `fv-net-${Date.now()}`;
-        await outboxQueue.enqueueAttendancePunch(
-          scope,
-          {
-            eventType: action === 'CHECK_IN' ? 'FIELD_VISIT_CHECK_IN' : 'FIELD_VISIT_COMPLETE',
-            occurredAt: new Date().toISOString(),
-            clientEventId: key,
-            fieldVisitId: visitId,
-            visitOutcome: action === 'COMPLETE' ? outcome : undefined,
-            latitude: gps?.latitude,
-            longitude: gps?.longitude,
-            accuracyMeters: gps?.accuracyMeters,
-            isMocked: gps?.isMocked,
-            clientRecordedAt: new Date().toISOString(),
-          },
-          {idempotencyKey: key},
-        );
-        setNotice({kind: 'error', text: 'Connection lost; queued visit action offline.'});
+        try {
+          await outboxQueue.enqueueAttendancePunch(
+            scope,
+            {
+              eventType: action === 'CHECK_IN' ? 'FIELD_VISIT_CHECK_IN' : 'FIELD_VISIT_COMPLETE',
+              occurredAt,
+              clientEventId: key,
+              fieldVisitId: visitId,
+              visitOutcome: action === 'COMPLETE' ? outcome : undefined,
+              latitude: gps?.latitude,
+              longitude: gps?.longitude,
+              accuracyMeters: gps?.accuracyMeters,
+              isMocked: gps?.isMocked,
+              clientRecordedAt: occurredAt,
+            },
+            {idempotencyKey: key},
+          );
+          setNotice({kind: 'error', text: 'Connection lost; queued visit action offline.'});
+        } catch {
+          setNotice({kind: 'error', text: 'Connection lost and device storage failed to save visit action.'});
+        }
       } else {
         setNotice({kind: 'error', text: result.problem.detail ?? 'Visit action failed.'});
       }

@@ -1,6 +1,8 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
+import * as net from 'net';
 import { buildPrismaUrl, ConnectionTarget, describeDbError } from './database-url.util';
+import { openPinnedVerifyFullTunnel, PinnedTlsTunnel } from './database-tls-tunnel';
 
 export interface SchemaReport {
   status: 'MATCHING' | 'BEHIND' | 'AHEAD' | 'DIVERGED' | 'EMPTY' | 'UNMANAGED';
@@ -38,6 +40,7 @@ interface CachedClient {
   lastUsed: number;
   inFlight: number;
   idleTimeoutMs: number;
+  tunnel?: PinnedTlsTunnel;
 }
 
 interface Breaker {
@@ -66,6 +69,7 @@ const env = (k: string, d: number) => {
 export class DatabaseConnectionManager implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DatabaseConnectionManager.name);
   private readonly clients = new Map<string, CachedClient>();
+  private readonly pendingClients = new Map<string, Promise<CachedClient>>();
   private readonly breakers = new Map<string, Breaker>();
   private sweeper: NodeJS.Timeout | null = null;
 
@@ -78,6 +82,9 @@ export class DatabaseConnectionManager implements OnModuleInit, OnModuleDestroy 
   createClient: (url: string) => PrismaClient = (url) =>
     new PrismaClient({ datasourceUrl: url, log: [] });
 
+  /** Optional TLS options (e.g., custom CA in controlled tests) for VERIFY_FULL pinned tunnels. */
+  verifyFullTlsOptions?: { ca?: string | Buffer | Array<string | Buffer>; servername?: string };
+
   onModuleInit(): void {
     this.sweeper = setInterval(() => void this.sweepIdle(), 30_000);
     this.sweeper.unref?.();
@@ -85,7 +92,12 @@ export class DatabaseConnectionManager implements OnModuleInit, OnModuleDestroy 
 
   async onModuleDestroy(): Promise<void> {
     if (this.sweeper) clearInterval(this.sweeper);
-    await Promise.allSettled([...this.clients.values()].map((c) => c.client.$disconnect()));
+    await Promise.allSettled(
+      [...this.clients.values()].map(async (c) => {
+        await c.client.$disconnect().catch(() => undefined);
+        await c.tunnel?.close().catch(() => undefined);
+      }),
+    );
     this.clients.clear();
   }
 
@@ -115,6 +127,7 @@ export class DatabaseConnectionManager implements OnModuleInit, OnModuleDestroy 
       if (key.startsWith(`${serverId}|`)) {
         this.clients.delete(key);
         await c.client.$disconnect().catch(() => undefined);
+        await c.tunnel?.close().catch(() => undefined);
       }
     }
   }
@@ -138,26 +151,82 @@ export class DatabaseConnectionManager implements OnModuleInit, OnModuleDestroy 
       if (c.inFlight === 0 && now - c.lastUsed > c.idleTimeoutMs) {
         this.clients.delete(key);
         await c.client.$disconnect().catch(() => undefined);
+        await c.tunnel?.close().catch(() => undefined);
       }
     }
   }
 
-  private async acquire(key: string, url: string, idleTimeoutMs: number): Promise<CachedClient> {
+  private needsVerifyFullTunnel(target: ConnectionTarget, connectHost: string): boolean {
+    return (
+      target.sslMode === 'VERIFY_FULL' &&
+      net.isIP(target.host) === 0 &&
+      net.isIP(connectHost) !== 0
+    );
+  }
+
+  private async openEndpointUrl(
+    target: ConnectionTarget,
+    connectHost: string,
+  ): Promise<{ url: string; tunnel?: PinnedTlsTunnel }> {
+    if (!this.needsVerifyFullTunnel(target, connectHost)) {
+      return { url: buildPrismaUrl(target, connectHost) };
+    }
+    const tunnel = await openPinnedVerifyFullTunnel({
+      host: target.host,
+      pinnedIp: connectHost,
+      port: target.port,
+      connectTimeoutMs: target.connectTimeoutMs,
+      tlsOptions: this.verifyFullTlsOptions,
+    });
+    const localTarget: ConnectionTarget = {
+      ...target,
+      port: tunnel.localPort,
+      sslMode: 'DISABLE',
+    };
+    return { url: buildPrismaUrl(localTarget, tunnel.localHost), tunnel };
+  }
+
+  private async acquire(
+    key: string,
+    target: ConnectionTarget,
+    connectHost: string,
+    idleTimeoutMs: number,
+  ): Promise<CachedClient> {
     let c = this.clients.get(key);
     if (!c) {
-      if (this.clients.size >= this.maxClients) {
-        const idle = [...this.clients.entries()].filter(([, x]) => x.inFlight === 0).sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
-        if (!idle) {
-          throw new ServiceUnavailableException({
-            code: 'DB_POOL_EXHAUSTED',
-            message: 'All database connections are busy. Try again shortly.',
-          });
-        }
-        this.clients.delete(idle[0]);
-        await idle[1].client.$disconnect().catch(() => undefined);
+      let creating = this.pendingClients.get(key);
+      if (!creating) {
+        creating = (async (): Promise<CachedClient> => {
+          if (this.clients.size >= this.maxClients) {
+            const idle = [...this.clients.entries()]
+              .filter(([, x]) => x.inFlight === 0)
+              .sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
+            if (!idle) {
+              throw new ServiceUnavailableException({
+                code: 'DB_POOL_EXHAUSTED',
+                message: 'All database connections are busy. Try again shortly.',
+              });
+            }
+            this.clients.delete(idle[0]);
+            await idle[1].client.$disconnect().catch(() => undefined);
+            await idle[1].tunnel?.close().catch(() => undefined);
+          }
+          const endpoint = await this.openEndpointUrl(target, connectHost);
+          const created: CachedClient = {
+            client: this.createClient(endpoint.url),
+            lastUsed: Date.now(),
+            inFlight: 0,
+            idleTimeoutMs,
+            tunnel: endpoint.tunnel,
+          };
+          this.clients.set(key, created);
+          return created;
+        })().finally(() => {
+          this.pendingClients.delete(key);
+        });
+        this.pendingClients.set(key, creating);
       }
-      c = { client: this.createClient(url), lastUsed: Date.now(), inFlight: 0, idleTimeoutMs };
-      this.clients.set(key, c);
+      c = await creating;
     }
     if (c.inFlight >= this.maxInFlight) {
       throw new ServiceUnavailableException({
@@ -186,14 +255,13 @@ export class DatabaseConnectionManager implements OnModuleInit, OnModuleDestroy 
         message: 'This database failed several checks in a row; checks are paused for a short while.',
       });
     }
-    const url = buildPrismaUrl(target, connectHost);
     const attempts = Math.max(1, Math.min(opts.attempts ?? 2, 3));
     let lastError: unknown;
     for (let attempt = 1; attempt <= attempts; attempt++) {
       try {
         const result = serverId
-          ? await this.withCached(`${serverId}|${cacheKey}`, url, target, work)
-          : await this.withThrowaway(url, target, work);
+          ? await this.withCached(`${serverId}|${cacheKey}|${connectHost}`, target, connectHost, work)
+          : await this.withThrowaway(target, connectHost, work);
         if (serverId) this.recordSuccess(serverId);
         return result;
       } catch (err) {
@@ -209,8 +277,13 @@ export class DatabaseConnectionManager implements OnModuleInit, OnModuleDestroy 
     throw lastError;
   }
 
-  private async withCached<T>(key: string, url: string, t: ConnectionTarget, work: (c: PrismaClient) => Promise<T>): Promise<T> {
-    const c = await this.acquire(key, url, t.idleTimeoutMs ?? env('DB_IDLE_TIMEOUT_MS', 30_000));
+  private async withCached<T>(
+    key: string,
+    t: ConnectionTarget,
+    connectHost: string,
+    work: (c: PrismaClient) => Promise<T>,
+  ): Promise<T> {
+    const c = await this.acquire(key, t, connectHost, t.idleTimeoutMs ?? env('DB_IDLE_TIMEOUT_MS', 30_000));
     c.inFlight++;
     c.lastUsed = Date.now();
     try {
@@ -218,6 +291,7 @@ export class DatabaseConnectionManager implements OnModuleInit, OnModuleDestroy 
         this.logger.warn(`Database work on ${key.split('|')[0]} exceeded its time limit; replacing its client (possible leak).`);
         this.clients.delete(key);
         await c.client.$disconnect().catch(() => undefined);
+        await c.tunnel?.close().catch(() => undefined);
       });
     } finally {
       c.inFlight = Math.max(0, c.inFlight - 1);
@@ -225,12 +299,18 @@ export class DatabaseConnectionManager implements OnModuleInit, OnModuleDestroy 
     }
   }
 
-  private async withThrowaway<T>(url: string, t: ConnectionTarget, work: (c: PrismaClient) => Promise<T>): Promise<T> {
-    const client = this.createClient(url);
+  private async withThrowaway<T>(
+    t: ConnectionTarget,
+    connectHost: string,
+    work: (c: PrismaClient) => Promise<T>,
+  ): Promise<T> {
+    const endpoint = await this.openEndpointUrl(t, connectHost);
+    const client = this.createClient(endpoint.url);
     try {
       return await this.withTimeout(work(client), t.connectTimeoutMs * 3);
     } finally {
       await client.$disconnect().catch(() => undefined);
+      await endpoint.tunnel?.close().catch(() => undefined);
     }
   }
 

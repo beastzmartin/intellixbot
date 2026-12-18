@@ -17,6 +17,7 @@ import type { Request, Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { DecimalNumberInterceptor } from '../../../common/interceptors/decimal-number.interceptor';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { applySafeDownloadHeaders } from '../../integrations/file-security.util';
 import {
   AcknowledgeMyItemDto,
   ApplyMyLeaveDto,
@@ -181,8 +182,12 @@ export class MyWorkplaceController {
     @Res() res: Response,
   ) {
     const file = await this.myWorkplace.downloadMyPayslipPdf(userId, workspaceId, payslipId, this.reqMeta(req));
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    applySafeDownloadHeaders(res, {
+      mimeType: 'application/pdf',
+      fileName: file.filename,
+      buffer: file.buffer,
+      inlineRequested: false,
+    });
     res.send(file.buffer);
   }
 
@@ -250,8 +255,12 @@ export class MyWorkplaceController {
     @Res() res: Response,
   ) {
     const file = await this.myWorkplace.downloadMyDocument(userId, workspaceId, documentId);
-    res.setHeader('Content-Type', file.mimeType);
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(file.fileName)}"`);
+    applySafeDownloadHeaders(res, {
+      mimeType: file.mimeType,
+      fileName: file.fileName,
+      buffer: file.buffer,
+      inlineRequested: false,
+    });
     res.send(file.buffer);
   }
 

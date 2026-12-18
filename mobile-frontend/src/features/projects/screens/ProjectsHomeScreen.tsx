@@ -9,7 +9,7 @@
  */
 
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
-import React, {useCallback, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {FlatList, Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
@@ -36,14 +36,18 @@ import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedSco
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
-import {bookmarkProject, fetchProjectSummary, fetchProjects, type ProjectSort, type QuickFilter} from '../api';
+import {PROJECT_LIST_LIMIT, bookmarkProject, fetchProjectSummary, fetchProjects, type ProjectSort, type QuickFilter} from '../api';
 import {boardColumns, canProject, isProjectOverdue, knownProgress, label, timeline, type Presentation} from '../logic';
 import {ProjectListSchema, ProjectSummarySchema, type ProjectRow} from '../schemas';
 
 import {ProjectFormSheet} from './ProjectFormSheet';
 
 /** Mounted as `Projects` in the Home/More stacks and as `ProjectsHome` in the Projects tab (DEC-336); it only opens ProjectDetail. */
-type Props = {navigation: NativeStackNavigationProp<Pick<WorkspaceStackParamList, 'ProjectDetail'>>};
+type Props = {
+  navigation: NativeStackNavigationProp<Pick<WorkspaceStackParamList, 'ProjectDetail'>>;
+  /** Quick create passes `compose` (ProjectsStack); the More-stack mount passes no params. */
+  route?: {params?: {compose?: boolean | undefined} | undefined} | undefined;
+};
 type PrimarySegment = 'active' | 'favorites' | 'all';
 
 const PRIMARY_SEGMENTS: ReadonlyArray<{value: PrimarySegment; label: string}> = [
@@ -52,12 +56,17 @@ const PRIMARY_SEGMENTS: ReadonlyArray<{value: PrimarySegment; label: string}> = 
   {value: 'all', label: 'All'},
 ];
 
-const FILTERS: ReadonlyArray<{value: QuickFilter; label: string}> = [
+const FILTERS: ReadonlyArray<{value: QuickFilter; label: string; orgOnly?: boolean}> = [
   {value: 'all', label: 'All'},
   {value: 'my', label: 'Mine'},
+  {value: 'managed', label: 'Managed by me', orgOnly: true},
+  {value: 'recent', label: 'Recently viewed'},
   {value: 'active', label: 'Active'},
   {value: 'overdue', label: 'Overdue'},
+  {value: 'on_hold', label: 'On hold'},
   {value: 'favorites', label: 'Starred'},
+  {value: 'client_projects', label: 'Client', orgOnly: true},
+  {value: 'internal_projects', label: 'Internal', orgOnly: true},
   {value: 'completed', label: 'Done'},
   {value: 'archived', label: 'Archived'},
 ];
@@ -73,7 +82,7 @@ const PRESENTATIONS: ReadonlyArray<{value: Presentation; label: string}> = [
   {value: 'timeline', label: 'Timeline'},
 ];
 
-export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
+export function ProjectsHomeScreen({navigation, route}: Props): React.JSX.Element {
   const scope = useScope();
   const tokens = useTheme();
   const online = useIsOnline();
@@ -93,6 +102,16 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
   const [draftSort, setDraftSort] = useState<ProjectSort>('updatedAt');
   const [draftView, setDraftView] = useState<Presentation>('list');
   const [creating, setCreating] = useState(false);
+  // Quick create arrives with `compose`: open New project once, then drop the param.
+  const composeRequested = route?.params?.compose === true;
+  useEffect(() => {
+    if (composeRequested) {
+      if (canCreate) {
+        setCreating(true);
+      }
+      (navigation as unknown as {setParams: (p: {compose?: boolean | undefined}) => void}).setParams({compose: undefined});
+    }
+  }, [composeRequested, canCreate, navigation]);
   const [starring, setStarring] = useState<string | null>(null);
   const q = search.trim();
 
@@ -337,6 +356,11 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
         {rows.map(r => (
           <ProjectCard key={r.id} row={r} onOpen={id => open(id)} onOverflow={setCardMenuRow} busy={starring === r.id} />
         ))}
+        {rows.length >= PROJECT_LIST_LIMIT && (
+          <Text variant="bodySm" color="secondary" accessibilityLiveRegion="polite">
+            Showing the first {PROJECT_LIST_LIMIT} projects. Search or filter to find others.
+          </Text>
+        )}
       </View>
     );
   };
@@ -397,7 +421,7 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
               Status filter
             </Text>
             <View style={styles.chips}>
-              {FILTERS.map(f => (
+              {FILTERS.filter(f => !(f.orgOnly === true && scope.isPersonal)).map(f => (
                 <Chip key={f.value} label={f.label} selected={draftFilter === f.value} onPress={() => setDraftFilter(f.value)} />
               ))}
             </View>

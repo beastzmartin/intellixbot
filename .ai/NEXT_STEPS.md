@@ -1,5 +1,259 @@
 # Prioritized Next Steps Queue
 
+## After Part 10 Web Feature Completion (2026-12-18)
+
+1. Run interactive browser QA in Chrome/Safari against a staging backend for `/inventory/stock` operations, `/projects/:id` folder drag-and-drop & move dialogs, `WorkspaceAiAssistantDrawer`, proof summary & expense receipt AI extract (with live OpenRouter/Groq key + wallet balance), `/organizations`, `/teams`, Web Push permission + `/notification-sw.js`, and `/settings/data-retention`.
+2. When consolidating uncommitted monorepo work for release: follow `AGENTS.md` §4 deployment order strictly — reconcile `backend/prisma/schema.prisma` migrations, resolve `web-frontend/tests/unit/phx024-payroll-payslips.test.ts:49`, commit & push backend to `origin` first (`infrastructure/deploy/deploy-backend.sh` with DB backup + `prisma migrate deploy` so `navigation-registry.constant.ts` `/teams` and `/organizations` items are live), and then sync `web-frontend/` to `https://github.com/beastzmartin/web-frontend`.
+3. Keep `AGENTS.md` §1.4 OTP provider documentation marked `STATUS: BLOCKED` until supplied by the project owner, keep existing DB volumes/data intact, and plan subsequent module UI/UX refinement phases separately.
+
+## After Mobile Parts 15 & 16 (2026-12-18)
+
+1. Device QA: Integrations (Google consent return), Stock forms, camera scan, tablets.
+2. Mobile on existing APIs: transfer receive, reservations, returns, item master edit.
+3. Backend proposals: batches/serials, count sessions, assets + HRMS assignment, suppliers/purchasing, webhooks, more connectors.
+
+## After Mobile Parts 13 & 14 (2026-12-18)
+
+1. Device QA for AI voice (record, interruptions, picker, transcription languages) and the new Ask, Delivery center and Analytics screens on Android and iOS.
+2. Backend proposals if the owner wants them: Ask lookups for approvals/HR with record ids; AI receipt extraction (vision); AI automation drafting; AI action review gateway; server-side conversation storage.
+3. Commit Mobile Parts 1–14 together once reviewed (all uncommitted).
+
+## After Part 8 Backend Reliability, Distributed Concurrency & Data Integrity (2026-12-18)
+
+1. Review Part 9 scope (broader migration, backup infrastructure, and disaster recovery redesign) and address pre-existing `authorization.service.ts:1046` suspended-workspace billing permission handling (`saas-platform.e2e-spec.ts:605`) if scheduled.
+2. Reconcile pre-existing uncommitted `backend/prisma/schema.prisma` (`transcript_attempts`) / pending inventory migrations (`20270201000000`..`20270204000000`) and `web-frontend/tests/unit/phx024-payroll-payslips.test.ts:49` before committing, pushing to `origin`, deploying backend via `infrastructure/deploy/deploy-backend.sh` (PostgreSQL backup + `prisma migrate deploy`, no schema migration required specifically for Part 8), and syncing `web-frontend/` -> `beastzmartin/web-frontend`.
+3. Keep `AGENTS.md` §1.4 OTP provider documentation marked `STATUS: BLOCKED` until supplied by the project owner, and adhere to `.ai/MOBILE_UI_GUIDE.md` (`GRAPHITE 3.0`) on mobile UI work.
+
+## After Part 7 User-Wise Dashboards & Custom Builder (2026-12-18)
+
+1. Resolve the 9 pre-existing TypeScript errors in the 3 unrelated uncommitted backend files (`notifications.service.ts`, `task-reminders.service.ts`, `tasks.service.ts`) so `nest build` and strict `ts-jest` `jest-e2e.json` pass without `diagnostics: false`.
+2. Reconcile pre-existing uncommitted `backend/prisma/schema.prisma` (`transcript_attempts`) / pending inventory migrations (`20270201000000`..`20270204000000`) and `web-frontend/tests/unit/phx024-payroll-payslips.test.ts:49` before committing, pushing, deploying backend (`deploy-backend.sh`), and syncing `web-frontend/` -> `beastzmartin/web-frontend`.
+3. Await next prompt / user priorities while keeping `AGENTS.md` §1.4 OTP vendor docs `STATUS: BLOCKED` and `.ai/MOBILE_UI_GUIDE.md` (`GRAPHITE 3.0`) mandatory.
+
+## After Mobile Parts 3 & 4 (2026-12-18)
+
+1. Device/simulator QA of task screens (views, filters, workload prompt, proof summary).
+2. Mobile: calendar/agenda; label, custom-field and dependency filters; standalone checklists; task settings.
+3. Web: send `overrideOverloadWarning:false` on task edits and handle `WORKLOAD_CONFIRMATION_REQUIRED`.
+4. Backend: cross-instance claim for task reminders; PG tests for ACTIVATE_DEPENDENTS, checklist concurrency and timer races.
+
+## After Part 6 RBAC & Navigation Authorization — Part 7 Ready (2026-12-18)
+
+1. Proceed when requested to **Part 7**: role-wise dashboard registry filtering, widget-level permissions, and dashboard data isolation across `OWN`/`TEAM`/`DEPARTMENT`/`SELECTED_PROJECTS`/`ALL`.
+2. Reconcile pre-existing uncommitted `backend/prisma/schema.prisma` (`transcript_attempts`) with a clean migration and align `web-frontend/tests/unit/phx024-payroll-payslips.test.ts:49` with `triggerBrowserBlobDownload` before committing/deploying monorepo work (`deploy-backend.sh` first, then sync `web-frontend/` -> `beastzmartin/web-frontend`).
+3. Keep `AGENTS.md` §1.4 OTP provider documentation marked `STATUS: BLOCKED` until supplied by the project owner, and adhere to `.ai/MOBILE_UI_GUIDE.md` (`INTELLIX.BOT — GRAPHITE 3.0`) on any future mobile UI work.
+
+## After Mobile Parts 1 & 2 (2026-12-18)
+
+1. On a Mac with Xcode 16 + CocoaPods and an Android SDK: `cd mobile-frontend/ios && pod install`, `npx expo run:ios`, `cd android && ./gradlew assembleDebug`, then signed `assembleRelease`/`bundleRelease`; fix any native compile errors in `AtmpGoogleIdentity*`, `MainApplication.kt`.
+2. Owner inputs: Firebase config files + APNs key + FCM service account; Google OAuth iOS/Android client ids (+ `iosUrlScheme`); App Links domain.
+3. Physical-device QA: Google sign-in, push receipt/tap, QR attendance (camera), audio pick + Bengali voice, biometric lock, background/foreground realtime recovery.
+4. Run the 12 live integration suites against the local QA backend (`tests/integration/README.md`).
+5. Part 2 remainder: design-system unification (B1/B2), dashboards (B5), switcher (B6), notification grouping (B9), forms/accessibility/loading sweeps (B10–B12) — judged on a simulator.
+
+## Google OAuth Deployment & Verification — after 2026-12-18 fix
+
+1. Deploy the updated `backend` (`deploy-backend.sh` after commit/push) and sync `web-frontend/` to `beastzmartin/web-frontend` so `POST /auth/google/exchange` is live on both backend and frontend before testing live Google Sign-In and Registration.
+2. Verify `CORS_ALLOWED_ORIGINS` and `APP_WEB_URL` on the backend `.env` include the active web origin (`https://dash.intellix.bot` / `http://localhost:3000`).
+
+## Part 6+ RBAC, Role-Wise Dashboards & Mobile Device Build Readiness — after Part 5 (2026-12-17)
+
+1. Await explicit user instruction for subsequent security/feature parts (role-wise dashboard isolation, broader RBAC review, and module UI improvements; keeping `AGENTS.md` §1.4 OTP vendor docs `STATUS: BLOCKED` and `.ai/MOBILE_UI_GUIDE.md` Graphite 3.0 compliance mandatory).
+2. Mobile native release & Google OAuth prerequisite before store release:
+   - Configure non-committed Android release keystore properties/env (`MYAPP_UPLOAD_*` / `ANDROID_KEYSTORE_*`) in CI/build environment.
+   - Either upgrade `@react-native-google-signin/google-signin` (`v13.3.1` -> `GoogleOneTapSignIn` / Android Credential Manager) or route Mobile Google sign-in through PKCE browser OAuth (`POST /auth/google/start`) so real Android/iOS ID tokens include the `POST /auth/google/native/start` server `nonce`.
+3. Pre-commit / pre-deploy hygiene across uncommitted work (`Parts 1–5`, `Phase 02–07`, `Groq`, `Inventory/Resources`): reconcile uncommitted `schema.prisma` columns (`transcript_attempts`) with a clean Prisma migration + `prisma migrate deploy` on test/prod DBs, address formatting/lint debt if desired, deploy backend first (`deploy-backend.sh`), and then sync `web-frontend/` to `beastzmartin/web-frontend`.
+
+## Mobile UI Refinement (Graphite 3.0)
+
+- Any future mobile UI refinement tasks in `mobile-frontend/` must follow [`.ai/MOBILE_UI_GUIDE.md`](MOBILE_UI_GUIDE.md) (`INTELLIX.BOT — GRAPHITE 3.0`).
+
+## Part 5+ Auth, Session & Role-Wise Dashboard Hardening — after Part 4 (2026-12-17)
+
+1. Await explicit user instruction for subsequent security/feature parts (authentication/session/OTP hardening — keeping `AGENTS.md` §1.4 OTP vendor docs `STATUS: BLOCKED`, role-wise dashboard isolation, and UI polish).
+2. Pre-deploy `.env` verification on VPS (`/opt/intellixbot/backend.env`): verify non-wildcard `CORS_ALLOWED_ORIGINS`, strong `AUTH_ACCESS_TOKEN_SECRET`, `OTP_HASH_SECRET`, and `EMAIL_WEBHOOK_SIGNING_SECRET` (if receiving signed inbound email webhooks) before deploying Part 4 backend.
+3. Optional pre-commit hygiene: run `nest build` again if consolidating after `net-guard` JSON-stream patch (`tsc --noEmit` & unit/E2E already re-verified after it), optionally provision `task_management_whatsapp_test` to execute the 2 `_whatsapp_test`-gated E2E suites (`whatsapp-inbound-worker-postgres` & `whatsapp-workspace-postgres`), and coordinate consolidating all uncommitted work (`Parts 1–4`, `Phase 02–07`, `Groq`, `Inventory/Resources`) before push/deploy (`deploy-backend.sh` first, then `beastzmartin/web-frontend`).
+
+## Master Prompt 05 mobile — after the 2026-12-17 checkpoint
+
+1. First device build on a machine with Android Studio/Xcode: `expo prebuild`, native run, check camera formats/torch/permissions and `PRAGMA cipher_version`; test reconnect after real offline capture and app kill.
+2. Web posting forms (receive/issue/transfers), then extend the mobile queue to them.
+3. Replenishment never-stocked gap; inventory realtime events.
+
+## Master Prompt 05 — after the 2026-12-17 checkpoint
+
+1. Owner decisions: approve/reject the mobile libraries in `docs/product/unified-experience/03_MOBILE_DEPENDENCY_PROPOSAL.md`; confirm the mobile gate in AGENTS.md is lifted; decide whether Prompts 01–05 ship together.
+2. Web posting forms (receive, issue, transfer dispatch/receive, reservations) wired to the scanner contexts.
+3. Fix P4-REPLENISH-NEVER-STOCKED; inventory realtime events via the existing outbox + Socket.IO gateway.
+4. Then the Prompt 02/03 gaps (batches/serials/counts, assets, procurement) that most Prompt 05 scenarios depend on.
+
+## Part 4+ Auth, Role-Wise Dashboards & Network Hardening — after Part 3 (2026-12-17)
+
+1. Await explicit user instruction for subsequent security/feature parts (authentication/session/OTP hardening — noting `AGENTS.md` §1.4 OTP vendor docs remain `STATUS: BLOCKED`, role-wise dashboard isolation, and network security).
+2. Optional pre-commit polish: add deterministic `orderBy` to `reports/metadata` status query if `section 22` ordering flake recurs, align `modular-billing.e2e-spec.ts` with 5-module catalog when consolidating uncommitted Inventory work, and address Prettier/lint formatting before staging all uncommitted work (`Part 1`, `Part 2`, `Part 3`, `Phase 02–07`, `Groq`, `Inventory/Resources`).
+3. Deployment ordering when ready to release: commit & push monorepo first, run `deploy-backend.sh` (PostgreSQL backup + `prisma migrate deploy`), smoke-test backend endpoints, then sync `web-frontend/` mirror to `beastzmartin/web-frontend` (`release/...` or `main` after verifying live backend compatibility).
+
+## Master Prompt 04 — after the 2026-12-17 checkpoint
+
+1. Owner review of `docs/product/intelligence/15_TEST_REPORT_HANDOFF_AND_TRACKER.md`; decide whether to commit Prompts 01–04 together.
+2. Web UI for stock, material requests, template marketplace and replenishment (no Prompt 02–04 UI exists).
+3. Close Prompt 02/03 gaps (serials, batches, procurement) before AI/automation/WhatsApp work that depends on them.
+
+## Part 3+ Security & Module Hardening — after Part 2 (2026-12-17)
+
+1. Await explicit user instruction for Part 3+ scope: attachment security, authentication/session hardening, role-wise dashboard isolation, and network security.
+2. When consolidating uncommitted work (Part 1, Part 2, Phase 02–07, Groq, Inventory/Resources) for commit/push: align `task_management_test` migrations (`prisma migrate deploy` against test DBs), resolve the 2 pre-existing TS errors in `backend/test/unit/hrms-lifecycle.spec.ts:285,305` + `project-access.service.ts` legacy lint formatting, and deploy backend before syncing `web-frontend`.
+
+## Part 2+ Remediation & Deployment — after Part 1 Platform Foundation (2026-12-17)
+
+1. Await explicit user instruction for subsequent security, RBAC/IDOR, backend business logic, and module UI parts (Part 2+).
+2. When preparing a release commit/deploy: resolve/commit the 2 pre-existing TS errors in `test/unit/hrms-lifecycle.spec.ts`, verify `docker build` + live `/api/v1/health/ready` against Redis/PostgreSQL on target host, and deploy backend before syncing `web-frontend` Cloudflare Workers (`cf:deploy`).
+
+## Master Prompt 03 — after the 2026-12-17 checkpoint
+
+1. Owner review of `docs/product/connected-operations/16_HANDOFF_AND_TRACKER.md`; decide commit of Prompts 01–03 together.
+2. Web UI for stock and material requests (task Resources tab, storekeeper queue, my custody).
+3. Serial tracking in Prompt 02 (unblocks assets and custody of equipment), then procurement (goods receipt via the canonical receipt command).
+
+## Master Prompt 02 — after the 2026-12-17 checkpoint
+
+1. Owner review of `docs/product/inventory/13_PROMPT03_HANDOFF_AND_TRACKER.md`; decide commit together with Prompt 01 (both uncommitted).
+2. Build the web stock UI on the existing APIs (command center, stock directory + item drawer, receive, issue, transfers, reservations, ledger, settings feature switches).
+3. Continue Prompt 02 scope: batches/expiry/FEFO, serials, FIFO, stock counts, quality documents, assembly; then performance tests.
+4. Do not start Prompt 03 until Prompt 02 is complete and the owner supplies it.
+
+## Groq Integration — After Part 04 (2026-12-16, ALL 4 PARTS COMPLETE)
+
+1. Owner review, commit, and push to `origin` before any deploy (`deploy-backend.sh` runs `pg_dump` backup first and applies migrations `20270127000000`, `20270128000000`, `20270130000000` sequentially; mirror `web-frontend/` after backend deploy).
+2. Live smoke verification in `/super-admin/ai/connections`: supply `GROQ_API_KEY` via `PUT /platform/ai/providers/groq/key`, sync catalog, enter cited Groq pricing/capabilities, and verify `ROUTE_CHECK` / `TEXT` / `SPEECH` in the Controlled Playground.
+3. Optional UI walkthrough on `/super-admin/ai/*` + resolve `PHX-037` Next 16 build deps, `PHX-033` cascade migration, and `PHX-036` device hardware/push blockers before mobile release.
+
+## Phase 08 Handoff — Phase 07 COMPLETE (2026-12-16)
+
+1. Owner review, then commit and push Phase 02–07 work to `origin` before any deploy (`deploy-backend.sh` backs up first).
+2. Wait for the Phase 08 master prompt (AI Assistant, Voice and WhatsApp Integration); do not start it unprompted.
+3. Residuals: `PHX-033` schema migration, `PHX-036` physical-device evidence, `PHX-037` web type errors, Prettier fix in `location-retention.domain.ts`.
+
+## Phase 07 Part 2 Handoff — Historical Location Retention (`PHX-028` Facet 2 `LocationRetentionService`) & Release Readiness (2026-12-16)
+
+1. Execute **Master Execution Prompt 07 — Part 2 of 2 (`PHX-028` Facet 2)** when authorized:
+   - Fix `LocationRetentionService.sweep()` (`backend/src/modules/location-intelligence/services/location-retention.service.ts:69`) so historical cleanup discovers orphaned `location_points`, `location_place_visits`, `location_geofence_events`, `location_estimated_routes`, `location_attendance_stamps`, `attendance_punch_events`, and `field_client_visits` via bounded batched queries even when `LocationTrackerState` or `LocationWorkspaceConfig` rows are absent/deleted.
+   - Coordinate retention ceilings with `TaskLocationService.purgeExpired()` and attendance governance without disturbing finalized payroll/attendance audit history or breaking Part 7.1 quota/advisory-lock/geofence/mobile guarantees.
+2. Founder governance & hardware QA blockers (`PHX-036` push FCM/APNs & real Android/iOS device builds, `FD-02` single-owner SMB exception, `PHX-033` cascade overhaul, `PHX-037` Next 16 dependency alignment).
+3. Before production deploy: commit & push cleanly, run Part 6.1 `hrms_payslips` preflight, execute `deploy-backend.sh` (backup + `prisma migrate deploy` applying `20270125000000_phx011_workspace_map_allowance`, `20270129000000_phx024_payslip_issuance_identity`, etc.), then sync `web-frontend/`.
+
+## Phase 07 Handoff — Location Intelligence, Maps Quotas, LocationRetention (`PHX-028` Facet 2) & Post-Phase-06 Release Readiness (2026-12-16) — PART 7.1 COMPLETED
+
+1. Execute **Phase 07** when authorized: close `PHX-028` Facet 2 (`LocationRetentionService` orphan `LocationPoint` cleanup), verify `LocationPlatformConfig` migration parity (`google_places_workspace_weekly_limit`), Maps quotas, and geofence/field-tracking items — preserving all Phase 05 attendance/precision and Phase 06 HRMS/Payroll guarantees.
+2. Founder governance decision on `FD-02` (single-owner SMB payroll/HR correction exception policy — currently enforced strictly fail-closed across Parts 6.2–6.4).
+3. Before deploying Phase 06 (`PHX-024`, `PHX-025`, `PHX-026`, `PHX-005`, `PHX-027`): commit & push cleanly, run Part 6.1 read-only `hrms_payslips` duplicate preflight SQL, execute `deploy-backend.sh` (backup + `prisma migrate deploy` applying `20270129000000_phx024_payslip_issuance_identity`), and sync `web-frontend/` only after the backend is live.
+4. Schedule dedicated `PHX-033` archival/cascade migration and `PHX-037` Web Next 16 dependency alignment.
+
+## Phase 06 Part 4 Handoff (`PHX-005` / `PHX-027` — HRMS Recruitment, Offboarding, Employee Documents & Public Careers, 2026-12-16) — COMPLETED
+
+1. Execute **Master Execution Prompt 06 — Part 4 of 4 (`PHX-005` / `PHX-027`)**: enforce Maker-Checker SoD, state-machine guards, scope checks, and linked-approval consistency across `HrmsRecruitmentService` and `HrmsOffboardingService`, protect employee confidential documents, and filter Public Careers endpoints to `ACTIVE` workspaces only — while preserving all Part 6.1 (`PHX-024`), Part 6.2 (`PHX-025`), and Part 6.3 (`PHX-026`) protections.
+2. Founder governance review on `FD-02` (single-owner SMB payroll approval exception policy — currently enforced fail-closed).
+3. Before deploying Phase 06 to production: commit & push cleanly, run Part 6.1 read-only `hrms_payslips` duplicate preflight SQL, run `deploy-backend.sh` (backup + `prisma migrate deploy` applying `20270129000000_phx024_payslip_issuance_identity`; Parts 6.2 & 6.3 require no migration), and mirror `web-frontend/` only after backend is live.
+
+## Phase 06 Part 3 Handoff (`PHX-026` — HRMS Expenses, Loans, Benefits & Performance Transactional Linked Approvals, 2026-12-16) — COMPLETED
+
+1. Execute **Master Execution Prompt 06 — Part 3 of 4 (`PHX-026`)**: repair `hrms-expenses-benefits.service.ts` and `hrms-performance.service.ts` so Expenses, Loans, Benefits, and Performance enforce `decideLinkedApproval`, never swallow submission/workflow errors in `catch {}`, serialize concurrent decisions with atomic `PENDING` claims + advisory locks + `AuthorizationService.lockActorAuthority`, and enforce person-level maker-checker SoD and in-TX audit/outbox persistence — while preserving all Part 6.1 (`PHX-024`) and Part 6.2 (`PHX-025`) guarantees.
+2. Follow with Part 6.4 (`PHX-005`/`PHX-027`: Recruitment/Offboarding SoD, state guards, scope & Public Careers `ACTIVE` workspace filter).
+3. Founder governance review on `FD-02` (single-owner SMB payroll approval policy — currently enforced fail-closed).
+4. Before deploying Phase 06 to production: commit & push cleanly, run Part 6.1 read-only `hrms_payslips` duplicate preflight SQL, run `deploy-backend.sh` (backup + `prisma migrate deploy` applying `20270129000000_phx024_payslip_issuance_identity`; Part 6.2 requires no migration), and mirror `web-frontend/` only after backend is live.
+
+## Phase 06 Part 2 Handoff (`PHX-025` — Payroll Maker-Checker SoD for Retro Adjustments & Reversals, 2026-12-16) — COMPLETED
+
+1. Execute **Master Execution Prompt 06 — Part 2 of 4 (`PHX-025`)**: harden maker-checker separation of duties across `decideRetroAdjustment` (remove `HRMS_PAYROLL_PREPARE`, enforce `createdById !== actorId`), `reverseRetroAdjustment` (stop auto-approving counter-entry under `actorId`), and `reverseRun` (two-stage initiation & independent approval rather than single-actor auto-finalize, plus Founder decision `FD-02` for solo-owner SMB workspaces), while preserving all Part 6.1 (`PHX-024`) run/payslip identity, locking, atomic finalization, and historical immutability guarantees.
+2. Follow sequentially with Part 6.3 (`PHX-026`: Expenses/Benefits/Performance transactional linked approvals) and Part 6.4 (`PHX-005`/`PHX-027`: Recruitment/Offboarding SoD, state guards, scope & Public Careers `ACTIVE` filter).
+3. Before deploying Part 6.1 to production: commit & push cleanly, run the read-only `hrms_payslips` duplicate preflight SQL (`docs/project-phoenix/phase-06/part-01/04-HISTORICAL-PAYSLIP-AND-MIGRATION-SAFETY.md`), run `deploy-backend.sh` (backup + `prisma migrate deploy` applying `20270129000000_phx024_payslip_issuance_identity`), and mirror `web-frontend/` only after the backend is live.
+
+## Groq integration — after Part 03 (2026-12-16)
+
+1. Live verification with an owner-supplied Groq key: strict JSON, tool calling and qwen3.8-27b vision against api.groq.com.
+2. Owner decisions: enable `toolsEnabled` / `visionEnabled`, pick `defaultVisionModel`, enter Groq prices.
+3. UI for `assistant.ask`, proof summaries and receipt drafts; optionally route WhatsApp free-text questions to `assistant.ask`.
+4. Part 04 per the master prompt series.
+
+## Groq integration — after Part 02 (2026-12-16)
+
+1. Live verification once the owner supplies a Groq key: transcription, translation and Orpheus TTS against api.groq.com with a consented, non-sensitive recording; real-device recording on Android and iOS.
+2. Owner decisions: Groq speech prices (per audio hour, per million characters); whether to approve an audio converter for WhatsApp voice replies.
+3. Deploy backend with migrations `20270127000000` and `20270128000000` together, then web/mobile.
+4. Part 03 per the master prompt series; Part 04 Control Center UI on the provider endpoints.
+
+## Groq integration — next (2026-12-16)
+
+1. Owner supplies a Groq key → save via `PUT /api/v1/platform/ai/providers/groq/key`, sync, and run a live smoke test of chat + `/models` (report separately from stand-in results).
+2. Owner approves Groq prices (from Groq's pricing page) → enter per model via `PUT /platform/ai/providers/models/price`.
+3. Commit and deploy the backend with migration `20270127000000_groq_provider_foundation` (normal `deploy-backend.sh`, backup first) before any client uses the provider endpoints; then review live AI settings (AI-SETTINGS-PARTIAL-RESET).
+4. Groq Part 02 (speech: transcription, translation, synthesis) on the declared extension contracts; Part 04 builds the Control Center UI on the new endpoints.
+
+## Phase 06 Handoff — HRMS, Payroll, Payslip Identity, Independent Financial Approval & Employee Lifecycle Integrity
+
+1. Execute **Master Execution Prompt 06** (`PHX-024` `HrmsPayslip.payslipNumber` multi-run/reversal collision, `PHX-025` retro adjustment & payroll reversal SoD, `PHX-026` transactional linked approvals in Expenses/Benefits/Performance, `PHX-027` Recruitment/Offboarding SoD, state guards & Public Careers filtering), preserving Phase 05 Parts 5.1–5.4 contracts (`HrmsAttendancePeriodSnapshot`, `AttendanceMonthlySummary`, `AttendanceRecord.payableUnits` `4dp`, finalized `HrmsPayrollRun` immutability, `PHX-009` approved `TimeEntry` locks, `PHX-008` CSV escaping, `PHX-035` authenticated `apiDownloadBlob`).
+2. Obtain explicit Product/Founder sign-off on: (a) widening `HrmsAttendancePeriodSnapshot` / `HrmsPayrollInput` / `HrmsPayrollRunItem` from `Decimal(6,2)` to `Decimal(8,4)` + `rowHash` v2; (b) `FD-03` & `FD-04` (`PROPOSED` Android ML Kit/CameraX/FCM SDKs, iOS APNs vs FCM token alignment, Xcode prebuild + physical Android/iOS device QA for remaining `PHX-036` items); (c) `FD-01` OTP vendor documentation.
+3. Dedicated Location-Retention Phase (`PHX-028` Facet 2): Fix `LocationRetentionService.sweep()` (`line 69`) to include orphan `LocationPoint` workspaces.
+4. Dedicated Web/Infra Phases (`PHX-037`, `PHX-034`): Reconcile local Next 14 vs declared Next 16 + `@opennextjs/cloudflare`, remove stale `.next-*` includes from `web-frontend/tsconfig.json`, and run unified commit + `prisma migrate deploy` before deploying backend.
+
+## Phoenix phase 05 part 4 of 4 — COMPLETED (2026-12-16)
+
+- Completed: Offline persistence & dedup (`phx036-offline-sync` `6/6`, `attendance-offline-part04-postgres` `5/5`), QR capability & permissions (`phx036-qr-and-permissions` `4/4` mocked + `attendance-qr-part04-postgres` `2/2` + `swiftc -parse`/`withAtmpNative.js`), `PHX-035` authenticated CSV downloads (`phx035-csv-downloads` `4/4` + live Chromium `BROWSER-01..10` `10/10` + `attendance-v3-part07-postgres` `5/5`), and `§46` overnight reconciliation (`attendance-final-reconciliation-part04-postgres` `1/1`), plus Parts 5.1–5.3 & security PG16 regressions (`15/15`, `13/13`, `7/7`, `21/21`). Docs: [`docs/project-phoenix/phase-05/part-04/`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-05/part-04/06-PHASE-05-COMPLETION-REPORT.md).
+
+## Phoenix phase 05 part 4 of 4 (next scheduled attendance part — `PHX-035` & `PHX-036`)
+
+1. Execute Master Execution Prompt 05 Part 4 of 4: Attendance CSV export precision/auth hardening (`PHX-035` in `AdjustmentLedgerPanel` / `ImportWizardPanel` preserving 4dp units & formula escaping) and Mobile offline punch / QR client contract hardening (`PHX-036`), honoring Part 5.3 handoff contracts in [`docs/project-phoenix/phase-05/part-03/05-PART-03-COMPLETION-REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-05/part-03/05-PART-03-COMPLETION-REPORT.md).
+2. Dedicated Location-Retention Phase (`PHX-028` Facet 2): Update `LocationRetentionService.sweep()` (`line 69`) to discover workspaces from `locationPoint` (and visits/events) as well as `locationTrackerState` so orphaned location telemetry obeys retention policy.
+3. Obtain Founder / Product sign-off on whether to widen `HrmsAttendancePeriodSnapshot`, `HrmsPayrollInput`, and `HrmsPayrollRunItem` from `Decimal(6,2)` to `Decimal(8,4)` with `rowHash` v2 for single unpaired `0.125` hourly leaves.
+4. Before deploying backend changes, commit all Phase 02–05 changes cleanly, push to `origin`, run preflight overflow checks on production, and deploy via `deploy-backend.sh` (`prisma migrate deploy`, never destructive).
+
+## Phoenix phase 05 part 3 of 4 — COMPLETED (2026-12-16)
+
+- Completed: Float-to-Decimal precision inventory (`51` migrated columns + `66` retained Floats), exact Decimal fixes across HR/HRMS calculators/services, UTC-midnight `calendarDays` fix, `HrmsPortalAdminController` serializer, Level 1–6 verifier & cursor backfill (`attendance-precision-reconciliation.ts`), disposable PG16 migration rehearsal (`MIG-01..10`), and PG16 E2E (`7/7` + prior `28/28` + `30/30`).
+
+## Integrations & Administration premium UI (2026-12-15)
+
+1. Check dark mode, 390 px width, and pages with real data (connections, activity, pending invitations, modular billing items).
+2. Done 2026-12-15: web released (`2401b66` / mirror `104f638`). Backend deploy waits for Phoenix 05 part 3–4 to finish (owner choice); then commit backend + migrations `20270125000000`, `20270126000000` (additive) and deploy.
+
+## Phoenix phase 05 part 3 of 4 (next scheduled attendance part)
+
+1. Execute Master Execution Prompt 05 Part 3 of 4: Float-to-Decimal precision & payroll reconciliation (`PHX-028`, reconciling any pre-existing uncommitted Part 03 drafts in `attendance-calculator.ts`, `hrms-payroll-runs.service.ts`, `attendance-leave-decimal-part03.spec.ts`, and `attendance-decimal-part03-postgres.e2e-spec.ts`), preserving Part 5.1 work-date/locking and Part 5.2 adjustment provenance + `PHX-009` time-entry locks.
+2. Execute Part 5.4 (`PHX-035` CSV export hardening & `PHX-036` mobile offline/QR client contract).
+3. Before re-running Phase 02/04 PG16 HTTP E2E regressions on `task_management_phx05_test`, run `prisma migrate deploy` so `20270126000000_phx022_client_approval_cycle` is applied.
+4. Commit and push Phase 05 parts alongside prior Phoenix phases only after all 4 parts complete and full CI/typecheck runs cleanly.
+
+## Phoenix phase 04 (2026-12-15)
+
+1. Owner: decide FD-P4-1 (do client approvals of the earlier delivery count after a reopen?). If "no": nullable `client_approvals.completion_cycle` + filter in `refreshSignOff`.
+2. Commit phases 02–04, push, deploy the backend (phase 02 needs migration `20270125000000`).
+3. Owner: run the read-only checks in `docs/project-phoenix/phase-04/10-DATA-INTEGRITY-AND-MIGRATION.md` on production.
+4. Next: Master Prompt 05 (attendance, time, shifts, payroll input).
+
+## Phoenix phase 03 (2026-12-15)
+
+1. Commit the phase 03 files by name (separately from phase 02), push, then deploy the backend with `deploy-backend.sh` (no migration).
+2. Owner: run the read-only creator-only project query (`docs/project-phoenix/phase-03/06-…`) on production and decide per row.
+3. Owner: decide whether to approve a mobile Google SDK that accepts a nonce (FD-P3-1); then wire `/auth/google/native/start` in `coordinator.ts`.
+4. Next: Master Prompt 04 (task lifecycle, approvals, evidence, client sign-off); reuse `lockActorAuthority` for any grant-like write.
+
+## Dashboard SaaS visual upgrade (2026-12-15, `c9edb72` live push)
+
+1. Verify live rendering on `dash.intellix.bot` (deployed from `beastzmartin/web-frontend` `main` @ `c9edb72`) in Light & Dark modes across desktop (`1440px`), tablet, and mobile (`390px`), including hover tooltips on `VelocityTrendChart`, donut breakdown, 4-col department bento cards, inline approval Approve/Reject + proof preview dialog, integration toggle/configure states, and `+ Create Project` modal flow.
+2. When pushing `fix/bugs-and-misc-improvements` to `origin`, preserve commits `091cdaf` and `e701af6`.
+
+## Dashboard redesign post-deploy check (2026-12-14, `d1ede6c`)
+
+1. Spot-check live `/dashboard` on `dash.intellix.bot` (post Next 16 Cloudflare deploy of `d1ede6c`) in light/dark themes, 390px mobile width, and across Owner multi-tab, Manager, HR & Attendance, `MY_WORK`, Personal, and `Guest` perspectives (plus Edit Dashboard reorder/resize/save/reset and `TaskDetailDrawer` hover prefetch + `Esc`).
+2. When pushing `fix/bugs-and-misc-improvements` to `origin`, preserve/include commit `091cdaf` (`feat(web): redesign /dashboard to match Tasks visual system`).
+
+## Project Phoenix Phase 01 -> Gate 0 & Phase 2A Priorities (`2026-12-14`, verified @ `47d2774+M`)
+
+1. **Gate 0 (`PHX-N01`) — Reconcile, Test & Push Working Tree**: Review and commit the `49` modified / `4` untracked Phase 02 files cleanly (`PHX-001..023`, `035`, `039`) after full PG16 E2E + Web/Mobile checks pass; run `PHOENIX_05` read-only SQL checks #1 and #4 before production deployment (`docs/project-phoenix/phase-01/10-PRIORITIZED-REMEDIATION-PLAN.md`).
+2. **Gate A (`PHX-024`, `PHX-025`, `PHX-026`, `PHX-027`) — Stop-Ship Payroll & HRMS Finance Repairs**: Fix unique payslip collision (`finalizeRun`), enforce strict Maker-Checker SoD on retro adjustments & reversals, wire transactional `decideLinkedApproval` + conditional `PENDING_APPROVAL` claim in Expenses/Loans/Performance (removing swallowed `catch {}`), filter `status='ACTIVE'` on Public Careers & harden Recruitment/Exit state/SoD guards.
+3. **Gate B (`PHX-032`, `PHX-034`, `PHX-029`, `PHX-037`, `FD-01`)**: Fix `RedisService` 3-retry termination, probe `/health/ready` in `Dockerfile:62` + automated image rollback tag + unified PG16/Redis/Web/Mobile CI, replace WA STOP/START `.slice(-10)`/`.slice(-8)` with full E.164 `WhatsAppIdentityService`, align Web `next 16` + `@opennextjs/cloudflare` (`FD-05`), and collect Founder OTP vendor docs (`FD-01`).
+4. **Founder Approvals (`FD-01`..`FD-09`)**: Decide Wave 1 Web launch scope (`FD-06`), 1-owner SMB payroll reversal rule + target tax jurisdictions (`FD-02`), iOS APNs HTTP/2 vs FCM (`FD-03`), Android `PROPOSED` native SDKs (`FD-04`), and duplicate reporting/billing consolidation (`FD-08`) — full list in [`docs/project-phoenix/phase-01/11-FOUNDER-DECISIONS.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-01/11-FOUNDER-DECISIONS.md).
+
 ## Tasks page and sidebar redesign (2026-12-14)
 
 1. Owner review, then commit separately from the Phoenix work in the same folder.
@@ -853,3 +1107,9 @@
 2. After release, watch 429 responses on anonymous `/auth/*` routes.
 3. Run the two-instance check against a real Redis on staging.
 4. Prompt 06 of 66.
+
+## Phoenix phase 02 next steps (2026-12-14)
+1. Owner: review the decisions in `docs/audits/phoenix-phase-02/``08-REMAINING-SECURITY-RISKS.md`, then commit and deploy the backend with its migration.
+2. Run the read-only integrity queries of document 06 on production, with the owner's approval.
+3. Fix the swapped dependency relations (functional).
+4. Master prompt 03: check section 05 on real data the same way.

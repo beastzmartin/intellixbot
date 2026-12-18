@@ -80,6 +80,7 @@ import { HubPlatformService } from './platform/hub-platform.service';
     HubJobsService,
     WhatsAppAssistantPolicyService,
     WhatsAppAssistantReplyService,
+    WhatsAppIdentityService,
   ],
 })
 export class IntegrationsHubModule {}

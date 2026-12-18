@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -7,16 +8,26 @@ import {
   Optional,
   forwardRef,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
+import { decideLinkedApproval } from '../../approvals/services/linked-approval.helper';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import {
+  assertAuthoritativeLinkedApproval,
+  computeRecommendationReviewPayloadHash,
+  deterministicHrEventId,
+  submitLinkedApprovalInTx,
+} from '../domain/hr-approval-consistency';
+import { assertPayrollMakerCheckerIndependence } from '../domain/payroll-maker-checker';
 import {
   AcknowledgeReviewDto,
   AddPipCheckInDto,
   CreatePerformanceCycleDto,
   CreatePipDto,
+  DecidePerformanceRecommendationDto,
   LaunchCycleReviewsDto,
   SubmitManagerAssessmentDto,
   SubmitPeerFeedbackDto,
@@ -25,7 +36,7 @@ import {
   UpsertEmployeeGoalDto,
 } from '../dto/hrms-lifecycle.dto';
 import { HrmsAccessService } from './hrms-access.service';
-import { HrmsAuditService } from './hrms-audit.service';
+import { HrmsAuditService, LogHrmsAuditInput } from './hrms-audit.service';
 
 export const DEFAULT_RATING_SCALE = [
   { value: 1, label: 'Needs Improvement', description: 'Below role expectations' },
@@ -70,6 +81,73 @@ export class HrmsPerformanceService {
     private readonly approvalEngine?: ApprovalEngineService,
     @Optional() private readonly notifications?: NotificationEngineService,
   ) {}
+
+  private async runInTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    if (typeof (this.prisma as any).$transaction === 'function') {
+      return this.prisma.$transaction(fn);
+    }
+    return fn(this.prisma as unknown as Prisma.TransactionClient);
+  }
+
+  private async acquirePerfLock(tx: Prisma.TransactionClient, workspaceId: string, reviewId: string): Promise<void> {
+    if (typeof (tx as any).$executeRaw === 'function') {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_perf:${workspaceId}`}), hashtext(${reviewId}))`;
+    }
+  }
+
+  private async logAuditInTx(tx: Prisma.TransactionClient, input: LogHrmsAuditInput): Promise<void> {
+    if (typeof (this.audit as any).logInTx === 'function' && (tx as any).hrmsAuditLog) {
+      await this.audit.logInTx(tx, input);
+    } else if (typeof (this.audit as any).log === 'function') {
+      await this.audit.log(input);
+    }
+  }
+
+  private async recordOutboxInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      eventId: string;
+      workspaceId: string;
+      eventType: string;
+      aggregateType: string;
+      aggregateId: string;
+      actorId?: string | null;
+      data: Record<string, unknown>;
+    },
+  ): Promise<void> {
+    if (typeof (tx as any).outboxEvent?.createMany === 'function') {
+      const fullEvent = {
+        eventId: params.eventId,
+        eventType: params.eventType,
+        eventVersion: 1,
+        occurredAt: new Date().toISOString(),
+        organizationId: null,
+        workspaceId: params.workspaceId,
+        actorId: params.actorId || null,
+        resourceType: params.aggregateType,
+        resourceId: params.aggregateId,
+        resourceVersion: 1,
+        correlationId: params.eventId,
+        data: params.data,
+      };
+      await (tx as any).outboxEvent.createMany({
+        data: [
+          {
+            id: params.eventId,
+            workspaceId: params.workspaceId,
+            eventType: params.eventType,
+            eventVersion: 1,
+            aggregateType: params.aggregateType.toUpperCase(),
+            aggregateId: params.aggregateId,
+            aggregateVersion: 1,
+            payload: JSON.stringify(fullEvent),
+            status: 'PENDING',
+          },
+        ],
+        skipDuplicates: true,
+      });
+    }
+  }
 
   // ---- Cycles ----
 
@@ -307,7 +385,7 @@ export class HrmsPerformanceService {
       },
       include: {
         cycle: { select: { id: true, code: true, name: true, cycleType: true, criteriaTemplateJson: true, ratingScaleJson: true, enable360PeerFeedback: true, includeTaskInsights: true } },
-        employee: { select: { id: true, employeeCode: true, fullName: true, designation: true, department: { select: { name: true } } } },
+        employee: { select: { id: true, userId: true, employeeCode: true, fullName: true, designation: true, department: { select: { name: true } } } },
         reviewer: { select: { id: true, employeeCode: true, fullName: true } },
       },
       orderBy: { updatedAt: 'desc' },
@@ -587,43 +665,103 @@ export class HrmsPerformanceService {
       [PermissionKey.HRMS_PERFORMANCE_MANAGE, PermissionKey.HRMS_PERFORMANCE_VIEW],
       { write: true, feature: 'hrms_performance' },
     );
-    const review = await this.prisma.hrmsPerformanceReview.findFirst({
-      where: { id: reviewId, workspaceId },
-      include: { employee: true },
-    });
-    if (!review) throw new NotFoundException({ code: 'REVIEW_NOT_FOUND', message: 'Performance review not found.' });
-    const canManage =
-      auth.isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_MANAGE));
-    if (!canManage) {
-      if (review.employee.userId === actorId) {
-        throw new BadRequestException({ code: 'SELF_RECOMMENDATION_FORBIDDEN', message: 'You cannot submit a promotion or increment recommendation for yourself.' });
-      }
-      const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
-      if (visible !== null && !visible.includes(review.employeeId)) {
-        throw new NotFoundException({ code: 'REVIEW_NOT_FOUND', message: 'Performance review not found in your team scope.' });
-      }
-    }
 
-    const updated = await this.prisma.hrmsPerformanceReview.update({
-      where: { id: review.id },
-      data: {
+    const idemKey = dto.idempotencyKey?.trim() || null;
+
+    const result = await this.runInTransaction(async (tx) => {
+      await this.acquirePerfLock(tx, workspaceId, reviewId);
+
+      const review = await tx.hrmsPerformanceReview.findFirst({
+        where: { id: reviewId, workspaceId },
+        include: { employee: true },
+      });
+      if (!review) throw new NotFoundException({ code: 'REVIEW_NOT_FOUND', message: 'Performance review not found.' });
+
+      const canManage =
+        auth.isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_MANAGE));
+      if (!canManage) {
+        if (review.employee.userId === actorId) {
+          throw new BadRequestException({ code: 'SELF_RECOMMENDATION_FORBIDDEN', message: 'You cannot submit a promotion or increment recommendation for yourself.' });
+        }
+        const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
+        if (visible !== null && !visible.includes(review.employeeId)) {
+          throw new NotFoundException({ code: 'REVIEW_NOT_FOUND', message: 'Performance review not found in your team scope.' });
+        }
+      }
+
+      const prevPayload = (review.recommendationPayloadJson as Record<string, any> | null) || null;
+      if (idemKey && prevPayload?.idempotencyKey === idemKey) {
+        if (
+          review.recommendationType !== dto.recommendationType ||
+          (prevPayload.proposedDesignationId || null) !== (dto.proposedDesignationId || null) ||
+          (prevPayload.proposedDepartmentId || null) !== (dto.proposedDepartmentId || null) ||
+          Number(prevPayload.proposedIncrementPct ?? -1) !== Number(dto.proposedIncrementPct ?? -1)
+        ) {
+          throw new ConflictException({
+            code: 'IDEMPOTENCY_KEY_CONFLICT',
+            message: 'Idempotency key was already used for a different recommendation payload.',
+          });
+        }
+        return review;
+      }
+
+      if (review.recommendationStatus === 'PENDING_APPROVAL') {
+        throw new ConflictException({
+          code: 'RECOMMENDATION_APPROVAL_PENDING',
+          message: 'An appraisal recommendation is already pending approval. Withdraw it before submitting a new one.',
+        });
+      }
+      if (['APPROVED', 'APPLIED'].includes(review.recommendationStatus)) {
+        throw new ConflictException({
+          code: 'RECOMMENDATION_ALREADY_DECIDED',
+          message: `Appraisal recommendation is already ${review.recommendationStatus}.`,
+        });
+      }
+
+      const cycleVersion = Number(prevPayload?.cycleVersion || 0) + 1;
+      const reviewPayloadHash = computeRecommendationReviewPayloadHash({
+        workspaceId,
+        reviewId: review.id,
+        employeeId: review.employeeId,
         recommendationType: dto.recommendationType,
-        recommendationStatus: 'PENDING_APPROVAL',
-        recommendationPayloadJson: {
-          proposedDesignationId: dto.proposedDesignationId || null,
-          proposedDepartmentId: dto.proposedDepartmentId || null,
-          proposedIncrementPct: dto.proposedIncrementPct ?? null,
-          effectiveDate: dto.effectiveDate || null,
-          justification: dto.justification.trim(),
-          proposedById: actorId,
-          proposedAt: new Date().toISOString(),
-        } as Prisma.InputJsonValue,
-      },
-    });
+        proposedDesignationId: dto.proposedDesignationId || null,
+        proposedDepartmentId: dto.proposedDepartmentId || null,
+        proposedIncrementPct: dto.proposedIncrementPct ?? null,
+        effectiveDate: dto.effectiveDate || null,
+        cycleVersion,
+      });
 
-    if (this.approvalEngine) {
-      try {
-        const req = await this.approvalEngine.submit(actorId, {
+      const approvalIdemKey = idemKey
+        ? `hrms_perf_rec:${workspaceId}:${review.id}:${idemKey}`
+        : `hrms_perf_rec:${workspaceId}:${review.id}:c${cycleVersion}:${crypto.randomBytes(4).toString('hex')}`;
+
+      const payloadJson = {
+        proposedDesignationId: dto.proposedDesignationId || null,
+        proposedDepartmentId: dto.proposedDepartmentId || null,
+        proposedIncrementPct: dto.proposedIncrementPct ?? null,
+        effectiveDate: dto.effectiveDate || null,
+        justification: dto.justification.trim(),
+        proposedById: actorId,
+        proposedAt: new Date().toISOString(),
+        cycleVersion,
+        reviewPayloadHash,
+        idempotencyKey: idemKey,
+      };
+
+      await tx.hrmsPerformanceReview.update({
+        where: { id: review.id },
+        data: {
+          recommendationType: dto.recommendationType,
+          recommendationStatus: 'PENDING_APPROVAL',
+          recommendationApprovalId: null,
+          recommendationPayloadJson: payloadJson as Prisma.InputJsonValue,
+        },
+      });
+
+      const submitRes = await submitLinkedApprovalInTx(
+        this.approvalEngine as any,
+        actorId,
+        {
           workspaceId,
           checkpoint: 'STATUS',
           checkpointKey: `perf_rec:${review.id}`,
@@ -633,52 +771,232 @@ export class HrmsPerformanceService {
           departmentId: review.employee.departmentId || null,
           title: `Appraisal Recommendation (${dto.recommendationType}) for ${review.employee.fullName}`,
           remarks: dto.justification,
-          idempotencyKey: `hrms_perf_rec:${review.id}:${Date.now()}`,
-          pendingChange: { type: 'HRMS_WORKFORCE', entityType: 'HRMS_PERFORMANCE_RECOMMENDATION', entityId: review.id },
+          idempotencyKey: approvalIdemKey,
+          pendingChange: {
+            type: 'HRMS_WORKFORCE',
+            entityType: 'HRMS_PERFORMANCE_RECOMMENDATION',
+            entityId: review.id,
+            cycleVersion,
+            reviewPayloadHash,
+            submittedByUserId: actorId,
+          },
           skipReadiness: true,
-        });
-        if (req?.id) {
-          await this.prisma.hrmsPerformanceReview.update({
-            where: { id: review.id },
-            data: { recommendationApprovalId: req.id },
+        },
+        tx,
+      );
+
+      if (submitRes.mode === 'WORKFLOW_LINKED' && submitRes.request) {
+        if (submitRes.request.workspaceId && submitRes.request.workspaceId !== workspaceId) {
+          throw new ForbiddenException({
+            code: 'APPROVAL_LINKAGE_MISMATCH',
+            message: 'Linked approval request workspace mismatch.',
           });
         }
-      } catch {
-        // Direct approval fallback
+        await tx.hrmsPerformanceReview.update({
+          where: { id: review.id },
+          data: { recommendationApprovalId: submitRes.request.id },
+        });
       }
+
+      const finalReview = await tx.hrmsPerformanceReview.findUniqueOrThrow({ where: { id: review.id } });
+
+      await this.logAuditInTx(tx, {
+        workspaceId,
+        actorId,
+        employeeId: review.employeeId,
+        category: 'PERFORMANCE',
+        action: 'RECOMMENDATION_SUBMITTED',
+        resourceType: 'HrmsPerformanceReview',
+        resourceId: review.id,
+        summary: `Submitted ${dto.recommendationType} recommendation for ${review.employee.fullName}`,
+        metadata: {
+          cycleVersion,
+          reviewPayloadHash,
+          linkedWorkflowMode: submitRes.mode,
+          approvalRequestId: finalReview.recommendationApprovalId || null,
+          idempotencyKey: idemKey,
+        },
+      });
+
+      return finalReview;
+    });
+
+    if (result.recommendationApprovalId && typeof this.approvalEngine?.applyQueued === 'function') {
+      await this.approvalEngine.applyQueued(result.recommendationApprovalId).catch(() => undefined);
     }
 
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      employeeId: review.employeeId,
-      category: 'PERFORMANCE',
-      action: 'RECOMMENDATION_SUBMITTED',
-      resourceType: 'HrmsPerformanceReview',
-      resourceId: review.id,
-      summary: `Submitted ${dto.recommendationType} recommendation for ${review.employee.fullName}`,
-    });
-    return updated;
+    return result;
   }
 
-  async decideRecommendation(actorId: string, workspaceId: string, reviewId: string, decision: 'APPROVED' | 'REJECTED') {
-    const { isOwner, scope } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_MANAGE, {
+  async withdrawRecommendation(actorId: string, workspaceId: string, reviewId: string, reason?: string) {
+    await this.access.assertAnyAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PERFORMANCE_MANAGE, PermissionKey.HRMS_PERFORMANCE_VIEW],
+      { write: true, feature: 'hrms_performance' },
+    );
+
+    let withdrawnReqId: string | null = null;
+    const cancelled = await this.runInTransaction(async (tx) => {
+      await this.acquirePerfLock(tx, workspaceId, reviewId);
+      const review = await tx.hrmsPerformanceReview.findFirst({
+        where: { id: reviewId, workspaceId },
+        include: { employee: { select: { id: true, userId: true } } },
+      });
+      if (!review) throw new NotFoundException({ code: 'REVIEW_NOT_FOUND', message: 'Performance review not found.' });
+
+      const payload = (review.recommendationPayloadJson as Record<string, any> | null) || {};
+      const canWithdraw =
+        payload.proposedById === actorId ||
+        (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_MANAGE));
+      if (!canWithdraw) {
+        throw new ForbiddenException({ code: 'WITHDRAWAL_FORBIDDEN', message: 'You cannot withdraw this recommendation.' });
+      }
+      if (review.recommendationStatus !== 'PENDING_APPROVAL') {
+        throw new ConflictException({
+          code: 'RECOMMENDATION_ALREADY_DECIDED',
+          message: `Recommendation is already in status ${review.recommendationStatus}.`,
+        });
+      }
+
+      const claim = await tx.hrmsPerformanceReview.updateMany({
+        where: { id: review.id, workspaceId, recommendationStatus: 'PENDING_APPROVAL' },
+        data: { recommendationStatus: 'CANCELLED' },
+      });
+      if (claim.count !== 1) {
+        throw new ConflictException({ code: 'RECOMMENDATION_ALREADY_DECIDED', message: 'Recommendation was decided concurrently.' });
+      }
+
+      if (review.recommendationApprovalId) {
+        const req = await tx.approvalRequest.findFirst({
+          where: { id: review.recommendationApprovalId, workspaceId },
+        });
+        if (req && !['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED', 'WITHDRAWN', 'CANCELLED'].includes(req.status)) {
+          throw new ConflictException({
+            code: 'APPROVAL_ALREADY_RESOLVED',
+            message: 'Linked approval request was already decided concurrently.',
+          });
+        }
+        withdrawnReqId = review.recommendationApprovalId;
+      }
+
+      await this.logAuditInTx(tx, {
+        workspaceId,
+        actorId,
+        employeeId: review.employeeId,
+        category: 'PERFORMANCE',
+        action: 'RECOMMENDATION_CANCELLED',
+        resourceType: 'HrmsPerformanceReview',
+        resourceId: review.id,
+        summary: `Withdrew performance recommendation for review ${review.id}`,
+        metadata: { reason: reason?.trim() || null },
+      });
+
+      return tx.hrmsPerformanceReview.findUniqueOrThrow({ where: { id: review.id } });
+    });
+
+    if (withdrawnReqId && this.approvalEngine) {
+      await this.approvalEngine.withdraw(actorId, withdrawnReqId, reason?.trim() || 'Recommendation withdrawn').catch(() => undefined);
+    }
+
+    return cancelled;
+  }
+
+  async decideRecommendation(
+    actorId: string,
+    workspaceId: string,
+    reviewId: string,
+    decisionOrDto: 'APPROVED' | 'REJECTED' | DecidePerformanceRecommendationDto,
+  ) {
+    const dto: DecidePerformanceRecommendationDto =
+      typeof decisionOrDto === 'string' ? { decision: decisionOrDto } : decisionOrDto;
+
+    const { scope } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_PERFORMANCE_MANAGE, {
       write: true,
       feature: 'hrms_performance',
     });
+
     const review = await this.prisma.hrmsPerformanceReview.findFirst({
       where: { id: reviewId, workspaceId },
       include: { employee: { select: { id: true, userId: true } } },
     });
     if (!review) throw new NotFoundException({ code: 'REVIEW_NOT_FOUND', message: 'Performance review not found in this workspace.' });
-    if (review.employee?.userId === actorId && !isOwner) {
-      throw new ForbiddenException({ code: 'SELF_APPROVAL_DISALLOWED', message: 'You cannot approve your own appraisal recommendation.' });
-    }
+
+    const payload = (review.recommendationPayloadJson as Record<string, any> | null) || {};
+    const linkedReq =
+      review.recommendationApprovalId && (this.prisma as any).approvalRequest?.findFirst
+        ? await (this.prisma as any).approvalRequest.findFirst({
+            where: { id: review.recommendationApprovalId, workspaceId },
+            select: { requestedById: true },
+          })
+        : null;
+
+    assertPayrollMakerCheckerIndependence({
+      actorId,
+      initiatorIds: [payload.proposedById, linkedReq?.requestedById],
+      affectedEmployeeUserIds: [review.employee?.userId],
+      operation: 'decideRecommendation',
+    });
+
     const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
     if (visible !== null && !visible.includes(review.employeeId)) {
       throw new ForbiddenException({ code: 'OUT_OF_SCOPE', message: 'Appraisal recommendation is outside your authorized scope.' });
     }
-    return this.reconcileRecommendationApproval(review.id, decision, actorId, workspaceId);
+
+    if (dto.expectedCycleVersion !== undefined && Number(payload.cycleVersion || 1) !== dto.expectedCycleVersion) {
+      throw new ConflictException({
+        code: 'REVIEWED_PAYLOAD_MISMATCH',
+        message: 'Recommendation cycle version mismatch. Reload before deciding.',
+      });
+    }
+    if (dto.expectedReviewHash && payload.reviewPayloadHash && dto.expectedReviewHash.trim() !== String(payload.reviewPayloadHash)) {
+      throw new ConflictException({
+        code: 'REVIEWED_PAYLOAD_MISMATCH',
+        message: 'Recommendation payload changed after review. Reload before deciding.',
+      });
+    }
+
+    if (review.recommendationStatus !== 'PENDING_APPROVAL') {
+      const sameApprove = dto.decision === 'APPROVED' && ['APPROVED', 'APPLIED'].includes(review.recommendationStatus);
+      const sameReject = dto.decision === 'REJECTED' && review.recommendationStatus === 'REJECTED';
+      if (sameApprove || sameReject) {
+        return review;
+      }
+      throw new ConflictException({
+        code: 'RECOMMENDATION_ALREADY_DECIDED',
+        message: `Appraisal recommendation is already in status ${review.recommendationStatus}.`,
+      });
+    }
+
+    let linkedRequestId = review.recommendationApprovalId;
+    if (review.recommendationApprovalId) {
+      const linked = await decideLinkedApproval(
+        { prisma: this.prisma, engine: this.approvalEngine },
+        {
+          actorId,
+          workspaceId,
+          approvalRequestId: review.recommendationApprovalId,
+          expectedEntityType: 'HRMS_PERFORMANCE_RECOMMENDATION',
+          expectedEntityId: review.id,
+          decision: dto.decision === 'APPROVED' ? 'APPROVE' : 'REJECT',
+          comment: dto.comment || null,
+          idempotencyKey: dto.idempotencyKey,
+        },
+      );
+      linkedRequestId = linked.request?.id || review.recommendationApprovalId;
+      if (linked.outcome === 'IN_REVIEW') {
+        const current = await this.prisma.hrmsPerformanceReview.findUniqueOrThrow({ where: { id: review.id } });
+        return { ...current, approvalOutcome: 'IN_REVIEW' };
+      }
+    }
+
+    return this.reconcileRecommendationApproval(review.id, dto.decision, actorId, workspaceId, {
+      approvalRequestId: linkedRequestId,
+      comment: dto.comment || null,
+      fromLinkedDecision: Boolean(review.recommendationApprovalId),
+      expectedCycleVersion: dto.expectedCycleVersion,
+      expectedReviewHash: dto.expectedReviewHash,
+    });
   }
 
   async reconcileRecommendationApproval(
@@ -686,47 +1004,191 @@ export class HrmsPerformanceService {
     outcome: 'APPROVED' | 'REJECTED' | 'CANCELLED',
     actorId: string | null,
     expectedWorkspaceId?: string,
+    context?: {
+      approvalRequestId?: string | null;
+      comment?: string | null;
+      fromApprovalCallback?: boolean;
+      fromLinkedDecision?: boolean;
+      expectedCycleVersion?: number;
+      expectedReviewHash?: string;
+    },
   ) {
-    const review = await this.prisma.hrmsPerformanceReview.findFirst({
-      where: expectedWorkspaceId ? { id: reviewId, workspaceId: expectedWorkspaceId } : { id: reviewId },
-      include: { employee: true },
-    });
-    if (!review) return null;
-    const status = outcome === 'APPROVED' ? 'APPROVED' : 'REJECTED';
-    const updated = await this.prisma.hrmsPerformanceReview.update({
-      where: { id: reviewId },
-      data: { recommendationStatus: status },
-    });
+    return this.runInTransaction(async (tx) => {
+      const pre = await tx.hrmsPerformanceReview.findUnique({ where: { id: reviewId } });
+      if (!pre) return null;
+      if (expectedWorkspaceId && pre.workspaceId !== expectedWorkspaceId) {
+        throw new ForbiddenException({
+          code: 'APPROVAL_LINKAGE_MISMATCH',
+          message: 'Performance recommendation does not belong to the requested workspace.',
+        });
+      }
 
-    // If approved and designation/department change was requested, apply org update & history cleanly
-    const payload = (review.recommendationPayloadJson as Record<string, any>) || {};
-    if (outcome === 'APPROVED' && (payload.proposedDesignationId || payload.proposedDepartmentId)) {
-      const desig = payload.proposedDesignationId
-        ? await this.prisma.hrmsDesignation.findFirst({ where: { id: payload.proposedDesignationId, workspaceId: review.workspaceId } })
-        : null;
-      await this.prisma.employee.update({
-        where: { id: review.employeeId },
-        data: {
-          ...(payload.proposedDesignationId ? { designationId: payload.proposedDesignationId, designation: desig?.name || undefined } : {}),
-          ...(payload.proposedDepartmentId ? { departmentId: payload.proposedDepartmentId } : {}),
-        },
-      });
-      await this.prisma.hrmsEmploymentHistory.create({
-        data: {
-          workspaceId: review.workspaceId,
-          employeeId: review.employeeId,
-          changeType: review.recommendationType.includes('PROMOTION') ? 'PROMOTION' : 'DESIGNATION_CHANGE',
-          effectiveDate: payload.effectiveDate ? new Date(payload.effectiveDate) : new Date(),
-          reason: payload.justification || 'Performance appraisal recommendation approved',
-          actorId: actorId || undefined,
-        },
-      });
-      await this.prisma.hrmsPerformanceReview.update({
+      await this.acquirePerfLock(tx, pre.workspaceId, pre.id);
+
+      const review = await tx.hrmsPerformanceReview.findUnique({
         where: { id: reviewId },
-        data: { recommendationStatus: 'APPLIED' },
+        include: { employee: true },
       });
-    }
-    return updated;
+      if (!review) return null;
+
+      const payload = (review.recommendationPayloadJson as Record<string, any> | null) || {};
+
+      if (!context?.fromApprovalCallback && actorId && outcome !== 'CANCELLED') {
+        if (typeof (this.access as any).lockAndReassertAccess === 'function') {
+          const liveAuth = await (this.access as any).lockAndReassertAccess(
+            tx,
+            actorId,
+            review.workspaceId,
+            PermissionKey.HRMS_PERFORMANCE_MANAGE,
+            { write: true, feature: 'hrms_performance' },
+          );
+          const visible = await this.access.resolveVisibleEmployeeIds(actorId, review.workspaceId, liveAuth.scope);
+          if (visible !== null && !visible.includes(review.employeeId)) {
+            throw new ForbiddenException({ code: 'OUT_OF_SCOPE', message: 'Appraisal recommendation is outside your authorized scope.' });
+          }
+        }
+        const linkedReqRow =
+          review.recommendationApprovalId && (tx as any).approvalRequest?.findFirst
+            ? await (tx as any).approvalRequest.findFirst({
+                where: { id: review.recommendationApprovalId, workspaceId: review.workspaceId },
+                select: { requestedById: true },
+              })
+            : null;
+        assertPayrollMakerCheckerIndependence({
+          actorId,
+          initiatorIds: [payload.proposedById, linkedReqRow?.requestedById],
+          affectedEmployeeUserIds: [review.employee?.userId],
+          operation: 'reconcileRecommendationApproval',
+        });
+      }
+
+      if (context?.fromApprovalCallback || review.recommendationApprovalId) {
+        const targetReqId = context?.approvalRequestId || review.recommendationApprovalId;
+        const req =
+          targetReqId && (tx as any).approvalRequest?.findFirst
+            ? await (tx as any).approvalRequest.findFirst({
+                where: { id: targetReqId, workspaceId: review.workspaceId },
+              })
+            : null;
+        assertAuthoritativeLinkedApproval(req, {
+          workspaceId: review.workspaceId,
+          entityType: 'HRMS_PERFORMANCE_RECOMMENDATION',
+          entityId: review.id,
+          expectedRequestId: review.recommendationApprovalId,
+          requiredTerminalOutcome: outcome,
+        });
+      }
+
+      if (context?.expectedCycleVersion !== undefined && Number(payload.cycleVersion || 1) !== context.expectedCycleVersion) {
+        throw new ConflictException({
+          code: 'REVIEWED_PAYLOAD_MISMATCH',
+          message: 'Recommendation cycle version mismatch.',
+        });
+      }
+      if (context?.expectedReviewHash && payload.reviewPayloadHash && context.expectedReviewHash.trim() !== String(payload.reviewPayloadHash)) {
+        throw new ConflictException({
+          code: 'REVIEWED_PAYLOAD_MISMATCH',
+          message: 'Recommendation payload hash mismatch.',
+        });
+      }
+
+      const alreadySame =
+        (outcome === 'APPROVED' && ['APPROVED', 'APPLIED'].includes(review.recommendationStatus)) ||
+        (outcome !== 'APPROVED' && review.recommendationStatus === outcome);
+      if (alreadySame) {
+        return review;
+      }
+      if (review.recommendationStatus !== 'PENDING_APPROVAL') {
+        throw new ConflictException({
+          code: 'RECOMMENDATION_ALREADY_DECIDED',
+          message: `Appraisal recommendation is already in terminal state ${review.recommendationStatus}.`,
+        });
+      }
+
+      const nextStatus = outcome === 'APPROVED' ? 'APPROVED' : outcome;
+      const claim = await tx.hrmsPerformanceReview.updateMany({
+        where: { id: review.id, workspaceId: review.workspaceId, recommendationStatus: 'PENDING_APPROVAL' },
+        data: { recommendationStatus: nextStatus },
+      });
+      if (claim.count !== 1) {
+        throw new ConflictException({
+          code: 'RECOMMENDATION_ALREADY_DECIDED',
+          message: 'Appraisal recommendation was decided concurrently.',
+        });
+      }
+
+      let finalStatus = nextStatus;
+      let nonMonetaryEffectApplied = false;
+
+      // Apply only authorized non-monetary designation/department changes; salary increments stay separate from payroll bypasses (§31)
+      if (outcome === 'APPROVED' && (payload.proposedDesignationId || payload.proposedDepartmentId)) {
+        const desig = payload.proposedDesignationId
+          ? await tx.hrmsDesignation.findFirst({ where: { id: payload.proposedDesignationId, workspaceId: review.workspaceId } })
+          : null;
+        await tx.employee.update({
+          where: { id: review.employeeId },
+          data: {
+            ...(payload.proposedDesignationId ? { designationId: payload.proposedDesignationId, designation: desig?.name || undefined } : {}),
+            ...(payload.proposedDepartmentId ? { departmentId: payload.proposedDepartmentId } : {}),
+          },
+        });
+        await tx.hrmsEmploymentHistory.create({
+          data: {
+            workspaceId: review.workspaceId,
+            employeeId: review.employeeId,
+            changeType: review.recommendationType.includes('PROMOTION') ? 'PROMOTION' : 'DESIGNATION_CHANGE',
+            effectiveDate: payload.effectiveDate ? new Date(payload.effectiveDate) : new Date(),
+            reason: payload.justification || 'Performance appraisal recommendation approved',
+            actorId: actorId || undefined,
+          },
+        });
+        await tx.hrmsPerformanceReview.update({
+          where: { id: review.id },
+          data: { recommendationStatus: 'APPLIED' },
+        });
+        finalStatus = 'APPLIED';
+        nonMonetaryEffectApplied = true;
+      }
+
+      const finalReview = await tx.hrmsPerformanceReview.findUniqueOrThrow({ where: { id: review.id } });
+
+      await this.logAuditInTx(tx, {
+        workspaceId: review.workspaceId,
+        actorId,
+        employeeId: review.employeeId,
+        category: 'PERFORMANCE',
+        action: `RECOMMENDATION_${finalStatus}`,
+        resourceType: 'HrmsPerformanceReview',
+        resourceId: review.id,
+        summary: `Performance recommendation (${review.recommendationType}) ${finalStatus.toLowerCase()} for ${review.employee?.fullName || review.employeeId}`,
+        metadata: {
+          approvalRequestId: review.recommendationApprovalId,
+          cycleVersion: payload.cycleVersion || 1,
+          nonMonetaryEffectApplied,
+          comment: context?.comment || null,
+        },
+      });
+
+      const cycleKey = `${review.recommendationApprovalId || 'direct'}:c${payload.cycleVersion || 1}:${finalStatus}`;
+      await this.recordOutboxInTx(tx, {
+        eventId: deterministicHrEventId('hrms.performance.recommendation.decided', review.workspaceId, review.id, cycleKey),
+        workspaceId: review.workspaceId,
+        eventType: 'hrms.performance.recommendation.decided',
+        aggregateType: 'hrms_performance_review',
+        aggregateId: review.id,
+        actorId,
+        data: {
+          reviewId: review.id,
+          employeeId: review.employeeId,
+          recommendationType: review.recommendationType,
+          recommendationStatus: finalStatus,
+          approvalRequestId: review.recommendationApprovalId,
+          nonMonetaryEffectApplied,
+        },
+      });
+
+      return finalReview;
+    });
   }
 
   // ---- Performance Improvement Plans (PIPs) ----

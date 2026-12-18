@@ -13,6 +13,7 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { SecretBoxService } from '../../auth/services/secret-box.service';
 import { maskSecret } from '../../integrations/integration-crypto.util';
+import { escapeHtmlText, sanitizeEmailUrl } from '../../../common/utils/html-sanitizer';
 import { OutboxService } from '../../events/services/outbox.service';
 import { RoutePlan, SenderMode, channelRouterRegistry } from '../../integrations-hub/core/channel-router.registry';
 import { CentralWalletService } from '../../saas/core/central-wallet.service';
@@ -26,6 +27,12 @@ import { NotificationEscalationService } from './notification-escalation.service
 import { NotificationRecipientService } from './notification-recipient.service';
 import { NotificationDispatchGuardService } from './notification-dispatch-guard.service';
 import { normalizeNotificationEventKey } from '../constants/notification-event-registry';
+import {
+  acquireSystemLease,
+  createWorkerInstanceId,
+  recordWorkerTelemetry,
+  sanitizeWorkerError,
+} from '../../../core/database/worker-lease.util';
 import { NotificationChannelType, NotificationDispatchContext } from '../constants/notification.types';
 
 export interface EnqueueDeliveryInput {
@@ -55,7 +62,7 @@ export interface EnqueueDeliveryInput {
 
 /** How one official send was authorized before dispatch (DEC-353). */
 interface OfficialAuthorization {
-  kind: 'FREE' | 'INCLUDED' | 'HOLD';
+  kind: 'FREE' | 'INCLUDED' | 'HOLD' | 'ALREADY_COMMITTED';
   /** Hold reference (HOLD), included-allowance reference (INCLUDED) or usage reference (FREE). */
   ref: string | null;
   amountMinor: number;
@@ -64,6 +71,7 @@ interface OfficialAuthorization {
 
 interface DeliveryBilling {
   proceed: boolean;
+  alreadySent?: boolean;
   heldRef: string | null;
   meterKey: string | null;
   billingMode: 'FREE' | 'INCLUDED' | 'WORKSPACE_OWNED' | 'PLATFORM_PROVIDED';
@@ -115,7 +123,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     @Optional() private readonly centralWallet?: CentralWalletService,
     @Optional() private readonly dispatchGuard?: NotificationDispatchGuardService,
     @Optional() private readonly templates?: NotificationTemplateService,
-  ) {}
+  ) { }
 
   private meterKeyForChannel(channel: string): string | null {
     switch (channel) {
@@ -148,10 +156,49 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       return { ok: true, auth: { kind: 'FREE', ref: null, amountMinor: 0, currency: null } };
     }
     const now = new Date();
+    let effectiveRef = holdRef;
+    if (this.prisma.walletHold && typeof (this.prisma.walletHold as any).findUnique === 'function') {
+      const existing = await (this.prisma.walletHold as any)
+        .findUnique({ where: { reference: holdRef } })
+        .catch(() => null);
+      if (existing) {
+        if (existing.status === 'HELD' && existing.workspaceId === row.workspaceId) {
+          if (existing.expiresAt && new Date(existing.expiresAt).getTime() > now.getTime()) {
+            await this.centralWallet
+              .extendHold(existing.reference, new Date(now.getTime() + 10 * 60_000))
+              .catch(() => null);
+            return {
+              ok: true,
+              auth: {
+                kind: 'HOLD',
+                ref: existing.reference,
+                amountMinor: existing.amountMinor,
+                currency: existing.currency,
+              },
+            };
+          }
+          await this.centralWallet.release(existing.reference).catch(() => null);
+          effectiveRef = `${holdRef}:r${crypto.randomUUID().slice(0, 6)}`;
+        } else if (existing.status === 'COMMITTED' && existing.workspaceId === row.workspaceId) {
+          return {
+            ok: true,
+            auth: {
+              kind: 'ALREADY_COMMITTED',
+              ref: existing.reference,
+              amountMinor: existing.committedMinor ?? existing.amountMinor,
+              currency: existing.currency,
+            },
+          };
+        } else if (existing.status === 'RELEASED' || existing.status === 'EXPIRED') {
+          effectiveRef = `${holdRef}:r${crypto.randomUUID().slice(0, 6)}`;
+        }
+      }
+    }
+
     let quote = await this.centralWallet.quote(row.workspaceId, meterKey, 1, now);
     if (quote.kind === 'INCLUDED') {
-      const consumed = await this.centralWallet.consumeIncluded(row.workspaceId, meterKey, 1, holdRef, now);
-      if (consumed) return { ok: true, auth: { kind: 'INCLUDED', ref: holdRef, amountMinor: 0, currency: quote.currency } };
+      const consumed = await this.centralWallet.consumeIncluded(row.workspaceId, meterKey, 1, effectiveRef, now);
+      if (consumed) return { ok: true, auth: { kind: 'INCLUDED', ref: effectiveRef, amountMinor: 0, currency: quote.currency } };
       const rate = await this.prisma.usageRate.findUnique({ where: { metric: meterKey } });
       if (rate?.isActive && rate.amountMinor > 0) {
         quote = {
@@ -168,12 +215,12 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       }
     }
     if (quote.kind === 'FREE' || quote.amountMinor <= 0) {
-      return { ok: true, auth: { kind: 'FREE', ref: holdRef, amountMinor: 0, currency: quote.currency } };
+      return { ok: true, auth: { kind: 'FREE', ref: effectiveRef, amountMinor: 0, currency: quote.currency } };
     }
     const res = await this.centralWallet.reserve(
       row.workspaceId,
       {
-        reference: holdRef,
+        reference: effectiveRef,
         quote,
         scope: 'NOTIFICATION',
         expiresAt: new Date(now.getTime() + 10 * 60_000),
@@ -182,7 +229,18 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       now,
     );
     if (res.status === 'HELD' || (res.status === 'DUPLICATE' && res.hold.status === 'HELD')) {
-      return { ok: true, auth: { kind: 'HOLD', ref: holdRef, amountMinor: quote.amountMinor, currency: quote.currency } };
+      return { ok: true, auth: { kind: 'HOLD', ref: effectiveRef, amountMinor: quote.amountMinor, currency: quote.currency } };
+    }
+    if (res.status === 'DUPLICATE' && res.hold?.status === 'COMMITTED') {
+      return {
+        ok: true,
+        auth: {
+          kind: 'ALREADY_COMMITTED',
+          ref: effectiveRef,
+          amountMinor: res.hold.committedMinor ?? quote.amountMinor,
+          currency: res.hold.currency ?? quote.currency,
+        },
+      };
     }
     return {
       ok: false,
@@ -195,6 +253,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
   /** Gives back an official authorization that was not used. Safe to call twice. */
   private async releaseOfficial(row: any, meterKey: string | null, auth: OfficialAuthorization | null): Promise<void> {
     if (!auth?.ref || !this.centralWallet) return;
+    if (auth.kind === 'ALREADY_COMMITTED') return;
     if (auth.kind === 'HOLD') await this.centralWallet.release(auth.ref).catch(() => null);
     else if (auth.kind === 'INCLUDED' && meterKey && row.workspaceId) {
       await this.centralWallet.restoreIncluded(row.workspaceId, meterKey, 1, auth.ref).catch(() => null);
@@ -203,12 +262,12 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
 
   /** Settles an official authorization for a message the official sender accepted. Exactly once per reference. */
   private async settleOfficial(row: any, meterKey: string | null, auth: OfficialAuthorization) {
-    if (auth.kind === 'HOLD' && auth.ref && this.centralWallet) {
-      const c = await this.centralWallet.commit(auth.ref, 1).catch(() => null);
+    if ((auth.kind === 'HOLD' || auth.kind === 'ALREADY_COMMITTED') && auth.ref && this.centralWallet) {
+      const c = auth.kind === 'HOLD' ? await this.centralWallet.commit(auth.ref, 1).catch(() => null) : null;
       const txn = row.workspaceId
         ? await this.prisma.walletTransaction
-            .findFirst({ where: { workspaceId: row.workspaceId, reference: { startsWith: `hold:${auth.ref}` } }, select: { id: true } })
-            .catch(() => null)
+          .findFirst({ where: { workspaceId: row.workspaceId, reference: { startsWith: `hold:${auth.ref}` } }, select: { id: true } })
+          .catch(() => null)
         : null;
       return {
         billingMode: 'PLATFORM_PROVIDED',
@@ -297,18 +356,66 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       return free({ meterKey, currency: q?.currency ?? null });
     }
 
-    const holdRef = row.holdReference || `notif:${row.id}:a${attempt}`;
-    const res = await this.authorizeOfficial(row, meterKey, holdRef, {});
+    const defaultHoldRef = `notif:${row.id}:a${attempt}`;
+    let candidateHoldRef = row.holdReference || defaultHoldRef;
+    if (
+      row.holdReference &&
+      this.centralWallet &&
+      typeof (this.prisma.walletHold as any)?.findUnique === 'function'
+    ) {
+      const existingHold = await (this.prisma.walletHold as any)
+        .findUnique({ where: { reference: row.holdReference } })
+        .catch(() => null);
+      if (existingHold?.status === 'COMMITTED') {
+        const priorAccepted =
+          typeof (this.prisma as any).notificationDeliveryAttempt?.findFirst === 'function'
+            ? await (this.prisma as any).notificationDeliveryAttempt
+                .findFirst({ where: { deliveryId: row.id, status: 'ACCEPTED' }, select: { id: true, providerMessageId: true } })
+                .catch(() => null)
+            : null;
+        if (priorAccepted) {
+          const txn = await this.prisma.walletTransaction
+            .findFirst({
+              where: { workspaceId: row.workspaceId, reference: { startsWith: `hold:${existingHold.reference}` } },
+              select: { id: true },
+            })
+            .catch(() => null);
+          await this.prisma.notificationDelivery
+            .update({
+              where: { id: row.id },
+              data: {
+                status: 'ACCEPTED',
+                providerMessageId: row.providerMessageId || priorAccepted.providerMessageId || null,
+                billingMode: 'PLATFORM_PROVIDED',
+                holdReference: existingHold.reference,
+                billingAmountMinor: existingHold.committedMinor ?? existingHold.amountMinor,
+                billingCurrency: existingHold.currency,
+                walletTransactionRef: txn?.id ?? existingHold.reference,
+                sentAt: row.sentAt || new Date(),
+                lockedBy: null,
+                lockedAt: null,
+              },
+            })
+            .catch(() => null);
+          return free({ proceed: false, alreadySent: true, heldRef: existingHold.reference, meterKey });
+        }
+      } else if (existingHold?.status === 'RELEASED' || existingHold?.status === 'EXPIRED') {
+        candidateHoldRef = defaultHoldRef !== row.holdReference ? defaultHoldRef : `${defaultHoldRef}:r${crypto.randomUUID().slice(0, 6)}`;
+      }
+    }
+
+    const res = await this.authorizeOfficial(row, meterKey, candidateHoldRef, {});
     if (res.ok) {
       const auth = res.auth;
-      if (auth.kind === 'HOLD') {
+      const persistedHoldRef = auth.ref || candidateHoldRef;
+      if (auth.kind === 'HOLD' || auth.kind === 'ALREADY_COMMITTED') {
         await this.prisma.notificationDelivery
           .update({
             where: { id: row.id },
             data: {
               billingMode: 'PLATFORM_PROVIDED',
               isWorkspaceOwnedChannel: false,
-              holdReference: holdRef,
+              holdReference: persistedHoldRef,
               billingAmountMinor: auth.amountMinor,
               billingCurrency: auth.currency,
             },
@@ -317,9 +424,9 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       }
       return {
         proceed: true,
-        heldRef: auth.ref,
+        heldRef: persistedHoldRef,
         meterKey,
-        billingMode: auth.kind === 'HOLD' ? 'PLATFORM_PROVIDED' : auth.kind,
+        billingMode: auth.kind === 'HOLD' || auth.kind === 'ALREADY_COMMITTED' ? 'PLATFORM_PROVIDED' : auth.kind,
         isWorkspaceOwnedChannel: false,
         amountMinor: auth.amountMinor,
         currency: auth.currency,
@@ -335,7 +442,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         data: {
           billingMode: 'PLATFORM_PROVIDED',
           isWorkspaceOwnedChannel: false,
-          holdReference: holdRef,
+          holdReference: candidateHoldRef,
           billingAmountMinor: 0,
           billingCurrency: res.currency,
           senderMode: plan?.mode ?? null,
@@ -348,16 +455,16 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     if (row.userId && row.workspaceId && !row.isFailover && payload.fallbackToInAppOnBillingBlock !== false) {
       const existingInApp = row.eventId
         ? await this.prisma.notificationDelivery
-            .findFirst({
-              where: {
-                eventId: row.eventId,
-                userId: row.userId,
-                channel: 'IN_APP',
-                status: { notIn: ['CANCELLED', 'SUPPRESSED'] },
-              },
-              select: { id: true },
-            })
-            .catch(() => null)
+          .findFirst({
+            where: {
+              eventId: row.eventId,
+              userId: row.userId,
+              channel: 'IN_APP',
+              status: { notIn: ['CANCELLED', 'SUPPRESSED'] },
+            },
+            select: { id: true },
+          })
+          .catch(() => null)
         : null;
       if (!existingInApp) {
         await this.triggerFallback(row, 'IN_APP', payload).catch(() => null);
@@ -637,32 +744,63 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
   async executeSingleDelivery(deliveryId: string): Promise<void> {
     const now = new Date();
     const staleLockBefore = new Date(now.getTime() - 2 * 60_000);
-    const previous = await this.prisma.notificationDelivery.findUnique({ where: { id: deliveryId }, select: { status: true, channel: true } });
+    let previousStatus: string | null = null;
 
-    const claim = await this.prisma.notificationDelivery.updateMany({
-      where: {
-        id: deliveryId,
-        OR: [
-          { status: 'PENDING' },
-          { status: 'SCHEDULED', scheduledFor: { lte: now } },
-          { status: 'RETRYING', nextRetryAt: { lte: now } },
-          { status: 'PROCESSING', lockedAt: { lt: staleLockBefore } },
-        ],
-      },
-      data: {
-        status: 'PROCESSING',
-        lockedBy: this.workerId,
-        lockedAt: now,
-      },
-    });
-    if (claim.count === 0) return;
+    if (typeof (this.prisma as any).$queryRaw === 'function') {
+      const nowIso = now.toISOString();
+      const staleLockBeforeIso = staleLockBefore.toISOString();
+      const claimedRows = await (this.prisma as any).$queryRaw<Array<{ id: string; prev_status: string; channel: string }>>`
+        WITH target AS (
+          SELECT id, status AS prev_status, channel
+          FROM notification_deliveries
+          WHERE id = ${deliveryId}
+            AND (
+              status = 'PENDING'
+              OR (status = 'SCHEDULED' AND scheduled_for <= (${nowIso})::timestamp)
+              OR (status = 'RETRYING' AND next_retry_at <= (${nowIso})::timestamp)
+              OR (status = 'PROCESSING' AND locked_at < (${staleLockBeforeIso})::timestamp)
+            )
+          FOR UPDATE SKIP LOCKED
+        )
+        UPDATE notification_deliveries d
+        SET status = 'PROCESSING',
+            locked_by = ${this.workerId},
+            locked_at = (${nowIso})::timestamp,
+            updated_at = (${nowIso})::timestamp
+        FROM target
+        WHERE d.id = target.id
+        RETURNING target.id, target.prev_status, target.channel
+      `;
+      if (!Array.isArray(claimedRows) || claimedRows.length === 0) return;
+      previousStatus = claimedRows[0].prev_status;
+    } else {
+      const previous = await this.prisma.notificationDelivery.findUnique({ where: { id: deliveryId }, select: { status: true, channel: true } });
+      previousStatus = previous?.status || null;
+      const claim = await this.prisma.notificationDelivery.updateMany({
+        where: {
+          id: deliveryId,
+          OR: [
+            { status: 'PENDING' },
+            { status: 'SCHEDULED', scheduledFor: { lte: now } },
+            { status: 'RETRYING', nextRetryAt: { lte: now } },
+            { status: 'PROCESSING', lockedAt: { lt: staleLockBefore } },
+          ],
+        },
+        data: {
+          status: 'PROCESSING',
+          lockedBy: this.workerId,
+          lockedAt: now,
+        },
+      });
+      if (claim.count === 0) return;
+    }
 
     const row = await this.prisma.notificationDelivery.findUnique({ where: { id: deliveryId } });
     if (!row) return;
 
     // A worker stopped while this email/WhatsApp was in flight: the provider may have sent it. Never send again
     // blindly; keep any hold and wait for a callback or an admin decision.
-    if (previous?.status === 'PROCESSING' && (row.channel === 'EMAIL' || row.channel === 'WHATSAPP')) {
+    if (previousStatus === 'PROCESSING' && (row.channel === 'EMAIL' || row.channel === 'WHATSAPP')) {
       await this.markUnknownOutcome(
         row,
         row.holdReference,
@@ -786,8 +924,8 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     if (row.channel !== 'IN_APP' && !payload.bypassQuota) {
       const wsCh = row.workspaceId
         ? await this.prisma.notificationChannelConfig.findUnique({
-            where: { scopeKey_channel: { scopeKey: row.workspaceId, channel: row.channel } },
-          })
+          where: { scopeKey_channel: { scopeKey: row.workspaceId, channel: row.channel } },
+        })
         : null;
       const rateLimit = ownRoute
         ? wsCh?.rateLimitPerMinute ?? platCh?.rateLimitPerMinute ?? 120
@@ -952,7 +1090,11 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         subject: row.subject || payload.subject || 'Notification',
         html: payload.html || undefined,
         text: payload.text || payload.body || '',
-        headers: payload.headers || undefined,
+        headers: {
+          'X-Idempotency-Key': `notif-${row.id}`,
+          'X-Correlation-Id': row.correlationId || row.id,
+          ...(payload.headers || {}),
+        },
         workspaceId: row.workspaceId,
         source: 'NOTIFICATION',
         deliveryId: row.id,
@@ -1008,7 +1150,9 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
           billing.isWorkspaceOwnedChannel,
         );
       } else {
-        const isPermanent = res.status === 'CONFIGURATION_ERROR' || res.errorCategory === 'AUTH';
+        const isPermanent =
+          res.status === 'CONFIGURATION_ERROR' ||
+          ['CONFIG', 'AUTH', 'PROVIDER_REJECTED', 'RECIPIENT_INVALID', 'CONSENT'].includes(res.errorCategory || '');
         await this.settleChannelBilling(row, billing, isPermanent ? 'FAIL' : 'RETRY', res.usedWorkspaceChannel);
         if (isPermanent) {
           await this.markDeliveryTerminal(row, 'FAILED', res.errorCategory || 'CONFIG', res.errorCategory || 'SMTP_CONFIG',
@@ -1101,7 +1245,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       } else {
         const isPermanent =
           res.status === 'CONFIGURATION_ERROR' ||
-          res.errorCategory === 'CONFIG' ||
+          ['CONFIG', 'AUTH', 'PROVIDER_REJECTED', 'RECIPIENT_INVALID', 'CONSENT'].includes(res.errorCategory || '') ||
           res.errorCode === 'INVALID_PHONE';
         await this.settleChannelBilling(row, billing, isPermanent ? 'FAIL' : 'RETRY', res.usedWorkspaceChannel);
         if (isPermanent) {
@@ -1134,8 +1278,8 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
 
       const tokens = row.userId
         ? await this.prisma.notificationDeviceToken.findMany({
-            where: { userId: row.userId, platform: 'WEB', status: 'ACTIVE' },
-          })
+          where: { userId: row.userId, platform: 'WEB', status: 'ACTIVE' },
+        })
         : [];
       if (tokens.length === 0) {
         await this.settleChannelBilling(row, billing, 'FAIL');
@@ -1145,6 +1289,8 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       }
 
       let anyOk = false;
+      let attemptedCount = 0;
+      let expiredCount = 0;
       let lastErr = '';
       const pushTitle = isPrivateResource
         ? payload.minimalTitle || 'New private activity'
@@ -1154,6 +1300,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         : payload.body || '';
       for (const t of tokens) {
         if (!t.endpoint || !t.p256dh || !t.authSecret) continue;
+        attemptedCount++;
         const r = await this.pushTransport.sendWebPush(
           { subject: cfg.subject, publicKey: cfg.publicKey, privateKey: cfg.privateKey },
           { endpoint: t.endpoint, p256dh: t.p256dh, auth: t.authSecret },
@@ -1174,6 +1321,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         else {
           lastErr = r.errorMessage || 'Web Push error';
           if (r.status === 'EXPIRED') {
+            expiredCount++;
             await this.prisma.notificationDeviceToken.update({ where: { id: t.id }, data: { status: 'EXPIRED' } });
           }
         }
@@ -1199,6 +1347,15 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
           },
         });
         // The push service accepted the message; device delivery is only confirmed by an app receipt.
+      } else if (attemptedCount === 0 || expiredCount === attemptedCount) {
+        await this.settleChannelBilling(row, billing, 'FAIL');
+        await this.markDeliveryTerminal(
+          row,
+          'SUPPRESSED',
+          'RECIPIENT_INVALID',
+          'WEB_PUSH_REGISTRATIONS_EXPIRED',
+          lastErr || 'All Web Push subscriptions expired.',
+        );
       } else {
         await this.settleChannelBilling(row, billing, 'RETRY');
         await this.scheduleRetryOrFail(row, {
@@ -1224,10 +1381,10 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
 
       const allTokens = row.userId
         ? await this.prisma.notificationDeviceToken.findMany({
-            where: { userId: row.userId, platform: { in: ['ANDROID', 'IOS'] }, status: 'ACTIVE' },
-            orderBy: { lastSeenAt: 'desc' },
-            take: 20,
-          })
+          where: { userId: row.userId, platform: { in: ['ANDROID', 'IOS'] }, status: 'ACTIVE' },
+          orderBy: { lastSeenAt: 'desc' },
+          take: 20,
+        })
         : [];
       // Raw APNs device tokens cannot be sent through FCM; only FCM registration tokens are used.
       const tokens = allTokens.filter((t) => t.providerType !== 'APNS');
@@ -1338,10 +1495,10 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       fallbackChannel === 'IN_APP'
         ? 'in-app'
         : fallbackChannel === 'EMAIL'
-        ? payload.fallbackEmail
-        : fallbackChannel === 'WHATSAPP'
-        ? payload.fallbackPhone
-        : null;
+          ? payload.fallbackEmail
+          : fallbackChannel === 'WHATSAPP'
+            ? payload.fallbackPhone
+            : null;
 
     const rendered = await this.renderForFallback(row, fallbackChannel, payload);
     if (!rendered) {
@@ -1547,18 +1704,18 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       data:
         outcome === 'SENT'
           ? {
-              status: 'ACCEPTED',
-              sentAt: row.sentAt ?? new Date(),
-              errorCategory: null,
-              errorCode: null,
-              errorMessage: null,
-            }
+            status: 'ACCEPTED',
+            sentAt: row.sentAt ?? new Date(),
+            errorCategory: null,
+            errorCode: null,
+            errorMessage: null,
+          }
           : {
-              status: 'FAILED',
-              failedAt: new Date(),
-              errorCategory: 'RESOLVED',
-              errorCode: 'RESOLVED_NOT_SENT',
-            },
+            status: 'FAILED',
+            failedAt: new Date(),
+            errorCategory: 'RESOLVED',
+            errorCode: 'RESOLVED_NOT_SENT',
+          },
     });
     if (claimed.count === 0) return { id: row.id, status: row.status, changed: false };
     let walletTransactionRef: string | null = null;
@@ -1687,80 +1844,146 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       return { processedDeliveries: 0, processedSchedules: 0, processedEscalations: 0 };
     }
     this.isTicking = true;
+    const tickStart = Date.now();
+    const executionId = crypto.randomUUID();
+    let processedDeliveries = 0;
+    let processedSchedules = 0;
+    let processedEscalations = 0;
+    let failedCount = 0;
+    let recoveredStaleCount = 0;
+    let lastError: string | null = null;
+
     try {
       const sys = await this.policy.getSystemSettings();
       const now = new Date();
       const staleLock = new Date(now.getTime() - 2 * 60_000);
+      const batchLimit = Math.max(1, Math.min(200, Number(sys.maxQueueBatchSize || 50)));
 
-      // 1. Due deliveries (PENDING, due SCHEDULED, due RETRYING)
-      const candidates = await this.prisma.notificationDelivery.findMany({
-        where: {
-          OR: [
-            { status: 'PENDING' },
-            { status: 'SCHEDULED', scheduledFor: { lte: now } },
-            { status: 'RETRYING', nextRetryAt: { lte: now } },
-            { status: 'PROCESSING', lockedAt: { lt: staleLock } },
-          ],
-        },
-        orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
-        take: sys.maxQueueBatchSize,
-        select: { id: true },
-      });
-
-      for (const c of candidates) {
-        await this.executeSingleDelivery(c.id).catch((err) => {
-          this.logger.warn(`Delivery execution error for ${c.id}: ${err?.message}`);
+      // 1. Due deliveries (PENDING, due SCHEDULED, due RETRYING, or stale PROCESSING recovery) with progressive sweeps
+      const seenDeliveryIds = new Set<string>();
+      const maxDeliveriesPerTick = Math.max(batchLimit * 4, 200);
+      while (processedDeliveries < maxDeliveriesPerTick) {
+        const candidates = await this.prisma.notificationDelivery.findMany({
+          where: {
+            ...(seenDeliveryIds.size > 0 ? { id: { notIn: Array.from(seenDeliveryIds) } } : {}),
+            OR: [
+              { status: 'PENDING' },
+              { status: 'SCHEDULED', scheduledFor: { lte: now } },
+              { status: 'RETRYING', nextRetryAt: { lte: now } },
+              { status: 'PROCESSING', lockedAt: { lt: staleLock } },
+            ],
+          },
+          orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }],
+          take: batchLimit,
+          select: { id: true, status: true },
         });
+        if (!candidates.length) break;
+
+        for (const c of candidates) {
+          seenDeliveryIds.add(c.id);
+          if (c.status === 'PROCESSING') recoveredStaleCount++;
+          await this.executeSingleDelivery(c.id).catch((err) => {
+            failedCount++;
+            lastError = sanitizeWorkerError(err);
+            this.logger.warn(`Delivery execution error for ${c.id}: ${sanitizeWorkerError(err)}`);
+          });
+          processedDeliveries++;
+        }
+        if (candidates.length < batchLimit) break;
       }
 
       // 2. Due deferred schedules (QUIET_HOURS_DEFERRED, RULE_DELAYED, DIGEST_*)
-      // Recover any stale schedule locks left by a crashed worker before scanning
-      await this.prisma.notificationSchedule
+      // Recover stale schedule locks left by a crashed worker before claiming
+      const staleScheduleReset = await this.prisma.notificationSchedule
         .updateMany({
           where: { status: 'PROCESSING', lockedAt: { lt: staleLock } },
           data: { status: 'PENDING', lockedBy: null, lockedAt: null },
         })
-        .catch(() => null);
+        .catch(() => ({ count: 0 }));
+      recoveredStaleCount += Number((staleScheduleReset as any)?.count || 0);
 
-      let processedSchedules = 0;
-      const dueSchedules = await this.prisma.notificationSchedule.findMany({
-        where: {
-          status: 'PENDING',
-          runAt: { lte: now },
-        },
-        orderBy: { runAt: 'asc' },
-        take: 30,
-      });
-
-      for (const s of dueSchedules) {
-        const claimed = await this.prisma.notificationSchedule.updateMany({
-          where: { id: s.id, status: 'PENDING' },
-          data: { status: 'PROCESSING', lockedBy: this.workerId, lockedAt: now, attempts: s.attempts + 1 },
-        });
-        if (claimed.count === 0) continue;
-
-        try {
-          if (s.scheduleType === 'DIGEST_DAILY' || s.scheduleType === 'DIGEST_WEEKLY') {
-            await this.processDigestSchedule(s);
-          } else if (this.deferredDispatcher) {
-            const payload = JSON.parse(s.payloadJson || '{}');
-            await this.deferredDispatcher(payload.context || payload, { scheduleId: s.id, scheduleType: s.scheduleType });
+      for (let pass = 0; pass < 4; pass++) {
+        let claimedSchedules: any[] = [];
+        if (typeof (this.prisma as any).$queryRaw === 'function') {
+          const runNowIso = now.toISOString();
+          claimedSchedules = await (this.prisma as any).$queryRaw<any[]>`
+            WITH next_schedules AS (
+              SELECT id
+              FROM notification_schedules
+              WHERE status = 'PENDING'
+                AND run_at <= (${runNowIso})::timestamp
+              ORDER BY run_at ASC, id ASC
+              LIMIT 30
+              FOR UPDATE SKIP LOCKED
+            )
+            UPDATE notification_schedules s
+            SET status = 'PROCESSING',
+                locked_by = ${this.workerId},
+                locked_at = (${runNowIso})::timestamp,
+                attempts = s.attempts + 1,
+                updated_at = (${runNowIso})::timestamp
+            FROM next_schedules
+            WHERE s.id = next_schedules.id
+            RETURNING s.id,
+                      s.workspace_id AS "workspaceId",
+                      s.user_id AS "userId",
+                      s.schedule_type AS "scheduleType",
+                      s.event_key AS "eventKey",
+                      s.resource_type AS "resourceType",
+                      s.resource_id AS "resourceId",
+                      s.payload_json AS "payloadJson",
+                      s.run_at AS "runAt",
+                      s.status,
+                      s.attempts,
+                      s.idempotency_key AS "idempotencyKey"
+          `;
+        } else {
+          const dueSchedules = await this.prisma.notificationSchedule.findMany({
+            where: { status: 'PENDING', runAt: { lte: now } },
+            orderBy: { runAt: 'asc' },
+            take: 30,
+          });
+          for (const s of dueSchedules) {
+            const claimed = await this.prisma.notificationSchedule.updateMany({
+              where: { id: s.id, status: 'PENDING' },
+              data: { status: 'PROCESSING', lockedBy: this.workerId, lockedAt: now, attempts: s.attempts + 1 },
+            });
+            if (claimed.count > 0) claimedSchedules.push(s);
           }
-          await this.prisma.notificationSchedule.update({
-            where: { id: s.id },
-            data: { status: 'COMPLETED', lockedBy: null, lockedAt: null },
-          });
-          processedSchedules++;
-        } catch (err: any) {
-          await this.prisma.notificationSchedule.update({
-            where: { id: s.id },
-            data: { status: 'FAILED', lastError: String(err?.message || 'Schedule error'), lockedBy: null, lockedAt: null },
-          });
         }
+        if (claimedSchedules.length === 0) break;
+
+        for (const s of claimedSchedules) {
+          try {
+            if (s.scheduleType === 'DIGEST_DAILY' || s.scheduleType === 'DIGEST_WEEKLY') {
+              await this.processDigestSchedule(s);
+            } else if (this.deferredDispatcher) {
+              const payload = JSON.parse(s.payloadJson || '{}');
+              await this.deferredDispatcher(payload.context || payload, { scheduleId: s.id, scheduleType: s.scheduleType });
+            }
+            await this.prisma.notificationSchedule.updateMany({
+              where: { id: s.id, status: 'PROCESSING', lockedBy: this.workerId },
+              data: { status: 'COMPLETED', lockedBy: null, lockedAt: null },
+            });
+            processedSchedules++;
+          } catch (err: any) {
+            failedCount++;
+            lastError = sanitizeWorkerError(err);
+            await this.prisma.notificationSchedule.updateMany({
+              where: { id: s.id, status: 'PROCESSING', lockedBy: this.workerId },
+              data: {
+                status: 'FAILED',
+                lastError: (sanitizeWorkerError(err) || 'Schedule error').slice(0, 500),
+                lockedBy: null,
+                lockedAt: null,
+              },
+            });
+          }
+        }
+        if (claimedSchedules.length < 30) break;
       }
 
       // 3. Multi-level escalations
-      let processedEscalations = 0;
       if (this.deferredDispatcher) {
         processedEscalations = await this.escalation.processDueEscalations(async ({ state, policy, step, levelIndex, attempt }) => {
           const descEventKey =
@@ -1794,7 +2017,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         });
       }
 
-      // 4. Periodic deadline & overdue sweep (engine enforces 60s throttle)
+      // 4. Periodic deadline & overdue sweep (distributed cooldown across replicas)
       if (this.deferredDispatcher) {
         await this.deferredDispatcher(
           { eventKey: 'system.deadline_sweep', resourceType: 'SYSTEM', resourceId: 'sweep' },
@@ -1803,11 +2026,24 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       }
 
       return {
-        processedDeliveries: candidates.length,
+        processedDeliveries,
         processedSchedules,
         processedEscalations,
       };
     } finally {
+      await recordWorkerTelemetry(this.prisma, {
+        workerKey: 'notifications',
+        instanceId: this.workerId,
+        executionId,
+        lastRunAt: new Date().toISOString(),
+        lastDurationMs: Date.now() - tickStart,
+        lastSuccessAt: lastError ? null : new Date().toISOString(),
+        lastError,
+        claimedCount: processedDeliveries + processedSchedules + processedEscalations,
+        processedCount: processedDeliveries + processedSchedules + processedEscalations - failedCount,
+        failedCount,
+        recoveredStaleCount,
+      });
       this.isTicking = false;
     }
   }
@@ -1883,16 +2119,32 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       .map((it: any, idx: number) => `${idx + 1}. ${it.title}${it.body ? ` — ${it.body}` : ''}`)
       .join('\n');
 
+    const digestBaseUrl = (process.env.APP_WEB_URL || 'http://localhost:3000').replace(/\/$/, '');
     const htmlRows = items
-      .map(
-        (it: any) =>
-          `<li style="margin-bottom:8px;"><strong>${String(it.title).replace(/</g, '&lt;')}</strong>${it.body ? `<div style="color:#475569;font-size:13px;">${String(it.body).replace(/</g, '&lt;')}</div>` : ''}</li>`,
-      )
+      .map((it: any) => {
+        const title = escapeHtmlText(it?.title ?? '');
+        const body = it?.body
+          ? `<div style="color:#475569;font-size:13px;">${escapeHtmlText(it.body)}</div>`
+          : '';
+        const trimmedDeepLink = typeof it?.deepLink === 'string' ? it.deepLink.trim() : '';
+        const rawLink = trimmedDeepLink
+          ? /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmedDeepLink)
+            ? trimmedDeepLink
+            : `${digestBaseUrl}${trimmedDeepLink.startsWith('/') ? '' : '/'}${trimmedDeepLink}`
+          : '';
+        const safeLink = sanitizeEmailUrl(rawLink);
+        const heading = safeLink
+          ? `<a href="${escapeHtmlText(safeLink)}" style="color:#0f172a;text-decoration:none;"><strong>${title}</strong></a>`
+          : `<strong>${title}</strong>`;
+        return `<li style="margin-bottom:8px;">${heading}${body}</li>`;
+      })
       .join('');
 
     const rawBrand = await this.platformSettings?.get('branding.appName').catch(() => null);
     const siteName = typeof rawBrand === 'string' && rawBrand.trim() ? rawBrand.trim() : 'IntellixBot';
-    const digestBrand = ws?.name || siteName;
+    const digestBrand = String(ws?.name || siteName).replace(/[\r\n]+/g, ' ').trim();
+    const safeDigestBrand = escapeHtmlText(digestBrand);
+    const safeDisplayName = escapeHtmlText(user.displayName || 'there');
 
     const delivery = await this.enqueueDelivery({
       workspaceId: schedule.workspaceId,
@@ -1905,7 +2157,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       recipientAddress: user.email,
       subject: `[${digestBrand}] Your ${schedule.scheduleType === 'DIGEST_WEEKLY' ? 'Weekly' : 'Daily'} Notification Digest (${items.length} updates)`,
       payload: {
-        html: `<div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px;"><h2>${digestBrand} Notification Digest</h2><p>Hi ${user.displayName || 'there'}, here are ${items.length} update(s):</p><ul>${htmlRows}</ul></div>`,
+        html: `<div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px;"><h2>${safeDigestBrand} Notification Digest</h2><p>Hi ${safeDisplayName}, here are ${items.length} update(s):</p><ul>${htmlRows}</ul></div>`,
         text: `Here are ${items.length} update(s):\n\n${summaryLines}`,
         category: 'DIGEST',
       },
@@ -2204,9 +2456,14 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     actor: { userId?: string | null; label?: string | null },
   ) {
     const limit = Math.min(100, Math.max(1, Number(filter.limit || 25)));
+    const blockedCategories = ['AUTHZ', 'CONSENT', 'PREFERENCE'];
     const rows = await this.prisma.notificationDelivery.findMany({
       where: {
         status: 'FAILED',
+        OR: [
+          { errorCategory: null },
+          { errorCategory: { notIn: blockedCategories } },
+        ],
         ...(filter.workspaceId ? { workspaceId: filter.workspaceId } : {}),
         ...(filter.channel ? { channel: filter.channel } : {}),
       },
@@ -2215,13 +2472,32 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     });
 
     let retried = 0;
+    const claimedIds: string[] = [];
     for (const r of rows) {
-      await this.prisma.notificationDelivery.update({
-        where: { id: r.id },
-        data: { status: 'PENDING', retryCount: 0, nextRetryAt: null, lockedBy: null, lockedAt: null },
+      // Keep retryCount incremental so the next attempt uses a distinct hold reference (notif:<id>:a<n>).
+      const claimed = await this.prisma.notificationDelivery.updateMany({
+        where: { id: r.id, status: 'FAILED' },
+        data: {
+          status: 'PENDING',
+          maxRetries: Number(r.retryCount || 0) + Math.max(1, Number(r.maxRetries || 4)),
+          nextRetryAt: null,
+          holdReference: null,
+          errorCategory: null,
+          errorCode: null,
+          errorMessage: null,
+          lockedBy: null,
+          lockedAt: null,
+        },
       });
-      await this.executeSingleDelivery(r.id).catch(() => null);
+      if (claimed.count === 0) continue;
       retried++;
+      claimedIds.push(r.id);
+    }
+
+    for (const id of claimedIds) {
+      await this.executeSingleDelivery(id).catch((err) => {
+        this.logger.warn(`Bulk retry execution error for ${id}: ${sanitizeWorkerError(err)}`);
+      });
     }
 
     await this.audit.record({

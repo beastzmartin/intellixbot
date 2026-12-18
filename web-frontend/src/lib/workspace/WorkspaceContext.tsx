@@ -248,11 +248,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           setNavigationMeta(
             switched.navigation
               ? {
-                  attendanceAvailable: Boolean(switched.navigation.attendanceAvailable),
-                  hrmsAvailable: Boolean(switched.navigation.hrmsAvailable),
-                  workplaceAvailable: Boolean(switched.navigation.workplaceAvailable),
-                  workplaceFeatures: switched.navigation.workplaceFeatures || {},
-                }
+                attendanceAvailable: Boolean(switched.navigation.attendanceAvailable),
+                hrmsAvailable: Boolean(switched.navigation.hrmsAvailable),
+                workplaceAvailable: Boolean(switched.navigation.workplaceAvailable),
+                workplaceFeatures: switched.navigation.workplaceFeatures || {},
+              }
               : null,
           );
           setPermissionRevision(
@@ -270,11 +270,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           setNavigationMeta(
             snapshot.navigation
               ? {
-                  attendanceAvailable: Boolean(snapshot.navigation.attendanceAvailable),
-                  hrmsAvailable: Boolean(snapshot.navigation.hrmsAvailable),
-                  workplaceAvailable: Boolean(snapshot.navigation.workplaceAvailable),
-                  workplaceFeatures: snapshot.navigation.workplaceFeatures || {},
-                }
+                attendanceAvailable: Boolean(snapshot.navigation.attendanceAvailable),
+                hrmsAvailable: Boolean(snapshot.navigation.hrmsAvailable),
+                workplaceAvailable: Boolean(snapshot.navigation.workplaceAvailable),
+                workplaceFeatures: snapshot.navigation.workplaceFeatures || {},
+              }
               : null,
           );
           setPermissionRevision(snapshot.securityContext?.permissionRevision || 1);
@@ -289,11 +289,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setNavigationMeta(
           snapshot.navigation
             ? {
-                attendanceAvailable: Boolean(snapshot.navigation.attendanceAvailable),
-                hrmsAvailable: Boolean(snapshot.navigation.hrmsAvailable),
-                workplaceAvailable: Boolean(snapshot.navigation.workplaceAvailable),
-                workplaceFeatures: snapshot.navigation.workplaceFeatures || {},
-              }
+              attendanceAvailable: Boolean(snapshot.navigation.attendanceAvailable),
+              hrmsAvailable: Boolean(snapshot.navigation.hrmsAvailable),
+              workplaceAvailable: Boolean(snapshot.navigation.workplaceAvailable),
+              workplaceFeatures: snapshot.navigation.workplaceFeatures || {},
+            }
             : null,
         );
         setPermissionRevision(snapshot.securityContext?.permissionRevision || 1);
@@ -383,11 +383,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setNavigationMeta(
           res.navigation
             ? {
-                attendanceAvailable: Boolean(res.navigation.attendanceAvailable),
-                hrmsAvailable: Boolean(res.navigation.hrmsAvailable),
-                workplaceAvailable: Boolean(res.navigation.workplaceAvailable),
-                workplaceFeatures: res.navigation.workplaceFeatures || {},
-              }
+              attendanceAvailable: Boolean(res.navigation.attendanceAvailable),
+              hrmsAvailable: Boolean(res.navigation.hrmsAvailable),
+              workplaceAvailable: Boolean(res.navigation.workplaceAvailable),
+              workplaceFeatures: res.navigation.workplaceFeatures || {},
+            }
             : null,
         );
         setPermissionRevision(
@@ -420,6 +420,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           );
         }
 
+        const nextExternalClientOnly = Boolean(
+          typeof (res as any).isExternalClientOnly === 'boolean'
+            ? (res as any).isExternalClientOnly
+            : isExternalClientOnly,
+        );
+        if (typeof (res as any).isExternalClientOnly === 'boolean') {
+          setIsExternalClientOnly(nextExternalClientOnly);
+        }
+
         // Redirect cleanly if current route is forbidden by module, personal/guest, or RBAC in the new workspace
         const nextWs = res.workspace;
         const nextIsOwner = Boolean(res.permissionMatrix?.isOwner || nextWs?.isOwner);
@@ -429,7 +438,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           href: pathname,
           workspaceType: nextWs?.type,
           memberType: res.permissionMatrix?.memberType,
-          isExternalClientOnly,
+          roleKey: res.permissionMatrix?.role?.key || null,
+          isExternalClientOnly: nextExternalClientOnly,
+          hasClientPortalAccess: clientPortalAccess.length > 0,
           isOwner: nextIsOwner,
           enabledModules: nextWs?.enabledModules || res.permissionMatrix?.enabledModules || null,
           memberModuleAccess: res.permissionMatrix?.memberModuleAccess || null,
@@ -465,7 +476,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [activeWorkspaceId, workspaceEpoch, pathname, router, hasUnsavedChanges]
+    [activeWorkspaceId, workspaceEpoch, pathname, router, hasUnsavedChanges, isExternalClientOnly, clientPortalAccess]
   );
 
   const hasPermission = useCallback(
@@ -517,8 +528,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const workplaceAvailable = Boolean(
     activeWorkspace &&
-      !isExternalClientOnly &&
-      (navigationMeta?.workplaceAvailable ?? securityContext?.myWorkplace?.available),
+    !isExternalClientOnly &&
+    (navigationMeta?.workplaceAvailable ?? securityContext?.myWorkplace?.available),
   );
 
   const workplaceFeatures = useMemo(

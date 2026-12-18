@@ -310,12 +310,14 @@ describe('Module Switch & RBAC Hardening Unit Regressions', () => {
 
       const resNoEmp = await views.searchWorkspace('u_1', 'ws_1', 'Sara');
       expect(resNoEmp.employees).toEqual([]);
-      expect(employeeFindMany).not.toHaveBeenCalled();
+      // Reading one's own department for the task scope is not a directory search
+      const directorySearches = () => employeeFindMany.mock.calls.filter(([q]) => q.select?.fullName || q.where?.OR);
+      expect(directorySearches()).toHaveLength(0);
 
       grants.add(PermissionKey.EMPLOYEES_VIEW);
       const resWithEmp = await views.searchWorkspace('u_1', 'ws_1', 'Sara');
       expect(resWithEmp.employees).toHaveLength(1);
-      const selectArg = employeeFindMany.mock.calls[0][0].select;
+      const selectArg = directorySearches()[0][0].select;
       expect(selectArg.baseSalary).toBeUndefined();
       expect(selectArg.bankAccountNumber).toBeUndefined();
       expect(selectArg.taxIdentifier).toBeUndefined();

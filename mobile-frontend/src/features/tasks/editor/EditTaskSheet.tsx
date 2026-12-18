@@ -35,6 +35,7 @@ import type {ConfirmedScope} from '../../workspaces/types';
 import {addAssignees, moveTask, patchTask, removeAssignee} from '../api/collaboration';
 import type {TaskDetail} from '../api/schemas';
 import {fetchTaskDetail, setTaskLabels} from '../api/tasks';
+import {withWorkloadConfirmation} from '../collab/workloadGate';
 import {DeadlinePicker} from '../deadlines/DeadlinePicker';
 import {TaskPickerFields, type PickerValues} from '../pickers/TaskPickerFields';
 
@@ -256,7 +257,7 @@ export function EditTaskSheet({scope, task, visible, onClose, onSaved}: Props): 
         {
           patch: (p, v) => patchTask(scope, task.id, p, v),
           move: body => moveTask(scope, task.id, {...body, assigneeConflictResolution: 'ABORT'}),
-          addAssignees: ids => addAssignees(scope, task.id, ids),
+          addAssignees: ids => withWorkloadConfirmation(override => addAssignees(scope, task.id, ids, override)),
           removeAssignee: id => removeAssignee(scope, task.id, id),
           setLabels: ids => setTaskLabels(scope, task.id, ids),
         },

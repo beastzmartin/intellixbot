@@ -22,6 +22,9 @@ const PRICE_FIELDS = ['promptPrice', 'completionPrice', 'requestPrice', 'audioPr
  * A model without catalog prices counts as paid: unknown cost is never treated as free.
  */
 export function isFreeModel(entry: ChainEntry): boolean {
+  // A model without a verified price is never free, whatever its zero placeholders say (a provider's free
+  // developer tier does not make a model free either)
+  if ((entry.row as { priceStatus?: string } | null)?.priceStatus === 'UNKNOWN') return false;
   if (entry.id.endsWith(':free')) return true;
   const row = entry.row as unknown as Record<string, unknown> | null;
   if (!row) return false;
@@ -118,6 +121,152 @@ export class ModelCircuitBreaker {
     const closed = chain.filter((c) => !this.isOpen(c.id, now));
     return closed.length ? closed : chain;
   }
+
+  /** Read-only snapshot of active or failing circuit entries for operational diagnostics. */
+  entries(now = Date.now()): Array<{
+    key: string;
+    state: 'OPEN' | 'HALF_OPEN' | 'FAILING';
+    failures: number;
+    openedAt: number | null;
+    cooldownRemainingMs: number;
+    trialInFlight: boolean;
+  }> {
+    const out: Array<{
+      key: string;
+      state: 'OPEN' | 'HALF_OPEN' | 'FAILING';
+      failures: number;
+      openedAt: number | null;
+      cooldownRemainingMs: number;
+      trialInFlight: boolean;
+    }> = [];
+    for (const [key, s] of this.states) {
+      if (s.failures <= 0 && s.openedAt === null) continue;
+      const rem = s.openedAt === null ? 0 : Math.max(0, this.opts.cooldownMs - (now - s.openedAt));
+      const state: 'OPEN' | 'HALF_OPEN' | 'FAILING' =
+        s.openedAt === null ? 'FAILING' : rem > 0 ? 'OPEN' : 'HALF_OPEN';
+      out.push({
+        key,
+        state,
+        failures: s.failures,
+        openedAt: s.openedAt,
+        cooldownRemainingMs: rem,
+        trialInFlight: s.trialInFlight,
+      });
+    }
+    return out;
+  }
+
+  /** Clears circuit state matching `predicate` (or all entries when omitted). */
+  resetWhere(predicate?: (key: string) => boolean): number {
+    if (!predicate) {
+      const n = this.states.size;
+      this.states.clear();
+      return n;
+    }
+    let cleared = 0;
+    for (const k of [...this.states.keys()]) {
+      if (predicate(k)) {
+        this.states.delete(k);
+        cleared++;
+      }
+    }
+    return cleared;
+  }
+}
+
+/** Errors that describe one credential (its rate limit, its validity) rather than the provider as a whole. */
+export const CREDENTIAL_SCOPED_CODES = new Set([
+  'AI_PROVIDER_RATE_LIMITED',
+  'AI_KEY_INVALID',
+  'AI_PROVIDER_CREDITS',
+]);
+
+/**
+ * Circuit breaker keyed by provider and model, with credential-scope isolation: a workspace key's rate limit or
+ * rejection opens the circuit only for that workspace's key, so one workspace cannot pause a model for everyone.
+ * Provider-health failures (5xx, timeouts, network) open the shared provider+model circuit. Closed, open and
+ * half-open states come from ModelCircuitBreaker (one trial request after the cooldown). Process-local.
+ */
+export class ProviderCircuitBreaker {
+  private readonly inner: ModelCircuitBreaker;
+
+  constructor(opts?: BreakerOptions) {
+    this.inner = new ModelCircuitBreaker(opts);
+  }
+
+  static key(provider: string, modelId: string, scope?: string | null) {
+    return scope ? `${provider}|${modelId}|${scope}` : `${provider}|${modelId}`;
+  }
+
+  isOpen(provider: string, modelId: string, scope: string, now = Date.now()) {
+    return (
+      this.inner.isOpen(ProviderCircuitBreaker.key(provider, modelId), now) ||
+      this.inner.isOpen(ProviderCircuitBreaker.key(provider, modelId, scope), now)
+    );
+  }
+
+  /** May this candidate be called now? Both the shared and the credential circuit must allow it. */
+  allow(provider: string, modelId: string, scope: string, now = Date.now()): boolean {
+    const shared = ProviderCircuitBreaker.key(provider, modelId);
+    const own = ProviderCircuitBreaker.key(provider, modelId, scope);
+    if (!this.inner.allow(shared, now)) return false;
+    if (!this.inner.allow(own, now)) {
+      // Give back a shared half-open trial this call will not use
+      this.inner.neutral(shared);
+      return false;
+    }
+    return true;
+  }
+
+  success(provider: string, modelId: string, scope: string) {
+    this.inner.success(ProviderCircuitBreaker.key(provider, modelId));
+    this.inner.success(ProviderCircuitBreaker.key(provider, modelId, scope));
+  }
+
+  failure(provider: string, modelId: string, scope: string, code: string, now = Date.now()) {
+    if (CREDENTIAL_SCOPED_CODES.has(code)) {
+      this.inner.failure(ProviderCircuitBreaker.key(provider, modelId, scope), now);
+      this.inner.neutral(ProviderCircuitBreaker.key(provider, modelId));
+    } else if (MODEL_HEALTH_CODES.has(code)) {
+      this.inner.failure(ProviderCircuitBreaker.key(provider, modelId), now);
+    } else {
+      this.neutral(provider, modelId, scope);
+    }
+  }
+
+  neutral(provider: string, modelId: string, scope: string) {
+    this.inner.neutral(ProviderCircuitBreaker.key(provider, modelId));
+    this.inner.neutral(ProviderCircuitBreaker.key(provider, modelId, scope));
+  }
+
+  /** Structured snapshot distinguishing shared model health (`scope: null`) from credential-scoped circuits (`ws:<id>`). */
+  snapshot(now = Date.now()) {
+    return this.inner.entries(now).map((e) => {
+      const [provider = 'OPENROUTER', modelId = '', scope = null] = e.key.split('|');
+      return {
+        provider,
+        modelId,
+        scope: scope || null,
+        state: e.state,
+        failures: e.failures,
+        openedAt: e.openedAt ? new Date(e.openedAt).toISOString() : null,
+        cooldownRemainingMs: e.cooldownRemainingMs,
+        trialInFlight: e.trialInFlight,
+      };
+    });
+  }
+
+  /** Clears circuit entries for a provider, a specific model, or everything after an admin configuration repair. */
+  reset(filter?: { provider?: string; modelId?: string; scope?: string }): number {
+    if (!filter?.provider && !filter?.modelId && !filter?.scope) return this.inner.resetWhere();
+    return this.inner.resetWhere((k) => {
+      const [p, m, s] = k.split('|');
+      if (filter.provider && p !== filter.provider) return false;
+      if (filter.modelId && m !== filter.modelId) return false;
+      if (filter.scope && s !== filter.scope) return false;
+      return true;
+    });
+  }
 }
 
 /** Provider error codes that indicate the model or its provider is unhealthy. */
@@ -160,6 +309,12 @@ export const VOICE_LANGUAGES: VoiceLanguage[] = [
     note: 'Supported by every configured model.',
   },
   { code: 'hi', label: 'Hindi', deviceTag: 'hi-IN', note: 'Supported by Whisper models.' },
+  {
+    code: 'bn',
+    label: 'Bengali',
+    deviceTag: 'bn-IN',
+    note: 'Sent to Whisper as "bn"; accuracy not yet benchmarked. Browser and device support varies.',
+  },
   {
     code: 'hinglish',
     label: 'Hinglish (mixed)',

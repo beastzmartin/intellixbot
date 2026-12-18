@@ -90,7 +90,20 @@ export default function LoginPage() {
     const frag = new URLSearchParams(window.location.hash.slice(1));
     setRedirect(safeInternalPath(q.get('redirect') || frag.get('redirect')));
     setIdentifier(recallIdentifier());
-    if (q.get('reset') === '1') setNotice('Password changed. Sign in with your new password.');
+    if (q.get('reset') === '1') {
+      setNotice('Password changed. Sign in with your new password.');
+    } else if (q.get('reason') === 'session-expired') {
+      setNotice('Your session expired. Sign in again to continue.');
+    } else {
+      try {
+        if (sessionStorage.getItem('atmp_session_expired_notice') === '1') {
+          sessionStorage.removeItem('atmp_session_expired_notice');
+          setNotice('Your session expired. Sign in again to continue.');
+        }
+      } catch {
+        // ignore
+      }
+    }
     if (frag.get('mfaToken')) setMfaToken(frag.get('mfaToken'));
 
     const linkToken = frag.get('linkToken');

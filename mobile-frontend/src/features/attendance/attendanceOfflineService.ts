@@ -15,8 +15,17 @@ function mapApiError(error: ApiError): SyncHandlerOutcome {
   if (error.isNetworkError || error.isCancelled || error.status >= 500) {
     return {outcome: 'retry_later', message: 'Network unavailable.'};
   }
-  if (error.status === 403 && error.problem.code === 'REAUTH_REQUIRED') {
-    return {outcome: 'reauth_required'};
+  if (
+    error.status === 401 ||
+    (error.status === 403 &&
+      (error.problem.code === 'REAUTH_REQUIRED' ||
+        error.problem.code === 'SESSION_EXPIRED' ||
+        error.problem.code === 'TOKEN_EXPIRED'))
+  ) {
+    return {
+      outcome: 'reauth_required',
+      message: 'Session authentication expired. Sign in again to resume syncing queued attendance.',
+    };
   }
   if (error.status === 409) {
     return {

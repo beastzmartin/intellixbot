@@ -53,6 +53,7 @@ export interface VerificationPolicyInput {
   readonly gpsMocked?: boolean | undefined;
   readonly selfieStatus?: PermissionStatusValue | undefined;
   readonly selfieUploaded?: boolean | undefined;
+  readonly qrStatus?: PermissionStatusValue | 'MISSING_PROPOSED_SDK' | undefined;
   readonly qrScanned?: boolean | undefined;
   readonly deviceTrusted?: boolean | undefined;
   readonly networkAllowed?: boolean | undefined;
@@ -285,6 +286,57 @@ function evaluateSingleMethod(
   }
 
   if (method === 'QR') {
+    if (policy.qrStatus === 'PERMISSION_DENIED_PERMANENT' || policy.qrStatus === 'PERMISSION_DENIED' || policy.qrStatus === 'denied') {
+      const satisfied = policy.qrScanned === true;
+      return {
+        method,
+        label: METHOD_LABELS[method],
+        required,
+        satisfied: satisfied || !required,
+        hardwareBlocked: required && !satisfied,
+        statusLabel: 'Camera blocked',
+        detail: 'Camera permission is disabled in system settings. Enable camera access or enter an authorized code manually.',
+        fixAction: 'OPEN_SETTINGS',
+      };
+    }
+    if (policy.qrStatus === 'MISSING_PROPOSED_SDK') {
+      const satisfied = policy.qrScanned === true;
+      return {
+        method,
+        label: METHOD_LABELS[method],
+        required,
+        satisfied: satisfied || !required,
+        hardwareBlocked: false,
+        statusLabel: satisfied ? 'QR attached' : 'Scanner SDK unlinked',
+        detail: 'Native QR scanner SDK is not linked in this build. Enter the signed kiosk QR token manually if permitted.',
+        fixAction: satisfied ? 'NONE' : 'RETRY_CAPTURE',
+      };
+    }
+    if (policy.qrStatus === 'UNSUPPORTED_DEVICE' || policy.qrStatus === 'unavailable') {
+      const satisfied = policy.qrScanned === true;
+      return {
+        method,
+        label: METHOD_LABELS[method],
+        required,
+        satisfied: satisfied || !required,
+        hardwareBlocked: required && !satisfied,
+        statusLabel: 'QR scanner unavailable',
+        detail: 'Camera scanner is unavailable on this device. Enter a valid kiosk QR token if permitted.',
+        fixAction: satisfied ? 'NONE' : 'RETRY_CAPTURE',
+      };
+    }
+    if (!policy.online && !policy.qrScanned && policy.allowOfflineCheckIn === false) {
+      return {
+        method,
+        label: METHOD_LABELS[method],
+        required,
+        satisfied: false,
+        hardwareBlocked: required,
+        statusLabel: 'Offline',
+        detail: 'QR attendance requires connectivity under workspace policy.',
+        fixAction: 'WAIT_FOR_NETWORK',
+      };
+    }
     const satisfied = policy.qrScanned === true || !required;
     return {
       method,

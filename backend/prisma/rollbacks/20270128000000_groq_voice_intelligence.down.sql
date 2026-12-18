@@ -1,0 +1,4 @@
+-- Manual rollback for 20270128000000_groq_voice_intelligence. NOT run automatically. Back up first.
+-- The narrower kind check can only be restored after SPEECH/MODERATION catalog rows are removed:
+--   DELETE FROM ai_models WHERE kind IN ('SPEECH','MODERATION');  -- only with owner approval
+-- Columns on task_comments are left in place: dropping them would lose transcripts' timestamps and edit history.

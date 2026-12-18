@@ -56,6 +56,7 @@ describe('Part 13 Attendance native component interactions', () => {
       busy: null,
       notice: null,
       queuedOfflineCount: 1,
+      authRequiredOfflineCount: 0,
       rejectedOfflineCount: 0,
       conflictCount: 0,
       expiredOfflineCount: 0,

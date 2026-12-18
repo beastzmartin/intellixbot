@@ -1,8 +1,8 @@
 import { registerAs } from '@nestjs/config';
+import { resolveJwtAccessSecret, resolveOtpHashSecret } from './jwt-secret.util';
 
 export const authConfig = registerAs('auth', () => ({
-  jwtSecret:
-    process.env.AUTH_ACCESS_TOKEN_SECRET || 'default_insecure_jwt_secret_for_dev_min32chars',
+  jwtSecret: resolveJwtAccessSecret(),
   jwtTtlSeconds: parseInt(process.env.AUTH_ACCESS_TOKEN_TTL_SECONDS || '900', 10),
   refreshTokenTtlSeconds: parseInt(process.env.AUTH_REFRESH_TOKEN_TTL_SECONDS || '2592000', 10),
   otp: {
@@ -10,7 +10,7 @@ export const authConfig = registerAs('auth', () => ({
     expirySeconds: parseInt(process.env.OTP_EXPIRY_SECONDS || '300', 10),
     resendSeconds: parseInt(process.env.OTP_RESEND_SECONDS || '60', 10),
     maxAttempts: parseInt(process.env.OTP_MAX_ATTEMPTS || '5', 10),
-    hashSecret: process.env.OTP_HASH_SECRET || 'default_insecure_otp_secret_for_dev_min32chars',
+    hashSecret: resolveOtpHashSecret(),
   },
   rateLimits: {
     phoneMaxPerHour: parseInt(process.env.OTP_PHONE_MAX_REQUESTS_PER_HOUR || '5', 10),

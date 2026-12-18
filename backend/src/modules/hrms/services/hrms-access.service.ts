@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable, Optional } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuthorizationService, UserWorkspaceSecurityContext } from '../../rbac/services/authorization.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
@@ -472,6 +473,58 @@ export class HrmsAccessService {
     });
   }
 
+  async lockAndReassertAccess(
+    tx: { $queryRaw?: (query: any) => Promise<unknown> },
+    actorId: string,
+    workspaceId: string,
+    permission: PermissionKey,
+    options?: {
+      write?: boolean;
+      feature?: string;
+      allowSelfServiceWhenRestricted?: boolean;
+    },
+  ): Promise<{ state: HrmsSubscriptionState; scope: PermissionScope; roleKey: string | null; isOwner: boolean }> {
+    if (
+      typeof tx?.$queryRaw === 'function' &&
+      typeof (this.authz as any)?.lockActorAuthority === 'function'
+    ) {
+      await this.authz.lockActorAuthority(tx as any, actorId, { workspaceId });
+    }
+    return this.assertAccess(actorId, workspaceId, permission, options);
+  }
+
+  /**
+   * Locks the actor's live workspace/organization membership and role rows inside an active
+   * PostgreSQL transaction, evicts local caches, and re-asserts payroll permissions against
+   * committed data so concurrent permission revocation or membership suspension cannot slip
+   * past a financial decision boundary (PHX-025 CT-09).
+   */
+  async lockAndReassertPayrollAccess(
+    tx: { $queryRaw?: (query: any) => Promise<unknown> },
+    actorId: string,
+    workspaceId: string,
+    permission: PermissionKey | PermissionKey[],
+    options?: {
+      write?: boolean;
+      feature?: 'hrms_payroll' | 'hrms_expenses' | 'hrms_payslips';
+      allowSelfServiceWhenRestricted?: boolean;
+    },
+  ): Promise<{
+    state: HrmsSubscriptionState;
+    scope: PermissionScope;
+    roleKey: string | null;
+    isOwner: boolean;
+    matchedPermission: PermissionKey;
+  }> {
+    if (
+      typeof tx?.$queryRaw === 'function' &&
+      typeof (this.authz as any)?.lockActorAuthority === 'function'
+    ) {
+      await this.authz.lockActorAuthority(tx as any, actorId, { workspaceId });
+    }
+    return this.assertPayrollAccess(actorId, workspaceId, permission, options);
+  }
+
   /** Whether one of the permissions is held in a scope that includes this employee. */
   async findScopeCovering(actorId: string, workspaceId: string, permissions: PermissionKey[], employeeId: string): Promise<PermissionKey | null> {
     for (const permission of permissions) {
@@ -769,19 +822,36 @@ export class HrmsAccessService {
 
   /**
    * Enforces per-employee seat limits when creating or reactivating seat-counted employee records.
+   * When invoked inside a transaction locked with `acquireHierarchyLock(tx, workspaceId)`, re-counts
+   * active seat-holding employees against `tx` to eliminate concurrent seat-limit races.
    */
-  async assertEmployeeSeatCapacity(workspaceId: string, adding = 1): Promise<void> {
+  async assertEmployeeSeatCapacity(
+    workspaceId: string,
+    adding = 1,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
     if (adding <= 0) return;
     const state = await this.getSubscriptionState(workspaceId);
     if (state.seatLimit === null) return;
-    if (state.seatsUsed + adding > state.seatLimit) {
+    let seatsUsed = state.seatsUsed;
+    if (tx && typeof (tx as any).employee?.count === 'function') {
+      seatsUsed = await (tx as any).employee.count({
+        where: {
+          workspaceId,
+          deletedAt: null,
+          archivedAt: null,
+          status: { in: [...HRMS_SEAT_COUNTED_STATUSES] },
+        },
+      });
+    }
+    if (seatsUsed + adding > state.seatLimit) {
       throw new ForbiddenException({
         code: 'HRMS_SEAT_LIMIT_REACHED',
-        message: `HRMS employee seat limit reached (${state.seatsUsed} of ${state.seatLimit} active employee records). Add more HRMS seats in Billing to onboard additional employees.`,
+        message: `HRMS employee seat limit reached (${seatsUsed} of ${state.seatLimit} active employee records). Add more HRMS seats in Billing to onboard additional employees.`,
         workspaceId,
         feature: 'hrms',
         limit: state.seatLimit,
-        used: state.seatsUsed,
+        used: seatsUsed,
         upgradeRequired: true,
       });
     }

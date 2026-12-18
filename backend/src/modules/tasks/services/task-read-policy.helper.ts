@@ -1,4 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import {
@@ -31,6 +32,88 @@ export interface TaskReadContext {
   teamReportUserSet: Set<string>;
   accessibleProjectIds: string[] | null;
   accessibleProjectSet: Set<string> | null;
+  /** Tasks whose own columns look open, but which sit below a task of a project the reader cannot open. */
+  inheritedHiddenTaskIds: string[];
+  inheritedHiddenTaskSet: Set<string>;
+}
+
+/**
+ * PHX-002: subtasks inherit the privacy of every task above them, and nesting goes several levels deep. A row only
+ * shows its own project and at most its parent's, so the rows that look open but sit below a closed project are
+ * found here, with one query for the whole workspace. The set is normally empty. UNION also stops on a cycle.
+ */
+export async function resolveInheritedHiddenTaskIds(
+  deps: Pick<TaskReadPolicyDeps, 'prisma' | 'devStore'>,
+  workspaceId: string,
+  accessibleProjectIds: string[] | null,
+): Promise<string[]> {
+  if (!accessibleProjectIds || deps.devStore?.isDevModeActive?.()) return [];
+  if (typeof deps.prisma?.$queryRaw !== 'function') return []; // unit-test doubles without a database
+  const rows: Array<{ id: string }> | undefined = await deps.prisma.$queryRaw(Prisma.sql`
+    WITH RECURSIVE closed AS (
+      SELECT t.id FROM tasks t
+      WHERE t.workspace_id = ${workspaceId} AND t.project_id IS NOT NULL
+        AND NOT (t.project_id = ANY(${accessibleProjectIds}::text[]))
+      UNION
+      SELECT c.id FROM tasks c JOIN closed p ON c.parent_task_id = p.id
+    )
+    SELECT t.id FROM closed JOIN tasks t ON t.id = closed.id
+    WHERE t.project_id IS NULL OR t.project_id = ANY(${accessibleProjectIds}::text[])`);
+  return (rows || []).map((r) => r.id);
+}
+
+/** The project boundary as a query filter: accessible or projectless, and not below a closed project. */
+export function taskProjectBoundaryWhere(
+  accessibleProjectIds: string[] | null,
+  inheritedHiddenTaskIds: string[],
+): Prisma.TaskWhereInput {
+  if (!accessibleProjectIds) return {};
+  return {
+    OR: [{ projectId: null }, { projectId: { in: accessibleProjectIds } }],
+    ...(inheritedHiddenTaskIds.length ? { id: { notIn: inheritedHiddenTaskIds } } : {}),
+  };
+}
+
+/**
+ * Project privacy for dashboards and totals that keep their own rule about whose work they show. Without project
+ * access nothing can be judged open, so nothing is (unit-test doubles excepted).
+ */
+export async function resolveProjectBoundary(
+  deps: Pick<TaskReadPolicyDeps, 'prisma' | 'projectAccess' | 'devStore'>,
+  userId: string,
+  workspaceId: string,
+): Promise<{
+  projectIds: string[] | null;
+  /** For rows with a `project_id` of their own that may be empty */
+  byProjectId: { OR?: Array<{ projectId: null | { in: string[] } }> };
+  project: Prisma.ProjectWhereInput;
+  task: Prisma.TaskWhereInput;
+}> {
+  const projectIds = deps.projectAccess?.getAccessibleProjectIds
+    ? await deps.projectAccess.getAccessibleProjectIds(userId, workspaceId, { includeArchived: true })
+    : process.env.NODE_ENV === 'test'
+      ? null
+      : [];
+  const hidden = await resolveInheritedHiddenTaskIds(deps, workspaceId, projectIds);
+  return {
+    projectIds,
+    byProjectId: projectIds ? { OR: [{ projectId: null }, { projectId: { in: projectIds } }] } : {},
+    project: projectIds ? { id: { in: projectIds } } : {},
+    task: taskProjectBoundaryWhere(projectIds, hidden),
+  };
+}
+
+/**
+ * Every task the reader may see, as one query filter: use it under `AND` before counting, grouping, sorting or
+ * taking a page, so that hidden work never reaches a total. Same rule as `isTaskEligibleForReadScope`.
+ */
+export function readableTaskWhere(ctx: TaskReadContext, userId: string): Prisma.TaskWhereInput {
+  return {
+    AND: [
+      taskProjectBoundaryWhere(ctx.accessibleProjectIds, ctx.inheritedHiddenTaskIds),
+      taskReadScopeWhere(ctx, userId) as Prisma.TaskWhereInput,
+    ],
+  };
 }
 
 /** Collects direct and secondary department IDs associated with a task record. */
@@ -74,6 +157,8 @@ export function isTaskEligibleForReadScope(params: {
   myDeptSet: Set<string>;
   teamReportUserSet?: Set<string>;
   accessibleProjectSet: Set<string> | null;
+  /** From the read context. Required wherever a project boundary is given, so that no list can forget it. */
+  inheritedHiddenTaskSet: Set<string> | null;
   allowDeleted?: boolean;
 }): boolean {
   const {
@@ -83,12 +168,14 @@ export function isTaskEligibleForReadScope(params: {
     myDeptSet,
     teamReportUserSet,
     accessibleProjectSet,
+    inheritedHiddenTaskSet,
     allowDeleted = false,
   } = params;
   if (!task) return false;
   if (!allowDeleted && task.deletedAt) return false;
 
-  // Enforce project boundary on both task and its parent task (subtask inheritance).
+  // Enforce the project boundary on the task and on everything above it (subtask inheritance).
+  if (inheritedHiddenTaskSet?.has(task.id)) return false;
   if (task.projectId && accessibleProjectSet && !accessibleProjectSet.has(task.projectId)) {
     return false;
   }
@@ -232,6 +319,8 @@ export async function resolveTaskReadContext(
     teamReportUserIds = Array.from(new Set([...subtree.allSubtreeUserIds, ...ledTeam.memberUserIds]));
   }
 
+  const inheritedHiddenTaskIds = await resolveInheritedHiddenTaskIds(deps, workspaceId, accessibleProjectIds);
+
   return {
     readScope,
     myDeptIds,
@@ -240,6 +329,8 @@ export async function resolveTaskReadContext(
     teamReportUserSet: new Set(teamReportUserIds),
     accessibleProjectIds,
     accessibleProjectSet: accessibleProjectIds ? new Set(accessibleProjectIds) : null,
+    inheritedHiddenTaskIds,
+    inheritedHiddenTaskSet: new Set(inheritedHiddenTaskIds),
   };
 }
 
@@ -247,6 +338,7 @@ export const TASK_READ_PARENT_SELECT = {
   id: true,
   workspaceId: true,
   projectId: true,
+  parentTaskId: true,
   createdBy: true,
   ownerId: true,
   departmentId: true,
@@ -334,6 +426,57 @@ export async function resolveParentTaskForReadPolicy(
   return parent;
 }
 
+/** Deeper nesting than the product allows (5 levels) means a broken chain. */
+const MAX_ANCESTORS = 10;
+
+/**
+ * PHX-002: the projects of every task above the parent. A chain that is broken, too deep or runs in a circle has no
+ * known context, so the read is refused.
+ */
+async function resolveHigherAncestorProjectIds(
+  deps: Pick<TaskReadPolicyDeps, 'prisma' | 'devStore'>,
+  task: { id?: string; workspaceId: string },
+  parent: { id?: string; parentTaskId?: string | null },
+): Promise<string[]> {
+  if (!parent.id) throw taskReadDenied();
+  const load = async (
+    id: string,
+  ): Promise<{ workspaceId: string; projectId?: string | null; parentTaskId?: string | null } | null> => {
+    if (deps.devStore?.isDevModeActive?.()) {
+      const row = deps.devStore.tasks?.get(id);
+      if (row) return row;
+    }
+    if (typeof deps.prisma?.task?.findFirst !== 'function') throw taskReadDenied();
+    return deps.prisma.task
+      .findFirst({
+        where: { id, workspaceId: task.workspaceId },
+        select: { id: true, workspaceId: true, projectId: true, parentTaskId: true },
+      })
+      .catch(() => {
+        throw taskReadDenied();
+      });
+  };
+  const above = async (row: { id?: string; parentTaskId?: string | null }) => {
+    if (row.parentTaskId !== undefined) return row.parentTaskId;
+    const stored = await load(row.id!);
+    if (!stored) throw taskReadDenied();
+    return stored.parentTaskId ?? null;
+  };
+
+  const projects = new Set<string>();
+  const seen = new Set<string | undefined>([task.id, parent.id]);
+  let next = await above(parent);
+  while (next) {
+    if (seen.has(next) || seen.size > MAX_ANCESTORS) throw taskReadDenied();
+    seen.add(next);
+    const row = await load(next);
+    if (!row || row.workspaceId !== task.workspaceId) throw taskReadDenied();
+    if (row.projectId) projects.add(row.projectId);
+    next = row.parentTaskId ?? null;
+  }
+  return [...projects];
+}
+
 /**
  * Enforces canonical read access on a single task (or subtask / sub-resource):
  * checks permission, project access on both task & parentTask, and effective scope.
@@ -366,6 +509,12 @@ export async function assertTaskReadable(
   }
   if (parentProjectId && parentProjectId !== task.projectId && deps.projectAccess?.assertProjectAction) {
     await deps.projectAccess.assertProjectAction(userId, parentProjectId, 'view');
+  }
+  if (parentTask && deps.projectAccess?.assertProjectAction) {
+    for (const projectId of await resolveHigherAncestorProjectIds(deps, taskInput, parentTask)) {
+      if (projectId === task.projectId || projectId === parentProjectId) continue;
+      await deps.projectAccess.assertProjectAction(userId, projectId, 'view');
+    }
   }
 
   const readScope = await resolveEffectivePermissionScope(deps.authz, userId, permission, task.workspaceId);
@@ -452,6 +601,7 @@ export async function assertTaskReadable(
     myDeptSet,
     teamReportUserSet,
     accessibleProjectSet: null, // Checked above via assertProjectAction
+    inheritedHiddenTaskSet: null,
     allowDeleted: options?.allowDeleted ?? false,
   });
 

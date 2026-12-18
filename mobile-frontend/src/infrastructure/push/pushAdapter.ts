@@ -76,9 +76,12 @@ function asToken(v: unknown): PushToken | null {
   if (typeof o.token !== 'string' || o.token.length < 16 || o.token.length > 4096) {
     return null;
   }
-  // The Firebase SDK returns an FCM registration token on both Android and
-  // iOS; only a native side that says APNS explicitly is treated as raw APNs.
-  const provider = o.provider === 'APNS' ? 'APNS' : 'FCM';
+  // The backend delivers through FCM only (APNs is reached via Firebase), so a
+  // raw APNs device token is never registered: the server would reject it.
+  if (o.provider !== undefined && o.provider !== 'FCM') {
+    return null;
+  }
+  const provider = 'FCM' as const;
   const fid = (o as {installationId?: unknown}).installationId;
   return {token: o.token, provider, ...(typeof fid === 'string' && /^[A-Za-z0-9_-]{8,200}$/.test(fid) ? {installationId: fid} : {})};
 }

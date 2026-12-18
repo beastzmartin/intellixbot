@@ -22,6 +22,8 @@ import { TaskVoiceCommentService } from './services/task-voice-comment.service';
 import { TaskEvidenceRetentionService } from './services/task-evidence-retention.service';
 import { TaskLocationService } from './location/task-location.service';
 import { TaskLocationController } from './location/task-location.controller';
+import { TaskProofAiController } from './ai/task-proof-ai.controller';
+import { TaskProofAiService } from './ai/task-proof-ai.service';
 
 @Module({
   imports: [
@@ -40,8 +42,8 @@ import { TaskLocationController } from './location/task-location.controller';
     forwardRef(() => ApprovalsModule),
   ],
   // The AI routes are registered first so their fixed segments win over parameterised task routes
-  controllers: [AiTaskCreatorController, TaskLocationController, TasksController],
-  providers: [TasksService, TaskUnifiedService, TaskCompletionEngineService, AiTaskCreatorService, TaskLocationService, TaskVoiceCommentService, TaskEvidenceRetentionService],
+  controllers: [AiTaskCreatorController, TaskProofAiController, TaskLocationController, TasksController],
+  providers: [TasksService, TaskUnifiedService, TaskCompletionEngineService, AiTaskCreatorService, TaskLocationService, TaskVoiceCommentService, TaskEvidenceRetentionService, TaskProofAiService],
   exports: [TasksService, TaskUnifiedService, TaskCompletionEngineService, TaskLocationService],
 })
 export class TasksModule { }

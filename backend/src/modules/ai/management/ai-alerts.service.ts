@@ -27,7 +27,9 @@ export type AiAlertKind =
   | 'MODEL_UNAVAILABLE'
   | 'KEY_PROBLEM'
   | 'PROVIDER_LOW_CREDITS'
-  | 'PROVIDER_FAILURES';
+  | 'PROVIDER_FAILURES'
+  | 'RATE_LIMITED'
+  | 'CIRCUIT_OPEN';
 
 /** Platform alerts about the AI service itself; platform administrators with AI access are e-mailed. */
 export const PLATFORM_ALERT_SUBJECTS: Partial<Record<AiAlertKind, string>> = {
@@ -35,6 +37,8 @@ export const PLATFORM_ALERT_SUBJECTS: Partial<Record<AiAlertKind, string>> = {
   PROVIDER_LOW_CREDITS: 'OpenRouter credit is running out',
   PROVIDER_FAILURES: 'AI requests are failing',
   MODEL_UNAVAILABLE: 'An AI model in use is no longer available',
+  RATE_LIMITED: 'AI provider rate limiting detected',
+  CIRCUIT_OPEN: 'An AI model circuit breaker opened',
 };
 
 export interface RaiseAlert {
@@ -85,7 +89,10 @@ export class AiAlertsService {
 
   /** E-mails platform administrators about a platform alert, when switched on. Never throws. */
   private async notifyPlatform(a: RaiseAlert) {
-    const subject = PLATFORM_ALERT_SUBJECTS[a.kind];
+    let subject = PLATFORM_ALERT_SUBJECTS[a.kind];
+    if (subject && a.data?.provider === 'GROQ') {
+      subject = subject.replace(/^OpenRouter\b/, 'Groq');
+    }
     if (!subject || a.workspaceId) return;
     try {
       const cfg = this.store ? await this.store.config() : null;

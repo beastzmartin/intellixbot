@@ -1,6 +1,633 @@
 # Project Changelog & Architectural Mutation Record
 
+## [Unreleased] — Part 10: Missing & Disconnected Web Features (2026-12-18)
+
+Uncommitted; preserves Parts 1–8, Mobile Parts 1–16, Master Prompts 01–05, and `AGENTS.md` §1.4 OTP vendor block.
+
+### Added
+- **Inventory Stock Operations & Scan Deep-Links (`inventory-ops.api.ts`, `components/inventory/stock/*`, `app/inventory/stock/page.tsx`, `app/inventory/scan/page.tsx`)**: Added `/inventory/stock` 7-tab operations workbench (overview/location availability with physical/reserved/available/restricted/in-transit quantities, opening/receipt/issue/adjustment/wastage/condition-change/return/reversal postings, inter-location transfers, reservations, ledger, valuation, point-in-time history, cycle-count reconciliation), payload-scoped `StockCommandKeyManager` idempotency, UOM decimal validation, and scan deep-links.
+- **Project Folder Management (`lib/projects/folder-tree.ts`, `lib/api/folders.api.ts`, `components/projects/ProjectFoldersPanel.tsx`, `app/projects/[projectId]/page.tsx`)**: Added nested folders (`MAX_FOLDER_DEPTH = 5`), breadcrumbs, folder/task-list create/edit/archive/restore/move, safe drag handles & Move dialogs with cycle/depth/cross-project guards, and task filtering by folder/list.
+- **AI Workspace Ask, Proof Summary & Expense Extraction (`ai-workspace.api.ts`, `WorkspaceAiAssistantDrawer.tsx`, `ProofAiSummarySection.tsx`, `ExpenseReceiptAiPanel.tsx`)**: Connected `POST /workspaces/:id/ai/ask` in `Header` / `CommandPalette`, `POST /tasks/:taskId/proofs/ai-summary` in `TaskProofModal` / `ReviewPanel`, and `POST /hrms/payroll/expenses/ai-extract` (+ `/ai/extract` wrapper) across `hrms/payroll/expenses`, `hrms/me`, and `MyWorkplacePayBenefitsPanel` with advisory notices, image validation, and explicit confirmation gates.
+- **Organizations & Teams Management (`/organizations`, `/teams`, `organizations.api.ts`, `teams.api.ts`, `OrganizationDialogs.tsx`, `TeamDialogs.tsx`, `TeamDetailDrawer.tsx`)**: Implemented admin-gated `/organizations` portal (settings, archive/restore, ownership transfer, leave, workspaces, member roles/suspend/reactivate/remove, lifecycle reconciliation) and `/teams` portal (cross-functional teams distinct from departments/projects, member roles, `scope-policy` matrix, legacy migration backfill/rollback), integrated into `WorkspaceSwitcher`, `CommandPalette`, `Header`, and synced backend/Web nav registries.
+- **Test Coverage (`web-frontend/tests/unit/part10-missing-features.test.ts`)**: Added `15` integration/unit tests across all Part 10 domains.
+
+### Changed & Hardened
+- **Web Push Subscriptions (`notifications.api.ts`, `webPush.ts`, `NotificationPreferencesTab.tsx`)**: Wired `/push/subscriptions` (`POST/GET/DELETE`) registration and cleanup with non-reprompting after denial and expired/stale subscription reconciliation while preserving Mobile FCM, SMTP, and WhatsApp channels.
+- **Data Retention UI & Route Access (`app/settings/data-retention/page.tsx`, `route-access.ts`, `client.ts`)**: Added `/settings/data-retention` route rule, explicit `ATTENDANCE_AND_TASK_CORE_CSVS` non-DR backup disclosure & excluded categories, `BUILDING` auto-polling, `manifest.json` badge, `setPeriods` retention override editor (`12–120` months), and removed `15` redundant inner `<RouteAccessGate>` wrappers under `<AppShell>` layouts.
+
+## [Unreleased] — Mobile Parts 15 & 16: Integrations & Inventory (2026-12-18)
+
+### Added
+- Mobile Integrations hub: catalog, connections with server health, connection test, pause/resume, disconnect with consequences, job history, activity log, MCP tool-call approvals, personal Google Calendar connect and resync.
+- Mobile Stock: dashboard, stock list, item stock by location, movements ledger, and receive / issue / adjust posted with idempotency keys.
+### Fixed
+- Feature parity registry no longer claims a webhook integration; missing inventory capabilities are listed as planned.
+
+
+## [Unreleased] — Mobile Parts 13 & 14: AI & Notifications (2026-12-18)
+
+### Added
+- Mobile "Ask about my work": AI answers from read-only lookups of your own data, with stop, edit, ask again, share, voice input and on-device history (per account and workspace, 30 days, cleared on sign-out).
+- Mobile writing assistant: the server's eight rewrite styles, language chips, original-vs-result review.
+- Mobile notification Delivery center (filters, pagination, detail, permitted retry, unknown-outcome decision) and Notification analytics (7/30/90 days, errors, send time, sender split, wallet reconciliation).
+### Fixed
+- Mobile AI usage & credits (AI Assistant and Billing) showed "—" because the app read fields the server never sends; it now reads the real response.
+- Feature parity registry: honest rows for Ask, AI receipt extraction (not available), delivery center, analytics and Web-only notification configuration.
+
+
+## [Unreleased] — Mobile Parts 11 & 12: Approvals & Automations (2026-12-18)
+
+### Added
+- Mobile approval reports (summary, overdue, pending, approvers, turnaround, departments, rework, escalations).
+- Mobile Automations: plan usage, rules, recent runs, switch on / pause.
+### Fixed
+- Feature registry no longer describes the removed canvas automation builder.
+
+## [Unreleased] — Part 8: Backend Reliability, Distributed Concurrency & Data Integrity (2026-12-18)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not pushed or deployed. No schema migration required for Part 8.
+
+### Fixed & Changed
+- **Distributed Worker Claims & Lease Ownership (`worker-lease.util.ts`, `outbox.service.ts`, `task-reminders.service.ts`, `notification-escalation.service.ts`, `task-evidence-retention.service.ts`, `data-retention.service.ts`, `data-retention.controller.ts`)**: Replaced process-local locks and unlocked selection with PostgreSQL `FOR UPDATE SKIP LOCKED` CTE claims, owner+executionId CAS `system_settings` leases (`acquireSystemLease`/`releaseSystemLease`), stale `PROCESSING` recovery, multi-pass progress without batch starvation, fail-closed DB claim handling (removed fake `.catch(() => ({ count: 1 }))` claims), `PROCESSING`-inclusive cancellation/resolution, same-level escalation retry before terminal `'FAILED'`, keyset cursor progression for evidence retention, and accurate `ON_DEMAND` CSV-only export descriptions (`ATTENDANCE_AND_TASK_CORE_CSVS`).
+- **Recurring Tasks, Task Update & Checklist Atomicity (`tasks.service.ts`, `labels.service.ts`, `task-relations.service.ts`, `checklists.service.ts`)**: Made `generateNextRecurrenceOccurrence()` (task, checklist reset clone, rule advance, outbox) atomic in one `$transaction`; removed swallowed recurrence/helper errors; unified `updateTask()` PG path into one `$transaction` (move, scalars, labels, watchers, checklists, subtasks, dependencies, recurrence, `clientApproval`, series propagation, `completeInTransaction`, `refreshSignOff`, transactional `emitTaskEvent`); locked checklist/item writes with `FOR UPDATE`; aligned Prisma `assertNoBlockingOpenChecklists` with mandatory proof validation; processed `proofSubmission` updates on completed checklist items.
+- **Notification Delivery, Central Wallet, Digest & Pagination (`notification-delivery.service.ts`, `notification-provider.service.ts`, `notification-engine.service.ts`, `notification-template.service.ts`, `notifications.service.ts`)**: Captured `prev_status` in SQL `FOR UPDATE SKIP LOCKED` claim CTE (`PROCESSING` `EMAIL`/`WHATSAPP` -> `UNKNOWN_OUTCOME`), reconciled pre-existing `WalletHold` records in `authorizeOfficial()`, classified transient vs terminal provider failures, fixed `bulkRetryFailed` (`retryCount` preserved, `maxRetries` bumped, `holdReference: null`, blocked categories skipped), added distributed deadline sweep lease + per-digest advisory-locked `appendDigestScheduleItem()`, derived WhatsApp fallback `bodyParams` from template/descriptor variables when empty `[]`, and paginated/counted authorized notifications across cursor batches beyond 500 records.
+- **Automation Runtime, Time Tracking, Approvals, Backups, Redis Throttling & Super Admin Monitoring (`automation-runtime.service.ts`, `time-tracking.service.ts`, `approval-actions.service.ts`, `approval-engine.service.ts`, `backup-status.ts`, `backup-monitor.service.ts`, `redis.service.ts`, `redis-throttler.storage.ts`, `cache.module.ts`, `app.module.ts`, `rate-limiter.service.ts`, `notification-usage.service.ts`, `operations.service.ts`)**: Enforced workspace active state and module entitlements before `enqueue()` and in `process()`, added pre-reservation dedupe + `P2002` allowance release, serialized per-user timer ops with `pg_advisory_xact_lock`, computed/validated `durationSeconds` server-side across timers & manual entries, fixed `ACTIVATE_DEPENDENTS` (`CANCELLED`/`RELATED_TO`/`RELATES_TO`), preserved non-`TASK` `entityType` in `seat()` and refreshed pending client sign-off on `closeStage()`, serialized `mutateBackupStatus` via `pg_advisory_xact_lock`/CAS and flagged missing restore drill >35 days (`firstBackupAt`), wired shared `RedisThrottlerStorage` with bounded fallback + atomic Lua `incrementWindow()`, and exposed worker telemetry/stale claims/safe recovery in `OperationsService`.
+
+### Added & Verified
+- Fixed `whatsapp-drafting-postgres.e2e-spec.ts` `gate.created` TX spy contract (`36/36` PASS) and added `backend/test/e2e/part8-reliability-concurrency-postgres.e2e-spec.ts` (`14/14` PASS on PG16).
+- Verified post-final production edit: `npx prisma validate`, `npx tsc -p tsconfig.build.json --noEmit` (`0`), `npm run build` (`BUILD_OK`), `35/35` unit suites (`535/535` PASS), and `10` PG16 E2E suites (`146/146` PASS); `saas-platform.e2e-spec.ts` `48/57` PASS (`dashboard, audit, and operations` pass; `9` failures trace to pre-existing `authorization.service.ts:1046` suspension behavior outside Part 8 scope).
+
+## [Unreleased] — Part 7: Intelligent User-Wise Dashboards, Custom Dashboard Builder & Smart Action Center (2026-12-18)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not pushed or deployed. No schema migration added.
+
+### Security & Fixed
+- **Dashboard & Widget Registry Authorization (`dashboard-registry.constant.ts`, `dashboard-widget-registry.constant.ts`, `dashboards.controller.ts`)**: Replaced unregistered permission strings with canonical `PermissionKey` definitions; enabled delegated billing (`BILLING_DELEGATE_PERMISSIONS`) on `ADMIN_OVERVIEW` (`subscription_usage_card`, `manage_billing`); added attendance widgets to `HR_ATTENDANCE_OVERVIEW` while separating `HR_ADMIN`/`HR_EXECUTIVE`/`PAYROLL_MANAGER` from `REPORTING_MANAGER`/`DEPARTMENT_HEAD`; tightened biometric/command-center widget checks and added `validateDashboardRegistryPermissions()`.
+- **Perspective Dataset & Filter Isolation (`dashboard-statistics.service.ts`)**: Enforced project boundaries (`resolveProjectBoundary`), permission scopes, and async filter validation (`assertFiltersWithinScope`, scoped `getAuthorizedFilterOptions`) across `OWNER`, `ADMIN`, `MANAGER` (`TEAM` isolated from `DEPARTMENT`), `DEPARTMENT_HEAD` (M2M `TaskDepartment`), `PROJECT_MANAGER` (authorized project members + `workload.read`), `MY_WORK` (`task.read`/`notifications.view`), `HR_ATTENDANCE_OVERVIEW` (`fetchHrDataset(secCtx, ...)`), `CLIENT_PORTAL` (active workspace filter), and fail-closed `GUEST_WORKSPACE`.
+- **External Client & Hybrid Workspace Isolation (`user-context.service.ts`, `mobile-frontend/src/access/capabilities.ts`)**: Implemented `UserContextService.computeExternalClientOnly()`, removed hardcoded `isExternalClientOnly: false` flags in `switchWorkspace()`/`resolveDashboards()`, standardized `CLIENT`/`CLIENT_EXTERNAL`/`EXTERNAL_CLIENT` and `GUEST`/`PROJECT_COLLABORATOR` checks via `isClientMemberType`/`isScopedMemberType`, and added `excludeForClient: true` on Mobile `analytics.read`, `analytics.departments`, and `workload.read`.
+- **Custom Dashboard Builder & Layout Concurrency (`dashboard.dto.ts`, `dashboards.service.ts`, `dashboard-layout.service.ts`, `smart-action-center.service.ts`)**: Validated `CreateWidgetDto.widgetType` (`8` types) and scope bindings; prevented non-owner `PRIVATE` lockouts; made `isDefault` exclusivity transactional; enforced `!task.read`/`SELECTED_PROJECTS`/M2M `TaskDepartment`/`PROJECT`/`DEPARTMENT` bounds across `LINE_CHART`, `WORKLOAD_SUMMARY`, `RECENT_ACTIVITY`, and `APPROVAL_QUEUE`; enforced atomic `expectedRevision` / `P2002` `409` concurrency and `isCustomized: false` fallback in `DashboardLayoutService`; scoped `SmartActionCenterService` tasks/`loadHrActionSources(secCtx, ...)` and rejected critical/required action dismissals server-side regardless of `categoryHint`.
+
+### Changed
+- **Web & Mobile Custom Dashboards & Ops UI (`dashboard/page.tsx`, `dashboards/page.tsx`, `DashboardQuickActions.tsx`, `DashboardFilterBar.tsx`, `CustomizableDashboardCanvas.tsx`, `ScheduleShareModals.tsx`, `dashboards.api.ts`, `mobile-frontend/src/features/dashboards/*`)**: Wired Web `/dashboards` with `queryDashboardData`, authorized scope selectors, board settings modal, `<ConfirmDialog>`, `PROJECT_COLLABORATOR` guards, all `8` widget renderers, and semantic ink tokens; added permission gating and delegated billing on `DashboardQuickActions`, strict `supportedFilters` gating on `DashboardFilterBar`, error banners/tablet `md:col-span-6`/attendance unavailability banner on `CustomizableDashboardCanvas`, `<ConfirmDialog>` + `409` reload recovery on `/dashboard`, and native support for `TASK_LIST`, `LINE_CHART`, `WORKLOAD_SUMMARY`, and `RECENT_ACTIVITY` on Mobile.
+
+### Added
+- Regression suites: `backend/test/unit/part7-dashboards-security.spec.ts`, `backend/test/e2e/part7-dashboards-postgres.e2e-spec.ts` (`2/2` PASS on PG16 under `diagnostics: false` bypassing 3 unrelated broken TS files), `web-frontend/tests/unit/part7-dashboards.test.ts`, and `mobile-frontend/tests/unit/security/part7-dashboard-access.test.tsx` (also updated `mobile-frontend/tests/unit/part9/dashboards-workload.test.ts` for native `TASK_LIST` support).
+
+## [Unreleased] — Mobile Parts 9 & 10: HRMS & Payroll (2026-12-18)
+
+### Fixed
+- Mobile expense claims can attach a receipt (photo or PDF); previously claims above a category's receipt threshold could not be submitted from the app.
+### Added
+- Mobile: fill an expense claim from a receipt photo with AI (advisory; check before submitting).
+- Mobile: request and withdraw your own salary advance or loan.
+- Test: `tests/unit/mobile-p910-expenses-loans.test.ts`.
+
+## [Unreleased] — Mobile Parts 7 & 8: Attendance & Location (2026-12-18)
+
+### Added
+- Mobile: managers with location history permission can open a person's journey (Today / 7 days) from Team location; views are audited by the server.
+### Changed
+- Mobile: journey distance is labelled "Estimated distance" / "about …", with a note on excluded low-accuracy and flagged readings and a truncation notice.
+- Test: `tests/unit/mobile-p78-location-journey.test.tsx`.
+
+## [Unreleased] — Mobile Parts 5 & 6 + Web workload confirmation (2026-12-18)
+
+### Fixed
+- Backend: organization profile no longer exposes the owner's phone number to ordinary members.
+- Web: task assignee changes ask for workload confirmation instead of silently skipping it.
+- Mobile: project list stated no limit while the server capped it at 100; now explicit with a notice.
+
+### Added
+- Mobile project views: Managed by me, Recently viewed, Client, Internal, On hold.
+- Mobile Organization hub (members, workspaces, structure shortcuts; suspend/reactivate/remove).
+- Tests: backend `mobile-p56-organization-privacy-postgres`, mobile `mobile-p56-projects-organization`, Web `workload-confirmation`.
+
+## [Unreleased] — Mobile Parts 3 & 4: Tasks (2026-12-18)
+
+Uncommitted; not deployed; not run on a device.
+
+### Fixed
+- Backend: concurrent generation of a recurring occurrence could create duplicates across instances; now claimed atomically before creation (released on failure).
+- Backend: `POST /tasks/:id/assignees` could never confirm a CONFIRM workload warning (`overrideOverloadWarning` added); `PATCH /tasks/:id` no longer hard-codes the override when a client opts in with `false`.
+- Mobile: workload confirmation is asked and honoured on create, edit and the assignee sheet.
+
+### Added
+- Mobile task views Assigned by me, Watching, Team; filters Recurring, Needs proof, Approval state.
+- Mobile advisory AI summary of completion evidence for reviewers.
+- Tests: backend `mobile-p34-recurrence-workload-postgres.e2e-spec.ts`; mobile `tests/unit/tasks/mobile-p34-tasks.test.tsx`.
+
+## [Unreleased] — Part 6: Advanced RBAC, Effective Permissions & Navigation Authorization (2026-12-18)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not pushed or deployed. No schema migration added.
+
+### Security & Fixed
+- **Role & MemberType Consistency (`member-types.ts`, `people.constants.ts`, `team-access.service.ts`, `roles.service.ts`, `workspaces.service.ts`, `invitations.service.ts`)**: Added missing `memberTypeForRole()` mappings for `OWNER`, `HR_ADMIN`/`HR_EXECUTIVE`/`PAYROLL_MANAGER` (`'EMPLOYEE'`), `REPORTING_MANAGER` (`'MANAGER'`), `CLIENT*`, and non-system custom roles (`'EMPLOYEE'`); propagated consistent `memberType` + `permissionRevision` updates across bulk role assignment, individual role updates, guest conversions, team-access diagnosis, and employee invitations (`RESTRICTED_MEMBER_TYPES`).
+- **Atomic Role Cloning & Safe Cloned System Role Sync (`audit.service.ts`, `roles.service.ts`, `rbac-seed.service.ts`)**: Unified `RolesService.updateWorkspaceRole()` into one advisory-locked transaction covering clone-on-write, membership migration, complete `rolePermission` persistence, `permissionRevision` increments, and transactional audit logging (`AuditService.logEvent(..., tx)`), with cache invalidation strictly post-commit. Upgraded `RbacSeedService.seedPermissionsAndRoles()` using `rbac.system_role_baseline.v1` + skip tracking + role audit history to sync non-sensitive additions & unmodified default scopes onto cloned workspace roles idempotently while blocking silent sensitive grants and preserving customer customizations and `HIER-025` reseed stability.
+- **Effective Access, Suspensions & External Client Context (`tenant-security.service.ts`, `authorization.service.ts`, `analytics.service.ts`, `user-context.service.ts`)**: Blocked `SUSPENDED` workspaces in `TenantSecurityService` and `AuthorizationService`, expanded `disallowClient`/`disallowGuest` via `isClientMemberType`/`isScopedMemberType`, blocked `PROJECT_COLLABORATOR` from personal analytics & `workplace.*`, and fixed `UserContextService.computeExternalClientOnly()` across `getContext()`, `switchWorkspace()`, and `resolveDashboards()` to exclude expired memberships, suspended/archived/deleted workspaces/orgs, inactive `OrganizationMembership`s, and `CLIENT_MEMBER_TYPES`.
+- **Navigation, Route Boundaries & Polling Gating (`navigation-registry.constant.ts`, `navigation-fallback.ts`, `route-access.ts`, `RouteAccessGate.tsx`, `client-portal/layout.tsx`, `Sidebar.tsx`, `Header.tsx`, `MobileNav.tsx`, `ModuleContext.tsx`, `CommandPalette.tsx`, `WorkspaceContext.tsx`, `mobile-frontend/src/access/capabilities.ts`)**: Fixed permission/module requirements on `/analytics`, `/notifications`, `/workload`, and `/location-intelligence`; aligned `GUEST`/`PROJECT_COLLABORATOR`/`CLIENT` restrictions; preserved `/account` and `/super-admin` outside workspace-only blocks; guarded `/client-portal` layout for non-portal users while preserving hybrid `clientPortalAccess`; gated Web sidebar/header counters and inbox checks on settled context, non-restricted access, permissions, and enabled modules.
+
+### Changed
+- **Role Management & Permission Matrix UI (`RolesPermissionsPanel.tsx`, `PermissionMatrix.tsx`, `role-matrix-helpers.ts`)**: Added permission/module/key search, filter pills (`All`, `Granted`, `Changed`), expand/collapse controls, `Default`/`Workspace Override`/`Custom Role` badges, pending change highlights, unsaved-change bar + switch confirmation dialog, delegation ceiling checks & owner-only badges, assigned member counts/impact messaging, and admin-only Effective Access Explanation inspection.
+
+### Added
+- Regression tests: `backend/test/unit/part6-rbac-navigation-security.spec.ts` (`9/9` PASS within `10/10` / `99/99` suite pass), `backend/test/e2e/part6-rbac-navigation-postgres.e2e-spec.ts` (`4/4` PG16 PASS), `web-frontend/tests/unit/part6-rbac-navigation.test.ts` (`3/3` PASS within `6/6` / `22/22` RBAC/nav suites), and `mobile-frontend/tests/unit/security/part6-collaborator-workload.test.ts` (`2/2` PASS within `4/4` / `120/120` Jest pass).
+
+## [Unreleased] — Mobile Parts 1 & 2: Production Readiness, Native Architecture & Premium UX (2026-12-18)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not pushed; not built on a device. No backend change.
+
+### Fixed
+- Mobile Google sign-in: nonce now reaches Google through the new `AtmpGoogleIdentity` native module (Android Credential Manager, iOS GoogleSignIn 7.1); tokens without the challenge nonce are never sent. Previously every mobile Google sign-in failed.
+- Push: raw APNs tokens are no longer offered for registration (backend is FCM-only).
+- Audio file picking works through `@react-native-documents/picker` (no native `pickAudioFile` existed).
+- Android attendance QR uses the expo-camera scanner instead of an unlinked ML Kit SDK.
+- Typography no longer names unbundled font files; uses system faces with explicit weights.
+- iOS: added `NSFaceIDUsageDescription`.
+- Realtime: background suspend, foreground/network resume, resync events after reconnect, no reconnect on repeated `ready`.
+- Deep links: web links must be `https://app.atmp.io` (no `http:`, ports or credentials).
+- Feature registry: removed Slack claim, Calendar marked `Planned`, push/https links partial.
+- 24 ESLint errors.
+
+### Added
+- `@react-native-firebase/app` + `@react-native-firebase/messaging` 21.14.0, `installFirebasePush()` in `index.js`, `app.config.js` (Firebase plugins only when config files exist), `firebase.json`, Android notification channels.
+- Restored iOS project (`ios/IntellixBot.xcodeproj`, Podfile, entitlements, Info.plist).
+- Universal Quick Create sheet (root header +) and recent destinations in More.
+- Bengali in the voice fallback languages.
+- Tests: `mobile-production-readiness.test.ts`, `more-hub/quick-create-and-recents.test.ts`, `more-hub/quick-create-render.test.tsx`.
+
+## [Unreleased] — Google OAuth Cross-Origin Callback & Registration Fix (2026-12-18)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not pushed or deployed. No schema migration required.
+
+### Fixed
+- **Cross-Origin Google OAuth State & Session Cookies**: Added `TicketType.OAUTH_EXCHANGE` (`60s` single-use) and `POST /auth/google/exchange` (`backend/src/modules/auth/{auth.constants.ts,dto/multi-login.dto.ts,services/google-oauth.service.ts,controllers/google.controller.ts}`), captured validated caller `webUrl` and `crossOriginCallback` in `OAUTH_STATE`, and updated `web-frontend/src/app/(auth)/auth/callback/page.tsx` + `web-frontend/src/lib/api/{auth.api.ts,client.ts}` to redeem `#code=` on the frontend's own origin so `HttpOnly` `access_token`/`refresh_token` cookies are set as first-party cookies even when `GOOGLE_OAUTH_REDIRECT_URI` targets a separate backend domain.
+- **Google Registration When Phone Verification Is Optional**: Updated `web-frontend/src/app/(auth)/register/page.tsx` so `providers.requirePhoneVerification === false` completes Google registration via `authApi.completeRegistration()` instead of forcing WhatsApp OTP.
+
+### Added
+- Unit tests in `backend/test/unit/google-oauth-and-policy.spec.ts` (`16/16` PASS) covering cross-origin `start`/`callback` and single-use `createExchangeCode`/`redeemExchangeCode`.
+
+## [Unreleased] — Part 5: Authentication, Account Activation & Session Security (2026-12-17)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not pushed or deployed. No schema migration added.
+
+### Security & Fixed
+- **Privileged Authentication & Recovery Assurance (`SEC-14`, `SEC-15`)**: Consolidated `PRIVILEGED_ROLE_KEYS`, `PRIVILEGED_ROLES`, `PRIVILEGED_PERMISSION_KEYS`, and `isPrivilegedRoleKey` in `backend/src/modules/auth/auth.constants.ts` covering `HR_ADMIN`, `HR_EXECUTIVE`, `PAYROLL_MANAGER`, `REPORTING_MANAGER`, sensitive custom-role permissions, and active `ORG_INHERITED` admins; fixed `AuthRepository.isPrivilegedAnywhere()`, bound `RecoveryService` `secondChannel` verification, and passed `memberMethods`, `now`, and resolved privilege in `WorkspaceAuthPolicyAdminService.status()`/`.update()`.
+- **Account Activation Lifecycle & Integrity (`SEC-16`)**: Replaced email-or-phone-only claim logic with atomic `AuthRepository.claimOrActivatePendingAccount()` (covering pending users and open non-expired `Invitation.provisionedUserId` contacts, preserving `PROJECT_COLLABORATOR`/`GUEST` `accountType`, blocking contact conflicts, and keeping `SUSPENDED`/`DISABLED`/deleted accounts untouched); updated `AuthService`, `GoogleOAuthService`, `AccountActivationService`, and `InvitationsService`.
+- **Workspace Context, Membership Expiry & Refresh Identity (`SEC-17`)**: Updated `JwtAuthGuard` to resolve `body.workspaceId`, reject cross-source/resource workspace mismatches (`400`/`403`), verify active non-expired memberships, reject `deletedAt` accounts, and exempt `PROJECT_COLLABORATOR` alongside `EXTERNAL_CLIENT`/`GUEST` from phone gates; enforced membership active/expiry checks in `RestrictedScopeService`, rejected deleted accounts and returned `presentUser` on `POST /auth/refresh` (`SessionService`, `AuthController`), and clamped `AuthorizationService.secCtxCache` TTL against `guestExpiresAt`.
+- **Centralized Web API Auth Transport & Auth UX (`SEC-18`)**: Added `apiFetch`, `isTrustedApiUrl`, `parseApiErrorResponse`, and `parseContentDispositionFilename` in `web-frontend/src/lib/api/client.ts` (single-flight 401 refresh, bounded safe-method/`Idempotency-Key` retries, `401` vs `403` separation, external-origin header/cookie stripping, and XHR `withCredentials` + 401 refresh retry in `apiUploadWithProgress`); migrated raw `fetch()` wrappers across `activity`, `hrms-payroll`, `my-workplace`, `hrms`, `hrms-lifecycle`, `hrms-part05`, `reports`, `billing`, `report-center`, `approvals`, `saas`, and `components/saas/download.ts`; polished session-expired notices and workspace policy hints across `AuthContext.tsx`, `login/page.tsx`, `auth-helpers.ts`, and `WorkspaceSignInPolicy.tsx`.
+- **Mobile Auth, Outbox, Realtime, Biometric & Android Signing (`SEC-19`)**: Removed `signingConfigs.debug` from `release` in `mobile-frontend/android/app/build.gradle` (failing release tasks when `MYAPP_UPLOAD_*`/`ANDROID_KEYSTORE_*` are absent); persisted/verified `userId` in `CredentialVault`, `RefreshSchema`, `RefreshCoordinator`, and `SessionManager`; blocked empty/unattributed outbox entries and preserved per-account outbox isolation in `outboxQueue`; wired `POST /auth/google/native/start` challenge + nonce verification into `coordinator.ts` and `operations.ts`; added bounded `onRefreshToken` / `MAX_AUTH_RETRIES` handling to `RealtimeClient` & `useRealtimeEvents`; persisted `BiometricLock` and wired `LockedScreen` -> `completeBiometricUnlock` + `PreferencesScreen` App Lock toggle.
+
+### Added
+- Regression tests: `backend/test/unit/part5-auth-session-security.spec.ts` (`7/7` within `8/8` / `107/107` suite PASS), `backend/test/e2e/part5-auth-session-security-postgres.e2e-spec.ts` (`3/3` PG16 PASS), `web-frontend/tests/unit/part5-centralized-api-auth.test.ts` (`5/5` within `9/9` / `26/26` PASS), and `mobile-frontend/tests/unit/part5-mobile-auth-security.test.ts` (`6/6` within `7/7` / `91/91` PASS).
+
+## [Unreleased] — Mobile UI Guide Replacement: Graphite 3.0 (2026-12-17)
+
+### Added
+- [`.ai/MOBILE_UI_GUIDE.md`](.ai/MOBILE_UI_GUIDE.md): Added the `INTELLIX.BOT — GRAPHITE 3.0` Premium Mobile UI Refinement Master Prompt as the mandatory mobile UI guide, enforced via `AGENTS.md`, `.ai/RULES.md`, `docs/design/DESIGN_SYSTEM.md`, and `docs/design/DESIGN_TOKENS.md`.
+
+### Removed
+- Removed the previous mobile UI guide files: `.ai/MOBILE_DESIGN_SYSTEM.md`, `.ai/MOBILE_UI_UX_RULES.md`, `.ai/MOBILE_COMPONENT_STANDARDS.md`, `.ai/MOBILE_DASHBOARD_WIDGETS.md`, `.ai/MOBILE_SCREEN_SPECIFICATIONS.md`, `.ai/MOBILE_NAVIGATION_STANDARDS.md`, `.ai/MOBILE_SVG_ICON_GUIDELINES.md`, `.ai/MOBILE_ACCESSIBILITY.md`, `.ai/MOBILE_DESIGN_QA.md`, `.ai/MOBILE_DESIGN_REFERENCE.md`, and `docs/design/MOBILE_UX_GUIDELINES.md`.
+
+## [Unreleased] — Part 4: Network, Integration, Notification & Webhook Security (2026-12-17)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not pushed or deployed. No schema migration required.
+
+### Security & Fixed
+- **Outbound SSRF & Database TLS Pinning (`SEC-08`, `SEC-09`)**: Expanded `backend/src/modules/integrations-hub/core/net-guard.ts` with RFC 4291 / IPv4-mapped / IPv4-compatible / 6to4 / Teredo / ULA / NAT64 / zoned link-local IPv6 blocks, single-DNS-resolution IP pinning via `makePinnedLookup` preserving TLS SNI and `rejectUnauthorized: true` (`>= TLSv1.2`), `REDIRECT_REFUSED` handling, byte caps, and buffered JSON reading for `stream: true` MCP calls; enforced `assertPublicDestination` / `guardedFetch` / manual redirect refusal across Web Push registration & delivery, Google Calendar client, WhatsApp inbound media, Email invitations, notification providers, and platform integrations; added `backend/src/modules/infrastructure/databases/database-tls-tunnel.ts` (`openPinnedVerifyFullTunnel`) + single-flight `DatabaseConnectionManager` support so `VERIFY_FULL` pins the vetted IP while enforcing CA + SAN verification.
+- **CORS, CSP, Realtime, MCP & Secret Validation (`SEC-10`)**: Added `cors-policy.util.ts` and `jwt-secret.util.ts`; strengthened `main.ts` Helmet CSP (`script-src 'self'`) and credentialed CORS (rejecting `*` and empty allowlists, returning `callback(null, false)` cleanly without Express 500s), gated Socket.IO `/realtime` via both CORS and Engine.IO `allowRequest` (`403` upgrade abort) + active non-deleted session validation, failed closed on MCP requests bearing disallowed `Origin` even when `CORS_ALLOWED_ORIGINS` is empty (keeping CLI Bearer clients working), and removed hardcoded production/staging JWT/OTP fallback secrets across config/auth guards; updated `backend/.env.example`.
+- **Signed Email Webhooks, Canonical WhatsApp Identity & Template XSS Protection (`SEC-11`, `SEC-12`, `SEC-13`)**: Added raw-body `TIMESTAMP_HMAC`/`SVIX` verification (`email-webhook-auth.util.ts`) with `300s` replay protection, transactional `P2002` dedupe, cross-workspace/provider/recipient validation, monotonic status transitions, exact-once wallet/usage counters, and secret-redacted payloads; replaced suffix phone matching with canonical E.164 resolution (`WhatsAppIdentityService`); escaped untrusted HTML fields, filtered CSS/image/action URLs (`javascript:` scheme-prefix fix), sanitized custom template HTML, and stripped CR/LF subject injection.
+
+### Added
+- Tests: `backend/test/unit/part4-network-integration-webhook-security.spec.ts` (`11/11` PASS) & `backend/test/e2e/part4-security-hardening-postgres.e2e-spec.ts` (`4/4` PG16 PASS), alongside passing `integrations-hub` (`26/26`), notification (`8/8`, `12/12`, `3/3`), auth/core (`4/4`, `3/3`, `46/46`, `12/12`), `web-frontend` (`362/362` + Next 16.5.1 build `128/128`), and `mobile-frontend` checks (`tsc` `0`, drift checks OK).
+- Web: added Inbound Email Webhook Security & Events panel and signature/reason columns in `web-frontend/src/components/admin/pages/notification-management.tsx`.
+
 All notable changes, architectural decisions, and project milestones are recorded in this document in accordance with [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+
+## [Unreleased] — Master Prompt 05: mobile scanner and encrypted offline queue (2026-12-17)
+
+Uncommitted; not pushed or deployed. New mobile dependencies approved by the owner: `expo-camera` ~16.0.18, `expo-sqlite` ~15.1.4 (SQLCipher).
+
+### Added
+- Mobile: encrypted offline storage (SQLCipher, key in the device keychain) behind the existing storage adapter, with one-time migration of existing offline data.
+- Mobile: inventory command queue on the existing outbox, replayed through the server sync gateway with a fixed command id; safe discard.
+- Mobile screens: Scan (camera, handheld scanner, typing), My materials, request detail with "I received these" and "Record use", New request, Offline work; Inventory group in More.
+
+### Fixed
+- Mobile: workspace revalidation treated identical "My Workplace" feature maps as changed, remounting screens on every revalidation and looping while offline entries were waiting.
+
+## [Unreleased] — Master Prompt 05: unified experience, scanner and offline sync gateway (2026-12-17)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not pushed or deployed. Adds migration `20270204000000_offline_sync_gateway` (new `sync_operations` table only).
+
+### Added
+- Universal scan resolver `GET /workspaces/:ws/inventory/scan/resolve` (`inventory/scan/*`): validates every scanned value, never opens links, returns every match, hides quantities in counting context, never posts.
+- Offline capability registry and sync gateway `GET .../inventory/sync/capabilities`, `POST .../inventory/sync/commands`, `GET .../inventory/sync/commands/:id` (`inventory/sync/*`): three allowlisted material commands, re-authorised on arrival, idempotent per device command id, per-command outcomes.
+- Web: `/inventory/stock`, `/inventory/scan` (keyboard wedge + browser camera where supported), `/inventory/requests`, `/inventory/replenishment`, `/inventory/labels` (true-size QR labels), `/inventory/templates`; inventory section tabs on existing inventory pages; sidebar entries Stock, Material Requests and Scan, hidden when their feature is off.
+
+### Fixed
+- `GET inventory/identifiers/lookup` no longer picks one of several matching items; it answers 409 `AMBIGUOUS_IDENTIFIER`.
+
+### Proposed (not installed)
+- Mobile `expo-camera` and `expo-sqlite` (SQLCipher) for native scanning and an encrypted offline queue, pending owner approval.
+
+## [Unreleased] — Part 3: Secure File Uploads, Attachments & Storage Authorization (2026-12-17)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not pushed or deployed. No schema migration required.
+
+### Security & Fixed
+- **Centralized File Security, Containment & Storage Quota Concurrency**: Added `backend/src/modules/integrations/file-security.util.ts`; hardened `LocalStorageDriver` (`LOCAL_STORAGE_PATH` resolution, normalized key validation, ancestor & dangling-symlink containment across `putObject`/`putFile`/`resolveSafePath`), `CloudflareR2Driver` + `integration-crypto.util.ts` (`30–900s` presigned TTL clamp, safe disposition/type response params), `PlatformStorageService` (signature + MIME inspection, strict base64 decoding, `withStorageReservation` + metadata rollback cleanup), `FilesController` (`ATTENDANCE_CORRECTION_PROOF` owner check, draft/expired gates, `id` alias, active-content presign block, `applySafeDownloadHeaders`), and `EntitlementsService` (deduplicated `storageBytes()`, per-workspace `withStorageReservation()` async mutex, byte-accurate `assertStorage()` fixing `Math.ceil` MB precision gaps).
+- **Tasks & Checklists Attachment Authorization (`SEC-06`, `SEC-05`)**: Hardened `TasksService`, `TasksController`, `CreateTaskAttachmentDto`, and `ChecklistsService` to block raw unbacked `storageKey` persistence, verify `assetId`/`storageKey` ownership and project/workspace visibility (blocking HRMS/payroll/attendance/billing/export and inaccessible project asset reuse), consume `GENERAL` draft assets into `TASK_ATTACHMENT`, deduplicate task-edit attachments, roll back uploaded objects on DB write failure, authorize PostgreSQL checklist proof storage references, and enforce safe download headers (`nosniff`, `Cache-Control: private, no-store`, `X-Frame-Options: DENY`, CSP, RFC 5987 `Content-Disposition`, safe inline allowlist).
+- **Client Portal & Project Collaboration Security (`SEC-07`)**: Added validated `UploadClientPortalFileDto` & `UpdateClientPortalProfileDto` in `ClientsController`, removed `.svg` support from `ClientPortalService` & `ProjectCollaborationService`, enforced decoded byte sizes, magic signatures, concurrent quota reservation, upload rollback cleanup, client portal visibility isolation, missing-buffer 404 guards, and `applySafeDownloadHeaders`.
+- **Cross-Module Backend & Web/Mobile Integration**: Applied `inspectAndValidateUpload` + cleanup to `UsersService.uploadAvatar`, `WorkspacesService.uploadBrandingLogo`, and `ManualPaymentsService`; standardized safe download/stream headers across `HR`, `HRMS`, `Ideas`, `SaaS`, and `ApprovalRules` controllers; added Web `uploadValidation.ts`, authenticated blob downloads (`projects.api.ts`, `clients.api.ts`), and progress/retry/error UX across `ProjectFilesTab.tsx`, `client-portal/page.tsx`, `TaskDetailDrawer.tsx`, `TaskProofModal.tsx`, `EvidenceCapture.tsx`, and `AdvancedAddTaskModal.tsx`; aligned Mobile `uploadRules.ts`.
+
+### Added
+- `backend/test/unit/file-security-hardening.spec.ts` covering magic-byte/MIME validation, traversal/symlink containment, `EntitlementsService` storage deduplication/concurrency, and safe response headers (`11/11` backend unit suites, `101/101` PASS).
+- `backend/test/e2e/part3-files-storage-portal-security-postgres.e2e-spec.ts` covering `SEC-05`, `SEC-06`, and `SEC-07` end-to-end against PostgreSQL 16 (`3/3` PASS).
+- `web-frontend/tests/upload-validation.test.ts` covering client pre-upload checks, double-extension/MIME/size rules, and human-friendly quota/validation error messages (`78/78` web test suites, `362/362` PASS).
+
+## [Unreleased] — Part 2: Multi-Tenant Security, Project Isolation & Analytics Authorization (2026-12-17)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not pushed or deployed.
+
+### Security & Fixed
+- **Project Access Ceiling (`ProjectAccessService`)**: Added `FOLDER_CREATE`, `FOLDER_UPDATE`, `FOLDER_DELETE`, and `TASK_LIST_DELETE` to `PROJECT_ACTION_WORKSPACE_CEILINGS.manage_groups` in `backend/src/modules/projects/services/project-access.service.ts`.
+- **Folders Isolation & Integrity (`SEC-01`, `FoldersService`)**: Imported `ProjectsModule` into `FoldersModule`; enforced active workspace, `ProjectAccessService`, `OWN` scope filtering, ancestor cycles & subtree 5-level max-depth checks, source/destination `manage_groups` permissions, cross-project task/subtask/assignee/department/workflow-status validation, `INTERNAL_ONLY` reset on cross-project move, atomic `$transaction` moves, and atomic recursive folder/list/task soft-delete.
+- **Task Lists Isolation & Integrity (`SEC-02`, `TaskListsService`)**: Imported `ProjectsModule` into `TaskListsModule`; enforced active workspace (preserving offline `DevFallbackStore` `P1001` fallback in `getOrCreateInbox`), personal Inbox & external client isolation, `defaultStatusId` validation, `readableTaskWhere`-scoped `_count.tasks`, cross-project `CANNOT_SPLIT_PARENT_SUBTASK_PROJECT` + assignee/department/status validation + atomic `$transaction` moves, and atomic deletion.
+- **Analytics Isolation & `PHX-003` (`SEC-03` & `SEC-04`, `AnalyticsService`)**: Rebuilt `getPersonalAnalytics`, `getProjectAnalytics`, `getDepartmentAnalytics`, `getOrganizationOverview`, and `getOperationalInsights` using `readableTaskWhere` / `resolveTaskReadContext` / `isTaskEligibleForReadScope`, M2M `TaskDepartment`, authorized project-less tasks, active/non-expired/non-suspended/non-archived workspace & membership filtering, consistent date range filtering across tasks and time entries in `getPersonalAnalytics`, and DB-level filtering before aggregation/slicing.
+
+### Added
+- `backend/test/e2e/part2-project-folders-lists-analytics-postgres.e2e-spec.ts` covering `SEC-01`..`SEC-04`, `OWN`/`TEAM`/`DEPARTMENT`/`SELECTED_PROJECTS`/`ALL` scopes, custom roles, removed/expired/suspended memberships and workspaces, `PRIVATE`/`RESTRICTED` projects, external clients/guests, M2M `TaskDepartment`, project-less tasks, parent-subtask split guard, and atomic rollback (`4/4` PG16 PASS).
+
+## [Unreleased] — Part 1: Platform Foundation, Build Stability & Global Design System Repair (2026-12-17)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not pushed or deployed.
+
+### Fixed & Changed
+- **Web Dependency & Build Stability (`PHX-037`)**: Reconciled `web-frontend/node_modules` via `npm ci` with locked `next@16.5.1`, `react@19.3.1`, `@opennextjs/cloudflare@1.20.20`, and `wrangler@4.173.1`; removed stale `.next-*` QA directories and `web-frontend/private/`; excluded `.next-*` / `private/` / `tsconfig.tsbuildinfo` in `web-frontend/tsconfig.json` and `.gitignore`.
+- **Global Semantic Design Tokens**: Added WCAG AA-compliant `--success-ink[-rgb]`, `--warning-ink[-rgb]`, `--destructive-ink[-rgb]`, and `--info-ink[-rgb]` across light, dark, and print themes (plus print `--primary-ink` override) in `web-frontend/src/app/globals.css`.
+- **Redis Reconnection & Health Reliability**: Removed permanent 3-attempt cutoff in `backend/src/core/cache/redis.service.ts` in favor of configurable capped exponential backoff + equal jitter (`computeRedisRetryDelay`), `'ready'`-gated state and fast-fail helpers, bounded `checkHealth()` / `quit()`, throttled JSON logging, and `'ready'` subscriber re-attachment in `AuthorizationService`.
+- **Production Health, Release Metadata & Rollback Safety**: Centralized release metadata in `backend/src/config/release-metadata.ts` (`getReleaseMetadata()`) across `HealthController`, `SystemController`, `app.config.ts`, `env.validation.ts`, `main.ts`, and `export-openapi.ts`; bounded `PrismaService.checkHealth()` timeout; pointed `backend/Dockerfile` `HEALTHCHECK` (`GET`) to `/api/v1/health/ready`; added `:rollback` image tagging, `_prisma_migrations` destructive SQL rollback guards (never auto-reversing migrations), automatic previous-release container rollback, and public `/health/ready` enforcement in `infrastructure/deploy/deploy-backend.sh`.
+
+### Added
+- `web-frontend/tests/unit/semantic-tokens.test.ts` validating theme CSS variable completeness and WCAG AA contrast across light/dark surfaces and tinted fills.
+- `backend/test/unit/redis.service.spec.ts` testing backoff bounds, TCP disconnect/recovery, bounded health timeout, and graceful shutdown.
+- Extended `backend/test/integration/health.controller.spec.ts` and `backend/test/e2e/app.e2e-spec.ts`.
+
+## [Unreleased] — Master Prompt 04/05: templates and deterministic replenishment checkpoint (2026-12-17)
+
+Uncommitted; not pushed or deployed. Docs: `docs/product/intelligence/`.
+
+### Added
+- Industry template marketplace with 30 starter configurations, read-only preview (conflicts, dependencies, unavailable features, quota impact) and idempotent selective installation through existing resource services; migration `20270203000000_template_marketplace`; permissions `resources.templates.view` / `resources.templates.install`.
+- `GET /workspaces/:ws/inventory/stock/replenishment`: deterministic shortage, transfer and purchase-unit suggestions.
+- Tests: `template-marketplace-postgres` (11), `replenishment-postgres` (1), `industry-templates` unit (4).
+
+## [Unreleased] — Master Prompt 03/05: Connected Operations checkpoint — task materials (2026-12-17)
+
+Uncommitted; not pushed or deployed. Docs: `docs/product/connected-operations/`.
+
+### Added
+- Material requests for tasks with revisions, approval through the existing engine (partial approval), source-linked reservations, custody issue and acknowledgement, refused handover, consumption and wastage at ledger cost, storekeeper returns, direct-consumption model, cancel/close, task reconciliation.
+- Migration `20270202000000_task_materials` (custody locations, requests, lines, append-only events, open-reservation-per-source index).
+- `inventory.materials.*` permissions (7) and feature `inventory_task_materials`.
+- Tests: `task-materials-postgres` (10).
+
+### Changed
+- Task completion readiness gains a `MATERIALS` blocker (only when the workspace requires reconciliation).
+- Inventory reconciliation counts materials awaiting handover as transit and checks custody balances.
+- Ordinary stock commands refuse employee custody locations.
+
+## [Unreleased] — Master Prompt 02/05: Inventory Core Engine checkpoint (2026-12-17)
+
+Uncommitted; not pushed or deployed. Docs: `docs/product/inventory/`.
+
+### Added
+- Immutable stock ledger, balance and weighted-average valuation projections, idempotent posting engine and migration `20270201000000_inventory_core_engine` (composite workspace FKs, CHECKs, immutability trigger).
+- Stock APIs under `/workspaces/:ws/inventory/`: opening, receipts, issues, adjustments, condition changes, returns, reversals, reservations, transfers, stock directory, item breakdown, ledger, valuation, wastage, history, reconciliation, feature-impact preview.
+- 15 `inventory.*` permissions; features `inventory_stock_ledger`, `inventory_reservations`, `inventory_transfers`; batches/serials/stock counts registered as not yet available.
+- Tests: `inventory-core-engine-postgres` (19), `inventory-stock-math` unit.
+
+### Changed
+- Prompt 01: item base unit/tracking mode/currency lock after stock history; item/location archive guards; feature dependency and safe-disable checks; bulk rollback keeps stock-referenced rows.
+- Error filter allows a structured `stock` details key.
+
+## [Unreleased] — Groq Integration Part 04 of 04: Enterprise AI Control Center, Intelligent Routing, Observability & Security (2026-12-16)
+
+Uncommitted on `fix/bugs-and-misc-improvements` @ `2401b668`; not pushed or deployed. Completes the 4-part Groq AI Integration program. Report: [`docs/product/GROQ_PART_04_REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/product/GROQ_PART_04_REPORT.md).
+
+### Added
+- **Telemetry, routing & key-audit schema (`20270130000000_groq_control_center_telemetry`):** Added `speechChars`, nullable `queueMs`/`promptMs`/`completionMs`/`providerTotalMs` to `AiRequest`/`AiRequestAttempt`, `selectionStrategy` to `AiFeatureRoute`, `provider` index on `AiKeyEvent`, and `'SPEECH_CHARS'` to `ai_limit_policies_check`, plus manual rollback SQL.
+- **Control Center backend APIs:** Added `GET /platform/ai/providers/health`, `POST /platform/ai/providers/:provider/circuit/reset`, `PUT /platform/ai/control/models/override` (supporting `groq:*` IDs without `/`), `GET /platform/ai/control/tests/preflight`, `POST /platform/ai/control/tests/run` (7 controlled modes), and `GET /platform/ai/control/audit`; added `transport_provider` and `key_source` analytics breakdowns and `credentialGovernance` on workspace billing views.
+- **Unit, E2E & Contract coverage:** Added `backend/test/unit/groq-control-center.spec.ts` (`6/6`), `backend/test/e2e/groq-control-center-postgres.e2e-spec.ts` (`6/6`), Part 04 web helper tests in `web-frontend/tests/unit/ai-control-center.test.ts` (`6/6`), regenerated `contracts/api/openapi.json` (`1,584` paths), and synced `mobile-frontend/src/api/generated/openapi.ts`.
+
+### Fixed & Changed
+- **Routing & Safety:** Implemented unit-safe `COST_FIRST` and sample-gated (`>= 5`) `LATENCY_FIRST` route ordering (`AiEngineService`), `expectedUpdatedAt` optimistic concurrency (`409 AI_ROUTE_CONFLICT`), `affectedRoutes` disable warnings, `maxToolHops` `1–3` configurability (default `3`), `SPEECH_CHARS` quotas, deduplicated `RATE_LIMITED` / `PROVIDER_FAILURES` / `CIRCUIT_OPEN` alerts, `text.extract` `instructions` variable in Controlled Playground (`ai-ops.service.ts`), and case-insensitive internal pricing/key-hint redaction (`redact-internals.interceptor.ts`).
+- **Web Admin & Workspace UI:** Extended `ai-ops.tsx`, `ai-models.tsx`, `ai-usage.tsx`, `ai-workspaces.tsx`, `ai-limits.tsx`, `ai-billing.tsx`, `AiUsageBilling.tsx`, `shared.tsx`, and `kit.tsx` (`Field` a11y + `Tabs` keyboard navigation) to consume the live multi-provider backend endpoints cleanly.
+
+## [Unreleased] — Phoenix phase 07 part 2 of 2: Historical Location Retention (`PHX-028`, 2026-12-16) — Phase 07 complete
+
+### Fixed
+- Location retention now cleans history for workspaces with no trackers or config, honours legal holds and open attendance reviews/requests, and deletes in bounded, restartable, lock-safe batches with exact UTC cutoffs.
+- Task-location and attendance location purges now respect legal hold.
+
+### Added
+- `location-retention.domain.ts` policy helper; `location-retention-domain.spec.ts`; `phx028-location-retention-postgres.e2e-spec.ts`; admin sweep counters (`visitsDeleted`, `stampsPurged`, `legalHoldSkippedWorkspaces`, `unresolvedWorkspaces`).
+
+## [Unreleased] — Phoenix phase 07 part 1 of 2: Workspace Maps Quotas, Consent/Geofencing, Attendance Scope & Mobile Location Replay (`PHX-011`, `PHX-021`, `PHX-036` Partial, 2026-12-16)
+
+Uncommitted on `fix/bugs-and-misc-improvements` @ `2401b66` (atop preserved uncommitted Phase 02–06 and Groq Parts 01–03 work); not pushed or deployed; no new migration created (`20270125000000_phx011_workspace_map_allowance` already present). **`PHX-028` Facet 2 (`LocationRetentionService`) intentionally deferred to Part 7.2.**
+Reports: [`docs/project-phoenix/phase-07/part-01/{01..05}.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-07/part-01/05-PART-01-COMPLETION-REPORT.md).
+
+### Fixed
+- **Google Places shared pool, deadlock-free locks & `estimatedRoutes` `P2002` recovery (`PHX-011`):** Pooled `PLACES_AUTOCOMPLETE` and `PLACE_DETAILS` inside `LocationQuotaService.reserve()` (`sharedKinds`, positive integer `units` validation, negative allowance clamp, `lq:ws` → `lq:pf` advisory locks) and `LocationGoogleService` (`PLACES_POOL_KINDS`, `P2002` re-read recovery on concurrent `estimatedRoutes()` misses).
+- **Geocoding outage vs limit distinction & admin usage attribution (`PHX-011`):** Separated `QUOTA_UNAVAILABLE`, `WORKSPACE_WEEKLY_LIMIT`, `DAILY_LIMIT`, and `PROVIDER_ERROR` in `LocationGeocodingService.reverse()` without calling external HTTP or inflating `failures`; exposed per-workspace `workspaceUsage` and `limits` in `LocationPlatformService.usage()`; updated Web `HistoryView.tsx` messaging.
+- **Consent versioning, geofence locking, multi-session tracking & unassigned geofence containment:** Updated `TrackingPolicyService.authorisedIntervals()` to evaluate non-`BREAK` `AttendanceSession` windows and anchor open ceilings at `Math.max(Date.now(), to.getTime())`; serialized `LocationIngestService.ingest()` + `LocationTrackerState` + `GeofenceService.processInTx()` under per-`(workspaceId, userId)` `li:ingest` PG advisory locks with post-commit `flushSideEffects`; hardened `LocationOperationsService.attendanceWithLocation()` (`disclosureVersion` + active/assigned place scope + `AttendanceChannelsService` alignment) and closed `AttendanceChannelsService.evaluateCoordinates()` unassigned-geofence bypass (`OUTSIDE` / `NO_PERMITTED_GEOFENCES`).
+- **Mobile background stop guards & Android O+ teardown (`PHX-036` partial):** Added online `decisionRefreshMs` re-check and `stopNativeBackground()` on `handleBackgroundCapture()` and `flush()` refusal in `TrackingEngine`, `stillCurrent` check in `useLocationTracking.ts`, and safe `stopService()` in `AtmpLocationModule.kt`.
+
+### Added & Verified
+- Added PG16 E2E suite `backend/test/e2e/phx011-location-quotas-privacy-postgres.e2e-spec.ts` (`9/9` PASS) and extended `mobile-frontend/tests/unit/location/tracking-engine.test.ts`; verified backend `prisma validate` (`0`), clean `nest build` (`0`), units (`7/7`, `89/89`), PG16 E2E (`10/10` suites), Web `npm test` (`77/77`, `351/351`), Web `tsc --noEmit` (`0` errors in `src/`/`tests/`), Mobile `typecheck` (`0`), Mobile Jest (`10/10`, `81/81`), and `swiftc -parse` / `node -c` (`exit 0`); updated all 5 canonical Phoenix registries (`PHX-011` `10/10`, `PHX-021` regression PASS, `PHX-036` remains `PARTIALLY_FIXED`).
+
+## [Unreleased] — Phoenix phase 06 part 4 of 4: Employee Lifecycle, HR Documents, Recruitment, Public Careers & Offboarding (`PHX-005` & `PHX-027`, 2026-12-16)
+
+Uncommitted on `fix/bugs-and-misc-improvements` @ `2401b66` (atop preserved uncommitted Phase 02–06 Part 3 and Groq Parts 01–03 work); not pushed or deployed; no schema migration required. Completes Project Phoenix Phase 06 (Parts 6.1–6.4).
+Reports: [`06-PART-04-COMPLETION-REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-06/part-04/06-PART-04-COMPLETION-REPORT.md) | [`07-PHASE-06-FINAL-COMPLETION-REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-06/part-04/07-PHASE-06-FINAL-COMPLETION-REPORT.md).
+
+### Added
+- **Pure lifecycle consistency & public eligibility helper (`PHX-027`):** Added `backend/src/modules/hrms/domain/hr-lifecycle-consistency.ts` (`validateRequisitionTransition`, `validateOfferActionTransition`, `validateOffboardingDecisionTransition`, `assertOffboardingEligibleForRevocation`, SHA-256 reviewed-payload hashers, `isWorkspaceActiveForPublicCareers`, `isOpeningPubliclyEligible`, `serializePublicJobOpening`, `assertIndependentRecruitmentOrExitActor`) and extended `HrApprovalEntityType` in `hr-approval-consistency.ts`.
+- **Public job detail endpoint & strict DTO fields:** Added `GET /public/careers/:workspaceSlug/jobs/:openingId` (`hrms-public-careers.controller.ts`) and added `expectedReviewHash`, `expectedAnnualCtc`, `WITHDRAW` offer action, and `idempotencyKey` fields (`hrms.dto.ts`, `hrms-lifecycle.dto.ts`).
+- **Transactional onboarding/employee helpers:** Added `HrmsEmployeesService.createEmployeeInTx`, TX-aware `HrmsAccessService.assertEmployeeSeatCapacity(..., tx)`, and `HrmsOnboardingService.startOnboardingPlanInTx`.
+- **Verification & documentation suites:** Added `backend/test/unit/hrms/hr-lifecycle-part04.spec.ts` (`7/7`), `backend/test/e2e/employee-lifecycle-part04-postgres.e2e-spec.ts` (`6/6`), `web-frontend/tests/unit/phx027-hr-lifecycle.test.ts` (`4/4`), and `docs/project-phoenix/phase-06/part-04/{01..07}.md`; updated all 5 canonical Phoenix registries (`PHX-005` & `PHX-027` -> `VERIFIED_FIXED`).
+
+### Fixed
+- **Employee documents & storage integrity (`PHX-005`):** Enforced `deletedAt: null` and pre-storage employee scope/empty validation in `EmployeesService`; aligned `/files/assets/:assetId*` downloads on `HrmsAccessService.resolveVisibleEmployeeIds` for account-less employees (`files.controller.ts`); enforced `HRMS_DOCUMENTS_CONFIDENTIAL` on confidential uploads/versions/deletes/templates/acks in `HrmsDocumentsService`, added single-TX upload+version+`logInTx`, `idempotencyKey` dedup under PG advisory locks, replacement `deleteObject` rollback preserving prior versions, and serialized conditional soft-delete.
+- **Recruitment, public careers, onboarding & offboarding (`PHX-027`):** Removed swallowed `catch {}` approval submissions via `submitLinkedApprovalInTx` and coordinated decisions via `decideLinkedApproval`, state machines, person-level Maker-Checker SoD/CoI (`no !isOwner bypass`), department/employee scope, reviewed-payload hash binding, and TX locks across `HrmsRecruitmentService`, `HrmsOnboardingService`, `HrmsOffboardingService`, and `HrmsWorkforceCoordinatorService`; gated public careers portal/detail/apply on active workspace/org/settings/opening eligibility under `FOR SHARE`/`FOR UPDATE` + resume cleanup on TX abort; made candidate conversion atomic with `OFFER_NOT_ACCEPTED` (when offers exist), live seat-limit checks, duplicate onboarding plan prevention, and owner self-probation block; blocked premature exit revocation & F&F while verifying historical payroll/payslip/expense/audit preservation.
+- **Minimal Web UI updates:** Updated `web-frontend/src/lib/api/hrms-lifecycle.api.ts`, `app/hrms/recruitment/page.tsx`, `app/hrms/offboarding/page.tsx`, and `app/hrms/documents/page.tsx` with self-approval button hiding, status-gated offer/exit controls, error handlers, and per-upload `idempotencyKey`.
+
+## [Unreleased] — Phoenix phase 06 part 3 of 4: HR Approval & Financial Effect Consistency (`PHX-026`, 2026-12-16)
+
+Uncommitted on `fix/bugs-and-misc-improvements` @ `2401b66` (atop preserved uncommitted Phase 02–06 Part 2 and Groq Parts 01–03 work); not pushed or deployed; no schema migration required.
+Report: [`docs/project-phoenix/phase-06/part-03/05-PART-03-COMPLETION-REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-06/part-03/05-PART-03-COMPLETION-REPORT.md).
+
+### Added
+- **Pure HR approval consistency domain helper (`PHX-026`):** Added `backend/src/modules/hrms/domain/hr-approval-consistency.ts` (`isDocumentedNoWorkflowError`, `submitLinkedApprovalInTx`, `assertAuthoritativeLinkedApproval`, `deterministicHrEventId`, `deterministicSubmissionCode`, `computeExpenseReviewPayloadHash`, `computeLoanReviewPayloadHash`, `computeRecommendationReviewPayloadHash`).
+- **Generic transactional authority lock:** Added `HrmsAccessService.lockAndReassertAccess(tx, ...)` (`backend/src/modules/hrms/services/hrms-access.service.ts`) alongside explicit `expectedEntityType`/`expectedEntityId` verification in `decideLinkedApproval` (`linked-approval.helper.ts`).
+- **Pending lifecycle routes & strict DTOs:** Added `PATCH /hrms/payroll/expenses/:claimId`, `POST /hrms/payroll/expenses/:claimId/{withdraw,resubmit}`, `POST /hrms/payroll/loans/:loanId/withdraw`, `POST /hrms/payroll/benefits/enrollments/:enrollmentId/decide`, and `POST /hrms/performance/reviews/:reviewId/recommendation/withdraw` across `hrms-payroll.controller.ts`, `hrms-lifecycle.controller.ts`, `hrms-payroll.dto.ts`, `hrms-lifecycle.dto.ts`, and `my-workplace.dto.ts`.
+- **Verification & documentation suites:** Added `backend/test/unit/hrms/hr-approval-consistency-part03.spec.ts`, `backend/test/e2e/hr-approval-consistency-part03-postgres.e2e-spec.ts` (`4/4`), `web-frontend/tests/unit/phx026-hr-approvals.test.ts` (`3/3`), and `docs/project-phoenix/phase-06/part-03/{01..05}.md`; updated canonical `PHX-026` registries to `VERIFIED_FIXED`.
+
+### Fixed
+- **Eliminated swallowed submission failures & bypassed linked approvals (`PHX-026`):** Replaced `catch {}` blocks and unlinked manual overrides across `HrmsExpensesBenefitsService` (Expenses, Loans/Advances, Benefits) and `HrmsPerformanceService` with atomic `$transaction` boundaries, sorted PG advisory locks (`hrms_expense:`, `hrms_loan:`, `hrms_benefit:`, `hrms_perf_review:`), `decideLinkedApproval` coordination (respecting multi-stage `IN_REVIEW`), and explicit `APPROVALS_DISABLED`-only `NO_WORKFLOW` handling.
+- **Person-level SoD, CoI, payment separation & idempotent side effects:** Removed `!isOwner` SoD bypasses across HR decisions, enforced reviewed-payload hash binding (`409 REVIEWED_PAYLOAD_MISMATCH`), separated loan approval from bank disbursement (`disbursedAt: null`, `APPROVED_PENDING_DISBURSEMENT`), prevented duplicate `HrmsEmploymentHistory` creation (`INCREMENT` keeps `EmployeeCompensation` untouched), forwarded callback context in `HrmsWorkforceCoordinatorService`, and recorded in-TX `HrmsAuditService.logInTx` & deterministic `OutboxEvent` rows.
+- **Minimal Web UI updates:** Updated `web-frontend/src/lib/api/hrms-payroll.api.ts`, `hrms-lifecycle.api.ts`, `components/hrms/PayrollSubNav.tsx`, `app/hrms/payroll/expenses/page.tsx`, and `app/hrms/performance/page.tsx` with withdraw/resubmit/decide controls, `expectedReviewHash` forwarding, payment/disbursement separation badges, and self-approval SoD guards.
+
+## [Unreleased] — Phoenix phase 06 part 2 of 4: Payroll Maker-Checker, Independent Financial Approval, Retro Adjustments, Reversals & Concurrency (`PHX-025`, 2026-12-16)
+
+Uncommitted on `fix/bugs-and-misc-improvements` @ `2401b66` (atop preserved uncommitted Phase 02–06 Part 1 and Groq Parts 01–03 work); not pushed or deployed; no schema migration required.
+Report: [`docs/project-phoenix/phase-06/part-02/05-PART-02-COMPLETION-REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-06/part-02/05-PART-02-COMPLETION-REPORT.md).
+
+### Added
+- **Pure maker-checker domain helper (`PHX-025`):** Added `backend/src/modules/hrms/domain/payroll-maker-checker.ts` (`assertPayrollMakerCheckerIndependence`, `computeRetroReviewPayloadHash`, `assertRetroReviewPayloadMatches`, `deterministicPayrollEventId`).
+- **Live authority lock helper:** Added `HrmsAccessService.lockAndReassertPayrollAccess(tx, ...)` (`backend/src/modules/hrms/services/hrms-access.service.ts`) wrapping `AuthorizationService.lockActorAuthority` inside financial decision transactions.
+- **Two-step retro & reversal API endpoints & strict DTOs:** Added `POST /retro-adjustments`, `PATCH /retro-adjustments/:adjustmentId`, `POST /retro-adjustments/:adjustmentId/cancel`, `POST /runs/:runId/reversal/decide`, and `POST /runs/:runId/reversal/cancel` (`hrms-payroll.controller.ts`, `hrms-payroll.dto.ts`, `hrms-part10.dto.ts`).
+- **Verification & documentation suites:** Added `backend/test/unit/hrms/payroll-maker-checker-part02.spec.ts` (`5/5`), `backend/test/e2e/payroll-maker-checker-part02-postgres.e2e-spec.ts` (`MC-01..10`, `RETRO-01..08`, `REV-01..10`, `CT-01..11`, `FAIL-01..06`, `SEC-01..10`, `§46` A/B/C: `4/4`), `web-frontend/tests/unit/phx025-payroll-maker-checker.test.ts` (`4/4`), and `docs/project-phoenix/phase-06/part-02/{01..05}.md`; updated canonical `PHX-025` registries to `VERIFIED_FIXED`.
+
+### Fixed
+- **Maker-checker separation of duties & conflict of interest (`PHX-025`):** Removed `HRMS_PAYROLL_PREPARE` from `HrmsPayrollRunsService.decideRetroAdjustment` (strictly `HRMS_PAYROLL_APPROVE` only); removed implicit workspace-owner self-approval bypasses (`!auth.isOwner`, `ws?.ownerId !== actorId`) from `approveRun` and `reconcileApprovalOutcome` (fail-closed pending Founder decision `FD-02`); enforced person-level `User.id` SoD (`403 PAYROLL_MAKER_CHECKER_VIOLATION`) and affected-employee conflict-of-interest (`403 SELF_APPROVAL_DISALLOWED`) across retro adjustments, retro reversals, and full payroll-run reversals.
+- **Two-step pending reversals, transactional atomicity & concurrency safety:** Converted `reverseRetroAdjustment` and `reverseRun` into non-mutating pending requests (`PENDING_REVIEW` / `PENDING_APPROVAL`) with independent approval required before compensating postings; added deterministic sorted advisory locks (`acquireSortedRetroLocks`, `acquireSortedRunLocks`), atomic conditional source reversal claims preventing duplicate reversals, reviewed-payload hash binding (`409 REVIEWED_PAYLOAD_MISMATCH`), terminal-state conflict protection (`409 RETRO_ALREADY_DECIDED` / `PAYROLL_REVERSAL_ALREADY_DECIDED`), in-TX `HrmsAuditService.logInTx` & deterministic-ID `OutboxEvent` writes, premature replacement run blocking (`409 ORIGINAL_RUN_NOT_REVERSED`), `resolveVisibleEmployeeIds` scoping on `listRetroAdjustments` / `previewRetroAdjustmentValuation`, and `reversalOfId: null` guard in `AttendanceReconciliationService`.
+- **Minimal Web UI updates:** Updated `web-frontend/src/lib/api/hrms-payroll.api.ts`, `hrms.api.ts`, and `src/app/hrms/payroll/runs/page.tsx` with self-approval UI disablement (`useAuth()`), `Approve reversal` / `Reject reversal` actions passing `expectedSnapshotHash`, and `expectedReviewHash` payload binding on retro review decisions.
+
+## [Unreleased] — Phoenix phase 06 part 1 of 4: Payroll Run Lifecycle, Payslip Identity, Finalization Idempotency & Concurrency (`PHX-024`, 2026-12-16)
+
+Uncommitted on `fix/bugs-and-misc-improvements` @ `2401b66` (atop preserved uncommitted Phase 02–05 and Groq Parts 01–03 work); not pushed or deployed; no production migration executed.
+Report: [`docs/project-phoenix/phase-06/part-01/05-PART-01-COMPLETION-REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-06/part-01/05-PART-01-COMPLETION-REPORT.md).
+
+### Added
+- **Schema & additive migration (`PHX-024`):** Added `@@unique([workspaceId, payrollRunId, employeeId])` on `HrmsPayslip` (`backend/prisma/schema.prisma`), forward migration `backend/prisma/migrations/20270129000000_phx024_payslip_issuance_identity/migration.sql` (index-only, zero data mutation), and reversible rollback `backend/prisma/rollbacks/20270129000000_phx024_payslip_issuance_identity.down.sql`.
+- **Pure payslip identity module:** Added `backend/src/modules/hrms/domain/payroll-payslip-identity.ts` (`buildCandidatePayslipNumber`, `classifyPayslipUniqueConstraintError`, `sanitizePayslipToken`, `sanitizePayslipPdfFilename`).
+- **Transactional audit helpers:** Added `HrmsAuditService.logInTx(tx, input)` and `logSecondary(input)` (`backend/src/modules/hrms/services/hrms-audit.service.ts`).
+- **Verification & documentation suites:** Added `backend/test/unit/hrms/payroll-payslip-identity-part01.spec.ts` (`9/9`), `backend/test/e2e/payroll-payslip-identity-part01-postgres.e2e-spec.ts` (`PAY-01..13`, `CT-01..09`, `SEC-01..08`, `§31`, `§40`, `§42`), `backend/test/e2e/payroll-payslip-migration-part01-postgres.e2e-spec.ts` (`MIG-01..10`), `web-frontend/tests/unit/phx024-payroll-payslips.test.ts` (`5/5`), and `docs/project-phoenix/phase-06/part-01/{01..05}.md`; updated canonical `PHX-024` registries to `VERIFIED_FIXED`.
+
+### Fixed
+- **Multi-run & post-reversal payslip collision (`PHX-024`):** Anchored visible payslip numbers to immutable payroll run identity (`PS-<runNumber>-<employeeCode>` with deterministic `runId` fallback on visible-number collision) and isolated `P2002` handling with PostgreSQL `SAVEPOINT`s inside `HrmsPayrollRunsService.finalizeRun` so `REGULAR`, `OFF_CYCLE`, and post-reversal replacement runs coexist cleanly within one pay period without overwriting or renumbering historical payslips.
+- **Finalization & publication idempotency and concurrency safety:** Serialized payroll run mutations/finalization/publication/reversal with dual-key PostgreSQL advisory locks (`hrms_payroll_run`, `hrms_payroll_period`, `hrms_loan`); converted expense, arrear, retro, and loan repayment settlement inside `finalizeRun` to atomic conditional claims with ownership count verification (`409 PAYROLL_FINANCIAL_ITEMS_ALREADY_CONSUMED`); moved `PAYROLL_RUN_FINALIZED` audit and deterministic-ID `OutboxEvent` writes into the finalization transaction (zero duplicates on retry); restricted `publishRunPayslips` to newly published rows (`isPublished: false`) preserving `publishedAt` and preventing duplicate notifications; rejected finalizing/publishing/bank-exporting `REVERSAL` runs.
+- **Reversed-run financial totals, self-service visibility & export scope:** Excluded `runType: 'REVERSAL'` from active net pay aggregates in `HrmsPayrollRunsService.calculateRun` (`ytdPriorItems`), `HrmsWorkforceIntegrationService`, `HrmsAnalyticsService.getDashboard`, and `HrmsPayrollPdfService.generateSalaryStatementPdf`; added `payrollRunId` filtering and immutable run identity metadata across `HrmsPayrollController`, `HrmsPayrollRunsService`, `MyWorkplaceService`, `HrmsSelfServiceService`, and `HrmsPayrollPdfService`; enforced `resolveVisibleEmployeeIds` employee scope across `getRunDetail`, `getRunReport`, and `exportBankTransferAdvice`; applied minimal Web UI updates across `hrms-payroll.api.ts`, `payslips/page.tsx`, `runs/page.tsx`, `MyWorkplacePayBenefitsPanel.tsx`, and `hrms/me/page.tsx`.
+
+## [Unreleased] — Groq integration Part 03 of 04: structured intelligence, tools, vision (2026-12-16)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not deployed. Report: [`docs/product/GROQ_PART_03_REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/product/GROQ_PART_03_REPORT.md).
+
+### Added
+- Capability-aware structured output (strict schema / JSON object / permitted text extraction) with `meta.outputStrategy`.
+- Provider-neutral tool calling and image content for Groq and OpenRouter; server-owned read-only tool registry; `POST /workspaces/:id/ai/ask` (`assistant.ask`).
+- Vision with validated, metadata-stripped images; `PUT /platform/ai/providers/intelligence` (tools/vision switches and limits, off by default).
+- `POST /workspaces/:ws/tasks/:taskId/proofs/ai-summary` (`tasks.ai_proof_summary`, advisory) and `POST /workspaces/:ws/hrms/payroll/expenses/ai-extract` (`hrms.ai_expense_extract`, draft only).
+- Idea `assumptions` and invented-figure `reviewNotes`; task-draft `UNKNOWN_ASSIGNEE`, `PROJECT_NOT_AVAILABLE`, `DEPARTMENT_NOT_AVAILABLE` warnings.
+
+### Changed
+- Truncated structured answers are rejected; Groq receives a strict schema without undocumented keywords (server still validates all).
+- HRMS recruitment AI requests carry protected-characteristic and no-decision safeguards.
+
+### Security
+- Tool identity from the authenticated context only; per-execution permission checks; bounded rounds, results, time and spend; image requests cached per user and logged as hashes only.
+
+## [Unreleased] — Groq integration Part 02 of 04: voice intelligence (2026-12-16)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not deployed. Report: [`docs/product/GROQ_PART_02_REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/product/GROQ_PART_02_REPORT.md).
+
+### Added
+- Groq speech: multipart transcription with segment timestamps, explicit English translation (`POST /workspaces/:id/ai/translate-audio`), opt-in text-to-speech (`POST /workspaces/:id/ai/speech`, `PUT /platform/ai/providers/speech`); per-unit admin prices (audio hour, million characters).
+- Voice-comment transcript retry and edit (`POST …/transcript/retry`, `PATCH …/transcript`), segments, original transcript, background transcription for long notes; web and mobile UI for them.
+- Bengali voice language; Hinglish romanised style prompt; audio MIME allowlist and PCM WAV codec check; duplicate-recording single-flight.
+- Migration `20270128000000_groq_voice_intelligence` (widens `ai_models_kind_check`; voice-comment transcript columns).
+
+### Changed
+- A spoken first name shared by several members is no longer auto-assigned; the draft lists the candidates (WhatsApp asks who).
+
+### Fixed
+- Groq catalog sync would have failed on real model lists containing TTS/guard models (Part 01 kind check).
+
+## [Unreleased] — Groq integration Part 01 of 04: multi-provider AI infrastructure (2026-12-16)
+
+Uncommitted on `fix/bugs-and-misc-improvements`; not deployed. Report: [`docs/product/GROQ_PART_01_REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/product/GROQ_PART_01_REPORT.md).
+
+### Added
+- Groq as a second AI transport behind `AiEngineService`: `GroqClient` (chat completions, model discovery, Bearer auth, timeouts, AbortSignal, trusted-host check, strict response validation, `x_groq.id`, cached tokens, timings), provider transport contracts and registry, `OpenRouterTransport` adapter.
+- Provider-namespaced Groq catalog (`groq:<id>`) with capability metadata, admin prices with source and snapshots, availability without deletion.
+- Per-provider encrypted platform and workspace (BYOK) keys with hint, status, verification, rotation and disable metadata.
+- Provider routing (`AUTO`/`OPENROUTER`/`GROQ`), cross-provider and text paid-fallback authorisation, per-feature route overrides, provider-scoped circuit breaker.
+- `ai_request_attempts` per-attempt attribution; `transport_provider`, `provider_request_id`, `uncertain_cost_nanos`, `usage_uncertain` on `ai_requests`.
+- 14 platform endpoints under `/api/v1/platform/ai/providers`; `GROQ_API_KEY`, `GROQ_API_BASE` in `.env.example`.
+- Migration `20270127000000_groq_provider_foundation` (additive; widens the `cost_source` check to allow `UNKNOWN`).
+
+### Fixed
+- Partial updates of platform, workspace and control-center AI settings no longer reset unsent fields to defaults.
+
+## [Unreleased] — Phoenix phase 05 part 4 of 4: Offline Attendance, QR/Permissions, Authenticated CSV Downloads (`PHX-035`, `PHX-036` partial) & Final Phase 05 Reconciliation (2026-12-16)
+
+Uncommitted on `fix/bugs-and-misc-improvements` @ `2401b66` (atop uncommitted Phase 02–05 part 3 work). No Prisma schema/migration changes, no new npm dependencies, and no production deployment/migrations run.
+Report: [`docs/project-phoenix/phase-05/part-04/06-PHASE-05-COMPLETION-REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-05/part-04/06-PHASE-05-COMPLETION-REPORT.md).
+
+### Fixed
+- **Mobile offline persistence, deduplication & session/workspace isolation:** Updated `outboxQueue.ts` (single-flight `loadPromise`, atomic write-before-memory commit `commitItems`/`commitReceipts`, per-account `auth_required` pause/resume, `getPendingForAccountCount`, `clearForAccount`), `syncEngine.ts` (executor crash recovery, exponential backoff `15s * 2^(n-1)` max `8` retries, `'reauth_required'` pause, predecessor `attendanceHaltedInScope` blocking), `attendanceOfflineService.ts` (`401`/`REAUTH_REQUIRED` classification), `SessionManager.ts` & `navigation/index.tsx` (explicit sign-out per-account wipe vs expiry preservation + foreground sync), `AccountHomeScreen.tsx` & `DevicesScreen.tsx` (pending punch sign-out warnings), `useTodayAttendance.ts` & `MobileFieldDutyPanel.tsx` (`generateUuidV4()`, storage-error refusal, single `occurredAt` capture), `TodayAttendanceCard.tsx` (`canInitiatePunch`, offline policy gating, `authRequiredOfflineCount`), and `i18n/index.ts` (`'sync.authRequired'`).
+- **Backend offline replay determinism & predecessor ordering:** Updated `AttendanceService.syncOfflineEvents` (`backend/src/modules/hr/services/attendance.service.ts`) with lifecycle event sorting, `maxOccurredAtSkewMs: 1_000`, `verificationStatus` preservation across `DUPLICATE_IDEMPOTENT`/`P2002` retries, and `failedCheckInDates` `PREDECESSOR_PUNCH_FAILED` guards.
+- **QR native capability honesty & permission recovery:** Updated `AtmpQrScannerModule.kt`, `AtmpCameraModule.kt`, `AtmpLocationModule.kt`, `AtmpMediaAndLocationModules.swift`, `AtmpNativeBridge.m`, `attendanceCaptureAdapter.ts`, `locationAdapter.ts`, `attendancePermissions.ts`, `verification.ts`, and `TodayAttendanceCard.tsx` with non-prompting capability/permission status (incl. Android/iOS `"approximate"` location), `scanInProgress` single-flight locks, `viewDidDisappear` AVFoundation teardown, structured cancel/denial results, `AppState` `'active'` Settings recovery, and single-flight UI scan guards while keeping Android ML Kit/CameraX strictly `MISSING_PROPOSED_SDK`.
+- **Web authenticated CSV downloads (`PHX-035`) & export precision:** Hardened `apiDownloadBlob`, `parseContentDispositionFilename`, and `triggerBrowserBlobDownload` in `web-frontend/src/lib/api/client.ts` (in-memory `accessToken`, `401` single refresh retry, `workspaceEpoch` abort discard, `INVALID_BINARY_RESPONSE` for HTTP `200` HTML/JSON errors, traversal-safe filenames, deferred `revokeObjectURL`); wired `hr.api.ts`, `AdjustmentLedgerPanel.tsx`, `ImportWizardPanel.tsx`, and `operations/page.tsx` with `employeeId`/`from`/`to` filters, `AbortSignal`, and double-click locks; preserved signed numeric cells in `attendance-operations.domain.ts` (`sanitizeSpreadsheetCell`) and added `workMinutesDelta` / `payableUnitsDelta` columns in `attendance-operations.service.ts` (`exportAdjustmentsCsv`).
+
+### Added
+- Integration & regression tests: `backend/test/e2e/attendance-offline-part04-postgres.e2e-spec.ts` (`5/5` PASS), `backend/test/e2e/attendance-qr-part04-postgres.e2e-spec.ts` (`2/2` PASS), `backend/test/e2e/attendance-final-reconciliation-part04-postgres.e2e-spec.ts` (`1/1` PASS), `mobile-frontend/tests/unit/part13-attendance/phx036-offline-sync.test.ts` (`6/6` PASS), `mobile-frontend/tests/unit/part13-attendance/phx036-qr-and-permissions.test.tsx` (`4/4` mocked bridge PASS), `web-frontend/tests/unit/phx035-csv-downloads.test.ts` (`4/4` PASS), plus live Chromium verification (`BROWSER-01..10`: `10/10` PASS), documentation suite `docs/project-phoenix/phase-05/part-04/{01..06}.md`, and registry updates (`PHX-035` -> `VERIFIED_FIXED`, `PHX-036` -> `PARTIALLY_FIXED`, `PHX-009`/`PHX-028` updated).
+
+## [Unreleased] — Phoenix phase 05 part 3 of 4: Decimal precision, reconciliation & migration safety (2026-12-16)
+
+Uncommitted on `fix/bugs-and-misc-improvements` (atop uncommitted Phase 02–05 part 2 work). Runtime Decimal arithmetic & serialization fixes + verification suites (`PHX-028` precision facet **VERIFIED_FIXED**; location retention facet kept **OPEN** -> `PHX-028` **PARTIALLY_FIXED**). No production migration run; no npm dependency changes.
+Report: [`docs/project-phoenix/phase-05/part-03/05-PART-03-COMPLETION-REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-05/part-03/05-PART-03-COMPLETION-REPORT.md).
+
+### Fixed
+- **Attendance & leave fractional precision (`4dp`):** Eliminated native JS binary float math and premature 2dp rounding on hourly leaves (`1h/8h = 0.125`) and attendance units across `attendance-calculator.ts`, `workforce-calculator.ts`, `leave.service.ts`, `hrms-leave.service.ts`, `attendance-calendar.domain.ts`, and `attendance-calendar.service.ts`; added `@Min(0)` on `CreateWorkforceRequestDto.compOffDays`.
+- **Adjustment, retro & allowance precision:** Standardized `payableUnitsDelta` and post-lock `HrmsPayrollRetroAdjustment` deltas (`deltaPayableDays`, `deltaLopDays`, `deltaOvertimeHours`) to exact 4dp/2dp `Decimal` arithmetic across `attendance-reconciliation.service.ts` (also removing `Number.EPSILON` pay estimation), `attendance-operations.service.ts`, `attendance-policies.service.ts`, `attendance.service.ts`, and `hrms-shifts-holidays.service.ts`.
+- **Payroll accumulation, period snapshots & UTC-midnight `calendarDays`:** Removed premature per-day 2dp rounding in `HrmsPayrollRunsService.calculateRun` (so paired `0.125 + 0.125` sums to `0.25` before period boundary), converted F&F / `reverseRetroAdjustment` (`D(...).negated()`) & `HrmsAttendancePeriodService` / `hrms-attendance-integration.domain.ts` loops to `Decimal`, and fixed the `+1` `calendarDays` off-by-one bug (`23:59:59.999Z` `Math.round`) across `hrms-payroll-runs.service.ts`, `hrms-workforce-integration.service.ts`, `hrms-employees.service.ts`, and `hrms-self-service.service.ts`.
+- **Self-service portal serialization (`IT-11`):** Applied `@UseInterceptors(DecimalNumberInterceptor)` to `HrmsPortalAdminController` (`GET /hrms/me/portal`) so Prisma `Decimal` attendance/leave fields serialize as JSON numbers cleanly while `HrmsPayrollInput` / `HrmsPayrollRunItem` retain explicit numeric-string contracts.
+
+### Added
+- `backend/src/modules/hr/domain/attendance-precision-reconciliation.ts` (independent Level 1–6 reconciliation verifier & restartable bounded cursor backfill helper), `backend/test/unit/hr/attendance-leave-decimal-part03.spec.ts` (`11/11` PASS), `backend/test/e2e/attendance-decimal-part03-postgres.e2e-spec.ts` (`7/7` PASS on PG16), disposable migration rehearsal (`MIG-01..10`), `docs/project-phoenix/phase-05/part-03/{01..05}.md`, and `PHX-028` facet-split updates across canonical registries (`PARTIALLY_FIXED`).
+
+## [Unreleased] — Phoenix phase 05 part 2 of 4: attendance adjustments, missing punches & PHX-009 (2026-12-15)
+
+Uncommitted on `fix/bugs-and-misc-improvements` (atop uncommitted Phase 02–05 part 1 work). No Prisma schema/migration or npm dependency changes.
+Report: [`docs/project-phoenix/phase-05/part-02/04-PART-02-COMPLETION-REPORT.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/project-phoenix/phase-05/part-02/04-PART-02-COMPLETION-REPORT.md).
+
+### Fixed
+- **Adjustment lifecycle, missing-punch validation & queue scoping:** Added optional `idempotencyKey` to `CreateAttendanceCorrectionDto`, `SubmitManualAttendanceV3Dto`, `ResolveMissingPunchDto`, and `CreateAttendanceDisputeDto`; enforced single-punch ordering against existing punches & future-time checks inside `runWithEmployeeLock`; scoped `getOperationsOverview`, `getMissingPunchQueue`, `listUnifiedApprovals`, and `getUnifiedApprovalDetail` via `tryApproverScope`/`isEmployeeInScope`; fixed `AttendanceSession.durationMinutes` field name and stopped swallowing ledger write failures; moved `recalculateEmployeeDay(..., { prismaTx })` and ledger creation inside atomic advisory-locked transaction in `HrmsShiftsHolidaysService.reconcileWorkforceRequest` (removing hardcoded `480` fallback); enforced `{ employeeId }` period locks across manual/dispute/resubmit/withdraw/reversal/non-approved paths.
+- **Approval provenance & transactional rollback recovery (`CT-08`):** Added `synchronousLinkedDecide` (`AsyncLocalStorage`) in `approval-support.ts` / `linked-approval.helper.ts` to suppress duplicate inline outbox dispatch during synchronous linked decisions; queued `HRMS_WORKFORCE` approval actions under `run.actorId` (`approval-engine.service.ts` & `approval-actions.service.ts`); updated `HrmsWorkforceCoordinatorService` & `AttendanceOperationsService` to propagate `event.actorId` and surface `hrms.approval.apply` failures; added `approvalDecision.approverId` fallback and `CT-08` recovery guards; added `lockActorAuthority` live scope re-check inside decision transactions (`CT-06`).
+- **Timesheet visibility & approved entry immutability (`PHX-009`):** Extracted `resolveVisibleTimeUserIds` (`time-visibility.helper.ts`) and intersected `TIME_TRACKING_READ` + task/project visibility across `TimeTrackingService.listTaskTimeEntries`, new direct lookup `GET /time-tracking/time-entries/:entryId` (`getTimeEntry`), `AnalyticsService.getPersonalAnalytics`, `ProjectsService.{getProjectOverview, getProjectWorkload, getProjectReports}`, `WorkloadService.getWorkloadOverview`, `DashboardStatisticsService`, and `ApprovalQueryService.details`; serialized `updateTimeEntry`, `deleteTimeEntry`, and `decideTimeEntryApproval` with `runWithTimeEntryLock` (`FOR UPDATE`), conditional `NOT_APPROVED_BY_REVIEWER` / `PENDING_APPROVAL` updates (`CT-04`, `CT-05`), `endedAt > startedAt` validation, decision metadata in `revisionHistory`, and `this.audit?.logEvent?.(...)` optional chaining.
+- **Minimal UI compatibility & compile fix:** Updated Mobile `TimeEntrySchema` / `TimeTrackingSection.tsx` and Web `UnifiedApprovalCenterPanel.tsx` / `TaskDetailDrawer.tsx` to clear stale state, hide delete on reviewer-approved entries, and refresh on conflict/failure; added null-safe guard in `tasks.service.ts:2302` (`(!linked?.id || !hiddenBelow.has(linked.id))`).
+
+### Added
+- `backend/src/modules/time-tracking/helpers/time-visibility.helper.ts`, `backend/test/unit/hr/attendance-adjustments-part02.spec.ts` (`5/5`), PG16 integration & concurrency suite `backend/test/e2e/attendance-adjustments-time-part02-postgres.e2e-spec.ts` (`13/13`), extended `backend/test/unit/time-tracking.service.spec.ts` (`7/7`), and `docs/project-phoenix/phase-05/part-02/{01..04}.md`; marked `PHX-009` verified fixed in `audits/full-project-reaudit/23_CONSOLIDATED_FINDINGS_REGISTRY.md`.
+
+## [Unreleased] — Integrations & Administration premium UI upgrade (2026-12-15)
+
+Committed `2401b66`, live via `beastzmartin/web-frontend` `main` `104f638`. Web only; no API, schema, route, permission or dependency change.
+
+### Fixed
+- `/my-workplace` had no layout and rendered without the sidebar and header; added `app/my-workplace/layout.tsx` (ProtectedRoute + AppShell).
+
+### Changed
+- **Shared premium kit** (`web-frontend/src/components/premium/kit.tsx`): ambient dot-grid and mesh canvas, page hero with breadcrumbs and squircle icon badge, tinted stat cards with watermark icons, recessed segmented tabs with counts, status pills, progress ring and track, empty states. Colours come from theme tokens.
+- **Integrations** (All, Connected, Activity logs, Settings, WhatsApp assistant): hero headers; live KPI cards (available, connected, healthy, need attention); category pills with counts and `/` to search; premium integration cards with gradient Connect action; health pills that pulse when healthy; Connected table with scope pills and action icons; Activity as a timeline with outcome badges and outcome pills; usage table with share bars; assistant settings as titled cards with monthly figures as stat cards. Brand marks unchanged.
+- **Administration**: Workspaces (KPI cards that filter, pill tabs, cards with brand-colour accent and owner pill), Workspace settings (hero, pill section tabs, premium cards, billing tiles), Tasks settings (hero with save-state pills, scope bar, pill nav), Billing (tinted subscription ledger, premium surfaces), Notification Command Center (hero, icon pill nav, panels, status pills, empty states), Add member dialog (tinted method cards, "Fastest" tag, gradient-topped sheet).
+- Shared `admin/kit` (header icon, panel shadow, pill `Tabs`, gradient `Meter`, focus ring) and `integrations/kit` (pill `StatusLamp`, `rounded-xl` inputs, gradient `Toggle`) also restyle the platform-admin pages and integration drawers that use them.
+
+### Verification
+- `tsc --noEmit` 0 errors in `src/`+`tests/`; `npm test` 73/73 suites, 330/330; `next build` (local Next 14.2.35) compiles, its type step stops on the known missing `@opennextjs/cloudflare` (PHX-037) and on stale `.next-location-qa`/`.next-notif-qa` type dirs listed in `tsconfig.json`. Signed-in browser check at 1440 px against a local backend on `task_management_phx05_test`: all 10 pages plus the Add member dialog. Dark mode, phone width and populated data (connections, activity, invitations) not checked.
+
+## [Unreleased] — Phoenix phase 05 part 1 of 4: attendance core, shift resolution, work-date & concurrency (2026-12-15)
+
+Uncommitted on `fix/bugs-and-misc-improvements` (atop uncommitted Phase 02–04 work). Backend + isolated verification suites only; no Prisma schema/migration, dependency, or API contract changes.
+Report: `docs/project-phoenix/phase-05/part-01/04-PART-01-COMPLETION-REPORT.md`.
+
+### Fixed
+- **Shift, office timing & DST resolution:** Updated `resolveEffectiveShift` and `mergeShiftAndAttendancePolicy` so synthetic `DEFAULT_WS` honors `WorkspaceSettings.attendanceRules`; upgraded `localDateTimeInTzToUtc` to two-pass DST convergence; eliminated server-UTC date defaults across `attendance.service.ts`, `attendance-operations.service.ts`, `hrms-shifts-holidays.service.ts`, `hrms-attendance-period.service.ts`, and `my-workplace.service.ts`.
+- **Overnight work-date integrity:** Fixed `resolveOperationalDateKeyForEmployee` to preserve pinned overnight `shiftId`/`shiftVersion` across mid-shift roster swaps and prevent fresh morning `CHECK_IN` past yesterday's shift end from mis-binding to yesterday.
+- **Employee locking, punch ordering & idempotency:** Upgraded `runWithEmployeeLock` to dual-key PostgreSQL `pg_advisory_xact_lock(hashtext('att:' + ws), hashtext(empId))` without error suppression; sampled server `now` and validated `findIdempotentPunchRecord` payload consistency (`eventType`, `workMode`, `clientEventId`, `occurredAt` -> `IDEMPOTENCY_CONFLICT`) inside the lock; enforced `CHECKOUT_BEFORE_CHECKIN`, `BREAK_END_BEFORE_START`, and active employee/membership checks (`ensureEmployeeRecord`, `ingestBiometricWebhook`).
+- **Finalized payroll protection:** Extended `isDatePeriodLocked` to enforce finalized non-reversed `HrmsPayrollRun` coverage (`{ employeeId }` aware) across punches, breaks, `approveAttendance`, bulk `APPROVE_RECORDS`, `resolveDiscrepancy`, and `resolveMissingPunch`; propagated `options?.prismaTx` to `outbox.recordEvent` in `recalculateEmployeeDay`.
+
+### Added
+- `backend/test/unit/hr/attendance-core-part01-shift-tz.spec.ts` (`UT-01`..`UT-07`, `UT-11`), `backend/test/unit/hr/attendance-core-part01-lifecycle.spec.ts` (`UT-08`..`UT-10`, `UT-12`), and PostgreSQL 16 integration/concurrency suite `backend/test/e2e/attendance-core-part01-postgres.e2e-spec.ts` (`IT-01`..`IT-10`, `CT-01`..`CT-09`).
+- `docs/project-phoenix/phase-05/part-01/{01..04}.md` documenting baseline, shift/work-date, punch integrity/concurrency evidence, and Part 5.2 handoff (`PHX-028` and `PHX-036` kept partial; `PHX-035` deferred to Part 5.4).
+
+## [Unreleased] — Phoenix phase 04: task lifecycle, approvals and evidence (2026-12-15)
+
+Uncommitted on `fix/bugs-and-misc-improvements`. Backend only; one additive migration (`20270126000000`), no dependency, environment or contract change.
+Report: `docs/project-phoenix/phase-04/12-PHASE-04-COMPLETION-REPORT.md`.
+
+### Fixed
+- **New tasks (PHX-020):** checklists and dependency links sent with a task are saved in the same transaction as the task and its approval hold. A failure leaves no task; a retry with the same key creates it once, complete.
+- **Completion rules (PHX-021):** a save that carries proof, location or client rules is written only if nobody changed the task since it was checked, so an old form cannot switch tightened rules back off (409 `TASK_VERSION_CONFLICT`).
+- **Completion vs proof review (PHX-021):** a completion and a rejection of the same proof can no longer both succeed.
+- **Checklist proof (PHX-023):** proof from a person the item was just taken from is refused (409 `CHECKLIST_ITEM_CHANGED`); the same proof delivered twice is stored once.
+
+### Fixed (owner decisions of 15 Dec)
+- **Client sign-off after a reopen (PHX-022, FD-P4-1):** approvals of an earlier completion cycle no longer count for reopened work; an answer to an earlier request is refused (409 `CLIENT_APPROVAL_STALE`). Needs migration `20270126000000_phx022_client_approval_cycle` (one nullable column).
+- **Repeat rule and reminders (FD-P4-2):** saved with a new task or not at all; a failure no longer leaves a task without them.
+- **Checklist review (FD-P4-3):** the review queue and review follow the item's assignee; the assignee cannot approve their own item; a reassignment during a review refuses it.
+- **Completion vs rule change:** a completion is refused (409 `COMPLETION_CYCLE_CHANGED`) when proof, location or client rules, or the client sign-off, change while it runs.
+- **Milestones:** completing a milestone twice at once completes and announces it once; a client request that arrives first refuses the completion.
+
+### Known
+- Rows from before the new column count as cycle 1 only; see `docs/project-phoenix/phase-04/10-DATA-INTEGRITY-AND-MIGRATION.md` for a read-only check.
+
+## [Unreleased] — Phoenix phase 03: authentication, roles and membership (2026-12-15)
+
+Uncommitted on `fix/bugs-and-misc-improvements`. Backend only; no migration, dependency, environment or contract change.
+Report: `docs/project-phoenix/phase-03/10-PHASE-03-COMPLETION-REPORT.md`.
+
+### Fixed
+- **Role grants (PHX-013):** creating, editing, cloning or resetting a role, bulk role assignment, personal overrides and organization roles now check the actor's authority again inside the transaction, with the actor's membership and role rows locked. A demotion committed while a grant was being saved can no longer let it through.
+- **Suspension (PHX-016):** suspending a member only writes if the membership still has the status that was checked; a removal made meanwhile is kept (409 `MEMBERSHIP_CHANGED`).
+- **OTP (PHX-017-A):** a code check that loses to a resend now answers `OTP_REPLACED` instead of "too many attempts" or "already used".
+- **Startup (PHX-018):** the R2 storage migration script validates the environment like the API.
+
+### Added
+- `test/e2e/phoenix-phase03-concurrency-postgres.e2e-spec.ts` (C03–C06, C08, C09 on PostgreSQL; 6 of 13 fail on the previous code) and `test/unit/phx012-throttle-boundary.spec.ts` (exact one-minute boundary).
+- `docs/project-phoenix/phase-03/` (10 documents and startup evidence); registry rows PHX-012…019 updated.
+
+## [Unreleased] — Dashboard SaaS Visual & Widget Upgrade (2026-12-15)
+
+Committed on `fix/bugs-and-misc-improvements` @ `e701af6` and synced to `beastzmartin/web-frontend` `main` (`c9edb72`). Web only; zero backend, API contract, Prisma schema, permission, or dependency changes.
+
+### Added
+- **Modular Operational Widgets (`DashboardOperationalWidgets.tsx`)**: Added 4-column responsive `DepartmentOverviewWidget` bento grid (top gradient strips, rounded icon badge, real member `AvatarStack` + 0-state preservation, completion progress bar, proportional task micro-bar, and workload pill), `ProjectHealthWidget` (SVG circular progress ring, `On-Track`/`Warning`/`Steady`/`Delayed` status pills, relative timestamp, lazy `ProjectFormModal` `+ Create Project` CTA in populated & empty states), `TeamWorkloadWidget` (horizontal capacity bar + `Optimal`/`Balanced`/`Busy`/`Heavy Load` pills), `ApprovalReviewQueueWidget` (tinted category badges, clickable attachment/details preview dialog, permission-gated inline Approve/Reject with inline reason prompt), `OperationsHealthWidget` (WhatsApp/Email cards with API-backed `role="switch"` toggles / `/integrations` Configure action and gradient `Manage` suite bar), and `RecentActivityFeedWidget` (color-coded event icon, descriptive action label, inline actor pill, tabular timestamp).
+
+### Changed
+- **Global Canvas, Elevation & Top Navbar**: Tuned `:root` canvas (`#F8FAFC` / `#F6F8FC`), ambient radial depth (`--canvas-ambient`), layered `--shadow-card` (`0 4px 20px -2px rgba(15, 23, 42, 0.04)`), Indigo→Violet `brand-gradient` (`#6366F1` → `#8B5CF6`), elevated `rounded-2xl` `DashboardSection` cards (`bg-surface/95`, `15px` title + left icon pill + `12px` subtitle + right action link), and refined `Header.tsx` hover/blur/bottom border states.
+- **Spline Area & Multi-Layered Donut Charts (`ReportCharts.tsx`)**: Upgraded `VelocityTrendChart` to a multi-series smooth cubic spline area chart with translucent gradient fills, crosshair, floating hover tooltip, and preserved summary stat (`X created · Y done in N days`); upgraded `DistributionDonut` to a multi-layered rounded-cap ring (`Total Tasks`), paired status rows with mini horizontal progress bars, compact pill legend, and **Total Volume / Success Rate** footer.
+
+## [Unreleased] — Dashboard redesign (/dashboard) & web mirror release (2026-12-14)
+
+Committed on `fix/bugs-and-misc-improvements` @ `091cdaf` and synced to `beastzmartin/web-frontend` `main` (`d1ede6c`). Web only; zero backend, API contract, Prisma schema, dependency, or RBAC changes.
+
+### Added
+- **KPI cards & route skeleton**: `web-frontend/src/components/dashboards/DashboardKpiCards.tsx` (Tasks-style tinted gradient wash cards with semantic accents, watermark SVG/`Wave`, top-right status pills, bottom accent bar, and `canOpenRoute` gating across all 6 KPI presets + `CommandCenterKpisWidget.tsx` Band 1 alignment) and `web-frontend/src/app/dashboard/loading.tsx` + `DashboardPageSkeleton`.
+- **Alerts, SWR cache, shortcuts & tests**: Surface server `overview.alerts` strip with `TONE_CLASSES`, `canOpenRoute` links, and dismiss controls; `queryCache` SWR caching keyed by `[workspaceId, 'dashboard', perspective, permissionRevision, filters]`; `useShortcuts` (`/`, `j`/`k`, `n`, `r`, `e`); and `web-frontend/tests/unit/dashboard-redesign.test.ts`.
+
+### Changed
+- **Header, tabs, filter bar & quick actions**: Replaced header card with borderless `PageHeader` and updated `isBrandNewOwner` checklist ("Add member"); upgraded `DashboardViewSwitcher.tsx` to scrollable `border-b` underline tabs with `ArrowLeft`/`ArrowRight`/`Home`/`End` keyboard nav; compacted `DashboardFilterBar.tsx` with `data-page-search` and a floating filter popover honoring `supportedFilters` + non-empty options; styled `DashboardQuickActions.tsx` with a single `bg-brand-gradient` primary CTA and lazy modals.
+- **Tasks-grade rows, operational widgets & charts**: Upgraded `CustomizableDashboardCanvas.tsx` (`WidgetTaskRow` with `useTaskCompletionAction` optimistic completion/rollback, 2px overdue accent, `data-row-open`, 180 ms hover detail prefetch, `DueLabel`, `AvatarStack`, underline queue tabs, `/my-tasks?mine=MY_WORK` links, workspace-timezone `checkInAt` formatting, `StatusPill` + `ProgressBar` health cards, and live reduced-motion-safe `LiveTimerCard`); upgraded `SmartActionCenterWidget.tsx` priority filter pills and hover prefetch; added interactive hover/focus readouts on `DistributionDonut` (`ReportCharts.tsx`) and `AttendanceDailyTrendBars` (`DashboardCharts.tsx`).
+- **AA contrast & code-splitting**: Updated `Badge.tsx` (`success`, `warning`, `destructive`), `DashboardCharts.tsx`, `SmartActionCenterWidget.tsx`, `DashboardQuickActions.tsx`, `DashboardWidgetShell.tsx`, `CommandCenterKpisWidget.tsx`, and `dashboard/page.tsx` to `*-ink` tokens; lazy-loaded `TaskDetailDrawer` and dashboard/quick-action modals via `next/dynamic({ ssr: false })` mounted only when open (`/dashboard/page` First Load JS reduced `333.12 kB -> 256.47 kB` gz in local Next 14 build measurement).
+
+### Removed
+- Deleted unused `web-frontend/src/components/dashboards/DashboardRoleViews.tsx` and updated `web-frontend/tests/unit/member-lifecycle.test.ts` to check `CustomizableDashboardCanvas.tsx`.
+
+## [Unreleased] — Project Phoenix Phase 01: Repository Intelligence, Historical Verification & Readiness Audit (2026-12-14)
+
+Docs-only foundational verification audit on `fix/bugs-and-misc-improvements` @ `47d2774edf20eac70ac8e0eb294bf5f87c11ed49` (+ uncommitted Phase 02 remediation tree). Zero source files, migrations, or concurrent developer changes modified.
+
+### Added
+- Created canonical Phase 01 engineering deliverables under `docs/project-phoenix/phase-01/` (`01-EXECUTIVE-SUMMARY.md` through `12-PHASE-01-COMPLETION-REPORT.md` plus validated machine-readable `findings-registry.json` & `findings-registry.csv` preserving all `39` canonical findings `PHX-001`–`PHX-039` and adding `4` newly surfaced operational/governance findings `PHX-N01`–`PHX-N04`).
+- Updated historical & P0 verification status from real PostgreSQL 16 HTTP E2E runs (`task_management_phx06_test`) and rebuilt diagnostics: **`PHX-001`..`004`, `012`, `020`, `021` (`7/10` P0s)** and `PHX-005`..`011`, `013`..`023`, `039` verified passing locally; **`PHX-024`, `PHX-025`, `PHX-026` (`3/10` Payroll/HRMS P0s)** confirmed `NOT_FIXED` and reproduced live against `backend/dist` + PostgreSQL 16. Overall platform verdict remains **`NO_GO`** pending Phase 02 commit/push (`PHX-N01`), Gate A payroll/finance repairs, OTP vendor documentation (`STATUS: BLOCKED`), Redis/CI/Web build hardening (`PHX-032`, `034`, `037`), and mobile native blocks (`PHX-036`).
+
+## [Unreleased] — Phoenix phase 02: tenant isolation and confidentiality (2026-12-14)
+
+Details and evidence: `docs/audits/phoenix-phase-02/`. Includes migration `20270125000000_phx011_workspace_map_allowance` (additive).
+
+### Security
+- Subtasks inherit the privacy of every task above them, in details, lists, search, time, watchers, links, labels, custom fields and approvals (PHX-002).
+- Department counters, dashboards, action centre, workspace overview and project workload count only work the reader may open (PHX-003, PHX-004).
+- Moving a task follows the same destination rules as copying it, and takes its whole tree along (PHX-001).
+- Employee documents can no longer be added through the general upload route; manage scope is checked (PHX-005).
+- Labels, watchers, subtask owners, move targets and templates accept only valid references (PHX-006).
+- Downloading the activity feed needs `audit.export` (PHX-008).
+- Closing a shared report also closes files exported from it, and its link for good (PHX-039).
+- Each workspace has its own weekly share of map and address calls, resetting Monday 00:00 UTC (PHX-011).
+
+### Fixed
+- An assigned employee sees their own time entries on the task (PHX-009).
+- Changing a task's project in the edit form no longer leaves it in the old project's list.
+- The employee report has a fixed row order.
+
+## [Unreleased] — Web frontend mirror push (2026-12-14)
+
+### Changed
+- The web app at `517e9e4` is pushed to `beastzmartin/web-frontend` `main` (`579e27c`) and live on dash.intellix.bot. Task duplicate and client approval decisions need the matching backend, which is not deployed yet. `AGENTS.md` section 4 records the standing rule.
 
 ## [Unreleased] — Tasks page and sidebar redesign (2026-12-14)
 

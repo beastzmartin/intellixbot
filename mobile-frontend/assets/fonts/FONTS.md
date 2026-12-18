@@ -1,36 +1,22 @@
-# Required Font Files
+# Fonts
 
-Download the following font files and place them in this directory (`assets/fonts/`).
-Then run `npx react-native-asset` from `mobile-frontend/` to link them.
+The app bundles **no font files**. `src/design/typography.ts` uses the platform system faces:
 
-## IBM Plex Sans (interface text)
+| Role | iOS | Android | Web preview |
+| --- | --- | --- | --- |
+| Interface text | San Francisco (`System`) | Roboto (`sans-serif`, `sans-serif-medium`) | Inter → system UI stack |
+| Identifiers, changing numbers | Menlo | `monospace` | JetBrains Mono → system monospace |
 
-Download from: https://github.com/IBM/plex/releases
+Why: this folder used to ask for IBM Plex Sans and JetBrains Mono `.ttf` files that were never added,
+so every text style named a font that did not exist (iOS logged a warning and fell back; Android fell
+back silently). System faces need no licence review, add no bundle weight, follow the person's
+accessibility text settings, and render Hindi (Devanagari) and Bengali through the OS fallback fonts
+(Noto on Android, Kohinoor on iOS).
 
-Required files:
-- `IBMPlexSans-Regular.ttf`
-- `IBMPlexSans-Medium.ttf`
-- `IBMPlexSans-SemiBold.ttf`
-- `IBMPlexSans-Bold.ttf`
+Weights travel in `fontWeight`; use `fontFaces.*` from `typography.ts` (family + weight) when styling
+text outside the `Text` component.
 
-License: SIL Open Font License 1.1
-
-## JetBrains Mono (identifiers, numeric readouts)
-
-Download from: https://github.com/JetBrains/JetBrainsMono/releases
-
-Required files:
-- `JetBrainsMono-Regular.ttf`
-- `JetBrainsMono-Medium.ttf`
-
-License: SIL Open Font License 1.1
-
-## After placing fonts
-
-```bash
-# From mobile-frontend/
-npx react-native-asset
-
-# Verify iOS: check ios/AtmpMobile/Info.plist for UIAppFonts entries
-# Verify Android: check android/app/src/main/assets/fonts/
-```
+If a brand font is adopted later: add the files with their licence (SIL OFL 1.1 for Inter / IBM Plex /
+JetBrains Mono), register them with `expo-font` or `react-native.config.js` `assets`, and change only
+`fontFamilies` in `typography.ts`. Check that the chosen family has Devanagari and Bengali coverage or
+keeps the system fallback.

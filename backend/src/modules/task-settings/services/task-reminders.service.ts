@@ -3,6 +3,13 @@ import { IntellixSendResult } from '../../auth/providers/intellix/intellix.types
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { Prisma } from '@prisma/client';
+import { randomUUID } from 'crypto';
+import {
+  createWorkerInstanceId,
+  recordWorkerTelemetry,
+  sanitizeWorkerError,
+} from '../../../core/database/worker-lease.util';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { IntellixService } from '../../auth/providers/intellix/intellix.service';
 import { NotificationsService } from '../../notifications/services/notifications.service';
@@ -28,11 +35,15 @@ export interface RequestedTaskReminderInput {
   channels?: string[];
 }
 
+const REMINDER_LEASE_MS = 120_000;
+
 @Injectable()
 export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TaskRemindersService.name);
+  private readonly instanceId = createWorkerInstanceId('reminders');
   private pollInterval: NodeJS.Timeout | null = null;
   private isProcessing = false;
+  private tickInFlight = false;
   private devModeLogged = false;
 
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
@@ -54,16 +65,22 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     this.pollInterval = setInterval(() => {
-      this.processDueReminders().catch((err) => {
-        if (!this.devModeLogged && (err?.code === 'P1001' || err?.message?.includes('database server'))) {
-          this.devModeLogged = true;
-          this.logger.warn(`Task reminder background polling paused: database server offline in dev mode.`);
-          return;
-        }
-        if (!this.devModeLogged) {
-          this.logger.warn(`Task reminder background poll error: ${err?.message}`);
-        }
-      });
+      if (this.tickInFlight) return;
+      this.tickInFlight = true;
+      this.processDueReminders()
+        .catch((err) => {
+          if (!this.devModeLogged && (err?.code === 'P1001' || err?.message?.includes('database server'))) {
+            this.devModeLogged = true;
+            this.logger.warn(`Task reminder background polling paused: database server offline in dev mode.`);
+            return;
+          }
+          if (!this.devModeLogged) {
+            this.logger.warn(`Task reminder background poll error: ${sanitizeWorkerError(err)}`);
+          }
+        })
+        .finally(() => {
+          this.tickInFlight = false;
+        });
     }, 30_000);
     if (typeof this.pollInterval.unref === 'function') {
       this.pollInterval.unref();
@@ -100,8 +117,11 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
    * Strictly EXCLUDES creators and watchers unless they are also responsible assignees/department members,
    * and EXCLUDES inactive/suspended/removed members or client-only external accounts.
    */
-  async resolveResponsibleRecipients(taskId: string) {
-    const task = await this.prisma.task.findUnique({
+  async resolveResponsibleRecipients(
+    taskId: string,
+    db: Prisma.TransactionClient | PrismaService = this.prisma,
+  ) {
+    const task = await db.task.findUnique({
       where: { id: taskId },
       include: {
         assignments: { select: { userId: true } },
@@ -121,7 +141,7 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
     );
 
     if (departmentIds.size > 0) {
-      const deptMembers = await this.prisma.departmentMember.findMany({
+      const deptMembers = await db.departmentMember.findMany({
         where: { departmentId: { in: Array.from(departmentIds) } },
         select: { userId: true },
       });
@@ -133,7 +153,7 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
     if (candidateUserIds.size === 0) return [];
 
     // Filter strictly to active workspace memberships (non-external users)
-    const activeMembers = await this.prisma.workspaceMembership.findMany({
+    const activeMembers = await db.workspaceMembership.findMany({
       where: {
         workspaceId: task.workspaceId,
         userId: { in: Array.from(candidateUserIds) },
@@ -174,7 +194,7 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
   /**
    * Cancels all pending reminders for a task (when completed, cancelled, archived, deleted, or reminders disabled).
    */
-  async cancelTaskReminders(taskId: string, reason: string) {
+  async cancelTaskReminders(taskId: string, reason: string, db?: Prisma.TransactionClient) {
     if (this.devStore?.isDevModeActive()) {
       if (this.devStore.taskReminders.has(taskId)) {
         const updated = (this.devStore.taskReminders.get(taskId) || []).map((r) =>
@@ -185,16 +205,21 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    await this.prisma.taskReminder
-      .updateMany({
-        where: { taskId, status: 'PENDING' },
-        data: {
-          status: 'CANCELLED',
-          cancelledAt: new Date(),
-          lastError: reason,
-        },
-      })
-      .catch((err) => {
+    const cancel = (db ?? this.prisma).taskReminder.updateMany({
+      where: { taskId, status: { in: ['PENDING', 'PROCESSING'] } },
+      data: {
+        status: 'CANCELLED',
+        cancelledAt: new Date(),
+        nextRetryAt: null,
+        lastError: reason,
+      },
+    });
+    // Inside a caller's transaction a failure is that transaction's failure
+    if (db) {
+      await cancel;
+      return;
+    }
+    await cancel.catch((err) => {
         this.logger.warn(`Failed cancelling reminders for task ${taskId}: ${err?.message}`);
       });
   }
@@ -211,6 +236,11 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
       templateId?: string | null;
       remindersDisabled?: boolean;
       useSmartDefaults?: boolean;
+      /**
+       * Writes inside the caller's transaction (a new task and its reminders commit together). Every failure is then
+       * thrown, so the caller's transaction rolls back instead of keeping the task without the reminders asked for.
+       */
+      db?: Prisma.TransactionClient;
     },
   ) {
     const devTask = this.devStore?.tasks.get(taskId);
@@ -395,7 +425,9 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
       return { scheduledCount: newlyScheduled.length, warnings };
     }
 
-    const task = await this.prisma.task.findUnique({
+    const db = options?.db ?? this.prisma;
+    const strict = Boolean(options?.db);
+    const task = await db.task.findUnique({
       where: { id: taskId },
       include: {
         status: true,
@@ -410,12 +442,12 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
       task.status?.category === 'DONE' ||
       task.status?.category === 'CANCELLED'
     ) {
-      await this.cancelTaskReminders(taskId, 'Task closed or archived');
+      await this.cancelTaskReminders(taskId, 'Task closed or archived', options?.db);
       return { scheduledCount: 0, warnings: [] as string[] };
     }
 
     // Cancel stale pending reminders before recomputing clean schedule
-    await this.cancelTaskReminders(taskId, 'Superseded by schedule sync');
+    await this.cancelTaskReminders(taskId, 'Superseded by schedule sync', options?.db);
 
     const specificReminders = (requestedReminders || []).filter(
       (r) => r.reminderType === 'SPECIFIC_TIME' && r.scheduledAt,
@@ -484,7 +516,7 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
       return { scheduledCount: 0, warnings };
     }
 
-    const recipients = await this.resolveResponsibleRecipients(taskId);
+    const recipients = await this.resolveResponsibleRecipients(taskId, db);
     if (recipients.length === 0) {
       return { scheduledCount: 0, warnings };
     }
@@ -494,12 +526,11 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
     const nowMs = Date.now();
     let createdCount = 0;
 
-    const processedRows = await this.prisma.taskReminder
-      .findMany({
-        where: { taskId, status: 'PROCESSED' },
-        select: { deduplicationKey: true },
-      })
-      .catch(() => []);
+    const processed = db.taskReminder.findMany({
+      where: { taskId, status: 'PROCESSED' },
+      select: { deduplicationKey: true },
+    });
+    const processedRows = strict ? await processed : await processed.catch(() => []);
     const processedKeySet = new Set(processedRows.map((p) => p.deduplicationKey).filter(Boolean));
 
     for (const req of specificReminders) {
@@ -513,7 +544,7 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
         const dedupKey = `trem:${taskId}:${r.userId}:SPEC:${scheduledAt.getTime()}`;
         if (processedKeySet.has(dedupKey)) continue;
         try {
-          await this.prisma.taskReminder.upsert({
+          await db.taskReminder.upsert({
             where: { deduplicationKey: dedupKey },
             create: {
               workspaceId: task.workspaceId,
@@ -540,6 +571,7 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
           });
           createdCount++;
         } catch (err: any) {
+          if (strict) throw err;
           this.logger.warn(`Could not upsert specific reminder ${dedupKey}: ${err?.message}`);
         }
       }
@@ -558,7 +590,7 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
         const dedupKey = `trem:${taskId}:${r.userId}:${offsetMinutes}:${scheduledAt.getTime()}`;
         if (processedKeySet.has(dedupKey)) continue;
         try {
-          await this.prisma.taskReminder.upsert({
+          await db.taskReminder.upsert({
             where: { deduplicationKey: dedupKey },
             create: {
               workspaceId: task.workspaceId,
@@ -586,6 +618,7 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
           });
           createdCount++;
         } catch (err: any) {
+          if (strict) throw err;
           this.logger.warn(`Could not upsert reminder ${dedupKey}: ${err?.message}`);
         }
       }
@@ -693,13 +726,23 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
     limit = 50,
     workspaceId?: string,
   ): Promise<{ processed: number; sent: number; failed: number; skipped: number }> {
-    if (this.isProcessing) return { processed: 0, sent: 0, failed: 0, skipped: 0 };
-    this.isProcessing = true;
+    const hasSqlSupport =
+      !this.devStore?.isDevModeActive() &&
+      typeof this.prisma.$queryRaw === 'function' &&
+      typeof this.prisma.taskReminder?.updateMany === 'function';
 
+    if (!hasSqlSupport && this.isProcessing) return { processed: 0, sent: 0, failed: 0, skipped: 0 };
+    if (!hasSqlSupport) this.isProcessing = true;
+
+    const startedMs = Date.now();
+    const executionId = randomUUID();
+    const safeLimit = Math.max(1, Math.min(500, Number(limit || 50)));
     let sent = 0;
     let failed = 0;
     let skipped = 0;
     let processed = 0;
+    let recoveredStale = 0;
+    let lastErr: string | null = null;
 
     try {
       const now = new Date();
@@ -708,7 +751,7 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
           const task = this.devStore.tasks.get(taskId);
           if (workspaceId && task?.workspaceId !== workspaceId) continue;
           for (const rem of remList) {
-            if (processed >= limit) break;
+            if (processed >= safeLimit) break;
             if (rem.status !== 'PENDING') continue;
             const dueMs = rem.nextRetryAt
               ? new Date(rem.nextRetryAt).getTime()
@@ -848,181 +891,169 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
         return { processed, sent, failed, skipped };
       }
 
-      const dueReminders = await this.prisma.taskReminder.findMany({
-        where: {
-          status: 'PENDING',
-          ...(workspaceId ? { task: { workspaceId } } : {}),
-          OR: [
-            { nextRetryAt: null, scheduledAt: { lte: now } },
-            { nextRetryAt: { lte: now } },
-          ],
-        },
-        include: {
-          task: {
+      if (hasSqlSupport) {
+        const nowIso = now.toISOString();
+        const recoverRows = await this.prisma.$queryRaw<Array<{ recovered: number }>>`
+          WITH expired AS (
+            SELECT "id", "retry_count", "max_retries"
+            FROM "task_reminders"
+            WHERE "status" = 'PROCESSING'
+              AND ("next_retry_at" IS NULL OR "next_retry_at" <= (${nowIso})::timestamp)
+              AND (${workspaceId ? Prisma.sql`"workspace_id" = ${workspaceId}` : Prisma.sql`TRUE`})
+            FOR UPDATE SKIP LOCKED
+          ),
+          upd AS (
+            UPDATE "task_reminders" r
+            SET "status" = CASE WHEN e."retry_count" + 1 >= e."max_retries" THEN 'FAILED' ELSE 'PENDING' END,
+                "retry_count" = e."retry_count" + 1,
+                "next_retry_at" = CASE WHEN e."retry_count" + 1 >= e."max_retries" THEN NULL ELSE (${nowIso})::timestamp END,
+                "processed_at" = CASE WHEN e."retry_count" + 1 >= e."max_retries" THEN (${nowIso})::timestamp ELSE NULL END,
+                "last_error" = 'STALE_WORKER_LOCK'
+            FROM expired e
+            WHERE r."id" = e."id"
+            RETURNING r."id"
+          )
+          SELECT count(*)::int AS "recovered" FROM upd
+        `;
+        recoveredStale = Number(recoverRows?.[0]?.recovered || 0);
+      }
+
+      const maxPasses = 4;
+      for (let pass = 0; pass < maxPasses && sent + failed < safeLimit; pass++) {
+        const batchRemaining = safeLimit - (sent + failed);
+        const batchNow = new Date();
+        const claimTag = `CLAIM:${this.instanceId}:${executionId}:${pass}`;
+        const leaseUntil = new Date(batchNow.getTime() + REMINDER_LEASE_MS);
+        const batchNowIso = batchNow.toISOString();
+        const leaseUntilIso = leaseUntil.toISOString();
+        let dueReminders: any[] = [];
+
+        if (hasSqlSupport) {
+          const claimed = await this.prisma.$queryRaw<Array<{ id: string }>>`
+            UPDATE "task_reminders" r
+            SET "status" = 'PROCESSING',
+                "next_retry_at" = (${leaseUntilIso})::timestamp,
+                "last_error" = ${claimTag}
+            FROM (
+              SELECT "id"
+              FROM "task_reminders"
+              WHERE "status" = 'PENDING'
+                AND (${workspaceId ? Prisma.sql`"workspace_id" = ${workspaceId}` : Prisma.sql`TRUE`})
+                AND (
+                  ("next_retry_at" IS NULL AND "scheduled_at" <= (${batchNowIso})::timestamp)
+                  OR ("next_retry_at" <= (${batchNowIso})::timestamp)
+                )
+              ORDER BY COALESCE("next_retry_at", "scheduled_at") ASC, "scheduled_at" ASC, "id" ASC
+              LIMIT ${batchRemaining}
+              FOR UPDATE SKIP LOCKED
+            ) c
+            WHERE r."id" = c."id"
+            RETURNING r."id"
+          `;
+          if (!claimed || claimed.length === 0) break;
+          const claimedIds = claimed.map((c) => c.id);
+          dueReminders = await this.prisma.taskReminder.findMany({
+            where: { id: { in: claimedIds }, status: 'PROCESSING', lastError: claimTag },
             include: {
-              status: true,
-              workspace: { select: { id: true, name: true, timezone: true } },
-              project: { select: { id: true, name: true } },
-            },
-          },
-        },
-        orderBy: { scheduledAt: 'asc' },
-        take: limit,
-      });
-
-      for (const rem of dueReminders) {
-        processed++;
-        const task = rem.task;
-        if (
-          !task ||
-          task.deletedAt ||
-          task.isArchived ||
-          task.remindersDisabled ||
-          task.status?.category === 'DONE' ||
-          task.status?.category === 'CANCELLED'
-        ) {
-          await this.prisma.taskReminder.update({
-            where: { id: rem.id },
-            data: { status: 'CANCELLED', cancelledAt: new Date(), lastError: 'Task no longer open' },
-          });
-          skipped++;
-          continue;
-        }
-
-        const [{ effective }, wsSettings, membership] = await Promise.all([
-          this.resolveReminderConfigSafe({
-            workspaceId: task.workspaceId,
-            departmentId: task.departmentId,
-            projectId: task.projectId,
-          }),
-          this.prisma.workspaceSettings.findUnique({ where: { workspaceId: task.workspaceId } }).catch(() => null),
-          this.prisma.workspaceMembership.findUnique({
-            where: { workspaceId_userId: { workspaceId: task.workspaceId, userId: rem.userId } },
-            include: {
-              user: { select: { id: true, displayName: true, phoneNumber: true, status: true, deletedAt: true } },
-            },
-          }),
-        ]);
-
-        if (
-          effective.maxRemindersPerTask === 0 ||
-          wsSettings?.taskReminders === false ||
-          !membership ||
-          membership.status !== 'ACTIVE' ||
-          !membership.user ||
-          membership.user.deletedAt ||
-          membership.user.status !== 'ACTIVE'
-        ) {
-          await this.prisma.taskReminder.update({
-            where: { id: rem.id },
-            data: { status: 'CANCELLED', cancelledAt: new Date(), lastError: 'Recipient or policy inactive' },
-          });
-          await this.prisma.reminderDeliveryLog.create({
-            data: {
-              workspaceId: task.workspaceId,
-              reminderId: rem.id,
-              taskId: task.id,
-              userId: rem.userId,
-              channel: 'WHATSAPP',
-              status: 'SKIPPED',
-              attempt: rem.retryCount + 1,
-              errorMessage: 'Workspace reminder setting disabled or recipient inactive',
-            },
-          });
-          skipped++;
-          continue;
-        }
-
-        const channels = (rem.channels || 'WHATSAPP,IN_APP').split(',').map((c) => c.trim());
-        const appUrl = process.env.APP_WEB_URL || 'http://localhost:3000';
-        const taskUrl = `${appUrl.replace(/\/$/, '')}/tasks/${task.id}`;
-        const label = rem.intervalLabel || formatReminderOffsetLabel(rem.offsetMinutes);
-
-        let terminalFailed = false;
-        let lastFailureMessage: string | null = null;
-
-        if (this.notificationEngine) {
-          const formattedDue = task.dueDate
-            ? new Intl.DateTimeFormat('en-US', {
-              timeZone: rem.timezone || task.workspace?.timezone || 'UTC',
-              dateStyle: 'medium',
-              timeStyle: 'short',
-            }).format(task.dueDate)
-            : 'Scheduled';
-          const engineChannels = channels.filter((c): c is NotificationChannelType =>
-            ['IN_APP', 'EMAIL', 'WHATSAPP', 'WEB_PUSH', 'MOBILE_PUSH'].includes(c),
-          );
-          if (engineChannels.includes('IN_APP') && !engineChannels.includes('EMAIL')) {
-            engineChannels.push('EMAIL');
-          }
-          const evKey =
-            rem.offsetMinutes < 0
-              ? 'task.overdue'
-              : rem.offsetMinutes === 0
-                ? 'task.due_today'
-                : 'task.reminder_triggered';
-
-          const dispatchRes = await this.notificationEngine
-            .dispatch({
-              eventKey: evKey,
-              workspaceId: task.workspaceId,
-              targetUserId: rem.userId,
-              recipientUserIds: [rem.userId],
-              resourceType: 'TASK',
-              resourceId: task.id,
-              projectId: task.projectId || null,
-              departmentId: task.departmentId || null,
-              occurrenceKey: `trem:${rem.id}`,
-              suppressSelf: false,
-              variables: {
-                task_key: task.taskKey,
-                task_title: task.title,
-                due_at: formattedDue,
-                reminder_label: label,
-                project_name: task.project?.name || task.workspace?.name || 'Workspace',
-                task_url: taskUrl,
+              task: {
+                include: {
+                  status: true,
+                  workspace: { select: { id: true, name: true, timezone: true } },
+                  project: { select: { id: true, name: true } },
+                },
               },
-              metadata: {
-                overrideRecipientTypes: ['TARGET_USER'],
-                overrideChannels: engineChannels,
-              },
-            })
-            .catch(() => ({ dispatched: 0, deferred: 0, suppressed: 0, deliveryIds: [] }));
-
-          await this.prisma.reminderDeliveryLog.create({
-            data: {
-              workspaceId: task.workspaceId,
-              reminderId: rem.id,
-              taskId: task.id,
-              userId: rem.userId,
-              channel: channels.includes('WHATSAPP') ? 'WHATSAPP' : 'IN_APP',
-              status: dispatchRes.dispatched > 0 || dispatchRes.deferred > 0 ? 'SENT' : 'SKIPPED',
-              attempt: rem.retryCount + 1,
-              metadata: JSON.stringify({ deliveryIds: dispatchRes.deliveryIds, engineRouted: true }),
-              deliveredAt: dispatchRes.dispatched > 0 ? new Date() : null,
             },
+            orderBy: { scheduledAt: 'asc' },
           });
         } else {
-          // Legacy fallback path when notificationEngine is omitted (isolated unit tests)
-          if (channels.includes('IN_APP') && wsSettings?.inAppNotifications !== false) {
-            await this.notificationsService
-              .createNotification({
-                workspaceId: task.workspaceId,
-                recipientUserId: rem.userId,
-                type: 'TASK_REMINDER',
-                category: 'REMINDERS',
-                resourceType: 'TASK',
-                resourceId: task.id,
-                title: `Reminder: ${task.title}`,
-                body: `${task.taskKey} is due (${label}).`,
-                metadata: { deepLinkUrl: `/tasks/${task.id}`, offsetMinutes: rem.offsetMinutes },
-                deduplicationKey: `trem_inapp:${rem.id}`,
-              })
-              .catch(() => null);
+          dueReminders = await this.prisma.taskReminder.findMany({
+            where: {
+              status: 'PENDING',
+              ...(workspaceId ? { task: { workspaceId } } : {}),
+              OR: [
+                { nextRetryAt: null, scheduledAt: { lte: batchNow } },
+                { nextRetryAt: { lte: batchNow } },
+              ],
+            },
+            include: {
+              task: {
+                include: {
+                  status: true,
+                  workspace: { select: { id: true, name: true, timezone: true } },
+                  project: { select: { id: true, name: true } },
+                },
+              },
+            },
+            orderBy: { scheduledAt: 'asc' },
+            take: batchRemaining,
+          });
+          if (dueReminders.length === 0) break;
+        }
+
+        const commitClaimedUpdate = async (remId: string, data: Prisma.TaskReminderUpdateManyMutationInput): Promise<boolean> => {
+          if (hasSqlSupport) {
+            const res = await this.prisma.taskReminder.updateMany({
+              where: { id: remId, status: 'PROCESSING', lastError: claimTag, nextRetryAt: leaseUntil },
+              data,
+            });
+            return Boolean(res && res.count > 0);
+          }
+          await this.prisma.taskReminder.update({ where: { id: remId }, data: data as any });
+          return true;
+        };
+
+        for (const rem of dueReminders) {
+          processed++;
+          const task = rem.task;
+          if (
+            !task ||
+            task.deletedAt ||
+            task.isArchived ||
+            task.remindersDisabled ||
+            task.status?.category === 'DONE' ||
+            task.status?.category === 'CANCELLED'
+          ) {
+            await commitClaimedUpdate(rem.id, {
+              status: 'CANCELLED',
+              cancelledAt: new Date(),
+              nextRetryAt: null,
+              lastError: 'Task no longer open',
+            });
+            skipped++;
+            continue;
           }
 
-          if (channels.includes('WHATSAPP')) {
-            if (wsSettings?.whatsappNotifications === false || !membership.user.phoneNumber) {
+          const [{ effective }, wsSettings, membership] = await Promise.all([
+            this.resolveReminderConfigSafe({
+              workspaceId: task.workspaceId,
+              departmentId: task.departmentId,
+              projectId: task.projectId,
+            }),
+            this.prisma.workspaceSettings.findUnique({ where: { workspaceId: task.workspaceId } }).catch(() => null),
+            this.prisma.workspaceMembership.findUnique({
+              where: { workspaceId_userId: { workspaceId: task.workspaceId, userId: rem.userId } },
+              include: {
+                user: { select: { id: true, displayName: true, phoneNumber: true, status: true, deletedAt: true } },
+              },
+            }),
+          ]);
+
+          if (
+            effective.maxRemindersPerTask === 0 ||
+            wsSettings?.taskReminders === false ||
+            !membership ||
+            membership.status !== 'ACTIVE' ||
+            !membership.user ||
+            membership.user.deletedAt ||
+            membership.user.status !== 'ACTIVE'
+          ) {
+            const cancelled = await commitClaimedUpdate(rem.id, {
+              status: 'CANCELLED',
+              cancelledAt: new Date(),
+              nextRetryAt: null,
+              lastError: 'Recipient or policy inactive',
+            });
+            if (cancelled) {
               await this.prisma.reminderDeliveryLog.create({
                 data: {
                   workspaceId: task.workspaceId,
@@ -1032,44 +1063,69 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
                   channel: 'WHATSAPP',
                   status: 'SKIPPED',
                   attempt: rem.retryCount + 1,
-                  errorMessage:
-                    wsSettings?.whatsappNotifications === false
-                      ? 'WhatsApp reminders disabled in workspace settings'
-                      : 'Recipient mobile phone number not configured',
+                  errorMessage: 'Workspace reminder setting disabled or recipient inactive',
                 },
               });
-            } else {
-              const formattedDue = task.dueDate
-                ? new Intl.DateTimeFormat('en-US', {
-                  timeZone: rem.timezone || task.workspace?.timezone || 'UTC',
-                  dateStyle: 'medium',
-                  timeStyle: 'short',
-                }).format(task.dueDate)
-                : 'Scheduled';
+              skipped++;
+            }
+            continue;
+          }
 
-              const allowed = (await this.entitlements?.hasFeature(rem.workspaceId, 'whatsapp_reminders')) ?? true;
-              const waRes: IntellixSendResult = !allowed
-                ? {
-                  success: false,
-                  status: 'REJECTED',
-                  errorCode: 'FEATURE_NOT_AVAILABLE',
-                  errorMessage: 'WhatsApp reminders are not available on this plan.',
-                }
-                : await requestAuthContext.run({ workspaceId: rem.workspaceId }, () =>
-                  this.intellixService.sendTaskReminderTemplate(
-                    {
-                      recipientPhoneNumber: membership.user.phoneNumber as string,
-                      recipientName: membership.user.displayName || 'Team Member',
-                      taskKey: task.taskKey,
-                      taskTitle: task.title,
-                      dueDateFormatted: formattedDue,
-                      intervalLabel: label,
-                      projectOrWorkspaceName: task.project?.name || task.workspace?.name || 'Workspace',
-                      taskUrl,
-                    },
-                    `reminder-${rem.id}`,
-                  ),
-                );
+          const channels = String(rem.channels || 'WHATSAPP,IN_APP').split(',').map((c: string) => c.trim());
+          const appUrl = process.env.APP_WEB_URL || 'http://localhost:3000';
+          const taskUrl = `${appUrl.replace(/\/$/, '')}/tasks/${task.id}`;
+          const label = rem.intervalLabel || formatReminderOffsetLabel(rem.offsetMinutes);
+
+          let terminalFailed = false;
+          let retryScheduled = false;
+          let lastFailureMessage: string | null = null;
+
+          if (this.notificationEngine) {
+            const formattedDue = task.dueDate
+              ? new Intl.DateTimeFormat('en-US', {
+                timeZone: rem.timezone || task.workspace?.timezone || 'UTC',
+                dateStyle: 'medium',
+                timeStyle: 'short',
+              }).format(task.dueDate)
+              : 'Scheduled';
+            const engineChannels = channels.filter((c: string): c is NotificationChannelType =>
+              ['IN_APP', 'EMAIL', 'WHATSAPP', 'WEB_PUSH', 'MOBILE_PUSH'].includes(c),
+            );
+            if (engineChannels.includes('IN_APP') && !engineChannels.includes('EMAIL')) {
+              engineChannels.push('EMAIL');
+            }
+            const evKey =
+              rem.offsetMinutes < 0
+                ? 'task.overdue'
+                : rem.offsetMinutes === 0
+                  ? 'task.due_today'
+                  : 'task.reminder_triggered';
+
+            try {
+              const dispatchRes = await this.notificationEngine.dispatch({
+                eventKey: evKey,
+                workspaceId: task.workspaceId,
+                targetUserId: rem.userId,
+                recipientUserIds: [rem.userId],
+                resourceType: 'TASK',
+                resourceId: task.id,
+                projectId: task.projectId || null,
+                departmentId: task.departmentId || null,
+                occurrenceKey: `trem:${rem.id}`,
+                suppressSelf: false,
+                variables: {
+                  task_key: task.taskKey,
+                  task_title: task.title,
+                  due_at: formattedDue,
+                  reminder_label: label,
+                  project_name: task.project?.name || task.workspace?.name || 'Workspace',
+                  task_url: taskUrl,
+                },
+                metadata: {
+                  overrideRecipientTypes: ['TARGET_USER'],
+                  overrideChannels: engineChannels,
+                },
+              });
 
               await this.prisma.reminderDeliveryLog.create({
                 data: {
@@ -1077,58 +1133,201 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
                   reminderId: rem.id,
                   taskId: task.id,
                   userId: rem.userId,
-                  channel: 'WHATSAPP',
-                  status: waRes.success ? 'SENT' : waRes.status === 'CONFIGURATION_ERROR' ? 'BLOCKED' : 'FAILED',
+                  channel: channels.includes('WHATSAPP') ? 'WHATSAPP' : 'IN_APP',
+                  status: dispatchRes.dispatched > 0 || dispatchRes.deferred > 0 ? 'SENT' : 'SKIPPED',
                   attempt: rem.retryCount + 1,
-                  errorMessage: waRes.errorMessage || null,
-                  metadata: JSON.stringify({
-                    providerMessageId: waRes.providerMessageId,
-                    errorCode: waRes.errorCode,
-                    status: waRes.status,
-                  }),
-                  deliveredAt: waRes.success ? new Date() : null,
+                  metadata: JSON.stringify({ deliveryIds: dispatchRes.deliveryIds, engineRouted: true }),
+                  deliveredAt: dispatchRes.dispatched > 0 ? new Date() : null,
                 },
               });
+            } catch (dispatchErr: any) {
+              const errMsg = sanitizeWorkerError(dispatchErr) || 'NOTIFICATION_ENGINE_DISPATCH_FAILED';
+              const nextRetryCount = rem.retryCount + 1;
+              await this.prisma.reminderDeliveryLog
+                .create({
+                  data: {
+                    workspaceId: task.workspaceId,
+                    reminderId: rem.id,
+                    taskId: task.id,
+                    userId: rem.userId,
+                    channel: channels.includes('WHATSAPP') ? 'WHATSAPP' : 'IN_APP',
+                    status: 'FAILED',
+                    attempt: rem.retryCount + 1,
+                    errorMessage: errMsg,
+                    metadata: JSON.stringify({ engineRouted: true }),
+                  },
+                })
+                .catch(() => null);
 
-              if (!waRes.success) {
-                const nextRetryCount = rem.retryCount + 1;
-                if (waRes.status !== 'CONFIGURATION_ERROR' && nextRetryCount < rem.maxRetries) {
-                  await this.prisma.taskReminder.update({
-                    where: { id: rem.id },
-                    data: {
+              if (nextRetryCount < rem.maxRetries) {
+                await commitClaimedUpdate(rem.id, {
+                  status: 'PENDING',
+                  retryCount: nextRetryCount,
+                  nextRetryAt: new Date(Date.now() + nextRetryCount * 60_000),
+                  lastError: errMsg,
+                });
+                failed++;
+                retryScheduled = true;
+              } else {
+                terminalFailed = true;
+                lastFailureMessage = errMsg;
+              }
+            }
+          } else {
+            // Legacy fallback path when notificationEngine is omitted (isolated unit tests)
+            if (channels.includes('IN_APP') && wsSettings?.inAppNotifications !== false) {
+              await this.notificationsService
+                .createNotification({
+                  workspaceId: task.workspaceId,
+                  recipientUserId: rem.userId,
+                  type: 'TASK_REMINDER',
+                  category: 'REMINDERS',
+                  resourceType: 'TASK',
+                  resourceId: task.id,
+                  title: `Reminder: ${task.title}`,
+                  body: `${task.taskKey} is due (${label}).`,
+                  metadata: { deepLinkUrl: `/tasks/${task.id}`, offsetMinutes: rem.offsetMinutes },
+                  deduplicationKey: `trem_inapp:${rem.id}`,
+                })
+                .catch(() => null);
+            }
+
+            if (channels.includes('WHATSAPP')) {
+              if (wsSettings?.whatsappNotifications === false || !membership.user.phoneNumber) {
+                await this.prisma.reminderDeliveryLog.create({
+                  data: {
+                    workspaceId: task.workspaceId,
+                    reminderId: rem.id,
+                    taskId: task.id,
+                    userId: rem.userId,
+                    channel: 'WHATSAPP',
+                    status: 'SKIPPED',
+                    attempt: rem.retryCount + 1,
+                    errorMessage:
+                      wsSettings?.whatsappNotifications === false
+                        ? 'WhatsApp reminders disabled in workspace settings'
+                        : 'Recipient mobile phone number not configured',
+                  },
+                });
+              } else {
+                const formattedDue = task.dueDate
+                  ? new Intl.DateTimeFormat('en-US', {
+                    timeZone: rem.timezone || task.workspace?.timezone || 'UTC',
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  }).format(task.dueDate)
+                  : 'Scheduled';
+
+                const allowed = (await this.entitlements?.hasFeature(rem.workspaceId, 'whatsapp_reminders')) ?? true;
+                const waRes: IntellixSendResult = !allowed
+                  ? {
+                    success: false,
+                    status: 'REJECTED',
+                    errorCode: 'FEATURE_NOT_AVAILABLE',
+                    errorMessage: 'WhatsApp reminders are not available on this plan.',
+                  }
+                  : await requestAuthContext.run({ workspaceId: rem.workspaceId }, () =>
+                    this.intellixService.sendTaskReminderTemplate(
+                      {
+                        recipientPhoneNumber: membership.user.phoneNumber as string,
+                        recipientName: membership.user.displayName || 'Team Member',
+                        taskKey: task.taskKey,
+                        taskTitle: task.title,
+                        dueDateFormatted: formattedDue,
+                        intervalLabel: label,
+                        projectOrWorkspaceName: task.project?.name || task.workspace?.name || 'Workspace',
+                        taskUrl,
+                      },
+                      `reminder-${rem.id}`,
+                    ),
+                  );
+
+                await this.prisma.reminderDeliveryLog.create({
+                  data: {
+                    workspaceId: task.workspaceId,
+                    reminderId: rem.id,
+                    taskId: task.id,
+                    userId: rem.userId,
+                    channel: 'WHATSAPP',
+                    status: waRes.success ? 'SENT' : waRes.status === 'CONFIGURATION_ERROR' ? 'BLOCKED' : 'FAILED',
+                    attempt: rem.retryCount + 1,
+                    errorMessage: waRes.errorMessage || null,
+                    metadata: JSON.stringify({
+                      providerMessageId: waRes.providerMessageId,
+                      errorCode: waRes.errorCode,
+                      status: waRes.status,
+                    }),
+                    deliveredAt: waRes.success ? new Date() : null,
+                  },
+                });
+
+                if (!waRes.success) {
+                  const nextRetryCount = rem.retryCount + 1;
+                  if (waRes.status !== 'CONFIGURATION_ERROR' && nextRetryCount < rem.maxRetries) {
+                    await commitClaimedUpdate(rem.id, {
+                      status: 'PENDING',
                       retryCount: nextRetryCount,
                       nextRetryAt: new Date(Date.now() + nextRetryCount * 60_000),
-                      lastError: waRes.errorMessage || waRes.errorCode || 'DELIVERY_FAILED',
-                    },
-                  });
-                  failed++;
-                  continue;
+                      lastError: sanitizeWorkerError(waRes.errorMessage || waRes.errorCode || 'DELIVERY_FAILED'),
+                    });
+                    failed++;
+                    retryScheduled = true;
+                  } else {
+                    terminalFailed = true;
+                    lastFailureMessage =
+                      sanitizeWorkerError(waRes.errorMessage || waRes.errorCode || 'WHATSAPP_DELIVERY_FAILED');
+                  }
                 }
-                terminalFailed = true;
-                lastFailureMessage = waRes.errorMessage || waRes.errorCode || 'WHATSAPP_DELIVERY_FAILED';
               }
             }
           }
+
+          if (retryScheduled) continue;
+
+          if (terminalFailed) {
+            const committed = await commitClaimedUpdate(rem.id, {
+              status: 'FAILED',
+              processedAt: new Date(),
+              nextRetryAt: null,
+              lastError: lastFailureMessage,
+            });
+            if (committed) failed++;
+          } else {
+            const committed = await commitClaimedUpdate(rem.id, {
+              status: 'PROCESSED',
+              processedAt: new Date(),
+              nextRetryAt: null,
+              lastError: null,
+            });
+            if (committed) sent++;
+          }
         }
 
-        if (terminalFailed) {
-          await this.prisma.taskReminder.update({
-            where: { id: rem.id },
-            data: { status: 'FAILED', processedAt: new Date(), lastError: lastFailureMessage },
-          });
-          failed++;
-        } else {
-          await this.prisma.taskReminder.update({
-            where: { id: rem.id },
-            data: { status: 'PROCESSED', processedAt: new Date(), lastError: null },
-          });
-          sent++;
-        }
+        if (!hasSqlSupport || dueReminders.length < batchRemaining) break;
       }
 
       return { processed, sent, failed, skipped };
+    } catch (err: any) {
+      lastErr = sanitizeWorkerError(err);
+      throw err;
     } finally {
-      this.isProcessing = false;
+      if (!hasSqlSupport) this.isProcessing = false;
+      if (processed > 0 || recoveredStale > 0 || lastErr) {
+        await recordWorkerTelemetry(this.prisma, {
+          workerKey: 'task_reminders',
+          instanceId: this.instanceId,
+          executionId,
+          lastRunAt: new Date().toISOString(),
+          lastDurationMs: Date.now() - startedMs,
+          lastSuccessAt: lastErr ? undefined : new Date().toISOString(),
+          lastError: lastErr,
+          claimedCount: processed,
+          processedCount: sent,
+          failedCount: failed,
+          skippedCount: skipped,
+          recoveredStaleCount: recoveredStale,
+        });
+      }
     }
   }
 

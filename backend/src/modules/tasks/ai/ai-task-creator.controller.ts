@@ -14,6 +14,7 @@ import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagg
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { AiException } from '../../ai/core/ai-errors';
+import { assertAudioUpload } from '../../ai/core/audio';
 import { AiTaskCreatorService } from './ai-task-creator.service';
 import { ResolvedDraft } from './ai-task-drafting';
 import {
@@ -70,11 +71,12 @@ export class AiTaskCreatorController {
   transcribeUpload(
     @CurrentUser('id') userId: string,
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
-    @UploadedFile() file: { buffer: Buffer } | undefined,
+    @UploadedFile() file: { buffer: Buffer; mimetype?: string } | undefined,
     @Body() dto: AiTaskTranscribeDto,
   ) {
     if (!file?.buffer?.length)
       throw new AiException('AI_INVALID_INPUT', 'Attach an audio file in the "file" field.');
+    assertAudioUpload(file.mimetype);
     return this.creator.transcribe({ userId, workspaceId }, file.buffer, dto.language);
   }
 

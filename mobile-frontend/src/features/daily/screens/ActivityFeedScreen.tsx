@@ -8,6 +8,7 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {FlatList, RefreshControl, Share, StyleSheet, View} from 'react-native';
 
+import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
 import {SyncNotice} from '../../../components/SyncNotice';
 import {Button} from '../../../design/components/Button';
@@ -34,6 +35,7 @@ export function ActivityFeedScreen(): React.JSX.Element {
   const tokens = useTheme();
   const scope = useScope();
   const online = useIsOnline();
+  const canExport = useCapability('activity.export', scope) === 'allowed';
   const [filter, setFilter] = useState<ActivityFilter>({category: 'ALL', search: '', datePreset: null});
   const [searchText, setSearchText] = useState('');
   const [more, setMore] = useState<ActivityItem[]>([]);
@@ -135,7 +137,7 @@ export function ActivityFeedScreen(): React.JSX.Element {
           />
         ))}
       </View>
-      <Button label="Export CSV" size="sm" variant="ghost" disabled={!online} onPress={() => void exportCsv()} style={styles.left} />
+      {canExport && <Button label="Export CSV" size="sm" variant="ghost" disabled={!online} onPress={() => void exportCsv()} style={styles.left} />}
     </View>
   );
 

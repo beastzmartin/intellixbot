@@ -141,6 +141,7 @@ export class CreateMyExpenseClaimDto {
   @IsOptional()
   @IsIn(['PAYROLL', 'DIRECT_REIMBURSEMENT'])
   payoutMode?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
 }
 
 export class AcknowledgeMyItemDto {

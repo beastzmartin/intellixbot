@@ -41,6 +41,7 @@ export const FALLBACK_LANGUAGES: ReadonlyArray<{code: string; label: string}> = 
   {code: 'hi', label: 'Hindi'},
   {code: 'hinglish', label: 'Hinglish'},
   {code: 'as', label: 'Assamese'},
+  {code: 'bn', label: 'Bengali'},
 ];
 
 export type VoiceAvailability =

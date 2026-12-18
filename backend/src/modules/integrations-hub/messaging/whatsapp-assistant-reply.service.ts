@@ -30,6 +30,7 @@ const REPLY_LOCK_TTL_SECONDS = 24 * 3600;
 
 interface StoredReplyRecord {
   status: 'IN_FLIGHT' | 'ACCEPTED' | 'UNKNOWN_RECONCILE';
+  claimToken?: string;
   providerMessageId?: string;
 }
 
@@ -210,7 +211,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       };
     }
 
-    // 3. Claim logical reply key atomically so duplicate or ambiguous-timeout calls never spam.
+    // 3. Claim logical reply key atomically with an ownership token so duplicate or stalled workers never collide.
     const existingOrAcquired = await this.acquireReplyClaim(intent.logicalReplyKey);
     if (existingOrAcquired.duplicate) {
       const prev = existingOrAcquired.record;
@@ -251,7 +252,7 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
       recheckPolicy.decision !== 'SESSION_TEXT' &&
       recheckPolicy.decision !== 'SESSION_INTERACTIVE'
     ) {
-      await this.releaseReplyClaim(intent.logicalReplyKey);
+      await this.releaseReplyClaim(intent.logicalReplyKey, existingOrAcquired.claimToken);
       return {
         sent: false,
         status: 'SUPPRESSED',
@@ -275,11 +276,13 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
         userId: intent.userId ?? null,
       })
       .catch(async (err) => {
-        await this.releaseReplyClaim(intent.logicalReplyKey);
+        await this.releaseReplyClaim(intent.logicalReplyKey, existingOrAcquired.claimToken);
         throw err;
       });
     if (reserved && !reserved.ok) {
-      if (!reserved.duplicate) await this.releaseReplyClaim(intent.logicalReplyKey);
+      if (!reserved.duplicate) {
+        await this.releaseReplyClaim(intent.logicalReplyKey, existingOrAcquired.claimToken);
+      }
       return {
         sent: false,
         status: reserved.duplicate ? 'DUPLICATE_SUPPRESSED' : 'SUPPRESSED',
@@ -328,16 +331,19 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
 
     // 6. Persist claim outcome: ACCEPTED and UNKNOWN lock against duplicate sends; definitive REJECTED/SUPPRESSED releases.
     if (outcome.status === 'ACCEPTED') {
-      await this.finalizeReplyClaim(intent.logicalReplyKey, {
-        status: 'ACCEPTED',
-        providerMessageId: outcome.providerMessageId,
-      });
+      await this.finalizeReplyClaim(
+        intent.logicalReplyKey,
+        { status: 'ACCEPTED', providerMessageId: outcome.providerMessageId },
+        existingOrAcquired.claimToken,
+      );
     } else if (outcome.status === 'UNKNOWN') {
-      await this.finalizeReplyClaim(intent.logicalReplyKey, {
-        status: 'UNKNOWN_RECONCILE',
-      });
+      await this.finalizeReplyClaim(
+        intent.logicalReplyKey,
+        { status: 'UNKNOWN_RECONCILE' },
+        existingOrAcquired.claimToken,
+      );
     } else {
-      await this.releaseReplyClaim(intent.logicalReplyKey);
+      await this.releaseReplyClaim(intent.logicalReplyKey, existingOrAcquired.claimToken);
     }
 
     return outcome;
@@ -573,29 +579,23 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
 
   private async acquireReplyClaim(
     logicalReplyKey: string,
-  ): Promise<{ duplicate: boolean; record?: StoredReplyRecord }> {
+  ): Promise<{ duplicate: boolean; record?: StoredReplyRecord; claimToken?: string }> {
     const key = this.replyClaimKey(logicalReplyKey);
-    const initial: StoredReplyRecord = { status: 'IN_FLIGHT' };
+    const claimToken = crypto.randomUUID();
+    const initial: StoredReplyRecord = { status: 'IN_FLIGHT', claimToken };
+    const serialized = JSON.stringify(initial);
 
     if (this.redis?.isReady()) {
-      try {
-        const client = this.redis.getClient();
-        const setRes = await client.set(
-          key,
-          JSON.stringify(initial),
-          'EX',
-          REPLY_LOCK_TTL_SECONDS,
-          'NX',
-        );
-        if (setRes === 'OK') {
-          this.memoryReplies.set(key, initial);
-          return { duplicate: false };
+      const res = await this.redis.acquireLock(key, serialized, REPLY_LOCK_TTL_SECONDS);
+      if (res.redisAvailable) {
+        if (res.acquired) {
+          this.rememberMemoryReply(key, initial);
+          return { duplicate: false, claimToken: serialized };
         }
-        const existingRaw = await client.get(key);
-        const parsed = existingRaw ? parseJson<StoredReplyRecord>(existingRaw, initial) : initial;
+        const parsed = res.existingValue
+          ? parseJson<StoredReplyRecord>(res.existingValue, { status: 'IN_FLIGHT' })
+          : { status: 'IN_FLIGHT' as const };
         return { duplicate: true, record: parsed };
-      } catch {
-        // Fall through to in-memory lock only if Redis command errors
       }
     }
 
@@ -603,26 +603,56 @@ export class WhatsAppAssistantReplyService implements Phase2ReplyTransport {
     if (mem) {
       return { duplicate: true, record: mem };
     }
-    this.memoryReplies.set(key, initial);
-    return { duplicate: false };
+    this.rememberMemoryReply(key, initial);
+    return { duplicate: false, claimToken: serialized };
+  }
+
+  private rememberMemoryReply(key: string, record: StoredReplyRecord): void {
+    if (this.memoryReplies.size >= 10_000) {
+      const oldestKey = this.memoryReplies.keys().next().value;
+      if (oldestKey) this.memoryReplies.delete(oldestKey);
+    }
+    this.memoryReplies.set(key, record);
   }
 
   private async finalizeReplyClaim(
     logicalReplyKey: string,
     record: StoredReplyRecord,
+    expectedClaimToken?: string,
   ): Promise<void> {
     const key = this.replyClaimKey(logicalReplyKey);
-    this.memoryReplies.set(key, record);
+    const mem = this.memoryReplies.get(key);
+    if (!expectedClaimToken || !mem || JSON.stringify(mem) === expectedClaimToken) {
+      this.rememberMemoryReply(key, record);
+    }
     if (this.redis?.isReady()) {
-      await this.redis.set(key, JSON.stringify(record), REPLY_LOCK_TTL_SECONDS);
+      const nextSerialized = JSON.stringify(record);
+      if (expectedClaimToken) {
+        await this.redis.replaceLockValue(
+          key,
+          expectedClaimToken,
+          nextSerialized,
+          REPLY_LOCK_TTL_SECONDS,
+        );
+      } else {
+        await this.redis.set(key, nextSerialized, REPLY_LOCK_TTL_SECONDS);
+      }
     }
   }
 
-  private async releaseReplyClaim(logicalReplyKey: string): Promise<void> {
+  private async releaseReplyClaim(
+    logicalReplyKey: string,
+    expectedClaimToken?: string,
+  ): Promise<void> {
     const key = this.replyClaimKey(logicalReplyKey);
-    this.memoryReplies.delete(key);
+    const mem = this.memoryReplies.get(key);
+    if (!expectedClaimToken || (mem && JSON.stringify(mem) === expectedClaimToken)) {
+      this.memoryReplies.delete(key);
+    }
     if (this.redis?.isReady()) {
-      await this.redis.del(key);
+      if (expectedClaimToken) {
+        await this.redis.releaseLock(key, expectedClaimToken);
+      }
     }
   }
 }

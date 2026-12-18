@@ -2,8 +2,10 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, HeartHandshake, Landmark, Plus, Receipt, RefreshCw, X } from 'lucide-react';
+import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { hrmsPayrollApi } from '@/lib/api/hrms-payroll.api';
+import { ExpenseReceiptAiPanel } from '@/components/hrms/ExpenseReceiptAiPanel';
 import { HrmsPageHeader } from '@/components/hrms/HrmsShell';
 import {
   NativeModalDialog,
@@ -13,6 +15,7 @@ import {
 } from '@/components/hrms/PayrollSubNav';
 
 export default function PayrollExpensesBenefitsPage() {
+  const { user } = useAuth();
   const { activeWorkspaceId, hasPermission } = useWorkspace();
   const [tab, setTab] = useState<'expenses' | 'loans' | 'benefits'>('expenses');
   const [categories, setCategories] = useState<any[]>([]);
@@ -34,6 +37,8 @@ export default function PayrollExpensesBenefitsPage() {
     payoutMode: 'PAYROLL',
   });
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [expAiExtracted, setExpAiExtracted] = useState(false);
+  const [expAiVerified, setExpAiVerified] = useState(false);
 
   // Loan modal
   const [loanOpen, setLoanOpen] = useState(false);
@@ -92,6 +97,10 @@ export default function PayrollExpensesBenefitsPage() {
   const handleSubmitExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeWorkspaceId) return;
+    if (expAiExtracted && !expAiVerified) {
+      setError('Review and confirm the AI-extracted receipt fields before submitting.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -109,6 +118,8 @@ export default function PayrollExpensesBenefitsPage() {
       );
       setExpOpen(false);
       setReceiptFile(null);
+      setExpAiExtracted(false);
+      setExpAiVerified(false);
       setExpForm((f) => ({ ...f, title: '', description: '', amount: '' }));
       await load();
     } catch (e: any) {
@@ -160,25 +171,43 @@ export default function PayrollExpensesBenefitsPage() {
     }
   };
 
-  const handleDecideClaim = async (id: string, decision: 'APPROVED' | 'REJECTED') => {
+  const handleDecideClaim = async (claim: any, decision: 'APPROVED' | 'REJECTED') => {
     if (!activeWorkspaceId) return;
     setError(null);
     try {
-      await hrmsPayrollApi.decideExpense(activeWorkspaceId, id, { decision });
+      await hrmsPayrollApi.decideExpense(activeWorkspaceId, claim.id, {
+        decision,
+        expectedAmount: Number(claim.amount),
+        expectedReviewHash: claim.reviewPayloadHash || undefined,
+      });
       await load();
     } catch (e: any) {
       setError(e?.message || 'Unable to update expense claim');
     }
   };
 
-  const handleDecideLoan = async (id: string, decision: 'APPROVED' | 'REJECTED') => {
+  const handleDecideLoan = async (loan: any, decision: 'APPROVED' | 'REJECTED') => {
     if (!activeWorkspaceId) return;
     setError(null);
     try {
-      await hrmsPayrollApi.decideLoan(activeWorkspaceId, id, { decision });
+      await hrmsPayrollApi.decideLoan(activeWorkspaceId, loan.id, {
+        decision,
+        expectedReviewHash: loan.reviewPayloadHash || undefined,
+      });
       await load();
     } catch (e: any) {
       setError(e?.message || 'Unable to decide loan request');
+    }
+  };
+
+  const handleDecideBenefit = async (enrollment: any, decision: 'APPROVED' | 'REJECTED') => {
+    if (!activeWorkspaceId) return;
+    setError(null);
+    try {
+      await hrmsPayrollApi.decideBenefitEnrollment(activeWorkspaceId, enrollment.id, { decision });
+      await load();
+    } catch (e: any) {
+      setError(e?.message || 'Unable to decide benefit enrollment');
     }
   };
 
@@ -263,13 +292,21 @@ export default function PayrollExpensesBenefitsPage() {
                       </td>
                       <td className="px-4 py-3 font-mono text-muted-foreground tabular-nums">{String(c.expenseDate).slice(0, 10)}</td>
                       <td className="px-4 py-3 text-right font-mono font-medium text-foreground tabular-nums">{formatMoneyDisplay(c.amount, c.currency)}</td>
-                      <td className="px-4 py-3"><PayrollStatusBadge status={c.status} /></td>
+                      <td className="px-4 py-3">
+                        <PayrollStatusBadge status={c.reimbursementStatus || c.status} />
+                      </td>
                       <td className="px-5 py-3 text-right">
                         {canApproveExpense && c.status === 'PENDING_APPROVAL' && (
-                          <div className="inline-flex gap-1.5">
-                            <button type="button" onClick={() => void handleDecideClaim(c.id, 'APPROVED')} className="inline-flex h-7 items-center gap-1 rounded bg-emerald-600 px-2 text-[11px] font-medium text-white hover:bg-emerald-700"><Check className="h-3.5 w-3.5" />Approve</button>
-                            <button type="button" onClick={() => void handleDecideClaim(c.id, 'REJECTED')} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[11px] text-destructive hover:bg-surface-hover"><X className="h-3.5 w-3.5" />Reject</button>
-                          </div>
+                          user?.id && c.employee?.userId === user.id ? (
+                            <span className="text-[11px] text-muted-foreground" title="Maker-checker policy prevents self-approval.">
+                              Independent reviewer required
+                            </span>
+                          ) : (
+                            <div className="inline-flex gap-1.5">
+                              <button type="button" onClick={() => void handleDecideClaim(c, 'APPROVED')} className="inline-flex h-7 items-center gap-1 rounded bg-emerald-600 px-2 text-[11px] font-medium text-white hover:bg-emerald-700"><Check className="h-3.5 w-3.5" />Approve</button>
+                              <button type="button" onClick={() => void handleDecideClaim(c, 'REJECTED')} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[11px] text-destructive hover:bg-surface-hover"><X className="h-3.5 w-3.5" />Reject</button>
+                            </div>
+                          )
                         )}
                       </td>
                     </tr>
@@ -309,13 +346,24 @@ export default function PayrollExpensesBenefitsPage() {
                       <td className="px-4 py-3 text-right font-mono tabular-nums">{formatMoneyDisplay(l.principalAmount, l.currency)}</td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums">{formatMoneyDisplay(l.installmentAmount, l.currency)}</td>
                       <td className="px-4 py-3 text-right font-mono font-medium text-foreground tabular-nums">{formatMoneyDisplay(l.outstandingBalance, l.currency)}</td>
-                      <td className="px-4 py-3"><PayrollStatusBadge status={l.status} /></td>
+                      <td className="px-4 py-3">
+                        <div className="space-y-0.5">
+                          <PayrollStatusBadge status={l.status} />
+                          {l.status === 'ACTIVE' && !l.disbursedAt && (
+                            <p className="text-[10px] text-muted-foreground">Approved · Not yet disbursed</p>
+                          )}
+                        </div>
+                      </td>
                       <td className="px-5 py-3 text-right">
                         {canManageLoans && l.status === 'PENDING_APPROVAL' && (
-                          <div className="inline-flex gap-1.5">
-                            <button type="button" onClick={() => void handleDecideLoan(l.id, 'APPROVED')} className="inline-flex h-7 items-center gap-1 rounded bg-emerald-600 px-2 text-[11px] font-medium text-white hover:bg-emerald-700">Approve</button>
-                            <button type="button" onClick={() => void handleDecideLoan(l.id, 'REJECTED')} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[11px] text-destructive hover:bg-surface-hover">Reject</button>
-                          </div>
+                          user?.id && l.employee?.userId === user.id ? (
+                            <span className="text-[11px] text-muted-foreground">Independent reviewer required</span>
+                          ) : (
+                            <div className="inline-flex gap-1.5">
+                              <button type="button" onClick={() => void handleDecideLoan(l, 'APPROVED')} className="inline-flex h-7 items-center gap-1 rounded bg-emerald-600 px-2 text-[11px] font-medium text-white hover:bg-emerald-700">Approve</button>
+                              <button type="button" onClick={() => void handleDecideLoan(l, 'REJECTED')} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[11px] text-destructive hover:bg-surface-hover">Reject</button>
+                            </div>
+                          )
                         )}
                       </td>
                     </tr>
@@ -328,28 +376,64 @@ export default function PayrollExpensesBenefitsPage() {
       )}
 
       {!loading && tab === 'benefits' && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {benefits.plans.length === 0 ? (
-            <div className="col-span-full rounded-xl border border-dashed border-border bg-surface p-8 text-center text-sm text-muted-foreground">
-              No benefit or insurance plans configured yet.
-            </div>
-          ) : (
-            benefits.plans.map((p) => (
-              <div key={p.id} className="rounded-xl border border-border bg-surface p-5 space-y-2 text-xs">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <p className="font-mono text-muted-foreground">{p.code}</p>
-                    <h3 className="text-sm font-medium text-foreground">{p.name}</h3>
-                  </div>
-                  <span className="text-muted-foreground">{p.benefitType.replace(/_/g, ' ')}</span>
-                </div>
-                {p.providerName && <p className="text-muted-foreground">Provider: {p.providerName}</p>}
-                <div className="grid grid-cols-2 gap-2 border-t border-border pt-2 font-mono tabular-nums">
-                  <div><p className="font-sans text-muted-foreground">Employer / mo</p><p className="text-foreground">{formatMoneyDisplay(p.employerMonthlyCost, p.currency)}</p></div>
-                  <div><p className="font-sans text-muted-foreground">Employee / mo</p><p className="text-foreground">{formatMoneyDisplay(p.employeeMonthlyDeduction, p.currency)}</p></div>
-                </div>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {benefits.plans.length === 0 ? (
+              <div className="col-span-full rounded-xl border border-dashed border-border bg-surface p-8 text-center text-sm text-muted-foreground">
+                No benefit or insurance plans configured yet.
               </div>
-            ))
+            ) : (
+              benefits.plans.map((p) => (
+                <div key={p.id} className="rounded-xl border border-border bg-surface p-5 space-y-2 text-xs">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <p className="font-mono text-muted-foreground">{p.code}</p>
+                      <h3 className="text-sm font-medium text-foreground">{p.name}</h3>
+                    </div>
+                    <span className="text-muted-foreground">{p.benefitType.replace(/_/g, ' ')}</span>
+                  </div>
+                  {p.providerName && <p className="text-muted-foreground">Provider: {p.providerName}</p>}
+                  <div className="grid grid-cols-2 gap-2 border-t border-border pt-2 font-mono tabular-nums">
+                    <div><p className="font-sans text-muted-foreground">Employer / mo</p><p className="text-foreground">{formatMoneyDisplay(p.employerMonthlyCost, p.currency)}</p></div>
+                    <div><p className="font-sans text-muted-foreground">Employee / mo</p><p className="text-foreground">{formatMoneyDisplay(p.employeeMonthlyDeduction, p.currency)}</p></div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {benefits.enrollments.some((en) => en.status === 'PENDING_APPROVAL') && (
+            <section className="rounded-xl border border-border bg-surface p-4 space-y-2 text-xs">
+              <h3 className="font-semibold text-foreground">Pending benefit enrollment approvals</h3>
+              <div className="divide-y divide-border">
+                {benefits.enrollments
+                  .filter((en) => en.status === 'PENDING_APPROVAL')
+                  .map((en) => {
+                    const isMaker = Boolean(user?.id && (en.requestedById === user.id || en.employee?.userId === user.id));
+                    return (
+                      <div key={en.id} className="flex items-center justify-between py-2">
+                        <div>
+                          <p className="font-medium text-foreground">{en.employee?.fullName} · {en.benefitPlan?.name}</p>
+                          <p className="text-[11px] text-muted-foreground">Employer {formatMoneyDisplay(en.employerMonthlyAmount)} · Employee {formatMoneyDisplay(en.employeeMonthlyDeduction)}</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <PayrollStatusBadge status={en.status} />
+                          {canManageLoans && (
+                            isMaker ? (
+                              <span className="text-[11px] text-muted-foreground">Independent reviewer required</span>
+                            ) : (
+                              <div className="inline-flex gap-1.5">
+                                <button type="button" onClick={() => void handleDecideBenefit(en, 'APPROVED')} className="inline-flex h-7 items-center gap-1 rounded bg-emerald-600 px-2 text-[11px] font-medium text-white hover:bg-emerald-700">Approve</button>
+                                <button type="button" onClick={() => void handleDecideBenefit(en, 'REJECTED')} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[11px] text-destructive hover:bg-surface-hover">Reject</button>
+                              </div>
+                            )
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </section>
           )}
         </div>
       )}
@@ -378,13 +462,46 @@ export default function PayrollExpensesBenefitsPage() {
               <input id="ex-amt" type="text" inputMode="decimal" required value={expForm.amount} onChange={(e) => setExpForm((f) => ({ ...f, amount: e.target.value }))} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm" />
             </div>
             <div>
+              <label htmlFor="ex-desc" className="block text-xs font-medium text-foreground">Description / Merchant</label>
+              <input id="ex-desc" value={expForm.description} onChange={(e) => setExpForm((f) => ({ ...f, description: e.target.value }))} placeholder="Merchant or trip detail" className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm" />
+            </div>
+          </div>
+          {activeWorkspaceId && hasPermission('ai.use') ? (
+            <ExpenseReceiptAiPanel
+              workspaceId={activeWorkspaceId}
+              inputId="ex-receipt"
+              receiptFile={receiptFile}
+              onSelectReceiptFile={(f) => {
+                setReceiptFile(f);
+                if (!f) {
+                  setExpAiExtracted(false);
+                  setExpAiVerified(false);
+                }
+              }}
+              hasExtractedDraft={expAiExtracted}
+              verifiedChecked={expAiVerified}
+              onVerifiedChange={setExpAiVerified}
+              onDraftExtracted={() => setExpAiExtracted(true)}
+              onApplyDraft={(draft) => {
+                setExpForm((f) => ({
+                  ...f,
+                  ...(draft.title ? { title: draft.title } : {}),
+                  ...(draft.expenseDate ? { expenseDate: draft.expenseDate } : {}),
+                  ...(draft.amount ? { amount: draft.amount } : {}),
+                  ...(draft.categoryId ? { categoryId: draft.categoryId } : {}),
+                  ...(draft.description ? { description: draft.description } : {}),
+                }));
+              }}
+            />
+          ) : (
+            <div>
               <label htmlFor="ex-receipt" className="block text-xs font-medium text-foreground">Receipt (PDF/image)</label>
               <input id="ex-receipt" type="file" accept="image/*,application/pdf" onChange={(e) => setReceiptFile(e.target.files?.[0] || null)} className="mt-1 block w-full text-xs text-muted-foreground" />
             </div>
-          </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setExpOpen(false)} className="h-9 rounded-lg border border-border px-3.5 text-sm font-medium text-foreground hover:bg-surface-hover">Cancel</button>
-            <button type="submit" disabled={saving} className="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50">{saving ? 'Submitting...' : 'Submit claim'}</button>
+            <button type="submit" disabled={saving || (expAiExtracted && !expAiVerified)} className="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50">{saving ? 'Submitting...' : 'Submit claim'}</button>
           </div>
         </form>
       </NativeModalDialog>

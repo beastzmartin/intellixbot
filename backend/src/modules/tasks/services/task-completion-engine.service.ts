@@ -42,7 +42,20 @@ import {
   resolveProofVerificationMode,
 } from '../domain/completion-lifecycle';
 import { AsyncLocalStorage } from 'async_hooks';
+import { COMPLETION_RULE_FIELDS } from './task-completion-rules-policy.helper';
+
+/**
+ * Completion vs a rule change: the completing write also checks that the rules readiness was decided under, and the
+ * client sign-off, are still what was read. A rule tightened or a sign-off withdrawn in between refuses the write.
+ */
+const READINESS_GUARD_FIELDS = [...COMPLETION_RULE_FIELDS, 'clientApprovalStatus'] as const;
+export function readinessGuard(task: Record<string, unknown>): Record<string, unknown> {
+  const where: Record<string, unknown> = {};
+  for (const k of READINESS_GUARD_FIELDS) if (task[k] !== undefined) where[k] = task[k];
+  return where;
+}
 import { applying } from '../../approvals/services/approval-support';
+import { materialCompletionBlocker } from '../../inventory/materials/material-policy';
 
 /** Completions running in this call chain: a nested call for the same task (a side effect) is not a second request. */
 const completing = new AsyncLocalStorage<Set<string>>();
@@ -56,6 +69,7 @@ export interface CompletionBlocker {
     | 'CHECKLIST_APPROVALS'
     | 'DEPENDENCIES'
     | 'LOCATION'
+    | 'MATERIALS'
     | 'COMPLETION_PROOF'
     | 'CUSTOM_FIELDS'
     | 'APPROVAL'
@@ -516,6 +530,13 @@ export class TaskCompletionEngineService {
       }
     }
 
+
+    // 5b. Task materials (Master Prompt 03): only when the workspace requires reconciliation and the task has
+    // issued materials that are not yet accounted for. Read in the caller's transaction.
+    if (!isDev && task.workspaceId) {
+      const materialBlocker = await materialCompletionBlocker(db as any, task.workspaceId, taskId).catch(() => null);
+      if (materialBlocker) blockers.push(materialBlocker as CompletionBlocker);
+    }
 
     // 6. Task-Level Completion Proof
     let proofSatisfied = true;
@@ -1031,7 +1052,17 @@ export class TaskCompletionEngineService {
     }
     const now = new Date();
     const won = await tx.task.updateMany({
-      where: { id: taskId, deletedAt: null, isArchived: false, completionCycle: task.completionCycle ?? 1, status: { category: { not: 'DONE' } } },
+      where: {
+        id: taskId,
+        deletedAt: null,
+        isArchived: false,
+        completionCycle: task.completionCycle ?? 1,
+        status: { category: { not: 'DONE' } },
+        ...(task.completionProofStatus !== undefined
+          ? { completionProofStatus: task.completionProofStatus }
+          : {}),
+        ...readinessGuard(task),
+      },
       data: {
         statusId: doneStatus.id,
         completedAt: now,
@@ -1193,6 +1224,12 @@ export class TaskCompletionEngineService {
               isArchived: false,
               completionCycle: task.completionCycle ?? 1,
               status: { category: { not: 'DONE' } },
+              // C08: the proof verdict that readiness was checked against has not changed since
+              ...(task.completionProofStatus !== undefined
+                ? { completionProofStatus: task.completionProofStatus }
+                : {}),
+              // Phase 04: nor the completion rules or the client sign-off
+              ...readinessGuard(task),
             },
             data,
           });
@@ -2125,17 +2162,56 @@ export class TaskCompletionEngineService {
 
     // The decision is recorded only while the proof still waits for one: two reviewers deciding at once cannot
     // both win, and a decided proof is never overwritten
-    const claimed = await (this.prisma as any).taskCompletionProof.updateMany({
-      where: { id: latest.id, status: { in: REVIEWABLE_PROOF } },
-      data: {
-        status: nextStatus,
-        reviewedById: userId,
-        reviewedAt: now,
-        reviewComment: dto.comment?.trim() || null,
-        rejectionReason: dto.decision === 'APPROVE' ? null : note,
-      },
+    // PHX-022/C08 (phase 04): the verdict, the task's proof status and the activity are one change, written only
+    // while the task is still open in this cycle. A completion that committed meanwhile wins, and the verdict is not
+    // recorded, so a completed task never carries a proof that was rejected after it was checked.
+    const reviewedTask = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.taskCompletionProof.updateMany({
+        where: { id: latest.id, status: { in: REVIEWABLE_PROOF } },
+        data: {
+          status: nextStatus,
+          reviewedById: userId,
+          reviewedAt: now,
+          reviewComment: dto.comment?.trim() || null,
+          rejectionReason: dto.decision === 'APPROVE' ? null : note,
+        },
+      });
+      if (!claimed.count) return null;
+      const moved = await tx.task.updateMany({
+        where: {
+          id: taskId,
+          deletedAt: null,
+          completionCycle: task.completionCycle ?? 1,
+          status: { category: { not: 'DONE' } },
+        },
+        data: {
+          completionProofStatus: nextStatus,
+          completionProofReviewedById: userId,
+          completionProofReviewedAt: now,
+          completionProofReviewComment: note,
+          version: { increment: 1 },
+        },
+      });
+      if (!moved.count) {
+        throw lifecycleConflict(
+          'TASK_ALREADY_COMPLETED',
+          'This task is completed, so its proof can no longer be reviewed. Reopen the task to review new proof.',
+        );
+      }
+      await tx.taskActivity.create({
+        data: {
+          workspaceId: task.workspaceId,
+          taskId,
+          actorId: userId,
+          activityType: dto.decision === 'APPROVE' ? 'task.proof.approved' : 'task.proof.rejected',
+          changedField: 'completionProofStatus',
+          previousValue: latest.status,
+          newValue: nextStatus,
+        },
+      });
+      return tx.task.findUniqueOrThrow({ where: { id: taskId }, select: { version: true } });
     });
-    if (!claimed.count) {
+    if (!reviewedTask) {
       const fresh = await (this.prisma as any).taskCompletionProof.findUnique({ where: { id: latest.id } });
       if (fresh && this.reviewVerdict(fresh, dto.proofId, nextStatus, userId) === 'REPLAY') {
         return { ...fresh, attachments: this.parseJsonSafe<any[]>(fresh.attachmentsJson, []), replayed: true };
@@ -2143,29 +2219,7 @@ export class TaskCompletionEngineService {
       throw lifecycleConflict('PROOF_ALREADY_REVIEWED', 'This proof was reviewed by someone else a moment ago. Refresh to see the decision.');
     }
     const updated = await (this.prisma as any).taskCompletionProof.findUnique({ where: { id: latest.id } });
-
-    const updatedTask = await this.prisma.task.update({
-      where: { id: taskId },
-      data: {
-        completionProofStatus: nextStatus,
-        completionProofReviewedById: userId,
-        completionProofReviewedAt: now,
-        completionProofReviewComment: note,
-        version: { increment: 1 },
-      },
-    });
-
-    await this.prisma.taskActivity.create({
-      data: {
-        workspaceId: task.workspaceId,
-        taskId,
-        actorId: userId,
-        activityType: dto.decision === 'APPROVE' ? 'task.proof.approved' : 'task.proof.rejected',
-        changedField: 'completionProofStatus',
-        previousValue: latest.status,
-        newValue: nextStatus,
-      },
-    });
+    const updatedTask = reviewedTask;
 
     await this.outboxService?.recordEvent({
       eventType: 'task.updated',

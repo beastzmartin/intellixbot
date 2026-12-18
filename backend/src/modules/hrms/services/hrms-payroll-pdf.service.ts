@@ -3,6 +3,7 @@ import PDFDocument = require('pdfkit');
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { D, amountInWords, currencySymbol, toMoneyString } from '../domain/payroll-calculator';
+import { sanitizePayslipPdfFilename } from '../domain/payroll-payslip-identity';
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
 import { HrmsCompensationService } from './hrms-compensation.service';
@@ -168,7 +169,7 @@ export class HrmsPayrollPdfService {
         taxId: snap.branding?.legalEntityTaxId,
         accentColor: snap.branding?.accentColor,
         docTitle: 'PAYSLIP',
-        docSubtitle: `${snap.payslipNumber}  |  Period ${snap.periodKey}`,
+        docSubtitle: `${snap.payslipNumber}  |  Period ${snap.periodKey}${snap.runNumber ? `  |  ${snap.runNumber}` : ''}`,
       });
 
       // Employee metadata grid
@@ -180,7 +181,7 @@ export class HrmsPayrollPdfService {
       doc.text(`Designation: ${snap.employee?.designation || '-'}`, 54, startY + 40);
       doc.text(`Department: ${snap.employee?.department || '-'}`, 54, startY + 54);
 
-      doc.text(`Pay Period: ${snap.periodKey}`, 300, startY + 12);
+      doc.text(`Pay Period: ${snap.periodKey}${snap.runType ? ` (${snap.runType})` : ''}`, 300, startY + 12);
       doc.text(`Payable / LOP Days: ${snap.attendance?.payableDays || 0} / ${snap.attendance?.lopDays || 0}`, 300, startY + 26);
       doc.text(`Bank: ${snap.employee?.bankName || '-'} (${snap.employee?.maskedAccountNumber || 'On file'})`, 300, startY + 40);
       doc.text(`Pay Date: ${snap.payDate ? String(snap.payDate).slice(0, 10) : '-'}`, 300, startY + 54);
@@ -290,7 +291,7 @@ export class HrmsPayrollPdfService {
       }),
     ]);
 
-    return { filename: `${payslip.payslipNumber}.pdf`, buffer };
+    return { filename: sanitizePayslipPdfFilename(payslip.payslipNumber), buffer };
   }
 
   // ============================================================================
@@ -333,7 +334,10 @@ export class HrmsPayrollPdfService {
         ...(fromPeriod ? { periodKey: { gte: fromPeriod } } : {}),
         ...(toPeriod ? { periodKey: { lte: toPeriod } } : {}),
       },
-      orderBy: { periodKey: 'asc' },
+      include: {
+        payrollRun: { select: { runNumber: true, runType: true, status: true, reversedByRunId: true } },
+      },
+      orderBy: [{ periodKey: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
     });
 
     const branding = await this.resolveWorkspaceBranding(workspaceId, employee.legalEntityId);
@@ -369,15 +373,21 @@ export class HrmsPayrollPdfService {
       let sumGross = D(0);
       let sumDed = D(0);
       let sumNet = D(0);
+      let activeIssuanceCount = 0;
       doc.font('Helvetica').fontSize(8.5);
 
       for (const p of payslips) {
-        sumGross = sumGross.plus(D(p.grossPay));
-        sumDed = sumDed.plus(D(p.totalDeductions));
-        sumNet = sumNet.plus(D(p.netPay));
-        doc.fillColor('#111827');
+        const isReversed =
+          p.payrollRun?.status === 'REVERSED' || Boolean(p.payrollRun?.reversedByRunId);
+        if (!isReversed) {
+          activeIssuanceCount += 1;
+          sumGross = sumGross.plus(D(p.grossPay));
+          sumDed = sumDed.plus(D(p.totalDeductions));
+          sumNet = sumNet.plus(D(p.netPay));
+        }
+        doc.fillColor(isReversed ? '#6b7280' : '#111827');
         doc.text(p.periodKey, 50, y);
-        doc.text(p.payslipNumber, 120, y);
+        doc.text(isReversed ? `${p.payslipNumber} (REVERSED)` : p.payslipNumber, 120, y, { width: 128 });
         doc.text(`${sym}${toMoneyString(p.grossPay)}`, 250, y, { width: 90, align: 'right' });
         doc.text(`${sym}${toMoneyString(p.totalDeductions)}`, 350, y, { width: 90, align: 'right' });
         doc.text(`${sym}${toMoneyString(p.netPay)}`, 450, y, { width: 95, align: 'right' });
@@ -386,7 +396,7 @@ export class HrmsPayrollPdfService {
 
       doc.rect(42, y + 2, 511, 22).fillAndStroke('#f3f4f6', '#d1d5db');
       doc.fillColor('#111827').font('Helvetica-Bold').fontSize(9);
-      doc.text(`Total (${payslips.length} periods)`, 50, y + 8);
+      doc.text(`Active Total (${activeIssuanceCount} issuances)`, 50, y + 8);
       doc.text(`${sym}${toMoneyString(sumGross)}`, 250, y + 8, { width: 90, align: 'right' });
       doc.text(`${sym}${toMoneyString(sumDed)}`, 350, y + 8, { width: 90, align: 'right' });
       doc.text(`${sym}${toMoneyString(sumNet)}`, 450, y + 8, { width: 95, align: 'right' });

@@ -72,9 +72,25 @@ export const TokenPairSchema = z.object({
   expiresInSeconds: z.number(),
 });
 
+// backend/src/modules/auth/controllers/google.controller.ts startNative()
+export const GoogleNativeStartSchema = z.object({
+  challengeToken: str,
+  nonce: str,
+  expiresIn: z.number(),
+});
+export type GoogleNativeStart = z.infer<typeof GoogleNativeStartSchema>;
+
 // backend/src/modules/auth/controllers/auth.controller.ts refresh()
 export const RefreshSchema = z.object({
   session: z.object({id: str}),
+  user: z
+    .object({
+      id: str,
+      phoneNumber: nstr.optional(),
+      email: nstr.optional(),
+      displayName: nstr.optional(),
+    })
+    .optional(),
   tokens: TokenPairSchema,
 });
 export type RefreshResponse = z.infer<typeof RefreshSchema>;

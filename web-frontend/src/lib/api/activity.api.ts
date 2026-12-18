@@ -1,4 +1,8 @@
-import { apiClient, getAccessToken, API_CONFIG } from './client';
+import {
+  apiClient,
+  apiFetch,
+  parseContentDispositionFilename,
+} from './client';
 
 export type ActivityCategory =
   | 'ALL'
@@ -170,22 +174,13 @@ export const activityApi = {
       }
     });
 
-    const url = `${API_CONFIG.baseUrl}/workspaces/${workspaceId}/activity/export?${params.toString()}`;
-    const token = getAccessToken();
-
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    const response = await fetch(url, { headers });
-    if (!response.ok) {
-      throw new Error(`Export failed with HTTP status ${response.status}`);
-    }
-
-    const disposition = response.headers.get('Content-Disposition') || '';
-    const match = disposition.match(/filename="?([^";]+)"?/);
-    const filename = match ? match[1] : `activity-export-${Date.now()}.${query.format || 'csv'}`;
+    const response = await apiFetch(
+      `/workspaces/${workspaceId}/activity/export?${params.toString()}`,
+      { method: 'GET' },
+    );
+    const filename =
+      parseContentDispositionFilename(response.headers.get('Content-Disposition')) ||
+      `activity-export-${Date.now()}.${query.format || 'csv'}`;
     const blob = await response.blob();
 
     return { blob, filename };

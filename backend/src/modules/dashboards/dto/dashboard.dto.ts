@@ -262,8 +262,9 @@ export class CreateDashboardDto {
   scopeType?: string;
 
   @ApiPropertyOptional({ description: 'Scope UUID if scoped to project or department' })
+  @NormalizeOptionalId()
   @IsOptional()
-  @IsString()
+  @IsEntityId()
   scopeId?: string;
 
   @ApiPropertyOptional({ description: 'Visibility', default: 'WORKSPACE' })
@@ -293,6 +294,17 @@ export class UpdateDashboardDto {
   @IsIn(['WORKSPACE', 'PRIVATE'])
   visibility?: string;
 
+  @ApiPropertyOptional({ description: 'Scope type' })
+  @IsOptional()
+  @IsIn(['PERSONAL', 'WORKSPACE', 'PROJECT', 'DEPARTMENT'])
+  scopeType?: string;
+
+  @ApiPropertyOptional({ description: 'Scope UUID if scoped to project or department' })
+  @NormalizeOptionalId()
+  @IsOptional()
+  @IsEntityId()
+  scopeId?: string | null;
+
   @ApiPropertyOptional({ description: 'Default status' })
   @IsOptional()
   @IsBoolean()
@@ -315,6 +327,16 @@ export class CreateWidgetDto {
   })
   @IsString()
   @IsNotEmpty()
+  @IsIn([
+    'KPI_CARD',
+    'TASK_LIST',
+    'BAR_CHART',
+    'LINE_CHART',
+    'DONUT_CHART',
+    'WORKLOAD_SUMMARY',
+    'APPROVAL_QUEUE',
+    'RECENT_ACTIVITY',
+  ])
   widgetType!: string;
 
   @ApiProperty({ description: 'Widget title' })

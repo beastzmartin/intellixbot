@@ -26,7 +26,10 @@ import {
   loadRefreshToken,
   deleteRefreshToken,
   hasStoredCredential,
+  getVaultSecurityStatus,
+  reprotectCredentialWithBiometric,
   VaultError,
+  type StoredCredential,
 } from '../security/CredentialVault';
 
 import {refreshCoordinator} from './RefreshCoordinator';
@@ -40,6 +43,30 @@ import type {
 /** Work that must run while the session is still valid, before a deliberate sign-out purges it. */
 export type SignOutTask = () => Promise<void>;
 const SIGN_OUT_TASK_TIMEOUT_MS = 3000;
+
+function extractUserIdFromJwt(token: string): string | null {
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[1]) {
+    return null;
+  }
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=');
+    const decoded =
+      typeof atob === 'function'
+        ? atob(padded)
+        : typeof Buffer !== 'undefined'
+          ? Buffer.from(padded, 'base64').toString('utf8')
+          : null;
+    if (decoded == null) {
+      return null;
+    }
+    const claims = JSON.parse(decoded) as {sub?: unknown};
+    return typeof claims.sub === 'string' && claims.sub.trim().length > 0 ? claims.sub.trim() : null;
+  } catch {
+    return null;
+  }
+}
 
 class SessionManagerImpl {
   private _state: SessionState = {status: 'bootstrapping'};
@@ -62,6 +89,13 @@ class SessionManagerImpl {
     );
   }
   private _listeners = new Set<SessionChangeListener>();
+  private _lastExplicitSignOutAccountId: string | null = null;
+
+  consumeExplicitSignOutAccountId(): string | null {
+    const id = this._lastExplicitSignOutAccountId;
+    this._lastExplicitSignOutAccountId = null;
+    return id;
+  }
 
   constructor() {
     configureAuthInterceptor({
@@ -81,6 +115,11 @@ class SessionManagerImpl {
         }
       },
     });
+    biometricLock.subscribe?.((lockState) => {
+      if (lockState === 'locked' && this._state.status === 'ready') {
+        this.transition({status: 'locked', identity: this._state.identity});
+      }
+    });
   }
 
   getState(): SessionState {
@@ -97,6 +136,7 @@ class SessionManagerImpl {
 
   async bootstrap(): Promise<void> {
     this.transition({status: 'bootstrapping'});
+    await biometricLock.hydrate?.();
 
     const hasCredential = await hasStoredCredential();
 
@@ -106,15 +146,8 @@ class SessionManagerImpl {
     }
 
     if (biometricLock.isEnabled) {
-      let identity;
-      try {
-        const cred = await loadRefreshToken();
-        identity = this.buildIdentityFromVaultMeta(cred.sessionId);
-      } catch {
-        this.transition({status: 'signed-out'});
-        return;
-      }
-      this.transition({status: 'locked', identity});
+      biometricLock.lock();
+      this.transition({status: 'locked', identity: this.buildIdentityFromVaultMeta('')});
       return;
     }
 
@@ -131,7 +164,7 @@ class SessionManagerImpl {
       return;
     }
 
-    let storedCredential: {refreshToken: string; sessionId: string};
+    let storedCredential: StoredCredential;
     try {
       storedCredential = await loadRefreshToken();
     } catch (err) {
@@ -144,6 +177,67 @@ class SessionManagerImpl {
       return;
     }
 
+    await this.restoreWithCredential(storedCredential);
+  }
+
+  async completeBiometricUnlock(credential?: StoredCredential): Promise<void> {
+    if (credential != null) {
+      this.transition({status: 'restoring'});
+      const isConnected = await this.checkConnectivity();
+      if (!isConnected) {
+        this.transition({status: 'offline', hadSession: true});
+        return;
+      }
+      await this.restoreWithCredential(credential);
+      return;
+    }
+    await this.restoreSession();
+  }
+
+  async setBiometricLockEnabled(
+    enabled: boolean,
+  ): Promise<{ok: true} | {ok: false; message: string}> {
+    if (!enabled) {
+      try {
+        if (await hasStoredCredential()) {
+          await reprotectCredentialWithBiometric(false);
+        }
+      } catch {
+        // Proceed with disabling preference even if credential is absent.
+      }
+      biometricLock.disable();
+      return {ok: true};
+    }
+
+    const security = await getVaultSecurityStatus();
+    if (!security.available) {
+      return {
+        ok: false,
+        message: 'Biometric or device passcode security storage is unavailable on this device.',
+      };
+    }
+
+    try {
+      if (await hasStoredCredential()) {
+        await reprotectCredentialWithBiometric(
+          true,
+          'Confirm your identity to enable App Lock',
+        );
+      }
+      biometricLock.enable();
+      return {ok: true};
+    } catch (err) {
+      return {
+        ok: false,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Could not enable App Lock on this device.',
+      };
+    }
+  }
+
+  private async restoreWithCredential(storedCredential: StoredCredential): Promise<void> {
     const response = await rawRequest<unknown>(
       API_PATHS.AUTH_REFRESH,
       {
@@ -171,16 +265,40 @@ class SessionManagerImpl {
     }
     const tokens = parsed.data.tokens;
     const sessionId = parsed.data.session.id;
+    const jwtUserId = extractUserIdFromJwt(tokens.accessToken);
+    const serverUserId = parsed.data.user?.id ?? null;
+    const storedUserId = storedCredential.userId ?? null;
+
+    if (
+      (storedUserId != null && serverUserId != null && storedUserId !== serverUserId) ||
+      (storedUserId != null && jwtUserId != null && storedUserId !== jwtUserId) ||
+      (serverUserId != null && jwtUserId != null && serverUserId !== jwtUserId) ||
+      (tokens.accessToken.split('.').length === 3 && jwtUserId == null)
+    ) {
+      await deleteRefreshToken();
+      this.transition({status: 'signed-out'});
+      return;
+    }
+
+    const resolvedUserId = serverUserId ?? jwtUserId ?? storedUserId ?? '';
 
     try {
-      await saveRefreshToken(parsed.data.tokens.refreshToken, {sessionId});
+      await saveRefreshToken(parsed.data.tokens.refreshToken, {
+        sessionId,
+        userId: resolvedUserId || null,
+        biometricLock: biometricLock.isEnabled,
+      });
     } catch {
       await deleteRefreshToken();
       this.transition({status: 'signed-out'});
       return;
     }
 
-    const identity = this.buildIdentityFromVaultMeta(sessionId);
+    const identity = this.buildIdentityFromVaultMeta(
+      sessionId,
+      resolvedUserId,
+      parsed.data.user?.phoneNumber ?? null,
+    );
 
     refreshCoordinator.configure({
       initialAccessToken: tokens.accessToken,
@@ -200,8 +318,16 @@ class SessionManagerImpl {
       phone,
       currentWorkspaceId,
     } = payload;
+    const cleanUserId = typeof userId === 'string' ? userId.trim() : '';
+    if (!cleanUserId) {
+      throw new Error('Authentication payload missing verified userId.');
+    }
 
-    await saveRefreshToken(refreshToken, {sessionId});
+    await saveRefreshToken(refreshToken, {
+      sessionId,
+      userId: cleanUserId,
+      biometricLock: biometricLock.isEnabled,
+    });
 
     refreshCoordinator.configure({
       initialAccessToken: accessToken,
@@ -209,12 +335,22 @@ class SessionManagerImpl {
       onSessionInvalidated: () => this.signOutLocally(),
     });
 
-    const identity = {userId, phone, currentWorkspaceId, sessionId};
+    const identity = {userId: cleanUserId, phone, currentWorkspaceId, sessionId};
     this.transition({status: 'ready', identity});
   }
 
   async endSession(options: {revokeServer?: boolean} = {}): Promise<void> {
     const {revokeServer = true} = options;
+    const current = this._state;
+    const currentUserId =
+      current.status === 'ready' ||
+      current.status === 'locked' ||
+      current.status === 'phone-verification-required'
+        ? current.identity.userId
+        : null;
+    if (currentUserId != null && currentUserId !== '') {
+      this._lastExplicitSignOutAccountId = currentUserId;
+    }
 
     await this.runSignOutTasks();
 
@@ -263,11 +399,16 @@ class SessionManagerImpl {
     this.transition({status: 'signed-out'});
   }
 
-  private buildIdentityFromVaultMeta(sessionId: string) {
+  private buildIdentityFromVaultMeta(
+    sessionId: string,
+    userId = '',
+    phone: string | null = null,
+    currentWorkspaceId: string | null = null,
+  ) {
     return {
-      userId: '',
-      phone: null,
-      currentWorkspaceId: null,
+      userId,
+      phone,
+      currentWorkspaceId,
       sessionId,
     };
   }

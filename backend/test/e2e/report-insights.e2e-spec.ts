@@ -616,6 +616,7 @@ describe('Report insights (PostgreSQL)', () => {
     );
     as('alice');
     expect((await q('overview', cfg2())).status).toBe(403);
+    await prisma.workspaceSubscription.deleteMany({ where: { workspaceId: other.id } });
     await prisma.workspace.delete({ where: { id: other.id } });
   });
 

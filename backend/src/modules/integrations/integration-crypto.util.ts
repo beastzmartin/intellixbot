@@ -152,11 +152,13 @@ export function generateS3PresignedUrl(params: {
   accessKeyId: string;
   secretAccessKey: string;
   expiresSeconds: number;
+  responseContentDisposition?: string;
+  responseContentType?: string;
   now?: Date;
 }): string {
   const method = params.method || 'GET';
   const region = (params.region || 'auto').trim() || 'auto';
-  const expires = Math.max(1, Math.min(604800, Math.round(params.expiresSeconds || 900)));
+  const expires = Math.max(1, Math.min(900, Math.round(params.expiresSeconds || 900)));
   const baseUrl = new URL(params.endpoint);
   const encodedBucket = encodeURIComponent(params.bucket.trim());
   const encodedKey = encodeS3Path(params.key);
@@ -171,6 +173,12 @@ export function generateS3PresignedUrl(params: {
     ['X-Amz-Expires', String(expires)],
     ['X-Amz-SignedHeaders', 'host'],
   ];
+  if (params.responseContentDisposition) {
+    queryParams.push(['response-content-disposition', params.responseContentDisposition]);
+  }
+  if (params.responseContentType) {
+    queryParams.push(['response-content-type', params.responseContentType]);
+  }
   queryParams.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const canonicalQuery = queryParams
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)

@@ -26,6 +26,11 @@ import {
   normalizeWorkspaceConfig,
 } from './ai-settings.service';
 
+/** The keys of an object whose value is not undefined. */
+export function definedOnly<T extends object>(o: T): T {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+}
+
 export interface RequestActor {
   userId: string;
   ip?: string | null;
@@ -110,6 +115,8 @@ export class AiAdminService {
   ) {
     if (!asPlatform) await this.authz.assertPermission(actor.userId, 'ai.manage', { workspaceId });
     const previous = await this.settings.workspaceConfig(workspaceId);
+    // Unset DTO fields must not reset stored values (e.g. DEVICE_ONLY voice back to CLOUD)
+    patch = definedOnly(patch);
     const next = normalizeWorkspaceConfig({
       ...previous,
       ...patch,
@@ -345,10 +352,13 @@ export class AiAdminService {
     reason: string,
   ) {
     const previous = await this.settings.platformConfig();
+    // DTO instances carry every declared field (ES2022 class fields), unset ones as undefined: drop those so a
+    // partial update changes only what was sent instead of resetting the rest to defaults
+    patch = definedOnly(patch);
     const next = normalizePlatformConfig({
       ...previous,
       ...patch,
-      provider: { ...previous.provider, ...(patch.provider || {}) },
+      provider: { ...previous.provider, ...definedOnly(patch.provider || {}) },
       featureModels: patch.featureModels ?? previous.featureModels,
     });
     // Every model named in platform settings must exist in the live catalog with the right kind

@@ -15,6 +15,8 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { SecretBoxService } from '../../auth/services/secret-box.service';
+import { assertPublicDestination } from '../../integrations-hub/core/net-guard';
+import { isLocalRuntime } from '../../../config/runtime-mode';
 import { maskSecret, sanitizeIntegrationError } from '../../integrations/integration-crypto.util';
 import { NotificationAuditService } from './notification-audit.service';
 import { PushTransportService } from './push-transport.service';
@@ -49,7 +51,7 @@ export class NotificationProviderService implements OnModuleInit {
     private readonly config: ConfigService,
     @Optional() private readonly devStore?: DevFallbackStore,
     @Optional() @Inject(PlatformSettingsService) private readonly platformSettings?: PlatformSettingsService,
-  ) {}
+  ) { }
 
   async onModuleInit(): Promise<void> {
     try {
@@ -432,8 +434,11 @@ export class NotificationProviderService implements OnModuleInit {
       if (mergedConfig.apiBaseUrl) {
         try {
           const parsed = new URL(String(mergedConfig.apiBaseUrl).trim());
-          if (parsed.protocol !== 'https:' && process.env.NODE_ENV === 'production') {
-            throw new Error('WhatsApp API base URL must use HTTPS in production.');
+          if (!isLocalRuntime()) {
+            if (parsed.protocol !== 'https:') {
+              throw new Error('WhatsApp API base URL must use HTTPS outside local development.');
+            }
+            await assertPublicDestination(parsed.toString());
           }
           mergedConfig.apiBaseUrl = parsed.toString().replace(/\/+$/, '');
         } catch (err: any) {
@@ -978,9 +983,9 @@ export class NotificationProviderService implements OnModuleInit {
 
     const ordered = mail.preferredProviderId
       ? [
-          ...providers.filter((p) => p.id === mail.preferredProviderId || p.key === mail.preferredProviderId),
-          ...providers.filter((p) => p.id !== mail.preferredProviderId && p.key !== mail.preferredProviderId),
-        ]
+        ...providers.filter((p) => p.id === mail.preferredProviderId || p.key === mail.preferredProviderId),
+        ...providers.filter((p) => p.id !== mail.preferredProviderId && p.key !== mail.preferredProviderId),
+      ]
       : providers;
 
     let lastResult: SmtpSendResult | null = null;
@@ -1084,7 +1089,7 @@ export class NotificationProviderService implements OnModuleInit {
     providerMessageId?: string;
     providerId?: string;
     providerKey?: string;
-    errorCategory?: 'CONFIG' | 'AUTH' | 'NETWORK' | 'TIMEOUT' | 'PROVIDER_REJECTED';
+    errorCategory?: 'CONFIG' | 'AUTH' | 'NETWORK' | 'TIMEOUT' | 'RATE_LIMIT' | 'RECIPIENT_INVALID' | 'PROVIDER_REJECTED';
     errorCode?: string;
     errorMessage?: string;
     usedWorkspaceChannel?: boolean;
@@ -1151,7 +1156,7 @@ export class NotificationProviderService implements OnModuleInit {
     providerMessageId?: string;
     providerId?: string;
     providerKey?: string;
-    errorCategory?: 'CONFIG' | 'AUTH' | 'NETWORK' | 'TIMEOUT' | 'PROVIDER_REJECTED';
+    errorCategory?: 'CONFIG' | 'AUTH' | 'NETWORK' | 'TIMEOUT' | 'RATE_LIMIT' | 'RECIPIENT_INVALID' | 'PROVIDER_REJECTED';
     errorCode?: string;
     errorMessage?: string;
   }> {
@@ -1254,14 +1259,30 @@ export class NotificationProviderService implements OnModuleInit {
 
       const rawErr = body?.error?.message || response.statusText || `HTTP_${response.status}`;
       const errMsg = sanitizeIntegrationError(rawErr, [rt.accessToken]);
+      const isTimeoutHttp = response.status === 408 || response.status === 504;
+      const isRateLimit = response.status === 429;
+      const isTransient5xx = response.status >= 500 && response.status < 600 && !isTimeoutHttp;
+      const isAuth = response.status === 401 || response.status === 403;
+      const metaErrCode = body?.error?.code ? String(body.error.code) : '';
+      const isRecipientInvalid = ['131026', '131030', '131051'].includes(metaErrCode);
       await this.recordProviderAttemptTelemetryByKey(rt.providerKey, false, errMsg);
       return {
         success: false,
-        status: 'FAILED',
+        status: isTimeoutHttp ? 'TIMEOUT' : isAuth ? 'CONFIGURATION_ERROR' : 'FAILED',
         providerId: rt.providerId,
         providerKey: rt.providerKey,
-        errorCategory: response.status === 401 || response.status === 403 ? 'AUTH' : 'PROVIDER_REJECTED',
-        errorCode: `HTTP_${response.status}`,
+        errorCategory: isTimeoutHttp
+          ? 'TIMEOUT'
+          : isRateLimit
+            ? 'RATE_LIMIT'
+            : isTransient5xx
+              ? 'NETWORK'
+              : isAuth
+                ? 'AUTH'
+                : isRecipientInvalid
+                  ? 'RECIPIENT_INVALID'
+                  : 'PROVIDER_REJECTED',
+        errorCode: metaErrCode ? `WA_${metaErrCode}` : `HTTP_${response.status}`,
         errorMessage: errMsg,
       };
     } catch (err: any) {
@@ -1571,6 +1592,39 @@ export class NotificationProviderService implements OnModuleInit {
     if (row) {
       await this.recordProviderAttemptTelemetry(row, success, errorMessage);
     }
+  }
+
+  /**
+   * Returns active email webhook signing secrets from configured EMAIL notification providers
+   * and optional platform env (`EMAIL_WEBHOOK_SIGNING_SECRET`). Providers without a secret
+   * never accept unsigned email webhook callbacks.
+   */
+  async getActiveEmailWebhookSigningSecrets(): Promise<
+    Array<{ key: string; providerType: string; secret: string }>
+  > {
+    const out: Array<{ key: string; providerType: string; secret: string }> = [];
+    const rows = await this.prisma.notificationProvider
+      .findMany({
+        where: { channel: 'EMAIL', isEnabled: true },
+        select: { key: true, providerType: true, credentialsEncrypted: true },
+      })
+      .catch(() => []);
+    for (const row of rows) {
+      const creds = this.open(row.key, row.credentialsEncrypted);
+      const sec = String(creds.webhookSigningSecret || '').trim();
+      if (sec.length >= 16) {
+        out.push({ key: row.key, providerType: row.providerType, secret: sec });
+      }
+    }
+    const envSecret = String(process.env.EMAIL_WEBHOOK_SIGNING_SECRET || '').trim();
+    if (envSecret.length >= 16) {
+      out.push({
+        key: 'PLATFORM_EMAIL_WEBHOOK',
+        providerType: 'PLATFORM_ENV',
+        secret: envSecret,
+      });
+    }
+    return out;
   }
 }
 

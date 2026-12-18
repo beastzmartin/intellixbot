@@ -1,5 +1,5 @@
-import React, {useEffect, useMemo, useState} from 'react';
-import {Pressable, StyleSheet, View} from 'react-native';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {AppState, Platform, Pressable, StyleSheet, View} from 'react-native';
 
 import {ProgressBar} from '../../../components/charts';
 import {formatDayKey, formatTime, serverDayKey} from '../../../components/dates';
@@ -16,14 +16,20 @@ import {TextField} from '../../../design/components/TextField';
 import {radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {useDisplayPrefs, useT} from '../../../i18n';
-import {scanOfficeQrCode} from '../../../infrastructure/camera/attendanceCaptureAdapter';
+import {
+  getQrScannerCapability,
+  scanOfficeQrCode,
+} from '../../../infrastructure/camera/attendanceCaptureAdapter';
 import {triggerHaptic} from '../../../infrastructure/haptics/hapticsAdapter';
 import {
   captureSelfieWithGuidance,
   captureVerifiedGpsWithGuidance,
   openAppPermissionSettings,
+  refreshCameraPermissionState,
+  refreshLocationPermissionState,
   type PermissionGuidance,
   type PermissionState,
+  type PermissionStatusValue,
 } from '../../../infrastructure/permissions/attendancePermissions';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {
@@ -156,8 +162,11 @@ export function TodayAttendanceCard({
   const allowSelfie = effectiveAllowedMethods == null || effectiveAllowedMethods.includes('SELFIE');
   const allowOffline =
     resolvedPolicy.allowOfflineCheckIn !== false &&
-    (!resolvedPolicy.qrVerificationMode || resolvedPolicy.qrVerificationMode === 'OFF') &&
-    (!resolvedPolicy.selfieVerificationMode || resolvedPolicy.selfieVerificationMode === 'OFF');
+    resolvedPolicy.qrVerificationMode !== 'REQUIRED' &&
+    resolvedPolicy.qrVerificationMode !== 'REQUIRED_ON_SITE' &&
+    resolvedPolicy.selfieVerificationMode !== 'REQUIRED' &&
+    resolvedPolicy.selfieVerificationMode !== 'REQUIRED_ALL' &&
+    resolvedPolicy.selfieVerificationMode !== 'REQUIRED_ON_SITE';
 
   const effectiveCanAct = canAct && governanceRestrictionReason == null && !readOnlyMode;
 
@@ -188,8 +197,11 @@ export function TodayAttendanceCard({
   } | null>(null);
   const [gpsPermState, setGpsPermState] = useState<PermissionState>('prompt');
   const [selfiePermState, setSelfiePermState] = useState<PermissionState>('prompt');
+  const [qrPermState, setQrPermState] = useState<PermissionStatusValue | 'MISSING_PROPOSED_SDK'>('prompt');
   const [permissionBanner, setPermissionBanner] = useState<PermissionGuidance | null>(null);
   const [gpsBusy, setGpsBusy] = useState(false);
+  const [qrBusy, setQrBusy] = useState(false);
+  const qrBusyRef = useRef(false);
   const [selfieAssetId, setSelfieAssetId] = useState<string | null>(null);
   const [captureChallengeId, setCaptureChallengeId] = useState<string | null>(null);
   const [selfieStatus, setSelfieStatus] = useState<string | null>(null);
@@ -234,6 +246,51 @@ export function TodayAttendanceCard({
     return () => clearInterval(id);
   }, [timerActive]);
 
+  const syncNativeCapabilitiesAndPermissions = useCallback(async () => {
+    const [nextGps, nextSelfie, qrCap] = await Promise.all([
+      refreshLocationPermissionState(gpsPermState),
+      refreshCameraPermissionState(selfiePermState),
+      getQrScannerCapability(),
+    ]);
+    setGpsPermState(nextGps);
+    setSelfiePermState(nextSelfie);
+    if (qrCap.state === 'permission-denied-permanent') {
+      setQrPermState('PERMISSION_DENIED_PERMANENT');
+    } else if (qrCap.state === 'permission-denied') {
+      setQrPermState('PERMISSION_DENIED');
+    } else if (qrCap.state === 'missing-proposed-sdk') {
+      setQrPermState('MISSING_PROPOSED_SDK');
+    } else if (qrCap.state === 'unsupported-device' || qrCap.state === 'unlinked-build') {
+      setQrPermState('UNSUPPORTED_DEVICE');
+    } else {
+      setQrPermState('granted');
+    }
+    setPermissionBanner(prev => {
+      if (prev == null) return null;
+      if (prev.kind === 'location' && nextGps === 'granted') return null;
+      if (prev.kind === 'camera' && (qrCap.state === 'available' || nextSelfie === 'granted')) return null;
+      return prev;
+    });
+  }, [gpsPermState, selfiePermState]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      if (active) {
+        await syncNativeCapabilitiesAndPermissions();
+      }
+    })();
+    const sub = AppState.addEventListener('change', next => {
+      if (next === 'active' && active) {
+        void syncNativeCapabilitiesAndPermissions();
+      }
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [syncNativeCapabilitiesAndPermissions]);
+
   const currentAction: 'CHECK_IN' | 'CHECK_OUT' =
     state?.kind === 'checked-in' ? 'CHECK_OUT' : 'CHECK_IN';
 
@@ -261,6 +318,7 @@ export function TodayAttendanceCard({
         gpsMocked: gpsReading?.isMocked ?? false,
         selfieStatus: selfiePermState,
         selfieUploaded: selfieAssetId != null || (fallbackConfirmed && fallbackReason.trim().length >= 5),
+        qrStatus: qrPermState,
         qrScanned: qrToken.trim().length > 0,
         deviceTrusted:
           resolvedPolicy.deviceTrustMode == null || resolvedPolicy.deviceTrustMode === 'OFF'
@@ -284,6 +342,7 @@ export function TodayAttendanceCard({
       fallbackConfirmed,
       fallbackReason,
       qrToken,
+      qrPermState,
       deviceTrusted,
     ],
   );
@@ -366,25 +425,64 @@ export function TodayAttendanceCard({
   };
 
   const handleScanQr = async (): Promise<void> => {
-    setShowQrInput(true);
-    const scanned = await scanOfficeQrCode();
-    if (scanned.kind === 'scanned') {
-      setPermissionBanner(null);
-      setQrToken(scanned.token);
+    if (qrBusyRef.current) {
       return;
     }
-    const denied =
-      scanned.failureKind === 'permission-denied' ||
-      scanned.failureKind === 'permission-denied-permanent' ||
-      /permission|denied|settings/i.test(scanned.reason);
-    setPermissionBanner({
-      kind: 'camera',
-      state: denied ? 'denied' : 'unavailable',
-      title: denied ? 'Camera permission needed for QR scan' : 'QR scanner unavailable',
-      message: scanned.reason,
-      canOpenSettings: denied,
-      fallbackHint: 'Enter the signed kiosk QR token below if your workplace permits manual kiosk codes.',
-    });
+    qrBusyRef.current = true;
+    setQrBusy(true);
+    setShowQrInput(true);
+    try {
+      const scanned = await scanOfficeQrCode();
+      if (scanned.kind === 'scanned') {
+        setQrPermState('granted');
+        setPermissionBanner(null);
+        setQrToken(scanned.token);
+        return;
+      }
+      if (scanned.kind === 'cancelled') {
+        return;
+      }
+      if (scanned.kind === 'denied') {
+        setQrPermState(
+          scanned.failureKind === 'permission-denied-permanent'
+            ? 'PERMISSION_DENIED_PERMANENT'
+            : 'PERMISSION_DENIED',
+        );
+        setPermissionBanner({
+          kind: 'camera',
+          state: 'denied',
+          title: 'Camera permission needed for QR scan',
+          message: scanned.reason,
+          canOpenSettings: Platform.OS !== 'web',
+          fallbackHint: 'Enter the signed kiosk QR token below if your workplace permits manual kiosk codes.',
+        });
+        return;
+      }
+      setQrPermState(
+        scanned.failureKind === 'missing-proposed-sdk'
+          ? 'MISSING_PROPOSED_SDK'
+          : 'UNSUPPORTED_DEVICE',
+      );
+      setPermissionBanner({
+        kind: 'camera',
+        state: 'unavailable',
+        title: 'QR scanner unavailable',
+        message: scanned.reason,
+        canOpenSettings: false,
+        fallbackHint: 'Enter the signed kiosk QR token below if your workplace permits manual kiosk codes.',
+      });
+    } catch {
+      setPermissionBanner({
+        kind: 'camera',
+        state: 'unavailable',
+        title: 'QR scanner error',
+        message: 'Could not complete QR scan. Please try again.',
+        canOpenSettings: false,
+      });
+    } finally {
+      qrBusyRef.current = false;
+      setQrBusy(false);
+    }
   };
 
   const handleChecklistFix = (method: VerificationMethodKey, fixAction: VerificationRequirementItemFix): void => {
@@ -461,6 +559,7 @@ export function TodayAttendanceCard({
 
   const totalPendingAttention =
     today.queuedOfflineCount +
+    today.authRequiredOfflineCount +
     today.conflictCount +
     today.rejectedOfflineCount +
     today.expiredOfflineCount;
@@ -470,7 +569,10 @@ export function TodayAttendanceCard({
       return null;
     }
     const hasProblem =
-      today.conflictCount > 0 || today.rejectedOfflineCount > 0 || today.expiredOfflineCount > 0;
+      today.authRequiredOfflineCount > 0 ||
+      today.conflictCount > 0 ||
+      today.rejectedOfflineCount > 0 ||
+      today.expiredOfflineCount > 0;
     return (
       <Pressable
         onPress={() => setSyncSheetOpen(true)}
@@ -530,17 +632,21 @@ export function TodayAttendanceCard({
             const stateTone =
               item.status === 'conflict' || item.status === 'failed' || item.status === 'expired'
                 ? 'danger'
-                : 'info';
+                : item.status === 'auth_required'
+                  ? 'warning'
+                  : 'info';
             const stateText =
               item.status === 'queued'
                 ? t('sync.queued')
                 : item.status === 'syncing'
                   ? t('sync.syncing')
-                  : item.status === 'conflict'
-                    ? t('sync.conflict')
-                    : item.status === 'expired'
-                      ? t('sync.expired')
-                      : t('sync.rejected');
+                  : item.status === 'auth_required'
+                    ? t('sync.authRequired')
+                    : item.status === 'conflict'
+                      ? t('sync.conflict')
+                      : item.status === 'expired'
+                        ? t('sync.expired')
+                        : t('sync.rejected');
             return (
               <View
                 key={item.localMutationId}
@@ -566,7 +672,7 @@ export function TodayAttendanceCard({
                   </Text>
                 )}
                 <View style={styles.rowWrap}>
-                  {item.status !== 'expired' && (
+                  {item.status !== 'expired' && item.status !== 'auth_required' && (
                     <Button
                       label={online ? 'Retry sync' : 'Offline · Waiting to sync'}
                       size="sm"
@@ -574,6 +680,11 @@ export function TodayAttendanceCard({
                       disabled={!online}
                       onPress={() => void today.retryOfflinePunch(item.localMutationId)}
                     />
+                  )}
+                  {item.status === 'auth_required' && (
+                    <Text variant="caption" color="secondary">
+                      Sign in again to resume syncing this saved punch.
+                    </Text>
                   )}
                   {item.status === 'expired' && onRegularizeExpired != null && (
                     <Button
@@ -602,21 +713,28 @@ export function TodayAttendanceCard({
               <Text variant="labelSm" color="secondary">
                 Recent server sync receipts
               </Text>
-              {today.syncedReceipts.slice(0, 6).map(r => (
+              {today.syncedReceipts.slice(0, 6).map(r => {
+                const reviewPending =
+                  r.verificationStatus === 'PENDING' || r.verificationStatus === 'REVIEW_REQUIRED';
+                return (
                 <View
                   key={r.idempotencyKey}
                   style={[styles.queueCard, {backgroundColor: tokens.surfaceSecondary}]}
                 >
                   <View style={styles.spaceBetween}>
                     <Text variant="labelSm">{r.eventType.replace(/_/g, ' ')}</Text>
-                    <StatusTag label={t('sync.synced')} semantic="success" />
+                    <StatusTag
+                      label={reviewPending ? t('attendance.pendingVerification') : t('sync.synced')}
+                      semantic={reviewPending ? 'warning' : 'success'}
+                    />
                   </View>
                   <Text variant="numericTabular" color="muted">
                     Punch {formatTime(r.occurredAt, {timeZone: prefs.workspaceTimezone, hour12: prefs.timeFormat !== '24H'})} ·
                     Synced {formatTime(r.syncedAt, {timeZone: prefs.workspaceTimezone, hour12: prefs.timeFormat !== '24H'})}
                   </Text>
                 </View>
-              ))}
+                );
+              })}
             </View>
           )}
         </View>
@@ -639,13 +757,16 @@ export function TodayAttendanceCard({
 
   if (today.status !== 'ready' || state == null) {
     if (today.status === 'offline' && canAct) {
+      const offlineOutAllowed =
+        allowOffline &&
+        (resolvedPolicy.checkOutVerificationPolicy === 'NONE' || verificationEval.canInitiatePunch);
       return (
         <View style={styles.wrap}>
           <StatusTag label={t('sync.offline')} semantic="warning" />
           <Text variant="bodySm" color="secondary">
             {allowOffline
               ? 'You are offline and no saved snapshot is available yet. Punches queue safely for server verification once online.'
-              : 'You are offline and workspace policy requires live connectivity for check-in.'}
+              : 'You are offline and workspace policy requires live connectivity or verification for check-in.'}
           </Text>
           {!compact && (
             <View style={styles.rowWrap}>
@@ -659,21 +780,60 @@ export function TodayAttendanceCard({
               ))}
             </View>
           )}
+          {allowOffline && allowGps && !compact && (
+            <View style={styles.rowWrap}>
+              <Button
+                label={gpsReading ? 'Refresh GPS' : 'Capture GPS'}
+                icon="pin"
+                size="sm"
+                variant="secondary"
+                loading={gpsBusy}
+                disabled={gpsBusy}
+                onPress={() => void handleCaptureGps()}
+              />
+            </View>
+          )}
+          {verificationEval.blockingReasons.length > 0 && allowOffline && !compact && (
+            <Text variant="caption" color="danger">
+              {verificationEval.blockingReasons[0]}
+            </Text>
+          )}
           <View style={styles.rowWrap}>
             <Button
               label={t('attendance.queueCheckIn')}
               loading={today.busy === 'in'}
-              disabled={today.busy != null || !allowOffline || !effectiveCanAct}
-              onPress={() => void today.act('in', {workMode, allowOffline})}
+              disabled={
+                today.busy != null ||
+                gpsBusy ||
+                !allowOffline ||
+                !effectiveCanAct ||
+                !verificationEval.canInitiatePunch
+              }
+              onPress={() => void performPunch('in')}
             />
             <Button
               label={t('attendance.queueCheckOut')}
               variant="secondary"
               loading={today.busy === 'out'}
-              disabled={today.busy != null || !allowOffline || !effectiveCanAct}
-              onPress={() => void today.act('out', {workMode, allowOffline})}
+              disabled={today.busy != null || gpsBusy || !effectiveCanAct || !offlineOutAllowed}
+              onPress={() => void performPunch('out')}
             />
           </View>
+          {today.notice != null && (
+            <Text
+              variant="bodySm"
+              color={
+                today.notice.kind === 'error'
+                  ? 'danger'
+                  : today.notice.kind === 'success'
+                    ? 'success'
+                    : 'secondary'
+              }
+              accessibilityLiveRegion="polite"
+            >
+              {today.notice.text}
+            </Text>
+          )}
           {renderSyncPill()}
           {renderSyncSheet()}
         </View>
@@ -783,7 +943,7 @@ export function TodayAttendanceCard({
         }
         size="lg"
         loading={today.busy === 'in'}
-        disabled={today.busy != null || gpsBusy || selfieBusy || !verificationEval.canInitiatePunch}
+        disabled={today.busy != null || gpsBusy || selfieBusy || qrBusy || !verificationEval.canInitiatePunch}
         onPress={() => void performPunch('in')}
       />
     ) : null;
@@ -798,6 +958,7 @@ export function TodayAttendanceCard({
           today.busy != null ||
           gpsBusy ||
           selfieBusy ||
+          qrBusy ||
           (resolvedPolicy.checkOutVerificationPolicy !== 'NONE' && !verificationEval.canInitiatePunch)
         }
         onPress={() => void performPunch('out')}
@@ -1081,7 +1242,12 @@ export function TodayAttendanceCard({
         <MoreOptionsToggle
           label="More options (work mode & verification)"
           summary={`${WORK_MODE_LABEL[workMode] ?? workMode} · ${verificationEval.blockingReasons.length > 0 ? verificationEval.blockingReasons[0] : 'Ready'}`}
-          expanded={moreOptionsOpen || !verificationEval.canInitiatePunch}
+          expanded={
+            moreOptionsOpen ||
+            showQrInput ||
+            !verificationEval.canInitiatePunch ||
+            verificationEval.items.some(i => i.required && !i.satisfied)
+          }
           onToggle={() => setMoreOptionsOpen(v => !v)}
         >
           <View style={[styles.panelBox, {backgroundColor: tokens.surfaceSecondary}]}>
@@ -1148,7 +1314,7 @@ export function TodayAttendanceCard({
                           }
                           size="sm"
                           variant={item.hardwareBlocked ? 'secondary' : 'ghost'}
-                          disabled={gpsBusy || selfieBusy}
+                          disabled={gpsBusy || selfieBusy || qrBusy}
                           onPress={() => handleChecklistFix(item.method, item.fixAction)}
                         />
                       )}
@@ -1175,7 +1341,8 @@ export function TodayAttendanceCard({
                   label={qrToken.trim() ? 'QR attached' : 'Office QR'}
                   size="sm"
                   variant="secondary"
-                  disabled={gpsBusy || selfieBusy}
+                  loading={qrBusy}
+                  disabled={gpsBusy || selfieBusy || qrBusy}
                   onPress={() => void handleScanQr()}
                 />
               )}

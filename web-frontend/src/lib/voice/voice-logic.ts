@@ -167,7 +167,23 @@ export const FALLBACK_LANGUAGES: VoiceLanguage[] = [
   { code: 'hi', label: 'Hindi', deviceTag: 'hi-IN', note: '' },
   { code: 'hinglish', label: 'Hinglish (mixed)', deviceTag: 'en-IN', note: '' },
   { code: 'as', label: 'Assamese', deviceTag: 'as-IN', note: 'Accuracy not yet benchmarked.' },
+  { code: 'bn', label: 'Bengali', deviceTag: 'bn-IN', note: 'Accuracy not yet benchmarked.' },
 ];
+
+/**
+ * What to tell the person when the browser refuses or cannot open the microphone. The permission prompt is only
+ * ever triggered by their own tap on record; a refusal offers uploading a recording instead.
+ */
+export function microphoneErrorMessage(err: unknown): string {
+  const name = (err as { name?: string } | null)?.name || '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError')
+    return 'Microphone access was blocked. Allow it in the browser’s site settings, or upload a recording.';
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError')
+    return 'No microphone was found. Connect one or upload a recording.';
+  if (name === 'NotReadableError' || name === 'TrackStartError')
+    return 'The microphone is in use by another app or tab. Close it and try again.';
+  return 'The microphone could not be started. Try again or upload a recording.';
+}
 
 /** BCP-47 tag for the browser recogniser; "auto" falls back to the page language, then Indian English. */
 export function deviceTagFor(code: string, languages: VoiceLanguage[] = FALLBACK_LANGUAGES, pageLang?: string): string {

@@ -35,6 +35,7 @@ import {
   type WidgetRegistryDescriptor,
 } from '@/lib/api/dashboards.api';
 import { Button } from '@/components/ui/Button';
+import { ConfirmDialog } from '@/components/automations/shared';
 import { PageHeader } from '@/components/workspace-ui/PageHeader';
 import { useShortcuts } from '@/components/workspace-ui/useShortcuts';
 import { DashboardViewSwitcher } from '@/components/dashboards/DashboardViewSwitcher';
@@ -108,9 +109,11 @@ export default function DashboardPage() {
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [configTarget, setConfigTarget] = useState<DashboardWidgetPlacement | null>(null);
   const [quickTaskModalOpen, setQuickTaskModalOpen] = useState(false);
+  const [confirmDiscardEdit, setConfirmDiscardEdit] = useState(false);
   const [layoutNotice, setLayoutNotice] = useState<{
     type: 'info' | 'warning' | 'error';
     text: string;
+    canReload?: boolean;
   } | null>(null);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -560,9 +563,16 @@ export default function DashboardPage() {
       setEditMode(false);
       setLayoutNotice({ type: 'info', text: 'Dashboard layout saved and synchronized.' });
     } catch (err: any) {
+      const isConflict =
+        err?.code === 'LAYOUT_REVISION_CONFLICT' ||
+        err?.status === 409 ||
+        err?.statusCode === 409;
       setLayoutNotice({
         type: 'error',
-        text: err?.message || 'Could not save dashboard layout (another device may have updated it).',
+        text: isConflict
+          ? 'Your dashboard layout was updated in another session or tab. Reload the latest layout before saving.'
+          : err?.message || 'Could not save dashboard layout.',
+        canReload: isConflict,
       });
     } finally {
       setSavingLayout(false);
@@ -667,8 +677,10 @@ export default function DashboardPage() {
           ? () => {
               if (!editMode) {
                 enterEditMode();
-              } else if (!isDirty || window.confirm('Discard unsaved dashboard layout changes?')) {
+              } else if (!isDirty) {
                 handleCancelEdit();
+              } else {
+                setConfirmDiscardEdit(true);
               }
             }
           : undefined,
@@ -757,7 +769,10 @@ export default function DashboardPage() {
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={handleCancelEdit}
+                onClick={() => {
+                  if (isDirty) setConfirmDiscardEdit(true);
+                  else handleCancelEdit();
+                }}
                 className="gap-1 text-xs"
               >
                 <X className="h-3.5 w-3.5" strokeWidth={1.5} /> Cancel
@@ -836,13 +851,27 @@ export default function DashboardPage() {
           )}
         >
           <span>{layoutNotice.text}</span>
-          <button
-            type="button"
-            onClick={() => setLayoutNotice(null)}
-            className="text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-          >
-            Dismiss
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            {layoutNotice.canReload && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLayoutNotice(null);
+                  void loadDashboardData(true, { fresh: true });
+                }}
+                className="text-xs font-semibold text-primary-ink hover:underline cursor-pointer"
+              >
+                Reload latest layout
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setLayoutNotice(null)}
+              className="text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
@@ -1016,6 +1045,19 @@ export default function DashboardPage() {
           onTaskUpdated={() => void handleMutationRefresh()}
         />
       )}
+
+      <ConfirmDialog
+        open={confirmDiscardEdit}
+        title="Discard unsaved layout changes?"
+        body="Your widget rearrangements and configuration edits for this perspective have not been saved yet."
+        confirmLabel="Discard changes"
+        destructive
+        onClose={() => setConfirmDiscardEdit(false)}
+        onConfirm={() => {
+          setConfirmDiscardEdit(false);
+          handleCancelEdit();
+        }}
+      />
     </div>
   );
 }

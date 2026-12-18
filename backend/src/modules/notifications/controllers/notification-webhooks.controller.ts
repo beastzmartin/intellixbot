@@ -60,6 +60,7 @@ export class NotificationWebhooksController {
       body,
       rawBody: req.rawBody,
       signatureHeader,
+      headers: req.headers as Record<string, string | string[] | undefined>,
     });
   }
 }

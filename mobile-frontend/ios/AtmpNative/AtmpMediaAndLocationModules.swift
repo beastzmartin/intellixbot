@@ -20,6 +20,27 @@ final class AtmpCamera: NSObject, UIImagePickerControllerDelegate, UINavigationC
     resolve(UIImagePickerController.isCameraDeviceAvailable(.front))
   }
 
+  @objc func checkPermissionStatus(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    guard UIImagePickerController.isSourceTypeAvailable(.camera),
+          UIImagePickerController.isCameraDeviceAvailable(.front) else {
+      resolve("unavailable")
+      return
+    }
+    switch AVCaptureDevice.authorizationStatus(for: .video) {
+    case .authorized:
+      resolve("granted")
+    case .notDetermined:
+      resolve("prompt")
+    case .denied, .restricted:
+      resolve("denied")
+    @unknown default:
+      resolve("denied")
+    }
+  }
+
   @objc func captureFrontSelfie(
     _ resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
@@ -111,7 +132,40 @@ final class AtmpCamera: NSObject, UIImagePickerControllerDelegate, UINavigationC
 
 @objc(AtmpQrScanner)
 final class AtmpQrScanner: NSObject {
+  private var scanInProgress = false
+
   @objc static func requiresMainQueueSetup() -> Bool { true }
+
+  @objc func getCapabilityStatus(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    let hasCamera = AVCaptureDevice.default(for: .video) != nil
+    let auth = AVCaptureDevice.authorizationStatus(for: .video)
+    let permissionStatus: String
+    if !hasCamera {
+      permissionStatus = "unavailable"
+    } else {
+      switch auth {
+      case .authorized:
+        permissionStatus = "granted"
+      case .notDetermined:
+        permissionStatus = "prompt"
+      case .denied, .restricted:
+        permissionStatus = "denied"
+      @unknown default:
+        permissionStatus = "denied"
+      }
+    }
+    resolve([
+      "supported": hasCamera,
+      "hasCameraHardware": hasCamera,
+      "hasCameraPermission": auth == .authorized,
+      "permissionStatus": permissionStatus,
+      "hasProposedScannerSdk": true,
+      "engine": "AVFoundation",
+    ])
+  }
 
   @objc func scanQrCode(
     _ resolve: @escaping RCTPromiseResolveBlock,
@@ -127,16 +181,25 @@ final class AtmpQrScanner: NSObject {
         reject("PERMISSION_DENIED_PERMANENT", "Camera permission is disabled in iOS Settings.", nil)
         return
       }
+      guard !self.scanInProgress else {
+        reject("RETRYABLE_ERROR", "QR scan already in progress.", nil)
+        return
+      }
+      self.scanInProgress = true
       let startScanner = {
         guard let presenter = RCTPresentedViewController() else {
+          self.scanInProgress = false
           reject("RETRYABLE_ERROR", "No active screen available to open QR scanner.", nil)
           return
         }
         let vc = AtmpQrViewController(onScanned: { value in
+          self.scanInProgress = false
           resolve(["rawValue": value])
         }, onCancel: {
+          self.scanInProgress = false
           reject("OPERATION_CANCELED", "QR scan cancelled.", nil)
         }, onError: { code, msg in
+          self.scanInProgress = false
           reject(code, msg, nil)
         })
         vc.modalPresentationStyle = .fullScreen
@@ -146,7 +209,10 @@ final class AtmpQrScanner: NSObject {
         AVCaptureDevice.requestAccess(for: .video) { granted in
           DispatchQueue.main.async {
             if granted { startScanner() }
-            else { reject("PERMISSION_DENIED", "Camera permission is required to scan office QR codes.", nil) }
+            else {
+              self.scanInProgress = false
+              reject("PERMISSION_DENIED", "Camera permission is required to scan office QR codes.", nil)
+            }
           }
         }
       } else {
@@ -227,6 +293,14 @@ private final class AtmpQrViewController: UIViewController, AVCaptureMetadataOut
     if session.isRunning { session.stopRunning() }
   }
 
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    if !settled && isBeingDismissed {
+      settled = true
+      onCancel()
+    }
+  }
+
   @objc private func handleCancel() {
     guard !settled else { return }
     settled = true
@@ -272,6 +346,30 @@ final class AtmpLocation: RCTEventEmitter, CLLocationManagerDelegate {
   override func startObserving() { hasListeners = true }
   override func stopObserving() { hasListeners = false }
 
+  @objc func checkPermissionStatus(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    DispatchQueue.main.async {
+      guard CLLocationManager.locationServicesEnabled() else {
+        resolve("services_off")
+        return
+      }
+      switch self.manager.authorizationStatus {
+      case .authorizedWhenInUse, .authorizedAlways:
+        if #available(iOS 14.0, *), self.manager.accuracyAuthorization == .reducedAccuracy {
+          resolve("approximate")
+        } else {
+          resolve("granted")
+        }
+      case .notDetermined:
+        resolve("prompt")
+      default:
+        resolve("denied")
+      }
+    }
+  }
+
   @objc func requestPermission(
     _ resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
@@ -284,7 +382,11 @@ final class AtmpLocation: RCTEventEmitter, CLLocationManagerDelegate {
       let status = self.manager.authorizationStatus
       switch status {
       case .authorizedWhenInUse, .authorizedAlways:
-        resolve("granted")
+        if #available(iOS 14.0, *), self.manager.accuracyAuthorization == .reducedAccuracy {
+          resolve("approximate")
+        } else {
+          resolve("granted")
+        }
       case .notDetermined:
         self.permResolve = resolve
         self.manager.requestWhenInUseAuthorization()
@@ -403,7 +505,11 @@ final class AtmpLocation: RCTEventEmitter, CLLocationManagerDelegate {
     if s == .notDetermined { return }
     permResolve = nil
     if s == .authorizedAlways || s == .authorizedWhenInUse {
-      res("granted")
+      if #available(iOS 14.0, *), manager.accuracyAuthorization == .reducedAccuracy {
+        res("approximate")
+      } else {
+        res("granted")
+      }
     } else {
       res("denied")
     }

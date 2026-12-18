@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Optional,
@@ -22,6 +23,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { applySafeDownloadHeaders } from '../../integrations/file-security.util';
 import { DecimalNumberInterceptor } from '../../../common/interceptors/decimal-number.interceptor';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
@@ -554,6 +556,7 @@ export class HrmsController {
     @Param('employeeId') employeeId: string,
     @Body() body: any,
     @UploadedFile() file: any,
+    @Headers('idempotency-key') headerIdem?: string,
   ) {
     const dto: CreateEmployeeDocumentDto = {
       title: String(body?.title || file?.originalname || 'Untitled Document'),
@@ -569,6 +572,7 @@ export class HrmsController {
       templateId: body?.templateId || undefined,
       tags: Array.isArray(body?.tags) ? body.tags : typeof body?.tags === 'string' && body.tags ? body.tags.split(',').map((t: string) => t.trim()) : undefined,
       changeNote: body?.changeNote,
+      idempotencyKey: body?.idempotencyKey || headerIdem,
     };
     return this.documents.uploadDocument(userId, workspaceId, employeeId, dto, file);
   }
@@ -609,12 +613,12 @@ export class HrmsController {
       version ? Number(version) : undefined,
       { ipAddress: req.ip, userAgent: req.headers['user-agent'] },
     );
-    res.setHeader('Content-Type', mimeType);
-    res.setHeader('Content-Length', String(buffer.byteLength));
-    res.setHeader(
-      'Content-Disposition',
-      `${inline === '1' || inline === 'true' ? 'inline' : 'attachment'}; filename="${encodeURIComponent(fileName)}"`,
-    );
+    applySafeDownloadHeaders(res, {
+      mimeType,
+      fileName,
+      buffer,
+      inlineRequested: inline === '1' || inline === 'true',
+    });
     return res.send(buffer);
   }
 

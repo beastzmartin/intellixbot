@@ -350,6 +350,7 @@ export class AuthController {
     setAuthCookies(res, result.tokens, result.session.rememberMe !== false);
     return {
       session: { id: result.session.id },
+      user: presentUser(result.user),
       tokens: publicTokens(result.tokens, result.session.clientPlatform),
     };
   }

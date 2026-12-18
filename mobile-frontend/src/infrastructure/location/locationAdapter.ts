@@ -22,7 +22,7 @@ import {subscribeNativeEvent} from '../native/turboModule';
 export type DeviceSource = 'MOBILE' | 'BROWSER';
 
 export type LocationCapture =
-  | {kind: 'reading'; latitude: number; longitude: number; accuracyMeters: number; capturedAt: string; source?: DeviceSource; isMocked?: boolean}
+  | {kind: 'reading'; latitude: number; longitude: number; accuracyMeters: number; capturedAt: string; source?: DeviceSource; isMocked?: boolean; isApproximate?: boolean}
   | {kind: 'denied'; source?: DeviceSource}
   | {kind: 'services_off'; source?: DeviceSource}
   | {kind: 'unavailable'; reason: string; source?: DeviceSource}
@@ -39,9 +39,35 @@ export interface LocationAdapter {
 }
 
 interface NativeShape {
+  checkPermissionStatus?: () => Promise<unknown>;
   requestPermission?: () => Promise<unknown>;
   getCurrentPosition?: (options: {timeoutMs: number; highAccuracy: boolean; maximumAgeMs: number}) => Promise<unknown>;
   openSettings?: () => Promise<unknown>;
+}
+
+export type NativeLocationPermissionStatus = 'granted' | 'approximate' | 'services_off' | 'denied' | 'prompt' | 'not_granted';
+
+export async function checkNativeLocationPermissionStatus(): Promise<NativeLocationPermissionStatus | null> {
+  const mod = native();
+  if (typeof mod?.checkPermissionStatus !== 'function') {
+    return null;
+  }
+  try {
+    const raw = String(await mod.checkPermissionStatus()).toLowerCase();
+    if (
+      raw === 'granted' ||
+      raw === 'approximate' ||
+      raw === 'services_off' ||
+      raw === 'denied' ||
+      raw === 'prompt' ||
+      raw === 'not_granted'
+    ) {
+      return raw;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function native(): NativeShape | null {
@@ -66,6 +92,7 @@ export function normaliseReading(raw: unknown, now: Date = new Date(), source: D
   }
   const ts = typeof r.timestamp === 'number' ? new Date(r.timestamp) : now;
   const mocked = r.mocked === true || r.isFromMockProvider === true || r.isSimulatedBySoftware === true;
+  const isApprox = r.isApproximate === true;
   const reading: LocationCapture = {
     kind: 'reading',
     latitude: lat,
@@ -75,6 +102,7 @@ export function normaliseReading(raw: unknown, now: Date = new Date(), source: D
   };
   if (source !== 'MOBILE') {reading.source = source;}
   if (mocked) {reading.isMocked = true;}
+  if (isApprox) {reading.isApproximate = true;}
   return reading;
 }
 
@@ -105,17 +133,24 @@ const nativeAdapter: LocationAdapter = {
       return {kind: 'unavailable', reason: 'Device location is not available in this app build.'};
     }
     try {
+      let grantedApproximate = false;
       if (typeof mod.requestPermission === 'function') {
         const p = await mod.requestPermission();
         if (p === 'services_off') {
           return {kind: 'services_off'};
         }
-        if (p !== 'granted' && p !== true) {
+        if (p === 'approximate') {
+          grantedApproximate = true;
+        } else if (p !== 'granted' && p !== true) {
           return {kind: 'denied'};
         }
       }
       // maximumAgeMs 0: never accept a cached fix.
-      return normaliseReading(await mod.getCurrentPosition({timeoutMs, highAccuracy: true, maximumAgeMs: 0}));
+      const parsed = normaliseReading(await mod.getCurrentPosition({timeoutMs, highAccuracy: true, maximumAgeMs: 0}));
+      if (parsed.kind === 'reading' && grantedApproximate && !parsed.isApproximate) {
+        return {...parsed, isApproximate: true};
+      }
+      return parsed;
     } catch (e) {
       const code =
         typeof e === 'object' && e !== null && typeof (e as {code?: unknown}).code === 'string'

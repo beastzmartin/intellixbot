@@ -181,8 +181,16 @@ export class TrackingEngine {
   }
 
   private async handleBackgroundCapture(capture: Extract<LocationCapture, {kind: 'reading'}>): Promise<void> {
+    const now = this.deps.now();
+    if (this.deps.isOnline() && (!this.decision || now - this.decisionAt > ENGINE_LIMITS.decisionRefreshMs)) {
+      const fresh = await this.deps.fetchDecision().catch(() => null);
+      if (fresh) {
+        this.decision = fresh;
+        this.decisionAt = now;
+      }
+    }
     const d = this.decision;
-    if (!d || !d.authorisedNow || !d.consent.current || !d.policy) {
+    if (!d || !d.authorisedNow || !d.consent.current || !d.policy || d.paused) {
       await this.stopNativeBackground();
       return;
     }
@@ -337,6 +345,9 @@ export class TrackingEngine {
         await this.saveBuffer();
         this.decision = r.tracking;
         this.decisionAt = this.deps.now();
+        if (this.backgroundActive && (!r.tracking.authorisedNow || !r.tracking.consent.current || !r.tracking.policy || r.tracking.paused)) {
+          await this.stopNativeBackground();
+        }
         this.set({lastUploadAt: new Date(this.deps.now()).toISOString(), lastError: null});
         // Nothing settled means the server could not process this batch now: stop and retry later
         if (!settled.size) {return;}

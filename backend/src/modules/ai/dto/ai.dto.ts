@@ -96,6 +96,32 @@ export class TranscribeFormDto extends ModelChoiceDto {
   @IsOptional() @IsString() @MaxLength(600) vocabulary?: string;
 }
 
+export class AskDto {
+  @ApiPropertyOptional({
+    description: 'A question about your own work, e.g. "What are my pending tasks today?"',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(2_000)
+  question!: string;
+}
+
+export class SpeechDto {
+  @ApiPropertyOptional({
+    description: 'Text to read aloud (the model limit applies, 200 characters for Orpheus)',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(2_000)
+  text!: string;
+  @IsOptional() @IsString() @Matches(/^[a-z][a-z0-9_-]{0,39}$/i) voice?: string;
+  @ApiPropertyOptional({ description: 'ISO-639-1 language of the text, e.g. "en"' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-z]{2}$/)
+  language?: string;
+}
+
 export class FeatureModelDto {
   @IsString() @Matches(MODEL_ID_PATTERN) model!: string;
   @IsOptional() @IsArray() @ArrayMaxSize(5) @IsString({ each: true }) fallbacks?: string[];

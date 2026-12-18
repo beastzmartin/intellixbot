@@ -3,11 +3,10 @@ import {Platform, RefreshControl, ScrollView, StyleSheet, View} from 'react-nati
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery, type ScopedWriteResult} from '../../../api/scoped';
-import {MetricCard, MetricGrid} from '../../../components/charts';
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
-import {ListGroup, ListRow, RowPlacementContext} from '../../../design/components/ListRow';
+import {ListRow, RowPlacementContext} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
 import {Sheet} from '../../../design/components/Sheet';
@@ -29,8 +28,8 @@ import {
   SCHEDULE_TEXT,
   setConsent,
   STATUS_TEXT,
-  type TimelineItem,
 } from '../api';
+import {JourneyHistory} from '../components/JourneyHistory';
 import {
   disableBackgroundTracking,
   engineFor,
@@ -46,8 +45,6 @@ const fmtDur = (s: number | null | undefined): string => {
   const m = Math.round(s / 60);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 };
-const fmtDist = (m: number): string => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
-const time = (iso?: string | null): string => (iso ? new Date(iso).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '—');
 const ago = (iso?: string | null): string => {
   if (!iso) {return 'never';}
   const s = Math.round((Date.now() - Date.parse(iso)) / 1000);
@@ -236,28 +233,9 @@ export function MyTrackingScreen(): React.JSX.Element {
         </View>
         <Segmented options={[{value: 'today', label: 'Today'}, {value: '7d', label: '7 days'}]} value={range} onChange={setRange} style={styles.segmented} />
         {history.data && tt ? (
-          <>
-            <View style={styles.bleed}>
-              <MetricGrid>
-                <MetricCard label="Distance" value={fmtDist(tt.distanceMeters)} />
-                <MetricCard label="Journeys" value={tt.journeys} />
-                <MetricCard label="Stops" value={tt.stops} />
-                <MetricCard label="No data" value={fmtDur(tt.missingSeconds)} />
-              </MetricGrid>
-            </View>
-            {history.data.timeline.items.length === 0 && <Text variant="bodySm" color="secondary">No readings in this period.</Text>}
-            {(history.data.timeline.items.length > 0 || history.data.visits.length > 0) && (
-              <ListGroup>
-                {history.data.timeline.items.map((item, i) => (
-                  <ListRow key={i} title={itemTitle(item)} subtitle={`${time(item.startedAt ?? item.fromAt)} – ${time(item.endedAt ?? item.toAt)}${item.kind === 'MISSING' ? ' · position unknown' : ''}`} />
-                ))}
-                {history.data.visits.map(v => (
-                  <ListRow key={v.id} icon="pin" title={v.placeName} subtitle={`${time(v.enteredAt)} – ${v.exitedAt ? time(v.exitedAt) : 'now'}`} meta={v.status === 'OPEN' ? 'inside' : fmtDur(v.durationSeconds)} />
-                ))}
-              </ListGroup>
-            )}
-            <Text variant="caption" color="muted">Time with no data is shown as such; it is never filled in with a guessed position.</Text>
-          </>
+          <View style={styles.bleed}>
+            <JourneyHistory data={history.data} />
+          </View>
         ) : (
           <ScreenState kind={history.status === 'loading' ? 'loading' : 'error'} message={history.error} onRetry={history.refresh} />
         )}
@@ -370,12 +348,6 @@ export function groupWindows(windows: ReadonlyArray<{day: number; start: string;
   return [...byDay.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([d, spans]) => `${DAY[d] ?? ''} ${spans.join(' ') === '00:00–12:00 12:00–00:00' ? 'all day' : spans.join(', ')}`);
-}
-
-function itemTitle(item: TimelineItem): string {
-  if (item.kind === 'STOP') {return `Stop · ${fmtDur(item.durationSeconds)}`;}
-  if (item.kind === 'JOURNEY') {return `Journey · ${fmtDist(item.distanceMeters ?? 0)}`;}
-  return `No data · ${fmtDur(item.durationSeconds)}`;
 }
 
 function engineText(status: string, reason: string | null): string {

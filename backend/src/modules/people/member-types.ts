@@ -21,5 +21,8 @@ export const RESTRICTED_MEMBER_TYPES: readonly string[] = [
 export const isClientMemberType = (t?: string | null): boolean =>
   CLIENT_MEMBER_TYPES.includes((t || '').toUpperCase());
 
+export const isScopedMemberType = (t?: string | null): boolean =>
+  SCOPED_MEMBER_TYPES.includes((t || '').toUpperCase());
+
 export const isRestrictedMemberType = (t?: string | null): boolean =>
   RESTRICTED_MEMBER_TYPES.includes((t || '').toUpperCase());

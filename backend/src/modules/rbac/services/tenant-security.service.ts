@@ -15,6 +15,7 @@ import {
   AuthorizationContext,
   AuthorizationService,
 } from './authorization.service';
+import { isClientMemberType, isScopedMemberType } from '../../people/member-types';
 
 export interface TenantMembershipValidationOptions {
   allowArchived?: boolean;
@@ -194,6 +195,10 @@ export class TenantSecurityService {
       this.throwTenantNotFound('WORKSPACE_NOT_FOUND', 'Workspace');
     }
 
+    if (workspace.status === 'SUSPENDED') {
+      this.throwTenantForbidden('WORKSPACE_SUSPENDED', 'This workspace is currently suspended.');
+    }
+
     if (workspace.status === 'ARCHIVED' && !options.allowArchived) {
       this.throwTenantForbidden('WORKSPACE_ARCHIVED', 'This workspace is archived and read-only.');
     }
@@ -245,15 +250,17 @@ export class TenantSecurityService {
       }
     }
 
-    if (options.disallowClient && membership?.memberType === 'CLIENT') {
+    if (options.disallowClient && isClientMemberType(membership?.memberType)) {
       this.throwTenantForbidden('CLIENT_ACCESS_RESTRICTED', 'Client accounts cannot access this resource.');
     }
 
     if (
       options.disallowGuest &&
-      (membership?.memberType === 'GUEST' || membership?.role?.key === 'GUEST')
+      (isScopedMemberType(membership?.memberType) ||
+        membership?.role?.key === 'GUEST' ||
+        membership?.role?.key === 'PROJECT_COLLABORATOR')
     ) {
-      this.throwTenantForbidden('GUEST_ACCESS_RESTRICTED', 'Guest accounts cannot access this resource.');
+      this.throwTenantForbidden('GUEST_ACCESS_RESTRICTED', 'Guest and collaborator accounts cannot access this resource.');
     }
 
     const requiredList = options.anyPermissions?.length

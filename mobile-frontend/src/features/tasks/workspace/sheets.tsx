@@ -21,6 +21,7 @@ import {OptionPickerSheet} from '../pickers/OptionPickerSheet';
 import {loadStateOf, usePickerContext} from '../pickers/TaskPickerFields';
 
 import {
+  APPROVAL_NAMES,
   COMPLETION_NAMES,
   DUE_NAMES,
   EMPTY_FILTERS,
@@ -28,6 +29,7 @@ import {
   PRIORITY_NAMES,
   SORT_NAMES,
   rescheduleOptions,
+  type ApprovalFilter,
   type CompletionFilter,
   type DueFilter,
   type GroupKey,
@@ -102,6 +104,21 @@ export function FilterSheet({
       <Choices label="Sort by" options={entries(SORT_NAMES)} selected={[sortBy]} onPress={setSortBy} />
       <Choices<CompletionFilter> label="Completion" options={entries(COMPLETION_NAMES)} selected={draft.completion != null ? [draft.completion] : []} onPress={v => setDraft(d => ({...d, completion: d.completion === v ? null : v, due: d.due === 'overdue' ? null : d.due}))} />
       <Choices<DueFilter> label="Due date" options={entries(DUE_NAMES)} selected={draft.due != null ? [draft.due] : []} onPress={v => setDraft(d => ({...d, due: d.due === v ? null : v, completion: v === 'overdue' ? null : d.completion}))} />
+      <Choices<ApprovalFilter>
+        label="Approval"
+        options={entries(APPROVAL_NAMES)}
+        selected={draft.approval != null ? [draft.approval] : []}
+        onPress={v => setDraft(d => ({...d, approval: d.approval === v ? null : v}))}
+      />
+      <Choices<'recurring' | 'needsProof'>
+        label="Task type"
+        options={[
+          {value: 'recurring', label: 'Recurring'},
+          {value: 'needsProof', label: 'Needs proof'},
+        ]}
+        selected={[...(draft.recurring === true ? (['recurring'] as const) : []), ...(draft.needsProof === true ? (['needsProof'] as const) : [])]}
+        onPress={v => setDraft(d => (v === 'recurring' ? {...d, recurring: d.recurring !== true} : {...d, needsProof: d.needsProof !== true}))}
+      />
       <Choices
         label="Priority"
         options={['URGENT', 'HIGH', 'MEDIUM', 'LOW'].map(value => ({value, label: PRIORITY_NAMES[value] ?? value}))}

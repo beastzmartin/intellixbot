@@ -11,9 +11,11 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { dec, decToNum, roundDec } from '../../../common/utils/decimal.util';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
+import { synchronousLinkedDecide } from '../../approvals/services/approval-support';
 import { ApprovalRulesService } from '../../approvals/services/approval-rules.service';
 import { ApprovalsService } from '../../approvals/services/approvals.service';
 import { assertNotRequestMaker, decideLinkedApproval, resolveRequestMakers } from '../../approvals/services/linked-approval.helper';
@@ -153,17 +155,18 @@ export class AttendanceOperationsService implements OnModuleInit {
     if (!this.outbox) return;
 
     this.outbox.subscribe('hrms.approval.apply', async (event) => {
+      if (synchronousLinkedDecide.getStore()) return;
       const entityType = String(event.data?.entityType || '');
       const entityId = String(event.data?.entityId || event.data?.resourceId || '');
       if (!entityId) return;
       if (ATTENDANCE_OPS_ENTITY_TYPES.includes(entityType as any)) {
-        await this.applyApprovedOperationsRequest(entityId, (event.actorId as string) || null, 'Approved via approval workflow').catch(
-          (err) => this.logger.warn(`Failed applying ${entityType}:${entityId}: ${err?.message}`),
-        );
+        const actorFromEvent = (event.data?.actorId as string) || (event.actorId as string) || null;
+        await this.applyApprovedOperationsRequest(entityId, actorFromEvent, 'Approved via approval workflow');
       }
     });
 
     const closeWith = (status: 'REJECTED' | 'CHANGES_REQUESTED' | 'CANCELLED', fallback: string) => async (event: any) => {
+      if (status !== 'CANCELLED' && synchronousLinkedDecide.getStore()) return;
       const target = await this.resolveOpsEventTarget(event.data || {});
       if (!target) return;
       const reason =
@@ -201,9 +204,11 @@ export class AttendanceOperationsService implements OnModuleInit {
     if (typeof (this.prisma as any).$transaction === 'function') {
       return this.prisma.$transaction(async (rawTx: any) => {
         if (typeof rawTx?.$executeRawUnsafe === 'function') {
-          await rawTx
-            .$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))`, `att:${workspaceId}:${employeeId}`)
-            .catch(() => null);
+          await rawTx.$executeRawUnsafe(
+            `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`,
+            `att:${workspaceId}`,
+            employeeId,
+          );
         }
         const hasModels = Boolean(rawTx && typeof rawTx.attendanceRecord?.findUnique === 'function');
         const db = (hasModels ? rawTx : this.prisma) as PrismaService;
@@ -269,6 +274,42 @@ export class AttendanceOperationsService implements OnModuleInit {
     await this.authz.assertPermission(actorId, permissionKey, { workspaceId });
     const scope = await this.authz.getEffectiveScope(actorId, permissionKey, { workspaceId });
     return { permissionKey, scope, scopeSets: await this.resolveVisibleScopeSets(actorId, workspaceId, scope) };
+  }
+
+  private async tryApproverScope(actorId: string, workspaceId: string): Promise<{
+    canApprove: boolean;
+    scope: PermissionScope;
+    scopeSets: { visibleEmployeeIds: string[] | null; visibleUserIds: string[] | null } | null;
+  }> {
+    const hasApprove = await this.authz.can(actorId, PermissionKey.ATTENDANCE_APPROVE, { workspaceId });
+    const hasManage = !hasApprove && (await this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }));
+    if (!hasApprove && !hasManage) {
+      return { canApprove: false, scope: PermissionScope.NO_ACCESS, scopeSets: null };
+    }
+    const permissionKey = hasApprove ? PermissionKey.ATTENDANCE_APPROVE : PermissionKey.ATTENDANCE_MANAGE;
+    const scope = await this.authz.getEffectiveScope(actorId, permissionKey, { workspaceId });
+    if (scope === PermissionScope.NO_ACCESS) {
+      return { canApprove: false, scope, scopeSets: null };
+    }
+    const scopeSets = await this.resolveVisibleScopeSets(actorId, workspaceId, scope);
+    return { canApprove: true, scope, scopeSets };
+  }
+
+  private isEmployeeInScope(
+    scopeSets: { visibleEmployeeIds: string[] | null; visibleUserIds: string[] | null } | null,
+    employee: { id?: string | null; userId?: string | null } | null | undefined,
+  ): boolean {
+    if (!scopeSets) return false;
+    if (!employee) return scopeSets.visibleEmployeeIds === null && scopeSets.visibleUserIds === null;
+    if (scopeSets.visibleEmployeeIds !== null) {
+      if (employee.id && scopeSets.visibleEmployeeIds.includes(employee.id)) return true;
+      if (employee.userId && scopeSets.visibleUserIds?.includes(employee.userId)) return true;
+      return false;
+    }
+    if (scopeSets.visibleUserIds !== null) {
+      return Boolean(employee.userId && scopeSets.visibleUserIds.includes(employee.userId));
+    }
+    return true;
   }
 
   /** Changing records needs `attendance.edit` or `attendance.manage`; its scope, not the viewing scope, limits who can be changed. */
@@ -791,10 +832,16 @@ export class AttendanceOperationsService implements OnModuleInit {
     }
 
     const now = new Date();
-    const todayKey = now.toISOString().slice(0, 10);
-    const fromKey = query?.from ? this.normalizeDateKey(query.from) : new Date(now.getTime() - 30 * 86_400_000).toISOString().slice(0, 10);
+    const wsMeta =
+      typeof (this.reconciliation as any).getWorkspaceMeta === 'function'
+        ? await (this.reconciliation as any).getWorkspaceMeta(workspaceId).catch(() => null)
+        : null;
+    const tz = wsMeta?.timezone || 'UTC';
+    const todayKey = formatDateKeyInTz(now, tz);
+    const fromKey = query?.from ? this.normalizeDateKey(query.from) : formatDateKeyInTz(new Date(now.getTime() - 30 * 86_400_000), tz);
     const toKey = query?.to ? this.normalizeDateKey(query.to) : todayKey;
     const periodKey = toKey.slice(0, 7);
+    const approverInfo = await this.tryApproverScope(actorId, workspaceId);
 
     const empScopeWhere =
       scopeSets.visibleEmployeeIds !== null
@@ -803,7 +850,7 @@ export class AttendanceOperationsService implements OnModuleInit {
 
     const [
       pendingRequests,
-      verificationPendingCount,
+      verificationPendingList,
       missingPunchRecords,
       importBatchesCount,
       pendingImportCount,
@@ -820,10 +867,11 @@ export class AttendanceOperationsService implements OnModuleInit {
           requestType: { in: [...WORKFORCE_UNIFIED_REQUEST_TYPES] },
           status: { in: ['PENDING', 'CHANGES_REQUESTED', 'IN_REVIEW'] },
         },
-        select: { id: true, requestType: true, status: true, slaDueAt: true, escalationCount: true },
+        select: { id: true, employeeId: true, userId: true, requestType: true, status: true, slaDueAt: true, escalationCount: true },
       }),
-      this.prisma.attendanceVerificationReview.count({
+      this.prisma.attendanceVerificationReview.findMany({
         where: { workspaceId, ...empScopeWhere, status: { in: ['PENDING', 'MORE_EVIDENCE_REQUESTED', 'APPEALED'] } },
+        select: { id: true, employeeId: true },
       }),
       this.prisma.attendanceRecord.count({
         where: {
@@ -864,10 +912,17 @@ export class AttendanceOperationsService implements OnModuleInit {
       }),
     ]);
 
+    const verificationPendingCount = verificationPendingList.length;
     const overdueCount = pendingRequests.filter(
       (r: any) => r.slaDueAt && new Date(r.slaDueAt).getTime() < now.getTime(),
     ).length;
     const escalatedCount = pendingRequests.filter((r: any) => (r.escalationCount || 0) > 0).length;
+    const actionablePendingRequests = approverInfo.canApprove
+      ? pendingRequests.filter((r: any) => this.isEmployeeInScope(approverInfo.scopeSets, { id: r.employeeId, userId: r.userId }))
+      : [];
+    const actionableVerifications = approverInfo.canApprove
+      ? verificationPendingList.filter((v: any) => this.isEmployeeInScope(approverInfo.scopeSets, { id: v.employeeId }))
+      : [];
     const byType: Record<string, number> = {};
     for (const r of pendingRequests) {
       byType[r.requestType] = (byType[r.requestType] || 0) + 1;
@@ -895,7 +950,9 @@ export class AttendanceOperationsService implements OnModuleInit {
         periodVersion: periodRow?.version ?? null,
         isLocked: periodRow?.status === 'LOCKED',
         openDiscrepancyCount,
-        pendingApprovalsCount: pendingRequests.length + verificationPendingCount,
+        pendingApprovalsCount: approverInfo.canApprove
+          ? actionablePendingRequests.length + actionableVerifications.length
+          : 0,
         pendingRetroAdjustmentsCount: retroPendingCount || 0,
       },
     };
@@ -1036,41 +1093,91 @@ export class AttendanceOperationsService implements OnModuleInit {
 
     // Maker-checker approval routing when triggered by policy or explicit toggle
     if (makerChecker.requiresApproval) {
-      const requestRow = await (this.prisma.hrmsWorkforceRequest as any).create({
-        data: {
-          workspaceId,
-          employeeId: employee.id,
-          userId: employee.userId || actorId,
-          requestType: 'ATTENDANCE_MANUAL',
-          title: `Manual Attendance Adjustment — ${employee.fullName} (${dateKey})`,
-          targetDate: dateKeyToUtcDate(dateKey),
-          workMode: dto.workMode || employee.workMode || 'ON_SITE',
-          beforeSnapshot: preview.diff.before as unknown as Prisma.InputJsonValue,
-          afterSnapshot: preview.diff.after as unknown as Prisma.InputJsonValue,
-          snapshotHash: preview.existingSnapshotHash,
-          evidenceUrls: dto.evidenceUrls || [],
-          attachmentAssetId: dto.attachmentAssetId || null,
-          conflictSummary: {
-            makerCheckerReasons: makerChecker.reasons,
-            reasonCodes: makerChecker.reasonCodes,
-            deltas: preview.diff.deltas,
-            period: preview.period,
-          } as Prisma.InputJsonValue,
-          payload: {
-            status: dto.status || preview.diff.after.status,
-            checkInAt: dto.checkInAt || preview.diff.after.checkInAt,
-            checkOutAt: dto.checkOutAt || preview.diff.after.checkOutAt,
-            workMode: dto.workMode || preview.diff.after.workMode,
-            sessions: dto.sessions || [],
-            notes: dto.notes || null,
-            allowRetroAdjustment: Boolean(dto.allowRetroAdjustment),
-            submittedByUserId: actorId,
-          } as unknown as Prisma.InputJsonValue,
-          reason: (dto.notes || 'Manual attendance entry').trim(),
-          status: 'PENDING',
-          slaDueAt: new Date(Date.now() + (makerChecker.effectiveConfig.slaDeadlineHours || 48) * 3600_000),
-        },
+      const trimmedIdemp = dto.idempotencyKey?.trim() || null;
+      const lockedCreate = await this.runWithEmployeeLock(workspaceId, employee.id, async (txDb) => {
+        if (trimmedIdemp) {
+          const recent = await (txDb.hrmsWorkforceRequest as any).findMany({
+            where: {
+              workspaceId,
+              employeeId: employee.id,
+              requestType: 'ATTENDANCE_MANUAL',
+              status: { notIn: ['CANCELLED', 'WITHDRAWN', 'EXPIRED'] },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 30,
+          });
+          const hit = recent.find((r: any) => String(r.payload?.idempotencyKey || '') === trimmedIdemp);
+          if (hit) {
+            return { deduplicated: true, requestRow: hit };
+          }
+        }
+        const alreadyOpen = await (txDb.hrmsWorkforceRequest as any).findFirst({
+          where: {
+            workspaceId,
+            employeeId: employee.id,
+            targetDate: dateKeyToUtcDate(dateKey),
+            requestType: { in: ['ATTENDANCE_MANUAL', 'ATTENDANCE_REGULARIZATION'] },
+            status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] },
+          },
+          select: { id: true },
+        });
+        if (alreadyOpen) {
+          throw new ConflictException({
+            code: 'DUPLICATE_CORRECTION_REQUEST',
+            message: `An unresolved adjustment request for ${dateKey} already exists.`,
+            workforceRequestId: alreadyOpen.id,
+          });
+        }
+        const created = await (txDb.hrmsWorkforceRequest as any).create({
+          data: {
+            workspaceId,
+            employeeId: employee.id,
+            userId: employee.userId || actorId,
+            requestType: 'ATTENDANCE_MANUAL',
+            title: `Manual Attendance Adjustment — ${employee.fullName} (${dateKey})`,
+            targetDate: dateKeyToUtcDate(dateKey),
+            workMode: dto.workMode || employee.workMode || 'ON_SITE',
+            beforeSnapshot: preview.diff.before as unknown as Prisma.InputJsonValue,
+            afterSnapshot: preview.diff.after as unknown as Prisma.InputJsonValue,
+            snapshotHash: preview.existingSnapshotHash,
+            evidenceUrls: dto.evidenceUrls || [],
+            attachmentAssetId: dto.attachmentAssetId || null,
+            conflictSummary: {
+              makerCheckerReasons: makerChecker.reasons,
+              reasonCodes: makerChecker.reasonCodes,
+              deltas: preview.diff.deltas,
+              period: preview.period,
+            } as Prisma.InputJsonValue,
+            payload: {
+              status: dto.status || preview.diff.after.status,
+              checkInAt: dto.checkInAt || preview.diff.after.checkInAt,
+              checkOutAt: dto.checkOutAt || preview.diff.after.checkOutAt,
+              workMode: dto.workMode || preview.diff.after.workMode,
+              sessions: dto.sessions || [],
+              notes: dto.notes || null,
+              allowRetroAdjustment: Boolean(dto.allowRetroAdjustment),
+              submittedByUserId: actorId,
+              idempotencyKey: trimmedIdemp,
+            } as unknown as Prisma.InputJsonValue,
+            reason: (dto.notes || 'Manual attendance entry').trim(),
+            status: 'PENDING',
+            slaDueAt: new Date(Date.now() + (makerChecker.effectiveConfig.slaDeadlineHours || 48) * 3600_000),
+          },
+        });
+        return { deduplicated: false, requestRow: created };
       });
+      const requestRow = lockedCreate.requestRow;
+      if (lockedCreate.deduplicated) {
+        return {
+          status: 'PENDING_APPROVAL',
+          requiresApproval: true,
+          deduplicated: true,
+          workforceRequestId: requestRow.id,
+          approvalRequestId: requestRow.approvalRequestId || null,
+          makerChecker,
+          preview,
+        };
+      }
 
       const approvalRequestId = await this.submitToApprovalEngine({
         actorId,
@@ -1136,6 +1243,7 @@ export class AttendanceOperationsService implements OnModuleInit {
   private async applyManualMutationInternal(params: {
     workspaceId: string;
     actorId: string;
+    requestedById?: string | null;
     approvedById?: string | null;
     employee: { id: string; userId?: string | null; workMode?: string | null; departmentId?: string | null; branchId?: string | null };
     dateKey: string;
@@ -1166,7 +1274,7 @@ export class AttendanceOperationsService implements OnModuleInit {
     /** The adjustment this change undoes. */
     reversalOfId?: string | null;
     /** Runs inside the same transaction, before anything is written. Throwing leaves attendance untouched. */
-    beforeApply?: (db: PrismaService, existing: any) => Promise<void>;
+    beforeApply?: (db: PrismaService, existing: any, txClient?: Prisma.TransactionClient) => Promise<void>;
     /** The times were missing and are now confirmed by a person: closes the open session and the discrepancy. */
     resolvesMissingPunch?: boolean;
     closeBreakAt?: Date | null;
@@ -1177,8 +1285,10 @@ export class AttendanceOperationsService implements OnModuleInit {
         where: { workspaceId_employeeId_date: { workspaceId: params.workspaceId, employeeId: params.employee.id, date: dateUtc } },
         include: { sessions: { orderBy: { startedAt: 'asc' } } },
       });
-      if (params.beforeApply) await params.beforeApply(txDb, existing);
-      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(params.workspaceId, params.dateKey, txClient);
+      if (params.beforeApply) await params.beforeApply(txDb, existing, txClient);
+      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(params.workspaceId, params.dateKey, txClient, {
+        employeeId: params.employee.id,
+      });
       const isLocked = Boolean(existing?.payrollLockedAt || (existing as any)?.periodLockedAt || lockedPeriod);
 
       if (!isLocked && existing && params.checkOutAt) {
@@ -1341,7 +1451,7 @@ export class AttendanceOperationsService implements OnModuleInit {
             workMinutes: finalRecord.workMinutes,
             breakMinutes: finalRecord.breakMinutes,
             overtimeMinutes: finalRecord.overtimeMinutes,
-            payableUnits: Number(finalRecord.payableUnits ?? 0),
+            payableUnits: decToNum(finalRecord.payableUnits ?? 0, 4),
           }
         : null;
 
@@ -1360,9 +1470,10 @@ export class AttendanceOperationsService implements OnModuleInit {
             ? {
                 workMinutesDelta:
                   (afterSnapshot.workMinutes || 0) - Number((params.beforeSnapshot as any).workMinutes || 0),
-                payableUnitsDelta: Number(
-                  ((afterSnapshot.payableUnits || 0) - Number((params.beforeSnapshot as any).payableUnits || 0)).toFixed(2),
-                ),
+                payableUnitsDelta: roundDec(
+                  dec(afterSnapshot.payableUnits || 0).minus(dec((params.beforeSnapshot as any).payableUnits || 0)),
+                  4,
+                ).toNumber(),
               }
             : null,
         reason: params.notes,
@@ -1377,7 +1488,7 @@ export class AttendanceOperationsService implements OnModuleInit {
         importBatchId: params.importBatchId || null,
         bulkJobId: params.bulkJobId || null,
         reversalOfId: params.reversalOfId || null,
-        actorId: params.actorId,
+        actorId: params.requestedById ?? params.actorId,
         approvedById: params.approvedById || params.actorId,
         approvedAt: new Date(),
       });
@@ -1454,7 +1565,8 @@ export class AttendanceOperationsService implements OnModuleInit {
     } else if (dto.fromDate && dto.toDate) {
       dateKeys = eachDateKey(this.normalizeDateKey(dto.fromDate), this.normalizeDateKey(dto.toDate), 31);
     } else {
-      dateKeys = [new Date().toISOString().slice(0, 10)];
+      const wsMeta = await this.reconciliation.getWorkspaceMeta(workspaceId);
+      dateKeys = [formatDateKeyInTz(new Date(), wsMeta.timezone)];
     }
 
     const generated: BulkOperationItemDto[] = [];
@@ -1837,19 +1949,70 @@ export class AttendanceOperationsService implements OnModuleInit {
 
       try {
         if (dto.actionType === 'APPROVE_RECORDS') {
-          const rec = await this.prisma.attendanceRecord.findUnique({
-            where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: dateKeyToUtcDate(ev.dateKey) } },
+          const outcome = await this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
+            const rec = await txDb.attendanceRecord.findUnique({
+              where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: dateKeyToUtcDate(ev.dateKey) } },
+            });
+            if (!rec) {
+              return { status: 'MISSING_RECORD' as const };
+            }
+            const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, ev.dateKey, txClient, {
+              employeeId: emp.id,
+            });
+            if (rec.payrollLockedAt || (rec as any).periodLockedAt || lockedPeriod) {
+              return { status: 'LOCKED' as const };
+            }
+            // Flagged evidence has its own review with its own approval; a bulk approval must not skip it
+            const openReviews = await txDb.attendanceVerificationReview.count({
+              where: { workspaceId, attendanceRecordId: rec.id, status: { in: ['PENDING', 'MORE_EVIDENCE_REQUESTED', 'APPEALED'] } },
+            });
+            if (openReviews > 0) {
+              return { status: 'VERIFICATION_REVIEW_PENDING' as const };
+            }
+            await txDb.attendanceRecord.update({
+              where: { id: rec.id },
+              data: {
+                approvedById,
+                approvedAt: new Date(),
+                discrepancyStatus: rec.discrepancyStatus === 'OPEN' ? 'RESOLVED' : rec.discrepancyStatus,
+                verificationStatus: ['FLAGGED', 'REVIEW_REQUIRED', 'PENDING'].includes(rec.verificationStatus)
+                  ? 'VERIFIED'
+                  : rec.verificationStatus,
+              },
+            });
+            await this.recordAdjustmentLedgerEntry(txDb, {
+              workspaceId,
+              employeeId: emp.id,
+              attendanceRecordId: rec.id,
+              dateKey: ev.dateKey,
+              source: 'BULK',
+              category: dto.actionType,
+              beforeSnapshot: ev.before || null,
+              afterSnapshot: { ...ev.before, approvedAt: new Date().toISOString() },
+              reason: dto.reason,
+              bulkJobId,
+              actorId,
+              approvedById,
+              approvedAt: new Date(),
+            });
+            return { status: 'APPROVED' as const };
           });
-          if (!rec) {
+          if (outcome.status === 'MISSING_RECORD') {
             failed += 1;
             results.push({ employeeId: emp.id, dateKey: ev.dateKey, outcome: 'MISSING_RECORD' });
             continue;
           }
-          // Flagged evidence has its own review with its own approval; a bulk approval must not skip it
-          const openReviews = await this.prisma.attendanceVerificationReview.count({
-            where: { workspaceId, attendanceRecordId: rec.id, status: { in: ['PENDING', 'MORE_EVIDENCE_REQUESTED', 'APPEALED'] } },
-          });
-          if (openReviews > 0) {
+          if (outcome.status === 'LOCKED') {
+            failed += 1;
+            results.push({
+              employeeId: emp.id,
+              dateKey: ev.dateKey,
+              outcome: 'LOCKED',
+              message: 'Attendance record is locked by a closed attendance or finalized payroll period.',
+            });
+            continue;
+          }
+          if (outcome.status === 'VERIFICATION_REVIEW_PENDING') {
             failed += 1;
             results.push({
               employeeId: emp.id,
@@ -1859,32 +2022,6 @@ export class AttendanceOperationsService implements OnModuleInit {
             });
             continue;
           }
-          await this.prisma.attendanceRecord.update({
-            where: { id: rec.id },
-            data: {
-              approvedById,
-              approvedAt: new Date(),
-              discrepancyStatus: rec.discrepancyStatus === 'OPEN' ? 'RESOLVED' : rec.discrepancyStatus,
-              verificationStatus: ['FLAGGED', 'REVIEW_REQUIRED', 'PENDING'].includes(rec.verificationStatus)
-                ? 'VERIFIED'
-                : rec.verificationStatus,
-            },
-          });
-          await this.recordAdjustmentLedgerEntry(this.prisma, {
-            workspaceId,
-            employeeId: emp.id,
-            attendanceRecordId: rec.id,
-            dateKey: ev.dateKey,
-            source: 'BULK',
-            category: dto.actionType,
-            beforeSnapshot: ev.before || null,
-            afterSnapshot: { ...ev.before, approvedAt: new Date().toISOString() },
-            reason: dto.reason,
-            bulkJobId,
-            actorId,
-            approvedById,
-            approvedAt: new Date(),
-          });
         } else {
           await this.applyManualMutationInternal({
             workspaceId,
@@ -2288,7 +2425,7 @@ export class AttendanceOperationsService implements OnModuleInit {
           where: { workspaceId_employeeId_date: { workspaceId, employeeId: matchedEmp.id, date: dateKeyToUtcDate(dateKey) } },
           select: { id: true, status: true, source: true, checkInAt: true, checkOutAt: true, verificationStatus: true, payrollLockedAt: true, periodLockedAt: true },
         });
-        const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dateKey);
+        const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dateKey, undefined, { employeeId: matchedEmp.id });
         hasExistingRecord = Boolean(existingRec);
         hasVerifiedExisting = Boolean(existingRec && (existingRec.verificationStatus === 'VERIFIED' || existingRec.checkInAt));
         isLockedPeriod = Boolean(existingRec?.payrollLockedAt || existingRec?.periodLockedAt || lockedPeriod);
@@ -2786,8 +2923,13 @@ export class AttendanceOperationsService implements OnModuleInit {
   ) {
     const { scopeSets } = await this.resolveScopeOrFallback(actorId, workspaceId, PermissionKey.ATTENDANCE_VIEW);
     const now = new Date();
-    const fromKey = query?.from ? this.normalizeDateKey(query.from) : new Date(now.getTime() - 30 * 86_400_000).toISOString().slice(0, 10);
-    const toKey = query?.to ? this.normalizeDateKey(query.to) : now.toISOString().slice(0, 10);
+    const wsMeta =
+      typeof (this.reconciliation as any).getWorkspaceMeta === 'function'
+        ? await (this.reconciliation as any).getWorkspaceMeta(workspaceId).catch(() => null)
+        : null;
+    const tz = wsMeta?.timezone || 'UTC';
+    const fromKey = query?.from ? this.normalizeDateKey(query.from) : formatDateKeyInTz(new Date(now.getTime() - 30 * 86_400_000), tz);
+    const toKey = query?.to ? this.normalizeDateKey(query.to) : formatDateKeyInTz(now, tz);
 
     const empScopeWhere =
       scopeSets.visibleEmployeeIds !== null
@@ -2939,6 +3081,15 @@ export class AttendanceOperationsService implements OnModuleInit {
 
     const dateKey = record.date.toISOString().slice(0, 10);
     if (dto.action === 'REQUEST_CLARIFICATION') {
+      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dateKey, undefined, {
+        employeeId: record.employeeId,
+      });
+      if (record.payrollLockedAt || (record as any).periodLockedAt || lockedPeriod) {
+        throw new ConflictException({
+          code: record.payrollLockedAt ? 'PAYROLL_PERIOD_LOCKED' : 'ATTENDANCE_PERIOD_LOCKED',
+          message: 'Cannot mutate a missing-punch discrepancy in a locked attendance or payroll period.',
+        });
+      }
       if (record.employee.userId) {
         await this.notifications
           ?.dispatch({
@@ -3003,48 +3154,80 @@ export class AttendanceOperationsService implements OnModuleInit {
     });
 
     if (makerChecker.requiresApproval || dto.action === 'SUBMIT_REGULARIZATION') {
-      const alreadyOpen = await (this.prisma.hrmsWorkforceRequest as any).findFirst({
-        where: {
-          workspaceId,
-          employeeId: record.employeeId,
-          targetDate: record.date,
-          requestType: 'ATTENDANCE_MISSING_PUNCH',
-          status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] },
-        },
-        select: { id: true },
-      });
-      if (alreadyOpen) {
-        throw new ConflictException({
-          code: 'DUPLICATE_CORRECTION_REQUEST',
-          message: `A fix for ${dateKey} is already waiting for a decision.`,
-          workforceRequestId: alreadyOpen.id,
+      const trimmedIdemp = dto.idempotencyKey?.trim() || null;
+      const lockedCreate = await this.runWithEmployeeLock(workspaceId, record.employeeId, async (txDb) => {
+        if (trimmedIdemp) {
+          const recent = await (txDb.hrmsWorkforceRequest as any).findMany({
+            where: {
+              workspaceId,
+              employeeId: record.employeeId,
+              requestType: 'ATTENDANCE_MISSING_PUNCH',
+              status: { notIn: ['CANCELLED', 'WITHDRAWN', 'EXPIRED'] },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 30,
+          });
+          const hit = recent.find((r: any) => String(r.payload?.idempotencyKey || '') === trimmedIdemp);
+          if (hit) {
+            return { deduplicated: true, wr: hit };
+          }
+        }
+        const alreadyOpen = await (txDb.hrmsWorkforceRequest as any).findFirst({
+          where: {
+            workspaceId,
+            employeeId: record.employeeId,
+            targetDate: record.date,
+            requestType: { in: ['ATTENDANCE_MISSING_PUNCH', 'ATTENDANCE_REGULARIZATION'] },
+            status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] },
+          },
+          select: { id: true },
         });
-      }
-      const wr = await (this.prisma.hrmsWorkforceRequest as any).create({
-        data: {
-          workspaceId,
-          employeeId: record.employeeId,
-          userId: record.employee.userId || actorId,
-          requestType: 'ATTENDANCE_MISSING_PUNCH',
-          title: `Missing Punch Resolution — ${record.employee.fullName} (${dateKey})`,
-          targetDate: record.date,
-          workMode: dto.workMode || record.workMode,
-          beforeSnapshot: preview?.diff.before || null,
-          afterSnapshot: preview?.diff.after || null,
-          snapshotHash: preview?.existingSnapshotHash || computeAttendanceStateHash(record),
-          payload: {
-            recordId: record.id,
-            checkInAt: inAt?.toISOString() ?? null,
-            checkOutAt: outAt?.toISOString() ?? null,
-            closeBreakAt: dto.closeBreakAt || null,
+        if (alreadyOpen) {
+          throw new ConflictException({
+            code: 'DUPLICATE_CORRECTION_REQUEST',
+            message: `A fix for ${dateKey} is already waiting for a decision.`,
+            workforceRequestId: alreadyOpen.id,
+          });
+        }
+        const created = await (txDb.hrmsWorkforceRequest as any).create({
+          data: {
+            workspaceId,
+            employeeId: record.employeeId,
+            userId: record.employee.userId || actorId,
+            requestType: 'ATTENDANCE_MISSING_PUNCH',
+            title: `Missing Punch Resolution — ${record.employee.fullName} (${dateKey})`,
+            targetDate: record.date,
             workMode: dto.workMode || record.workMode,
-            submittedByUserId: actorId,
-          } as Prisma.InputJsonValue,
-          reason: dto.note,
-          status: 'PENDING',
-          slaDueAt: new Date(Date.now() + (mcDefaults.slaDeadlineHours || 48) * 3600_000),
-        },
+            beforeSnapshot: preview?.diff.before || null,
+            afterSnapshot: preview?.diff.after || null,
+            snapshotHash: preview?.existingSnapshotHash || computeAttendanceStateHash(record),
+            payload: {
+              recordId: record.id,
+              checkInAt: inAt?.toISOString() ?? null,
+              checkOutAt: outAt?.toISOString() ?? null,
+              closeBreakAt: dto.closeBreakAt || null,
+              workMode: dto.workMode || record.workMode,
+              submittedByUserId: actorId,
+              idempotencyKey: trimmedIdemp,
+            } as Prisma.InputJsonValue,
+            reason: dto.note,
+            status: 'PENDING',
+            slaDueAt: new Date(Date.now() + (mcDefaults.slaDeadlineHours || 48) * 3600_000),
+          },
+        });
+        return { deduplicated: false, wr: created };
       });
+      const wr = lockedCreate.wr;
+      if (lockedCreate.deduplicated) {
+        return {
+          status: 'PENDING_APPROVAL',
+          requiresApproval: true,
+          deduplicated: true,
+          workforceRequestId: wr.id,
+          approvalRequestId: wr.approvalRequestId || null,
+          preview,
+        };
+      }
       const approvalRequestId = await this.submitToApprovalEngine({
         actorId,
         workspaceId,
@@ -3114,6 +3297,9 @@ export class AttendanceOperationsService implements OnModuleInit {
     const dateKey = this.normalizeDateKey(dto.date);
     const inAt = dto.requestedCheckInAt ? new Date(dto.requestedCheckInAt) : undefined;
     const outAt = dto.requestedCheckOutAt ? new Date(dto.requestedCheckOutAt) : undefined;
+    if ((inAt && (!Number.isFinite(inAt.getTime()) || inAt.getTime() > Date.now())) || (outAt && (!Number.isFinite(outAt.getTime()) || outAt.getTime() > Date.now()))) {
+      throw new BadRequestException({ code: 'INVALID_PUNCH_TIME', message: 'A punch time cannot be invalid or in the future.' });
+    }
     if (inAt && outAt && outAt.getTime() <= inAt.getTime()) {
       throw new BadRequestException({ code: 'INVALID_TIME_RANGE', message: 'Requested check-out must be later than check-in.' });
     }
@@ -3140,36 +3326,94 @@ export class AttendanceOperationsService implements OnModuleInit {
       throw new BadRequestException({ code: 'DISPUTE_EVIDENCE_REQUIRED', message: evalRes.validationErrors[0] });
     }
 
-    const wr = await (this.prisma.hrmsWorkforceRequest as any).create({
-      data: {
-        workspaceId,
-        employeeId: employee.id,
-        userId: employee.userId || actorId,
-        requestType: 'ATTENDANCE_DISPUTE',
-        title: `Attendance Dispute (${dto.disputeCategory.replace(/_/g, ' ')}) — ${employee.fullName} (${dateKey})`,
-        targetDate: dateKeyToUtcDate(dateKey),
-        workMode: dto.requestedWorkMode || employee.workMode || 'ON_SITE',
-        disputeCategory: dto.disputeCategory,
-        beforeSnapshot: preview?.diff.before || null,
-        afterSnapshot: preview?.diff.after || null,
-        snapshotHash: preview?.existingSnapshotHash || null,
-        evidenceUrls: dto.evidenceUrls || [],
-        attachmentAssetId: dto.attachmentAssetId || null,
-        payload: {
-          attendanceRecordId: dto.attendanceRecordId || preview?.existingRecordId || null,
+    const targetDate = dateKeyToUtcDate(dateKey);
+    const trimmedIdemp = dto.idempotencyKey?.trim() || null;
+    const lockedCreate = await this.runWithEmployeeLock(workspaceId, employee.id, async (txDb) => {
+      if (trimmedIdemp) {
+        const recent = await (txDb.hrmsWorkforceRequest as any).findMany({
+          where: {
+            workspaceId,
+            employeeId: employee.id,
+            requestType: 'ATTENDANCE_DISPUTE',
+            status: { notIn: ['CANCELLED', 'WITHDRAWN', 'EXPIRED'] },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 30,
+        });
+        const hit = recent.find((r: any) => String(r.payload?.idempotencyKey || '') === trimmedIdemp);
+        if (hit) {
+          return { deduplicated: true, wr: hit };
+        }
+      }
+      const existingRec = await txDb.attendanceRecord.findUnique({
+        where: { workspaceId_employeeId_date: { workspaceId, employeeId: employee.id, date: targetDate } },
+        select: { id: true, checkInAt: true, checkOutAt: true },
+      });
+      if (outAt && !inAt && existingRec?.checkInAt && outAt.getTime() <= new Date(existingRec.checkInAt).getTime()) {
+        throw new BadRequestException({ code: 'INVALID_TIME_RANGE', message: 'Requested check-out must be later than existing check-in.' });
+      }
+      if (inAt && !outAt && existingRec?.checkOutAt && new Date(existingRec.checkOutAt).getTime() <= inAt.getTime()) {
+        throw new BadRequestException({ code: 'INVALID_TIME_RANGE', message: 'Requested check-in must be earlier than existing check-out.' });
+      }
+      const alreadyOpen = await (txDb.hrmsWorkforceRequest as any).findFirst({
+        where: {
+          workspaceId,
+          employeeId: employee.id,
+          targetDate,
+          requestType: 'ATTENDANCE_DISPUTE',
+          status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] },
+        },
+        select: { id: true },
+      });
+      if (alreadyOpen) {
+        throw new ConflictException({
+          code: 'DUPLICATE_CORRECTION_REQUEST',
+          message: `An unresolved dispute already exists for ${dateKey}.`,
+          workforceRequestId: alreadyOpen.id,
+        });
+      }
+      const created = await (txDb.hrmsWorkforceRequest as any).create({
+        data: {
+          workspaceId,
+          employeeId: employee.id,
+          userId: employee.userId || actorId,
+          requestType: 'ATTENDANCE_DISPUTE',
+          title: `Attendance Dispute (${dto.disputeCategory.replace(/_/g, ' ')}) — ${employee.fullName} (${dateKey})`,
+          targetDate,
+          workMode: dto.requestedWorkMode || employee.workMode || 'ON_SITE',
           disputeCategory: dto.disputeCategory,
-          requestedCheckInAt: inAt?.toISOString() ?? null,
-          requestedCheckOutAt: outAt?.toISOString() ?? null,
-          requestedStatus: dto.requestedStatus ?? null,
-          requestedWorkMode: dto.requestedWorkMode ?? null,
-          submittedByUserId: actorId,
-          comments: [],
-        } as Prisma.InputJsonValue,
-        reason: dto.reason.trim(),
-        status: 'PENDING',
-        slaDueAt: new Date(Date.now() + (mcDefaults.slaDeadlineHours || 48) * 3600_000),
-      },
+          beforeSnapshot: preview?.diff.before || null,
+          afterSnapshot: preview?.diff.after || null,
+          snapshotHash: preview?.existingSnapshotHash || null,
+          evidenceUrls: dto.evidenceUrls || [],
+          attachmentAssetId: dto.attachmentAssetId || null,
+          payload: {
+            attendanceRecordId: dto.attendanceRecordId || existingRec?.id || preview?.existingRecordId || null,
+            disputeCategory: dto.disputeCategory,
+            requestedCheckInAt: inAt?.toISOString() ?? null,
+            requestedCheckOutAt: outAt?.toISOString() ?? null,
+            requestedStatus: dto.requestedStatus ?? null,
+            requestedWorkMode: dto.requestedWorkMode ?? null,
+            submittedByUserId: actorId,
+            idempotencyKey: trimmedIdemp,
+            comments: [],
+          } as Prisma.InputJsonValue,
+          reason: dto.reason.trim(),
+          status: 'PENDING',
+          slaDueAt: new Date(Date.now() + (mcDefaults.slaDeadlineHours || 48) * 3600_000),
+        },
+      });
+      return { deduplicated: false, wr: created };
     });
+    const wr = lockedCreate.wr;
+    if (lockedCreate.deduplicated) {
+      return {
+        request: wr,
+        approvalRequestId: wr.approvalRequestId || null,
+        deduplicated: true,
+        preview,
+      };
+    }
 
     const approvalRequestId = await this.submitToApprovalEngine({
       actorId,
@@ -3215,8 +3459,13 @@ export class AttendanceOperationsService implements OnModuleInit {
     },
   ) {
     const { scopeSets } = await this.resolveScopeOrFallback(actorId, workspaceId, PermissionKey.ATTENDANCE_VIEW);
+    const approverInfo = await this.tryApproverScope(actorId, workspaceId);
     const tab = (query?.tab || 'ALL').toUpperCase();
     const now = new Date();
+
+    if (tab === 'AWAITING_MY_APPROVAL' && !approverInfo.canApprove) {
+      return { tab, count: 0, items: [] };
+    }
 
     const where: any = {
       workspaceId,
@@ -3227,6 +3476,15 @@ export class AttendanceOperationsService implements OnModuleInit {
 
     if (tab === 'SUBMITTED_BY_ME') {
       where.userId = actorId;
+    } else if (tab === 'AWAITING_MY_APPROVAL') {
+      where.NOT = { userId: actorId };
+      if (approverInfo.scopeSets?.visibleEmployeeIds !== null && approverInfo.scopeSets?.visibleEmployeeIds !== undefined) {
+        where.employeeId = {
+          in: approverInfo.scopeSets.visibleEmployeeIds.length
+            ? approverInfo.scopeSets.visibleEmployeeIds
+            : ['00000000-0000-0000-0000-000000000000'],
+        };
+      }
     } else if (scopeSets.visibleEmployeeIds !== null) {
       where.OR = [
         { userId: actorId },
@@ -3253,7 +3511,11 @@ export class AttendanceOperationsService implements OnModuleInit {
       where.status = { in: query.status.split(',') };
     }
 
-    if (query?.employeeId) where.employeeId = query.employeeId;
+    if (query?.employeeId) {
+      where.employeeId = where.employeeId?.in
+        ? { in: (where.employeeId.in as string[]).filter((id) => id === query.employeeId) }
+        : query.employeeId;
+    }
     if (query?.departmentId) where.employee = { departmentId: query.departmentId };
     if (query?.from || query?.to) {
       where.targetDate = {
@@ -3276,6 +3538,18 @@ export class AttendanceOperationsService implements OnModuleInit {
       ];
     }
 
+    const verTabAllowed = !['SUBMITTED_BY_ME', 'CHANGES_REQUESTED', 'OVERDUE', 'ESCALATED', 'DELEGATED'].includes(tab);
+    const verEmpFilter =
+      tab === 'AWAITING_MY_APPROVAL'
+        ? approverInfo.scopeSets?.visibleEmployeeIds !== null && approverInfo.scopeSets?.visibleEmployeeIds !== undefined
+          ? approverInfo.scopeSets.visibleEmployeeIds
+          : null
+        : scopeSets.visibleEmployeeIds;
+    const verWhereEmp =
+      verEmpFilter !== null && verEmpFilter !== undefined
+        ? { employeeId: { in: verEmpFilter.length ? verEmpFilter : ['00000000-0000-0000-0000-000000000000'] } }
+        : {};
+
     const [wrRows, verReviews] = await Promise.all([
       (this.prisma.hrmsWorkforceRequest as any).findMany({
         where,
@@ -3294,18 +3568,22 @@ export class AttendanceOperationsService implements OnModuleInit {
         orderBy: [{ createdAt: 'desc' }],
         take: 150,
       }),
-      query?.includeVerificationReviews !== 'false' && (!query?.requestType || query.requestType === 'ALL' || query.requestType === 'VERIFICATION_REVIEW')
+      verTabAllowed && query?.includeVerificationReviews !== 'false' && (!query?.requestType || query.requestType === 'ALL' || query.requestType === 'VERIFICATION_REVIEW')
         ? this.prisma.attendanceVerificationReview.findMany({
             where: {
               workspaceId,
-              ...(scopeSets.visibleEmployeeIds !== null
-                ? { employeeId: { in: scopeSets.visibleEmployeeIds.length ? scopeSets.visibleEmployeeIds : ['00000000-0000-0000-0000-000000000000'] } }
-                : {}),
+              ...verWhereEmp,
+              ...(query?.employeeId ? { employeeId: query.employeeId } : {}),
+              ...(query?.departmentId ? { employee: { departmentId: query.departmentId } } : {}),
               ...(tab === 'AWAITING_MY_APPROVAL' || tab === 'PENDING'
                 ? { status: { in: ['PENDING', 'APPEALED', 'MORE_EVIDENCE_REQUESTED'] } }
-                : tab === 'HISTORY'
-                  ? { status: { in: ['APPROVED', 'REJECTED'] } }
-                  : {}),
+                : tab === 'APPROVED'
+                  ? { status: 'APPROVED' }
+                  : tab === 'REJECTED'
+                    ? { status: 'REJECTED' }
+                    : tab === 'HISTORY'
+                      ? { status: { in: ['APPROVED', 'REJECTED'] } }
+                      : {}),
             },
             include: {
               employee: { select: { id: true, userId: true, fullName: true, employeeCode: true, departmentId: true } },
@@ -3333,9 +3611,6 @@ export class AttendanceOperationsService implements OnModuleInit {
       for (const a of appRows) appMap.set(a.id, a);
     }
 
-    const canApprovePerm =
-      (await this.authz.can(actorId, PermissionKey.ATTENDANCE_APPROVE, { workspaceId })) ||
-      (await this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }));
     const mappedWorkforce = wrRows.map((r: any) => {
       const ar = r.approvalRequestId ? appMap.get(r.approvalRequestId) : null;
       const slaDue = r.slaDueAt || ar?.dueAt || null;
@@ -3343,6 +3618,7 @@ export class AttendanceOperationsService implements OnModuleInit {
       const isDelegated = Boolean(
         ar?.stages?.some((s: any) => s.approvers?.some((a: any) => a.originalUserId)),
       );
+      const inApproverScope = Boolean(approverInfo.canApprove && this.isEmployeeInScope(approverInfo.scopeSets, r.employee));
       return {
         id: r.id,
         entityKind: 'WORKFORCE_REQUEST',
@@ -3370,7 +3646,7 @@ export class AttendanceOperationsService implements OnModuleInit {
         isDelegated,
         escalationCount: r.escalationCount || 0,
         canAct: Boolean(
-          canApprovePerm &&
+          inApproverScope &&
             ![r.userId, r.employee?.userId, (r.payload as any)?.submittedByUserId, (r.payload as any)?.supervisorActorId, ar?.requestedById].includes(actorId) &&
             ['PENDING', 'IN_REVIEW'].includes(r.status),
         ),
@@ -3379,40 +3655,46 @@ export class AttendanceOperationsService implements OnModuleInit {
       };
     });
 
-    const mappedReviews = (verReviews || []).map((v: any) => ({
-      id: v.id,
-      entityKind: 'VERIFICATION_REVIEW',
-      requestType: 'VERIFICATION_REVIEW',
-      title: `Verification Review (${v.queueCategory.replace(/_/g, ' ')}) — ${v.employee?.fullName || ''}`,
-      status: v.status,
-      targetDate: v.dateKey,
-      endDate: v.dateKey,
-      employee: v.employee,
-      requestedByUserId: v.employee?.userId || null,
-      reason: v.appealReason || v.decisionReason || `Risk Score ${v.riskScore} (${v.riskLevel})`,
-      disputeCategory: v.queueCategory,
-      evidenceUrls: [],
-      beforeSnapshot: { riskScore: v.riskScore, riskLevel: v.riskLevel, queueCategory: v.queueCategory },
-      afterSnapshot: null,
-      approvalRequestId: v.approvalRequestId || null,
-      currentStage: 1,
-      totalStages: 1,
-      pendingApprovers: [],
-      slaDueAt: null,
-      isOverdue: false,
-      isDelegated: false,
-      escalationCount: 0,
-      canAct: Boolean(canApprovePerm && actorId !== v.employee?.userId && ['PENDING', 'APPEALED', 'MORE_EVIDENCE_REQUESTED'].includes(v.status)),
-      createdAt: v.createdAt,
-      updatedAt: v.updatedAt,
-    }));
+    const mappedReviews = (verReviews || []).map((v: any) => {
+      const inApproverScope = Boolean(approverInfo.canApprove && this.isEmployeeInScope(approverInfo.scopeSets, v.employee));
+      return {
+        id: v.id,
+        entityKind: 'VERIFICATION_REVIEW',
+        requestType: 'VERIFICATION_REVIEW',
+        title: `Verification Review (${v.queueCategory.replace(/_/g, ' ')}) — ${v.employee?.fullName || ''}`,
+        status: v.status,
+        targetDate: v.dateKey,
+        endDate: v.dateKey,
+        employee: v.employee,
+        requestedByUserId: v.employee?.userId || null,
+        reason: v.appealReason || v.decisionReason || `Risk Score ${v.riskScore} (${v.riskLevel})`,
+        disputeCategory: v.queueCategory,
+        evidenceUrls: [],
+        beforeSnapshot: { riskScore: v.riskScore, riskLevel: v.riskLevel, queueCategory: v.queueCategory },
+        afterSnapshot: null,
+        approvalRequestId: v.approvalRequestId || null,
+        currentStage: 1,
+        totalStages: 1,
+        pendingApprovers: [],
+        slaDueAt: null,
+        isOverdue: false,
+        isDelegated: false,
+        escalationCount: 0,
+        canAct: Boolean(inApproverScope && actorId !== v.employee?.userId && ['PENDING', 'APPEALED', 'MORE_EVIDENCE_REQUESTED'].includes(v.status)),
+        createdAt: v.createdAt,
+        updatedAt: v.updatedAt,
+      };
+    });
 
+    const merged = [...mappedWorkforce, ...mappedReviews];
     const items =
       tab === 'DELEGATED'
         ? mappedWorkforce.filter((x: any) => x.isDelegated)
-        : [...mappedWorkforce, ...mappedReviews].sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-          );
+        : tab === 'AWAITING_MY_APPROVAL'
+          ? merged
+              .filter((x: any) => x.canAct)
+              .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+          : merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
     return { tab, count: items.length, items };
   }
@@ -3491,9 +3773,8 @@ export class AttendanceOperationsService implements OnModuleInit {
     }
 
     const mcDefaults = await this.getWorkspaceMakerCheckerDefaults(workspaceId);
-    const canApprove =
-      (await this.authz.can(actorId, PermissionKey.ATTENDANCE_APPROVE, { workspaceId })) ||
-      (await this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }));
+    const approverInfo = await this.tryApproverScope(actorId, workspaceId);
+    const canApprove = Boolean(approverInfo.canApprove && this.isEmployeeInScope(approverInfo.scopeSets, wr.employee));
     const isSelf = (
       await resolveRequestMakers(this.prisma, {
         workspaceId,
@@ -3536,6 +3817,9 @@ export class AttendanceOperationsService implements OnModuleInit {
     requestId: string,
     dto: UnifiedApprovalDecisionDto,
   ) {
+    if (typeof (this.authz as any).invalidatePermissionCache === 'function') {
+      (this.authz as any).invalidatePermissionCache(workspaceId, actorId, false);
+    }
     const { scopeSets } = await this.resolveApproverScope(actorId, workspaceId);
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
@@ -3568,6 +3852,26 @@ export class AttendanceOperationsService implements OnModuleInit {
       });
     }
     if (!DECIDABLE_REQUEST.includes(wr.status)) {
+      if (dto.idempotencyKey?.trim()) {
+        const expectedStatus =
+          dto.decision === 'APPROVE' ? 'APPROVED' : dto.decision === 'REJECT' ? 'REJECTED' : null;
+        if (expectedStatus && wr.status === expectedStatus) {
+          const sameLinked = wr.approvalRequestId
+            ? await this.prisma.approvalDecision
+                .findFirst({
+                  where: { requestId: wr.approvalRequestId, approverId: actorId, idempotencyKey: dto.idempotencyKey.trim() },
+                  select: { id: true },
+                })
+                .catch(() => null)
+            : null;
+          const samePayloadKey =
+            String((wr.payload as any)?.decisionIdempotencyKey || '') === dto.idempotencyKey.trim() &&
+            wr.reviewedById === actorId;
+          if (sameLinked || samePayloadKey) {
+            return { status: wr.status, alreadyApplied: true, request: wr };
+          }
+        }
+      }
       throw new ConflictException({ code: 'APPROVAL_ALREADY_RESOLVED', message: `This request is already ${wr.status}.` });
     }
 
@@ -3594,42 +3898,75 @@ export class AttendanceOperationsService implements OnModuleInit {
     // Stale drift detection BEFORE the engine records a decision. It is checked again under the lock when applying.
     if (dto.decision === 'APPROVE') await this.assertRequestNotStale(wr, actorId);
 
-    const linked = await decideLinkedApproval(
-      { prisma: this.prisma, engine: this.approvalEngine },
-      {
-        actorId,
-        workspaceId,
-        approvalRequestId: wr.approvalRequestId,
-        decision: dto.decision,
-        comment: dto.comment,
-        idempotencyKey: dto.idempotencyKey,
-      },
-    );
-    if (linked.outcome === 'IN_REVIEW') {
-      // It stays PENDING until the last level: month closing, payroll checks, counts and both apps look for that
-      await (this.prisma.hrmsWorkforceRequest as any).updateMany({
-        where: { id: wr.id, status: { in: DECIDABLE_REQUEST } },
-        data: { status: 'PENDING', reviewComment: dto.comment || null },
-      });
-      return {
-        status: 'IN_REVIEW',
-        message: 'Stage approved; awaiting next approval level.',
-        workforceRequestId: wr.id,
-        approvalRequest: linked.request,
-      };
+    // CT-08 recovery guard: if linked ApprovalRequest already settled to the matching outcome while
+    // HrmsWorkforceRequest is still DECIDABLE after an earlier rollback, finish applying directly.
+    let existingLinkedStatus: string | null = null;
+    if (wr.approvalRequestId) {
+      const existingLinked = await this.prisma.approvalRequest
+        .findUnique({ where: { id: wr.approvalRequestId }, select: { status: true } })
+        .catch(() => null);
+      existingLinkedStatus = existingLinked?.status || null;
+    }
+    const alreadyMatchedTerminal =
+      (existingLinkedStatus === 'APPROVED' && dto.decision === 'APPROVE') ||
+      (existingLinkedStatus === 'REJECTED' && dto.decision === 'REJECT') ||
+      (existingLinkedStatus === 'CHANGES_REQUESTED' && ['REQUEST_CHANGES', 'REQUEST_PROOF'].includes(dto.decision));
+
+    if (!alreadyMatchedTerminal) {
+      const linked = await decideLinkedApproval(
+        { prisma: this.prisma, engine: this.approvalEngine },
+        {
+          actorId,
+          workspaceId,
+          approvalRequestId: wr.approvalRequestId,
+          decision: dto.decision,
+          comment: dto.comment,
+          idempotencyKey: dto.idempotencyKey,
+        },
+      );
+      if (linked.outcome === 'IN_REVIEW') {
+        // It stays PENDING until the last level: month closing, payroll checks, counts and both apps look for that
+        await (this.prisma.hrmsWorkforceRequest as any).updateMany({
+          where: { id: wr.id, status: { in: DECIDABLE_REQUEST } },
+          data: { status: 'PENDING', reviewComment: dto.comment || null },
+        });
+        return {
+          status: 'IN_REVIEW',
+          message: 'Stage approved; awaiting next approval level.',
+          workforceRequestId: wr.id,
+          approvalRequest: linked.request,
+        };
+      }
     }
 
     if (dto.decision === 'REQUEST_CHANGES' || dto.decision === 'REQUEST_PROOF') {
-      const updated = await this.finalizeNonApprovedRequest(wr.id, 'CHANGES_REQUESTED', actorId, dto.comment || 'Clarification requested');
+      const updated = await this.finalizeNonApprovedRequest(
+        wr.id,
+        'CHANGES_REQUESTED',
+        actorId,
+        dto.comment || 'Clarification requested',
+        { throwIfClosed: true, recheckApprover: true },
+      );
       return { status: 'CHANGES_REQUESTED', request: updated };
     }
 
     if (dto.decision === 'REJECT') {
-      const updated = await this.finalizeNonApprovedRequest(wr.id, 'REJECTED', actorId, dto.comment || 'Rejected');
+      const updated = await this.finalizeNonApprovedRequest(
+        wr.id,
+        'REJECTED',
+        actorId,
+        dto.comment || 'Rejected',
+        { throwIfClosed: true, recheckApprover: true, decisionIdempotencyKey: dto.idempotencyKey?.trim() || null },
+      );
       return { status: 'REJECTED', request: updated };
     }
 
-    const applied = await this.applyApprovedOperationsRequest(wr.id, actorId, dto.comment || 'Approved');
+    const applied = await this.applyApprovedOperationsRequest(
+      wr.id,
+      actorId,
+      dto.comment || 'Approved',
+      dto.idempotencyKey?.trim() || null,
+    );
     return { status: 'APPROVED', ...applied };
   }
 
@@ -3683,25 +4020,81 @@ export class AttendanceOperationsService implements OnModuleInit {
     status: 'REJECTED' | 'CHANGES_REQUESTED' | 'CANCELLED',
     actorId: string | null,
     comment: string,
+    opts?: {
+      throwIfClosed?: boolean;
+      recheckApprover?: boolean;
+      decisionIdempotencyKey?: string | null;
+      txDb?: PrismaService;
+    },
   ) {
-    const wr = await (this.prisma.hrmsWorkforceRequest as any).findUnique({
+    const dbRoot = opts?.txDb || this.prisma;
+    const wr = await (dbRoot.hrmsWorkforceRequest as any).findUnique({
       where: { id: workforceRequestId },
       include: { employee: true },
     });
     if (!wr) return null;
 
-    // Only a request that is still open can be closed: a late event must not undo an approval that was applied
-    const closed = await (this.prisma.hrmsWorkforceRequest as any).updateMany({
-      where: { id: wr.id, status: { in: [...DECIDABLE_REQUEST, ...(status === 'CHANGES_REQUESTED' ? [] : ['CHANGES_REQUESTED'])] } },
-      data: {
-        status,
-        reviewedById: actorId || wr.reviewedById,
-        reviewedAt: new Date(),
-        reviewComment: comment,
-      },
-    });
-    const updated = await (this.prisma.hrmsWorkforceRequest as any).findUnique({ where: { id: wr.id } });
-    if (closed.count === 0) return updated;
+    const allowedSourceStatuses = [
+      ...DECIDABLE_REQUEST,
+      ...(status === 'CANCELLED' ? ['CHANGES_REQUESTED'] : []),
+    ];
+
+    const runMutation = async (txDb: PrismaService, txClient?: Prisma.TransactionClient) => {
+      if (opts?.recheckApprover && actorId && actorId !== 'system') {
+        if (txClient && typeof (this.authz as any).lockActorAuthority === 'function') {
+          await (this.authz as any).lockActorAuthority(txClient, actorId, { workspaceId: wr.workspaceId });
+        } else if (typeof (this.authz as any).invalidatePermissionCache === 'function') {
+          (this.authz as any).invalidatePermissionCache(wr.workspaceId, actorId, false);
+        }
+        const freshApprover = await this.resolveApproverScope(actorId, wr.workspaceId);
+        await this.assertRequestWithinScope(wr.workspaceId, wr, freshApprover.scopeSets, 'Cannot decide approval outside your authorized scope.');
+      }
+
+      const fresh = await (txDb.hrmsWorkforceRequest as any).findUnique({ where: { id: wr.id } });
+      if (!fresh || !allowedSourceStatuses.includes(fresh.status)) {
+        if (opts?.throwIfClosed) {
+          throw new ConflictException({
+            code: fresh?.status === 'CHANGES_REQUESTED' ? 'APPROVAL_AWAITING_RESUBMISSION' : 'APPROVAL_ALREADY_RESOLVED',
+            message: `This request is already ${fresh?.status || 'resolved'}.`,
+          });
+        }
+        return { closedCount: 0, updated: fresh };
+      }
+
+      const nextPayload = opts?.decisionIdempotencyKey
+        ? { ...((fresh.payload as Record<string, any>) || {}), decisionIdempotencyKey: opts.decisionIdempotencyKey }
+        : undefined;
+
+      // Only a request that is still open can be closed: a late event must not undo an approval that was applied
+      const closed = await (txDb.hrmsWorkforceRequest as any).updateMany({
+        where: { id: wr.id, status: { in: allowedSourceStatuses } },
+        data: {
+          status,
+          reviewedById: actorId || fresh.reviewedById,
+          reviewedAt: new Date(),
+          reviewComment: comment,
+          ...(nextPayload ? { payload: nextPayload as Prisma.InputJsonValue } : {}),
+        },
+      });
+      const updated = await (txDb.hrmsWorkforceRequest as any).findUnique({ where: { id: wr.id } });
+      if (closed.count === 0) {
+        if (opts?.throwIfClosed) {
+          throw new ConflictException({
+            code: 'APPROVAL_ALREADY_RESOLVED',
+            message: `This request is already ${updated?.status || 'resolved'}.`,
+          });
+        }
+        return { closedCount: 0, updated };
+      }
+      return { closedCount: closed.count, updated };
+    };
+
+    const { closedCount, updated } =
+      !opts?.txDb && wr.employeeId
+        ? await this.runWithEmployeeLock(wr.workspaceId, wr.employeeId, runMutation)
+        : await runMutation(dbRoot, undefined);
+
+    if (closedCount === 0) return updated;
 
     if (wr.requestType === 'ATTENDANCE_BULK_ADJUSTMENT' && (wr.payload as any)?.bulkJobId) {
       await (this.prisma as any).attendanceBulkOperationJob
@@ -3757,6 +4150,7 @@ export class AttendanceOperationsService implements OnModuleInit {
     workforceRequestId: string,
     actorId: string | null,
     comment: string,
+    decisionIdempotencyKey?: string | null,
   ) {
     const wr = await (this.prisma.hrmsWorkforceRequest as any).findUnique({
       where: { id: workforceRequestId },
@@ -3764,12 +4158,22 @@ export class AttendanceOperationsService implements OnModuleInit {
     });
     if (!wr) return { applied: false };
     if (wr.status === 'APPROVED') return { applied: true, alreadyApplied: true, request: wr };
-    if (!DECIDABLE_REQUEST.includes(wr.status)) return { applied: false, request: wr };
+    if (!DECIDABLE_REQUEST.includes(wr.status)) {
+      throw new ConflictException({ code: 'APPROVAL_ALREADY_RESOLVED', message: `This request is already ${wr.status}.` });
+    }
 
     const effectiveActor = actorId || wr.reviewedById || 'system';
     const payload = (wr.payload as Record<string, any>) || {};
     const dateKey = wr.targetDate ? new Date(wr.targetDate).toISOString().slice(0, 10) : null;
-    const approval = { status: 'APPROVED', reviewedById: effectiveActor, reviewedAt: new Date(), reviewComment: comment };
+    const approval = {
+      status: 'APPROVED',
+      reviewedById: effectiveActor,
+      reviewedAt: new Date(),
+      reviewComment: comment,
+      ...(decisionIdempotencyKey
+        ? { payload: { ...payload, decisionIdempotencyKey } as Prisma.InputJsonValue }
+        : {}),
+    };
 
     if (!APPLIED_HERE.includes(wr.requestType)) {
       // Schedule, overtime and work-mode requests take effect through the HRMS service that owns them
@@ -3788,21 +4192,33 @@ export class AttendanceOperationsService implements OnModuleInit {
      * Whoever flips the request from open to APPROVED applies it, in the same transaction as the attendance change.
      * The approver's click and the engine's own event both end up here; the second one finds nothing left to claim.
      */
+    const verifyApproverUnderLock = async (txClient?: Prisma.TransactionClient) => {
+      if (!actorId || actorId === 'system') return;
+      if (txClient && typeof (this.authz as any).lockActorAuthority === 'function') {
+        await (this.authz as any).lockActorAuthority(txClient, actorId, { workspaceId: wr.workspaceId });
+      } else if (typeof (this.authz as any).invalidatePermissionCache === 'function') {
+        (this.authz as any).invalidatePermissionCache(wr.workspaceId, actorId, false);
+      }
+      const freshApprover = await this.resolveApproverScope(actorId, wr.workspaceId);
+      await this.assertRequestWithinScope(wr.workspaceId, wr, freshApprover.scopeSets, 'Cannot decide approval outside your authorized scope.');
+    };
     const claim = async (db: PrismaService): Promise<boolean> =>
       (await (db.hrmsWorkforceRequest as any).updateMany({ where: { id: wr.id, status: { in: DECIDABLE_REQUEST } }, data: approval })).count === 1;
-    const claimInTx = async (db: PrismaService, existing: any) => {
+    const claimInTx = async (db: PrismaService, existing: any, txClient?: Prisma.TransactionClient) => {
+      await verifyApproverUnderLock(txClient);
       if (!(await claim(db))) throw new RequestAlreadyAppliedError();
       if (wr.snapshotHash && STALE_CHECKED.includes(wr.requestType)) await this.assertUnchanged(wr.snapshotHash)(db, existing);
     };
     /** Bulk and import jobs commit person by person, so the claim is handed back when the job itself cannot run. */
     const claimed = async <T>(run: () => Promise<T>): Promise<T> => {
+      await verifyApproverUnderLock(undefined);
       if (!(await claim(this.prisma))) throw new RequestAlreadyAppliedError();
       try {
         return await run();
       } catch (err) {
         await (this.prisma.hrmsWorkforceRequest as any).updateMany({
           where: { id: wr.id, status: 'APPROVED' },
-          data: { status: wr.status, reviewedById: wr.reviewedById, reviewedAt: wr.reviewedAt, reviewComment: wr.reviewComment },
+          data: { status: wr.status, reviewedById: wr.reviewedById, reviewedAt: wr.reviewedAt, reviewComment: wr.reviewComment, payload: wr.payload },
         });
         throw err;
       }
@@ -3834,7 +4250,13 @@ export class AttendanceOperationsService implements OnModuleInit {
     } catch (err: any) {
       if (err instanceof RequestAlreadyAppliedError) {
         const current = await (this.prisma.hrmsWorkforceRequest as any).findUnique({ where: { id: wr.id } });
-        return { applied: current?.status === 'APPROVED', alreadyApplied: true, request: current };
+        if (current?.status === 'APPROVED') {
+          return { applied: true, alreadyApplied: true, request: current };
+        }
+        throw new ConflictException({
+          code: 'APPROVAL_ALREADY_RESOLVED',
+          message: `This request is already ${current?.status || 'resolved'}.`,
+        });
       }
       if (err?.getResponse?.()?.code === 'APPROVAL_STALE') await this.expireStaleRequest(wr, effectiveActor);
       throw err;
@@ -3847,7 +4269,7 @@ export class AttendanceOperationsService implements OnModuleInit {
     dateKey: string | null,
     effectiveActor: string,
     comment: string,
-    claimInTx: (db: PrismaService, existing: any) => Promise<void>,
+    claimInTx: (db: PrismaService, existing: any, txClient?: Prisma.TransactionClient) => Promise<void>,
     claimed: <T>(run: () => Promise<T>) => Promise<T>,
   ): Promise<any> {
     let resultDetail: any = null;
@@ -3863,7 +4285,7 @@ export class AttendanceOperationsService implements OnModuleInit {
           (reqPayload.items || []).map(async (i: any) => {
             const dk = String(i.date).slice(0, 10);
             const [lockedPeriod, lockedRec] = await Promise.all([
-              this.reconciliation.isDatePeriodLocked(wr.workspaceId, dk),
+              this.reconciliation.isDatePeriodLocked(wr.workspaceId, dk, undefined, { employeeId: i.employeeId }),
               this.prisma.attendanceRecord
                 .findFirst({
                   where: {
@@ -3891,9 +4313,9 @@ export class AttendanceOperationsService implements OnModuleInit {
         this.commitImportBatch(wr.workspaceId, effectiveActor, effectiveActor, String(payload.batchId), payload.conflictStrategy),
       );
     } else if (wr.requestType === 'TEMPORARY_LOCATION' && payload.authorizationId) {
-      resultDetail = await this.prisma.$transaction(async (tx) => {
-        await claimInTx(tx as unknown as PrismaService, null);
-        return (tx as any).fieldLocationAuthorization.updateMany({
+      resultDetail = await this.runWithEmployeeLock(wr.workspaceId, wr.employeeId, async (txDb, txClient) => {
+        await claimInTx(txDb, null, txClient);
+        return (txDb as any).fieldLocationAuthorization.updateMany({
           where: { id: String(payload.authorizationId), workspaceId: wr.workspaceId, status: 'PENDING_APPROVAL' },
           data: { status: 'ACTIVE', approvedById: effectiveActor, approvedAt: new Date() },
         });
@@ -3903,6 +4325,7 @@ export class AttendanceOperationsService implements OnModuleInit {
       resultDetail = await this.applyManualMutationInternal({
         workspaceId: wr.workspaceId,
         actorId: effectiveActor,
+        requestedById: String(payload.submittedByUserId || wr.userId || effectiveActor),
         approvedById: effectiveActor,
         employee: wr.employee,
         dateKey,
@@ -3916,8 +4339,8 @@ export class AttendanceOperationsService implements OnModuleInit {
         approvalRequestId: wr.approvalRequestId || null,
         beforeSnapshot: wr.afterSnapshot || null,
         reversalOfId: payload.adjustmentEntryId || null,
-        beforeApply: async (db, existing) => {
-          await claimInTx(db, existing);
+        beforeApply: async (db, existing, txClient) => {
+          await claimInTx(db, existing, txClient);
           if (payload.adjustmentEntryId) await this.assertNotReversed(db, wr.workspaceId, String(payload.adjustmentEntryId));
         },
       });
@@ -3941,6 +4364,7 @@ export class AttendanceOperationsService implements OnModuleInit {
       resultDetail = await this.applyManualMutationInternal({
         workspaceId: wr.workspaceId,
         actorId: effectiveActor,
+        requestedById: String(payload.submittedByUserId || wr.userId || effectiveActor),
         approvedById: effectiveActor,
         employee: wr.employee,
         dateKey,
@@ -3983,76 +4407,115 @@ export class AttendanceOperationsService implements OnModuleInit {
     if (wr.userId !== actorId) {
       throw new ForbiddenException('Only the original submitter can resubmit this request.');
     }
-    if (!['CHANGES_REQUESTED', 'EXPIRED'].includes(wr.status)) {
-      throw new ConflictException(`Cannot resubmit a request in status ${wr.status}.`);
+
+    const reqIn = dto.requestedCheckInAt ? new Date(dto.requestedCheckInAt) : null;
+    const reqOut = dto.requestedCheckOutAt ? new Date(dto.requestedCheckOutAt) : null;
+    if ((reqIn && (!Number.isFinite(reqIn.getTime()) || reqIn.getTime() > Date.now())) || (reqOut && (!Number.isFinite(reqOut.getTime()) || reqOut.getTime() > Date.now()))) {
+      throw new BadRequestException({ code: 'INVALID_PUNCH_TIME', message: 'A punch time cannot be invalid or in the future.' });
     }
 
-    const dateKey = wr.targetDate ? new Date(wr.targetDate).toISOString().slice(0, 10) : null;
-    const prevPayload = (wr.payload as Record<string, any>) || {};
-    const nextPayload: Record<string, any> = {
-      ...prevPayload,
-      submittedByUserId: actorId,
-      ...(dto.requestedCheckInAt ? { requestedCheckInAt: dto.requestedCheckInAt } : {}),
-      ...(dto.requestedCheckOutAt ? { requestedCheckOutAt: dto.requestedCheckOutAt } : {}),
-      ...(dto.requestedWorkMode ? { requestedWorkMode: dto.requestedWorkMode } : {}),
-    };
-
-    let freshHash = wr.snapshotHash;
-    let preview: any = null;
-    if (dateKey) {
-      const currRec = await this.prisma.attendanceRecord.findUnique({
-        where: { workspaceId_employeeId_date: { workspaceId, employeeId: wr.employeeId, date: dateKeyToUtcDate(dateKey) } },
+    return this.runWithEmployeeLock(workspaceId, wr.employeeId, async (txDb) => {
+      const current = await (txDb.hrmsWorkforceRequest as any).findFirst({
+        where: { id: requestId, workspaceId },
+        include: { employee: true },
       });
-      freshHash = computeAttendanceStateHash(currRec || null);
-      preview = await this.reconciliation.previewEmployeeDay(workspaceId, wr.employeeId, dateKey, {
-        overrideCheckInAt: nextPayload.requestedCheckInAt ? new Date(nextPayload.requestedCheckInAt) : undefined,
-        overrideCheckOutAt: nextPayload.requestedCheckOutAt ? new Date(nextPayload.requestedCheckOutAt) : undefined,
-        overrideWorkMode: nextPayload.requestedWorkMode || wr.workMode || undefined,
-        regularized: true,
-      });
-    }
-
-    // New values always need a new decision: an approval that was already given is never carried over
-    let approvalRequestId: string | null = wr.approvalRequestId || null;
-    if (approvalRequestId && this.approvalEngine) {
-      const linked = await this.prisma.approvalRequest.findFirst({ where: { id: approvalRequestId, workspaceId }, select: { status: true } });
-      if (linked?.status === 'CHANGES_REQUESTED') {
-        await this.approvalEngine.resubmit(actorId, approvalRequestId, {
-          remarks: dto.remarks || wr.reason,
-          evidenceUrls: dto.evidenceUrls,
-        });
-      } else {
-        approvalRequestId = await this.submitToApprovalEngine({
-          actorId,
-          workspaceId,
-          workforceRequestId: wr.id,
-          entityType: wr.requestType === 'ATTENDANCE_REGULARIZATION' ? 'HRMS_ATTENDANCE_REGULARIZATION' : wr.requestType,
-          title: wr.title,
-          remarks: dto.remarks || wr.reason,
-          evidenceUrls: dto.evidenceUrls,
-          employee: wr.employee,
-          makerChecker: await this.getWorkspaceMakerCheckerDefaults(workspaceId),
-          round: crypto.randomUUID(),
+      if (!current) throw new NotFoundException('Approval request not found.');
+      if (!['CHANGES_REQUESTED', 'EXPIRED'].includes(current.status)) {
+        throw new ConflictException({
+          code: 'APPROVAL_ALREADY_RESOLVED',
+          message: `Cannot resubmit a request in status ${current.status}.`,
         });
       }
-    }
 
-    return (this.prisma.hrmsWorkforceRequest as any).update({
-      where: { id: wr.id },
-      data: {
-        status: 'PENDING',
-        approvalRequestId,
-        reviewedById: null,
-        reviewedAt: null,
-        reviewComment: null,
-        reason: dto.remarks?.trim() || wr.reason,
-        payload: nextPayload as Prisma.InputJsonValue,
-        snapshotHash: freshHash,
-        beforeSnapshot: preview?.diff.before || wr.beforeSnapshot,
-        afterSnapshot: preview?.diff.after || wr.afterSnapshot,
-        ...(dto.evidenceUrls ? { evidenceUrls: dto.evidenceUrls } : {}),
-        ...(dto.attachmentAssetId ? { attachmentAssetId: dto.attachmentAssetId } : {}),
-      },
+      const dateKey = current.targetDate ? new Date(current.targetDate).toISOString().slice(0, 10) : null;
+      const prevPayload = (current.payload as Record<string, any>) || {};
+      const nextPayload: Record<string, any> = {
+        ...prevPayload,
+        submittedByUserId: actorId,
+        ...(dto.requestedCheckInAt ? { requestedCheckInAt: dto.requestedCheckInAt } : {}),
+        ...(dto.requestedCheckOutAt ? { requestedCheckOutAt: dto.requestedCheckOutAt } : {}),
+        ...(dto.requestedWorkMode ? { requestedWorkMode: dto.requestedWorkMode } : {}),
+      };
+
+      const effInStr = nextPayload.requestedCheckInAt || nextPayload.checkInAt;
+      const effOutStr = nextPayload.requestedCheckOutAt || nextPayload.checkOutAt;
+      if (effInStr && effOutStr && new Date(effOutStr).getTime() <= new Date(effInStr).getTime()) {
+        throw new BadRequestException({
+          code: 'INVALID_TIME_RANGE',
+          message: 'Requested check-out time must be later than requested check-in time.',
+        });
+      }
+
+      let freshHash = current.snapshotHash;
+      let preview: any = null;
+      if (dateKey) {
+        const currRec = await txDb.attendanceRecord.findUnique({
+          where: { workspaceId_employeeId_date: { workspaceId, employeeId: current.employeeId, date: dateKeyToUtcDate(dateKey) } },
+        });
+        if (!effOutStr && effInStr && currRec?.checkOutAt && new Date(currRec.checkOutAt).getTime() <= new Date(effInStr).getTime()) {
+          throw new BadRequestException({ code: 'INVALID_TIME_RANGE', message: 'Requested check-in time must be earlier than existing check-out time.' });
+        }
+        if (!effInStr && effOutStr && currRec?.checkInAt && new Date(effOutStr).getTime() <= new Date(currRec.checkInAt).getTime()) {
+          throw new BadRequestException({ code: 'INVALID_TIME_RANGE', message: 'Requested check-out time must be later than existing check-in time.' });
+        }
+        freshHash = computeAttendanceStateHash(currRec || null);
+        preview = await this.reconciliation.previewEmployeeDay(workspaceId, current.employeeId, dateKey, {
+          overrideCheckInAt: effInStr ? new Date(effInStr) : undefined,
+          overrideCheckOutAt: effOutStr ? new Date(effOutStr) : undefined,
+          overrideWorkMode: nextPayload.requestedWorkMode || current.workMode || undefined,
+          regularized: true,
+        });
+      }
+
+      // New values always need a new decision: an approval that was already given is never carried over
+      let approvalRequestId: string | null = current.approvalRequestId || null;
+      if (approvalRequestId && this.approvalEngine) {
+        const linked = await txDb.approvalRequest.findFirst({ where: { id: approvalRequestId, workspaceId }, select: { status: true } });
+        if (linked?.status === 'CHANGES_REQUESTED') {
+          await this.approvalEngine.resubmit(actorId, approvalRequestId, {
+            remarks: dto.remarks || current.reason,
+            evidenceUrls: dto.evidenceUrls,
+          });
+        } else {
+          approvalRequestId = await this.submitToApprovalEngine({
+            actorId,
+            workspaceId,
+            workforceRequestId: current.id,
+            entityType: current.requestType === 'ATTENDANCE_REGULARIZATION' ? 'HRMS_ATTENDANCE_REGULARIZATION' : current.requestType,
+            title: current.title,
+            remarks: dto.remarks || current.reason,
+            evidenceUrls: dto.evidenceUrls,
+            employee: current.employee,
+            makerChecker: await this.getWorkspaceMakerCheckerDefaults(workspaceId),
+            round: crypto.randomUUID(),
+          });
+        }
+      }
+
+      const claimed = await (txDb.hrmsWorkforceRequest as any).updateMany({
+        where: { id: current.id, status: { in: ['CHANGES_REQUESTED', 'EXPIRED'] } },
+        data: {
+          status: 'PENDING',
+          approvalRequestId,
+          reviewedById: null,
+          reviewedAt: null,
+          reviewComment: null,
+          reason: dto.remarks?.trim() || current.reason,
+          payload: nextPayload as Prisma.InputJsonValue,
+          snapshotHash: freshHash,
+          beforeSnapshot: preview?.diff.before || current.beforeSnapshot,
+          afterSnapshot: preview?.diff.after || current.afterSnapshot,
+          ...(dto.evidenceUrls ? { evidenceUrls: dto.evidenceUrls } : {}),
+          ...(dto.attachmentAssetId ? { attachmentAssetId: dto.attachmentAssetId } : {}),
+        },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException({
+          code: 'APPROVAL_ALREADY_RESOLVED',
+          message: 'This request changed state concurrently and could not be resubmitted.',
+        });
+      }
+      return (txDb.hrmsWorkforceRequest as any).findUnique({ where: { id: current.id } });
     });
   }
 
@@ -4068,16 +4531,26 @@ export class AttendanceOperationsService implements OnModuleInit {
       throw new ForbiddenException('Only the requester can withdraw this request.');
     }
     if (!['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'].includes(wr.status)) {
-      throw new ConflictException(`Cannot withdraw request in status ${wr.status}.`);
+      throw new ConflictException({ code: 'APPROVAL_ALREADY_RESOLVED', message: `Cannot withdraw request in status ${wr.status}.` });
     }
-    if (wr.approvalRequestId && this.approvalEngine) {
-      const open = await this.prisma.approvalRequest.findFirst({
-        where: { id: wr.approvalRequestId, workspaceId, status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] } },
-        select: { id: true },
+    const executeWithdraw = async (txDb: PrismaService) => {
+      const current = await (txDb.hrmsWorkforceRequest as any).findFirst({ where: { id: requestId, workspaceId } });
+      if (!current || !['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'].includes(current.status)) {
+        throw new ConflictException({ code: 'APPROVAL_ALREADY_RESOLVED', message: `Cannot withdraw request in status ${current?.status || 'resolved'}.` });
+      }
+      if (current.approvalRequestId && this.approvalEngine) {
+        const open = await txDb.approvalRequest.findFirst({
+          where: { id: current.approvalRequestId, workspaceId, status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] } },
+          select: { id: true },
+        });
+        if (open) await this.approvalEngine.withdraw(actorId, open.id, reason || 'Withdrawn by requester');
+      }
+      return this.finalizeNonApprovedRequest(current.id, 'CANCELLED', actorId, reason || 'Withdrawn by requester', {
+        throwIfClosed: true,
+        txDb,
       });
-      if (open) await this.approvalEngine.withdraw(actorId, open.id, reason || 'Withdrawn by requester');
-    }
-    return this.finalizeNonApprovedRequest(wr.id, 'CANCELLED', actorId, reason || 'Withdrawn by requester');
+    };
+    return wr.employeeId ? this.runWithEmployeeLock(workspaceId, wr.employeeId, executeWithdraw) : executeWithdraw(this.prisma);
   }
 
   async delegateUnifiedApproval(
@@ -4175,7 +4648,8 @@ export class AttendanceOperationsService implements OnModuleInit {
     query?: { date?: string; branchId?: string; departmentId?: string; teamId?: string },
   ) {
     const { scopeSets } = await this.resolveScopeOrFallback(actorId, workspaceId, PermissionKey.ATTENDANCE_VIEW);
-    const dateKey = query?.date ? this.normalizeDateKey(query.date) : new Date().toISOString().slice(0, 10);
+    const wsMeta = query?.date ? null : await this.reconciliation.getWorkspaceMeta(workspaceId);
+    const dateKey = query?.date ? this.normalizeDateKey(query.date) : formatDateKeyInTz(new Date(), wsMeta!.timezone);
 
     const empWhere: any = {
       workspaceId,
@@ -4301,7 +4775,7 @@ export class AttendanceOperationsService implements OnModuleInit {
         include: { sessions: { orderBy: { startedAt: 'asc' } } },
       });
 
-      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dateKey);
+      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dateKey, undefined, { employeeId: emp.id });
       if (existing?.payrollLockedAt || (existing as any)?.periodLockedAt || lockedPeriod) {
         results.push({ ...base, status: 'LOCKED_SKIPPED' });
         continue;
@@ -4402,7 +4876,7 @@ export class AttendanceOperationsService implements OnModuleInit {
               checkInAt: existing.checkInAt?.toISOString() ?? null,
               checkOutAt: existing.checkOutAt?.toISOString() ?? null,
               workMinutes: existing.workMinutes,
-              payableUnits: Number(existing.payableUnits ?? 0),
+              payableUnits: decToNum(existing.payableUnits ?? 0, 4),
             }
           : null,
         isSupervisorEntry: true,
@@ -4426,7 +4900,7 @@ export class AttendanceOperationsService implements OnModuleInit {
     breakCategory: string | null;
     workMode: string;
     reason: string;
-    beforeApply?: (db: PrismaService, existing: any) => Promise<void>;
+    beforeApply?: (db: PrismaService, existing: any, txClient?: Prisma.TransactionClient) => Promise<void>;
   }): Promise<{ status: string; recordId: string | null }> {
     const { workspaceId, employee, dateKey, occurredAt } = params;
     return this.runWithEmployeeLock(workspaceId, employee.id, async (db, txClient) => {
@@ -4434,7 +4908,7 @@ export class AttendanceOperationsService implements OnModuleInit {
         where: { workspaceId_employeeId_date: { workspaceId, employeeId: employee.id, date: dateKeyToUtcDate(dateKey) } },
         include: { sessions: { orderBy: { startedAt: 'asc' } } },
       });
-      if (params.beforeApply) await params.beforeApply(db, record);
+      if (params.beforeApply) await params.beforeApply(db, record, txClient);
       if (!record?.checkInAt) return { status: 'NO_ACTIVE_CHECKIN', recordId: null };
       const openBreak = [...(record.sessions || [])].reverse().find((x) => x.sessionType === 'BREAK' && !x.endedAt);
 
@@ -4530,7 +5004,7 @@ export class AttendanceOperationsService implements OnModuleInit {
   ) {
     const rows = await this.listAdjustments(actorId, workspaceId, { ...query, limit: '300' });
     const csv = toCsvString(
-      ['entryId', 'employeeCode', 'employeeName', 'dateKey', 'source', 'category', 'reason', 'actorId', 'approvedById', 'reversalOfId', 'createdAt'],
+      ['entryId', 'employeeCode', 'employeeName', 'dateKey', 'source', 'category', 'reason', 'actorId', 'approvedById', 'reversalOfId', 'createdAt', 'workMinutesDelta', 'payableUnitsDelta'],
       rows.map((r: any) => [
         r.id,
         r.employee?.employeeCode || '',
@@ -4543,6 +5017,8 @@ export class AttendanceOperationsService implements OnModuleInit {
         r.approvedById || '',
         r.reversalOfId || '',
         new Date(r.createdAt).toISOString(),
+        r.deltaSummary?.workMinutesDelta != null ? Number(r.deltaSummary.workMinutesDelta) : '',
+        r.deltaSummary?.payableUnitsDelta != null ? Number(r.deltaSummary.payableUnitsDelta) : '',
       ]),
     );
     return {
@@ -4565,6 +5041,9 @@ export class AttendanceOperationsService implements OnModuleInit {
     entryId: string,
     dto: ReverseAdjustmentDto,
   ) {
+    if (typeof (this.authz as any).invalidatePermissionCache === 'function') {
+      (this.authz as any).invalidatePermissionCache(workspaceId, actorId, false);
+    }
     const { scopeSets } = await this.resolveApproverScope(actorId, workspaceId);
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
@@ -4581,22 +5060,6 @@ export class AttendanceOperationsService implements OnModuleInit {
       throw new BadRequestException('Cannot reverse an entry that is already a reversal.');
     }
     await this.assertNotReversed(this.prisma, workspaceId, entry.id);
-    const pendingReversal = await (this.prisma.hrmsWorkforceRequest as any).findFirst({
-      where: {
-        workspaceId,
-        requestType: 'ATTENDANCE_REVERSAL',
-        status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] },
-        payload: { path: ['adjustmentEntryId'], equals: entry.id },
-      },
-      select: { id: true },
-    });
-    if (pendingReversal) {
-      throw new ConflictException({
-        code: 'REVERSAL_AWAITING_APPROVAL',
-        message: 'Reversing this adjustment is already waiting for approval.',
-        workforceRequestId: pendingReversal.id,
-      });
-    }
 
     const beforeState = (entry.beforeSnapshot || {}) as any;
     const mcDefaults = await this.getWorkspaceMakerCheckerDefaults(workspaceId);
@@ -4612,20 +5075,39 @@ export class AttendanceOperationsService implements OnModuleInit {
     });
 
     if (makerChecker.requiresApproval) {
-      const wr = await (this.prisma.hrmsWorkforceRequest as any).create({
-        data: {
-          workspaceId,
-          employeeId: entry.employeeId,
-          userId: actorId,
-          requestType: 'ATTENDANCE_REVERSAL',
-          title: `Reverse Adjustment ${entry.source} — ${entry.employee.fullName} (${entry.dateKey})`,
-          targetDate: dateKeyToUtcDate(entry.dateKey),
-          beforeSnapshot: beforeState,
-          afterSnapshot: entry.afterSnapshot || null,
-          payload: { adjustmentEntryId: entry.id, submittedByUserId: actorId } as Prisma.InputJsonValue,
-          reason: dto.reason,
-          status: 'PENDING',
-        },
+      const wr = await this.runWithEmployeeLock(workspaceId, entry.employeeId, async (txDb) => {
+        await this.assertNotReversed(txDb, workspaceId, entry.id);
+        const pendingReversal = await (txDb.hrmsWorkforceRequest as any).findFirst({
+          where: {
+            workspaceId,
+            requestType: 'ATTENDANCE_REVERSAL',
+            status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] },
+            payload: { path: ['adjustmentEntryId'], equals: entry.id },
+          },
+          select: { id: true },
+        });
+        if (pendingReversal) {
+          throw new ConflictException({
+            code: 'REVERSAL_AWAITING_APPROVAL',
+            message: 'Reversing this adjustment is already waiting for approval.',
+            workforceRequestId: pendingReversal.id,
+          });
+        }
+        return (txDb.hrmsWorkforceRequest as any).create({
+          data: {
+            workspaceId,
+            employeeId: entry.employeeId,
+            userId: actorId,
+            requestType: 'ATTENDANCE_REVERSAL',
+            title: `Reverse Adjustment ${entry.source} — ${entry.employee.fullName} (${entry.dateKey})`,
+            targetDate: dateKeyToUtcDate(entry.dateKey),
+            beforeSnapshot: beforeState,
+            afterSnapshot: entry.afterSnapshot || null,
+            payload: { adjustmentEntryId: entry.id, submittedByUserId: actorId } as Prisma.InputJsonValue,
+            reason: dto.reason,
+            status: 'PENDING',
+          },
+        });
       });
       const approvalRequestId = await this.submitToApprovalEngine({
         actorId,

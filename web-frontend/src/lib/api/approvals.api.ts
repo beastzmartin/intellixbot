@@ -1,5 +1,4 @@
-import { API_CONFIG, apiClient, getAccessToken, refreshAccessToken } from './client';
-import { ApiError } from './errors';
+import { apiClient, apiFetch, triggerBrowserBlobDownload } from './client';
 
 export interface Person { id: string; displayName: string | null; avatarUrl?: string | null }
 export interface Named { id: string; name: string; color?: string | null }
@@ -94,14 +93,7 @@ const qs = (q: Record<string, unknown>) => {
 const w = (id: string) => `/workspaces/${id}`;
 
 async function raw(path: string, init: RequestInit = {}): Promise<Response> {
-  const run = (token: string | null) => fetch(`${API_CONFIG.baseUrl}${path}`, { ...init, credentials: 'include', headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
-  let res = await run(getAccessToken());
-  if (res.status === 401 && (await refreshAccessToken())) res = await run(getAccessToken());
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    throw new ApiError({ status: res.status, code: body?.error?.code, title: body?.error?.message || 'That did not work. Try again.' });
-  }
-  return res;
+  return apiFetch(path, init);
 }
 
 export const approvalsApi = {
@@ -125,17 +117,17 @@ export const approvalsApi = {
   upload: async (id: string, file: File) => {
     const form = new FormData();
     form.append('file', file);
-    return (await (await raw(`/approvals/${id}/attachments`, { method: 'POST', body: form })).json()).data as { id: string; originalFileName: string };
+    return apiClient<{ id: string; originalFileName: string }>(`/approvals/${id}/attachments`, {
+      method: 'POST',
+      body: form,
+      timeoutMs: 60_000,
+    });
   },
   attachment: async (id: string, name: string, show = false) => {
-    const url = URL.createObjectURL(await (await raw(`/attachments/${id}/download`)).blob());
-    if (show) return url;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    return url;
+    const blob = await (await raw(`/attachments/${id}/download`)).blob();
+    if (show) return URL.createObjectURL(blob);
+    triggerBrowserBlobDownload(blob, name);
+    return '';
   },
 
   task: (id: string) => get<TaskApproval>(`/tasks/${id}/approval`),
@@ -163,12 +155,8 @@ export const approvalsApi = {
   audit: (ws: string, q: Record<string, unknown>) => get<{ items: any[]; meta: { page: number; total: number; totalPages: number } }>(`${w(ws)}/approval-audit${qs(q)}`),
   report: (ws: string, key: string, q: Record<string, unknown>) => get<ReportData>(`${w(ws)}/approval-reports/${key}${qs(q)}`),
   reportCsv: async (ws: string, key: string, q: Record<string, unknown>) => {
-    const url = URL.createObjectURL(await (await raw(`${w(ws)}/approval-reports/${key}/csv${qs(q)}`)).blob());
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `approvals-${key}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    const blob = await (await raw(`${w(ws)}/approval-reports/${key}/csv${qs(q)}`)).blob();
+    triggerBrowserBlobDownload(blob, `approvals-${key}.csv`);
   },
   listWorkflows: (ws: string) => get<ApprovalWorkflow[]>(`${w(ws)}/approval-workflows?status=ACTIVE`),
 };

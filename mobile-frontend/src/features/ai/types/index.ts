@@ -232,11 +232,18 @@ export const WorkspaceAiOverviewSchema = z.object({
   reason: nstr,
   rights: z
     .object({
-      use: z.boolean().optional(),
-      read: z.boolean().optional(),
-      manage: z.boolean().optional(),
+      canUse: z.boolean().optional(),
+      canRead: z.boolean().optional(),
+      canManage: z.boolean().optional(),
     })
     .optional(),
+  /** Platform input limits (ai-admin.service.ts workspaceOverview()). */
+  limits: z
+    .object({maxInputChars: nnum, maxAudioBytes: nnum, maxAudioSeconds: nnum})
+    .nullable()
+    .optional(),
+  rewriteModes: z.array(str).optional(),
+  summaryLengths: z.array(str).optional(),
 });
 export type WorkspaceAiOverview = z.infer<typeof WorkspaceAiOverviewSchema>;
 
@@ -251,12 +258,85 @@ export const AiTextResultSchema = z.object({
 });
 export type AiTextResult = z.infer<typeof AiTextResultSchema>;
 
+/**
+ * GET /workspaces/{id}/ai/billing (ai-billing.service.ts workspaceOverview()). Nested exactly as the server
+ * sends it; every figure is the server's (no local pricing). Unknown fields are ignored.
+ */
+const AiBillingLimitSchema = z.object({
+  id: str,
+  name: nstr,
+  metric: str,
+  period: nstr,
+  featureRule: nstr,
+  enforcement: nstr,
+  limit: nnum,
+  used: nnum,
+  remaining: nnum,
+  percent: nnum,
+  resetsAt: nstr,
+});
+export type AiBillingLimit = z.infer<typeof AiBillingLimitSchema>;
+
+const AiFeatureStateSchema = z.object({key: str, label: str, available: z.boolean(), reason: nstr});
+export type AiFeatureState = z.infer<typeof AiFeatureStateSchema>;
+
 export const WorkspaceAiBillingSchema = z.object({
-  billingMode: nstr,
-  creditBalanceUsd: nnum,
-  creditBalanceInr: nnum,
-  monthChargeUsd: nnum,
-  monthRequests: nnum,
-  voiceMinutesRemaining: nnum,
+  plan: z.object({code: nstr, name: nstr}).nullable().optional(),
+  billing: z
+    .object({
+      mode: nstr,
+      modeLabel: nstr,
+      unlimited: z.boolean().nullable().optional(),
+      monthlyIncludedUsd: nnum,
+      trialExpiresAt: nstr,
+    })
+    .nullable()
+    .optional(),
+  credits: z
+    .object({
+      balanceUsd: nnum,
+      balanceInr: nnum,
+      includedUsd: nnum,
+      trialUsd: nnum,
+      purchasedUsd: nnum,
+      lowBalanceUsd: nnum,
+    })
+    .nullable()
+    .optional(),
+  thisMonth: z
+    .object({
+      requests: nnum,
+      succeeded: nnum,
+      failed: nnum,
+      inputTokens: nnum,
+      outputTokens: nnum,
+      audioMinutes: nnum,
+      chargedUsd: nnum,
+      chargedInr: nnum,
+    })
+    .nullable()
+    .optional(),
+  limits: z.array(AiBillingLimitSchema).optional(),
+  requestsRemaining: nnum,
+  voice: z.object({usedMinutes: nnum, remainingMinutes: nnum}).nullable().optional(),
+  nextResetAt: nstr,
+  features: z.array(z.object({key: str, label: str, features: z.array(AiFeatureStateSchema)})).optional(),
+  pendingRequests: nnum,
 });
 export type WorkspaceAiBilling = z.infer<typeof WorkspaceAiBillingSchema>;
+
+/** POST /workspaces/{id}/ai/ask (ai-assistant.service.ts ask()). `advisory` is always true on the server. */
+export const AskResultSchema = z.object({
+  answer: str,
+  advisory: z.boolean().optional().default(true),
+  lookups: z.array(z.object({name: str, status: str})).optional().default([]),
+  meta: z
+    .object({
+      requestId: str.optional(),
+      model: nstr,
+      fallbackUsed: z.boolean().optional(),
+      latencyMs: nnum,
+    })
+    .optional(),
+});
+export type AskResult = z.infer<typeof AskResultSchema>;

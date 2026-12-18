@@ -38,6 +38,7 @@ jest.mock('../../src/api/scoped', () => {
   };
 });
 jest.mock('../../src/infrastructure/haptics/hapticsAdapter', () => ({triggerHaptic: jest.fn()}));
+jest.mock('@react-navigation/native', () => ({useNavigation: () => ({navigate: jest.fn()})}));
 
 
 function scope(over: Partial<ConfirmedScope> = {}): ConfirmedScope {

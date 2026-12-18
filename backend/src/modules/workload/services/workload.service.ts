@@ -13,9 +13,11 @@ import {
   classifyWorkloadTier,
 } from '../../task-settings/task-settings.constants';
 import { ProjectAccessService } from '../../projects/services/project-access.service';
+import { resolveVisibleTimeUserIds } from '../../time-tracking/helpers/time-visibility.helper';
 import {
   TASK_READ_PARENT_SELECT,
   isTaskEligibleForReadScope,
+  readableTaskWhere,
   resolveTaskReadContext,
 } from '../../tasks/services/task-read-policy.helper';
 import {
@@ -142,17 +144,34 @@ export class WorkloadService {
     await this.authz.assertPermission(userId, PermissionKey.WORKLOAD_READ, { workspaceId });
     const limit = await this.workloadLimit(userId, workspaceId);
 
+    // PHX-004: the same read predicate as the task list (TASK_READ scope + project boundary,
+    // projectless tasks by their own scope policy) is applied to every row before estimates,
+    // logged time, counts or per-person totals are summed. Missing read context fails closed.
+    const readContext = this.projectAccess
+      ? await resolveTaskReadContext(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess },
+          userId,
+          workspaceId,
+          { permission: PermissionKey.TASK_READ },
+        )
+      : null;
+    const readScope = readContext?.readScope ?? PermissionScope.NO_ACCESS;
+    const accessibleProjectIds = readContext?.accessibleProjectIds ?? [];
+
     const resolvedPolicy = this.configService
       ? (
           await this.configService.resolveEffectiveConfiguration({
             workspaceId,
-            projectId: query.projectId,
+            // The thresholds of a project the reader cannot open are not theirs to see either
+            projectId: query.projectId && accessibleProjectIds.includes(query.projectId) ? query.projectId : undefined,
             departmentId: query.departmentId,
           })
         ).effective
       : PLATFORM_DEFAULT_TASK_POLICY;
 
     const members = await this.prisma.workspaceMembership.findMany({
+      // A fixed order, so that equal rows neither swap places nor repeat across pages
+      orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
       where: {
         workspaceId,
         status: 'ACTIVE',
@@ -189,19 +208,7 @@ export class WorkloadService {
         ? { id: { in: resolvedPolicy.workloadIncludedStatusIds } }
         : { status: { category: { in: includedCategories } } };
 
-    // PHX-004: the same read predicate as the task list (TASK_READ scope + project boundary,
-    // projectless tasks by their own scope policy) is applied to every row before estimates,
-    // logged time, counts or per-person totals are summed. Missing read context fails closed.
-    const readContext = this.projectAccess
-      ? await resolveTaskReadContext(
-          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess },
-          userId,
-          workspaceId,
-          { permission: PermissionKey.TASK_READ },
-        )
-      : null;
-    const readScope = readContext?.readScope ?? PermissionScope.NO_ACCESS;
-    const accessibleProjectIds = readContext?.accessibleProjectIds ?? [];
+    const visibleTimeUsers = await resolveVisibleTimeUserIds(this.prisma, this.authz, userId, workspaceId);
 
     const candidateTasks =
       readScope === PermissionScope.NO_ACCESS
@@ -219,7 +226,7 @@ export class WorkloadService {
               // explicit filter is intersected with accessible projects, projectless tasks excepted.
               ...(query.projectId ? { projectId: query.projectId } : {}),
               AND: [
-                { OR: [{ projectId: null }, { projectId: { in: accessibleProjectIds } }] },
+                readableTaskWhere(readContext!, userId),
                 ...(limit
                   ? [
                       limit.projectIds
@@ -244,7 +251,14 @@ export class WorkloadService {
               departments: { select: { departmentId: true } },
               watchers: { select: { userId: true } },
               parentTask: { select: TASK_READ_PARENT_SELECT },
-              timeEntries: { where: { deletedAt: null }, select: { durationSeconds: true } },
+              timeEntries: {
+                where: {
+                  deletedAt: null,
+                  approvalStatus: { not: 'REJECTED' },
+                  ...(visibleTimeUsers === null ? {} : { userId: { in: [...visibleTimeUsers] } }),
+                },
+                select: { durationSeconds: true },
+              },
               status: { select: { id: true, name: true, color: true, category: true } },
             },
           });
@@ -258,6 +272,7 @@ export class WorkloadService {
             myDeptSet: readContext.myDeptSet,
             teamReportUserSet: readContext.teamReportUserSet,
             accessibleProjectSet: readContext.accessibleProjectSet,
+            inheritedHiddenTaskSet: readContext.inheritedHiddenTaskSet,
           }),
         )
       : [];

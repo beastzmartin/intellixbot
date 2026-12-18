@@ -110,10 +110,78 @@ export class AiBillingService {
 
   // ==== workspace: read-only view ============================================================================
 
+  /**
+   * Computes sanitized credential ownership (PLATFORM, WORKSPACE, DISABLED or UNAVAILABLE) and whether
+   * platform-funded fallback is allowed. Never exposes platform keys, platform hints or provider costs.
+   */
+  private async credentialGovernance(workspaceId: string) {
+    const [platform, wsConfig, platformCreds, wsCreds] = await Promise.all([
+      this.settings.platformConfig(),
+      this.settings.workspaceConfig(workspaceId),
+      this.settings.platformCredentialStatus(),
+      this.settings.workspaceCredentialStatus(workspaceId),
+    ]);
+    const providers = (['OPENROUTER', 'GROQ'] as const).map((p) => {
+      const label = p === 'GROQ' ? 'Groq' : 'OpenRouter';
+      const pfEnabled = platform.providers[p].enabled;
+      const pfCred = platformCreds.find((c) => c.provider === p);
+      const wsCred = wsCreds.find((c) => c.provider === p);
+      const wsUsable = Boolean(
+        platform.allowWorkspaceKeys && wsCred?.configured && !wsCred.disabledAt,
+      );
+      const pfUsable = Boolean(pfCred?.configured && !pfCred.disabledAt && !wsConfig.requireOwnKey);
+      const effectiveOwnership: 'PLATFORM' | 'WORKSPACE' | 'DISABLED' | 'UNAVAILABLE' =
+        !platform.enabled || !wsConfig.enabled || !pfEnabled || (wsCred?.configured && Boolean(wsCred.disabledAt) && wsConfig.requireOwnKey)
+          ? 'DISABLED'
+          : wsUsable
+            ? 'WORKSPACE'
+            : pfUsable
+              ? 'PLATFORM'
+              : 'UNAVAILABLE';
+      return {
+        provider: p,
+        label,
+        providerEnabled: pfEnabled,
+        effectiveOwnership,
+        workspaceKeyConfigured: Boolean(wsCred?.configured),
+        workspaceKeyDisabled: Boolean(wsCred?.disabledAt),
+      };
+    });
+    const activeProviders = providers.filter((p) =>
+      wsConfig.providerPreference === 'AUTO' || !platform.allowWorkspaceProviderChoice
+        ? p.providerEnabled
+        : p.provider === wsConfig.providerPreference,
+    );
+    const hasWs = activeProviders.some((p) => p.effectiveOwnership === 'WORKSPACE');
+    const hasPf = activeProviders.some((p) => p.effectiveOwnership === 'PLATFORM');
+    const overall: 'PLATFORM' | 'WORKSPACE' | 'DISABLED' | 'UNAVAILABLE' =
+      !platform.enabled || !wsConfig.enabled
+        ? 'DISABLED'
+        : hasWs
+          ? 'WORKSPACE'
+          : hasPf
+            ? 'PLATFORM'
+            : activeProviders.every((p) => p.effectiveOwnership === 'DISABLED')
+              ? 'DISABLED'
+              : 'UNAVAILABLE';
+    return {
+      effectiveOwnership: overall,
+      // A workspace using its own BYOK key or marked requireOwnKey never silently falls back to platform funds
+      platformFallbackAllowed: !wsConfig.requireOwnKey && !hasWs && hasPf,
+      byokAllowed: platform.allowWorkspaceKeys,
+      requireOwnKey: wsConfig.requireOwnKey,
+      voiceProcessing: wsConfig.voiceProcessing,
+      providerPreference: platform.allowWorkspaceProviderChoice
+        ? wsConfig.providerPreference
+        : platform.routingStrategy,
+      providers,
+    };
+  }
+
   /** Allowance, credits, limits with what is left, next reset, features and month-to-date charges. */
   async workspaceOverview(userId: string, workspaceId: string) {
     const rights = await this.access(userId, workspaceId);
-    const [summary, limits, features, month, pending] = await Promise.all([
+    const [summary, limits, features, month, pending, credentialGovernance] = await Promise.all([
       this.credits.summary(workspaceId),
       this.admin.limitStatus(workspaceId, null),
       this.features(workspaceId),
@@ -125,6 +193,7 @@ export class AiBillingService {
         to: new Date().toISOString(),
       }),
       this.prisma.aiBillingRequest.count({ where: { workspaceId, status: 'PENDING' } }),
+      this.credentialGovernance(workspaceId),
     ]);
     const plan = await this.prisma.workspaceSubscription.findUnique({
       where: { workspaceId },
@@ -189,6 +258,7 @@ export class AiBillingService {
       features,
       pendingRequests: pending,
       usdInrRate: summary.usdInrRate,
+      credentialGovernance,
     };
   }
 
@@ -1039,6 +1109,8 @@ export class AiBillingService {
       requests,
       features,
       entries,
+      providerCredentials,
+      credentialGovernance,
     ] = await Promise.all([
       this.credits.adminSummary(workspaceId),
       this.settings.workspaceConfig(workspaceId),
@@ -1060,6 +1132,8 @@ export class AiBillingService {
       this.listRequests({ workspaceId }),
       this.features(workspaceId),
       this.credits.entries(workspaceId, { limit: 25, internal: true }),
+      this.settings.workspaceCredentialStatus(workspaceId),
+      this.credentialGovernance(workspaceId),
     ]);
     const [roles, members] = await Promise.all([
       this.prisma.role.findMany({
@@ -1080,6 +1154,8 @@ export class AiBillingService {
       account,
       config,
       key: keyStatus.workspace,
+      providerCredentials,
+      credentialGovernance,
       rules,
       workspaceRules: (
         platformRules as Array<{ scopeType: string; scopeId: string | null }>

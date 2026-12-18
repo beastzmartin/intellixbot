@@ -112,13 +112,14 @@ describe('home dashboard', () => {
     expect(opts.query).toEqual({filter: 'upcoming', workspaceId: 'ws-1'});
   });
 
-  it('validates the four supported widget payloads and picks the default dashboard', () => {
+  it('validates the supported widget payloads and picks the default dashboard', () => {
     expect(KpiWidgetDataSchema.safeParse({total: 5, count: 5, completed: 2, overdue: 1, completionRate: 40}).success).toBe(true);
     expect(DistributionWidgetDataSchema.safeParse({priorities: {HIGH: 1}, categories: {DONE: 2}}).success).toBe(true);
     expect(ApprovalQueueWidgetDataSchema.safeParse([{id: 'a', task: null, requester: {displayName: 'B'}}]).success).toBe(true);
     expect(KpiWidgetDataSchema.safeParse(null).success).toBe(false);
     expect(isSupportedWidget('APPROVAL_QUEUE')).toBe(true);
-    expect(isSupportedWidget('TASK_LIST')).toBe(false);
+    expect(isSupportedWidget('TASK_LIST')).toBe(true);
+    expect(isSupportedWidget('UNKNOWN_WIDGET')).toBe(false);
     const list = [
       {id: 'a', name: 'A', isDefault: false, widgets: []},
       {id: 'b', name: 'B', isDefault: true, widgets: []},

@@ -158,6 +158,59 @@ describe('Google Sign-In', () => {
     );
   });
 
+  it('supports cross-origin proxied start and single-use callback code exchange', async () => {
+    const { svc, repo } = google({ linkedTo: 'u1' });
+    await svc.start({ mode: 'LOGIN', webUrl: 'https://dash.intellix.bot' });
+    const issued = repo.issueTicket.mock.calls[0][1];
+    expect(issued.payload).toMatchObject({
+      webUrl: 'https://dash.intellix.bot',
+      crossOriginCallback: true,
+    });
+
+    repo.findTicket.mockResolvedValueOnce({
+      id: 't-xo',
+      userId: 'me',
+      payload: JSON.stringify({
+        mode: 'LOGIN',
+        verifier: 'v',
+        nonce: 'n',
+        redirect: '/dashboard',
+        webUrl: 'https://dash.intellix.bot',
+        crossOriginCallback: true,
+      }),
+    });
+    repo.consumeTicket.mockReset().mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValue(false);
+    const out: any = await svc.callback({ code: 'c', state: 'a', cookieState: undefined }, meta);
+    expect(out.webUrl).toBe('https://dash.intellix.bot');
+
+    const exchangeCode = await svc.createExchangeCode('u1', {
+      accessToken: 'at-1',
+      refreshToken: 'rt-1',
+      expiresInSeconds: 900,
+    });
+    expect(exchangeCode).toBe('state-token');
+    repo.findTicket.mockResolvedValueOnce({
+      id: 't-ex',
+      userId: 'u1',
+      payload: JSON.stringify({
+        accessToken: 'at-1',
+        refreshToken: 'rt-1',
+        expiresInSeconds: 900,
+      }),
+    });
+    await expect(svc.redeemExchangeCode('state-token')).resolves.toEqual({
+      accessToken: 'at-1',
+      refreshToken: 'rt-1',
+      expiresInSeconds: 900,
+    });
+    repo.findTicket.mockResolvedValueOnce({
+      id: 't-ex',
+      userId: 'u1',
+      payload: JSON.stringify({ accessToken: 'at-1', refreshToken: 'rt-1', expiresInSeconds: 900 }),
+    });
+    expect(await codeOf(svc.redeemExchangeCode('state-token'))).toBe('GOOGLE_SIGN_IN_FAILED');
+  });
+
   it('signs a linked account in through the shared login path (MFA included)', async () => {
     const { svc, login } = google({ linkedTo: 'u1' });
     const r: any = await svc.callback({ code: 'c', state: 'a', cookieState: 'a' }, meta);

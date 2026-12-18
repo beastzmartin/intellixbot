@@ -1,10 +1,12 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
@@ -150,6 +152,40 @@ export class HrmsDocumentsService {
    * PHX-005: document writes use the same visible-employee decision as reads (resolved from the
    * manage permission's scope). Evaluated before any storage or metadata mutation.
    */
+  private async logAuditInTx(tx: Prisma.TransactionClient, input: Parameters<HrmsAuditService['log']>[0]) {
+    if (typeof (this.audit as any)?.logInTx === 'function') {
+      return (this.audit as any).logInTx(tx, input);
+    }
+    return this.audit.log(input);
+  }
+
+  private async assertConfidentialWriteAllowed(
+    actorId: string,
+    workspaceId: string,
+    isOwner: boolean,
+    doc: { isConfidential?: boolean | null; visibility?: string | null },
+  ): Promise<void> {
+    if (isOwner) return;
+    if (doc.isConfidential || doc.visibility === 'CONFIDENTIAL_HR_ONLY') {
+      const canConf =
+        typeof (this.access as any)?.hasPermission === 'function'
+          ? await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_CONFIDENTIAL)
+          : false;
+      if (!canConf) {
+        throw new ForbiddenException({
+          code: 'CONFIDENTIAL_DOCUMENT_FORBIDDEN',
+          message: 'Confidential HR document permission (hrms.documents.confidential) is required to modify confidential documents.',
+        });
+      }
+    }
+  }
+
+  private async acquireDocLock(tx: Prisma.TransactionClient, namespace: string, workspaceId: string, keyId: string): Promise<void> {
+    if (typeof tx?.$executeRaw === 'function') {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${namespace}:${workspaceId}`}), hashtext(${keyId}))`;
+    }
+  }
+
   private async assertEmployeeInWriteScope(
     actorId: string,
     workspaceId: string,
@@ -172,7 +208,7 @@ export class HrmsDocumentsService {
     dto: CreateEmployeeDocumentDto,
     file?: { originalname: string; mimetype: string; size: number; buffer: Buffer },
   ) {
-    const { scope } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
+    const { scope, isOwner } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
       write: true,
       feature: 'hrms_documents',
     });
@@ -183,6 +219,54 @@ export class HrmsDocumentsService {
     if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
     // PHX-005: the target employee must be inside the actor's visible scope before any storage write.
     await this.assertEmployeeInWriteScope(actorId, workspaceId, scope, emp.id);
+    const targetVisibility = dto.visibility || (dto.isConfidential ? 'CONFIDENTIAL_HR_ONLY' : 'EMPLOYEE_AND_HR');
+    const targetIsConfidential = Boolean(dto.isConfidential || dto.visibility === 'CONFIDENTIAL_HR_ONLY');
+    await this.assertConfidentialWriteAllowed(actorId, workspaceId, isOwner, {
+      isConfidential: targetIsConfidential,
+      visibility: targetVisibility,
+    });
+    if (dto.templateId && !(await this.prisma.hrmsDocumentTemplate.count({ where: { id: dto.templateId, workspaceId } }))) {
+      throw new NotFoundException({ code: 'TEMPLATE_NOT_FOUND', message: 'Document template not found.' });
+    }
+
+    const idemKey = dto.idempotencyKey?.trim() || null;
+    const checksumSha256 = file?.buffer ? crypto.createHash('sha256').update(file.buffer).digest('hex') : null;
+
+    // Idempotent retry lookup for operations sharing an explicit idempotencyKey
+    if (idemKey && typeof (this.prisma as any)?.hrmsAuditLog?.findMany === 'function') {
+      const priorLogs = await this.prisma.hrmsAuditLog.findMany({
+        where: { workspaceId, employeeId: emp.id, action: 'DOCUMENT_UPLOADED', resourceType: 'hrms_document' },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+      });
+      for (const l of priorLogs) {
+        const meta = (l.metadata as Record<string, any> | null) || {};
+        if (meta.idempotencyKey === idemKey && l.resourceId) {
+          const existingDoc = await this.prisma.hrmsEmployeeDocument.findFirst({
+            where: { id: l.resourceId, workspaceId, employeeId: emp.id, deletedAt: null },
+            include: { versions: { orderBy: { versionNumber: 'desc' } } },
+          });
+          if (existingDoc) {
+            if (
+              existingDoc.title !== dto.title.trim() ||
+              existingDoc.category !== dto.category ||
+              (checksumSha256 && meta.checksumSha256 && meta.checksumSha256 !== checksumSha256)
+            ) {
+              throw new ConflictException({
+                code: 'IDEMPOTENCY_KEY_CONFLICT',
+                message: 'Idempotency key was already used for a different document payload.',
+              });
+            }
+            return {
+              ...existingDoc,
+              downloadUrl: existingDoc.currentAssetId
+                ? `/api/v1/workspaces/${workspaceId}/hrms/documents/${existingDoc.id}/download`
+                : null,
+            };
+          }
+        }
+      }
+    }
 
     let assetId: string | null = null;
     let fileName = `${dto.title.replace(/[^a-zA-Z0-9._-]+/g, '_')}.txt`;
@@ -216,6 +300,9 @@ export class HrmsDocumentsService {
     const initialStatus = computeDocumentExpiryStatus(expiryDate, reminderDays, 'ACTIVE');
 
     const created = await this.prisma.$transaction(async (tx) => {
+      if (idemKey) {
+        await this.acquireDocLock(tx, 'hrms_doc_up', workspaceId, `${emp.id}:${idemKey}`);
+      }
       const doc = await tx.hrmsEmployeeDocument.create({
         data: {
           workspaceId,
@@ -230,8 +317,8 @@ export class HrmsDocumentsService {
           reminderDaysBefore: reminderDays,
           currentVersion: 1,
           currentAssetId: assetId,
-          visibility: dto.visibility || (dto.isConfidential ? 'CONFIDENTIAL_HR_ONLY' : 'EMPLOYEE_AND_HR'),
-          isConfidential: Boolean(dto.isConfidential || dto.visibility === 'CONFIDENTIAL_HR_ONLY'),
+          visibility: targetVisibility,
+          isConfidential: targetIsConfidential,
           requiresAcknowledgment: Boolean(dto.requiresAcknowledgment),
           status: initialStatus,
           tags: dto.tags ? [...new Set(dto.tags.map((t) => t.trim()).filter(Boolean))] : [],
@@ -250,6 +337,25 @@ export class HrmsDocumentsService {
           sizeBytes,
           changeNote: dto.changeNote || 'Initial upload',
           uploadedById: actorId,
+        },
+      });
+
+      await this.logAuditInTx(tx, {
+        workspaceId,
+        actorId,
+        employeeId: emp.id,
+        documentId: doc.id,
+        category: 'DOCUMENT',
+        action: 'DOCUMENT_UPLOADED',
+        resourceType: 'hrms_document',
+        resourceId: doc.id,
+        summary: `Uploaded ${doc.category} document "${doc.title}" (v1) for ${emp.fullName} (${emp.employeeCode})`,
+        metadata: {
+          category: doc.category,
+          isConfidential: doc.isConfidential,
+          fileName,
+          sizeBytes,
+          ...(idemKey ? { idempotencyKey: idemKey, checksumSha256 } : {}),
         },
       });
 
@@ -272,19 +378,6 @@ export class HrmsDocumentsService {
       throw err;
     });
 
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      employeeId: emp.id,
-      documentId: created.id,
-      category: 'DOCUMENT',
-      action: 'DOCUMENT_UPLOADED',
-      resourceType: 'hrms_document',
-      resourceId: created.id,
-      summary: `Uploaded ${created.category} document "${created.title}" (v1) for ${emp.fullName} (${emp.employeeCode})`,
-      metadata: { category: created.category, isConfidential: created.isConfidential, fileName, sizeBytes },
-    });
-
     return {
       ...created,
       downloadUrl: created.currentAssetId
@@ -302,7 +395,7 @@ export class HrmsDocumentsService {
     changeNote?: string,
     expiryDate?: string,
   ) {
-    const { scope } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
+    const { scope, isOwner } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
       write: true,
       feature: 'hrms_documents',
     });
@@ -313,6 +406,7 @@ export class HrmsDocumentsService {
     });
     if (!doc) throw new NotFoundException({ code: 'DOCUMENT_NOT_FOUND', message: 'Employee document not found.' });
     await this.assertEmployeeInWriteScope(actorId, workspaceId, scope, doc.employeeId);
+    await this.assertConfidentialWriteAllowed(actorId, workspaceId, isOwner, doc);
     if (!this.storage) {
       throw new BadRequestException({ code: 'STORAGE_UNAVAILABLE', message: 'File storage service is unavailable.' });
     }
@@ -328,11 +422,29 @@ export class HrmsDocumentsService {
       isPrivate: true,
     });
 
-    const nextVersion = doc.currentVersion + 1;
-    const nextExpiry = expiryDate ? new Date(expiryDate) : doc.expiryDate;
-    const nextStatus = computeDocumentExpiryStatus(nextExpiry, doc.reminderDaysBefore, 'ACTIVE');
+    // The stored file is withdrawn again when its version cannot be recorded; the current version stays as it was
+    const withdraw = async (err: unknown): Promise<never> => {
+      await this.storage!.deleteObject({
+        providerKey: uploaded.providerKey,
+        storageKey: uploaded.storageKey,
+        bucketName: uploaded.bucketName,
+        assetId: uploaded.assetId,
+      }).catch(() => undefined);
+      throw err;
+    };
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      await this.acquireDocLock(tx, 'hrms_doc', workspaceId, doc.id);
+      const freshDoc = await tx.hrmsEmployeeDocument.findFirst({
+        where: { id: doc.id, workspaceId, deletedAt: null },
+      });
+      if (!freshDoc) {
+        throw new NotFoundException({ code: 'DOCUMENT_NOT_FOUND', message: 'Employee document was concurrently deleted.' });
+      }
+      const nextVersion = freshDoc.currentVersion + 1;
+      const nextExpiry = expiryDate ? new Date(expiryDate) : freshDoc.expiryDate;
+      const nextStatus = computeDocumentExpiryStatus(nextExpiry, freshDoc.reminderDaysBefore, 'ACTIVE');
+
       await tx.hrmsDocumentVersion.create({
         data: {
           workspaceId,
@@ -346,31 +458,33 @@ export class HrmsDocumentsService {
           uploadedById: actorId,
         },
       });
-      return tx.hrmsEmployeeDocument.update({
+      const nextDoc = await tx.hrmsEmployeeDocument.update({
         where: { id: doc.id },
         data: {
           currentVersion: nextVersion,
           currentAssetId: uploaded.assetId,
           expiryDate: nextExpiry,
           status: nextStatus,
-          ...(doc.requiresAcknowledgment ? { acknowledgedAt: null, acknowledgedByUserId: null, acknowledgmentNote: null } : {}),
+          ...(freshDoc.requiresAcknowledgment ? { acknowledgedAt: null, acknowledgedByUserId: null, acknowledgmentNote: null } : {}),
         },
         include: { versions: { orderBy: { versionNumber: 'desc' } } },
       });
-    });
 
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      employeeId: doc.employeeId,
-      documentId: doc.id,
-      category: 'DOCUMENT',
-      action: 'DOCUMENT_VERSIONED',
-      resourceType: 'hrms_document',
-      resourceId: doc.id,
-      summary: `Uploaded v${nextVersion} of "${doc.title}" for ${doc.employee.fullName} (${doc.employee.employeeCode})`,
-      metadata: { versionNumber: nextVersion, changeNote },
-    });
+      await this.logAuditInTx(tx, {
+        workspaceId,
+        actorId,
+        employeeId: doc.employeeId,
+        documentId: doc.id,
+        category: 'DOCUMENT',
+        action: 'DOCUMENT_VERSIONED',
+        resourceType: 'hrms_document',
+        resourceId: doc.id,
+        summary: `Uploaded v${nextVersion} of "${freshDoc.title}" for ${doc.employee.fullName} (${doc.employee.employeeCode})`,
+        metadata: { versionNumber: nextVersion, changeNote },
+      });
+
+      return nextDoc;
+    }).catch(withdraw);
 
     return {
       ...updated,
@@ -485,9 +599,10 @@ export class HrmsDocumentsService {
     documentId: string,
     dto: AcknowledgeDocumentDto = {},
   ) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_VIEW, {
+    const { isOwner } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_VIEW, {
       write: true,
       feature: 'hrms_documents',
+      allowSelfServiceWhenRestricted: true,
     });
 
     const doc = await this.prisma.hrmsEmployeeDocument.findFirst({
@@ -498,9 +613,16 @@ export class HrmsDocumentsService {
 
     const isSelf = Boolean(doc.employee.userId && doc.employee.userId === actorId);
     if (!isSelf) {
-      await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
+      const { scope, isOwner: mgrOwner } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
         write: true,
         feature: 'hrms_documents',
+      });
+      await this.assertEmployeeInWriteScope(actorId, workspaceId, scope, doc.employeeId);
+      await this.assertConfidentialWriteAllowed(actorId, workspaceId, mgrOwner, doc);
+    } else if (!isOwner && (doc.isConfidential || doc.visibility === 'CONFIDENTIAL_HR_ONLY' || doc.visibility === 'ALL_HR')) {
+      throw new ForbiddenException({
+        code: 'CONFIDENTIAL_DOCUMENT_FORBIDDEN',
+        message: 'You do not have permission to access this employee document.',
       });
     }
 
@@ -530,7 +652,7 @@ export class HrmsDocumentsService {
   }
 
   async deleteDocument(actorId: string, workspaceId: string, documentId: string) {
-    const { scope } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
+    const { scope, isOwner } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
       write: true,
       feature: 'hrms_documents',
     });
@@ -540,22 +662,28 @@ export class HrmsDocumentsService {
     });
     if (!doc) throw new NotFoundException({ code: 'DOCUMENT_NOT_FOUND', message: 'Document not found.' });
     await this.assertEmployeeInWriteScope(actorId, workspaceId, scope, doc.employeeId);
+    await this.assertConfidentialWriteAllowed(actorId, workspaceId, isOwner, doc);
 
-    await this.prisma.hrmsEmployeeDocument.update({
-      where: { id: doc.id },
-      data: { deletedAt: new Date(), status: 'ARCHIVED' },
-    });
-
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      employeeId: doc.employeeId,
-      documentId: doc.id,
-      category: 'DOCUMENT',
-      action: 'DOCUMENT_DELETED',
-      resourceType: 'hrms_document',
-      resourceId: doc.id,
-      summary: `Archived/deleted document "${doc.title}" for ${doc.employee.fullName} (${doc.employee.employeeCode})`,
+    await this.prisma.$transaction(async (tx) => {
+      await this.acquireDocLock(tx, 'hrms_doc', workspaceId, doc.id);
+      const claimed = await tx.hrmsEmployeeDocument.updateMany({
+        where: { id: doc.id, workspaceId, deletedAt: null },
+        data: { deletedAt: new Date(), status: 'ARCHIVED' },
+      });
+      if (claimed.count !== 1) {
+        throw new NotFoundException({ code: 'DOCUMENT_NOT_FOUND', message: 'Document not found.' });
+      }
+      await this.logAuditInTx(tx, {
+        workspaceId,
+        actorId,
+        employeeId: doc.employeeId,
+        documentId: doc.id,
+        category: 'DOCUMENT',
+        action: 'DOCUMENT_DELETED',
+        resourceType: 'hrms_document',
+        resourceId: doc.id,
+        summary: `Archived/deleted document "${doc.title}" for ${doc.employee.fullName} (${doc.employee.employeeCode})`,
+      });
     });
 
     return { success: true };
@@ -563,10 +691,11 @@ export class HrmsDocumentsService {
 
   /** Sends expiry reminders for documents expiring within their reminder window and records lastReminderSentAt. */
   async sendExpiryReminders(actorId: string, workspaceId: string) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
+    const { scope } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
       write: true,
       feature: 'hrms_documents',
     });
+    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
 
     const now = new Date();
     const docs = await this.prisma.hrmsEmployeeDocument.findMany({
@@ -575,6 +704,7 @@ export class HrmsDocumentsService {
         deletedAt: null,
         status: { notIn: ['ARCHIVED', 'SUPERSEDED'] },
         expiryDate: { not: null },
+        ...(visibleIds !== null ? { employeeId: { in: visibleIds } } : {}),
       },
       include: {
         employee: { select: { id: true, userId: true, fullName: true, employeeCode: true } },
@@ -688,7 +818,7 @@ export class HrmsDocumentsService {
     employeeId: string,
     dto: GenerateDocumentFromTemplateDto,
   ) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
+    const { scope, isOwner } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_DOCUMENTS_MANAGE, {
       write: true,
       feature: 'hrms_documents',
     });
@@ -710,6 +840,11 @@ export class HrmsDocumentsService {
 
     if (!template) throw new NotFoundException({ code: 'TEMPLATE_NOT_FOUND', message: 'Template not found.' });
     if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
+    await this.assertEmployeeInWriteScope(actorId, workspaceId, scope, emp.id);
+    await this.assertConfidentialWriteAllowed(actorId, workspaceId, isOwner, {
+      isConfidential: template.isConfidential,
+      visibility: template.isConfidential ? 'CONFIDENTIAL_HR_ONLY' : 'EMPLOYEE_AND_HR',
+    });
 
     const issueDate = dto.issueDate ? new Date(dto.issueDate) : new Date();
     const expiryDate = dto.expiryDate
@@ -766,22 +901,21 @@ export class HrmsDocumentsService {
           uploadedById: actorId,
         },
       });
+      await this.logAuditInTx(tx, {
+        workspaceId,
+        actorId,
+        employeeId: emp.id,
+        documentId: created.id,
+        category: 'DOCUMENT',
+        action: 'DOCUMENT_UPLOADED',
+        resourceType: 'hrms_document',
+        resourceId: created.id,
+        summary: `Generated "${created.title}" from template "${template.name}" for ${emp.fullName} (${emp.employeeCode})`,
+      });
       return tx.hrmsEmployeeDocument.findUniqueOrThrow({
         where: { id: created.id },
         include: { versions: true },
       });
-    });
-
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      employeeId: emp.id,
-      documentId: doc.id,
-      category: 'DOCUMENT',
-      action: 'DOCUMENT_UPLOADED',
-      resourceType: 'hrms_document',
-      resourceId: doc.id,
-      summary: `Generated "${doc.title}" from template "${template.name}" for ${emp.fullName} (${emp.employeeCode})`,
     });
 
     return {

@@ -1,4 +1,5 @@
-import { dec, roundDec } from '../../../common/utils/decimal.util';
+import { Prisma } from '@prisma/client';
+import { dec, decToNum, roundDec } from '../../../common/utils/decimal.util';
 import { resolveSplitSegmentAnchors } from './attendance-calculator';
 import {
   addDaysToDateKey,
@@ -294,8 +295,8 @@ function getIsoWeekdayForKey(dateKey: string): number {
   return day === 0 ? 7 : day;
 }
 
-function round2(val: number): number {
-  return Math.round((val + Number.EPSILON) * 100) / 100;
+function round2(val: Prisma.Decimal.Value | number): number {
+  return roundDec(dec(val), 2).toNumber();
 }
 
 export function enumerateDateKeys(fromKey: string, toKey: string, maxDays = 367): string[] {
@@ -411,7 +412,7 @@ export function deriveCalendarDayCell(params: {
 
   let primaryStatus: CalendarDayStatus = 'NOT_SCHEDULED';
   let dataOrigin: CalendarDataOrigin = 'NOT_SCHEDULED';
-  let payableUnits = record?.payableUnits != null ? Number(record.payableUnits) : 0;
+  let payableUnits = record?.payableUnits != null ? decToNum(record.payableUnits, 4) : 0;
 
   if (!eligible) {
     primaryStatus = 'NOT_SCHEDULED';
@@ -804,8 +805,8 @@ export function summarizeEmployeeCalendarPeriod(
     presentDays,
     halfDays,
     absentDays,
-    paidLeaveDays: round2(paidLeaveDays),
-    unpaidLeaveDays: round2(unpaidLeaveDays),
+    paidLeaveDays: roundDec(paidLeaveDays, 4).toNumber(),
+    unpaidLeaveDays: roundDec(unpaidLeaveDays, 4).toNumber(),
     holidayDays,
     weeklyOffDays,
     notScheduledDays,
@@ -826,7 +827,7 @@ export function summarizeEmployeeCalendarPeriod(
     totalRawOvertimeMinutes,
     totalApprovedOvertimeMinutes,
     totalUndertimeMinutes,
-    payableUnits: round2(payableUnits),
+    payableUnits: roundDec(payableUnits, 4).toNumber(),
     attendanceRate,
     onTimeRate,
     expectedWorkingDaysToDate,

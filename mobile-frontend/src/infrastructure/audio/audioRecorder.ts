@@ -8,6 +8,7 @@
  * instead of synthesizing fake microphone recordings.
  */
 
+import {getFilePicker} from '../files/filePicker';
 import {classifyNativeError} from '../native/nativeErrors';
 import {getNativeModule} from '../native/turboModule';
 
@@ -107,27 +108,74 @@ const defaultRecorderAdapter: AudioRecorderAdapter = {
   },
 };
 
+/**
+ * Picks an audio file. No Android or iOS native module implements `AtmpAudioRecorder.pickAudioFile`, so the
+ * picker used to fail on every device. It now uses the installed `@react-native-documents/picker`
+ * (DEC-132) filtered to audio, and keeps the native method as a first choice if a build adds one.
+ * Duration is unknown until the server reads the file (it enforces the limit), so it is reported as 0.
+ */
 const defaultPickerAdapter: AudioFilePickerAdapter = {
-  isAvailable: () => typeof getNativeAudioModule()?.pickAudioFile === 'function',
+  isAvailable: () => typeof getNativeAudioModule()?.pickAudioFile === 'function' || getFilePicker().isAvailable(),
   async pickAudioFile(): Promise<RecordedAudioPayload | null> {
     const mod = getNativeAudioModule();
-    if (typeof mod?.pickAudioFile !== 'function') {
-      throw new Error('AUDIO_PICKER_UNAVAILABLE: Native audio file picker requires native document picker linking.');
-    }
-    try {
-      return await mod.pickAudioFile();
-    } catch (err) {
-      const classified = classifyNativeError(err, 'Unable to pick audio file.');
-      if (classified.kind === 'cancelled') {
-        return null;
+    if (typeof mod?.pickAudioFile === 'function') {
+      try {
+        return await mod.pickAudioFile();
+      } catch (err) {
+        const classified = classifyNativeError(err, 'Unable to pick audio file.');
+        if (classified.kind === 'cancelled') {
+          return null;
+        }
+        throw Object.assign(new Error(classified.message), {
+          code: classified.code,
+          failureKind: classified.kind,
+        });
       }
-      throw Object.assign(new Error(classified.message), {
-        code: classified.code,
-        failureKind: classified.kind,
-      });
     }
+    const picker = getFilePicker();
+    if (!picker.isAvailable()) {
+      throw new Error('AUDIO_PICKER_UNAVAILABLE: Picking audio files is not available in this build.');
+    }
+    const picked = await picker.pickFile({kind: 'audio'});
+    if (picked == null) {
+      return null;
+    }
+    const ext = picked.name.includes('.') ? picked.name.split('.').pop()?.toLowerCase() ?? '' : '';
+    const isAudioMime = picked.mimeType.toLowerCase().startsWith('audio/');
+    if (!isAudioMime && !(SUPPORTED_AUDIO_EXTENSIONS as ReadonlyArray<string>).includes(ext)) {
+      throw new Error(`Choose an audio file (${SUPPORTED_AUDIO_EXTENSIONS.join(', ')}).`);
+    }
+    return {
+      uri: picked.uri,
+      fileName: picked.name,
+      mimeType: isAudioMime ? picked.mimeType : audioMimeForExtension(ext),
+      sizeBytes: picked.sizeBytes,
+      durationSeconds: 0,
+    };
   },
 };
+
+function audioMimeForExtension(ext: string): string {
+  switch (ext) {
+    case 'mp3':
+      return 'audio/mpeg';
+    case 'm4a':
+    case 'mp4':
+      return 'audio/mp4';
+    case 'aac':
+      return 'audio/aac';
+    case 'wav':
+      return 'audio/wav';
+    case 'flac':
+      return 'audio/flac';
+    case 'ogg':
+      return 'audio/ogg';
+    case 'webm':
+      return 'audio/webm';
+    default:
+      return 'application/octet-stream';
+  }
+}
 
 let activeRecorder: AudioRecorderAdapter = defaultRecorderAdapter;
 let activePicker: AudioFilePickerAdapter = defaultPickerAdapter;

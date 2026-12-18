@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { promises as dns } from 'dns';
 import { BlockList, isIP } from 'net';
+import { parseIpv6Groups } from '../../integrations-hub/core/net-guard';
 
 /**
  * SSRF protection for administrator-supplied database hosts.
@@ -8,27 +9,45 @@ import { BlockList, isIP } from 'net';
  * - Every resolved address must be public unless DB_REGISTRY_ALLOW_PRIVATE_HOSTS=true.
  * - DB_REGISTRY_ALLOWED_HOSTS (comma-separated suffixes) restricts hosts further when set.
  * - Ports below 1024 are refused so the feature cannot be used to probe other services.
- * The caller connects to the returned `pinned` address where TLS verification allows it,
+ * The caller connects to the returned `pinned` address (directly or over a pinned TLS tunnel for VERIFY_FULL),
  * which closes the DNS-rebinding window between this check and the connection.
  */
 // Never reachable, even with DB_REGISTRY_ALLOW_PRIVATE_HOSTS: cloud metadata/link-local, unspecified, multicast, reserved
 const forbidden = new BlockList();
-for (const [net, bits] of [['0.0.0.0', 8], ['169.254.0.0', 16], ['224.0.0.0', 4], ['240.0.0.0', 4]] as const) forbidden.addSubnet(net, bits, 'ipv4');
-for (const [net, bits] of [['::', 128], ['fe80::', 10], ['ff00::', 8]] as const) forbidden.addSubnet(net, bits, 'ipv6');
+for (const [netAddr, bits] of [['0.0.0.0', 8], ['169.254.0.0', 16], ['224.0.0.0', 4], ['240.0.0.0', 4]] as const) forbidden.addSubnet(netAddr, bits, 'ipv4');
+for (const [netAddr, bits] of [['::', 128], ['fe80::', 10], ['ff00::', 8], ['fec0::', 10], ['100::', 64]] as const) forbidden.addSubnet(netAddr, bits, 'ipv6');
 
 // Private and documentation ranges: allowed only with DB_REGISTRY_ALLOW_PRIVATE_HOSTS=true
 const restricted = new BlockList();
-for (const [net, bits] of [
+for (const [netAddr, bits] of [
   ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
   ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24],
-] as const) restricted.addSubnet(net, bits, 'ipv4');
-for (const [net, bits] of [['::1', 128], ['fc00::', 7], ['64:ff9b::', 96], ['2001:db8::', 32]] as const) restricted.addSubnet(net, bits, 'ipv6');
+] as const) restricted.addSubnet(netAddr, bits, 'ipv4');
+for (const [netAddr, bits] of [['::1', 128], ['fc00::', 7], ['64:ff9b::', 96], ['2001:db8::', 32], ['2001::', 32]] as const) restricted.addSubnet(netAddr, bits, 'ipv6');
+
+function intToIpv4(n: number): string {
+  return `${(n >>> 24) & 255}.${(n >>> 16) & 255}.${(n >>> 8) & 255}.${n & 255}`;
+}
 
 function classify(address: string): 'forbidden' | 'private' | 'public' {
-  const family = isIP(address);
+  const clean = String(address || '').split('%')[0].trim();
+  const family = isIP(clean);
   if (!family) return 'forbidden';
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-  const [ip, fam] = mapped ? [mapped[1], 'ipv4' as const] : [address, family === 4 ? ('ipv4' as const) : ('ipv6' as const)];
+
+  let ip = clean;
+  let fam: 'ipv4' | 'ipv6' = family === 4 ? 'ipv4' : 'ipv6';
+  if (family === 6) {
+    const groups = parseIpv6Groups(clean);
+    if (!groups) return 'forbidden';
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0) && !(g6 === 0 && g7 <= 1)) {
+      ip = intToIpv4(((g6 << 16) | g7) >>> 0);
+      fam = 'ipv4';
+    } else if (g0 === 0x2002) {
+      ip = intToIpv4(((g1 << 16) | g2) >>> 0);
+      fam = 'ipv4';
+    }
+  }
   if (forbidden.check(ip, fam)) return 'forbidden';
   if (restricted.check(ip, fam)) return 'private';
   return 'public';

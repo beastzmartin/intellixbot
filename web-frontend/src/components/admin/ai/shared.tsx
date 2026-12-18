@@ -11,6 +11,47 @@ import { cn } from '@/lib/utils';
 
 /** Paths are relative to /platform, like the rest of the admin kit. */
 export const AI = '/ai/control';
+export const AI_PROVIDERS = '/ai/providers';
+
+export const providerLabel = (p: string | null | undefined) => (p === 'GROQ' ? 'Groq' : p === 'OPENROUTER' ? 'OpenRouter' : p || '—');
+
+export function healthTone(state: string | null | undefined): 'ok' | 'warn' | 'bad' | 'off' {
+  switch (state) {
+    case 'OPERATIONAL':
+    case 'CONNECTED':
+      return 'ok';
+    case 'STANDBY':
+      return 'off';
+    case 'DISABLED':
+    case 'UNCONFIGURED':
+    case 'DEGRADED':
+      return 'warn';
+    case 'CREDENTIAL_FAILURE':
+    case 'KEY_REJECTED':
+      return 'bad';
+    default:
+      return 'off';
+  }
+}
+
+export function healthLabel(state: string | null | undefined): string {
+  switch (state) {
+    case 'OPERATIONAL':
+      return 'Operational';
+    case 'STANDBY':
+      return 'Standby (configured)';
+    case 'DEGRADED':
+      return 'Degraded';
+    case 'CREDENTIAL_FAILURE':
+      return 'Credential failure';
+    case 'DISABLED':
+      return 'Disabled';
+    case 'UNCONFIGURED':
+      return 'Not configured';
+    default:
+      return state || 'Unknown';
+  }
+}
 
 /** DELETE with a body (audited deletes carry their reason). */
 export const adminDelete = <T = unknown,>(path: string, body: object = {}): Promise<T> =>

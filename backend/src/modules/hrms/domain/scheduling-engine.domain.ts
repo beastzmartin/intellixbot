@@ -746,7 +746,11 @@ export function mergeShiftAndAttendancePolicy(
   const combinedRequiredMethods = shiftMethodsRaw.filter((m) => allowedSet.has(m));
 
   const policyIsWorkspaceFallback = !policy.policyId || policy.scopeType === 'WORKSPACE_SETTINGS';
-  const graceOwner: 'POLICY_OVERRIDE' | 'SHIFT_DEFINITION' = policyIsWorkspaceFallback && shift.graceMinutes !== undefined ? 'SHIFT_DEFINITION' : 'POLICY_OVERRIDE';
+  const shiftIsWorkspaceSynthetic = !shift.id || shift.code === 'DEFAULT_WS';
+  const graceOwner: 'POLICY_OVERRIDE' | 'SHIFT_DEFINITION' =
+    !shiftIsWorkspaceSynthetic && policyIsWorkspaceFallback && shift.graceMinutes !== undefined
+      ? 'SHIFT_DEFINITION'
+      : 'POLICY_OVERRIDE';
   const otOwner: 'POLICY_OVERRIDE' | 'SHIFT_DEFINITION' = policy.overtimeThresholdMinutes != null ? 'POLICY_OVERRIDE' : 'SHIFT_DEFINITION';
 
   const effectiveShift: ResolvedShiftConfig = {

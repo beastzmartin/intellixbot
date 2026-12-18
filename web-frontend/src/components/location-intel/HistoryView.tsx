@@ -149,7 +149,7 @@ export function HistoryView({ data, map, workspaceId }: { data: HistoryResponse;
       const r = await locationApi.geocode(workspaceId, lat, lng);
       setAddresses((a) => ({
         ...a,
-        [key]: r.label ? `${r.label}${r.attribution ? ` · address from ${r.attribution}` : ''}` : (r.unavailableReason === 'DISABLED_BY_WORKSPACE' ? 'Address lookups are off in this workspace' : r.unavailableReason === 'NOT_CONFIGURED' ? 'No address service configured' : r.unavailableReason === 'DAILY_LIMIT' ? 'Address lookups paused for today' : 'No address found'),
+        [key]: r.label ? `${r.label}${r.attribution ? ` · address from ${r.attribution}` : ''}` : (r.unavailableReason === 'DISABLED_BY_WORKSPACE' ? 'Address lookups are off in this workspace' : r.unavailableReason === 'NOT_CONFIGURED' ? 'No address service configured' : r.unavailableReason === 'WORKSPACE_WEEKLY_LIMIT' ? 'This workspace has reached its weekly address lookup allowance' : r.unavailableReason === 'DAILY_LIMIT' ? 'Address lookups paused for today' : r.unavailableReason === 'QUOTA_UNAVAILABLE' ? 'Address lookup usage counter temporarily unavailable' : 'No address found'),
       }));
     } catch {
       setAddresses((a) => ({ ...a, [key]: 'Address lookup failed' }));

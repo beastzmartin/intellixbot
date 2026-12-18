@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { ATTENDANCE_PLATFORM_METHODS } from '../../saas/platform/platform.dto';
@@ -178,7 +179,7 @@ export class AttendanceReconciliationService {
     const meta = wsMeta || (await this.getWorkspaceMeta(workspaceId, db));
     const dateUtc = dateKeyToUtcDate(dateKey);
 
-    const [rawRosterEntry, assignments, defaultShift, pinnedVer] = await Promise.all([
+    const [rawRosterEntry, assignments, defaultShift, pinnedVer, pinnedShiftRow] = await Promise.all([
       db.hrmsShiftRosterEntry.findUnique({
         where: { workspaceId_employeeId_date: { workspaceId, employeeId: employee.id, date: dateUtc } },
         include: { shift: true },
@@ -202,6 +203,11 @@ export class AttendanceReconciliationService {
             .findFirst({
               where: { workspaceId, shiftId: opts.pinnedShiftId, version: opts.pinnedShiftVersion },
             })
+            .catch(() => null)
+        : Promise.resolve(null),
+      !opts?.useCurrentShiftVersion && opts?.pinnedShiftId && typeof db.hrmsShiftDefinition?.findFirst === 'function'
+        ? db.hrmsShiftDefinition
+            .findFirst({ where: { id: opts.pinnedShiftId, workspaceId } })
             .catch(() => null)
         : Promise.resolve(null),
     ]);
@@ -246,14 +252,23 @@ export class AttendanceReconciliationService {
     }
 
     const basePicked =
-      rosterEntry?.shift && !rosterEntry.shift.deletedAt
+      (!opts?.useCurrentShiftVersion && pinnedShiftRow ? pinnedShiftRow : null) ||
+      (rosterEntry?.shift && !rosterEntry.shift.deletedAt
         ? rosterEntry.shift
-        : rotationPatternShift || matchedAssignment?.shift || defaultShift;
+        : rotationPatternShift || matchedAssignment?.shift || defaultShift);
 
     const pinnedSnap = pinnedVer?.snapshot && typeof pinnedVer.snapshot === 'object' ? (pinnedVer.snapshot as Record<string, any>) : null;
     const picked = pinnedSnap ? { ...basePicked, ...pinnedSnap, id: pinnedVer.shiftId, currentVersion: pinnedVer.version } : basePicked;
 
     const wsWeeklyOffs = parseIntArray(meta.settings?.weeklyHolidays, [6, 7]);
+    const wsRulesRaw = parseJsonSafe<Record<string, unknown>>(meta.settings?.attendanceRules, {});
+    const wsGrace = Number(wsRulesRaw.graceMinutes);
+    const wsBreak = Number(wsRulesRaw.breakMinutes);
+    const wsPaidBreak = Number(wsRulesRaw.paidBreakMinutes);
+    const effectiveWsGrace = Number.isFinite(wsGrace) && wsGrace >= 0 && wsGrace <= 180 ? Math.round(wsGrace) : 15;
+    const effectiveWsBreak = Number.isFinite(wsBreak) && wsBreak >= 0 && wsBreak <= 240 ? Math.round(wsBreak) : 60;
+    const effectiveWsPaidBreak =
+      Number.isFinite(wsPaidBreak) && wsPaidBreak >= 0 && wsPaidBreak <= 240 ? Math.round(wsPaidBreak) : 0;
     const wsStart = meta.settings?.workStartTime || '09:00';
     const wsEnd = meta.settings?.workEndTime || '18:00';
     const wsStartMins = toMins(wsStart, 540);
@@ -272,14 +287,14 @@ export class AttendanceReconciliationService {
           startTime: wsStart,
           endTime: wsEnd,
           isOvernight: wsEndMins < wsStartMins,
-          breakMinutes: 60,
-          paidBreakMinutes: 0,
-          graceMinutes: 15,
+          breakMinutes: effectiveWsBreak,
+          paidBreakMinutes: effectiveWsPaidBreak,
+          graceMinutes: effectiveWsGrace,
           earlyDepartureGraceMinutes: 0,
-          minWorkMinutes: Math.max(240, rawWsSpan - 60),
+          minWorkMinutes: Math.max(240, rawWsSpan - Math.max(0, effectiveWsBreak - effectiveWsPaidBreak)),
           halfDayMinutes: null,
           maxDailyWorkMinutes: null,
-          overtimeThresholdMinutes: Math.max(240, rawWsSpan - 60),
+          overtimeThresholdMinutes: Math.max(240, rawWsSpan - Math.max(0, effectiveWsBreak - effectiveWsPaidBreak)),
           flexCoreStart: null,
           flexCoreEnd: null,
           requiredMethods: null,
@@ -335,7 +350,7 @@ export class AttendanceReconciliationService {
     };
   }
 
-  /** Resolves operational dateKey (handling overnight shifts cleanly without trapping forgotten fixed-shift checkouts). */
+  /** Resolves operational dateKey (handling overnight shifts, pinned open sessions, and distinct shift timezones cleanly). */
   async resolveOperationalDateKeyForEmployee(
     workspaceId: string,
     employee: { id: string; departmentId?: string | null; branchId?: string | null; teamId?: string | null; workLocation?: string | null },
@@ -351,25 +366,48 @@ export class AttendanceReconciliationService {
     const yesterdayKey = yDate.toISOString().slice(0, 10);
     const roughDateUtc = dateKeyToUtcDate(roughDateKey);
 
+    const recordSelect = {
+      id: true,
+      checkInAt: true,
+      checkOutAt: true,
+      shiftId: true,
+      shiftVersion: true,
+      sessions: { where: { endedAt: null }, select: { id: true, sessionType: true, startedAt: true } },
+    };
+
+    const isOpenRecord = (rec: any): boolean =>
+      Boolean(
+        rec?.checkInAt &&
+          (!rec.checkOutAt || (Array.isArray(rec.sessions) && rec.sessions.some((s: any) => !s?.endedAt))),
+      );
+
     const [openYesterday, todayRecord, todayShiftRes, yesterdayShiftRes] = await Promise.all([
       db.attendanceRecord.findUnique({
         where: { workspaceId_employeeId_date: { workspaceId, employeeId: employee.id, date: yDate } },
-        select: { id: true, checkInAt: true, checkOutAt: true, shiftId: true },
+        select: recordSelect as any,
       }),
       db.attendanceRecord.findUnique({
         where: { workspaceId_employeeId_date: { workspaceId, employeeId: employee.id, date: roughDateUtc } },
-        select: { id: true, checkInAt: true, checkOutAt: true },
+        select: recordSelect as any,
       }),
       this.resolveEffectiveShift(workspaceId, employee, roughDateKey, wsMeta, db),
       this.resolveEffectiveShift(workspaceId, employee, yesterdayKey, wsMeta, db),
     ]);
 
-    const roughYesterdayTz = resolveTimeZone(yesterdayShiftRes.shift.timezone || wsMeta.timezone);
+    const resolvedOpenYesterdayShift =
+      isOpenRecord(openYesterday) && (openYesterday as any)?.shiftId && (openYesterday as any).shiftId !== yesterdayShiftRes.shift.id
+        ? await this.resolveEffectiveShift(workspaceId, employee, yesterdayKey, wsMeta, db, {
+            pinnedShiftId: (openYesterday as any).shiftId,
+            pinnedShiftVersion: (openYesterday as any).shiftVersion ?? null,
+          })
+        : yesterdayShiftRes;
+
+    const roughYesterdayTz = resolveTimeZone(resolvedOpenYesterdayShift.shift.timezone || wsMeta.timezone);
     const keepRoughOpenOvernight =
       action !== 'CHECK_IN' &&
-      Boolean(openYesterday?.checkInAt && !openYesterday?.checkOutAt) &&
-      (yesterdayShiftRes.shift.isOvernight
-        ? resolveOperationalDateKey(timestamp, roughYesterdayTz, yesterdayShiftRes.shift) === yesterdayKey
+      isOpenRecord(openYesterday) &&
+      (resolvedOpenYesterdayShift.shift.isOvernight
+        ? resolveOperationalDateKey(timestamp, roughYesterdayTz, resolvedOpenYesterdayShift.shift) === yesterdayKey
         : true);
 
     const primaryShiftTz = resolveTimeZone(todayShiftRes.shift.timezone || wsMeta.timezone);
@@ -378,9 +416,9 @@ export class AttendanceReconciliationService {
     let calKey = roughDateKey;
     let prevKey = yesterdayKey;
     let calShiftRes = todayShiftRes;
-    let prevShiftRes = yesterdayShiftRes;
-    let openPrevRec = openYesterday;
-    let calRec = todayRecord;
+    let prevShiftRes = resolvedOpenYesterdayShift;
+    let openPrevRec: any = openYesterday;
+    let calRec: any = todayRecord;
 
     if (shiftCalKey !== roughDateKey) {
       const sCalUtc = dateKeyToUtcDate(shiftCalKey);
@@ -392,12 +430,12 @@ export class AttendanceReconciliationService {
       prevKey = sPrevKey;
 
       if (shiftCalKey === yesterdayKey) {
-        calShiftRes = yesterdayShiftRes;
+        calShiftRes = resolvedOpenYesterdayShift;
         calRec = openYesterday;
         const [prevRecFetched, prevShiftFetched] = await Promise.all([
           db.attendanceRecord.findUnique({
             where: { workspaceId_employeeId_date: { workspaceId, employeeId: employee.id, date: sPrevUtc } },
-            select: { id: true, checkInAt: true, checkOutAt: true, shiftId: true },
+            select: recordSelect as any,
           }),
           this.resolveEffectiveShift(workspaceId, employee, sPrevKey, wsMeta, db),
         ]);
@@ -407,11 +445,11 @@ export class AttendanceReconciliationService {
         const [prevRecFetched, calRecFetched, calShiftFetched, prevShiftFetched] = await Promise.all([
           db.attendanceRecord.findUnique({
             where: { workspaceId_employeeId_date: { workspaceId, employeeId: employee.id, date: sPrevUtc } },
-            select: { id: true, checkInAt: true, checkOutAt: true, shiftId: true },
+            select: recordSelect as any,
           }),
           db.attendanceRecord.findUnique({
             where: { workspaceId_employeeId_date: { workspaceId, employeeId: employee.id, date: sCalUtc } },
-            select: { id: true, checkInAt: true, checkOutAt: true },
+            select: recordSelect as any,
           }),
           this.resolveEffectiveShift(workspaceId, employee, shiftCalKey, wsMeta, db),
           this.resolveEffectiveShift(workspaceId, employee, sPrevKey, wsMeta, db),
@@ -423,23 +461,45 @@ export class AttendanceReconciliationService {
       }
     }
 
+    if (isOpenRecord(openPrevRec) && openPrevRec?.shiftId && openPrevRec.shiftId !== prevShiftRes.shift.id) {
+      prevShiftRes = await this.resolveEffectiveShift(workspaceId, employee, prevKey, wsMeta, db, {
+        pinnedShiftId: openPrevRec.shiftId,
+        pinnedShiftVersion: openPrevRec.shiftVersion ?? null,
+      });
+    }
+    if (action === 'CHECK_OUT' && isOpenRecord(calRec) && calRec?.shiftId && calRec.shiftId !== calShiftRes.shift.id) {
+      calShiftRes = await this.resolveEffectiveShift(workspaceId, employee, calKey, wsMeta, db, {
+        pinnedShiftId: calRec.shiftId,
+        pinnedShiftVersion: calRec.shiftVersion ?? null,
+      });
+    }
+
     const todayShift = calShiftRes.shift;
     const prevShiftTz = resolveTimeZone(prevShiftRes.shift.timezone || wsMeta.timezone);
     const todayShiftTz = resolveTimeZone(todayShift.timezone || wsMeta.timezone);
     const yesterdayResKey = resolveOperationalDateKey(timestamp, prevShiftTz, prevShiftRes.shift);
+    const prevAnchors = buildShiftWindowAnchors(prevShiftRes.shift, prevKey);
+    const prevClosedCleanly = Boolean(openPrevRec?.checkInAt && openPrevRec?.checkOutAt && !isOpenRecord(openPrevRec));
 
     let mapToYesterday = false;
     if (action === 'CHECK_IN') {
+      // Fresh after-midnight check-ins only join yesterday's overnight shift while that shift occurrence is still active (<= shift end)
       mapToYesterday =
-        prevShiftRes.shift.isOvernight &&
+        Boolean(prevShiftRes.shift.isOvernight) &&
         yesterdayResKey === prevKey &&
-        !(openPrevRec && openPrevRec.checkInAt && openPrevRec.checkOutAt);
+        !prevClosedCleanly &&
+        timestamp.getTime() <= prevAnchors.endAnchor.getTime();
     } else {
-      if (yesterdayResKey === prevKey && prevShiftRes.shift.isOvernight) {
+      if (action === 'CHECK_OUT' && isOpenRecord(calRec) && !isOpenRecord(openPrevRec)) {
+        mapToYesterday = false;
+      } else if (
+        yesterdayResKey === prevKey &&
+        prevShiftRes.shift.isOvernight &&
+        !(action === 'CHECK_OUT' && prevClosedCleanly)
+      ) {
         mapToYesterday = true;
-      } else if (openPrevRec && openPrevRec.checkInAt && !openPrevRec.checkOutAt && !calRec?.checkInAt) {
-        const yAnchors = buildShiftWindowAnchors(prevShiftRes.shift, prevKey);
-        const lateContinuationDeadlineMs = yAnchors.endAnchor.getTime() + 8 * 3600_000;
+      } else if (isOpenRecord(openPrevRec) && !calRec?.checkInAt) {
+        const lateContinuationDeadlineMs = prevAnchors.endAnchor.getTime() + 8 * 3600_000;
         if (timestamp.getTime() <= lateContinuationDeadlineMs) {
           mapToYesterday = true;
         }
@@ -448,12 +508,16 @@ export class AttendanceReconciliationService {
 
     const dateKey = mapToYesterday
       ? prevKey
-      : resolveOperationalDateKey(timestamp, todayShiftTz, todayShift);
+      : action === 'CHECK_IN' || (action === 'CHECK_OUT' && isOpenRecord(calRec)) || prevClosedCleanly
+        ? calKey
+        : resolveOperationalDateKey(timestamp, todayShiftTz, todayShift);
 
     const finalShiftRes =
       dateKey === calKey
-        ? { shift: todayShift }
-        : prevShiftRes;
+        ? calShiftRes
+        : dateKey === prevKey
+          ? prevShiftRes
+          : await this.resolveEffectiveShift(workspaceId, employee, dateKey, wsMeta, db);
 
     return {
       dateKey,
@@ -758,7 +822,7 @@ export class AttendanceReconciliationService {
     const pinnedShiftVersion =
       !options?.useCurrentShiftVersion && ((existing as any)?.shiftVersion ?? (existing?.calculationMeta as any)?.shiftVersion ?? null);
 
-    const [shiftRes, rawPolicy, holidays, approvedLeavesRaw, approvedRequests, locStamp, periodRow, payrollSettingsRow] = await Promise.all([
+    const [shiftRes, rawPolicy, holidays, approvedLeavesRaw, approvedRequests, locStamp, periodRow, payrollSettingsRow, finalizedCoveringRun] = await Promise.all([
       this.resolveEffectiveShift(workspaceId, employee, dateKey, wsMeta, db, {
         pinnedShiftId,
         pinnedShiftVersion: typeof pinnedShiftVersion === 'number' ? pinnedShiftVersion : null,
@@ -824,8 +888,31 @@ export class AttendanceReconciliationService {
             .findUnique({ where: { workspaceId }, select: { overtimePayWithCompOffAllowed: true } })
             .catch(() => null)
         : Promise.resolve(null),
+      typeof (db as any).hrmsPayrollRun?.findFirst === 'function'
+        ? (db as any).hrmsPayrollRun
+            .findFirst({
+              where: {
+                workspaceId,
+                status: 'FINALIZED',
+                reversedByRunId: null,
+                periodStart: { lte: dateUtc },
+                periodEnd: { gte: dateUtc },
+                OR: [
+                  { items: { some: { employeeId } } },
+                  { items: { none: {} } },
+                ],
+              },
+              select: { id: true, periodKey: true },
+            })
+            .catch(() => null)
+        : Promise.resolve(null),
     ]);
-    const lockedPeriod = periodRow?.status === 'LOCKED' ? periodRow : null;
+    const lockedPeriod =
+      periodRow?.status === 'LOCKED'
+        ? periodRow
+        : finalizedCoveringRun
+          ? { id: finalizedCoveringRun.id, periodKey: finalizedCoveringRun.periodKey, payrollRunId: finalizedCoveringRun.id }
+          : null;
     const isClosingPeriod = periodRow?.status === 'CLOSING' || periodRow?.status === 'PENDING_APPROVAL';
 
     const { shift: rawShift, rosterEntry, rotationOff } = shiftRes;
@@ -1169,7 +1256,7 @@ export class AttendanceReconciliationService {
         ? {
             currency: payrollMeta.currency,
             dailyRate: payrollMeta.dailyRate,
-            estimatedPay: Math.round((units * payrollMeta.dailyRate + Number.EPSILON) * 100) / 100,
+            estimatedPay: roundDec(dec(units).times(dec(payrollMeta.dailyRate)), 2).toNumber(),
             source: payrollMeta.source,
           }
         : null;
@@ -1322,18 +1409,24 @@ export class AttendanceReconciliationService {
 
     // Freeze Lock Check: if already locked inside a FINALIZED payroll run or LOCKED attendance period, emit Retro Adjustment instead of mutating!
     if (existing?.payrollLockedAt || (existing as any)?.periodLockedAt || lockedPeriod) {
-      const prevPayable = Number(existing?.payableUnits ?? 0);
-      const nextPayable = calc.payableUnits;
-      const prevOtHrs = Number(((existing?.approvedOvertimeMinutes ?? 0) / 60).toFixed(2));
-      const nextOtHrs = Number(((calc.approvedOvertimeMinutes ?? 0) / 60).toFixed(2));
-      const deltaPayable = Number((nextPayable - prevPayable).toFixed(2));
-      const deltaOt = Number((nextOtHrs - prevOtHrs).toFixed(2));
+      const prevPayableDec = dec(existing?.payableUnits ?? 0);
+      const nextPayableDec = dec(calc.payableUnits);
+      const prevOtHrsDec = roundDec(dec(existing?.approvedOvertimeMinutes ?? 0).dividedBy(60), 2);
+      const nextOtHrsDec = roundDec(dec(calc.approvedOvertimeMinutes ?? 0).dividedBy(60), 2);
+      const deltaPayableDec = roundDec(nextPayableDec.minus(prevPayableDec), 4);
+      const deltaOtDec = roundDec(nextOtHrsDec.minus(prevOtHrsDec), 2);
+      const prevPayable = roundDec(prevPayableDec, 4).toNumber();
+      const nextPayable = roundDec(nextPayableDec, 4).toNumber();
+      const prevOtHrs = prevOtHrsDec.toNumber();
+      const nextOtHrs = nextOtHrsDec.toNumber();
+      const deltaPayable = deltaPayableDec.toNumber();
+      const deltaOt = deltaOtDec.toNumber();
       const nextCalcVer = (existing?.calculationVersion ?? 0) + 1;
       const sourcePeriodKey = dateKey.slice(0, 7);
       const minTarget = nextMonthPeriodKey(dateKey);
       const latestFinalizedRun =
-        typeof (this.prisma as any).hrmsPayrollRun?.findFirst === 'function'
-          ? await (this.prisma as any).hrmsPayrollRun
+        typeof (db as any).hrmsPayrollRun?.findFirst === 'function'
+          ? await (db as any).hrmsPayrollRun
               .findFirst({
                 where: {
                   workspaceId,
@@ -1351,7 +1444,7 @@ export class AttendanceReconciliationService {
         : minTarget;
       const idempKey = `retro:${existing?.id || `${employeeId}:${dateKey}`}:v${nextCalcVer}:${deltaPayable}:${deltaOt}`;
 
-      if (Math.abs(deltaPayable) > 0.001 || Math.abs(deltaOt) > 0.01) {
+      if (deltaPayableDec.abs().greaterThan('0.00005') || deltaOtDec.abs().greaterThan('0.005')) {
         const retroRepo = (db as any).hrmsPayrollRetroAdjustment;
         if (typeof retroRepo?.findFirst === 'function') {
           const existingPending = existing?.id
@@ -1361,12 +1454,15 @@ export class AttendanceReconciliationService {
                     workspaceId,
                     sourceAttendanceRecordId: existing.id,
                     status: 'PENDING_REVIEW',
+                    reversalOfId: null,
                   },
                 })
                 .catch(() => null)
             : null;
           const deltaCategory =
-            Math.abs(deltaOt) > 0.01 && Math.abs(deltaPayable) <= 0.001 ? 'OVERTIME_CHANGE' : 'ATTENDANCE_CHANGE';
+            deltaOtDec.abs().greaterThan('0.005') && deltaPayableDec.abs().lessThanOrEqualTo('0.00005')
+              ? 'OVERTIME_CHANGE'
+              : 'ATTENDANCE_CHANGE';
           const deltaBreakdown = {
             dateKey,
             sourcePeriodKey,
@@ -1382,9 +1478,9 @@ export class AttendanceReconciliationService {
               .update({
                 where: { id: existingPending.id },
                 data: {
-                  deltaPayableDays: Number((Number(existingPending.deltaPayableDays || 0) + deltaPayable).toFixed(2)),
-                  deltaLopDays: Number((Number(existingPending.deltaLopDays || 0) - deltaPayable).toFixed(2)),
-                  deltaOvertimeHours: Number((Number(existingPending.deltaOvertimeHours || 0) + deltaOt).toFixed(2)),
+                  deltaPayableDays: roundDec(dec(existingPending.deltaPayableDays || 0).plus(deltaPayableDec), 4).toNumber(),
+                  deltaLopDays: roundDec(dec(existingPending.deltaLopDays || 0).minus(deltaPayableDec), 4).toNumber(),
+                  deltaOvertimeHours: roundDec(dec(existingPending.deltaOvertimeHours || 0).plus(deltaOtDec), 2).toNumber(),
                   deltaCategory,
                   deltaBreakdown,
                   reason: options?.reason || `Post-lock attendance correction (${dateKey})`,
@@ -1406,7 +1502,7 @@ export class AttendanceReconciliationService {
                   deltaCategory,
                   deltaBreakdown,
                   deltaPayableDays: deltaPayable,
-                  deltaLopDays: Number((-deltaPayable).toFixed(2)),
+                  deltaLopDays: roundDec(deltaPayableDec.negated(), 4).toNumber(),
                   deltaOvertimeHours: deltaOt,
                   deltaAmount: 0,
                   reason: options?.reason || `Post-lock attendance recalculation (${dateKey})`,
@@ -1417,22 +1513,25 @@ export class AttendanceReconciliationService {
               .catch(() => null);
           }
           await this.outbox
-            ?.recordEvent({
-              eventType: 'hrms.payroll.retro_created',
-              workspaceId,
-              actorId: options?.actorId || null,
-              resourceType: 'hrms_payroll_retro_adjustment',
-              resourceId: existing?.id || employeeId,
-              data: {
-                employeeId,
-                dateKey,
-                sourcePeriodKey,
-                targetPeriodKey: resolvedTargetPeriod,
-                deltaPayableDays: deltaPayable,
-                deltaOvertimeHours: deltaOt,
-                deltaCategory,
+            ?.recordEvent(
+              {
+                eventType: 'hrms.payroll.retro_created',
+                workspaceId,
+                actorId: options?.actorId || null,
+                resourceType: 'hrms_payroll_retro_adjustment',
+                resourceId: existing?.id || employeeId,
+                data: {
+                  employeeId,
+                  dateKey,
+                  sourcePeriodKey,
+                  targetPeriodKey: resolvedTargetPeriod,
+                  deltaPayableDays: deltaPayable,
+                  deltaOvertimeHours: deltaOt,
+                  deltaCategory,
+                },
               },
-            })
+              options?.prismaTx,
+            )
             ?.catch(() => null);
         }
       }
@@ -2074,13 +2173,45 @@ export class AttendanceReconciliationService {
    * Scans recent unclosed attendance records (checked in, no check-out) and triggers recalculation
    * so overdue records automatically transition to `MISSING_PUNCH` discrepancy status.
    */
-  async isDatePeriodLocked(workspaceId: string, dateKey: string, prismaTx?: Prisma.TransactionClient) {
+  async isDatePeriodLocked(
+    workspaceId: string,
+    dateKey: string,
+    prismaTx?: Prisma.TransactionClient,
+    opts?: { employeeId?: string },
+  ) {
     const db = (prismaTx || this.prisma) as any;
-    if (typeof db.hrmsAttendancePeriod?.findFirst !== 'function') return null;
-    return db.hrmsAttendancePeriod.findFirst({
-      where: { workspaceId, periodKey: dateKey.slice(0, 7), status: 'LOCKED' },
-      select: { id: true, periodKey: true, version: true },
-    });
+    if (typeof db.hrmsAttendancePeriod?.findFirst === 'function') {
+      const lockedPeriod = await db.hrmsAttendancePeriod.findFirst({
+        where: { workspaceId, periodKey: dateKey.slice(0, 7), status: 'LOCKED' },
+        select: { id: true, periodKey: true, version: true },
+      });
+      if (lockedPeriod) return lockedPeriod;
+    }
+    if (typeof db.hrmsPayrollRun?.findFirst === 'function') {
+      const dateUtc = dateKeyToUtcDate(dateKey);
+      const finalizedRun = await db.hrmsPayrollRun.findFirst({
+        where: {
+          workspaceId,
+          status: 'FINALIZED',
+          reversedByRunId: null,
+          periodStart: { lte: dateUtc },
+          periodEnd: { gte: dateUtc },
+          ...(opts?.employeeId
+            ? {
+                OR: [
+                  { items: { some: { employeeId: opts.employeeId } } },
+                  { items: { none: {} } },
+                ],
+              }
+            : {}),
+        },
+        select: { id: true, periodKey: true },
+      });
+      if (finalizedRun) {
+        return { id: finalizedRun.id, periodKey: finalizedRun.periodKey, payrollRunId: finalizedRun.id };
+      }
+    }
+    return null;
   }
 
   async runMissingPunchSweep(workspaceId: string, lookbackDays = 3, actorId?: string | null) {

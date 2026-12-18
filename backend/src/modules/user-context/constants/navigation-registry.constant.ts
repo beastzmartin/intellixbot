@@ -28,6 +28,8 @@ export interface NavigationRegistryItem {
   requiredPermissions?: string[];
   requiredAnyPermissions?: string[];
   requiredModule?: string;
+  /** Inventory sub-feature that must be switched on in the workspace (Master Prompt 05). */
+  requiredResourceFeature?: string;
   excludeInPersonal?: boolean;
   excludeForGuest?: boolean;
   excludeForOwnerOnly?: boolean;
@@ -68,6 +70,8 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'BarChart3',
     group: 'overview',
     moduleGroup: 'tasks',
+    requiredModule: 'tasks',
+    requiredAnyPermissions: ['task.read', 'analytics.read'],
     excludeForGuest: true,
     order: 35,
   },
@@ -136,6 +140,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'Bell',
     group: 'overview',
     moduleGroup: 'tasks',
+    requiredAnyPermissions: ['notifications.view', 'notifications.manage'],
     order: 30,
     badgeSource: 'notifications',
   },
@@ -305,6 +310,18 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     order: 130,
   },
   {
+    id: 'teams',
+    label: 'Teams',
+    href: '/teams',
+    icon: 'UsersRound',
+    group: 'team',
+    moduleGroup: 'tasks',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    requiredPermissions: ['team.read'],
+    order: 135,
+  },
+  {
     id: 'clients',
     label: 'Clients',
     href: '/clients',
@@ -324,6 +341,7 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     icon: 'BarChart2',
     group: 'team',
     moduleGroup: 'tasks',
+    requiredModule: 'tasks',
     excludeInPersonal: true,
     excludeForGuest: true,
     // workload.service.ts asserts workload.read (workloadLimit(), getWorkspaceWorkload()); showing the
@@ -381,6 +399,85 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     excludeForGuest: true,
     requiredPermissions: ['trash.view'],
     order: 180,
+  },
+  {
+    id: 'resources-records',
+    label: 'Records',
+    href: '/records',
+    icon: 'Database',
+    group: 'operations',
+    moduleGroup: 'tasks',
+    requiredModule: 'records',
+    excludeForGuest: true,
+    requiredAnyPermissions: ['records.read', 'records.types.read'],
+    order: 162,
+  },
+  {
+    id: 'inventory-items',
+    label: 'Inventory Catalog',
+    href: '/inventory',
+    icon: 'Package',
+    group: 'operations',
+    moduleGroup: 'tasks',
+    requiredModule: 'inventory',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    requiredPermissions: ['inventory.read'],
+    order: 163,
+  },
+  {
+    id: 'inventory-locations',
+    label: 'Warehouses & Locations',
+    href: '/inventory/locations',
+    icon: 'Warehouse',
+    group: 'operations',
+    moduleGroup: 'tasks',
+    requiredModule: 'inventory',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    requiredPermissions: ['inventory.locations.read'],
+    order: 164,
+  },
+  {
+    id: 'inventory-stock',
+    label: 'Stock',
+    href: '/inventory/stock',
+    icon: 'Boxes',
+    group: 'operations',
+    moduleGroup: 'tasks',
+    requiredModule: 'inventory',
+    requiredResourceFeature: 'inventory_stock_ledger',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    requiredPermissions: ['inventory.stock.read'],
+    order: 165,
+  },
+  {
+    id: 'inventory-requests',
+    label: 'Material Requests',
+    href: '/inventory/requests',
+    icon: 'ClipboardList',
+    group: 'operations',
+    moduleGroup: 'tasks',
+    requiredModule: 'inventory',
+    requiredResourceFeature: 'inventory_task_materials',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    requiredAnyPermissions: ['inventory.materials.read', 'inventory.materials.request', 'inventory.materials.use'],
+    order: 166,
+  },
+  {
+    id: 'inventory-scan',
+    label: 'Scan',
+    href: '/inventory/scan',
+    icon: 'ScanLine',
+    group: 'operations',
+    moduleGroup: 'tasks',
+    requiredModule: 'inventory',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    requiredPermissions: ['inventory.read'],
+    order: 167,
   },
 
   // Integrations Hub
@@ -462,6 +559,27 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     requiredPermissions: ['workspaces.view'],
     order: 190,
   },
+  {
+    id: 'organizations',
+    label: 'Organizations',
+    href: '/organizations',
+    icon: 'Building2',
+    group: 'admin',
+    moduleGroup: 'tasks',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    requiredAnyPermissions: [
+      'organization.update',
+      'organization.archive',
+      'organization.restore',
+      'organization.transfer_ownership',
+      'organization.members.manage_roles',
+      'organization.members.suspend',
+      'organization.members.remove',
+      'workspace.create',
+    ],
+    order: 192,
+  },
   // Location Intelligence: its own module gate (platform → workspace). The web sidebar hides this entry
   // until the module is available; every route is checked on the server.
   {
@@ -476,8 +594,11 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     requiredAnyPermissions: [
       'location_intel.tracked',
       'location_intel.live_view',
+      'location_intel.history_view',
       'location_intel.reports_view',
+      'location_intel.exceptions_review',
       'location_intel.settings_manage',
+      'location_intel.places_manage',
     ],
     order: 175,
   },
@@ -538,6 +659,17 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
       'task_settings.fields.manage',
     ],
     order: 210,
+  },
+  {
+    id: 'resources-settings',
+    label: 'Records & Inventory',
+    href: '/settings/resources',
+    icon: 'Layers',
+    group: 'admin',
+    moduleGroup: 'tasks',
+    requiredAnyPermissions: ['resources.settings.read', 'resources.settings.manage', 'settings.security'],
+    excludeForGuest: true,
+    order: 212,
   },
 
   // Attendance & HR Module
@@ -995,6 +1127,7 @@ export function resolveAuthorizedNavigation(params: {
   entitledFeatures?: string[] | null;
   myWorkplaceConfig?: MyWorkplaceWorkspaceConfig | null;
   hrmsWorkspaceToggles?: Record<string, boolean> | null;
+  locationIntelAvailable?: boolean;
 }): {
   items: NavigationRegistryItem[];
   groups: NavigationGroupOutput[];
@@ -1005,9 +1138,15 @@ export function resolveAuthorizedNavigation(params: {
 } {
   const wsType = (params.workspaceType || '').toUpperCase();
   const isPersonal = wsType === 'PERSONAL';
+  const mType = (params.memberType || '').toUpperCase();
+  const rKey = (params.roleKey || '').toUpperCase();
   const isGuest =
-    (params.memberType || '').toUpperCase() === 'GUEST' ||
-    (params.roleKey || '').toUpperCase() === 'GUEST';
+    mType === 'GUEST' ||
+    mType === 'PROJECT_COLLABORATOR' ||
+    rKey === 'GUEST' ||
+    rKey === 'PROJECT_COLLABORATOR';
+  const isClient = ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(mType);
+  const isRestrictedMember = isGuest || isClient;
   const permSet = new Set(params.effectivePermissions || []);
   const enabledMods = new Set((params.enabledModules || []).map((m) => m.toLowerCase()));
 
@@ -1041,15 +1180,18 @@ export function resolveAuthorizedNavigation(params: {
     }
     if (item.clientOnly) return false;
     if (item.id === 'my-workplace') return workplaceRes.workplaceAvailable;
+    if (item.id === 'location-intelligence' && params.locationIntelAvailable === false) {
+      return false;
+    }
     if (item.id === 'billing') {
-      if (isGuest) return false;
+      if (isRestrictedMember) return false;
       if (isPersonal) {
         return Boolean(params.isOwner);
       }
       return isModAllowed('billing') && (Boolean(params.isOwner) || permSet.has('billing.view'));
     }
     if (isPersonal && item.excludeInPersonal) return false;
-    if (isGuest && item.excludeForGuest) return false;
+    if (isRestrictedMember && item.excludeForGuest) return false;
     if (item.ownerOnly && !params.isOwner) return false;
     if (!isModAllowed(item.requiredModule)) return false;
     // DEC-337: the HRMS module is opened by hrms.view alone. Without it no HRMS item shows, whatever
@@ -1077,7 +1219,7 @@ export function resolveAuthorizedNavigation(params: {
     const groupKey: NavigationGroupKey =
       isPersonal && (resolvedItem.group === 'overview' || resolvedItem.group === 'work')
         ? 'personal'
-        : isGuest && resolvedItem.group === 'overview'
+        : isRestrictedMember && resolvedItem.group === 'overview'
           ? 'guest'
           : resolvedItem.group;
     const bucket = groupMap.get(groupKey) || [];
@@ -1114,7 +1256,7 @@ export function resolveAuthorizedNavigation(params: {
 
   const attendanceAvailable =
     !isPersonal &&
-    !isGuest &&
+    !isRestrictedMember &&
     !params.isExternalClientOnly &&
     (isModAllowed('attendance') || isModAllowed('leave')) &&
     items.some(
@@ -1125,7 +1267,7 @@ export function resolveAuthorizedNavigation(params: {
 
   const hrmsAvailable =
     !isPersonal &&
-    !isGuest &&
+    !isRestrictedMember &&
     !params.isExternalClientOnly &&
     isModAllowed('hrms') &&
     (params.isOwner || permSet.has('hrms.view')) &&

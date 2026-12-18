@@ -6,6 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { dec, roundDec } from '../../../common/utils/decimal.util';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
@@ -903,12 +904,18 @@ export class AttendanceCalendarService {
         const workforceSummary = pageRows.reduce(
           (acc, row) => {
             acc.totalEmployeesInPage += 1;
-            acc.totalPresentDays += row.summary.presentDays + row.summary.halfDays * 0.5;
+            acc.totalPresentDays = roundDec(
+              dec(acc.totalPresentDays).plus(dec(row.summary.presentDays)).plus(dec(row.summary.halfDays).times('0.5')),
+              4,
+            ).toNumber();
             acc.totalAbsentDays += row.summary.absentDays;
-            acc.totalLeaveDays += row.summary.paidLeaveDays + row.summary.unpaidLeaveDays;
+            acc.totalLeaveDays = roundDec(
+              dec(acc.totalLeaveDays).plus(dec(row.summary.paidLeaveDays)).plus(dec(row.summary.unpaidLeaveDays)),
+              4,
+            ).toNumber();
             acc.totalLateOccurrences += row.summary.lateOccurrences;
             acc.totalOpenExceptions += row.summary.openExceptionsCount;
-            acc.totalPayableUnits += row.summary.payableUnits;
+            acc.totalPayableUnits = roundDec(dec(acc.totalPayableUnits).plus(dec(row.summary.payableUnits)), 4).toNumber();
             return acc;
           },
           {

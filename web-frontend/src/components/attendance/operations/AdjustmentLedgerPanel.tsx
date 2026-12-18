@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, RotateCcw, Shield } from 'lucide-react';
 import { hrApi, type AttendanceAdjustmentLedgerEntry } from '@/lib/api/hr.api';
-import { triggerBrowserBlobDownload } from '@/lib/api/client';
+import { isRequestAborted, triggerBrowserBlobDownload } from '@/lib/api/client';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
@@ -13,6 +13,7 @@ import { Dialog } from '@/components/ui/Dialog';
 export interface AdjustmentLedgerPanelProps {
   workspaceId: string;
   canApprove: boolean;
+  employees?: Array<{ id: string; employeeCode?: string; fullName?: string; name?: string }>;
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
 }
@@ -20,23 +21,52 @@ export interface AdjustmentLedgerPanelProps {
 export function AdjustmentLedgerPanel({
   workspaceId,
   canApprove,
+  employees = [],
   onSuccess,
   onError,
 }: AdjustmentLedgerPanelProps) {
   const [source, setSource] = useState('ALL');
+  const [employeeId, setEmployeeId] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [entries, setEntries] = useState<AttendanceAdjustmentLedgerEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const exportingRef = useRef(false);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const activeWorkspaceRef = useRef(workspaceId);
   const [reverseTarget, setReverseTarget] = useState<AttendanceAdjustmentLedgerEntry | null>(null);
   const [reverseReason, setReverseReason] = useState('');
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    activeWorkspaceRef.current = workspaceId;
+    exportAbortRef.current?.abort();
+    exportAbortRef.current = null;
+    exportingRef.current = false;
+    setExporting(false);
+    return () => {
+      exportAbortRef.current?.abort();
+      exportAbortRef.current = null;
+    };
+  }, [workspaceId]);
+
+  const activeFilters = {
+    source,
+    ...(employeeId ? { employeeId } : {}),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+  };
+
   const loadLedger = async () => {
     setLoading(true);
     try {
-      const data = await hrApi.listAdjustmentLedger(workspaceId, { source });
+      const data = await hrApi.listAdjustmentLedger(workspaceId, activeFilters);
       setEntries(Array.isArray(data) ? data : []);
     } catch (err: any) {
-      onError(err?.message || 'Unable to load adjustment ledger.');
+      if (!isRequestAborted(err)) {
+        onError(err?.message || 'Unable to load adjustment ledger.');
+      }
     } finally {
       setLoading(false);
     }
@@ -45,14 +75,36 @@ export function AdjustmentLedgerPanel({
   useEffect(() => {
     loadLedger();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId, source]);
+  }, [workspaceId, source, employeeId, from, to]);
 
   const handleExportCsv = async () => {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
+    setExporting(true);
+    const requestWsId = workspaceId;
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
     try {
-      const { blob, filename } = await hrApi.exportAdjustmentLedgerCsv(workspaceId, { source });
+      const { blob, filename } = await hrApi.exportAdjustmentLedgerCsv(
+        requestWsId,
+        activeFilters,
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted || activeWorkspaceRef.current !== requestWsId) {
+        return;
+      }
       triggerBrowserBlobDownload(blob, filename || `attendance-adjustments-${new Date().toISOString().slice(0, 10)}.csv`);
     } catch (err: any) {
+      if (isRequestAborted(err) || controller.signal.aborted || activeWorkspaceRef.current !== requestWsId) {
+        return;
+      }
       onError(err?.message || 'Unable to export ledger CSV.');
+    } finally {
+      if (exportAbortRef.current === controller) {
+        exportAbortRef.current = null;
+      }
+      exportingRef.current = false;
+      setExporting(false);
     }
   };
 
@@ -90,7 +142,36 @@ export function AdjustmentLedgerPanel({
               Append-only audit trail across manual edits, bulk jobs, imports, regularizations, disputes, and compensating reversals.
             </CardDescription>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 items-center">
+            {employees.length > 0 && (
+              <select
+                aria-label="Filter adjustment employee"
+                value={employeeId}
+                onChange={(e) => setEmployeeId(e.target.value)}
+                className="h-9 rounded-md border border-input bg-background px-2 text-xs max-w-[180px]"
+              >
+                <option value="">All Employees</option>
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.fullName || emp.name || emp.employeeCode || emp.id}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Input
+              aria-label="Filter adjustment from date"
+              type="date"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              className="h-9 w-[135px] text-xs"
+            />
+            <Input
+              aria-label="Filter adjustment to date"
+              type="date"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              className="h-9 w-[135px] text-xs"
+            />
             <select
               aria-label="Filter adjustment source"
               value={source}
@@ -106,9 +187,9 @@ export function AdjustmentLedgerPanel({
               <option value="SUPERVISOR">Supervisor Crew</option>
               <option value="REVERSAL">Compensating Reversal</option>
             </select>
-            <Button type="button" size="sm" variant="outline" onClick={handleExportCsv}>
+            <Button type="button" size="sm" variant="outline" disabled={exporting} onClick={handleExportCsv}>
               <Download className="h-3.5 w-3.5 mr-1.5" />
-              Export CSV
+              {exporting ? 'Exporting...' : 'Export CSV'}
             </Button>
           </div>
         </div>

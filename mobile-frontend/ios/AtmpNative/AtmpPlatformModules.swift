@@ -159,9 +159,8 @@ final class AtmpPush: RCTEventEmitter {
       guard let data = note.object as? Data else { return }
       let hex = data.map { String(format: "%02.2hhx", $0) }.joined()
       AtmpPush.latestApnsToken = hex
-      if self?.hasListeners == true {
-        self?.sendEvent(withName: "tokenRefresh", body: ["provider": "APNS", "token": hex])
-      }
+      // Not forwarded as a push token: the backend registers FCM tokens only.
+      _ = self
     }
   }
 
@@ -219,15 +218,14 @@ final class AtmpPush: RCTEventEmitter {
     _ resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    guard let token = AtmpPush.latestApnsToken, !token.isEmpty else {
-      reject(
-        "MISSING_PROPOSED_SDK",
-        "APNs device token unavailable (requires Apple Developer provisioning + AppDelegate didRegisterForRemoteNotificationsWithDeviceToken forwarding, or PROPOSED @react-native-firebase/messaging + GoogleService-Info.plist).",
-        nil
-      )
-      return
-    }
-    resolve(["provider": "APNS", "token": token])
+    // The backend accepts FCM registration tokens only. On iOS they come from Firebase Messaging
+    // (src/infrastructure/push/firebaseBootstrap.ts) once GoogleService-Info.plist is in the build;
+    // a raw APNs device token is never handed to JS for registration.
+    reject(
+      "MISSING_PROPOSED_SDK",
+      "Push needs Firebase configuration (GoogleService-Info.plist) in this build. In-app notifications keep working.",
+      nil
+    )
   }
 
   @objc func getInitialNotification(

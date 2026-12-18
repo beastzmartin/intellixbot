@@ -198,7 +198,12 @@ export function LocationIntelligenceAdminPage() {
               items={[
                 ['Last reading received', usage.data.lastReadingReceivedAt ? new Date(usage.data.lastReadingReceivedAt).toLocaleString() : 'Never'],
                 ['Open place visits', usage.data.openVisits],
-                ['Last retention sweep', usage.data.retention ? `${new Date(usage.data.retention.at).toLocaleString()} · ${usage.data.retention.pointsDeleted} readings deleted` : 'Not run since the server started'],
+                [
+                  'Last retention sweep',
+                  usage.data.retention
+                    ? `${new Date(usage.data.retention.at).toLocaleString()} · ${usage.data.retention.pointsDeleted} readings, ${usage.data.retention.visitsDeleted} visits, ${usage.data.retention.stampsPurged} stamps purged${usage.data.retention.legalHoldSkippedWorkspaces ? ` · ${usage.data.retention.legalHoldSkippedWorkspaces} on legal hold` : ''}${usage.data.retention.unresolvedWorkspaces ? ` · ${usage.data.retention.unresolvedWorkspaces} unresolved skipped` : ''}`
+                    : 'Not run since the server started',
+                ],
                 ...perApi(usage.data.providerUsage),
               ]}
             />

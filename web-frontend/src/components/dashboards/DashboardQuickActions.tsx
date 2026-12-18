@@ -61,6 +61,17 @@ interface QuickActionDef {
   modal?: 'task' | 'project' | 'invite' | 'department';
 }
 
+export const BILLING_DELEGATE_PERMISSIONS = [
+  'billing.view',
+  'billing.manage',
+  'billing.subscription.manage',
+  'billing.seats.manage',
+  'billing.payments.make',
+  'billing.invoices.download',
+  'billing.details.update',
+  'billing.ai.request',
+] as const;
+
 const ACTION_DEFINITIONS: Record<string, QuickActionDef> = {
   create_task: { id: 'create_task', label: 'New task', icon: Plus, requiredPerm: 'task.create', requiredModule: 'tasks', modal: 'task' },
   create_project: { id: 'create_project', label: 'New project', icon: FolderPlus, requiredPerm: 'project.create', requiredModule: 'projects', modal: 'project' },
@@ -68,19 +79,19 @@ const ACTION_DEFINITIONS: Record<string, QuickActionDef> = {
   create_department: { id: 'create_department', label: 'New department', icon: Building2, requiredPerm: 'departments.create', requiredModule: 'departments', modal: 'department' },
   add_client: { id: 'add_client', label: 'Clients', icon: Briefcase, requiredPerm: 'clients.create', requiredModule: 'clients', href: '/clients' },
   generate_report: { id: 'generate_report', label: 'Reports', icon: BarChart3, requiredModule: 'reports', requiredPerm: 'reports.view', href: '/reports' },
-  view_approvals: { id: 'view_approvals', label: 'Approvals', icon: FileCheck2, requiredModule: 'approvals', href: '/approvals' },
+  view_approvals: { id: 'view_approvals', label: 'Approvals', icon: FileCheck2, requiredAnyPerms: ['approval.read', 'approval.decide', 'task.approve'], requiredModule: 'approvals', href: '/approvals' },
   manage_workspace: { id: 'manage_workspace', label: 'Settings', icon: Settings, requiredAnyPerms: ['workspace.update', 'settings.update'], href: '/settings' },
-  manage_billing: { id: 'manage_billing', label: 'Billing', icon: CreditCard, ownerOrBillingOnly: true, requiredModule: 'billing', href: '/settings?tab=billing' },
+  manage_billing: { id: 'manage_billing', label: 'Billing', icon: CreditCard, ownerOrBillingOnly: true, href: '/settings?tab=billing' },
   manage_members: { id: 'manage_members', label: 'Members', icon: Users, requiredPerm: 'employees.view', href: '/people' },
   manage_departments: { id: 'manage_departments', label: 'Departments', icon: Building2, requiredPerm: 'departments.view', requiredModule: 'departments', href: '/departments' },
   manage_roles: { id: 'manage_roles', label: 'Roles', icon: Shield, requiredPerm: 'workspace.roles.read', href: '/people?tab=roles' },
   manage_projects: { id: 'manage_projects', label: 'Projects', icon: FolderPlus, requiredPerm: 'project.read', requiredModule: 'projects', href: '/projects' },
   view_workload: { id: 'view_workload', label: 'Workload', icon: BarChart3, requiredPerm: 'workload.read', href: '/workload' },
-  view_checklists: { id: 'view_checklists', label: 'Proof queue', icon: CheckCircle2, requiredModule: 'checklists', href: '/checklists' },
-  open_my_tasks: { id: 'open_my_tasks', label: 'My tasks', icon: CheckSquare, requiredModule: 'tasks', href: '/my-tasks' },
-  open_checklists: { id: 'open_checklists', label: 'Checklists', icon: CheckCircle2, requiredModule: 'checklists', href: '/checklists' },
-  add_idea: { id: 'add_idea', label: 'Add idea', icon: Lightbulb, requiredModule: 'ideas', href: '/ideas' },
-  open_calendar: { id: 'open_calendar', label: 'Calendar', icon: CalendarDays, requiredModule: 'calendar', href: '/calendar' },
+  view_checklists: { id: 'view_checklists', label: 'Proof queue', icon: CheckCircle2, requiredAnyPerms: ['checklist.manage', 'checklist.review', 'task.read'], requiredModule: 'checklists', href: '/checklists' },
+  open_my_tasks: { id: 'open_my_tasks', label: 'My tasks', icon: CheckSquare, requiredPerm: 'task.read', requiredModule: 'tasks', href: '/my-tasks' },
+  open_checklists: { id: 'open_checklists', label: 'Checklists', icon: CheckCircle2, requiredAnyPerms: ['checklist.complete', 'checklist.manage', 'checklist.submit_proof', 'task.read'], requiredModule: 'checklists', href: '/checklists' },
+  add_idea: { id: 'add_idea', label: 'Add idea', icon: Lightbulb, requiredAnyPerms: ['idea.read', 'idea.create'], requiredModule: 'ideas', href: '/ideas' },
+  open_calendar: { id: 'open_calendar', label: 'Calendar', icon: CalendarDays, requiredAnyPerms: ['calendar.view', 'task.read'], requiredModule: 'calendar', href: '/calendar' },
   request_leave: { id: 'request_leave', label: 'Request leave', icon: CalendarOff, requiredModule: 'leave', requiredPerm: 'leave.create', href: '/attendance/leave' },
   view_projects: { id: 'view_projects', label: 'My projects', icon: FolderPlus, requiredModule: 'projects', requiredPerm: 'project.read', href: '/projects' },
   open_attendance: { id: 'open_attendance', label: 'Attendance', icon: Clock, requiredModule: 'attendance', requiredPerm: 'attendance.view', href: '/attendance' },
@@ -157,12 +168,18 @@ export function DashboardQuickActions({
       ? activeWorkspace.role
       : activeWorkspace?.role?.key;
   const isOwner = Boolean(activeWorkspace?.isOwner || roleKey === 'OWNER');
+  const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
 
   const visibleActions = (actionIds || [])
     .map((id) => ACTION_DEFINITIONS[id])
     .filter((def): def is QuickActionDef => {
       if (!def) return false;
-      if (def.ownerOrBillingOnly && !isOwner && !hasPermission('billing.manage')) return false;
+      if (
+        def.ownerOrBillingOnly &&
+        (isPersonal || (!isOwner && !BILLING_DELEGATE_PERMISSIONS.some((p) => hasPermission(p))))
+      ) {
+        return false;
+      }
       if (def.requiredModule && !isModuleEnabled(def.requiredModule as any)) return false;
       if (def.requiredPerm && !isOwner && !hasPermission(def.requiredPerm)) return false;
       if (

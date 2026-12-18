@@ -16,6 +16,14 @@ import { ModuleRef } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 import { dec, roundDec } from '../../common/utils/decimal.util';
 import { PrismaService } from '../../core/database/prisma.service';
+import {
+  AcquiredLease,
+  acquireSystemLease,
+  createWorkerInstanceId,
+  recordWorkerTelemetry,
+  releaseSystemLease,
+  sanitizeWorkerError,
+} from '../../core/database/worker-lease.util';
 import { PlatformStorageService } from '../integrations/platform-storage.service';
 import { EmailService } from '../invitations/services/email.service';
 import { AuditService } from '../audit/audit.service';
@@ -154,6 +162,8 @@ export function addToAttendanceSummary(
 @Injectable()
 export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DataRetentionService.name);
+  private readonly instanceId = createWorkerInstanceId('data-retention');
+  private activeLease: AcquiredLease | null = null;
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
 
@@ -345,7 +355,10 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
         SELECT tree.root, c.id FROM tasks c JOIN tree ON c.parent_task_id = tree.id
       )
       SELECT DISTINCT tree.root FROM tree JOIN tasks x ON x.id = tree.id
-      WHERE x.deleted_at IS NULL OR x.deleted_at >= ${before.toISOString()}::timestamp`;
+      WHERE x.deleted_at IS NULL
+         OR x.deleted_at >= ${before.toISOString()}::timestamp
+         OR EXISTS (SELECT 1 FROM time_entries te WHERE te.task_id = tree.id)
+         OR EXISTS (SELECT 1 FROM material_requests mr WHERE mr.task_id = tree.id)`;
     return new Set(rows.map((r) => r.root));
   }
 
@@ -447,7 +460,7 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
             status: 'BUILDING',
             rangeLabel: retention
               ? `Data older than the retention period (run ${cycleKeyFor(startedAt)})`
-              : `Full export ${startedAt.toISOString().slice(0, 10)}`,
+              : `Tasks & attendance CSV export ${startedAt.toISOString().slice(0, 10)}`,
             requestedById: params.requestedById || null,
             expiresAt,
           },
@@ -551,7 +564,7 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      // Tasks (trash for retention; everything for a full export) with comments and attachment details
+      // Tasks (trash for retention; all tasks for on-demand CSV export) with comments and attachment metadata
       const taskWhere: Prisma.TaskWhereInput = retention
         ? this.taskTrashWhere(workspaceId, cutoffs!, startedAt)
         : { workspaceId };
@@ -639,6 +652,18 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
         format: 'intellix-data-export/1',
         workspaceId,
         kind,
+        scope: retention
+          ? 'RETENTION_DUE_RECORDS_AND_FILES'
+          : 'ATTENDANCE_AND_TASK_CORE_CSVS',
+        includedDatasets: [
+          'attendance_records.csv',
+          'attendance_monthly_totals.csv',
+          'tasks.csv',
+          'task_comments.csv',
+          'task_attachments.csv',
+          'task_activity.csv',
+          ...(retention ? ['attendance-selfies/*', 'task-attachments/*'] : []),
+        ],
         startedAt: startedAt.toISOString(),
         cutoffs: cutoffs || null,
         payrollBlockedMonths: blocked,
@@ -646,7 +671,9 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
         taskRows,
         files,
         missingFiles,
-        note: 'CSV files are UTF-8 with a BOM. Cells starting with = + - @ are prefixed with an apostrophe.',
+        note: retention
+          ? 'CSV files are UTF-8 with a BOM. Cells starting with = + - @ are prefixed with an apostrophe.'
+          : 'On-demand CSV export includes attendance records/monthly totals and tasks/comments/attachment metadata/activity CSVs (binary attachment files are omitted). Cells starting with = + - @ are prefixed with an apostrophe.',
       };
       const manifestWriter = path.join(tmpDir, 'manifest.json');
       await fs.promises.writeFile(manifestWriter, JSON.stringify(manifest, null, 2), {
@@ -1076,33 +1103,35 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** One lease so that only one backend instance works at a time (system_settings row holding an expiry). */
+  /** Owner-validated distributed lease so a slow worker never releases another instance's active lease. */
   private async takeLease(now: Date, minutes = 55): Promise<boolean> {
-    const until = new Date(now.getTime() + minutes * 60_000).toISOString();
-    const taken = await this.prisma.systemSetting.updateMany({
-      where: { key: LEASE_SETTING_KEY, value: { lt: now.toISOString() } },
-      data: { value: until },
+    const acquired = await acquireSystemLease(this.prisma, {
+      key: LEASE_SETTING_KEY,
+      ownerId: this.instanceId,
+      ttlMs: Math.max(1, minutes) * 60_000,
+      now,
+      description: 'Data retention job lease.',
     });
-    if (taken.count === 1) return true;
-    try {
-      await this.prisma.systemSetting.create({
-        data: { key: LEASE_SETTING_KEY, value: until, description: 'Data retention job lease.' },
-      });
-      return true;
-    } catch {
-      return false;
-    }
+    if (!acquired) return false;
+    this.activeLease = acquired;
+    return true;
   }
 
   private async releaseLease() {
-    await this.prisma.systemSetting
-      .updateMany({ where: { key: LEASE_SETTING_KEY }, data: { value: new Date(0).toISOString() } })
-      .catch(() => undefined);
+    if (!this.activeLease) return;
+    const lease = this.activeLease;
+    this.activeLease = null;
+    await releaseSystemLease(this.prisma, lease).catch(() => undefined);
   }
 
   async tick(now = new Date()) {
     if (this.ticking) return;
     this.ticking = true;
+    const tickStart = Date.now();
+    const executionId = createWorkerInstanceId('retention-tick');
+    let processedWorkspaces = 0;
+    let failedCount = 0;
+    let lastError: string | null = null;
     try {
       if (!(await this.takeLease(now))) return;
       const mode = await this.mode();
@@ -1112,20 +1141,46 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
         orderBy: { createdAt: 'asc' },
       });
       for (const ws of workspaces) {
-        await this.processWorkspace(ws.id, now, mode).catch((e: Error) =>
-          this.logger.warn(`Retention for workspace ${ws.id} failed: ${e.message}`),
-        );
+        try {
+          await this.processWorkspace(ws.id, now, mode);
+          processedWorkspaces++;
+        } catch (e: any) {
+          failedCount++;
+          lastError = sanitizeWorkerError(e);
+          this.logger.warn(`Retention for workspace ${ws.id} failed: ${e.message}`);
+        }
       }
-      await this.cleanupNotifications(now, mode).catch((e: Error) =>
-        this.logger.warn(`Notification cleanup failed: ${e.message}`),
-      );
-      await this.cleanupWhatsAppAssistant(now, mode).catch((e: Error) =>
-        this.logger.warn(`WhatsApp assistant cleanup failed: ${e.message}`),
-      );
-      await this.expireExports(now).catch((e: Error) =>
-        this.logger.warn(`Export expiry failed: ${e.message}`),
-      );
+      await this.cleanupNotifications(now, mode).catch((e: Error) => {
+        failedCount++;
+        lastError = sanitizeWorkerError(e);
+        this.logger.warn(`Notification cleanup failed: ${e.message}`);
+      });
+      await this.cleanupWhatsAppAssistant(now, mode).catch((e: Error) => {
+        failedCount++;
+        lastError = sanitizeWorkerError(e);
+        this.logger.warn(`WhatsApp assistant cleanup failed: ${e.message}`);
+      });
+      await this.expireExports(now).catch((e: Error) => {
+        failedCount++;
+        lastError = sanitizeWorkerError(e);
+        this.logger.warn(`Export expiry failed: ${e.message}`);
+      });
     } finally {
+      if (this.activeLease) {
+        await recordWorkerTelemetry(this.prisma, {
+          workerKey: 'data_retention',
+          instanceId: this.instanceId,
+          executionId,
+          lastRunAt: new Date().toISOString(),
+          lastDurationMs: Date.now() - tickStart,
+          lastSuccessAt: lastError ? null : new Date().toISOString(),
+          lastError,
+          claimedCount: processedWorkspaces,
+          processedCount: processedWorkspaces,
+          failedCount,
+          recoveredStaleCount: 0,
+        });
+      }
       await this.releaseLease();
       this.ticking = false;
     }
@@ -1334,11 +1389,23 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
       legalHoldSetById: userId,
       legalHoldSetAt: new Date(),
     };
-    const saved = await this.prisma.workspaceDataRetentionSetting.upsert({
-      where: { workspaceId },
-      create: { workspaceId, ...data },
-      update: data,
-    });
+    const saved =
+      typeof (this.prisma as any).$transaction === 'function'
+        ? await this.prisma.$transaction(async (tx) => {
+            if (typeof (tx as any).$executeRaw === 'function') {
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('li:legalhold'), hashtext(${workspaceId}))`;
+            }
+            return tx.workspaceDataRetentionSetting.upsert({
+              where: { workspaceId },
+              create: { workspaceId, ...data },
+              update: data,
+            });
+          })
+        : await this.prisma.workspaceDataRetentionSetting.upsert({
+            where: { workspaceId },
+            create: { workspaceId, ...data },
+            update: data,
+          });
     await this.audit
       ?.logEvent({
         userId,
@@ -1386,7 +1453,7 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
     return { overrides: data, policy: policyTable(effectiveMonths(data)) };
   }
 
-  /** "Export now": everything for this workspace, built in the background, e-mailed to the requester when ready. */
+  /** "Export now": attendance, tasks, comments, attachment metadata, and task activity CSVs built in the background. */
   async requestExport(userId: string, workspaceId: string) {
     await this.assertWorkspaceAdmin(userId, workspaceId);
     const since = new Date(Date.now() - ON_DEMAND_EXPORT_COOLDOWN_HOURS * HOUR);
@@ -1402,7 +1469,7 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
       throw new HttpException(
         {
           code: 'EXPORT_RATE_LIMITED',
-          message: `A full export was already requested in the last ${ON_DEMAND_EXPORT_COOLDOWN_HOURS} hours.`,
+          message: `An on-demand CSV export was already requested in the last ${ON_DEMAND_EXPORT_COOLDOWN_HOURS} hours.`,
         },
         HttpStatus.TOO_MANY_REQUESTS,
       );
@@ -1413,7 +1480,7 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
         workspaceId,
         kind: 'ON_DEMAND',
         status: 'BUILDING',
-        rangeLabel: `Full export ${startedAt.toISOString().slice(0, 10)}`,
+        rangeLabel: `Tasks & attendance CSV export ${startedAt.toISOString().slice(0, 10)}`,
         requestedById: userId,
         expiresAt: new Date(startedAt.getTime() + ON_DEMAND_EXPORT_KEEP_DAYS * 24 * HOUR),
       },
@@ -1458,7 +1525,7 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
             : `${ws?.name || 'Workspace'}: your data export failed`,
           title: ok ? 'Your data export is ready' : 'Your data export failed',
           bodyText: ok
-            ? `The full export of "${ws?.name || 'your workspace'}" is ready as CSV files. It stays downloadable for ${ON_DEMAND_EXPORT_KEEP_DAYS} days.`
+            ? `The CSV export (attendance, monthly totals, tasks, comments, attachment metadata, and task activity) of "${ws?.name || 'your workspace'}" is ready. It stays downloadable for ${ON_DEMAND_EXPORT_KEEP_DAYS} days.`
             : 'The export could not be built. Please try again later or contact support.',
           actionLabel: 'Open data & retention',
           actionUrl: `${this.webBase()}/settings/data-retention?workspace=${encodeURIComponent(workspaceId)}&export=${encodeURIComponent(packageId)}`,

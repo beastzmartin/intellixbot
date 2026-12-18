@@ -22,6 +22,7 @@ const WIPE_PREFIXES = [
   CACHE_PREFIX,
   '@atmp/idea_drafts/v1/',
   '@atmp/ai_drafts/v1/',
+  '@atmp/ai_conversations/v1/',
   '@atmp/leave_drafts/v1/',
   ACCOUNT_DATA_PREFIXES.recentSearch,
   ACCOUNT_DATA_PREFIXES.myWork,

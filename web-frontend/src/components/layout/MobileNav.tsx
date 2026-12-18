@@ -68,10 +68,51 @@ export function MobileNav({
     isSwitching,
   } = useWorkspace();
   const { activeModule, attendanceAvailable, hrmsAvailable } = useModule();
+  const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
+  const contextSettled =
+    hasResolvedContext &&
+    !isLoading &&
+    !isSwitching &&
+    (Boolean(activeWorkspace) || isExternalClientOnly);
+  const memberTypeOrRole = (
+    activePermissionMatrix?.memberType ||
+    activePermissionMatrix?.role?.key ||
+    ''
+  ).toUpperCase();
+  const isRestrictedMember = [
+    'GUEST',
+    'PROJECT_COLLABORATOR',
+    'CLIENT',
+    'EXTERNAL_CLIENT',
+    'CLIENT_EXTERNAL',
+  ].includes(memberTypeOrRole);
+  const isOwnerActor = Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner);
+  const hasAnyLocationPerm = [
+    'location_intel.tracked',
+    'location_intel.live_view',
+    'location_intel.history_view',
+    'location_intel.reports_view',
+    'location_intel.exceptions_review',
+    'location_intel.settings_manage',
+    'location_intel.places_manage',
+  ].some((p) => hasPermission?.(p));
+
   const locationNavVisible = useLocationNavVisible(
-    activeWorkspaceId,
-    !!hasPermission?.('location_intel.settings_manage'),
-    ['location_intel.tracked', 'location_intel.live_view', 'location_intel.reports_view', 'location_intel.settings_manage'].some((p) => hasPermission?.(p)),
+    contextSettled &&
+      !isExternalClientOnly &&
+      !isPersonal &&
+      !isRestrictedMember &&
+      hasAnyLocationPerm
+      ? activeWorkspaceId
+      : null,
+    Boolean(isOwnerActor || hasPermission?.('location_intel.settings_manage')),
+    Boolean(
+      contextSettled &&
+        !isExternalClientOnly &&
+        !isPersonal &&
+        !isRestrictedMember &&
+        (isOwnerActor || hasAnyLocationPerm),
+    ),
   );
 
   useEffect(() => {
@@ -101,19 +142,13 @@ export function MobileNav({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawerOpen]);
 
-  const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
-  const contextSettled =
-    hasResolvedContext &&
-    !isLoading &&
-    !isSwitching &&
-    (Boolean(activeWorkspace) || isExternalClientOnly);
-
   const canInviteInActive =
     contextSettled &&
     !isExternalClientOnly &&
     Boolean(activeWorkspace) &&
     !isPersonal &&
-    (activeWorkspace?.isOwner || hasPermission('invitation.create'));
+    !isRestrictedMember &&
+    (isOwnerActor || hasPermission('invitation.create'));
 
   const resolvedGroups = useMemo(() => {
     if (!contextSettled) return [];
@@ -126,6 +161,7 @@ export function MobileNav({
             isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
             isExternalClientOnly,
             memberType: activePermissionMatrix?.memberType,
+            roleKey: activePermissionMatrix?.role?.key || null,
             enabledModules:
               activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
             memberModuleAccess:
@@ -150,15 +186,15 @@ export function MobileNav({
           if (i.moduleGroup !== targetModGroup && i.moduleGroup !== 'client') return false;
           if (i.id === 'location-intelligence' && !locationNavVisible) return false;
           if (isPersonal && i.excludeInPersonal) return false;
-          const isGuestMember = (activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key || '').toUpperCase() === 'GUEST';
-          if (isGuestMember && i.excludeForGuest) return false;
+          if (isRestrictedMember && i.excludeForGuest) return false;
           if (i.requiredModule && !isModuleEnabled(i.requiredModule as WorkspaceModuleKey)) return false;
           return evaluateRouteAccess({
             href: i.href,
             workspaceType: activeWorkspace?.type,
-            memberType: activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key,
+            memberType: activePermissionMatrix?.memberType,
+            roleKey: activePermissionMatrix?.role?.key || null,
             isExternalClientOnly,
-            isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
+            isOwner: isOwnerActor,
             enabledModules: activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
             memberModuleAccess: activeWorkspace?.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
             workplaceAvailable,
@@ -224,7 +260,7 @@ export function MobileNav({
             onClick={() => setDrawerOpen(false)}
             aria-hidden="true"
           />
-          <div className="dark sidebar-midnight relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-sidebar-border bg-sidebar text-foreground shadow-popover">
+          <div className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-sidebar-border bg-sidebar text-foreground shadow-popover">
             <div className="flex h-14 items-center justify-between border-b border-sidebar-border px-4">
               <div className="min-w-0">
                 <div className="truncate text-sm font-medium text-foreground">
@@ -256,14 +292,14 @@ export function MobileNav({
 
             {(attendanceAvailable || hrmsAvailable) && (
               <div className="border-b border-sidebar-border p-3">
-                <ModuleSwitcher variant="midnight" />
+                <ModuleSwitcher />
               </div>
             )}
 
             <nav aria-label="Mobile workspace navigation" className="flex-1 overflow-y-auto p-3">
               {resolvedGroups.map((group, idx) => (
                 <div key={group.key} className={cn(idx > 0 && 'mt-5')}>
-                  <div className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                  <div className="mb-1.5 px-2 text-xs font-medium text-muted-foreground">
                     {formatGroupLabel(group.label)}
                   </div>
                   <ul className="space-y-0.5">
@@ -279,12 +315,18 @@ export function MobileNav({
                             aria-current={active ? 'page' : undefined}
                             onClick={() => setDrawerOpen(false)}
                             className={cn(
-                              'relative flex min-h-10 items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-sm transition-colors duration-150',
+                              'relative flex min-h-10 items-center gap-2.5 rounded-lg border px-2.5 py-2 text-sm transition-colors duration-150',
                               active
-                                ? 'bg-brand-gradient font-medium text-white'
-                                : 'text-muted-foreground hover:bg-sidebar-hover hover:text-foreground',
+                                ? 'bg-sidebar-active border-border text-foreground font-medium shadow-card'
+                                : 'border-transparent text-muted-foreground hover:bg-sidebar-hover hover:text-foreground',
                             )}
                           >
+                            {active && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute left-0 top-2 bottom-2 w-0.5 rounded-full bg-primary"
+                              />
+                            )}
                             <span className="flex h-4 w-4 shrink-0 items-center justify-center [&_svg]:stroke-[1.5]">
                               <Icon className="h-4 w-4" aria-hidden />
                             </span>
@@ -309,7 +351,7 @@ export function MobileNav({
                   className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
                 >
                   <UserPlus className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} />
-                  <span>Add member</span>
+                  <span>Add person</span>
                 </button>
               </div>
             )}

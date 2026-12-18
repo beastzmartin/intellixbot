@@ -74,18 +74,26 @@
     --success-rgb: 22 163 74;
     --success-foreground: #ffffff;
     --success-foreground-rgb: 255 255 255;
+    --success-ink: #166534;
+    --success-ink-rgb: 22 101 52;
     --warning: #d97706;
     --warning-rgb: 217 119 6;
     --warning-foreground: #ffffff;
     --warning-foreground-rgb: 255 255 255;
+    --warning-ink: #92400e;
+    --warning-ink-rgb: 146 64 14;
     --destructive: #dc2626;
     --destructive-rgb: 220 38 38;
     --destructive-foreground: #ffffff;
     --destructive-foreground-rgb: 255 255 255;
+    --destructive-ink: #991b1b;
+    --destructive-ink-rgb: 153 27 27;
     --info: #2563eb;
     --info-rgb: 37 99 235;
     --info-foreground: #ffffff;
     --info-foreground-rgb: 255 255 255;
+    --info-ink: #1d4ed8;
+    --info-ink-rgb: 29 78 216;
 
     /* Chart Series */
     --chart-1: #6366f1;
@@ -169,18 +177,26 @@
     --success-rgb: 76 195 138;
     --success-foreground: #0b1912;
     --success-foreground-rgb: 11 25 18;
+    --success-ink: #6ee7b7;
+    --success-ink-rgb: 110 231 183;
     --warning: #e5a93b;
     --warning-rgb: 229 169 59;
     --warning-foreground: #191206;
     --warning-foreground-rgb: 25 18 6;
+    --warning-ink: #fbbf24;
+    --warning-ink-rgb: 251 191 36;
     --destructive: #e5484d;
     --destructive-rgb: 229 72 77;
     --destructive-foreground: #ffffff;
     --destructive-foreground-rgb: 255 255 255;
+    --destructive-ink: #fca5a5;
+    --destructive-ink-rgb: 252 165 165;
     --info: #5eb0ef;
     --info-rgb: 94 176 239;
     --info-foreground: #091622;
     --info-foreground-rgb: 9 22 34;
+    --info-ink: #7dd3fc;
+    --info-ink-rgb: 125 211 252;
 
     /* Chart Series */
     --chart-1: #6366f1;
@@ -308,6 +324,16 @@ dialog::backdrop {
     --border-strong-rgb: 161 161 170 !important;
     --input: #ffffff !important;
     --input-rgb: 255 255 255 !important;
+    --primary-ink: #4338ca !important;
+    --primary-ink-rgb: 67 56 202 !important;
+    --success-ink: #166534 !important;
+    --success-ink-rgb: 22 101 52 !important;
+    --warning-ink: #92400e !important;
+    --warning-ink-rgb: 146 64 14 !important;
+    --destructive-ink: #991b1b !important;
+    --destructive-ink-rgb: 153 27 27 !important;
+    --info-ink: #1d4ed8 !important;
+    --info-ink-rgb: 29 78 216 !important;
     --shadow-card: none !important;
     --shadow-popover: none !important;
   }

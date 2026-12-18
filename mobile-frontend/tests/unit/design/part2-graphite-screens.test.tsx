@@ -445,6 +445,7 @@ function makeTodayAttendance(): TodayAttendance {
     busy: null,
     notice: null,
     queuedOfflineCount: 0,
+    authRequiredOfflineCount: 0,
     rejectedOfflineCount: 0,
     conflictCount: 0,
     expiredOfflineCount: 0,
@@ -685,8 +686,8 @@ describe('Graphite 2.0 Part 2 enterprise modules, shared primitives & theme/view
     expect(ui.getByText('Graphite Mobile Upgrade')).toBeTruthy();
     expect(ui.getByText('Approve Q4 Equipment Budget')).toBeTruthy();
     expect(ui.getByText('Voice check-in summary digest')).toBeTruthy();
-    expect(ui.getByText('Open Voice & AI Task Creator')).toBeTruthy();
-    expect(ui.getByText('Run AI assistant')).toBeTruthy();
+    expect(ui.getByText('Voice & AI Task Creator')).toBeTruthy();
+    expect(ui.getByText('Writing assistant')).toBeTruthy();
     expect(ui.getByText('Enterprise')).toBeTruthy();
     ui.unmount();
   });

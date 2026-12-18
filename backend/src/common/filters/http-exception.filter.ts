@@ -84,6 +84,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
           'openSessionType',
           'reasonCode',
           'placeName',
+          'stock',
         ]) {
           if (resObj[allowedKey] !== undefined) {
             structuredFields[allowedKey] = resObj[allowedKey];

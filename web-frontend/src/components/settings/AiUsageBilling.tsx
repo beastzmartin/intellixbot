@@ -13,7 +13,7 @@ import { ActionDialog, Choice, Field, Meter, Panel, PlainTable, Stat, Status, Ta
 import { Dot, RangePicker, Ranked, SpendChart, inr, lastDays, tokens, usd } from '@/components/admin/ai/shared';
 import type { Range } from '@/components/admin/ai/shared';
 import { label, money, when } from '@/lib/admin/format';
-import { limitUnit, periodWord } from '@/lib/admin/ai-control';
+import { limitUnit, ownershipLabel, periodWord } from '@/lib/admin/ai-control';
 import { aiBillingApi, AiBillingOverview, AiBillingRequest, AiUsageRow, exportPath, saveProtectedFile } from '@/lib/api/ai-billing.api';
 import { useLiveRefresh } from '@/lib/hooks/useLiveRefresh';
 
@@ -116,9 +116,49 @@ export function AiUsageBilling({ workspaceId }: { workspaceId: string }) {
             {usd(o.credits.purchasedUsd)}. Included credit is used first and expires at the end of the month.
           </p>
         )}
+        {o.credentialGovernance && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                Credentials:{' '}
+                <strong className="font-medium text-foreground">
+                  {ownershipLabel(o.credentialGovernance.effectiveOwnership)}
+                </strong>
+              </span>
+              <span>
+                Fallback:{' '}
+                <strong className="font-medium text-foreground">
+                  {o.credentialGovernance.platformFallbackAllowed ? 'Platform-funded fallback allowed' : 'No platform-funded fallback'}
+                </strong>
+              </span>
+              <span>
+                Voice:{' '}
+                <strong className="font-medium text-foreground">
+                  {o.credentialGovernance.voiceProcessing === 'DEVICE_ONLY' ? 'On-device only' : 'Cloud & device allowed'}
+                </strong>
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              {o.credentialGovernance.providers.map((p) => (
+                <span key={p.provider} className="inline-flex items-center gap-1.5">
+                  <Dot
+                    tone={
+                      p.effectiveOwnership === 'WORKSPACE' || p.effectiveOwnership === 'PLATFORM'
+                        ? 'ok'
+                        : p.effectiveOwnership === 'DISABLED'
+                          ? 'warn'
+                          : 'off'
+                    }
+                    label={`${p.label}: ${ownershipLabel(p.effectiveOwnership)}`}
+                  />
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
       </Panel>
 
-      {o.limits.length > 0 && (
+        {o.limits.length > 0 && (
         <Panel title="Limits" hint="Set by the platform for this workspace. Requests stop when a hard limit is reached">
           <ul className="grid grid-cols-1 gap-x-8 gap-y-4 md:grid-cols-2">
             {o.limits.map((l) => (

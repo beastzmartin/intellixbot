@@ -40,6 +40,15 @@ export function estimateAudioCostNanos(
   return usdToNanos(seconds * perSecond + price(model.requestPrice));
 }
 
+/** Text-to-speech billed per input character (catalog `prompt` price is USD per character for SPEECH models). */
+export function estimateSpeechCostNanos(
+  model: Pick<AiModel, 'promptPrice' | 'requestPrice'> | null,
+  characters: number,
+): bigint {
+  if (!model) return 0n;
+  return usdToNanos(characters * price(model.promptPrice) + price(model.requestPrice));
+}
+
 /** Conservative upper bound of audio length from its size: assumes a low 32 kbit/s bitrate. */
 export function estimateAudioSeconds(bytes: number, format: string): number {
   const bytesPerSecond = format === 'wav' ? 32_000 : format === 'flac' ? 16_000 : 4_000;

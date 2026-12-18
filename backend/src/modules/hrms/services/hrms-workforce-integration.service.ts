@@ -66,7 +66,9 @@ export class HrmsWorkforceIntegrationService {
     }
     const periodStart = new Date(Date.UTC(year, month - 1, 1));
     const periodEnd = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
-    const calendarDays = Math.max(1, Math.round((periodEnd.getTime() - periodStart.getTime()) / 86_400_000) + 1);
+    const startDayMs = Date.UTC(periodStart.getUTCFullYear(), periodStart.getUTCMonth(), periodStart.getUTCDate());
+    const endDayMs = Date.UTC(periodEnd.getUTCFullYear(), periodEnd.getUTCMonth(), periodEnd.getUTCDate());
+    const calendarDays = Math.max(1, Math.floor((endDayMs - startDayMs) / 86_400_000) + 1);
     return { periodKey: cleanKey, year, month, periodStart, periodEnd, calendarDays };
   }
 
@@ -115,6 +117,7 @@ export class HrmsWorkforceIntegrationService {
           payrollRun: {
             status: 'FINALIZED',
             reversedByRunId: null,
+            runType: { not: 'REVERSAL' },
             periodKey: { lt: periodKey },
           },
         },
@@ -264,16 +267,17 @@ export class HrmsWorkforceIntegrationService {
       fieldAllowanceAmount: baseFieldAllow,
     });
 
-    let simPayable = basePayable;
-    let simLop = baseLop;
+    let simPayable = dec(basePayable);
+    let simLop = dec(baseLop);
+    const basisDaysDec = dec(basisDays);
     if (dto.lopDaysOverride !== undefined) {
-      simLop = Math.max(0, Math.min(basisDays, dto.lopDaysOverride));
-      simPayable = Math.max(0, basisDays - simLop);
+      simLop = Prisma.Decimal.max(dec(0), Prisma.Decimal.min(basisDaysDec, dec(dto.lopDaysOverride)));
+      simPayable = Prisma.Decimal.max(dec(0), basisDaysDec.minus(simLop));
     }
     if (dto.payableDaysOverride !== undefined) {
-      simPayable = Math.max(0, Math.min(basisDays, dto.payableDaysOverride));
+      simPayable = Prisma.Decimal.max(dec(0), Prisma.Decimal.min(basisDaysDec, dec(dto.payableDaysOverride)));
       if (dto.lopDaysOverride === undefined) {
-        simLop = Math.max(0, basisDays - simPayable);
+        simLop = Prisma.Decimal.max(dec(0), basisDaysDec.minus(simPayable));
       }
     }
 
@@ -290,12 +294,12 @@ export class HrmsWorkforceIntegrationService {
       dto.approvedOvertimeHoursOverride !== undefined
         ? dto.approvedOvertimeHoursOverride
         : hasCatOverrides
-          ? simWdOt + simWkOt + simHolOt + simNgOt
+          ? roundDec(dec(simWdOt).plus(dec(simWkOt)).plus(dec(simHolOt)).plus(dec(simNgOt)), 2).toNumber()
           : baseOtHrs;
 
     const simulated = runCalc({
-      payableDays: simPayable,
-      lopDays: simLop,
+      payableDays: roundDec(simPayable, 2).toNumber(),
+      lopDays: roundDec(simLop, 2).toNumber(),
       overtimeHours: simOtTotal,
       weekdayOvertimeHours:
         dto.approvedOvertimeHoursOverride !== undefined && !hasCatOverrides ? dto.approvedOvertimeHoursOverride : simWdOt,
@@ -322,7 +326,12 @@ export class HrmsWorkforceIntegrationService {
       resourceType: 'Employee',
       resourceId: employee.id,
       summary: `Simulated attendance-to-payroll impact for ${employee.employeeCode} (${periodKey})`,
-      metadata: { periodKey, simPayable, simLop, simOtTotal },
+      metadata: {
+        periodKey,
+        simPayable: roundDec(simPayable, 2).toNumber(),
+        simLop: roundDec(simLop, 2).toNumber(),
+        simOtTotal,
+      },
     });
 
     return {
@@ -345,8 +354,8 @@ export class HrmsWorkforceIntegrationService {
         netDelta: toMoneyString(D(simulated.netPay).minus(D(baseline.netPay))),
         employerCtcDelta: toMoneyString(D(simulated.ctcForPeriod).minus(D(baseline.ctcForPeriod))),
         tdsDelta: toMoneyString(D(simulated.tdsDeduction).minus(D(baseline.tdsDeduction))),
-        lopDaysDelta: Math.round((simulated.lopDays - baseline.lopDays) * 100) / 100,
-        overtimePayHoursDelta: Math.round((simulated.overtimeHours - baseline.overtimeHours) * 100) / 100,
+        lopDaysDelta: roundDec(dec(simulated.lopDays).minus(dec(baseline.lopDays)), 2).toNumber(),
+        overtimePayHoursDelta: roundDec(dec(simulated.overtimeHours).minus(dec(baseline.overtimeHours)), 2).toNumber(),
       },
     };
   }
@@ -857,9 +866,18 @@ export class HrmsWorkforceIntegrationService {
     return {
       summary: {
         employeeCount: employeeSummaries.length,
-        totalActiveDays: Math.round(employeeSummaries.reduce((s, e) => s + e.activeDays, 0) * 100) / 100,
-        totalExpiringSoonDays: Math.round(employeeSummaries.reduce((s, e) => s + e.nextExpiringDays, 0) * 100) / 100,
-        totalExpiredUnprocessedDays: Math.round(employeeSummaries.reduce((s, e) => s + e.expiredUnprocessedDays, 0) * 100) / 100,
+        totalActiveDays: roundDec(
+          employeeSummaries.reduce((s, e) => s.plus(dec(e.activeDays)), dec(0)),
+          4,
+        ).toNumber(),
+        totalExpiringSoonDays: roundDec(
+          employeeSummaries.reduce((s, e) => s.plus(dec(e.nextExpiringDays)), dec(0)),
+          4,
+        ).toNumber(),
+        totalExpiredUnprocessedDays: roundDec(
+          employeeSummaries.reduce((s, e) => s.plus(dec(e.expiredUnprocessedDays)), dec(0)),
+          4,
+        ).toNumber(),
       },
       employees: employeeSummaries,
       entries,

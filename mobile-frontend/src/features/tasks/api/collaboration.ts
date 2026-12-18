@@ -171,8 +171,11 @@ export function patchTask(scope: ConfirmedScope, taskId: string, patch: Record<s
 // ---------------------------------------------------------------- assignees
 
 /** POST /tasks/{id}/assignees {userIds} (task.assign; adds, never replaces). */
-export function addAssignees(scope: ConfirmedScope, taskId: string, userIds: string[]) {
-  return scopedWrite(scope, apiPaths.taskAssignees(taskId), AssignmentRowsSchema, {method: 'POST', body: {userIds}});
+export function addAssignees(scope: ConfirmedScope, taskId: string, userIds: string[], overrideOverloadWarning = false) {
+  return scopedWrite(scope, apiPaths.taskAssignees(taskId), AssignmentRowsSchema, {
+    method: 'POST',
+    body: overrideOverloadWarning ? {userIds, overrideOverloadWarning: true} : {userIds},
+  });
 }
 
 /** DELETE /tasks/{id}/assignees/{userId} (task.assign). */
@@ -318,6 +321,21 @@ export function postComment(
   },
 ) {
   return scopedWrite(scope, apiPaths.taskComments(taskId), CreatedCommentSchema, {method: 'POST', body});
+}
+
+/** POST /tasks/{id}/comments/{commentId}/transcript/retry — author only; one attempt at a time on the server. */
+export function retryVoiceTranscript(scope: ConfirmedScope, taskId: string, commentId: string) {
+  return scopedWrite(scope, apiPaths.taskCommentTranscriptRetry(taskId, commentId), CreatedCommentSchema, {
+    method: 'POST',
+  });
+}
+
+/** PATCH /tasks/{id}/comments/{commentId}/transcript {transcript} — author only; the machine text is kept. */
+export function editVoiceTranscript(scope: ConfirmedScope, taskId: string, commentId: string, transcript: string) {
+  return scopedWrite(scope, apiPaths.taskCommentTranscript(taskId, commentId), CreatedCommentSchema, {
+    method: 'PATCH',
+    body: {transcript},
+  });
 }
 
 /** POST /tasks/{id}/comments/{commentId}/reactions {emoji} — toggles (task.read). */

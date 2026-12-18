@@ -104,27 +104,112 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
     isSwitching,
   } = useWorkspace();
   const { activeModule, attendanceAvailable, hrmsAvailable } = useModule();
+  const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
+  const contextSettled =
+    hasResolvedContext &&
+    !isLoading &&
+    !isSwitching &&
+    (Boolean(activeWorkspace) || isExternalClientOnly);
+  const memberTypeOrRole = (
+    activePermissionMatrix?.memberType ||
+    activePermissionMatrix?.role?.key ||
+    ''
+  ).toUpperCase();
+  const isGuestOnly = memberTypeOrRole === 'GUEST';
+  const isGuestOrCollaborator =
+    memberTypeOrRole === 'GUEST' || memberTypeOrRole === 'PROJECT_COLLABORATOR';
+  const isClientMember = ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(
+    memberTypeOrRole,
+  );
+  const isRestrictedMember = isGuestOrCollaborator || isClientMember;
+  const isOwnerActor = Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner);
+  const hasAnyLocationPerm = [
+    'location_intel.tracked',
+    'location_intel.live_view',
+    'location_intel.history_view',
+    'location_intel.reports_view',
+    'location_intel.exceptions_review',
+    'location_intel.settings_manage',
+    'location_intel.places_manage',
+  ].some((p) => hasPermission?.(p));
+
   const locationNavVisible = useLocationNavVisible(
-    activeWorkspaceId,
-    !!hasPermission?.('location_intel.settings_manage'),
-    ['location_intel.tracked', 'location_intel.live_view', 'location_intel.reports_view', 'location_intel.settings_manage'].some((p) => hasPermission?.(p)),
+    contextSettled &&
+      !isExternalClientOnly &&
+      !isPersonal &&
+      !isRestrictedMember &&
+      hasAnyLocationPerm
+      ? activeWorkspaceId
+      : null,
+    Boolean(isOwnerActor || hasPermission?.('location_intel.settings_manage')),
+    Boolean(
+      contextSettled &&
+        !isExternalClientOnly &&
+        !isPersonal &&
+        !isRestrictedMember &&
+        (isOwnerActor || hasAnyLocationPerm),
+    ),
   );
   const [navCounts, setNavCounts] = useState<Record<string, number>>({});
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
 
   const [inboxUnread, setInboxUnread] = useState(false);
 
+  const canPollNotificationsCount =
+    contextSettled &&
+    !isExternalClientOnly &&
+    Boolean(activeWorkspaceId) &&
+    !isGuestOnly &&
+    !isClientMember &&
+    (isOwnerActor || hasPermission('notifications.view') || hasPermission('notifications.manage'));
+  const canPollTaskBucketsCount =
+    contextSettled &&
+    !isExternalClientOnly &&
+    Boolean(activeWorkspaceId) &&
+    !isRestrictedMember &&
+    isModuleEnabled('tasks') &&
+    (isOwnerActor || hasPermission('task.read'));
+  const canPollProjectsCount =
+    contextSettled &&
+    !isExternalClientOnly &&
+    Boolean(activeWorkspaceId) &&
+    isModuleEnabled('projects') &&
+    (isOwnerActor || hasPermission('project.read') || hasPermission('projects.view'));
+  const canPollApprovalsCount =
+    contextSettled &&
+    !isExternalClientOnly &&
+    Boolean(activeWorkspaceId) &&
+    !isPersonal &&
+    !isRestrictedMember &&
+    isModuleEnabled('approvals') &&
+    (isOwnerActor || hasPermission('approval.read'));
+
   const loadCounts = useCallback(async () => {
-    if (!activeWorkspaceId || isExternalClientOnly) return;
+    if (!contextSettled || !activeWorkspaceId || isExternalClientOnly) return;
+    if (
+      !canPollNotificationsCount &&
+      !canPollTaskBucketsCount &&
+      !canPollProjectsCount &&
+      !canPollApprovalsCount
+    ) {
+      setNavCounts({});
+      return;
+    }
     const [notifRes, todayRes, upcomingRes, projectsRes, approvalsRes] =
       await Promise.allSettled([
-        notificationsApi.getUnreadCount(activeWorkspaceId),
-        tasksApi.getMyTasks('today', activeWorkspaceId),
-        tasksApi.getMyTasks('upcoming', activeWorkspaceId),
-        hasPermission('project.read')
+        canPollNotificationsCount
+          ? notificationsApi.getUnreadCount(activeWorkspaceId)
+          : Promise.resolve(null),
+        canPollTaskBucketsCount
+          ? tasksApi.getMyTasks('today', activeWorkspaceId)
+          : Promise.resolve(null),
+        canPollTaskBucketsCount
+          ? tasksApi.getMyTasks('upcoming', activeWorkspaceId)
+          : Promise.resolve(null),
+        canPollProjectsCount
           ? projectsApi.getProjects(activeWorkspaceId)
-          : Promise.resolve([]),
-        !((activeWorkspace?.type || '').toUpperCase() === 'PERSONAL')
+          : Promise.resolve(null),
+        canPollApprovalsCount
           ? approvalsApi.getDashboardSummary(activeWorkspaceId)
           : Promise.resolve(null),
       ]);
@@ -146,16 +231,31 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
       next['/approvals'] = approvalsRes.value.metrics.awaitingMyApproval;
     }
     setNavCounts(next);
-  }, [activeWorkspaceId, isExternalClientOnly, activeWorkspace?.type, hasPermission]);
+  }, [
+    contextSettled,
+    activeWorkspaceId,
+    isExternalClientOnly,
+    canPollNotificationsCount,
+    canPollTaskBucketsCount,
+    canPollProjectsCount,
+    canPollApprovalsCount,
+  ]);
 
   useEffect(() => {
     setNavCounts({});
-    if (!activeWorkspaceId || isExternalClientOnly) return;
+    if (!contextSettled || !activeWorkspaceId || isExternalClientOnly) return;
     void loadCounts();
-  }, [activeWorkspaceId, workspaceEpoch, isExternalClientOnly, loadCounts]);
+  }, [contextSettled, activeWorkspaceId, workspaceEpoch, isExternalClientOnly, loadCounts]);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !activeWorkspaceId || isExternalClientOnly) return;
+    if (
+      typeof window === 'undefined' ||
+      !contextSettled ||
+      !activeWorkspaceId ||
+      isExternalClientOnly
+    ) {
+      return;
+    }
     const onRefresh = () => {
       void loadCounts();
     };
@@ -167,10 +267,10 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
       window.removeEventListener('task:updated', onRefresh);
       window.removeEventListener('atmp:notifications-updated', onRefresh);
     };
-  }, [activeWorkspaceId, isExternalClientOnly, loadCounts]);
+  }, [contextSettled, activeWorkspaceId, isExternalClientOnly, loadCounts]);
 
   useRealtimeChannel(
-    activeWorkspaceId && !isExternalClientOnly ? `workspace:${activeWorkspaceId}` : null,
+    contextSettled && activeWorkspaceId && !isExternalClientOnly ? `workspace:${activeWorkspaceId}` : null,
     {
       'task.created': () => void loadCounts(),
       'task.updated': () => void loadCounts(),
@@ -180,19 +280,13 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
     },
   );
 
-  const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
-  const contextSettled =
-    hasResolvedContext &&
-    !isLoading &&
-    !isSwitching &&
-    (Boolean(activeWorkspace) || isExternalClientOnly);
-
   const canInviteInActive =
     contextSettled &&
     !isExternalClientOnly &&
     Boolean(activeWorkspace) &&
     !isPersonal &&
-    (activeWorkspace?.isOwner || hasPermission('invitation.create'));
+    !isRestrictedMember &&
+    (isOwnerActor || hasPermission('invitation.create'));
 
   const visibleGroups = useMemo(() => {
     if (!contextSettled) return [];
@@ -205,6 +299,7 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
           isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
           isExternalClientOnly,
           memberType: activePermissionMatrix?.memberType,
+          roleKey: activePermissionMatrix?.role?.key || null,
           enabledModules:
             activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
           memberModuleAccess:
@@ -229,15 +324,15 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
           if (i.moduleGroup !== targetModGroup && i.moduleGroup !== 'client') return false;
           if (i.id === 'location-intelligence' && !locationNavVisible) return false;
           if (isPersonal && i.excludeInPersonal) return false;
-          const isGuestMember = (activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key || '').toUpperCase() === 'GUEST';
-          if (isGuestMember && i.excludeForGuest) return false;
+          if (isRestrictedMember && i.excludeForGuest) return false;
           if (i.requiredModule && !isModuleEnabled(i.requiredModule as WorkspaceModuleKey)) return false;
           return evaluateRouteAccess({
             href: i.href,
             workspaceType: activeWorkspace?.type,
-            memberType: activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key,
+            memberType: activePermissionMatrix?.memberType,
+            roleKey: activePermissionMatrix?.role?.key || null,
             isExternalClientOnly,
-            isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
+            isOwner: isOwnerActor,
             enabledModules: activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
             memberModuleAccess: activeWorkspace?.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
             workplaceAvailable,
@@ -267,9 +362,14 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
 
   // Inbox dot: something was captured there since this person last opened the page
   const onInbox = Boolean(pathname === '/inbox' || pathname?.startsWith('/inbox/'));
-  const inboxInNav = visibleGroups.some((g) => g.items.some((i) => i.href === '/inbox'));
+  const inboxInNav =
+    contextSettled &&
+    !isRestrictedMember &&
+    isModuleEnabled('tasks') &&
+    (isOwnerActor || hasPermission('task.read')) &&
+    visibleGroups.some((g) => g.items.some((i) => i.href === '/inbox'));
   useEffect(() => {
-    if (typeof window === 'undefined' || !activeWorkspaceId || !inboxInNav) {
+    if (typeof window === 'undefined' || !contextSettled || !activeWorkspaceId || !inboxInNav) {
       setInboxUnread(false);
       return;
     }

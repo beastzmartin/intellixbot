@@ -10,6 +10,7 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  NotFoundException,
   Res,
 } from '@nestjs/common';
 import { Response } from 'express';
@@ -19,6 +20,7 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { ClientsService } from '../services/clients.service';
 import { ProjectClientsService } from '../services/project-clients.service';
 import { ClientPortalService } from '../services/client-portal.service';
+import { applySafeDownloadHeaders } from '../../integrations/file-security.util';
 import {
   CreateClientDto,
   UpdateClientDto,
@@ -33,6 +35,8 @@ import {
   ClientPortalTaskRequestDto,
   ClientPortalCommentDto,
   ClientPortalPreferencesDto,
+  UploadClientPortalFileDto,
+  UpdateClientPortalProfileDto,
 } from '../dto/client.dto';
 
 @ApiTags('Clients & Client Portal')
@@ -342,8 +346,7 @@ export class ClientsController {
   uploadPortalFile(
     @CurrentUser('id') userId: string,
     @Param('projectId') projectId: string,
-    @Body()
-    dto: { originalFileName: string; mimeType: string; sizeBytes: number; contentBase64?: string; description?: string },
+    @Body() dto: UploadClientPortalFileDto,
   ) {
     return this.clientPortalService.uploadPortalFile(userId, projectId, dto);
   }
@@ -356,18 +359,20 @@ export class ClientsController {
     @CurrentUser('id') userId: string,
     @Param('projectId') projectId: string,
     @Param('fileId') fileId: string,
+    @Query('inline') inline: string | undefined,
     @Res() res: Response,
   ) {
     const { file, buffer } = await this.clientPortalService.downloadPortalFile(userId, projectId, fileId);
-    res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="${encodeURIComponent(file.originalFileName)}"`,
-    );
-    if (buffer) {
-      return res.send(buffer);
+    if (!buffer) {
+      throw new NotFoundException({ code: 'FILE_BINARY_MISSING', message: 'File binary was not found on storage.' });
     }
-    return res.status(200).json({ file });
+    applySafeDownloadHeaders(res, {
+      mimeType: file.mimeType,
+      fileName: file.originalFileName,
+      buffer,
+      inlineRequested: inline === '1' || inline === 'true',
+    });
+    return res.send(buffer);
   }
 
   @Post('client-portal/projects/:projectId/approvals/:approvalId/decide')
@@ -418,7 +423,7 @@ export class ClientsController {
   @ApiOperation({ summary: 'Update authenticated client profile' })
   updatePortalProfile(
     @CurrentUser('id') userId: string,
-    @Body() dto: { displayName?: string; email?: string; timezone?: string },
+    @Body() dto: UpdateClientPortalProfileDto,
   ) {
     return this.clientPortalService.updatePortalProfile(userId, dto);
   }

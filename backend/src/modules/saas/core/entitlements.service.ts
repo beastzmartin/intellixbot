@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'async_hooks';
 import { ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
 import { FeatureFlag } from '@prisma/client';
 import * as crypto from 'crypto';
@@ -212,6 +213,16 @@ function featureFor(permission: string): string | null {
   if (permission === 'workplace.learning.view') {
     return 'hrms_learning';
   }
+  if (permission === 'records.fields.manage') return 'records_custom_fields';
+  if (permission === 'records.relationships.manage') return 'records_relationships';
+  if (permission === 'records.merge') return 'records_deduplication';
+  if (permission === 'records.import' || permission === 'inventory.import') return 'resource_bulk_import';
+  if (permission === 'records.export' || permission === 'inventory.export') return 'resource_bulk_export';
+  if (permission === 'inventory.variants.manage') return 'inventory_variants';
+  if (permission === 'inventory.uoms.manage') return 'inventory_uoms';
+  if (permission === 'inventory.locations.read' || permission === 'inventory.locations.manage') {
+    return 'inventory_locations';
+  }
   return null;
 }
 
@@ -228,6 +239,9 @@ export class EntitlementsService {
   private flags: { at: number; rows: FeatureFlag[] } | null = null;
   private readonly owners = new Map<string, string>();
   private static readonly TTL = 15_000;
+  private readonly storageCheckQueue = new Map<string, Promise<void>>();
+  private readonly inFlightStorageBytes = new Map<string, number>();
+  private readonly activeStorageReservations = new AsyncLocalStorage<Set<string>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -332,7 +346,9 @@ export class EntitlementsService {
           k.startsWith('attendance_') ||
           k === 'leave' ||
           k === 'hr_reports' ||
-          k === 'fingerprint_devices'
+          k === 'fingerprint_devices' ||
+          k === 'inventory' ||
+          k.startsWith('inventory_')
         ) {
           granted.delete(k);
         }
@@ -852,6 +868,30 @@ export class EntitlementsService {
         return p.workspaceLocation?.count
           ? p.workspaceLocation.count({ where: { workspaceId, archivedAt: null } }).catch(() => 0)
           : 0;
+      case 'records_types_max':
+        return (p as any).resourceRecordType?.count
+          ? (p as any).resourceRecordType.count({ where: { workspaceId, status: { not: 'ARCHIVED' } } }).catch(() => 0)
+          : 0;
+      case 'records_max':
+        return (p as any).resourceRecord?.count
+          ? (p as any).resourceRecord.count({ where: { workspaceId, status: { notIn: ['ARCHIVED', 'MERGED'] } } }).catch(() => 0)
+          : 0;
+      case 'records_custom_fields_max':
+        return (p as any).resourceFieldDefinition?.count
+          ? (p as any).resourceFieldDefinition.count({ where: { workspaceId, status: { not: 'ARCHIVED' } } }).catch(() => 0)
+          : 0;
+      case 'inventory_items_max':
+        return (p as any).inventoryItem?.count
+          ? (p as any).inventoryItem.count({ where: { workspaceId, status: { not: 'ARCHIVED' } } }).catch(() => 0)
+          : 0;
+      case 'inventory_variants_max':
+        return (p as any).inventoryVariant?.count
+          ? (p as any).inventoryVariant.count({ where: { workspaceId, status: { not: 'ARCHIVED' } } }).catch(() => 0)
+          : 0;
+      case 'inventory_locations_max':
+        return (p as any).resourceLocation?.count
+          ? (p as any).resourceLocation.count({ where: { workspaceId, status: { not: 'ARCHIVED' } } }).catch(() => 0)
+          : 0;
       default:
         return (
           (
@@ -866,6 +906,7 @@ export class EntitlementsService {
   }
 
   async storageBytes(workspaceId: string): Promise<number> {
+    const now = new Date();
     const [t, pr, att] = await Promise.all([
       this.prisma.taskAttachment.aggregate({
         where: { workspaceId, deletedAt: null },
@@ -878,7 +919,12 @@ export class EntitlementsService {
       (this.prisma as any).storedFileAsset?.aggregate
         ? (this.prisma as any).storedFileAsset
             .aggregate({
-              where: { workspaceId, entityType: 'ATTENDANCE_SELFIE', deletedAt: null },
+              where: {
+                workspaceId,
+                entityType: { notIn: ['TASK_ATTACHMENT', 'PROJECT_ATTACHMENT'] },
+                deletedAt: null,
+                OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+              },
               _sum: { sizeBytes: true },
             })
             .catch(() => ({ _sum: { sizeBytes: 0 } }))
@@ -1248,7 +1294,101 @@ export class EntitlementsService {
     });
   }
 
+  private getInFlightStorageBytes(workspaceId: string): number {
+    return this.inFlightStorageBytes.get(workspaceId) || 0;
+  }
+
   async assertStorage(workspaceId: string, bytes: number): Promise<void> {
-    await this.assertCapacity(workspaceId, 'storage_mb', Math.max(0, bytes) / 1_048_576);
+    let e: Awaited<ReturnType<EntitlementsService['forWorkspace']>>;
+    let usedBytes = 0;
+    try {
+      e = await this.forWorkspace(workspaceId);
+      const rawLimit = e?.limits?.storage_mb ?? null;
+      if (rawLimit === null || !Number.isFinite(rawLimit) || rawLimit < 0) return;
+      usedBytes = await this.storageBytes(workspaceId);
+    } catch (err) {
+      if (isLocalDevEnvironment() && isDatabaseConnectionError(err)) return;
+      throw err;
+    }
+
+    const planLimitMb = e!.limits.storage_mb as number;
+    const limitBytes = planLimitMb * 1_048_576;
+    const inFlight = this.getInFlightStorageBytes(workspaceId);
+    const totalPending = Math.max(0, bytes) + inFlight;
+    if (usedBytes + totalPending <= limitBytes) return;
+
+    const usedMb = Math.round(((usedBytes + inFlight) / 1_048_576) * 100) / 100;
+    const def = CATALOG_BY_KEY.get('storage_mb');
+    throw new ForbiddenException({
+      code: 'PLAN_LIMIT_REACHED',
+      message: `${def?.name || 'Storage'} limit reached: ${usedMb} of ${planLimitMb} ${def?.unit || 'MB'} used (${e?.planName || 'Workspace'} / platform governance). Nothing was removed. Upgrade plan limits or contact platform admin to add more.`,
+      workspaceId,
+      feature: 'storage_mb',
+      limit: planLimitMb,
+      used: usedMb,
+      upgradeRequired: true,
+    });
+  }
+
+  /**
+   * Serializes per-workspace quota verification and reserves `bytes` in-flight across concurrent
+   * upload requests until `work()` persists the record or fails, preventing quota races and leaks.
+   */
+  async withStorageReservation<T>(
+    workspaceId: string,
+    bytes: number,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const existingStore = this.activeStorageReservations.getStore();
+    if (existingStore?.has(workspaceId)) {
+      return await work();
+    }
+
+    const normalizedBytes = Math.max(0, Math.floor(bytes));
+    const prev = this.storageCheckQueue.get(workspaceId) || Promise.resolve();
+    let releaseQueue!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseQueue = resolve;
+    });
+    const tail = prev.then(() => gate, () => gate);
+    this.storageCheckQueue.set(workspaceId, tail);
+
+    try {
+      await prev;
+      await this.assertStorage(workspaceId, normalizedBytes);
+      if (normalizedBytes > 0) {
+        this.inFlightStorageBytes.set(
+          workspaceId,
+          (this.inFlightStorageBytes.get(workspaceId) || 0) + normalizedBytes,
+        );
+      }
+    } catch (err) {
+      releaseQueue();
+      if (this.storageCheckQueue.get(workspaceId) === tail) {
+        this.storageCheckQueue.delete(workspaceId);
+      }
+      throw err;
+    }
+
+    releaseQueue();
+    if (this.storageCheckQueue.get(workspaceId) === tail) {
+      this.storageCheckQueue.delete(workspaceId);
+    }
+
+    const nextStore = new Set(existingStore || []);
+    nextStore.add(workspaceId);
+
+    try {
+      return await this.activeStorageReservations.run(nextStore, work);
+    } finally {
+      if (normalizedBytes > 0) {
+        const next = Math.max(0, (this.inFlightStorageBytes.get(workspaceId) || 0) - normalizedBytes);
+        if (next === 0) {
+          this.inFlightStorageBytes.delete(workspaceId);
+        } else {
+          this.inFlightStorageBytes.set(workspaceId, next);
+        }
+      }
+    }
   }
 }

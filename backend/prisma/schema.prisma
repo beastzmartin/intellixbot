@@ -149,8 +149,6 @@ model User {
   mcpServerTokens          McpServerToken[]
   notificationMutes        NotificationMute[]
 
-  @@index([phoneNumber])
-  @@index([email])
   @@index([status])
   @@map("users")
 }
@@ -186,6 +184,7 @@ model Session {
   @@index([impersonationId])
   @@index([tokenFamilyId])
   @@index([expiresAt])
+  @@index([lastActivityAt])
   @@map("sessions")
 }
 
@@ -628,6 +627,7 @@ model Workspace {
   savedLocations                WorkspaceLocation[]
   locationSettings              WorkspaceLocationSettings?
   locationIntelAccess           LocationWorkspaceAccess?
+  locationProviderUsage         LocationWorkspaceProviderUsage[]
   locationIntelConfig           LocationWorkspaceConfig?
   locationIntelPolicies         LocationPolicy[]
   locationIntelPoints           LocationPoint[]
@@ -664,6 +664,24 @@ model Workspace {
   hrmsStaffingRequirements      HrmsStaffingRequirement[]
   hrmsOpenShifts                HrmsOpenShift[]
   hrmsEmployeeAvailabilities    HrmsEmployeeAvailability[]
+  resourceModuleStates          WorkspaceResourceModuleState[]
+  resourceOnboarding            WorkspaceResourceOnboarding?
+  resourceNumberSequences       ResourceNumberSequence[]
+  resourceRecordTypes           ResourceRecordType[]
+  resourceFieldDefinitions      ResourceFieldDefinition[]
+  resourceRecords               ResourceRecord[]
+  resourceRecordRelationships   ResourceRecordRelationship[]
+  resourceSavedViews            ResourceSavedView[]
+  resourceMergeAudits           ResourceMergeAudit[]
+  inventoryCategories           InventoryCategory[]
+  inventoryUoms                 UnitOfMeasure[]
+  inventoryUomConversions       UnitConversion[]
+  inventoryItems                InventoryItem[]
+  inventoryVariants             InventoryVariant[]
+  inventoryItemIdentifiers      ItemIdentifier[]
+  resourceLocations             ResourceLocation[]
+  inventoryItemLocations        ItemLocationConfig[]
+  resourceBulkJobs              ResourceBulkJob[]
 
   @@index([organizationId, status])
   @@index([ownerId, type])
@@ -948,6 +966,8 @@ model AuditLog {
   @@index([userId])
   @@index([organizationId])
   @@index([workspaceId, createdAt])
+  @@index([workspaceId, resourceType, createdAt])
+  @@index([workspaceId, userId, createdAt])
   @@index([action])
   @@index([createdAt])
   @@map("audit_logs")
@@ -1959,8 +1979,8 @@ model TimeEntry {
   updatedAt       DateTime  @updatedAt @map("updated_at")
   deletedAt       DateTime? @map("deleted_at")
 
-  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  task Task @relation(fields: [taskId], references: [id], onDelete: Restrict)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([userId, startedAt])
   @@index([taskId, startedAt])
@@ -2060,7 +2080,16 @@ model TaskComment {
   voiceAttachmentId    String?   @map("voice_attachment_id")
   voiceDurationSeconds Int?      @map("voice_duration_seconds")
   transcript           String?
-  transcriptStatus     String    @default("NONE") @map("transcript_status") // NONE, DONE, FAILED, UNAVAILABLE
+  transcriptStatus     String    @default("NONE") @map("transcript_status") // NONE, PROCESSING, DONE, FAILED, UNAVAILABLE
+  /// Timestamped transcript pieces [{ start, end, text }] when the speech model returns them.
+  transcriptSegments   String?   @map("transcript_segments")
+  transcriptLanguage   String?   @map("transcript_language")
+  /// The machine transcript as first produced; kept when the author edits `transcript`.
+  transcriptOriginal   String?   @map("transcript_original")
+  transcriptEditedAt   DateTime? @map("transcript_edited_at")
+  transcriptEditedBy   String?   @map("transcript_edited_by")
+  transcriptAttempts   Int       @default(0) @map("transcript_attempts")
+  transcriptUpdatedAt  DateTime? @map("transcript_updated_at")
   createdAt            DateTime  @default(now()) @map("created_at")
   updatedAt            DateTime  @updatedAt @map("updated_at")
   deletedAt            DateTime? @map("deleted_at")
@@ -2206,6 +2235,8 @@ model Department {
   defaultApprovalWorkflowId String?                    @map("default_approval_workflow_id")
   rolePermissions           Json?                      @map("role_permissions") // { HEAD: ["approval.reassign"], ... }
   roleAssignments           DepartmentRoleAssignment[]
+  resourceRecords           ResourceRecord[]
+  resourceLocations         ResourceLocation[]
 
   @@unique([workspaceId, name])
   @@index([workspaceId, status])
@@ -2531,10 +2562,10 @@ model ApprovalRequest {
   escalatedAt         DateTime? @map("escalated_at")
   notes               String?
 
-  workspace         Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  task              Task?                     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  workspace         Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  task              Task?                     @relation(fields: [taskId], references: [id], onDelete: SetNull)
   workflow          ApprovalWorkflow?         @relation(fields: [workflowId], references: [id], onDelete: SetNull)
-  requester         User                      @relation("ApprovalRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  requester         User                      @relation("ApprovalRequester", fields: [requestedById], references: [id], onDelete: Restrict)
   decisions         ApprovalDecision[]
   submissions       ApprovalSubmission[]
   comments          ApprovalComment[]
@@ -2584,8 +2615,8 @@ model ApprovalDecision {
   submissionVersion    Int      @default(1) @map("submission_version")
   decidedAt            DateTime @default(now()) @map("decided_at")
 
-  request            ApprovalRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  approver           User            @relation("ApprovalDecisionMaker", fields: [approverId], references: [id], onDelete: Cascade)
+  request            ApprovalRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  approver           User            @relation("ApprovalDecisionMaker", fields: [approverId], references: [id], onDelete: Restrict)
   stageId            String?         @map("stage_id")
   originalApproverId String?         @map("original_approver_id")
   delegationId       String?         @map("delegation_id")
@@ -2611,7 +2642,7 @@ model ApprovalSubmission {
   submittedAt   DateTime @default(now()) @map("submitted_at")
 
   request      ApprovalRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  submittedBy  User            @relation("ApprovalSubmitter", fields: [submittedById], references: [id], onDelete: Cascade)
+  submittedBy  User            @relation("ApprovalSubmitter", fields: [submittedById], references: [id], onDelete: Restrict)
   snapshot     Json?
   snapshotHash String?         @map("snapshot_hash")
   resubmission Boolean         @default(false)
@@ -2630,7 +2661,7 @@ model ApprovalComment {
   updatedAt      DateTime @updatedAt @map("updated_at")
 
   request     ApprovalRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  author      User            @relation("ApprovalCommentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  author      User            @relation("ApprovalCommentAuthor", fields: [authorId], references: [id], onDelete: Restrict)
   attachments Json?
 
   @@index([requestId])
@@ -2648,7 +2679,7 @@ model ApprovalDelegation {
   isActive      Boolean  @default(true) @map("is_active")
   createdAt     DateTime @default(now()) @map("created_at")
 
-  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   primaryUser     User      @relation("ApprovalDelegationPrimary", fields: [primaryUserId], references: [id], onDelete: Cascade)
   backupUser      User      @relation("ApprovalDelegationBackup", fields: [backupUserId], references: [id], onDelete: Cascade)
   departmentIds   String[]  @default([]) @map("department_ids")
@@ -2712,9 +2743,9 @@ model ApprovalAuditLog {
   metadata    String?
   createdAt   DateTime @default(now()) @map("created_at")
 
-  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  actor     User             @relation("ApprovalAuditActor", fields: [actorId], references: [id], onDelete: Cascade)
-  request   ApprovalRequest? @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  actor     User             @relation("ApprovalAuditActor", fields: [actorId], references: [id], onDelete: Restrict)
+  request   ApprovalRequest? @relation(fields: [requestId], references: [id], onDelete: Restrict)
 
   @@index([workspaceId, createdAt])
   @@index([requestId])
@@ -2835,7 +2866,7 @@ model ApprovalStageApprover {
   respondedAt    DateTime? @map("responded_at")
 
   stage ApprovalRequestStage @relation(fields: [stageId], references: [id], onDelete: Cascade)
-  user  User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user  User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@unique([stageId, userId])
   @@index([workspaceId, userId, status])
@@ -2874,7 +2905,7 @@ model ApprovalExecutionLog {
   evaluation  Json
   createdAt   DateTime @default(now()) @map("created_at")
 
-  workspace Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   workflow  ApprovalWorkflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
 
   @@index([workspaceId, createdAt])
@@ -3040,7 +3071,6 @@ model ReportExport {
   report ReportDefinition @relation(fields: [reportId], references: [id], onDelete: Cascade)
   run    ReportRun?       @relation(fields: [runId], references: [id], onDelete: SetNull)
 
-  @@index([downloadToken])
   @@index([workspaceId, createdAt])
   @@map("report_exports")
 }
@@ -3623,9 +3653,9 @@ model AttendanceRecord {
   createdAt                 DateTime  @default(now()) @map("created_at")
   updatedAt                 DateTime  @updatedAt @map("updated_at")
 
-  workspace           Workspace                      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee            Employee                       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  user                User?                          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace           Workspace                      @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  employee            Employee                       @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  user                User?                          @relation(fields: [userId], references: [id], onDelete: SetNull)
   shift               HrmsShiftDefinition?           @relation(fields: [shiftId], references: [id], onDelete: SetNull)
   sessions            AttendanceSession[]
   punchEvents         AttendancePunchEvent[]
@@ -3635,7 +3665,6 @@ model AttendanceRecord {
 
   @@unique([workspaceId, userId, date])
   @@unique([workspaceId, employeeId, date])
-  @@index([workspaceId, date])
   @@index([workspaceId, date, status])
   @@index([workspaceId, date, workMode])
   @@index([workspaceId, shiftId, date])
@@ -3965,7 +3994,7 @@ model WorkspaceSubscription {
   createdAt              DateTime  @default(now()) @map("created_at")
   updatedAt              DateTime  @updatedAt @map("updated_at")
 
-  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   plan      SubscriptionPlan?   @relation(fields: [planId], references: [id], onDelete: Restrict)
   customer  BillingCustomer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
   invoices  WorkspaceInvoice[]
@@ -4003,8 +4032,8 @@ model WorkspaceInvoice {
   pdfUrl         String?   @map("pdf_url")
   createdAt      DateTime  @default(now()) @map("created_at")
 
-  workspace    Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  subscription WorkspaceSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  workspace    Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  subscription WorkspaceSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
 
   @@index([workspaceId, issuedAt])
   @@map("workspace_invoices")
@@ -4319,11 +4348,13 @@ model ClientApproval {
   feedback          String?
   supportingFileIds String?   @map("supporting_file_ids") // JSON array of attachment IDs
   submissionCount   Int       @default(1) @map("submission_count")
+  /// The task's completion cycle this approval is about (PHX-022). NULL on rows from before the column: read as cycle 1.
+  completionCycle   Int?      @map("completion_cycle")
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
-  workspace       Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  project         Project                 @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  workspace       Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  project         Project                 @relation(fields: [projectId], references: [id], onDelete: Restrict)
   client          Client?                 @relation(fields: [clientId], references: [id], onDelete: SetNull)
   requester       User                    @relation("ClientApprovalRequester", fields: [requestedById], references: [id])
   reviewer        User?                   @relation("ClientApprovalReviewer", fields: [reviewedByUserId], references: [id])
@@ -4534,8 +4565,8 @@ model TaskSettingsAuditLog {
   newValues      String?  @map("new_values")
   createdAt      DateTime @default(now()) @map("created_at")
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  actor     User      @relation(fields: [actorId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  actor     User      @relation(fields: [actorId], references: [id], onDelete: Restrict)
 
   @@index([workspaceId, section, createdAt])
   @@map("task_settings_audit_logs")
@@ -5019,30 +5050,35 @@ model WorkspaceLocationSettings {
 
 /// Platform-wide controls (one row, id "global"). Changed only by platform administrators.
 model LocationPlatformConfig {
-  id                     String   @id @default("global")
-  enabled                Boolean  @default(false)
+  id                               String   @id @default("global")
+  enabled                          Boolean  @default(false)
   /// ALL: any workspace may turn the module on. SELECTED: only workspaces allowed in location_workspace_access.
-  workspaceMode          String   @default("SELECTED") @map("workspace_mode")
+  workspaceMode                    String   @default("SELECTED") @map("workspace_mode")
   /// NONE or XYZ (a {z}/{x}/{y} raster tile URL, e.g. an OpenStreetMap-compatible tile server)
-  tileProvider           String   @default("NONE") @map("tile_provider")
-  tileUrlTemplate        String?  @map("tile_url_template")
-  tileAttribution        String?  @map("tile_attribution")
+  tileProvider                     String   @default("NONE") @map("tile_provider")
+  tileUrlTemplate                  String?  @map("tile_url_template")
+  tileAttribution                  String?  @map("tile_attribution")
   /// NONE, NOMINATIM (any Nominatim-compatible server) or GOOGLE_MAPS (platform integration key)
-  geocodingProvider      String   @default("NONE") @map("geocoding_provider")
-  geocodingBaseUrl       String?  @map("geocoding_base_url")
+  geocodingProvider                String   @default("NONE") @map("geocoding_provider")
+  geocodingBaseUrl                 String?  @map("geocoding_base_url")
   /// Sealed with SecretBoxService; never returned to clients
-  geocodingApiKeySealed  String?  @map("geocoding_api_key_sealed")
-  geocodingDailyLimit    Int      @default(2000) @map("geocoding_daily_limit")
+  geocodingApiKeySealed            String?  @map("geocoding_api_key_sealed")
+  geocodingDailyLimit              Int      @default(2000) @map("geocoding_daily_limit")
   /// Google Maps (tileProvider GOOGLE_MAPS): optional cloud Map ID for styling and advanced markers
-  googleMapId            String?  @map("google_map_id")
+  googleMapId                      String?  @map("google_map_id")
   /// Daily caps for server-proxied Google calls (counted in location_provider_usage)
-  googlePlacesDailyLimit Int      @default(1000) @map("google_places_daily_limit")
-  googleRoutesDailyLimit Int      @default(500) @map("google_routes_daily_limit")
-  maxRetentionDays       Int      @default(365) @map("max_retention_days")
-  minIntervalSeconds     Int      @default(30) @map("min_interval_seconds")
-  updatedById            String?  @map("updated_by_id")
-  createdAt              DateTime @default(now()) @map("created_at")
-  updatedAt              DateTime @updatedAt @map("updated_at")
+  googlePlacesDailyLimit           Int      @default(1000) @map("google_places_daily_limit")
+  googleRoutesDailyLimit           Int      @default(500) @map("google_routes_daily_limit")
+  /// Weekly cap for one workspace (weeks start Monday 00:00 UTC); the daily platform caps above still apply.
+  /// Empty: a quarter of seven times the platform daily cap.
+  googlePlacesWorkspaceWeeklyLimit Int?     @map("google_places_workspace_weekly_limit")
+  googleRoutesWorkspaceWeeklyLimit Int?     @map("google_routes_workspace_weekly_limit")
+  geocodingWorkspaceWeeklyLimit    Int?     @map("geocoding_workspace_weekly_limit")
+  maxRetentionDays                 Int      @default(365) @map("max_retention_days")
+  minIntervalSeconds               Int      @default(30) @map("min_interval_seconds")
+  updatedById                      String?  @map("updated_by_id")
+  createdAt                        DateTime @default(now()) @map("created_at")
+  updatedAt                        DateTime @updatedAt @map("updated_at")
 
   @@map("location_platform_config")
 }
@@ -5355,6 +5391,24 @@ model LocationProviderUsage {
   @@map("location_provider_usage")
 }
 
+/// Weekly counters for one workspace, so that its use cannot take another workspace's share (PHX-011).
+/// `period` is the Monday (UTC) the week starts on.
+model LocationWorkspaceProviderUsage {
+  workspaceId String   @map("workspace_id")
+  period      String
+  provider    String
+  kind        String
+  calls       Int      @default(0)
+  failures    Int      @default(0)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, period, provider, kind])
+  @@index([period])
+  @@map("location_workspace_provider_usage")
+}
+
 // ---------------------------------------------------------------------------
 // SaaS platform: administration, plans, billing, usage, support
 // ---------------------------------------------------------------------------
@@ -5517,7 +5571,7 @@ model SubscriptionEvent {
   reason         String?
   createdAt      DateTime @default(now()) @map("created_at")
 
-  subscription WorkspaceSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  subscription WorkspaceSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
 
   @@index([workspaceId, createdAt])
   @@index([type, createdAt])
@@ -6031,7 +6085,7 @@ model PlatformIntegrationAuditLog {
   errorMessage   String?  @map("error_message")
   createdAt      DateTime @default(now()) @map("created_at")
 
-  integration PlatformIntegration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  integration PlatformIntegration @relation(fields: [integrationId], references: [id], onDelete: Restrict)
 
   @@index([integrationKey, createdAt])
   @@index([action, createdAt])
@@ -6440,6 +6494,8 @@ model NotificationDelivery {
   attempts NotificationDeliveryAttempt[]
 
   @@index([status, scheduledFor, nextRetryAt])
+  @@index([status, nextRetryAt])
+  @@index([status, lockedAt])
   @@index([workspaceId, createdAt])
   @@index([userId, createdAt])
   @@index([channel, status, createdAt])
@@ -6584,7 +6640,7 @@ model NotificationUsage {
   alerted100At    DateTime? @map("alerted_100_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
-  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
 
   @@unique([scopeKey, periodType, periodKey, channel])
   @@index([workspaceId, periodType, periodKey])
@@ -6745,7 +6801,7 @@ model SubscriptionItem {
   removedAt      DateTime? @map("removed_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
-  subscription WorkspaceSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  subscription WorkspaceSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
   module       BillingModule         @relation(fields: [moduleId], references: [id], onDelete: Restrict)
 
   @@unique([subscriptionId, moduleCode])
@@ -7185,58 +7241,94 @@ model McpServerToken {
 
 /// Platform-wide AI configuration. A single row with id 'platform'. The OpenRouter key is sealed with AES-256-GCM.
 model AiPlatformSettings {
-  id                 String    @id @default("platform")
-  configJson         String    @default("{}") @map("config_json")
-  apiKeyEncrypted    String?   @map("api_key_encrypted")
-  apiKeyHint         String?   @map("api_key_hint")
-  apiKeyVerifiedAt   DateTime? @map("api_key_verified_at")
-  apiKeyDisabledAt   DateTime? @map("api_key_disabled_at")
-  catalogRefreshedAt DateTime? @map("catalog_refreshed_at")
-  catalogError       String?   @map("catalog_error")
-  updatedBy          String?   @map("updated_by")
-  createdAt          DateTime  @default(now()) @map("created_at")
-  updatedAt          DateTime  @updatedAt @map("updated_at")
+  id                     String    @id @default("platform")
+  configJson             String    @default("{}") @map("config_json")
+  apiKeyEncrypted        String?   @map("api_key_encrypted")
+  apiKeyHint             String?   @map("api_key_hint")
+  apiKeyVerifiedAt       DateTime? @map("api_key_verified_at")
+  apiKeyDisabledAt       DateTime? @map("api_key_disabled_at")
+  apiKeyRotatedAt        DateTime? @map("api_key_rotated_at")
+  catalogRefreshedAt     DateTime? @map("catalog_refreshed_at")
+  catalogError           String?   @map("catalog_error")
+  /// Groq credential (Part 01 of the Groq integration). Sealed with its own AAD; never returned.
+  groqKeyEncrypted       String?   @map("groq_key_encrypted")
+  groqKeyHint            String?   @map("groq_key_hint")
+  groqKeyStatus          String    @default("NONE") @map("groq_key_status") // NONE, UNVERIFIED, VERIFIED, FAILED
+  groqKeyVerifiedAt      DateTime? @map("groq_key_verified_at")
+  groqKeyLastError       String?   @map("groq_key_last_error")
+  groqKeyDisabledAt      DateTime? @map("groq_key_disabled_at")
+  groqKeyRotatedAt       DateTime? @map("groq_key_rotated_at")
+  groqKeyUpdatedBy       String?   @map("groq_key_updated_by")
+  groqCatalogRefreshedAt DateTime? @map("groq_catalog_refreshed_at")
+  groqCatalogError       String?   @map("groq_catalog_error")
+  updatedBy              String?   @map("updated_by")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
 
   @@map("ai_platform_settings")
 }
 
 /// Per-workspace AI settings, budget and an optional workspace-owned OpenRouter key (sealed per workspace).
 model AiWorkspaceSettings {
-  workspaceId      String    @id @map("workspace_id")
-  configJson       String    @default("{}") @map("config_json")
-  apiKeyEncrypted  String?   @map("api_key_encrypted")
-  apiKeyHint       String?   @map("api_key_hint")
-  apiKeyVerifiedAt DateTime? @map("api_key_verified_at")
-  updatedBy        String?   @map("updated_by")
-  createdAt        DateTime  @default(now()) @map("created_at")
-  updatedAt        DateTime  @updatedAt @map("updated_at")
-  workspace        Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspaceId       String    @id @map("workspace_id")
+  configJson        String    @default("{}") @map("config_json")
+  apiKeyEncrypted   String?   @map("api_key_encrypted")
+  apiKeyHint        String?   @map("api_key_hint")
+  apiKeyVerifiedAt  DateTime? @map("api_key_verified_at")
+  apiKeyDisabledAt  DateTime? @map("api_key_disabled_at")
+  apiKeyRotatedAt   DateTime? @map("api_key_rotated_at")
+  /// Workspace-owned Groq key (BYOK), sealed with an AAD bound to this workspace.
+  groqKeyEncrypted  String?   @map("groq_key_encrypted")
+  groqKeyHint       String?   @map("groq_key_hint")
+  groqKeyStatus     String    @default("NONE") @map("groq_key_status") // NONE, UNVERIFIED, VERIFIED, FAILED
+  groqKeyVerifiedAt DateTime? @map("groq_key_verified_at")
+  groqKeyLastError  String?   @map("groq_key_last_error")
+  groqKeyDisabledAt DateTime? @map("groq_key_disabled_at")
+  groqKeyRotatedAt  DateTime? @map("groq_key_rotated_at")
+  groqKeyUpdatedBy  String?   @map("groq_key_updated_by")
+  updatedBy         String?   @map("updated_by")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  workspace         Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@map("ai_workspace_settings")
 }
 
 /// Model availability and pricing as last fetched from OpenRouter. Prices are USD per unit as published (strings).
 model AiModel {
-  id                  String   @id
-  kind                String // TEXT or TRANSCRIPTION
+  /// Catalog id. OpenRouter ids are unchanged ("vendor/model"); other providers are namespaced ("groq:<id>") so
+  /// two providers exposing the same model id never collide.
+  id                  String    @id
+  provider            String    @default("OPENROUTER") // OPENROUTER or GROQ (transport provider)
+  providerModelId     String?   @map("provider_model_id") // the id sent to the provider
+  kind                String // TEXT or TRANSCRIPTION (Groq also: SPEECH, MODERATION)
+  /// PUBLISHED: provider catalog price. ADMIN: entered by an administrator from a cited source. UNKNOWN: no
+  /// verified price; such a model is never treated as free and never runs on platform-funded credentials.
+  priceStatus         String    @default("PUBLISHED") @map("price_status")
+  priceSource         String?   @map("price_source")
+  priceVerifiedAt     DateTime? @map("price_verified_at")
+  /// Verified capability metadata: { source, verifiedAt, structuredOutputs, jsonObject, tools, reasoningEfforts, ... }
+  capabilitiesJson    String    @default("{}") @map("capabilities_json")
   name                String
-  contextLength       Int?     @map("context_length")
-  maxCompletionTokens Int?     @map("max_completion_tokens")
-  promptPrice         String   @default("0") @map("prompt_price")
-  completionPrice     String   @default("0") @map("completion_price")
-  requestPrice        String   @default("0") @map("request_price")
-  audioPrice          String   @default("0") @map("audio_price")
-  pricingJson         String   @default("{}") @map("pricing_json")
-  inputModalities     String   @default("[]") @map("input_modalities")
-  outputModalities    String   @default("[]") @map("output_modalities")
-  supportedParameters String   @default("[]") @map("supported_parameters")
-  expirationDate      String?  @map("expiration_date")
-  isAvailable         Boolean  @default(true) @map("is_available")
-  firstSeenAt         DateTime @default(now()) @map("first_seen_at")
-  lastSeenAt          DateTime @default(now()) @map("last_seen_at")
-  updatedAt           DateTime @updatedAt @map("updated_at")
+  contextLength       Int?      @map("context_length")
+  maxCompletionTokens Int?      @map("max_completion_tokens")
+  promptPrice         String    @default("0") @map("prompt_price")
+  completionPrice     String    @default("0") @map("completion_price")
+  requestPrice        String    @default("0") @map("request_price")
+  audioPrice          String    @default("0") @map("audio_price")
+  pricingJson         String    @default("{}") @map("pricing_json")
+  inputModalities     String    @default("[]") @map("input_modalities")
+  outputModalities    String    @default("[]") @map("output_modalities")
+  supportedParameters String    @default("[]") @map("supported_parameters")
+  expirationDate      String?   @map("expiration_date")
+  isAvailable         Boolean   @default(true) @map("is_available")
+  firstSeenAt         DateTime  @default(now()) @map("first_seen_at")
+  lastSeenAt          DateTime  @default(now()) @map("last_seen_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
 
+  @@unique([provider, providerModelId])
   @@index([kind, isAvailable])
+  @@index([provider, kind, isAvailable])
   @@map("ai_models")
 }
 
@@ -7261,48 +7353,102 @@ model AiPromptVersion {
 /// One row per AI request: who, what, which model, tokens, audio seconds, actual cost, latency and outcome.
 /// Prompt and output text are never stored here.
 model AiRequest {
-  id                 String     @id @default(uuid())
-  workspaceId        String?    @map("workspace_id")
-  userId             String?    @map("user_id")
+  id                 String             @id @default(uuid())
+  workspaceId        String?            @map("workspace_id")
+  userId             String?            @map("user_id")
   feature            String
   operation          String // GENERATE, REWRITE, SUMMARIZE, TRANSLATE, EXTRACT, TRANSCRIBE, TEST
-  templateKey        String?    @map("template_key")
-  templateVersion    Int?       @map("template_version")
-  requestedModel     String?    @map("requested_model")
+  templateKey        String?            @map("template_key")
+  templateVersion    Int?               @map("template_version")
+  requestedModel     String?            @map("requested_model")
   model              String?
-  provider           String?
-  generationId       String?    @map("generation_id")
-  keySource          String     @default("PLATFORM") @map("key_source") // PLATFORM or WORKSPACE
+  provider           String? // upstream provider reported by the transport (e.g. OpenRouter's routed provider)
+  /// Which API the request was sent through. Rows before the Groq integration are all OPENROUTER.
+  transportProvider  String             @default("OPENROUTER") @map("transport_provider")
+  providerRequestId  String?            @map("provider_request_id")
+  generationId       String?            @map("generation_id")
+  keySource          String             @default("PLATFORM") @map("key_source") // PLATFORM or WORKSPACE
   status             String // PENDING, SUCCESS, FAILED, CACHED, REJECTED
-  errorCode          String?    @map("error_code")
-  errorMessage       String?    @map("error_message")
-  attempts           Int        @default(0)
-  fallbackUsed       Boolean    @default(false) @map("fallback_used")
-  cacheHit           Boolean    @default(false) @map("cache_hit")
-  promptTokens       Int        @default(0) @map("prompt_tokens")
-  completionTokens   Int        @default(0) @map("completion_tokens")
-  reasoningTokens    Int        @default(0) @map("reasoning_tokens")
-  cachedTokens       Int        @default(0) @map("cached_tokens")
-  audioSeconds       Float      @default(0) @map("audio_seconds")
-  costNanos          BigInt     @default(0) @map("cost_nanos") // USD billionths: OpenRouter reports sub-micro costs
-  estimatedCostNanos BigInt     @default(0) @map("estimated_cost_nanos")
-  chargedNanos       BigInt?    @map("charged_nanos") // customer-facing charge (cost + markup + fee) × feature rate
-  billingMode        String?    @map("billing_mode") // CREDITS, BUDGET, USAGE, FREE when charged
-  costSource         String     @default("NONE") @map("cost_source") // PROVIDER, GENERATION, ESTIMATED, NONE
-  latencyMs          Int?       @map("latency_ms")
-  inputChars         Int        @default(0) @map("input_chars")
-  inputBytes         Int        @default(0) @map("input_bytes")
-  inputHash          String?    @map("input_hash")
+  errorCode          String?            @map("error_code")
+  errorMessage       String?            @map("error_message")
+  attempts           Int                @default(0)
+  fallbackUsed       Boolean            @default(false) @map("fallback_used")
+  cacheHit           Boolean            @default(false) @map("cache_hit")
+  promptTokens       Int                @default(0) @map("prompt_tokens")
+  completionTokens   Int                @default(0) @map("completion_tokens")
+  reasoningTokens    Int                @default(0) @map("reasoning_tokens")
+  cachedTokens       Int                @default(0) @map("cached_tokens")
+  audioSeconds       Float              @default(0) @map("audio_seconds")
+  speechChars        Int                @default(0) @map("speech_chars")
+  costNanos          BigInt             @default(0) @map("cost_nanos") // USD billionths: OpenRouter reports sub-micro costs
+  estimatedCostNanos BigInt             @default(0) @map("estimated_cost_nanos")
+  chargedNanos       BigInt?            @map("charged_nanos") // customer-facing charge (cost + markup + fee) × feature rate
+  billingMode        String?            @map("billing_mode") // CREDITS, BUDGET, USAGE, FREE when charged
+  costSource         String             @default("NONE") @map("cost_source") // PROVIDER, GENERATION, ESTIMATED, UNKNOWN, NONE
+  /// Upper-bound cost of attempts whose outcome is unknown (timeouts, cancellations). Counted against budgets,
+  /// never charged to customer credits.
+  uncertainCostNanos BigInt             @default(0) @map("uncertain_cost_nanos")
+  usageUncertain     Boolean            @default(false) @map("usage_uncertain")
+  latencyMs          Int?               @map("latency_ms")
+  queueMs            Int?               @map("queue_ms")
+  promptMs           Int?               @map("prompt_ms")
+  completionMs       Int?               @map("completion_ms")
+  providerTotalMs    Int?               @map("provider_total_ms")
+  inputChars         Int                @default(0) @map("input_chars")
+  inputBytes         Int                @default(0) @map("input_bytes")
+  inputHash          String?            @map("input_hash")
   language           String?
-  createdAt          DateTime   @default(now()) @map("created_at")
-  completedAt        DateTime?  @map("completed_at")
-  workspace          Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdAt          DateTime           @default(now()) @map("created_at")
+  completedAt        DateTime?          @map("completed_at")
+  workspace          Workspace?         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  attemptRecords     AiRequestAttempt[]
 
   @@index([workspaceId, createdAt])
   @@index([workspaceId, userId, createdAt])
   @@index([status, costSource])
   @@index([createdAt])
+  @@index([transportProvider, createdAt])
   @@map("ai_requests")
+}
+
+/// One row per provider invocation inside a logical AI request (retries and fallbacks are separate attempts).
+/// Unique (request, attempt number) makes recording idempotent.
+model AiRequestAttempt {
+  id                 String    @id @default(uuid())
+  requestId          String    @map("request_id")
+  attemptNo          Int       @map("attempt_no")
+  workspaceId        String?   @map("workspace_id")
+  feature            String
+  transportProvider  String    @map("transport_provider")
+  model              String
+  keySource          String    @map("key_source") // PLATFORM or WORKSPACE (credential ownership)
+  status             String // SUCCESS, FAILED, UNCERTAIN
+  errorCode          String?   @map("error_code")
+  providerRequestId  String?   @map("provider_request_id")
+  usageKnown         Boolean   @default(true) @map("usage_known")
+  promptTokens       Int       @default(0) @map("prompt_tokens")
+  completionTokens   Int       @default(0) @map("completion_tokens")
+  reasoningTokens    Int       @default(0) @map("reasoning_tokens")
+  cachedTokens       Int       @default(0) @map("cached_tokens")
+  audioSeconds       Float     @default(0) @map("audio_seconds")
+  speechChars        Int       @default(0) @map("speech_chars")
+  costNanos          BigInt    @default(0) @map("cost_nanos")
+  uncertainCostNanos BigInt    @default(0) @map("uncertain_cost_nanos")
+  costSource         String    @default("NONE") @map("cost_source")
+  priceSnapshotId    String?   @map("price_snapshot_id")
+  latencyMs          Int?      @map("latency_ms")
+  queueMs            Int?      @map("queue_ms")
+  promptMs           Int?      @map("prompt_ms")
+  completionMs       Int?      @map("completion_ms")
+  providerTotalMs    Int?      @map("provider_total_ms")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  request            AiRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, attemptNo])
+  @@index([workspaceId, createdAt])
+  @@index([transportProvider, createdAt])
+  @@index([model, status, createdAt])
+  @@map("ai_request_attempts")
 }
 
 /// Workspace-scoped cache of successful deterministic results. The key covers workspace, template version,
@@ -7391,21 +7537,27 @@ model AiLimitPolicy {
 
 /// Per-feature routing: primary and fallback models, profile, price ceilings, output cap and provider rules.
 model AiFeatureRoute {
-  feature             String   @id
-  primaryModel        String?  @map("primary_model")
-  fallbackModels      String   @default("[]") @map("fallback_models")
-  profile             String   @default("BALANCED") // ECONOMY, BALANCED, QUALITY
-  maxPromptPerMillion Decimal? @map("max_prompt_per_million") @db.Decimal(14, 6)
-  maxOutputPerMillion Decimal? @map("max_output_per_million") @db.Decimal(14, 6)
-  maxOutputTokens     Int?     @map("max_output_tokens")
-  providerOnly        String   @default("[]") @map("provider_only")
-  providerIgnore      String   @default("[]") @map("provider_ignore")
-  temperature         Decimal? @db.Decimal(4, 2)
-  reasoningEffort     String?  @map("reasoning_effort") // NONE, LOW, MEDIUM, HIGH
-  timeoutMs           Int?     @map("timeout_ms")
-  maxRetries          Int?     @map("max_retries")
-  updatedBy           String?  @map("updated_by")
-  updatedAt           DateTime @updatedAt @map("updated_at")
+  feature               String   @id
+  primaryModel          String?  @map("primary_model")
+  fallbackModels        String   @default("[]") @map("fallback_models")
+  profile               String   @default("BALANCED") // ECONOMY, BALANCED, QUALITY
+  maxPromptPerMillion   Decimal? @map("max_prompt_per_million") @db.Decimal(14, 6)
+  maxOutputPerMillion   Decimal? @map("max_output_per_million") @db.Decimal(14, 6)
+  maxOutputTokens       Int?     @map("max_output_tokens")
+  providerOnly          String   @default("[]") @map("provider_only")
+  providerIgnore        String   @default("[]") @map("provider_ignore")
+  temperature           Decimal? @db.Decimal(4, 2)
+  reasoningEffort       String?  @map("reasoning_effort") // NONE, LOW, MEDIUM, HIGH
+  /// AUTO, OPENROUTER or GROQ; null follows the platform routing strategy.
+  routingStrategy       String?  @map("routing_strategy")
+  /// Candidate ordering strategy: PRIMARY_WITH_FALLBACK, COST_FIRST or LATENCY_FIRST.
+  selectionStrategy     String   @default("PRIMARY_WITH_FALLBACK") @map("selection_strategy")
+  /// May a failure move to a model of another provider? null follows the platform setting.
+  crossProviderFallback Boolean? @map("cross_provider_fallback")
+  timeoutMs             Int?     @map("timeout_ms")
+  maxRetries            Int?     @map("max_retries")
+  updatedBy             String?  @map("updated_by")
+  updatedAt             DateTime @updatedAt @map("updated_at")
 
   @@map("ai_feature_routes")
 }
@@ -7427,6 +7579,9 @@ model AiModelOverride {
 model AiPriceSnapshot {
   id              String   @id @default(uuid())
   modelId         String   @map("model_id")
+  provider        String   @default("OPENROUTER")
+  source          String   @default("CATALOG") // CATALOG (provider-published) or ADMIN (entered from a cited source)
+  sourceNote      String?  @map("source_note")
   promptPrice     String   @map("prompt_price")
   completionPrice String   @map("completion_price")
   requestPrice    String   @map("request_price")
@@ -7482,7 +7637,7 @@ model AiCreditAccount {
   pricingNote           String?   @map("pricing_note")
   createdAt             DateTime  @default(now()) @map("created_at")
   updatedAt             DateTime  @updatedAt @map("updated_at")
-  workspace             Workspace @relation("AiCreditAccountWorkspace", fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace             Workspace @relation("AiCreditAccountWorkspace", fields: [workspaceId], references: [id], onDelete: Restrict)
 
   @@map("ai_credit_accounts")
 }
@@ -7507,7 +7662,7 @@ model AiCreditEntry {
   reason            String?
   createdBy         String?   @map("created_by")
   createdAt         DateTime  @default(now()) @map("created_at")
-  workspace         Workspace @relation("AiCreditEntryWorkspace", fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace         Workspace @relation("AiCreditEntryWorkspace", fields: [workspaceId], references: [id], onDelete: Restrict)
 
   @@index([workspaceId, createdAt])
   @@map("ai_credit_entries")
@@ -7548,7 +7703,7 @@ model AiAddonOrder {
   decisionNote String?   @map("decision_note")
   invoiceId    String?   @map("invoice_id")
   createdAt    DateTime  @default(now()) @map("created_at")
-  workspace    Workspace @relation("AiAddonOrderWorkspace", fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace    Workspace @relation("AiAddonOrderWorkspace", fields: [workspaceId], references: [id], onDelete: Restrict)
 
   @@index([status, createdAt])
   @@index([workspaceId, createdAt])
@@ -7577,7 +7732,7 @@ model AiBillingRequest {
   grantedLimitId        String?   @map("granted_limit_id")
   invoiceId             String?   @map("invoice_id")
   createdAt             DateTime  @default(now()) @map("created_at")
-  workspace             Workspace @relation("AiBillingRequestWorkspace", fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace             Workspace @relation("AiBillingRequestWorkspace", fields: [workspaceId], references: [id], onDelete: Restrict)
 
   @@index([status, createdAt])
   @@index([workspaceId, createdAt])
@@ -7607,6 +7762,7 @@ model AiAlert {
 /// Key lifecycle history: masked hints only, never the key.
 model AiKeyEvent {
   id        String   @id @default(uuid())
+  provider  String   @default("OPENROUTER") // OPENROUTER or GROQ
   scope     String // PLATFORM or WORKSPACE
   scopeId   String?  @map("scope_id")
   action    String
@@ -7616,6 +7772,7 @@ model AiKeyEvent {
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([scope, createdAt])
+  @@index([provider, scope, createdAt])
   @@map("ai_key_events")
 }
 
@@ -7639,6 +7796,7 @@ model AiTestRun {
   status      String
   resultsJson String   @map("results_json")
   costNanos   BigInt   @default(0) @map("cost_nanos")
+  provider    String? // transport provider tested, when the run targets one
   startedBy   String?  @map("started_by")
   createdAt   DateTime @default(now()) @map("created_at")
 
@@ -7844,8 +8002,8 @@ model HrmsEmploymentHistory {
   actorId        String?  @map("actor_id")
   createdAt      DateTime @default(now()) @map("created_at")
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
   @@index([workspaceId, employeeId, effectiveDate])
   @@map("hrms_employment_history")
@@ -7984,7 +8142,7 @@ model HrmsAuditLog {
   userAgent    String?  @map("user_agent")
   createdAt    DateTime @default(now()) @map("created_at")
 
-  workspace Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   employee  Employee?             @relation(fields: [employeeId], references: [id], onDelete: SetNull)
   document  HrmsEmployeeDocument? @relation(fields: [documentId], references: [id], onDelete: SetNull)
 
@@ -8139,9 +8297,9 @@ model HrmsLeaveLedger {
   metadata           Json?
   createdAt          DateTime  @default(now()) @map("created_at")
 
-  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee  Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  leaveType HrmsLeaveType @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade)
+  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  employee  Employee      @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  leaveType HrmsLeaveType @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
 
   @@unique([workspaceId, idempotencyKey])
   @@index([workspaceId, employeeId, year, createdAt])
@@ -8626,8 +8784,8 @@ model HrmsEmployeeCompensation {
   createdAt                DateTime  @default(now()) @map("created_at")
   updatedAt                DateTime  @updatedAt @map("updated_at")
 
-  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee  Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  employee  Employee            @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   template  HrmsSalaryTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
 
   @@unique([workspaceId, employeeId, version])
@@ -8659,8 +8817,8 @@ model HrmsSalaryRevision {
   createdAt              DateTime  @default(now()) @map("created_at")
   updatedAt              DateTime  @updatedAt @map("updated_at")
 
-  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee  Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  employee  Employee            @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   arrears   HrmsPayrollArrear[]
 
   @@index([workspaceId, employeeId, effectiveFrom])
@@ -8684,9 +8842,9 @@ model HrmsPayrollArrear {
   createdAt                 DateTime @default(now()) @map("created_at")
   updatedAt                 DateTime @updatedAt @map("updated_at")
 
-  workspace Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee  Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  revision  HrmsSalaryRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+  workspace Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  employee  Employee           @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  revision  HrmsSalaryRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
 
   @@unique([revisionId, periodKey])
   @@index([workspaceId, employeeId, status])
@@ -8741,8 +8899,8 @@ model HrmsPayrollInput {
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @updatedAt @map("updated_at")
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
   @@unique([workspaceId, employeeId, periodKey])
   @@index([workspaceId, periodKey])
@@ -8805,7 +8963,7 @@ model HrmsPayrollRun {
   createdAt                  DateTime  @default(now()) @map("created_at")
   updatedAt                  DateTime  @updatedAt @map("updated_at")
 
-  workspace               Workspace                    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace               Workspace                    @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   attendancePeriod        HrmsAttendancePeriod?        @relation(fields: [attendancePeriodId], references: [id], onDelete: SetNull)
   items                   HrmsPayrollRunItem[]
   adjustments             HrmsPayrollAdjustment[]
@@ -8868,9 +9026,9 @@ model HrmsPayrollRunItem {
   createdAt               DateTime  @default(now()) @map("created_at")
   updatedAt               DateTime  @updatedAt @map("updated_at")
 
-  workspace   Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  payrollRun  HrmsPayrollRun          @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
-  employee    Employee                @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace   Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  payrollRun  HrmsPayrollRun          @relation(fields: [payrollRunId], references: [id], onDelete: Restrict)
+  employee    Employee                @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   adjustments HrmsPayrollAdjustment[]
   payslip     HrmsPayslip?
 
@@ -8894,10 +9052,10 @@ model HrmsPayrollAdjustment {
   createdById    String   @map("created_by_id")
   createdAt      DateTime @default(now()) @map("created_at")
 
-  workspace  Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  payrollRun HrmsPayrollRun     @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
-  runItem    HrmsPayrollRunItem @relation(fields: [runItemId], references: [id], onDelete: Cascade)
-  employee   Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace  Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  payrollRun HrmsPayrollRun     @relation(fields: [payrollRunId], references: [id], onDelete: Restrict)
+  runItem    HrmsPayrollRunItem @relation(fields: [runItemId], references: [id], onDelete: Restrict)
+  employee   Employee           @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
   @@index([workspaceId, payrollRunId])
   @@index([runItemId])
@@ -8935,8 +9093,8 @@ model HrmsPayrollRetroAdjustment {
   createdAt                DateTime  @default(now()) @map("created_at")
   updatedAt                DateTime  @updatedAt @map("updated_at")
 
-  workspace  Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee   Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace  Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  employee   Employee        @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   appliedRun HrmsPayrollRun? @relation(fields: [appliedRunId], references: [id], onDelete: SetNull)
 
   @@unique([workspaceId, idempotencyKey])
@@ -8985,7 +9143,7 @@ model HrmsAttendancePeriod {
   createdAt                    DateTime  @default(now()) @map("created_at")
   updatedAt                    DateTime  @updatedAt @map("updated_at")
 
-  workspace   Workspace                      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace   Workspace                      @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   snapshots   HrmsAttendancePeriodSnapshot[]
   payrollRuns HrmsPayrollRun[]
 
@@ -9050,9 +9208,9 @@ model HrmsAttendancePeriodSnapshot {
   createdAt               DateTime @default(now()) @map("created_at")
   updatedAt               DateTime @updatedAt @map("updated_at")
 
-  workspace Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  period    HrmsAttendancePeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
-  employee  Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  period    HrmsAttendancePeriod @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  employee  Employee             @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
   @@unique([periodId, version, employeeId])
   @@index([workspaceId, periodKey, employeeId])
@@ -9081,13 +9239,14 @@ model HrmsPayslip {
   publishedById     String?   @map("published_by_id")
   createdAt         DateTime  @default(now()) @map("created_at")
 
-  workspace  Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  payrollRun HrmsPayrollRun         @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
-  runItem    HrmsPayrollRunItem     @relation(fields: [runItemId], references: [id], onDelete: Cascade)
-  employee   Employee               @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace  Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  payrollRun HrmsPayrollRun         @relation(fields: [payrollRunId], references: [id], onDelete: Restrict)
+  runItem    HrmsPayrollRunItem     @relation(fields: [runItemId], references: [id], onDelete: Restrict)
+  employee   Employee               @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   accessLogs HrmsPayslipAccessLog[]
 
   @@unique([workspaceId, payslipNumber])
+  @@unique([workspaceId, payrollRunId, employeeId])
   @@index([workspaceId, employeeId, periodKey])
   @@map("hrms_payslips")
 }
@@ -9104,9 +9263,9 @@ model HrmsPayslipAccessLog {
   metadata    Json?
   createdAt   DateTime @default(now()) @map("created_at")
 
-  workspace Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   payslip   HrmsPayslip? @relation(fields: [payslipId], references: [id], onDelete: SetNull)
-  employee  Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee  Employee     @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
   @@index([workspaceId, employeeId, createdAt])
   @@index([payslipId, createdAt])
@@ -9128,8 +9287,8 @@ model HrmsBankExportBatch {
   notes           String?
   createdAt       DateTime @default(now()) @map("created_at")
 
-  workspace  Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  payrollRun HrmsPayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  workspace  Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  payrollRun HrmsPayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Restrict)
 
   @@unique([workspaceId, batchNumber])
   @@index([workspaceId, payrollRunId])
@@ -9189,8 +9348,8 @@ model HrmsExpenseClaim {
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
-  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee  Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  employee  Employee            @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   category  HrmsExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
 
   @@unique([workspaceId, claimNumber])
@@ -9228,8 +9387,8 @@ model HrmsLoanAdvance {
   createdAt             DateTime  @default(now()) @map("created_at")
   updatedAt             DateTime  @updatedAt @map("updated_at")
 
-  workspace  Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee   Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace  Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  employee   Employee            @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   repayments HrmsLoanRepayment[]
 
   @@unique([workspaceId, loanNumber])
@@ -9256,9 +9415,9 @@ model HrmsLoanRepayment {
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @updatedAt @map("updated_at")
 
-  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  loan      HrmsLoanAdvance @relation(fields: [loanId], references: [id], onDelete: Cascade)
-  employee  Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  loan      HrmsLoanAdvance @relation(fields: [loanId], references: [id], onDelete: Restrict)
+  employee  Employee        @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
   @@unique([loanId, installmentNumber])
   @@index([workspaceId, employeeId, periodKey, status])
@@ -10000,8 +10159,8 @@ model HrmsOffboardingCase {
   createdAt                DateTime  @default(now()) @map("created_at")
   updatedAt                DateTime  @updatedAt @map("updated_at")
 
-  workspace      Workspace                      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee       Employee                       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace      Workspace                      @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  employee       Employee                       @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   clearanceItems HrmsOffboardingClearanceItem[]
 
   @@unique([workspaceId, caseNumber])
@@ -10077,8 +10236,8 @@ model HrmsTaxDeclaration {
   createdAt           DateTime  @default(now()) @map("created_at")
   updatedAt           DateTime  @updatedAt @map("updated_at")
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
   @@unique([workspaceId, employeeId, fiscalYear])
   @@index([workspaceId, fiscalYear, status])
@@ -10487,7 +10646,6 @@ model HrmsEmployeeAvailability {
   employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
 
   @@unique([workspaceId, employeeId])
-  @@index([workspaceId, employeeId])
   @@map("hrms_employee_availability")
 }
 
@@ -11343,4 +11501,1034 @@ model WhatsAppAssistantSend {
   @@index([workspaceId, createdAt])
   @@index([status, createdAt])
   @@map("whatsapp_assistant_sends")
+}
+
+// ============================================================================
+// UNIVERSAL RESOURCE FOUNDATION, RECORDS DATABASE & INVENTORY MASTER DATA
+// (Master Prompt 01 — Strictly Optional by Default, Zero Stock Ledger Tables)
+// ============================================================================
+
+/// Optional per-workspace activation & configuration state for Resource modules ('records', 'inventory').
+model WorkspaceResourceModuleState {
+  id                     String    @id @default(uuid())
+  workspaceId            String    @map("workspace_id")
+  moduleKey              String    @map("module_key") // records, inventory
+  status                 String    @default("DISABLED") // DISABLED, ACTIVE, DISABLED_BY_PLAN
+  presetKey              String?   @map("preset_key") // SIMPLE, PROFESSIONAL, ENTERPRISE, CUSTOM
+  enabledFeatures        String    @default("[]") @map("enabled_features") // JSON array of enabled sub-feature keys
+  terminologyOverrides   String?   @map("terminology_overrides") // JSON { key: { singular, plural } }
+  settingsJson           String?   @map("settings_json") // JSON module operational & numbering preferences
+  version                Int       @default(1)
+  activatedAt            DateTime? @map("activated_at")
+  activatedBy            String?   @map("activated_by")
+  disabledAt             DateTime? @map("disabled_at")
+  disabledBy             String?   @map("disabled_by")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, moduleKey])
+  @@index([workspaceId, status])
+  @@map("workspace_resource_modules")
+}
+
+/// Resumable 8-step workspace-scoped Resource & Inventory onboarding wizard state.
+model WorkspaceResourceOnboarding {
+  id               String    @id @default(uuid())
+  workspaceId      String    @unique @map("workspace_id")
+  status           String    @default("NOT_STARTED") // NOT_STARTED, IN_PROGRESS, COMPLETED, SKIPPED
+  currentStep      Int       @default(1) @map("current_step")
+  completedSteps   String    @default("[]") @map("completed_steps")
+  selectedModules  String    @default("[]") @map("selected_modules")
+  industryTemplate String?   @map("industry_template")
+  presetKey        String?   @map("preset_key")
+  draftPayload     String    @default("{}") @map("draft_payload")
+  version          Int       @default(1)
+  completedAt      DateTime? @map("completed_at")
+  completedBy      String?   @map("completed_by")
+  updatedBy        String?   @map("updated_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@map("workspace_resource_onboarding")
+}
+
+/// Atomic concurrency-safe number sequences for record numbers, item codes, variants, and location codes.
+model ResourceNumberSequence {
+  id          String   @id @default(uuid())
+  workspaceId String   @map("workspace_id")
+  scopeKey    String   @map("scope_key")
+  prefix      String   @default("REC")
+  nextValue   Int      @default(1) @map("next_value")
+  padding     Int      @default(4)
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, scopeKey])
+  @@map("resource_number_sequences")
+}
+
+/// Workspace-configurable business entity definition inside the Universal Records Database.
+model ResourceRecordType {
+  id                  String    @id @default(uuid())
+  workspaceId         String    @map("workspace_id")
+  key                 String
+  singularName        String    @map("singular_name")
+  pluralName          String    @map("plural_name")
+  description         String?
+  icon                String    @default("Database")
+  color               String    @default("#4f46e5")
+  codePrefix          String    @default("REC") @map("code_prefix")
+  enableHierarchy     Boolean   @default(false) @map("enable_hierarchy")
+  allowDuplicateNames Boolean   @default(true) @map("allow_duplicate_names")
+  showInNavigation    Boolean   @default(true) @map("show_in_navigation")
+  isSystemTemplate    Boolean   @default(false) @map("is_system_template")
+  status              String    @default("ACTIVE") // ACTIVE, ARCHIVED
+  version             Int       @default(1)
+  createdBy           String?   @map("created_by")
+  updatedBy           String?   @map("updated_by")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  archivedAt          DateTime? @map("archived_at")
+
+  workspace Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  fields    ResourceFieldDefinition[]
+  records   ResourceRecord[]
+  savedViews ResourceSavedView[]
+  mergeAudits ResourceMergeAudit[]
+
+  @@unique([workspaceId, key])
+  @@index([workspaceId, status])
+  @@map("resource_record_types")
+}
+
+/// Typed custom field definition for a record type, inventory items, or inventory variants.
+model ResourceFieldDefinition {
+  id               String    @id @default(uuid())
+  workspaceId      String    @map("workspace_id")
+  scopeKind        String    @map("scope_kind") // RECORD_TYPE, INVENTORY_ITEM, INVENTORY_VARIANT
+  recordTypeId     String?   @map("record_type_id")
+  key              String
+  label            String
+  description      String?
+  placeholder      String?
+  fieldType        String    @map("field_type")
+  configJson       String?   @map("config_json")
+  optionsJson      String?   @map("options_json")
+  defaultValue     String?   @map("default_value")
+  isRequired       Boolean   @default(false) @map("is_required")
+  isUnique         Boolean   @default(false) @map("is_unique")
+  isFilterable     Boolean   @default(true) @map("is_filterable")
+  isSearchable     Boolean   @default(true) @map("is_searchable")
+  includeInExports Boolean   @default(true) @map("include_in_exports")
+  viewRoleKeys     String?   @map("view_role_keys")
+  editRoleKeys     String?   @map("edit_role_keys")
+  sortOrder        Float     @default(0) @map("sort_order")
+  status           String    @default("ACTIVE") // ACTIVE, ARCHIVED
+  version          Int       @default(1)
+  createdBy        String?   @map("created_by")
+  updatedBy        String?   @map("updated_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  archivedAt       DateTime? @map("archived_at")
+
+  workspace  Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  recordType ResourceRecordType?       @relation(fields: [recordTypeId], references: [id], onDelete: Cascade)
+  values     ResourceRecordFieldValue[]
+
+  @@index([workspaceId, scopeKind, recordTypeId, status])
+  @@map("resource_field_definitions")
+}
+
+/// Dynamic record instance belonging to a ResourceRecordType.
+model ResourceRecord {
+  id                 String    @id @default(uuid())
+  workspaceId        String    @map("workspace_id")
+  recordTypeId       String    @map("record_type_id")
+  recordNumber       String    @map("record_number")
+  title              String
+  normalizedTitle    String    @map("normalized_title")
+  summary            String?
+  status             String    @default("ACTIVE") // DRAFT, ACTIVE, INACTIVE, ARCHIVED, MERGED
+  ownerUserId        String?   @map("owner_user_id")
+  departmentId       String?   @map("department_id")
+  locationId         String?   @map("location_id")
+  parentRecordId     String?   @map("parent_record_id")
+  tags               String[]  @default([])
+  primaryEmail       String?   @map("primary_email")
+  primaryPhone       String?   @map("primary_phone")
+  externalCode       String?   @map("external_code")
+  mergedIntoRecordId String?   @map("merged_into_record_id")
+  mergedAt           DateTime? @map("merged_at")
+  mergedBy           String?   @map("merged_by")
+  version            Int       @default(1)
+  createdBy          String?   @map("created_by")
+  updatedBy          String?   @map("updated_by")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  archivedAt         DateTime? @map("archived_at")
+
+  workspace           Workspace                    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  recordType          ResourceRecordType           @relation(fields: [recordTypeId], references: [id], onDelete: Cascade)
+  department          Department?                  @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  location            ResourceLocation?            @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  parentRecord        ResourceRecord?              @relation("ResourceRecordHierarchy", fields: [parentRecordId], references: [id], onDelete: SetNull)
+  childRecords        ResourceRecord[]             @relation("ResourceRecordHierarchy")
+  fieldValues         ResourceRecordFieldValue[]
+  outgoingRelations   ResourceRecordRelationship[] @relation("ResourceRelationSource")
+  incomingRelations   ResourceRecordRelationship[] @relation("ResourceRelationTarget")
+
+  @@unique([workspaceId, recordTypeId, recordNumber])
+  @@index([workspaceId, recordTypeId, status])
+  @@index([workspaceId, normalizedTitle])
+  @@index([workspaceId, primaryEmail])
+  @@index([workspaceId, primaryPhone])
+  @@index([workspaceId, externalCode])
+  @@index([workspaceId, ownerUserId])
+  @@index([workspaceId, departmentId])
+  @@index([parentRecordId])
+  @@map("resource_records")
+}
+
+/// Typed custom field values with canonical text plus indexed/Decimal shadow columns.
+model ResourceRecordFieldValue {
+  id                 String    @id @default(uuid())
+  workspaceId        String    @map("workspace_id")
+  recordId           String?   @map("record_id")
+  inventoryItemId    String?   @map("inventory_item_id")
+  inventoryVariantId String?   @map("inventory_variant_id")
+  fieldDefinitionId  String    @map("field_definition_id")
+  valueText          String    @map("value_text")
+  normalizedText     String?   @map("normalized_text")
+  numberValue        Decimal?  @map("number_value") @db.Decimal(30, 10)
+  dateValue          DateTime? @map("date_value")
+  booleanValue       Boolean?  @map("boolean_value")
+  optionKeys         String[]  @default([]) @map("option_keys")
+  referenceId        String?   @map("reference_id")
+  updatedBy          String?   @map("updated_by")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  fieldDefinition  ResourceFieldDefinition @relation(fields: [fieldDefinitionId], references: [id], onDelete: Cascade)
+  record           ResourceRecord?         @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  inventoryItem    InventoryItem?          @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  inventoryVariant InventoryVariant?       @relation(fields: [inventoryVariantId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, fieldDefinitionId], map: "res_fv_ws_def_idx")
+  @@index([recordId])
+  @@index([inventoryItemId])
+  @@index([inventoryVariantId])
+  @@index([workspaceId, fieldDefinitionId, numberValue], map: "res_fv_ws_def_num_idx")
+  @@index([workspaceId, fieldDefinitionId, dateValue], map: "res_fv_ws_def_date_idx")
+  @@index([workspaceId, fieldDefinitionId, normalizedText], map: "res_fv_ws_def_text_idx")
+  @@map("resource_record_field_values")
+}
+
+/// Typed relationships between workspace records with cardinality & hierarchy cycle controls.
+model ResourceRecordRelationship {
+  id               String   @id @default(uuid())
+  workspaceId      String   @map("workspace_id")
+  relationshipType String   @map("relationship_type")
+  cardinalityMode  String   @default("MANY_TO_MANY") @map("cardinality_mode") // ONE_TO_ONE, ONE_TO_MANY, MANY_TO_MANY
+  isHierarchical   Boolean  @default(false) @map("is_hierarchical")
+  sourceRecordId   String   @map("source_record_id")
+  targetRecordId   String   @map("target_record_id")
+  notes            String?
+  createdBy        String?  @map("created_by")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  workspace    Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sourceRecord ResourceRecord @relation("ResourceRelationSource", fields: [sourceRecordId], references: [id], onDelete: Cascade)
+  targetRecord ResourceRecord @relation("ResourceRelationTarget", fields: [targetRecordId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, relationshipType, sourceRecordId, targetRecordId])
+  @@index([workspaceId, sourceRecordId])
+  @@index([workspaceId, targetRecordId])
+  @@map("resource_record_relationships")
+}
+
+/// Saved directory views scoped to Records, Inventory Items, or Locations.
+model ResourceSavedView {
+  id              String   @id @default(uuid())
+  workspaceId     String   @map("workspace_id")
+  scopeKind       String   @map("scope_kind") // RECORDS, INVENTORY_ITEMS, LOCATIONS
+  recordTypeId    String?  @map("record_type_id")
+  name            String
+  ownerUserId     String   @map("owner_user_id")
+  visibility      String   @default("PRIVATE") // PRIVATE, WORKSPACE, ROLE_SCOPED
+  allowedRoleKeys String?  @map("allowed_role_keys")
+  filtersJson     String   @default("{}") @map("filters_json")
+  sortingJson     String   @default("[]") @map("sorting_json")
+  columnsJson     String   @default("[]") @map("columns_json")
+  isDefault       Boolean  @default(false) @map("is_default")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  workspace  Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  recordType ResourceRecordType? @relation(fields: [recordTypeId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, scopeKind, recordTypeId])
+  @@map("resource_saved_views")
+}
+
+/// Immutable audit trail capturing duplicate merge resolutions.
+model ResourceMergeAudit {
+  id                String   @id @default(uuid())
+  workspaceId       String   @map("workspace_id")
+  recordTypeId      String   @map("record_type_id")
+  primaryRecordId   String   @map("primary_record_id")
+  duplicateRecordId String   @map("duplicate_record_id")
+  resolutionJson    String   @map("resolution_json")
+  actorId           String   @map("actor_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  workspace  Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  recordType ResourceRecordType @relation(fields: [recordTypeId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, primaryRecordId])
+  @@index([workspaceId, duplicateRecordId])
+  @@map("resource_merge_audits")
+}
+
+/// Nested Inventory category tree with materialized path & default item policy templates.
+model InventoryCategory {
+  id                    String    @id @default(uuid())
+  workspaceId           String    @map("workspace_id")
+  parentId              String?   @map("parent_id")
+  name                  String
+  slug                  String
+  code                  String?
+  description           String?
+  path                  String    @default("/")
+  depth                 Int       @default(0)
+  defaultClassification String?   @map("default_classification")
+  defaultTrackingMode   String?   @map("default_tracking_mode")
+  defaultUomId          String?   @map("default_uom_id")
+  sortOrder             Int       @default(0) @map("sort_order")
+  status                String    @default("ACTIVE") // ACTIVE, ARCHIVED
+  version               Int       @default(1)
+  createdBy             String?   @map("created_by")
+  updatedBy             String?   @map("updated_by")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+  archivedAt            DateTime? @map("archived_at")
+
+  workspace  Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  parent     InventoryCategory?  @relation("InventoryCategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children   InventoryCategory[] @relation("InventoryCategoryTree")
+  defaultUom UnitOfMeasure?      @relation("CategoryDefaultUom", fields: [defaultUomId], references: [id], onDelete: SetNull)
+  items      InventoryItem[]
+
+  @@index([workspaceId, parentId, status])
+  @@index([workspaceId, path])
+  @@map("inventory_categories")
+}
+
+/// Units of Measure with dimension safety & display precision.
+model UnitOfMeasure {
+  id               String   @id @default(uuid())
+  workspaceId      String   @map("workspace_id")
+  code             String
+  name             String
+  symbol           String
+  dimension        String // COUNT, WEIGHT, VOLUME, LENGTH, AREA, TIME, PACKAGING
+  isBaseUnit       Boolean  @default(false) @map("is_base_unit")
+  decimalPrecision Int      @default(2) @map("decimal_precision")
+  isSystemPreset   Boolean  @default(false) @map("is_system_preset")
+  status           String   @default("ACTIVE") // ACTIVE, ARCHIVED
+  version          Int      @default(1)
+  createdBy        String?  @map("created_by")
+  updatedBy        String?  @map("updated_by")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  workspace         Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  categoriesDefault InventoryCategory[] @relation("CategoryDefaultUom")
+  baseItems         InventoryItem[]     @relation("ItemBaseUom")
+  purchaseItems     InventoryItem[]     @relation("ItemPurchaseUom")
+  issueItems        InventoryItem[]     @relation("ItemIssueUom")
+  variants          InventoryVariant[]
+  conversionsFrom   UnitConversion[]    @relation("ConversionFromUom")
+  conversionsTo     UnitConversion[]    @relation("ConversionToUom")
+
+  @@unique([workspaceId, code])
+  @@index([workspaceId, dimension, status])
+  @@map("inventory_uoms")
+}
+
+/// Exact Decimal UOM conversions (global same-dimension or explicit per-item packaging).
+model UnitConversion {
+  id          String   @id @default(uuid())
+  workspaceId String   @map("workspace_id")
+  itemId      String?  @map("item_id")
+  fromUomId   String   @map("from_uom_id")
+  toUomId     String   @map("to_uom_id")
+  factor      Decimal  @db.Decimal(30, 10) // 1 fromUom = factor * toUom
+  isActive    Boolean  @default(true) @map("is_active")
+  createdBy   String?  @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  item      InventoryItem? @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  fromUom   UnitOfMeasure  @relation("ConversionFromUom", fields: [fromUomId], references: [id], onDelete: Restrict)
+  toUom     UnitOfMeasure  @relation("ConversionToUom", fields: [toUomId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, itemId, fromUomId, toUomId])
+  @@map("inventory_uom_conversions")
+}
+
+/// Inventory Master Data Catalog Item (Master Prompt 01: definition & metadata only — zero balance columns).
+model InventoryItem {
+  id                    String    @id @default(uuid())
+  workspaceId           String    @map("workspace_id")
+  itemCode              String    @map("item_code")
+  name                  String
+  normalizedName        String    @map("normalized_name")
+  description           String?
+  classification        String    @default("STOCKABLE") // STOCKABLE, NON_STOCKABLE, SERVICE, CONSUMABLE, ASSET_TYPE
+  trackingMode          String    @default("NONE") @map("tracking_mode") // NONE, BATCH, SERIAL (config only in Prompt 01)
+  categoryId            String?   @map("category_id")
+  baseUomId             String    @map("base_uom_id")
+  defaultPurchaseUomId  String?   @map("default_purchase_uom_id")
+  defaultIssueUomId     String?   @map("default_issue_uom_id")
+  hasVariants           Boolean   @default(false) @map("has_variants")
+  variantAxesJson       String?   @map("variant_axes_json")
+  brand                 String?
+  manufacturer          String?
+  defaultUnitCost       Decimal?  @map("default_unit_cost") @db.Decimal(18, 4)
+  defaultSellingPrice   Decimal?  @map("default_selling_price") @db.Decimal(18, 4)
+  currency              String    @default("USD")
+  taxCode               String?   @map("tax_code")
+  isTaxable             Boolean   @default(false) @map("is_taxable")
+  minStockThreshold     Decimal?  @map("min_stock_threshold") @db.Decimal(18, 4)
+  reorderPoint          Decimal?  @map("reorder_point") @db.Decimal(18, 4)
+  tags                  String[]  @default([])
+  primaryImageUrl       String?   @map("primary_image_url")
+  status                String    @default("ACTIVE") // DRAFT, ACTIVE, INACTIVE, ARCHIVED
+  version               Int       @default(1)
+  createdBy             String?   @map("created_by")
+  updatedBy             String?   @map("updated_by")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+  archivedAt            DateTime? @map("archived_at")
+
+  workspace          Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  category           InventoryCategory?         @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  baseUom            UnitOfMeasure              @relation("ItemBaseUom", fields: [baseUomId], references: [id], onDelete: Restrict)
+  defaultPurchaseUom UnitOfMeasure?             @relation("ItemPurchaseUom", fields: [defaultPurchaseUomId], references: [id], onDelete: SetNull)
+  defaultIssueUom    UnitOfMeasure?             @relation("ItemIssueUom", fields: [defaultIssueUomId], references: [id], onDelete: SetNull)
+  variants           InventoryVariant[]
+  identifiers        ItemIdentifier[]
+  uomConversions     UnitConversion[]
+  locationConfigs    ItemLocationConfig[]
+  fieldValues        ResourceRecordFieldValue[]
+
+  @@unique([workspaceId, itemCode])
+  @@unique([workspaceId, id], map: "inventory_items_workspace_id_id_key")
+  @@index([workspaceId, status, classification])
+  @@index([workspaceId, categoryId])
+  @@index([workspaceId, normalizedName])
+  @@map("inventory_items")
+}
+
+/// Option combination variant under a parent InventoryItem.
+model InventoryVariant {
+  id                  String    @id @default(uuid())
+  workspaceId         String    @map("workspace_id")
+  itemId              String    @map("item_id")
+  variantCode         String    @map("variant_code")
+  name                String
+  attributeSignature  String    @map("attribute_signature")
+  attributesJson      String    @map("attributes_json")
+  uomId               String?   @map("uom_id")
+  defaultUnitCost     Decimal?  @map("default_unit_cost") @db.Decimal(18, 4)
+  defaultSellingPrice Decimal?  @map("default_selling_price") @db.Decimal(18, 4)
+  status              String    @default("ACTIVE") // ACTIVE, INACTIVE, ARCHIVED
+  version             Int       @default(1)
+  createdBy           String?   @map("created_by")
+  updatedBy           String?   @map("updated_by")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  archivedAt          DateTime? @map("archived_at")
+
+  workspace       Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  item            InventoryItem              @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  uom             UnitOfMeasure?             @relation(fields: [uomId], references: [id], onDelete: SetNull)
+  identifiers     ItemIdentifier[]
+  locationConfigs ItemLocationConfig[]
+  fieldValues     ResourceRecordFieldValue[]
+
+  @@unique([workspaceId, variantCode])
+  @@unique([workspaceId, itemId, attributeSignature])
+  @@unique([workspaceId, id], map: "inventory_variants_workspace_id_id_key")
+  @@index([itemId, status])
+  @@map("inventory_variants")
+}
+
+/// Workspace-unique item/variant identifiers (SKU, Barcode, QR payload, Part number).
+model ItemIdentifier {
+  id              String   @id @default(uuid())
+  workspaceId     String   @map("workspace_id")
+  itemId          String   @map("item_id")
+  variantId       String?  @map("variant_id")
+  identifierType  String   @map("identifier_type") // SKU, BARCODE, QR, INTERNAL_CODE, MANUFACTURER_PART
+  barcodeFormat   String?  @map("barcode_format") // EAN13, UPCA, CODE128, QR, CUSTOM
+  rawValue        String   @map("raw_value")
+  normalizedValue String   @map("normalized_value")
+  isPrimary       Boolean  @default(false) @map("is_primary")
+  status          String   @default("ACTIVE") // ACTIVE, INACTIVE
+  createdBy       String?  @map("created_by")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  item      InventoryItem     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  variant   InventoryVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, identifierType, normalizedValue])
+  @@index([workspaceId, itemId, status])
+  @@index([workspaceId, variantId])
+  @@map("inventory_item_identifiers")
+}
+
+/// Multi-level physical/logical hierarchy for Warehouses, Branches, Zones, Aisles, Racks & Bins.
+model ResourceLocation {
+  id                  String    @id @default(uuid())
+  workspaceId         String    @map("workspace_id")
+  parentId            String?   @map("parent_id")
+  code                String
+  name                String
+  locationType        String    @map("location_type") // BRANCH, WAREHOUSE, ZONE, AISLE, RACK, BIN, SITE, ROOM, COUNTER, OTHER
+  path                String    @default("/")
+  depth               Int       @default(0)
+  isStockHolding      Boolean   @default(true) @map("is_stock_holding")
+  isDefault           Boolean   @default(false) @map("is_default")
+  addressLine         String?   @map("address_line")
+  city                String?
+  state               String?
+  country             String?
+  postalCode          String?   @map("postal_code")
+  timezone            String?
+  hrmsBranchId        String?   @map("hrms_branch_id")
+  workspaceLocationId String?   @map("workspace_location_id")
+  departmentId        String?   @map("department_id")
+  managerUserId       String?   @map("manager_user_id")
+  allowedRoleKeys     String?   @map("allowed_role_keys")
+  notes               String?
+  status              String    @default("ACTIVE") // ACTIVE, INACTIVE, ARCHIVED
+  version             Int       @default(1)
+  createdBy           String?   @map("created_by")
+  updatedBy           String?   @map("updated_by")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  archivedAt          DateTime? @map("archived_at")
+
+  workspace       Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  parent          ResourceLocation?    @relation("ResourceLocationTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children        ResourceLocation[]   @relation("ResourceLocationTree")
+  department      Department?          @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  records         ResourceRecord[]
+  itemConfigs     ItemLocationConfig[]
+
+  @@unique([workspaceId, code])
+  @@unique([workspaceId, id], map: "resource_locations_workspace_id_id_key")
+  @@index([workspaceId, parentId, status])
+  @@index([workspaceId, locationType, status])
+  @@index([workspaceId, path])
+  @@map("resource_locations")
+}
+
+/// Per-item (or per-variant) policy configuration within a ResourceLocation (no balance columns in Prompt 01).
+model ItemLocationConfig {
+  id               String   @id @default(uuid())
+  workspaceId      String   @map("workspace_id")
+  itemId           String   @map("item_id")
+  variantId        String?  @map("variant_id")
+  locationId       String   @map("location_id")
+  isEnabled        Boolean  @default(true) @map("is_enabled")
+  isDefault        Boolean  @default(false) @map("is_default")
+  preferredBinCode String?  @map("preferred_bin_code")
+  minThreshold     Decimal? @map("min_threshold") @db.Decimal(18, 4)
+  maxThreshold     Decimal? @map("max_threshold") @db.Decimal(18, 4)
+  reorderPoint     Decimal? @map("reorder_point") @db.Decimal(18, 4)
+  notes            String?
+  createdBy        String?  @map("created_by")
+  updatedBy        String?  @map("updated_by")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  item      InventoryItem     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  variant   InventoryVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  location  ResourceLocation  @relation(fields: [locationId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, itemId, locationId])
+  @@map("inventory_item_locations")
+}
+
+/// Leased background job tracker for CSV/XLSX bulk import and export operations.
+model ResourceBulkJob {
+  id                    String    @id @default(uuid())
+  workspaceId           String    @map("workspace_id")
+  actorId               String    @map("actor_id")
+  jobType               String    @map("job_type") // RECORDS_IMPORT, INVENTORY_ITEMS_IMPORT, CATEGORIES_IMPORT, LOCATIONS_IMPORT
+  targetKey             String?   @map("target_key") // e.g., recordTypeId
+  idempotencyKey        String?   @map("idempotency_key")
+  fileAssetId           String?   @map("file_asset_id")
+  fileName              String    @map("file_name")
+  mimeType              String    @map("mime_type")
+  fileSizeBytes         Int       @map("file_size_bytes")
+  fileSha256            String    @map("file_sha256")
+  status                String    @default("DRAFT") // DRAFT, VALIDATED, QUEUED, RUNNING, COMPLETED, COMPLETED_WITH_ERRORS, FAILED, CANCELLED, ROLLED_BACK
+  duplicatePolicy       String    @default("FAIL") @map("duplicate_policy") // FAIL, SKIP, UPDATE
+  rollbackOnFailure     Boolean   @default(false) @map("rollback_on_failure")
+  mappingJson           String    @default("{}") @map("mapping_json")
+  validationSummaryJson String?   @map("validation_summary_json")
+  totalRows             Int       @default(0) @map("total_rows")
+  processedRows         Int       @default(0) @map("processed_rows")
+  createdRows           Int       @default(0) @map("created_rows")
+  updatedRows           Int       @default(0) @map("updated_rows")
+  skippedRows           Int       @default(0) @map("skipped_rows")
+  failedRows            Int       @default(0) @map("failed_rows")
+  createdEntityIdsJson  String    @default("[]") @map("created_entity_ids_json")
+  errorMessage          String?   @map("error_message")
+  lockedUntil           DateTime? @map("locked_until")
+  attempts              Int       @default(0)
+  startedAt             DateTime? @map("started_at")
+  completedAt           DateTime? @map("completed_at")
+  rolledBackAt          DateTime? @map("rolled_back_at")
+  rolledBackBy          String?   @map("rolled_back_by")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  rowErrors ResourceBulkRowError[]
+
+  @@unique([workspaceId, idempotencyKey])
+  @@index([workspaceId, status, createdAt])
+  @@index([status, lockedUntil])
+  @@map("resource_bulk_jobs")
+}
+
+/// Per-row error diagnostics for ResourceBulkJob.
+model ResourceBulkRowError {
+  id          String   @id @default(uuid())
+  workspaceId String   @map("workspace_id")
+  jobId       String   @map("job_id")
+  rowNumber   Int      @map("row_number")
+  columnKey   String?  @map("column_key")
+  errorCode   String   @map("error_code")
+  message     String
+  rawRowJson  String?  @map("raw_row_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  job ResourceBulkJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, rowNumber])
+  @@map("resource_bulk_row_errors")
+}
+
+// ============================================================================
+// INVENTORY CORE ENGINE — IMMUTABLE STOCK LEDGER (Master Prompt 02)
+// Every authoritative stock change is an InventoryTransaction with append-only
+// InventoryMovement rows. InventoryBalance and InventoryValuationPool are
+// projections updated in the same database transaction by the posting engine.
+// Cross-workspace foreign keys, CHECK constraints and ledger immutability
+// triggers live in migration 20270201000000_inventory_core_engine (raw SQL).
+// ============================================================================
+
+/// Idempotency claim for every consequential inventory command (permanent, never expires).
+model InventoryCommand {
+  id             String   @id @default(uuid())
+  workspaceId    String   @map("workspace_id")
+  commandType    String   @map("command_type")
+  idempotencyKey String   @map("idempotency_key")
+  payloadHash    String   @map("payload_hash")
+  actorId        String   @map("actor_id")
+  resultType     String?  @map("result_type") // TRANSACTION, RESERVATION, TRANSFER
+  resultId       String?  @map("result_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([workspaceId, commandType, idempotencyKey])
+  @@index([workspaceId, createdAt])
+  @@map("inventory_commands")
+}
+
+/// Posted inventory transaction header. Immutable once inserted (DB trigger).
+model InventoryTransaction {
+  id                      String   @id @default(uuid())
+  workspaceId             String   @map("workspace_id")
+  postingSeq              BigInt   @default(autoincrement()) @map("posting_seq")
+  reference               String
+  transactionType         String   @map("transaction_type") // OPENING, RECEIPT, ISSUE, RETURN, ADJUSTMENT, CONDITION_CHANGE, TRANSFER_DISPATCH, TRANSFER_RECEIPT, TRANSFER_RETURN, REVERSAL
+  reasonCode              String?  @map("reason_code")
+  reason                  String?
+  notes                   String?
+  externalReference       String?  @map("external_reference")
+  effectiveDate           DateTime @map("effective_date") @db.Date
+  postedAt                DateTime @default(now()) @map("posted_at")
+  actorId                 String   @map("actor_id")
+  commandId               String   @unique @map("command_id")
+  sourceTransactionId     String?  @map("source_transaction_id")
+  reversalOfTransactionId String?  @unique @map("reversal_of_transaction_id")
+  transferId              String?  @map("transfer_id")
+  reservationId           String?  @map("reservation_id")
+  correlationId           String   @map("correlation_id")
+  policyVersion           Int      @map("policy_version")
+
+  @@unique([workspaceId, reference])
+  @@unique([workspaceId, id])
+  @@index([workspaceId, postingSeq])
+  @@index([workspaceId, transactionType, postedAt])
+  @@index([workspaceId, effectiveDate])
+  @@index([workspaceId, sourceTransactionId])
+  @@index([workspaceId, transferId])
+  @@map("inventory_transactions")
+}
+
+/// Append-only signed stock movement (one balance identity per row). Immutable (DB trigger).
+model InventoryMovement {
+  id                String   @id @default(uuid())
+  workspaceId       String   @map("workspace_id")
+  transactionId     String   @map("transaction_id")
+  postingSeq        BigInt   @map("posting_seq")
+  lineNo            Int      @map("line_no")
+  movementType      String   @map("movement_type")
+  itemId            String   @map("item_id")
+  variantId         String?  @map("variant_id")
+  variantKey        String   @default("") @map("variant_key")
+  locationId        String   @map("location_id")
+  stockState        String   @map("stock_state") // AVAILABLE, PENDING_INSPECTION, QUARANTINED, DAMAGED, IN_TRANSIT
+  ownershipType     String   @default("COMPANY") @map("ownership_type")
+  quantity          Decimal  @db.Decimal(30, 10) // signed, canonical base unit
+  enteredQuantity   Decimal? @map("entered_quantity") @db.Decimal(30, 10)
+  enteredUomId      String?  @map("entered_uom_id")
+  conversionFactor  Decimal? @map("conversion_factor") @db.Decimal(30, 10)
+  unitCost          Decimal? @map("unit_cost") @db.Decimal(30, 10)
+  extendedCost      Decimal? @map("extended_cost") @db.Decimal(30, 6) // signed, valuation currency
+  currency          String?
+  sourceMovementId  String?  @map("source_movement_id")
+  reservationId     String?  @map("reservation_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@unique([workspaceId, id])
+  @@unique([transactionId, lineNo])
+  @@index([workspaceId, itemId, variantKey, locationId, postingSeq])
+  @@index([workspaceId, locationId, postingSeq])
+  @@index([workspaceId, postingSeq])
+  @@index([workspaceId, sourceMovementId])
+  @@map("inventory_movements")
+}
+
+/// Authoritative stock balance projection per balance identity.
+model InventoryBalance {
+  id               String   @id @default(uuid())
+  workspaceId      String   @map("workspace_id")
+  itemId           String   @map("item_id")
+  variantId        String?  @map("variant_id")
+  variantKey       String   @default("") @map("variant_key")
+  locationId       String   @map("location_id")
+  ownershipType    String   @default("COMPANY") @map("ownership_type")
+  stockState       String   @map("stock_state")
+  quantity         Decimal  @default(0) @db.Decimal(30, 10)
+  reservedQuantity Decimal  @default(0) @map("reserved_quantity") @db.Decimal(30, 10)
+  version          Int      @default(0)
+  lastMovementId   String?  @map("last_movement_id")
+  updatedAt        DateTime @default(now()) @map("updated_at")
+
+  @@unique([workspaceId, itemId, variantKey, locationId, ownershipType, stockState], map: "inventory_balances_identity_key")
+  @@index([workspaceId, locationId, stockState])
+  @@index([workspaceId, itemId, stockState])
+  @@map("inventory_balances")
+}
+
+/// Weighted-average valuation pool per item/variant/ownership across the workspace.
+model InventoryValuationPool {
+  id                String   @id @default(uuid())
+  workspaceId       String   @map("workspace_id")
+  itemId            String   @map("item_id")
+  variantId         String?  @map("variant_id")
+  variantKey        String   @default("") @map("variant_key")
+  ownershipType     String   @default("COMPANY") @map("ownership_type")
+  method            String   @default("WEIGHTED_AVERAGE")
+  currency          String
+  quantity          Decimal  @default(0) @db.Decimal(30, 10)
+  value             Decimal  @default(0) @db.Decimal(30, 6)
+  version           Int      @default(0)
+  lastTransactionId String?  @map("last_transaction_id")
+  updatedAt         DateTime @default(now()) @map("updated_at")
+
+  @@unique([workspaceId, itemId, variantKey, ownershipType], map: "inventory_valuation_pools_identity_key")
+  @@map("inventory_valuation_pools")
+}
+
+/// Stock reservation against an AVAILABLE balance (never a physical movement).
+model InventoryReservation {
+  id                String    @id @default(uuid())
+  workspaceId       String    @map("workspace_id")
+  reference         String
+  itemId            String    @map("item_id")
+  variantId         String?   @map("variant_id")
+  variantKey        String    @default("") @map("variant_key")
+  locationId        String    @map("location_id")
+  ownershipType     String    @default("COMPANY") @map("ownership_type")
+  quantity          Decimal   @db.Decimal(30, 10)
+  fulfilledQuantity Decimal   @default(0) @map("fulfilled_quantity") @db.Decimal(30, 10)
+  releasedQuantity  Decimal   @default(0) @map("released_quantity") @db.Decimal(30, 10)
+  status            String    @default("ACTIVE") // ACTIVE, PARTIALLY_FULFILLED, FULFILLED, RELEASED, EXPIRED, CANCELLED
+  purpose           String?
+  externalReference String?   @map("external_reference")
+  sourceType        String?   @map("source_type") // reserved for Prompt 03 (e.g. TASK, PROJECT)
+  sourceId          String?   @map("source_id")
+  expiresAt         DateTime? @map("expires_at")
+  commandId         String    @unique @map("command_id")
+  createdBy         String    @map("created_by")
+  closedAt          DateTime? @map("closed_at")
+  closedBy          String?   @map("closed_by")
+  closeReason       String?   @map("close_reason")
+  version           Int       @default(1)
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @default(now()) @map("updated_at")
+
+  @@unique([workspaceId, reference])
+  @@unique([workspaceId, id])
+  @@index([workspaceId, status, expiresAt])
+  @@index([workspaceId, itemId, variantKey, locationId, status])
+  @@map("inventory_reservations")
+}
+
+/// Internal location-to-location transfer document (dispatch -> in transit -> receipt).
+model InventoryTransfer {
+  id                    String    @id @default(uuid())
+  workspaceId           String    @map("workspace_id")
+  reference             String
+  sourceLocationId      String    @map("source_location_id")
+  destinationLocationId String    @map("destination_location_id")
+  status                String    @default("READY") // READY, PARTIALLY_DISPATCHED, DISPATCHED, PARTIALLY_RECEIVED, RECEIVED, CANCELLED, CLOSED
+  requestedDate         DateTime? @map("requested_date") @db.Date
+  expectedArrivalDate   DateTime? @map("expected_arrival_date") @db.Date
+  notes                 String?
+  commandId             String    @unique @map("command_id")
+  createdBy             String    @map("created_by")
+  cancelledAt           DateTime? @map("cancelled_at")
+  cancelledBy           String?   @map("cancelled_by")
+  version               Int       @default(1)
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @default(now()) @map("updated_at")
+
+  lines InventoryTransferLine[]
+
+  @@unique([workspaceId, reference])
+  @@unique([workspaceId, id])
+  @@index([workspaceId, status])
+  @@index([workspaceId, sourceLocationId, status])
+  @@index([workspaceId, destinationLocationId, status])
+  @@map("inventory_transfers")
+}
+
+model InventoryTransferLine {
+  id                 String  @id @default(uuid())
+  workspaceId        String  @map("workspace_id")
+  transferId         String  @map("transfer_id")
+  lineNo             Int     @map("line_no")
+  itemId             String  @map("item_id")
+  variantId          String? @map("variant_id")
+  variantKey         String  @default("") @map("variant_key")
+  requestedQuantity  Decimal @map("requested_quantity") @db.Decimal(30, 10)
+  dispatchedQuantity Decimal @default(0) @map("dispatched_quantity") @db.Decimal(30, 10)
+  receivedQuantity   Decimal @default(0) @map("received_quantity") @db.Decimal(30, 10)
+  returnedQuantity   Decimal @default(0) @map("returned_quantity") @db.Decimal(30, 10)
+
+  transfer InventoryTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+
+  @@unique([transferId, lineNo])
+  @@index([workspaceId, itemId])
+  @@map("inventory_transfer_lines")
+}
+
+// ============================================================================
+// CONNECTED OPERATIONS — TASK MATERIALS (Master Prompt 03)
+// Business documents only: every physical quantity change is a canonical
+// inventory transaction posted by StockPostingEngine. Constraints and the
+// immutability trigger live in migration 20270202000000_task_materials.
+// ============================================================================
+
+/// One stock-holding custody location per workspace member (materials held by an employee).
+model InventoryCustodyLocation {
+  id          String   @id @default(uuid())
+  workspaceId String   @map("workspace_id")
+  userId      String   @map("user_id")
+  locationId  String   @unique @map("location_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([workspaceId, userId])
+  @@map("inventory_custody_locations")
+}
+
+/// Employee material request. Lifecycle, approval and fulfilment are separate dimensions.
+model MaterialRequest {
+  id                String    @id @default(uuid())
+  workspaceId       String    @map("workspace_id")
+  reference         String
+  requesterId       String    @map("requester_id")
+  taskId            String?   @map("task_id")
+  projectId         String?   @map("project_id")
+  sourceLocationId  String    @map("source_location_id")
+  reason            String?
+  priority          String    @default("MEDIUM")
+  requiredDate      DateTime? @map("required_date") @db.Date
+  status            String    @default("DRAFT") // DRAFT, PENDING_APPROVAL, APPROVED, REJECTED, CANCELLED, CLOSED
+  approvalState     String    @default("NOT_SUBMITTED") @map("approval_state") // NOT_SUBMITTED, NOT_REQUIRED, PENDING, APPROVED, REJECTED
+  approvalRequestId String?   @map("approval_request_id")
+  revision          Int       @default(1)
+  approvedRevision  Int?      @map("approved_revision")
+  accountingModel   String    @map("accounting_model") // CUSTODY, DIRECT
+  policyVersion     Int       @map("policy_version")
+  notes             String?
+  commandId         String    @unique @map("command_id")
+  version           Int       @default(1)
+  submittedAt       DateTime? @map("submitted_at")
+  approvedAt        DateTime? @map("approved_at")
+  closedAt          DateTime? @map("closed_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @default(now()) @map("updated_at")
+
+  lines MaterialRequestLine[]
+
+  @@unique([workspaceId, reference])
+  @@unique([workspaceId, id])
+  @@index([workspaceId, status])
+  @@index([workspaceId, taskId])
+  @@index([workspaceId, requesterId])
+  @@map("material_requests")
+}
+
+/// Requested, approved and cumulative execution quantities (base unit) for one item.
+model MaterialRequestLine {
+  id                       String   @id @default(uuid())
+  workspaceId              String   @map("workspace_id")
+  requestId                String   @map("request_id")
+  lineNo                   Int      @map("line_no")
+  itemId                   String   @map("item_id")
+  variantId                String?  @map("variant_id")
+  variantKey               String   @default("") @map("variant_key")
+  requestedQuantity        Decimal  @map("requested_quantity") @db.Decimal(30, 10)
+  enteredQuantity          Decimal  @map("entered_quantity") @db.Decimal(30, 10)
+  enteredUomId             String   @map("entered_uom_id")
+  conversionFactor         Decimal  @map("conversion_factor") @db.Decimal(30, 10)
+  approvedQuantity         Decimal? @map("approved_quantity") @db.Decimal(30, 10)
+  cancelledQuantity        Decimal  @default(0) @map("cancelled_quantity") @db.Decimal(30, 10)
+  issuedQuantity           Decimal  @default(0) @map("issued_quantity") @db.Decimal(30, 10)
+  acknowledgedQuantity     Decimal  @default(0) @map("acknowledged_quantity") @db.Decimal(30, 10)
+  handoverRejectedQuantity Decimal  @default(0) @map("handover_rejected_quantity") @db.Decimal(30, 10)
+  consumedQuantity         Decimal  @default(0) @map("consumed_quantity") @db.Decimal(30, 10)
+  wastedQuantity           Decimal  @default(0) @map("wasted_quantity") @db.Decimal(30, 10)
+  returnedQuantity         Decimal  @default(0) @map("returned_quantity") @db.Decimal(30, 10)
+  notes                    String?
+  /// Set when a revision replaced this line; superseded lines never had anything issued.
+  supersededAt             DateTime? @map("superseded_at")
+
+  request MaterialRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, lineNo])
+  @@unique([workspaceId, id])
+  @@index([workspaceId, itemId])
+  @@map("material_request_lines")
+}
+
+/// Append-only execution history; links each step to the canonical inventory transaction (cost source).
+model MaterialEvent {
+  id                     String   @id @default(uuid())
+  workspaceId            String   @map("workspace_id")
+  requestId              String   @map("request_id")
+  lineId                 String?  @map("line_id")
+  kind                   String // SUBMITTED, APPROVED, REJECTED, RESERVED, RELEASED, ISSUED, ACKNOWLEDGED, HANDOVER_REJECTED, CONSUMED, WASTED, RETURNED, CANCELLED, CLOSED, REVISED
+  quantity               Decimal? @db.Decimal(30, 10)
+  inventoryTransactionId String?  @map("inventory_transaction_id")
+  reservationId          String?  @map("reservation_id")
+  taskId                 String?  @map("task_id")
+  projectId              String?  @map("project_id")
+  custodianId            String?  @map("custodian_id")
+  actorId                String?  @map("actor_id")
+  notes                  String?
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  @@index([workspaceId, requestId, createdAt])
+  @@index([workspaceId, taskId])
+  @@index([workspaceId, inventoryTransactionId])
+  @@map("material_events")
+}
+
+// ============================================================================
+// INDUSTRY TEMPLATE MARKETPLACE (Master Prompt 04)
+// Manifests are versioned in code (src/modules/resources/templates); the
+// database records installations and the provenance of every component.
+// ============================================================================
+
+model TemplateInstallation {
+  id                 String    @id @default(uuid())
+  workspaceId        String    @map("workspace_id")
+  templateKey        String    @map("template_key")
+  templateVersion    String    @map("template_version")
+  manifestHash       String    @map("manifest_hash")
+  idempotencyKey     String    @map("idempotency_key")
+  status             String    @default("RUNNING") // RUNNING, COMPLETED, PARTIAL, FAILED
+  selectedComponents String    @map("selected_components") // JSON array of component keys
+  decisions          String    @default("{}") // JSON { componentKey: REUSE | CREATE | SKIP }
+  results            String    @default("[]") // JSON per-component outcome
+  actorId            String    @map("actor_id")
+  error              String?
+  startedAt          DateTime  @default(now()) @map("started_at")
+  finishedAt         DateTime? @map("finished_at")
+
+  @@unique([workspaceId, idempotencyKey])
+  @@index([workspaceId, templateKey, startedAt])
+  @@map("template_installations")
+}
+
+model TemplateComponentMapping {
+  id              String   @id @default(uuid())
+  workspaceId     String   @map("workspace_id")
+  templateKey     String   @map("template_key")
+  componentKey    String   @map("component_key")
+  componentType   String   @map("component_type") // UOM, CONVERSION, CATEGORY, LOCATION, ITEM, RECORD_TYPE, RECORD_FIELD
+  resourceId      String   @map("resource_id")
+  action          String // CREATED, REUSED
+  sourceVersion   String   @map("source_version")
+  installationId  String   @map("installation_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@unique([workspaceId, templateKey, componentKey])
+  @@index([workspaceId, resourceId])
+  @@map("template_component_mappings")
+}
+
+/// Master Prompt 05 — server outcome of a queued offline command (sync gateway). Not a business record.
+model SyncOperation {
+  id              String    @id @default(uuid())
+  workspaceId     String    @map("workspace_id")
+  actorId         String    @map("actor_id")
+  clientCommandId String    @map("client_command_id")
+  commandType     String    @map("command_type")
+  schemaVersion   Int       @map("schema_version")
+  payloadHash     String    @map("payload_hash")
+  state           String // ACCEPTED, CONFLICT, REJECTED
+  outcomeCode     String?   @map("outcome_code")
+  message         String?
+  resultType      String?   @map("result_type")
+  resultId        String?   @map("result_id")
+  attempts        Int       @default(1)
+  capturedAt      DateTime? @map("captured_at")
+  firstReceivedAt DateTime  @default(now()) @map("first_received_at")
+  lastReceivedAt  DateTime  @default(now()) @map("last_received_at")
+  completedAt     DateTime? @map("completed_at")
+
+  @@unique([workspaceId, actorId, clientCommandId], map: "sync_operations_client_key")
+  @@index([workspaceId, state, lastReceivedAt], map: "sync_operations_workspace_state_idx")
+  @@map("sync_operations")
 }

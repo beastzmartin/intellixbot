@@ -3,13 +3,15 @@ const path = require('node:path');
 
 const IOS_USAGE_DESCRIPTIONS = {
   NSCameraUsageDescription:
-    'Capture a live front-camera selfie or scan office QR codes when required by workspace attendance verification.',
+    'Capture a live selfie or scan office QR codes for attendance, and scan item, location and document codes in Inventory when you tap Scan.',
   NSMicrophoneUsageDescription:
     'Record voice notes for AI task creation, ideas, and task comments when you tap Record.',
   NSSpeechRecognitionUsageDescription:
     'Transcribe spoken audio live into task drafts, ideas, and comments when enabled by you.',
   NSLocationWhenInUseUsageDescription:
     'Verify your location when checking in, completing location-aware tasks, or logging field visits.',
+  NSFaceIDUsageDescription:
+    'Unlock IntellixBot with Face ID when you turn on app lock in Preferences.',
   NSLocationAlwaysAndWhenInUseUsageDescription:
     'Record authorized workspace location updates only after you accept tracking disclosure and during scheduled work windows.',
 };
@@ -127,6 +129,7 @@ function withAtmpNative(config) {
     withAppDelegate,
     withAndroidManifest,
     withXcodeProject,
+    withPodfileProperties,
     IOSConfig,
   } = cp;
 
@@ -151,21 +154,24 @@ function withAtmpNative(config) {
   }
 
   config = withXcodeProject(config, (cfg) => {
-    const projectRoot = cfg.modRequest.projectRoot;
     const platformProjectRoot = cfg.modRequest.platformProjectRoot;
     const projectName = cfg.modRequest.projectName || 'IntellixBot';
-    const srcDir = path.join(projectRoot, 'ios', 'AtmpNative');
-    const dstDir = path.join(platformProjectRoot, projectName, 'AtmpNative');
+    // Sources live in ios/AtmpNative and are referenced in place (paths relative to ios/), so the
+    // project never holds a second, drifting copy. NOTE: `expo prebuild --clean` deletes ios/, including
+    // these sources; restore them from git before running it.
+    const srcDir = path.join(platformProjectRoot, 'AtmpNative');
 
     if (fs.existsSync(srcDir)) {
-      fs.mkdirSync(dstDir, { recursive: true });
       const files = fs
         .readdirSync(srcDir)
-        .filter((f) => f.endsWith('.swift') || f.endsWith('.m') || f.endsWith('.h'));
+        .filter((f) => f.endsWith('.swift') || f.endsWith('.m') || f.endsWith('.h'))
+        .sort();
 
       for (const file of files) {
-        fs.copyFileSync(path.join(srcDir, file), path.join(dstDir, file));
-        const relPath = path.join(projectName, 'AtmpNative', file);
+        const relPath = path.join('AtmpNative', file);
+        if (cfg.modResults.hasFile(relPath)) {
+          continue;
+        }
         if (IOSConfig?.XcodeUtils?.addBuildSourceFileToGroup) {
           cfg.modResults = IOSConfig.XcodeUtils.addBuildSourceFileToGroup({
             filepath: relPath,
@@ -177,6 +183,14 @@ function withAtmpNative(config) {
     }
     return cfg;
   });
+
+  // @react-native-firebase (push) needs static frameworks on iOS.
+  if (typeof withPodfileProperties === 'function') {
+    config = withPodfileProperties(config, (cfg) => {
+      cfg.modResults['ios.useFrameworks'] = 'static';
+      return cfg;
+    });
+  }
 
   config = withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults;

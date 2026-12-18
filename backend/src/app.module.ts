@@ -15,6 +15,7 @@ import { AuthRequestMiddleware } from './modules/auth/middleware';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { DatabaseModule } from './core/database/database.module';
 import { CacheModule } from './core/cache/cache.module';
+import { RedisThrottlerStorage } from './core/cache/redis-throttler.storage';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
@@ -63,6 +64,9 @@ import { DatabasesModule } from './modules/infrastructure/databases/databases.mo
 import { IdeasModule } from './modules/ideas/ideas.module';
 import { IntegrationsHubModule } from './modules/integrations-hub/integrations-hub.module';
 import { AiModule } from './modules/ai/ai.module';
+import { ResourcesModule } from './modules/resources/resources.module';
+import { InventoryModule } from './modules/inventory/inventory.module';
+import { TemplatesModule } from './modules/resources/templates/templates.module';
 
 @Module({
   imports: [
@@ -73,14 +77,17 @@ import { AiModule } from './modules/ai/ai.module';
       envFilePath: ['.env', '.env.local'],
     }),
     ThrottlerModule.forRootAsync({
-      imports: [ConfigModule],
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => [
-        {
-          ttl: config.get<number>('app.throttle.ttlMs', 60_000),
-          limit: config.get<number>('app.throttle.limit', 120),
-        },
-      ],
+      imports: [ConfigModule, CacheModule],
+      inject: [ConfigService, RedisThrottlerStorage],
+      useFactory: (config: ConfigService, storage: RedisThrottlerStorage) => ({
+        storage,
+        throttlers: [
+          {
+            ttl: config.get<number>('app.throttle.ttlMs', 60_000),
+            limit: config.get<number>('app.throttle.limit', 120),
+          },
+        ],
+      }),
     }),
     DatabaseModule,
     CacheModule,
@@ -132,6 +139,9 @@ import { AiModule } from './modules/ai/ai.module';
     LocationIntelligenceModule,
     BackupsModule,
     DatabasesModule,
+    ResourcesModule,
+    InventoryModule,
+    TemplatesModule,
   ],
   providers: [
     {

@@ -35,6 +35,11 @@ export interface StorageDriver {
   deleteObject(key: string, bucketName?: string | null): Promise<void>;
   getPresignedUrl(
     key: string,
-    opts?: { expiresSeconds?: number; bucketName?: string | null },
+    opts?: {
+      expiresSeconds?: number;
+      bucketName?: string | null;
+      responseContentDisposition?: string;
+      responseContentType?: string;
+    },
   ): Promise<string | null>;
 }

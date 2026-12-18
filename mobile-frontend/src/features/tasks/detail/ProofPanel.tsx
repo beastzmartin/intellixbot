@@ -35,6 +35,8 @@ import {checkProof, describeRequirement, mediaTypeFor, proofStatusLabel, type Pr
 import {checkEvidenceDraft, emptyEvidenceDraft, evidencePayload, slotAttachments, slotCandidates, toggleSlotFile, type EvidenceDraft} from '../collab/evidenceDraft';
 import {formatBytes, validateUpload} from '../collab/uploadRules';
 
+import {ProofAiSummaryCard} from './ProofAiSummaryCard';
+
 interface Props {
   scope: ConfirmedScope;
   taskId: string;
@@ -356,6 +358,7 @@ export function ProofPanel({scope, taskId, requirement, evidenceRules = null, on
               </View>
             );
           })}
+          {canReview && reviewable && latest != null && <ProofAiSummaryCard scope={scope} taskId={taskId} proofId={latest.id} online={online} />}
           {canReview && reviewable && (
             <View style={styles.review}>
               <TextField

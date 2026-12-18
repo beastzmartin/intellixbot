@@ -195,7 +195,7 @@ export class TrackingPolicyService {
     from: Date,
     to: Date,
   ): Promise<Interval[]> {
-    const now = Date.now();
+    const now = Math.max(Date.now(), to.getTime());
     if (policy.scheduleType === 'WORKING_HOURS' || policy.scheduleType === 'CUSTOM') {
       // Represent the single instant check as an interval around `from`
       const ok = !!policy.schedule && isWithinWeekly(policy.schedule, from, timezone);
@@ -211,7 +211,15 @@ export class TrackingPolicyService {
             OR: [{ checkOutAt: null }, { checkOutAt: { gte: from } }],
             date: { gte: new Date(from.getTime() - 2 * 86_400_000) },
           },
-          select: { checkInAt: true, checkOutAt: true, workMode: true },
+          select: {
+            checkInAt: true,
+            checkOutAt: true,
+            workMode: true,
+            sessions: {
+              select: { startedAt: true, endedAt: true, sessionType: true, workMode: true },
+              orderBy: { startedAt: 'asc' },
+            },
+          },
         }),
         this.prisma.workspaceSettings
           .findUnique({ where: { workspaceId }, select: { attendanceRules: true } })
@@ -228,14 +236,26 @@ export class TrackingPolicyService {
         allowRemoteTracking = false;
       }
       // Do not continuously track REMOTE attendance sessions unless remote tracking is explicitly enabled.
-      // An open record only authorises up to 16 hours after check-in (forgotten check-outs do not track forever).
-      return records
-        .filter((r) => !(String(r.workMode || '').toUpperCase() === 'REMOTE' && !allowRemoteTracking))
-        .map((r) => {
-          const s = r.checkInAt!.getTime();
-          const e = r.checkOutAt ? r.checkOutAt.getTime() : Math.min(now + 1, s + 16 * 3_600_000);
-          return [s, e] as Interval;
-        });
+      // An open record or session only authorises up to 16 hours after start (forgotten check-outs do not track forever).
+      const out: Interval[] = [];
+      for (const r of records) {
+        const workSessions = (r.sessions || []).filter((s) => s.sessionType !== 'BREAK');
+        if (workSessions.length > 0) {
+          for (const sess of workSessions) {
+            const effMode = String(sess.workMode || r.workMode || '').toUpperCase();
+            if (effMode === 'REMOTE' && !allowRemoteTracking) continue;
+            const s = sess.startedAt.getTime();
+            const e = sess.endedAt ? sess.endedAt.getTime() : Math.min(now + 1, s + 16 * 3_600_000);
+            out.push([s, e]);
+          }
+          continue;
+        }
+        if (String(r.workMode || '').toUpperCase() === 'REMOTE' && !allowRemoteTracking) continue;
+        const s = r.checkInAt!.getTime();
+        const e = r.checkOutAt ? r.checkOutAt.getTime() : Math.min(now + 1, s + 16 * 3_600_000);
+        out.push([s, e]);
+      }
+      return out;
     }
     if (policy.scheduleType === 'TASK') {
       // Between a successful task check-in (Part 01 location tasks) and its check-out

@@ -1,6 +1,7 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, forwardRef } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, forwardRef } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { HierarchyService } from '../../approvals/hierarchy/hierarchy.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
@@ -453,12 +454,15 @@ export class EmployeesService {
   private async resolveEmployeeForDocuments(workspaceId: string, employeeId: string) {
     if (this.devStore?.isDevModeActive()) {
       const devEmp = this.devStore.employees.get(employeeId);
-      if (devEmp && devEmp.workspaceId === workspaceId) return devEmp;
+      if (devEmp && devEmp.workspaceId === workspaceId && !devEmp.deletedAt) return devEmp;
     }
-    const emp = await this.prisma.employee
-      .findUnique({ where: { id: employeeId } })
-      .catch(() => null);
-    if (!emp || emp.workspaceId !== workspaceId) {
+    const emp =
+      typeof (this.prisma.employee as any)?.findFirst === 'function'
+        ? await this.prisma.employee
+            .findFirst({ where: { id: employeeId, workspaceId, deletedAt: null } })
+            .catch(() => null)
+        : await this.prisma.employee.findUnique({ where: { id: employeeId } }).catch(() => null);
+    if (!emp || emp.workspaceId !== workspaceId || emp.deletedAt) {
       throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found in this workspace.' });
     }
     return emp;
@@ -511,22 +515,25 @@ export class EmployeesService {
   }
 
   /**
-   * PHX-005: document writes must pass the same employee visibility decision that reads use, in
-   * addition to the operation permission. Runs before any storage or metadata mutation. The
+   * PHX-005: document writes must reach the employee with the manage scope and with the visibility scope that
+   * reads use. Runs before any storage or metadata mutation. The
    * employee's own record (self-service) is governed by the permission alone.
    */
   private async assertEmployeeInManageScope(actorId: string, workspaceId: string, emp: { id: string; userId?: string | null }) {
     if (emp.userId === actorId) return;
-    const scope =
-      typeof (this.authz as any).getEffectiveScope === 'function'
-        ? await this.authz.getEffectiveScope(actorId, PermissionKey.EMPLOYEES_VIEW, { workspaceId })
-        : PermissionScope.NO_ACCESS;
-    const visibleEmpIds = await this.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
-    if (visibleEmpIds !== null && !visibleEmpIds.includes(emp.id)) {
-      throw new ForbiddenException({
-        code: 'EMPLOYEE_SCOPE_FORBIDDEN',
-        message: 'You cannot manage employee documents outside your authorized reporting or department scope.',
-      });
+    // Both scopes must reach the employee: seeing everybody does not make everybody's file theirs to change
+    for (const permission of [PermissionKey.EMPLOYEES_MANAGE, PermissionKey.EMPLOYEES_VIEW]) {
+      const scope =
+        typeof (this.authz as any).getEffectiveScope === 'function'
+          ? await this.authz.getEffectiveScope(actorId, permission, { workspaceId })
+          : PermissionScope.NO_ACCESS;
+      const visibleEmpIds = await this.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+      if (visibleEmpIds !== null && !visibleEmpIds.includes(emp.id)) {
+        throw new ForbiddenException({
+          code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+          message: 'You cannot manage employee documents outside your authorized reporting or department scope.',
+        });
+      }
     }
   }
 
@@ -535,6 +542,7 @@ export class EmployeesService {
     workspaceId: string,
     employeeId: string,
     file: { originalname: string; mimetype: string; size: number; buffer: Buffer },
+    options?: { idempotencyKey?: string },
   ) {
     await this.authz.assertPermission(actorId, PermissionKey.EMPLOYEES_MANAGE, { workspaceId });
     const emp = await this.resolveEmployeeForDocuments(workspaceId, employeeId);
@@ -542,32 +550,113 @@ export class EmployeesService {
     if (!this.platformStorage) {
       throw new BadRequestException({ code: 'STORAGE_UNAVAILABLE', message: 'Storage service unavailable.' });
     }
-    // The storage adapter binds the object to this workspace and employee and removes it again if the
-    // metadata row cannot be written, so a failed upload leaves neither a file nor an accessible asset.
-    const uploaded = await this.platformStorage.uploadFile({
-      workspaceId,
-      ownerUserId: actorId,
-      entityType: 'EMPLOYEE_DOCUMENT',
-      entityId: employeeId,
-      originalFileName: file.originalname || 'document.pdf',
-      mimeType: file.mimetype || 'application/octet-stream',
-      buffer: file.buffer,
-      isPrivate: true,
-    });
-    // Audit only after the asset is stored. Identifiers only: no file name or content.
-    await this.audit.logEvent({
-      userId: actorId,
-      workspaceId,
-      action: 'employee.document.uploaded',
-      resourceType: 'employee',
-      resourceId: employeeId,
-      newValues: { assetId: uploaded.assetId, mimeType: uploaded.mimeType, sizeBytes: uploaded.sizeBytes },
-    });
-    return {
-      ...uploaded,
-      id: uploaded.assetId,
-      downloadUrl: `/api/v1/workspaces/${workspaceId}/employees/${employeeId}/documents/${uploaded.assetId}/download`,
+    if (!file || !file.buffer || file.buffer.byteLength === 0) {
+      throw new BadRequestException({ code: 'EMPTY_UPLOAD_FILE', message: 'Uploaded file is empty.' });
+    }
+
+    const idemKey = options?.idempotencyKey?.trim() || null;
+    const checksumSha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
+
+    const runUploadOnce = async () => {
+      // Idempotency recovery for retries sharing an explicit operation key (never key by filename alone)
+      if (idemKey && typeof this.prisma?.auditLog?.findMany === 'function') {
+        const recentAudits = await this.prisma.auditLog.findMany({
+          where: {
+            workspaceId,
+            action: 'employee.document.uploaded',
+            resourceType: 'employee',
+            resourceId: employeeId,
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 25,
+        });
+        for (const a of recentAudits) {
+          let parsed: Record<string, any> = {};
+          try {
+            parsed = typeof a.newValues === 'string' ? JSON.parse(a.newValues) : ((a.newValues as any) || {});
+          } catch {
+            parsed = {};
+          }
+          if (parsed.idempotencyKey === idemKey && parsed.assetId) {
+            const existingAsset = await this.platformStorage!.getAssetById(parsed.assetId).catch(() => null);
+            if (existingAsset && existingAsset.workspaceId === workspaceId && existingAsset.entityId === employeeId && !existingAsset.deletedAt) {
+              if (existingAsset.checksum && existingAsset.checksum !== checksumSha256) {
+                throw new ConflictException({
+                  code: 'IDEMPOTENCY_KEY_CONFLICT',
+                  message: 'Upload idempotencyKey was already used for a different file payload.',
+                });
+              }
+              return {
+                assetId: existingAsset.id,
+                id: existingAsset.id,
+                providerKey: existingAsset.providerKey,
+                bucketName: existingAsset.bucketName,
+                storageKey: existingAsset.storageKey,
+                originalFileName: existingAsset.originalFileName,
+                mimeType: existingAsset.mimeType,
+                sizeBytes: existingAsset.sizeBytes,
+                checksumSha256: existingAsset.checksum || checksumSha256,
+                expiresAt: existingAsset.expiresAt ? new Date(existingAsset.expiresAt).toISOString() : null,
+                downloadUrl: `/api/v1/workspaces/${workspaceId}/employees/${employeeId}/documents/${existingAsset.id}/download`,
+              };
+            }
+          }
+        }
+      }
+
+      // The storage adapter binds the object to this workspace and employee and removes it again if the
+      // metadata row cannot be written, so a failed upload leaves neither a file nor an accessible asset.
+      const uploaded = await this.platformStorage!.uploadFile({
+        workspaceId,
+        ownerUserId: actorId,
+        entityType: 'EMPLOYEE_DOCUMENT',
+        entityId: employeeId,
+        originalFileName: file.originalname || 'document.pdf',
+        mimeType: file.mimetype || 'application/octet-stream',
+        buffer: file.buffer,
+        isPrivate: true,
+      });
+      try {
+        // Audit only after the asset is stored. Identifiers only: no file name or content.
+        await this.audit.logEvent({
+          userId: actorId,
+          workspaceId,
+          action: 'employee.document.uploaded',
+          resourceType: 'employee',
+          resourceId: employeeId,
+          newValues: {
+            assetId: uploaded.assetId,
+            mimeType: uploaded.mimeType,
+            sizeBytes: uploaded.sizeBytes,
+            ...(idemKey ? { idempotencyKey: idemKey, checksumSha256 } : {}),
+          },
+        });
+      } catch (err) {
+        await this.platformStorage!.deleteObject({
+          providerKey: uploaded.providerKey,
+          storageKey: uploaded.storageKey,
+          bucketName: uploaded.bucketName,
+          assetId: uploaded.assetId,
+        }).catch(() => undefined);
+        throw err;
+      }
+      return {
+        ...uploaded,
+        id: uploaded.assetId,
+        downloadUrl: `/api/v1/workspaces/${workspaceId}/employees/${employeeId}/documents/${uploaded.assetId}/download`,
+      };
     };
+
+    if (idemKey && typeof this.prisma?.$transaction === 'function') {
+      return this.prisma.$transaction(async (tx) => {
+        if (typeof tx.$executeRaw === 'function') {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hr_emp_doc:${workspaceId}`}), hashtext(${`${employeeId}:${idemKey}`}))`;
+        }
+        return runUploadOnce();
+      });
+    }
+
+    return runUploadOnce();
   }
 
   async downloadEmployeeDocument(
@@ -612,21 +701,44 @@ export class EmployeesService {
     if (asset.entityType !== 'EMPLOYEE_DOCUMENT' || asset.entityId !== employeeId || asset.deletedAt) {
       throw new NotFoundException({ code: 'DOCUMENT_NOT_FOUND', message: 'Employee document not found.' });
     }
-    // Metadata is marked first; the object is removed afterwards by the storage adapter.
-    await this.platformStorage.deleteObject({
-      providerKey: asset.providerKey,
-      storageKey: asset.storageKey,
-      bucketName: asset.bucketName,
-      assetId: asset.id,
-    });
-    await this.audit.logEvent({
-      userId: actorId,
-      workspaceId,
-      action: 'employee.document.deleted',
-      resourceType: 'employee',
-      resourceId: employeeId,
-      newValues: { assetId: asset.id },
-    });
-    return { success: true };
+
+    const executeDelete = async () => {
+      await this.platformStorage!.deleteObject({
+        providerKey: asset.providerKey,
+        storageKey: asset.storageKey,
+        bucketName: asset.bucketName,
+        assetId: asset.id,
+      });
+      await this.audit.logEvent({
+        userId: actorId,
+        workspaceId,
+        action: 'employee.document.deleted',
+        resourceType: 'employee',
+        resourceId: employeeId,
+        newValues: { assetId: asset.id },
+      });
+      return { success: true };
+    };
+
+    if (
+      typeof this.prisma?.$transaction === 'function' &&
+      typeof (this.prisma as any)?.storedFileAsset?.findFirst === 'function'
+    ) {
+      return this.prisma.$transaction(async (tx) => {
+        if (typeof tx.$executeRaw === 'function') {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hr_emp_doc_del:${workspaceId}`}), hashtext(${asset.id}))`;
+        }
+        const fresh = await tx.storedFileAsset.findFirst({
+          where: { id: asset.id, workspaceId, entityType: 'EMPLOYEE_DOCUMENT', entityId: employeeId, deletedAt: null },
+          select: { id: true },
+        });
+        if (!fresh) {
+          throw new NotFoundException({ code: 'DOCUMENT_NOT_FOUND', message: 'Employee document not found.' });
+        }
+        return executeDelete();
+      });
+    }
+
+    return executeDelete();
   }
 }

@@ -87,10 +87,11 @@ describe('Task Security Hardening PostgreSQL HTTP E2E', () => {
     const att = await ok(actors.level4Employee.token, 'post', `/tasks/${pubTaskId}/attachments`, {
       originalFileName: 'spec.txt',
       mimeType: 'text/plain',
-      sizeBytes: 128,
-      storageKey: `tasks/${pubTaskId}/spec.txt`,
+      sizeBytes: 12,
+      contentBase64: Buffer.from('spec content').toString('base64'),
     });
 
+    // Fabricated unbacked storageKey in own task path AND foreign workspace storageKey must both be rejected
     const spoofRes = await call(actors.level4Employee.token, 'post', `/tasks/${pubTaskId}/attachments`, {
       originalFileName: 'steal.txt',
       mimeType: 'text/plain',
@@ -105,8 +106,8 @@ describe('Task Security Hardening PostgreSQL HTTP E2E', () => {
     const leadAtt = await ok(actors.level3Lead.token, 'post', `/tasks/${pubTaskId}/attachments`, {
       originalFileName: 'lead-doc.txt',
       mimeType: 'text/plain',
-      sizeBytes: 64,
-      storageKey: `tasks/${pubTaskId}/lead-doc.txt`,
+      sizeBytes: 12,
+      contentBase64: Buffer.from('lead content').toString('base64'),
     });
 
     // Foreign delete without COMMENT_DELETE / ATTACHMENT_DELETE is forbidden
@@ -147,8 +148,8 @@ describe('Task Security Hardening PostgreSQL HTTP E2E', () => {
     const privAtt = await ok(actors.level2Manager.token, 'post', `/tasks/${privTaskId}/attachments`, {
       originalFileName: 'priv.txt',
       mimeType: 'text/plain',
-      sizeBytes: 32,
-      storageKey: `tasks/${privTaskId}/priv.txt`,
+      sizeBytes: 15,
+      contentBase64: Buffer.from('private content').toString('base64'),
     });
 
     expect((await call(actors.level4Employee.token, 'get', `/tasks/${privTaskId}`)).status).toBe(HttpStatus.FORBIDDEN);

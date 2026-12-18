@@ -8,6 +8,7 @@ import { WhatsAppAssistantSettingsService } from './whatsapp-assistant-settings.
 import { WhatsAppAssistantPolicyService } from './whatsapp-assistant-policy.service';
 import { InboundAuthenticity } from './whatsapp-assistant.types';
 import { hmacSha256Matches, secretsMatch } from '../../../common/utils/constant-time.util';
+import { guardedFetch, NetGuardError } from '../core/net-guard';
 
 export interface ParsedInboundEvent {
   providerEventId: string;
@@ -330,24 +331,34 @@ export class WhatsAppInboundService {
     if (!cleanId) throw new ForbiddenException({ code: 'INVALID_MEDIA_ID', message: 'Invalid media ID.' });
     const token = process.env.INTELLIX_ACCESS_TOKEN || '';
     const base = (process.env.INTELLIX_API_URL || 'https://crmapi.intellixapi.com/api/meta').replace(/\/+$/, '');
-    const ver = process.env.INTELLIX_API_VERSION || 'v19.0';
+    const ver = (process.env.INTELLIX_API_VERSION || 'v19.0').replace(/[^A-Za-z0-9._-]/g, '');
     if (!token) throw new ForbiddenException({ code: 'INTELLIX_ACCESS_TOKEN_MISSING', message: 'INTELLIX_ACCESS_TOKEN is not configured.' });
 
-    const metaRes = await fetch(`${base}/${ver}/${cleanId}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!metaRes.ok) throw new ForbiddenException({ code: 'MEDIA_LOOKUP_FAILED', message: `Media lookup failed (${metaRes.status}).` });
-    const meta: any = await metaRes.json();
-    if (!meta?.url) throw new ForbiddenException({ code: 'MEDIA_URL_MISSING', message: 'Media URL not returned by provider.' });
+    try {
+      const metaRes = await guardedFetch(`${base}/${ver}/${cleanId}`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+        timeoutMs: 10000,
+        maxBytes: 256 * 1024,
+      });
+      if (!metaRes.ok) throw new ForbiddenException({ code: 'MEDIA_LOOKUP_FAILED', message: `Media lookup failed (${metaRes.status}).` });
+      const meta: any = await metaRes.json();
+      if (!meta?.url) throw new ForbiddenException({ code: 'MEDIA_URL_MISSING', message: 'Media URL not returned by provider.' });
 
-    const binRes = await fetch(meta.url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!binRes.ok) throw new ForbiddenException({ code: 'MEDIA_DOWNLOAD_FAILED', message: `Media download failed (${binRes.status}).` });
-    const contentType = binRes.headers.get('content-type') || meta.mime_type || 'application/octet-stream';
-    return { buffer: Buffer.from(await binRes.arrayBuffer()), contentType };
+      const binRes = await guardedFetch(String(meta.url), {
+        headers: { Authorization: `Bearer ${token}` },
+        timeoutMs: 20000,
+        maxBytes: 16 * 1024 * 1024,
+      });
+      if (!binRes.ok) throw new ForbiddenException({ code: 'MEDIA_DOWNLOAD_FAILED', message: `Media download failed (${binRes.status}).` });
+      const contentType = binRes.headers.get('content-type') || meta.mime_type || 'application/octet-stream';
+      return { buffer: await binRes.bytes(), contentType };
+    } catch (err) {
+      if (err instanceof ForbiddenException) throw err;
+      if (err instanceof NetGuardError) {
+        throw new ForbiddenException({ code: 'MEDIA_URL_BLOCKED', message: `Media download blocked (${err.code}).` });
+      }
+      throw new ForbiddenException({ code: 'MEDIA_DOWNLOAD_FAILED', message: (err as Error)?.message || 'Media download failed.' });
+    }
   }
 }
 

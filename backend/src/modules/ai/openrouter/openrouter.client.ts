@@ -11,15 +11,49 @@ import {
   parseRetryAfter,
   sanitizeProviderMessage,
 } from '../core/ai-errors';
+import type {
+  AiCapability,
+  AiTranscriptionTransport,
+  AiTransport,
+  KeyCheck,
+  ProviderModelInfo,
+  UnifiedChatRequest,
+  UnifiedChatResult,
+  UnifiedTranscriptionRequest,
+  UnifiedTranscriptionResult,
+} from '../core/ai-provider';
 
 export const OPENROUTER_BASE = (): string =>
   (process.env.OPENROUTER_API_BASE || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
 
-export type ChatContentPart = { type: 'text'; text: string };
-export interface ChatMessage {
-  role: 'system' | 'user' | 'assistant';
-  content: string | ChatContentPart[];
+/** Text, or an image as a validated base64 data URL built by the server (never a user-supplied remote URL). */
+export type ChatContentPart =
+  { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+
+/** A tool call the model asked for; `arguments` is the provider's raw JSON string, validated before use. */
+export interface ChatToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
 }
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | ChatContentPart[];
+  /** Assistant turns that requested tools. */
+  tool_calls?: ChatToolCall[];
+  /** Tool turns: the call this result answers, and the tool's name. */
+  tool_call_id?: string;
+  name?: string;
+}
+
+/** OpenAI-compatible function tool definition (both OpenRouter and Groq document this shape). */
+export interface ChatToolDefinition {
+  type: 'function';
+  function: { name: string; description: string; parameters: unknown };
+}
+export type ChatToolChoice =
+  'auto' | 'none' | 'required' | { type: 'function'; function: { name: string } };
 
 export interface ProviderPreferences {
   order?: string[];
@@ -47,6 +81,9 @@ export interface ChatRequest {
   user?: string;
   /** OpenRouter unified reasoning control: an effort level, or reasoning switched off. */
   reasoning?: { effort: 'low' | 'medium' | 'high' } | { enabled: false };
+  tools?: ChatToolDefinition[];
+  tool_choice?: ChatToolChoice;
+  parallel_tool_calls?: boolean;
 }
 
 export interface ChatResult {
@@ -55,6 +92,8 @@ export interface ChatResult {
   provider: string | null;
   content: string;
   finishReason: string | null;
+  /** Tool calls the model asked for (empty when it answered in text). */
+  toolCalls: ChatToolCall[];
   usage: {
     promptTokens: number;
     completionTokens: number;
@@ -80,6 +119,8 @@ export interface TranscriptionResult {
   text: string;
   language: string | null;
   durationSeconds: number | null;
+  /** verbose_json segments when the routed provider returns them; empty otherwise. */
+  segments: Array<{ start: number; end: number; text: string }>;
   usage: {
     seconds: number | null;
     costUsd: number | null;
@@ -150,10 +191,31 @@ export class OpenRouterClient {
 
   private async request(
     path: string,
-    init: { method: 'GET' | 'POST'; apiKey: string | null; body?: unknown; timeoutMs: number },
+    init: {
+      method: 'GET' | 'POST';
+      apiKey: string | null;
+      body?: unknown;
+      timeoutMs: number;
+      signal?: AbortSignal;
+    },
   ) {
+    if (init.signal?.aborted)
+      throw new ProviderError('AI_CANCELLED', 'The request was cancelled.', {
+        retryable: false,
+        fallbackable: false,
+      });
     const controller = new AbortController();
+    let cancelled = false;
+    const onAbort = () => {
+      cancelled = true;
+      controller.abort();
+    };
+    init.signal?.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), init.timeoutMs);
+    const clearTimer = () => {
+      clearTimeout(timer);
+      init.signal?.removeEventListener('abort', onAbort);
+    };
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.base}${path}`, {
@@ -164,7 +226,13 @@ export class OpenRouterClient {
         redirect: 'error',
       });
     } catch (err) {
-      clearTimeout(timer);
+      clearTimer();
+      if (cancelled)
+        throw new ProviderError('AI_CANCELLED', 'The request was cancelled.', {
+          retryable: false,
+          fallbackable: false,
+          ambiguous: init.method === 'POST',
+        });
       if ((err as Error)?.name === 'AbortError') {
         throw new ProviderError(
           'AI_TIMEOUT',
@@ -172,6 +240,7 @@ export class OpenRouterClient {
           {
             retryable: true,
             fallbackable: true,
+            ambiguous: init.method === 'POST',
           },
         );
       }
@@ -184,7 +253,13 @@ export class OpenRouterClient {
     try {
       text = await res.text();
     } catch (err) {
-      clearTimeout(timer);
+      clearTimer();
+      if (cancelled)
+        throw new ProviderError('AI_CANCELLED', 'The request was cancelled.', {
+          retryable: false,
+          fallbackable: false,
+          ambiguous: true,
+        });
       const timedOut = (err as Error)?.name === 'AbortError';
       throw new ProviderError(
         timedOut ? 'AI_TIMEOUT' : 'AI_NETWORK',
@@ -192,10 +267,11 @@ export class OpenRouterClient {
         {
           retryable: true,
           fallbackable: true,
+          ambiguous: true,
         },
       );
     }
-    clearTimeout(timer);
+    clearTimer();
     // Provider JSON is untrusted and unversioned; every field read from it is narrowed where it is used
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let body: any = null;
@@ -221,12 +297,18 @@ export class OpenRouterClient {
     return { body, headers: res.headers };
   }
 
-  async chat(apiKey: string, req: ChatRequest, timeoutMs: number): Promise<ChatResult> {
+  async chat(
+    apiKey: string,
+    req: ChatRequest,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<ChatResult> {
     const { body } = await this.request('/chat/completions', {
       method: 'POST',
       apiKey,
       body: req,
       timeoutMs,
+      signal,
     });
     // A 200 can still carry an error (for example a provider failure after routing)
     if (body.error) {
@@ -255,7 +337,8 @@ export class OpenRouterClient {
               .map((p: { text?: unknown }) => (typeof p?.text === 'string' ? p.text : ''))
               .join('')
           : '';
-    if (!textContent.trim()) {
+    const toolCalls = parseToolCalls(choice?.message?.tool_calls);
+    if (!textContent.trim() && !toolCalls.length) {
       throw new ProviderError('AI_INVALID_OUTPUT', 'The model returned an empty answer.', {
         retryable: true,
         fallbackable: true,
@@ -268,6 +351,7 @@ export class OpenRouterClient {
       provider: typeof body.provider === 'string' ? body.provider : null,
       content: textContent,
       finishReason: choice?.finish_reason ?? null,
+      toolCalls,
       usage: {
         promptTokens: num(u.prompt_tokens),
         completionTokens: num(u.completion_tokens),
@@ -282,6 +366,7 @@ export class OpenRouterClient {
     apiKey: string,
     req: TranscriptionRequest,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<TranscriptionResult> {
     const payload: Record<string, unknown> = {
       model: req.model,
@@ -297,6 +382,7 @@ export class OpenRouterClient {
       apiKey,
       body: payload,
       timeoutMs,
+      signal,
     });
     if (body.error) {
       const code = Number(body.error.code);
@@ -319,6 +405,21 @@ export class OpenRouterClient {
       text: body.text,
       language: typeof body.language === 'string' ? body.language : null,
       durationSeconds: numOrNull(body.duration) ?? numOrNull(u.seconds),
+      segments: Array.isArray(body.segments)
+        ? body.segments
+            .filter(
+              (x: { start?: unknown; end?: unknown; text?: unknown }) =>
+                typeof x?.text === 'string' &&
+                numOrNull(x.start) !== null &&
+                numOrNull(x.end) !== null,
+            )
+            .slice(0, 2_000)
+            .map((x: { start: number; end: number; text: string }) => ({
+              start: x.start,
+              end: x.end,
+              text: x.text.trim().slice(0, 2_000),
+            }))
+        : [],
       usage: {
         seconds: numOrNull(u.seconds),
         costUsd: numOrNull(u.cost),
@@ -388,4 +489,159 @@ export class OpenRouterClient {
       isFreeTier: typeof d.is_free_tier === 'boolean' ? d.is_free_tier : null,
     };
   }
+}
+
+/**
+ * The OpenRouter transport behind the provider-neutral contract. It produces exactly the request body the engine
+ * sent before the multi-provider refactor (model, messages, temperature, max_completion_tokens, provider
+ * preferences, user, reasoning, response_format), so OpenRouter behaviour is unchanged.
+ */
+export class OpenRouterTransport implements AiTransport, AiTranscriptionTransport {
+  readonly provider = 'OPENROUTER' as const;
+  readonly capabilities: ReadonlySet<AiCapability> = new Set<AiCapability>([
+    'CHAT',
+    'REASONING',
+    'STRUCTURED_JSON',
+    'MODEL_DISCOVERY',
+    'TRANSCRIPTION',
+    'TOOLS',
+    'VISION',
+  ]);
+
+  /** OpenRouter's documented transcription formats (sniffed formats it accepts). */
+  readonly audioFormats: ReadonlySet<string> = new Set([
+    'wav',
+    'mp3',
+    'flac',
+    'm4a',
+    'ogg',
+    'webm',
+    'aac',
+  ]);
+
+  constructor(readonly client: OpenRouterClient) {}
+
+  /** Same JSON body as before the multi-provider refactor (input_audio base64, verbose_json). */
+  async transcribeFile(
+    apiKey: string,
+    req: UnifiedTranscriptionRequest,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<UnifiedTranscriptionResult> {
+    const r = await this.client.transcribe(
+      apiKey,
+      {
+        model: req.model,
+        audioBase64: req.audio.toString('base64'),
+        format: req.format,
+        language: req.language,
+        prompt: req.prompt,
+        provider: req.routing,
+        user: req.user,
+      },
+      timeoutMs,
+      signal,
+    );
+    return {
+      text: r.text,
+      language: r.language,
+      durationSeconds: r.durationSeconds,
+      segments: r.segments,
+      providerRequestId: r.generationId,
+      generationId: r.generationId,
+      usage: r.usage,
+    };
+  }
+
+  static toChatRequest(req: UnifiedChatRequest): ChatRequest {
+    const out: ChatRequest = {
+      model: req.model,
+      messages: req.messages,
+      temperature: req.temperature,
+      max_completion_tokens: req.maxCompletionTokens,
+      provider: req.routing,
+      user: req.user,
+    };
+    if (req.reasoning === 'NONE') out.reasoning = { enabled: false };
+    else if (req.reasoning)
+      out.reasoning = { effort: req.reasoning.toLowerCase() as 'low' | 'medium' | 'high' };
+    if (req.responseFormat) out.response_format = req.responseFormat;
+    if (req.tools?.length) {
+      out.tools = req.tools;
+      if (req.toolChoice) out.tool_choice = req.toolChoice;
+      if (req.parallelToolCalls === false) out.parallel_tool_calls = false;
+    }
+    return out;
+  }
+
+  async chat(
+    apiKey: string,
+    req: UnifiedChatRequest,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<UnifiedChatResult> {
+    const r = await this.client.chat(
+      apiKey,
+      OpenRouterTransport.toChatRequest(req),
+      timeoutMs,
+      signal,
+    );
+    return {
+      providerRequestId: r.generationId,
+      generationId: r.generationId,
+      model: r.model,
+      provider: r.provider,
+      content: r.content,
+      finishReason: r.finishReason,
+      toolCalls: r.toolCalls,
+      usage: { known: true, ...r.usage },
+    };
+  }
+
+  async listModels(apiKey: string | null, timeoutMs = 30_000): Promise<ProviderModelInfo[]> {
+    const rows = await this.client.listModels(apiKey, timeoutMs);
+    return rows.map((m) => ({
+      providerModelId: m.id,
+      name: String(m.name || m.id),
+      active: true,
+      ownedBy: null,
+      contextLength: Number.isFinite(Number(m.context_length)) ? Number(m.context_length) : null,
+      maxCompletionTokens: Number.isFinite(Number(m.top_provider?.max_completion_tokens))
+        ? Number(m.top_provider!.max_completion_tokens)
+        : null,
+    }));
+  }
+
+  async verifyKey(apiKey: string): Promise<KeyCheck> {
+    const info = await this.client.keyInfo(apiKey);
+    return {
+      ok: true,
+      provider: 'OPENROUTER',
+      modelCount: null,
+      detail: info as unknown as Record<string, unknown>,
+    };
+  }
+}
+
+/**
+ * Tool calls from an OpenAI-compatible message. Malformed entries are dropped here and the engine refuses the turn
+ * when nothing usable is left; names and ids are length-bounded, arguments stay a string until validated.
+ */
+export function parseToolCalls(raw: unknown): ChatToolCall[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ChatToolCall[] = [];
+  for (const c of raw.slice(0, 16)) {
+    if (!c || typeof c !== 'object') continue;
+    const call = c as { id?: unknown; function?: { name?: unknown; arguments?: unknown } };
+    const fn = call.function;
+    if (!fn || typeof fn.name !== 'string' || !fn.name) continue;
+    const args =
+      typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments ?? {});
+    out.push({
+      id: typeof call.id === 'string' && call.id ? call.id.slice(0, 100) : `call_${out.length}`,
+      type: 'function',
+      function: { name: fn.name.slice(0, 64), arguments: args.slice(0, 20_000) },
+    });
+  }
+  return out;
 }

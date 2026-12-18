@@ -752,10 +752,44 @@ export function workloadWarnings(
   return out;
 }
 
+/**
+ * Splits AI-chosen assignees into those to keep and those to leave for the person to pick. A member chosen from
+ * a name that several members share (spoken first names: "assign it to Rahul") is not kept unless the
+ * instruction names that member in full; the warning lists every candidate. Nothing is chosen at random.
+ */
+export function resolveAmbiguousAssignees(
+  assigneeIds: string[],
+  members: ReadonlyArray<Pick<CatalogMember, 'id' | 'name' | 'detail'>>,
+  instruction: string,
+): { keep: string[]; warnings: DraftWarning[] } {
+  const text = ` ${instruction.toLowerCase().replace(/\s+/g, ' ')} `;
+  const keep: string[] = [];
+  const warnings: DraftWarning[] = [];
+  for (const id of assigneeIds) {
+    const w = ambiguousMemberWarnings([id], members);
+    const chosen = members.find((m) => m.id === id);
+    const namedInFull =
+      chosen && chosen.name.trim().includes(' ') && text.includes(chosen.name.trim().toLowerCase());
+    if (!w.length || namedInFull) {
+      keep.push(id);
+      continue;
+    }
+    warnings.push(
+      ...w.map((x) => ({
+        ...x,
+        message: `${x.message.replace(/ Check the assignee before creating\.$/, '')} Pick the right person: no one was assigned.`,
+      })),
+    );
+  }
+  return { keep, warnings };
+}
+
 /** Converts the model's answer into drafts that reference real records, with warnings for anything dropped. */
 export function resolveModelOutput(
   output: ModelOutput,
   catalog: DraftCatalog,
+  /** The person's request (typed or transcribed); used to tell ambiguous spoken names from full names. */
+  instruction?: string,
 ): { drafts: ResolvedDraft[]; warnings: DraftWarning[] } {
   const byKey = <T extends { key: string }>(rows: T[]) => new Map(rows.map((r) => [r.key, r]));
   const members = byKey(catalog.members);
@@ -777,7 +811,17 @@ export function resolveModelOutput(
     usedRefs.add(ref);
     const assignable = (key: string | undefined): string | null => {
       const m = key ? members.get(key) : undefined;
-      if (!m) return null;
+      if (!m) {
+        // A key the model made up (or one outside the person's catalog) is never resolved to anyone
+        if (key)
+          warnings.push({
+            field: 'assigneeIds',
+            code: 'UNKNOWN_ASSIGNEE',
+            message: 'A suggested assignee is not a member you can assign, so it was left out.',
+            severity: 'warning',
+          });
+        return null;
+      }
       if (!catalog.canAssign && m.id !== catalog.selfId) {
         warnings.push({
           field: 'assigneeIds',
@@ -789,11 +833,18 @@ export function resolveModelOutput(
       }
       return m.id;
     };
-    const assigneeIds = [
+    const chosenIds = [
       ...new Set((t.assignees || []).map(assignable).filter((x): x is string => Boolean(x))),
     ];
     // Spoken or typed names are often first names only; make the person choose when several members match
-    warnings.push(...ambiguousMemberWarnings(assigneeIds, catalog.members));
+    let assigneeIds = chosenIds;
+    if (instruction !== undefined) {
+      const r = resolveAmbiguousAssignees(chosenIds, catalog.members, instruction);
+      assigneeIds = r.keep;
+      warnings.push(...r.warnings);
+    } else {
+      warnings.push(...ambiguousMemberWarnings(assigneeIds, catalog.members));
+    }
     warnings.push(...workloadWarnings(assigneeIds, catalog.members));
     const labelIds = [
       ...new Set(
@@ -862,6 +913,21 @@ export function resolveModelOutput(
           severity: 'warning',
         });
     }
+    // Projects and departments come only from this person's catalog: anything else is dropped, visibly
+    if (t.project && !projects.get(t.project))
+      warnings.push({
+        field: 'projectId',
+        code: 'PROJECT_NOT_AVAILABLE',
+        message: 'The suggested project is not one you can add tasks to, so no project was set.',
+        severity: 'warning',
+      });
+    if (t.department && !departments.get(t.department))
+      warnings.push({
+        field: 'departmentId',
+        code: 'DEPARTMENT_NOT_AVAILABLE',
+        message: 'The suggested department is not available, so no department was set.',
+        severity: 'warning',
+      });
     const draft: ResolvedDraft = {
       ref,
       title: String(t.title || '')

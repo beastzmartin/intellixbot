@@ -5,6 +5,7 @@ import type {ConfirmedScope} from '../../workspaces/types';
 import {
   AiTaskContextSchema,
   AiTextResultSchema,
+  AskResultSchema,
   AssistResponseSchema,
   CreateTasksResultSchema,
   DraftsResponseSchema,
@@ -15,6 +16,7 @@ import {
   WorkspaceAiOverviewSchema,
   type AiTaskContext,
   type AiTextResult,
+  type AskResult,
   type AssistAction,
   type CreateTasksResult,
   type DraftSection,
@@ -213,5 +215,49 @@ export function runAiTranslate(
     method: 'POST',
     timeout: AI_TIMEOUT_MS,
     body,
+  });
+}
+
+/**
+ * "Ask about my work". The server answers from read-only lookups it runs as the caller, so the answer only
+ * covers what this person may see. Cancelling stops waiting here; the server may still finish (and bill)
+ * the request, which the screen says.
+ */
+export function runWorkspaceAsk(
+  scope: ConfirmedScope,
+  question: string,
+  userCancelSignal?: AbortSignal,
+): Promise<ScopedWriteResult<AskResult>> {
+  return scopedWrite(scope, apiPaths.workspaceAiAsk(scope.workspaceId), AskResultSchema, {
+    method: 'POST',
+    timeout: AI_TIMEOUT_MS,
+    body: {question},
+    userCancelSignal,
+  });
+}
+
+/** Workspace speech-to-text (feature `audio.transcribe`), used by the assistant's voice input. */
+export function transcribeWorkspaceAudio(
+  scope: ConfirmedScope,
+  audio: {base64?: string | null | undefined; uri?: string | null | undefined; fileName: string; mimeType: string},
+  language?: string,
+): Promise<ScopedWriteResult<TranscribeResult>> {
+  const lang = language != null && language !== '' && language !== 'auto' ? language : undefined;
+  if (audio.base64 != null && audio.base64.trim() !== '') {
+    return scopedWrite(scope, apiPaths.workspaceAiTranscribe(scope.workspaceId), TranscribeResultSchema, {
+      method: 'POST',
+      timeout: AI_TIMEOUT_MS,
+      body: {audioBase64: audio.base64, ...(lang != null ? {language: lang} : {})},
+    });
+  }
+  const form = new FormData();
+  form.append('file', {uri: audio.uri ?? '', name: audio.fileName, type: audio.mimeType} as unknown as Blob);
+  if (lang != null) {
+    form.append('language', lang);
+  }
+  return scopedWrite(scope, apiPaths.workspaceAiTranscribeUpload(scope.workspaceId), TranscribeResultSchema, {
+    method: 'POST',
+    timeout: AI_TIMEOUT_MS,
+    body: form,
   });
 }

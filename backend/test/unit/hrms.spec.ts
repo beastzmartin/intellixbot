@@ -356,7 +356,10 @@ describe('HRMS Module Unit Suite', () => {
           }),
         ),
       };
-      const access: any = { assertAccess: jest.fn().mockResolvedValue({}) };
+      const access: any = {
+        assertAccess: jest.fn().mockResolvedValue({ scope: 'TEAM' }),
+        resolveVisibleEmployeeIds: jest.fn().mockResolvedValue(['emp-1']),
+      };
       const audit: any = { log: jest.fn().mockResolvedValue(undefined) };
       const service = new HrmsDocumentsService(prisma, access, audit);
 

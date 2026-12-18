@@ -63,6 +63,7 @@ export class AdjustCompOffLedgerDto {
 
 export class ReverseRetroAdjustmentDto {
   @ApiProperty() @IsString() @MinLength(3) @MaxLength(500) reason!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
 }
 
 export const CONSISTENCY_CATEGORIES = [

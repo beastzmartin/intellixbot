@@ -1,4 +1,29 @@
 import { AudioFormat } from './ai.constants';
+import { AiException } from './ai-errors';
+
+/**
+ * Declared upload types accepted for speech. The declared type is only a first gate: the bytes are identified
+ * again by `sniffAudioFormat`, which decides. Browsers label recordings `audio/webm`, `video/webm` or `audio/mp4`.
+ */
+const AUDIO_UPLOAD_MIME =
+  /^(audio\/(wav|x-wav|wave|vnd\.wave|mpeg|mp3|mp4|m4a|x-m4a|aac|x-aac|flac|x-flac|ogg|opus|webm)|video\/(webm|mp4)|application\/ogg|application\/octet-stream)$/;
+
+export function isAllowedAudioMime(mime: string | null | undefined): boolean {
+  return AUDIO_UPLOAD_MIME.test(
+    String(mime || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase(),
+  );
+}
+
+export function assertAudioUpload(mime: string | null | undefined): void {
+  if (!isAllowedAudioMime(mime))
+    throw new AiException(
+      'AI_UNSUPPORTED_AUDIO',
+      'Upload an audio file (wav, mp3, m4a, ogg, webm, flac).',
+    );
+}
 
 /**
  * Identifies an audio container from its first bytes. The declared MIME type or file name is not trusted:
@@ -34,12 +59,60 @@ export function wavDurationSeconds(buf: Buffer): number | null {
   return null;
 }
 
-/** Whisper takes ISO-639-1 codes. Hinglish and "auto" leave detection to the model. */
+/**
+ * A WAV file the speech models can read: PCM (1), IEEE float (3) or extensible (0xFFFE) with 1–2 channels and a
+ * sane sample rate. Compressed or malformed WAV variants are refused before anything is reserved or uploaded.
+ */
+export function isPcmCompatibleWav(buf: Buffer): boolean {
+  if (sniffAudioFormat(buf) !== 'wav') return false;
+  let offset = 12;
+  while (offset + 8 <= buf.length) {
+    const id = buf.toString('latin1', offset, offset + 4);
+    const size = buf.readUInt32LE(offset + 4);
+    if (id === 'fmt ') {
+      if (offset + 24 > buf.length) return false;
+      const fmt = buf.readUInt16LE(offset + 8);
+      const channels = buf.readUInt16LE(offset + 10);
+      const rate = buf.readUInt32LE(offset + 12);
+      return (
+        [1, 3, 0xfffe].includes(fmt) &&
+        channels >= 1 &&
+        channels <= 2 &&
+        rate >= 8_000 &&
+        rate <= 192_000
+      );
+    }
+    offset += 8 + size + (size % 2);
+  }
+  return false;
+}
+
+/**
+ * Whisper takes ISO-639-1 codes. Hinglish, "mixed" and "auto" leave detection to the model (Hinglish gets a
+ * romanised style prompt instead). Language names people use are mapped; unknown values are dropped, never sent.
+ */
+const LANGUAGE_NAMES: Record<string, string> = {
+  english: 'en',
+  hindi: 'hi',
+  bengali: 'bn',
+  bangla: 'bn',
+  assamese: 'as',
+  asamiya: 'as',
+  marathi: 'mr',
+  tamil: 'ta',
+  telugu: 'te',
+  gujarati: 'gu',
+  kannada: 'kn',
+  malayalam: 'ml',
+  punjabi: 'pa',
+  urdu: 'ur',
+  nepali: 'ne',
+};
+
 export function whisperLanguage(language?: string | null): string | undefined {
   if (!language) return undefined;
   const l = language.trim().toLowerCase();
   if (l === 'auto' || l === 'hinglish' || l === 'mixed') return undefined;
-  if (l === 'english') return 'en';
-  if (l === 'hindi') return 'hi';
+  if (LANGUAGE_NAMES[l]) return LANGUAGE_NAMES[l];
   return /^[a-z]{2}$/.test(l) ? l : undefined;
 }

@@ -7,6 +7,7 @@ import { parseJson } from '../core/catalog';
 import { MeteringService } from '../core/metering.service';
 import { PlatformActor, PlatformAuditService } from '../core/platform-audit.service';
 import { referenceKey } from './pricing';
+import { inspectAndValidateUpload, normalizeMimeType } from '../../integrations/file-security.util';
 
 export const METHOD_TYPES = ['UPI', 'QR_CODE', 'BANK_TRANSFER', 'OTHER'] as const;
 export type MethodType = (typeof METHOD_TYPES)[number];
@@ -117,13 +118,41 @@ export class ManualPaymentsService {
 
   async uploadQr(actor: PlatformActor, id: string, file: ProofFile | undefined, reason: string) {
     if (!file?.buffer?.length) throw new BadRequestException({ code: 'FILE_REQUIRED', message: 'Choose a QR code image.' });
-    if (!QR_TYPES.has(file.mimetype) || file.size > 2 * 1024 * 1024) {
+    const actualBytes = file.buffer.byteLength;
+    const normMime = normalizeMimeType(file.mimetype);
+    if (!QR_TYPES.has(normMime) || actualBytes > 2 * 1024 * 1024) {
       throw new BadRequestException({ code: 'INVALID_QR_IMAGE', message: 'Upload a PNG, JPEG or WebP image up to 2 MB.' });
+    }
+    let inspected;
+    try {
+      inspected = inspectAndValidateUpload({
+        originalFileName: file.originalname || 'qr.png',
+        mimeType: normMime,
+        buffer: file.buffer,
+        maxBytes: 2 * 1024 * 1024,
+        requireImage: true,
+      });
+    } catch {
+      throw new BadRequestException({ code: 'INVALID_QR_IMAGE', message: 'Upload a valid PNG, JPEG or WebP image up to 2 MB.' });
     }
     const m = await this.prisma.paymentMethodConfig.findUnique({ where: { id } });
     if (!m) throw new NotFoundException({ code: 'METHOD_NOT_FOUND', message: 'Payment method not found.' });
-    const stored = await this.storage.uploadFile({ ownerUserId: actor.userId as string, entityType: 'PAYMENT_QR', entityId: id, originalFileName: file.originalname, mimeType: file.mimetype, buffer: file.buffer, isPrivate: true });
-    const row = await this.prisma.paymentMethodConfig.update({ where: { id }, data: { qrAssetId: stored.assetId, ...(m.type === 'QR_CODE' ? { isActive: true } : {}) } });
+    const stored = await this.storage.uploadFile({
+      ownerUserId: actor.userId as string,
+      entityType: 'PAYMENT_QR',
+      entityId: id,
+      originalFileName: inspected.cleanFileName,
+      mimeType: inspected.verifiedMimeType,
+      buffer: inspected.buffer,
+      isPrivate: true,
+    });
+    let row: PaymentMethodConfig;
+    try {
+      row = await this.prisma.paymentMethodConfig.update({ where: { id }, data: { qrAssetId: stored.assetId, ...(m.type === 'QR_CODE' ? { isActive: true } : {}) } });
+    } catch (err) {
+      await this.storage.deleteObject({ providerKey: stored.providerKey, storageKey: stored.storageKey, bucketName: stored.bucketName, assetId: stored.assetId }).catch(() => undefined);
+      throw err;
+    }
     await this.audit.log(actor, { action: 'billing.method.qr_uploaded', targetType: 'payment_method', targetId: id, updated: { assetId: stored.assetId }, reason });
     return this.methodView(row);
   }
@@ -166,15 +195,38 @@ export class ManualPaymentsService {
     if (Number.isNaN(paidAt.getTime()) || paidAt.getTime() > Date.now() + 5 * 60_000 || paidAt < new Date(p.createdAt.getTime() - 86_400_000)) {
       throw new BadRequestException({ code: 'INVALID_PAID_AT', message: 'Enter the date you paid. It cannot be before the order or in the future.' });
     }
+    let validatedProof: { buffer: Buffer; mimeType: string; originalFileName: string } | undefined;
     if (file) {
-      if (!PROOF_TYPES.has(file.mimetype)) throw new BadRequestException({ code: 'INVALID_PROOF', message: 'Upload a screenshot (PNG, JPEG, WebP) or a PDF.' });
-      if (file.size > PROOF_MAX) throw new BadRequestException({ code: 'PROOF_TOO_LARGE', message: 'The proof file can be at most 10 MB.' });
+      if (!file.buffer?.byteLength) {
+        throw new BadRequestException({ code: 'INVALID_PROOF', message: 'Upload a screenshot (PNG, JPEG, WebP) or a PDF.' });
+      }
+      if (!PROOF_TYPES.has(normalizeMimeType(file.mimetype))) {
+        throw new BadRequestException({ code: 'INVALID_PROOF', message: 'Upload a screenshot (PNG, JPEG, WebP) or a PDF.' });
+      }
+      if (file.buffer.byteLength > PROOF_MAX) {
+        throw new BadRequestException({ code: 'PROOF_TOO_LARGE', message: 'The proof file can be at most 10 MB.' });
+      }
+      try {
+        const checked = inspectAndValidateUpload({
+          originalFileName: file.originalname || 'proof.png',
+          mimeType: file.mimetype,
+          buffer: file.buffer,
+          maxBytes: PROOF_MAX,
+        });
+        validatedProof = {
+          buffer: checked.buffer,
+          mimeType: checked.verifiedMimeType,
+          originalFileName: checked.cleanFileName,
+        };
+      } catch {
+        throw new BadRequestException({ code: 'INVALID_PROOF', message: 'Upload a valid screenshot (PNG, JPEG, WebP) or PDF.' });
+      }
     }
     if (await this.prisma.manualPaymentSubmission.findFirst({ where: { referenceKey: key, status: { in: ['SUBMITTED', 'APPROVED'] } } })) {
       throw new ConflictException({ code: 'DUPLICATE_REFERENCE', message: 'This transaction reference was already submitted. Each payment can be used once.' });
     }
-    const proof = file
-      ? await this.storage.uploadFile({ workspaceId, ownerUserId: userId, entityType: 'PAYMENT_PROOF', entityId: paymentId, originalFileName: file.originalname, mimeType: file.mimetype, buffer: file.buffer, isPrivate: true })
+    const proof = validatedProof
+      ? await this.storage.uploadFile({ workspaceId, ownerUserId: userId, entityType: 'PAYMENT_PROOF', entityId: paymentId, originalFileName: validatedProof.originalFileName, mimeType: validatedProof.mimeType, buffer: validatedProof.buffer, isPrivate: true })
       : null;
     let row: ManualPaymentSubmission;
     try {

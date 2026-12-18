@@ -157,4 +157,55 @@ describe('PHX-035 — Authenticated HR CSV/XLSX Download Client & UI Regression'
     assert.match(hrApiSrc, /downloadAttendanceImportTemplate[\s\S]*apiDownloadBlob\(/);
     assert.match(hrApiSrc, /downloadImportBatchErrors[\s\S]*apiDownloadBlob\(/);
   });
+
+  it('rejects HTML or JSON error payloads returned with HTTP 200 and sanitizes path traversal filenames', async () => {
+    const htmlFetch: typeof fetch = async () =>
+      new Response('<!DOCTYPE html><html><body>Login required</body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    const c1 = loadWebClientModule(htmlFetch);
+    await assert.rejects(
+      () => c1.apiDownloadBlob('/workspaces/ws-1/attendance/adjustments/export'),
+      (err: any) => err?.code === 'INVALID_BINARY_RESPONSE',
+    );
+
+    const sneakyJsonInCsvFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ code: 'SESSION_EXPIRED', message: 'Reauth required' }), {
+        status: 200,
+        headers: { 'content-type': 'text/plain' },
+      });
+    const c2 = loadWebClientModule(sneakyJsonInCsvFetch);
+    await assert.rejects(
+      () => c2.apiDownloadBlob('/workspaces/ws-1/attendance/adjustments/export'),
+      (err: any) => err?.code === 'SESSION_EXPIRED',
+    );
+
+    const traversalFetch: typeof fetch = async () =>
+      new Response('entryId\ne1\n', {
+        status: 200,
+        headers: {
+          'content-type': 'text/csv; charset=utf-8',
+          'content-disposition': 'attachment; filename="../../etc/../../ledger<bad>.csv"',
+        },
+      });
+    const c3 = loadWebClientModule(traversalFetch);
+    const res = await c3.apiDownloadBlob('/workspaces/ws-1/attendance/adjustments/export');
+    assert.equal(res.filename, 'ledger_bad_.csv');
+  });
+
+  it('discards stale workspace downloads when workspace epoch changes mid-flight (BROWSER-09)', async () => {
+    const client = loadWebClientModule(async () => {
+      client.setClientWorkspaceEpoch(2);
+      return new Response('entryId\nstale\n', {
+        status: 200,
+        headers: { 'content-type': 'text/csv' },
+      });
+    });
+    client.setClientWorkspaceEpoch(1);
+    await assert.rejects(
+      () => client.apiDownloadBlob('/workspaces/ws-a/attendance/adjustments/export'),
+      (err: any) => client.isRequestAborted(err),
+    );
+  });
 });

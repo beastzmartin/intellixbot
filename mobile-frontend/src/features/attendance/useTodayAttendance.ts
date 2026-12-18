@@ -12,6 +12,7 @@ import {getInstallId} from '../../api/installId';
 import type {QueryState} from '../../api/scoped';
 import {addDays, dayKeyInTimeZone, toDayKey} from '../../components/dates';
 import {
+  generateUuidV4,
   outboxQueue,
   type AttendancePunchOutboxMutation,
   type AttendancePunchPayload,
@@ -48,6 +49,7 @@ export interface TodayAttendance {
   readonly busy: 'in' | 'out' | 'break-start' | 'break-end' | null;
   readonly notice: {readonly kind: 'success' | 'info' | 'error'; readonly text: string} | null;
   readonly queuedOfflineCount: number;
+  readonly authRequiredOfflineCount: number;
   readonly rejectedOfflineCount: number;
   readonly conflictCount: number;
   readonly expiredOfflineCount: number;
@@ -78,7 +80,7 @@ export interface TodayAttendance {
 }
 
 function makeClientKey(prefix: string): string {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}-${generateUuidV4()}`;
 }
 
 export interface UseTodayAttendanceOptions {
@@ -200,7 +202,7 @@ export function useTodayAttendance(
             return;
           }
           const activeQueuedCount = offlinePunches.filter(
-            p => p.status === 'queued' || p.status === 'syncing',
+            p => p.status === 'queued' || p.status === 'syncing' || p.status === 'auth_required',
           ).length;
           if (maxOfflineBatchSize != null && activeQueuedCount >= maxOfflineBatchSize) {
             setNotice({
@@ -209,25 +211,33 @@ export function useTodayAttendance(
             });
             return;
           }
-          await outboxQueue.enqueueAttendancePunch(scope, {
-            eventType,
-            occurredAt,
-            clientEventId,
-            workMode: opts?.workMode,
-            notes: opts?.notes,
-            latitude: opts?.latitude,
-            longitude: opts?.longitude,
-            accuracyMeters: opts?.accuracyMeters,
-            isMocked: opts?.isMocked,
-            clientRecordedAt: occurredAt,
-            qrToken: opts?.qrToken,
-            selfieAssetId: opts?.selfieAssetId,
-            captureChallengeId: opts?.captureChallengeId,
-            accessibilityFallback: opts?.accessibilityFallback,
-            accessibilityReason: opts?.accessibilityReason,
-            deviceId,
-            platform: clientPlatform,
-          }, {idempotencyKey});
+          try {
+            await outboxQueue.enqueueAttendancePunch(scope, {
+              eventType,
+              occurredAt,
+              clientEventId,
+              workMode: opts?.workMode,
+              notes: opts?.notes,
+              latitude: opts?.latitude,
+              longitude: opts?.longitude,
+              accuracyMeters: opts?.accuracyMeters,
+              isMocked: opts?.isMocked,
+              clientRecordedAt: occurredAt,
+              qrToken: opts?.qrToken,
+              selfieAssetId: opts?.selfieAssetId,
+              captureChallengeId: opts?.captureChallengeId,
+              accessibilityFallback: opts?.accessibilityFallback,
+              accessibilityReason: opts?.accessibilityReason,
+              deviceId,
+              platform: clientPlatform,
+            }, {idempotencyKey});
+          } catch {
+            setNotice({
+              kind: 'error',
+              text: 'Unable to save attendance punch to device storage. Free storage space and try again.',
+            });
+            return;
+          }
           setNotice({
             kind: 'info',
             text:
@@ -271,29 +281,47 @@ export function useTodayAttendance(
             query.refresh();
             return;
           }
-          await outboxQueue.enqueueAttendancePunch(
-            scope,
-            {
-              eventType,
-              occurredAt,
-              clientEventId,
-              workMode: opts?.workMode,
-              notes: opts?.notes,
-              latitude: opts?.latitude,
-              longitude: opts?.longitude,
-              accuracyMeters: opts?.accuracyMeters,
-              isMocked: opts?.isMocked,
-              clientRecordedAt: occurredAt,
-              qrToken: opts?.qrToken,
-              selfieAssetId: opts?.selfieAssetId,
-              captureChallengeId: opts?.captureChallengeId,
-              accessibilityFallback: opts?.accessibilityFallback,
-              accessibilityReason: opts?.accessibilityReason,
-              deviceId,
-              platform: clientPlatform,
-            },
-            {idempotencyKey},
-          );
+          const activeQueuedCount = offlinePunches.filter(
+            p => p.status === 'queued' || p.status === 'syncing' || p.status === 'auth_required',
+          ).length;
+          if (maxOfflineBatchSize != null && activeQueuedCount >= maxOfflineBatchSize) {
+            setNotice({
+              kind: 'error',
+              text: `Connection lost and offline queue reached platform cap (${maxOfflineBatchSize}). Sync existing punches before recording more.`,
+            });
+            return;
+          }
+          try {
+            await outboxQueue.enqueueAttendancePunch(
+              scope,
+              {
+                eventType,
+                occurredAt,
+                clientEventId,
+                workMode: opts?.workMode,
+                notes: opts?.notes,
+                latitude: opts?.latitude,
+                longitude: opts?.longitude,
+                accuracyMeters: opts?.accuracyMeters,
+                isMocked: opts?.isMocked,
+                clientRecordedAt: occurredAt,
+                qrToken: opts?.qrToken,
+                selfieAssetId: opts?.selfieAssetId,
+                captureChallengeId: opts?.captureChallengeId,
+                accessibilityFallback: opts?.accessibilityFallback,
+                accessibilityReason: opts?.accessibilityReason,
+                deviceId,
+                platform: clientPlatform,
+              },
+              {idempotencyKey},
+            );
+          } catch {
+            setNotice({
+              kind: 'error',
+              text: 'Connection lost and device storage failed to persist this punch. Retry when storage is available.',
+            });
+            return;
+          }
           setNotice({
             kind: 'error',
             text: 'Connection lost during punch. Queued offline to prevent duplicates.',
@@ -356,21 +384,39 @@ export function useTodayAttendance(
             setNotice({kind: 'error', text: 'Offline break punches are disabled by policy.'});
             return;
           }
+          const activeQueuedCount = offlinePunches.filter(
+            p => p.status === 'queued' || p.status === 'syncing' || p.status === 'auth_required',
+          ).length;
+          if (maxOfflineBatchSize != null && activeQueuedCount >= maxOfflineBatchSize) {
+            setNotice({
+              kind: 'error',
+              text: `Offline queue reached platform cap of ${maxOfflineBatchSize} events. Sync before queuing more.`,
+            });
+            return;
+          }
           const installId = await getInstallId().catch(() => undefined);
-          await outboxQueue.enqueueAttendancePunch(
-            scope,
-            {
-              eventType,
-              occurredAt,
-              clientEventId,
-              workMode: opts?.workMode,
-              breakCategory: opts?.breakCategory,
-              clientRecordedAt: occurredAt,
-              deviceId: installId,
-              platform: clientPlatform,
-            },
-            {idempotencyKey},
-          );
+          try {
+            await outboxQueue.enqueueAttendancePunch(
+              scope,
+              {
+                eventType,
+                occurredAt,
+                clientEventId,
+                workMode: opts?.workMode,
+                breakCategory: opts?.breakCategory,
+                clientRecordedAt: occurredAt,
+                deviceId: installId,
+                platform: clientPlatform,
+              },
+              {idempotencyKey},
+            );
+          } catch {
+            setNotice({
+              kind: 'error',
+              text: 'Unable to persist break punch to device storage.',
+            });
+            return;
+          }
           if (action === 'start') {
             setOptimisticBreakStartedAt(occurredAt);
             setForceBreakEnded(false);
@@ -401,21 +447,39 @@ export function useTodayAttendance(
           return;
         }
         if (res.result.isNetworkError && opts?.allowOffline !== false) {
+          const activeQueuedCount = offlinePunches.filter(
+            p => p.status === 'queued' || p.status === 'syncing' || p.status === 'auth_required',
+          ).length;
+          if (maxOfflineBatchSize != null && activeQueuedCount >= maxOfflineBatchSize) {
+            setNotice({
+              kind: 'error',
+              text: `Connection lost and offline queue reached platform cap (${maxOfflineBatchSize}).`,
+            });
+            return;
+          }
           const installId = await getInstallId().catch(() => undefined);
-          await outboxQueue.enqueueAttendancePunch(
-            scope,
-            {
-              eventType,
-              occurredAt,
-              clientEventId,
-              workMode: opts?.workMode,
-              breakCategory: opts?.breakCategory,
-              clientRecordedAt: occurredAt,
-              deviceId: installId,
-              platform: clientPlatform,
-            },
-            {idempotencyKey},
-          );
+          try {
+            await outboxQueue.enqueueAttendancePunch(
+              scope,
+              {
+                eventType,
+                occurredAt,
+                clientEventId,
+                workMode: opts?.workMode,
+                breakCategory: opts?.breakCategory,
+                clientRecordedAt: occurredAt,
+                deviceId: installId,
+                platform: clientPlatform,
+              },
+              {idempotencyKey},
+            );
+          } catch {
+            setNotice({
+              kind: 'error',
+              text: 'Connection lost and device storage failed to persist this break action.',
+            });
+            return;
+          }
           setNotice({
             kind: 'error',
             text: 'Connection lost. Break action queued offline.',
@@ -432,13 +496,18 @@ export function useTodayAttendance(
         setBusy(null);
       }
     },
-    [online, scope, query, actionDisabledReason],
+    [online, scope, query, actionDisabledReason, maxOfflineBatchSize, offlinePunches],
   );
 
   const retryOfflinePunch = useCallback(
     async (localMutationId: string) => {
-      await outboxQueue.updateStatus(localMutationId, 'queued', {lastError: undefined, conflictCode: undefined});
-      await offlineSyncEngine.flushScope(scope);
+      await outboxQueue.updateStatus(localMutationId, 'queued', {
+        lastError: undefined,
+        conflictCode: undefined,
+        retryCount: 0,
+        nextRetryAt: undefined,
+      });
+      await offlineSyncEngine.flushScope(scope, {ignoreBackoff: true});
       query.refresh();
     },
     [scope, query],
@@ -449,16 +518,21 @@ export function useTodayAttendance(
   }, []);
 
   const syncNow = useCallback(async () => {
-    await offlineSyncEngine.flushScope(scope);
+    await offlineSyncEngine.flushScope(scope, {ignoreBackoff: true});
     query.refresh();
   }, [scope, query]);
 
   const queuedOfflineCount = offlinePunches.filter(p => p.status === 'queued' || p.status === 'syncing').length;
+  const authRequiredOfflineCount = offlinePunches.filter(p => p.status === 'auth_required').length;
   const conflictCount = offlinePunches.filter(p => p.status === 'conflict').length;
   const expiredOfflineCount = offlinePunches.filter(p => p.status === 'expired').length;
   const rejectedOfflineCount = offlinePunches.filter(p => p.status === 'failed').length;
   const latestFailure = offlinePunches.find(
-    p => p.status === 'failed' || p.status === 'conflict' || p.status === 'expired',
+    p =>
+      p.status === 'auth_required' ||
+      p.status === 'failed' ||
+      p.status === 'conflict' ||
+      p.status === 'expired',
   );
   const offlineFailureMessage = latestFailure?.lastError ?? null;
 
@@ -517,6 +591,7 @@ export function useTodayAttendance(
     busy,
     notice,
     queuedOfflineCount,
+    authRequiredOfflineCount,
     rejectedOfflineCount,
     conflictCount,
     expiredOfflineCount,

@@ -10,6 +10,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { dec, decToNum, roundDec } from '../../../common/utils/decimal.util';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
@@ -21,7 +22,12 @@ import { NotificationEngineService } from '../../notifications/services/notifica
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
-import { buildConditionalApprovalDefinition, formatDateKeyInTz } from '../../hrms/domain/workforce-calculator';
+import {
+  buildConditionalApprovalDefinition,
+  formatDateKeyInTz,
+  localDateTimeInTzToUtc,
+  resolveTimeZone,
+} from '../../hrms/domain/workforce-calculator';
 import {
   deriveAttendanceLiveState,
   EffectiveAttendancePolicy,
@@ -491,9 +497,11 @@ export class AttendanceService {
     if (typeof (this.prisma as any).$transaction === 'function') {
       return this.prisma.$transaction(async (rawTx: any) => {
         if (typeof rawTx?.$executeRawUnsafe === 'function') {
-          await rawTx
-            .$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))`, `att:${workspaceId}:${employeeId}`)
-            .catch(() => null);
+          await rawTx.$executeRawUnsafe(
+            `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`,
+            `att:${workspaceId}`,
+            employeeId,
+          );
         }
         const hasModels = Boolean(rawTx && typeof rawTx.attendanceRecord?.findUnique === 'function');
         const db = (hasModels ? rawTx : this.prisma) as PrismaService;
@@ -535,13 +543,18 @@ export class AttendanceService {
     idempotencyKey?: string,
     db: PrismaService = this.prisma,
     employeeId?: string,
+    expected?: {
+      eventType?: string;
+      workMode?: string;
+      clientEventId?: string | null;
+      occurredAt?: Date;
+      maxOccurredAtSkewMs?: number;
+    },
   ) {
     if (!idempotencyKey || !(db as any).attendancePunchEvent?.findUnique) return null;
-    const existingEvt = await (db as any).attendancePunchEvent
-      .findUnique({
-        where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey } },
-      })
-      .catch(() => null);
+    const existingEvt = await (db as any).attendancePunchEvent.findUnique({
+      where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey } },
+    });
     if (!existingEvt) return null;
     if (employeeId && existingEvt.employeeId && existingEvt.employeeId !== employeeId) {
       // Keys are unique per workspace: somebody else's punch is neither returned nor counted as this person's duplicate
@@ -549,6 +562,41 @@ export class AttendanceService {
         code: 'IDEMPOTENCY_KEY_REUSED',
         message: 'This punch identifier was already used by someone else. Record the punch again.',
       });
+    }
+    if (expected?.eventType && existingEvt.eventType && existingEvt.eventType !== expected.eventType) {
+      throw new ConflictException({
+        code: 'IDEMPOTENCY_CONFLICT',
+        message: `This punch identifier was already used for a ${existingEvt.eventType} operation.`,
+      });
+    }
+    if (
+      expected?.clientEventId &&
+      existingEvt.clientEventId &&
+      existingEvt.clientEventId !== expected.clientEventId
+    ) {
+      throw new ConflictException({
+        code: 'IDEMPOTENCY_CONFLICT',
+        message: 'This punch identifier is already bound to a different client event.',
+      });
+    }
+    if (
+      expected?.workMode &&
+      existingEvt.workMode &&
+      existingEvt.workMode.toUpperCase() !== expected.workMode.toUpperCase()
+    ) {
+      throw new ConflictException({
+        code: 'IDEMPOTENCY_CONFLICT',
+        message: 'This punch identifier was already used with a different work mode.',
+      });
+    }
+    if (expected?.occurredAt && Number.isFinite(expected.occurredAt.getTime()) && existingEvt.occurredAt) {
+      const skew = Math.abs(new Date(existingEvt.occurredAt).getTime() - expected.occurredAt.getTime());
+      if (skew > (expected.maxOccurredAtSkewMs ?? 120_000)) {
+        throw new ConflictException({
+          code: 'IDEMPOTENCY_CONFLICT',
+          message: 'This punch identifier was already recorded with a conflicting timestamp.',
+        });
+      }
     }
     if (existingEvt.attendanceRecordId) {
       const rec = await db.attendanceRecord.findUnique({
@@ -930,7 +978,7 @@ export class AttendanceService {
     return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
   }
 
-  private async getWorkspaceTodayDateUtc(workspaceId: string): Promise<{ dateUtc: Date; dateKey: string }> {
+  private async getWorkspaceTodayDateUtc(workspaceId: string): Promise<{ dateUtc: Date; dateKey: string; timezone: string }> {
     let tz = 'UTC';
     try {
       const ws = await this.prisma.workspace.findUnique({
@@ -941,11 +989,13 @@ export class AttendanceService {
     } catch {
       tz = this.devStore?.workspaces.get(workspaceId)?.timezone || 'UTC';
     }
-    const boundaries = resolveWorkspaceTimeBoundaries(tz);
+    const resolvedTz = resolveTimeZone(tz);
+    const boundaries = resolveWorkspaceTimeBoundaries(resolvedTz);
     const [y, m, d] = boundaries.todayKey.split('-').map((n) => parseInt(n, 10));
     return {
       dateUtc: new Date(Date.UTC(y, m - 1, d)),
       dateKey: boundaries.todayKey,
+      timezone: resolvedTz,
     };
   }
 
@@ -963,37 +1013,79 @@ export class AttendanceService {
     throw new BadRequestException({ code: 'TARGET_REQUIRED', message: 'Either employeeId or userId is required.' });
   }
 
+  private assertActiveEmployeeProfile(emp: any) {
+    const statusUpper = String(emp?.status || 'ACTIVE').toUpperCase();
+    if (
+      !emp ||
+      emp.deletedAt ||
+      emp.archivedAt ||
+      ['SUSPENDED', 'TERMINATED', 'RESIGNED', 'DEACTIVATED', 'INACTIVE', 'EXITED'].includes(statusUpper)
+    ) {
+      throw new ForbiddenException({
+        code: 'EMPLOYEE_INACTIVE',
+        message: 'Employee profile is inactive or suspended and cannot record attendance.',
+      });
+    }
+  }
+
   async ensureEmployeeRecord(workspaceId: string, userId: string) {
+    const hasMembershipRepo = typeof (this.prisma as any).workspaceMembership?.findUnique === 'function';
+    const membership = hasMembershipRepo
+      ? await this.prisma.workspaceMembership.findUnique({
+          where: { workspaceId_userId: { workspaceId, userId } },
+        })
+      : null;
+
+    if (membership && membership.status !== 'ACTIVE') {
+      throw new ForbiddenException({
+        code: 'MEMBERSHIP_INACTIVE',
+        message: 'Your workspace membership is suspended or inactive.',
+      });
+    }
+
     let emp = await this.prisma.employee.findUnique({
       where: { workspaceId_userId: { workspaceId, userId } },
     });
-    if (!emp) {
-      const user = await this.prisma.user.findUnique({
-        where: { id: userId },
-        select: { displayName: true, email: true, phoneNumber: true, avatarUrl: true },
-      });
-      const membership = await this.prisma.workspaceMembership.findUnique({
-        where: { workspaceId_userId: { workspaceId, userId } },
-      });
-      const code = await this.employeesService.generateUniqueEmployeeCode(workspaceId);
-      emp = await this.prisma.employee.create({
-        data: {
-          workspaceId,
-          userId,
-          membershipId: membership?.id,
-          departmentId: membership?.departmentId ?? null,
-          designation: membership?.designation ?? null,
-          reportingManagerId: membership?.reportingManagerId ?? null,
-          employmentType: membership?.employmentType || 'FULL_TIME',
-          employeeCode: code,
-          fullName: user?.displayName || 'Workspace Member',
-          email: user?.email,
-          phoneNumber: user?.phoneNumber,
-          avatarUrl: user?.avatarUrl,
-          status: 'ACTIVE',
-        },
-      });
+    if (emp) {
+      this.assertActiveEmployeeProfile(emp);
+      return emp;
     }
+
+    if (hasMembershipRepo && !membership) {
+      const ws =
+        typeof (this.prisma as any).workspace?.findUnique === 'function'
+          ? await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { ownerId: true, status: true } })
+          : null;
+      if (!ws || ws.ownerId !== userId || ['SUSPENDED', 'DELETED', 'ARCHIVED'].includes(String(ws.status || '').toUpperCase())) {
+        throw new ForbiddenException({
+          code: 'MEMBERSHIP_INACTIVE',
+          message: 'Active workspace membership is required to record attendance.',
+        });
+      }
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { displayName: true, email: true, phoneNumber: true, avatarUrl: true },
+    });
+    const code = await this.employeesService.generateUniqueEmployeeCode(workspaceId);
+    emp = await this.prisma.employee.create({
+      data: {
+        workspaceId,
+        userId,
+        membershipId: membership?.id,
+        departmentId: membership?.departmentId ?? null,
+        designation: membership?.designation ?? null,
+        reportingManagerId: membership?.reportingManagerId ?? null,
+        employmentType: membership?.employmentType || 'FULL_TIME',
+        employeeCode: code,
+        fullName: user?.displayName || 'Workspace Member',
+        email: user?.email,
+        phoneNumber: user?.phoneNumber,
+        avatarUrl: user?.avatarUrl,
+        status: 'ACTIVE',
+      },
+    });
     return emp;
   }
 
@@ -1305,20 +1397,6 @@ export class AttendanceService {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
 
-    const idemHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, undefined, emp.id);
-    if (idemHit?.record) {
-      return idemHit.record;
-    }
-
-    const now = new Date();
-    const { dateKey, dateUtc, shift } = await this.reconciliation.resolveOperationalDateKeyForEmployee(
-      workspaceId,
-      emp,
-      now,
-      'CHECK_IN',
-    );
-    const policy = await this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, emp, dateUtc);
-
     const rawModeInput = (dto.workMode || (dto.isWfh ? 'REMOTE' : undefined) || emp.workMode || 'ON_SITE').toUpperCase();
     const requestedMode = rawModeInput === 'WFH' ? 'REMOTE' : rawModeInput;
     if (!(VALID_WORK_MODES as readonly string[]).includes(requestedMode)) {
@@ -1328,26 +1406,19 @@ export class AttendanceService {
         workMode: requestedMode,
       });
     }
-    if (policy.allowedWorkModes?.length && !policy.allowedWorkModes.includes(requestedMode)) {
-      throw new ForbiddenException({
-        code: 'WORK_MODE_DISABLED',
-        message: `Work mode ${requestedMode} is disabled by your workspace attendance policy.`,
-        workMode: requestedMode,
-      });
-    }
-    if (requestedMode === 'REMOTE' && !policy.allowRemoteCheckIn) {
-      throw new ForbiddenException({
-        code: 'REMOTE_CHECKIN_DISABLED',
-        message: 'Remote check-in is disabled by your effective workspace attendance policy.',
-        workMode: requestedMode,
-      });
-    }
-    if ((dto.isWfh || rawModeInput === 'WFH') && !policy.allowWfh) {
-      throw new ForbiddenException({
-        code: 'WFH_CHECKIN_DISABLED',
-        message: 'Work from home check-in is disabled by your effective workspace attendance policy.',
-        workMode: requestedMode,
-      });
+
+    const explicitModeForIdem = dto.workMode
+      ? requestedMode
+      : dto.isWfh
+        ? 'REMOTE'
+        : undefined;
+    const idemHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, undefined, emp.id, {
+      eventType: 'CHECK_IN',
+      workMode: explicitModeForIdem,
+      clientEventId: dto.clientEventId,
+    });
+    if (idemHit?.record) {
+      return idemHit.record;
     }
 
     let qrVerifiedMeta: { terminalId: string; branchId: string | null; terminalName: string; terminalCode: string; locationId: string | null; nonce: string; exp: number } | null = null;
@@ -1364,113 +1435,153 @@ export class AttendanceService {
         const consumed = await this.channels.verifyAndConsumeQrToken(workspaceId, emp.id, dto.qrToken, 'CHECK_IN');
         qrVerifiedMeta = { ...consumed, exp: Math.floor(Date.now() / 1000) + 60 };
       }
-    } else if (policy.qrVerificationMode === 'REQUIRED_ON_SITE' && requestedMode === 'ON_SITE') {
-      throw new ForbiddenException({
-        code: 'QR_VERIFICATION_REQUIRED',
-        message: 'On-site check-in requires scanning a valid office QR code.',
-        workMode: requestedMode,
-      });
     }
-
-    const useAccessibilityFallback = Boolean(dto.accessibilityFallback && policy.selfieAllowAccessibilityFallback !== false);
-    let selfieMeta: { id: string; duplicateChecksumDetected?: boolean; captureChallengeId?: string | null; livenessStatus?: string; accessibilityFallback?: boolean } | null = null;
-    if (dto.selfieAssetId && this.channels) {
-      selfieMeta = await (this.channels as any).verifySelfieOwnership(workspaceId, actorId, dto.selfieAssetId, {
-        idempotencyKey: dto.idempotencyKey,
-        requireUnused: true,
-        requireChallenge: Boolean(policy.selfieChallengeRequired),
-      });
-    } else if (
-      !useAccessibilityFallback &&
-      (policy.selfieVerificationMode === 'REQUIRED_ALL' ||
-        (policy.selfieVerificationMode === 'REQUIRED_ON_SITE' && requestedMode === 'ON_SITE'))
-    ) {
-      throw new ForbiddenException({
-        code: 'SELFIE_VERIFICATION_REQUIRED',
-        message: 'Your attendance policy requires selfie verification before checking in.',
-        workMode: requestedMode,
-      });
-    }
-
-    const hasLatInput = dto.latitude !== undefined && dto.latitude !== null;
-    const hasLngInput = dto.longitude !== undefined && dto.longitude !== null;
-    const clientChannel = this.resolveClientChannel(reqCtx);
-    const method = (
-      dto.method ||
-      (qrVerifiedMeta ? 'QR' : dto.selfieAssetId ? 'SELFIE' : hasLatInput && hasLngInput ? 'GPS' : clientChannel || 'WEB')
-    ).toUpperCase();
-    const wsSettings = await this.assertMethodAllowed(workspaceId, method, {
-      hasCoords: hasLatInput || hasLngInput,
-      hasQr: Boolean(dto.qrToken || qrVerifiedMeta),
-      hasSelfie: Boolean(dto.selfieAssetId || useAccessibilityFallback),
-      clientChannel,
-    });
-
-    const capture = await this.evaluateCaptureCoordinates({
-      workspaceId,
-      actorId,
-      workMode: requestedMode,
-      policy,
-      wsSettings,
-      method,
-      hasQr: Boolean(qrVerifiedMeta),
-      hasSelfie: Boolean(dto.selfieAssetId || useAccessibilityFallback),
-      phase: 'CHECK_IN',
-      latitude: dto.latitude,
-      longitude: dto.longitude,
-      accuracyMeters: dto.accuracyMeters,
-      clientRecordedAt: dto.clientRecordedAt,
-      isMocked: dto.isMocked,
-      employeeId: emp.id,
-      departmentId: emp.departmentId ?? null,
-      occurredAt: now,
-    });
-
-    const orch = await this.runPunchVerificationAndRisk({
-      workspaceId,
-      emp,
-      actorId,
-      policy,
-      phase: 'CHECK_IN',
-      workMode: requestedMode,
-      method,
-      occurredAt: now,
-      capture,
-      qrVerifiedMeta,
-      selfieMeta,
-      accessibilityFallback: useAccessibilityFallback,
-      shiftRequiredMethods: shift.requiredMethods ?? null,
-      dto,
-      reqCtx,
-      isOffline: false,
-    });
-    if (!orch.ok) {
-      throw new ForbiddenException({
-        code: orch.verCheck.code,
-        message: orch.verCheck.message,
-        workMode: requestedMode,
-        missingFactors: orch.verCheck.missingFactors,
-        verificationResults: orch.verCheck.results,
-      });
-    }
-    if (orch.verCheck.flags.length) {
-      capture.effectiveFlags = [capture.effectiveFlags, ...orch.verCheck.flags].filter(Boolean).join(',');
-    }
-
-    const verificationStatus = orch.verificationStatus;
-    const { netRes, devRes, risk, queueCategory } = orch;
 
     const txOutcome = await this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
-      const innerIdem = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb, emp.id);
+      // Sample authoritative server clock inside the employee lock so serialized transactions remain strictly monotonic
+      const now = new Date();
+      const innerIdem = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb, emp.id, {
+        eventType: 'CHECK_IN',
+        workMode: explicitModeForIdem,
+        clientEventId: dto.clientEventId,
+      });
       if (innerIdem?.record) {
-        return { replayed: true, record: innerIdem.record };
+        return { replayed: true as const, record: innerIdem.record };
       }
+
+      const { dateKey, dateUtc, shift } = await this.reconciliation.resolveOperationalDateKeyForEmployee(
+        workspaceId,
+        emp,
+        now,
+        'CHECK_IN',
+        txClient,
+      );
+      const policy = await this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, emp, dateUtc, undefined, txClient);
+
+      if (policy.allowedWorkModes?.length && !policy.allowedWorkModes.includes(requestedMode)) {
+        throw new ForbiddenException({
+          code: 'WORK_MODE_DISABLED',
+          message: `Work mode ${requestedMode} is disabled by your workspace attendance policy.`,
+          workMode: requestedMode,
+        });
+      }
+      if (requestedMode === 'REMOTE' && !policy.allowRemoteCheckIn) {
+        throw new ForbiddenException({
+          code: 'REMOTE_CHECKIN_DISABLED',
+          message: 'Remote check-in is disabled by your effective workspace attendance policy.',
+          workMode: requestedMode,
+        });
+      }
+      if ((dto.isWfh || rawModeInput === 'WFH') && !policy.allowWfh) {
+        throw new ForbiddenException({
+          code: 'WFH_CHECKIN_DISABLED',
+          message: 'Work from home check-in is disabled by your effective workspace attendance policy.',
+          workMode: requestedMode,
+        });
+      }
+      if (!dto.qrToken && policy.qrVerificationMode === 'REQUIRED_ON_SITE' && requestedMode === 'ON_SITE') {
+        throw new ForbiddenException({
+          code: 'QR_VERIFICATION_REQUIRED',
+          message: 'On-site check-in requires scanning a valid office QR code.',
+          workMode: requestedMode,
+        });
+      }
+
+      const useAccessibilityFallback = Boolean(dto.accessibilityFallback && policy.selfieAllowAccessibilityFallback !== false);
+      let selfieMeta: { id: string; duplicateChecksumDetected?: boolean; captureChallengeId?: string | null; livenessStatus?: string; accessibilityFallback?: boolean } | null = null;
+      if (dto.selfieAssetId && this.channels) {
+        selfieMeta = await (this.channels as any).verifySelfieOwnership(workspaceId, actorId, dto.selfieAssetId, {
+          idempotencyKey: dto.idempotencyKey,
+          requireUnused: true,
+          requireChallenge: Boolean(policy.selfieChallengeRequired),
+        });
+      } else if (
+        !useAccessibilityFallback &&
+        (policy.selfieVerificationMode === 'REQUIRED_ALL' ||
+          (policy.selfieVerificationMode === 'REQUIRED_ON_SITE' && requestedMode === 'ON_SITE'))
+      ) {
+        throw new ForbiddenException({
+          code: 'SELFIE_VERIFICATION_REQUIRED',
+          message: 'Your attendance policy requires selfie verification before checking in.',
+          workMode: requestedMode,
+        });
+      }
+
+      const hasLatInput = dto.latitude !== undefined && dto.latitude !== null;
+      const hasLngInput = dto.longitude !== undefined && dto.longitude !== null;
+      const clientChannel = this.resolveClientChannel(reqCtx);
+      const method = (
+        dto.method ||
+        (qrVerifiedMeta ? 'QR' : dto.selfieAssetId ? 'SELFIE' : hasLatInput && hasLngInput ? 'GPS' : clientChannel || 'WEB')
+      ).toUpperCase();
+      const wsSettings = await this.assertMethodAllowed(workspaceId, method, {
+        hasCoords: hasLatInput || hasLngInput,
+        hasQr: Boolean(dto.qrToken || qrVerifiedMeta),
+        hasSelfie: Boolean(dto.selfieAssetId || useAccessibilityFallback),
+        clientChannel,
+      });
+
+      const capture = await this.evaluateCaptureCoordinates({
+        workspaceId,
+        actorId,
+        workMode: requestedMode,
+        policy,
+        wsSettings,
+        method,
+        hasQr: Boolean(qrVerifiedMeta),
+        hasSelfie: Boolean(dto.selfieAssetId || useAccessibilityFallback),
+        phase: 'CHECK_IN',
+        latitude: dto.latitude,
+        longitude: dto.longitude,
+        accuracyMeters: dto.accuracyMeters,
+        clientRecordedAt: dto.clientRecordedAt,
+        isMocked: dto.isMocked,
+        employeeId: emp.id,
+        departmentId: emp.departmentId ?? null,
+        occurredAt: now,
+      });
+
+      const orch = await this.runPunchVerificationAndRisk({
+        workspaceId,
+        emp,
+        actorId,
+        policy,
+        phase: 'CHECK_IN',
+        workMode: requestedMode,
+        method,
+        occurredAt: now,
+        capture,
+        qrVerifiedMeta,
+        selfieMeta,
+        accessibilityFallback: useAccessibilityFallback,
+        shiftRequiredMethods: shift.requiredMethods ?? null,
+        dto,
+        reqCtx,
+        isOffline: false,
+      });
+      if (!orch.ok) {
+        throw new ForbiddenException({
+          code: orch.verCheck.code,
+          message: orch.verCheck.message,
+          workMode: requestedMode,
+          missingFactors: orch.verCheck.missingFactors,
+          verificationResults: orch.verCheck.results,
+        });
+      }
+      if (orch.verCheck.flags.length) {
+        capture.effectiveFlags = [capture.effectiveFlags, ...orch.verCheck.flags].filter(Boolean).join(',');
+      }
+
+      const verificationStatus = orch.verificationStatus;
+      const { netRes, devRes, risk, queueCategory } = orch;
 
       const existing = await txDb.attendanceRecord.findUnique({
         where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: dateUtc } },
-        include: { sessions: { orderBy: { startedAt: 'asc' } } },
+        include: { shift: true, sessions: { orderBy: { startedAt: 'asc' } } },
       });
-      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dateKey, txClient);
+      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dateKey, txClient, {
+        employeeId: emp.id,
+      });
 
       if (existing?.payrollLockedAt || (existing as any)?.periodLockedAt || lockedPeriod) {
         throw new ConflictException({
@@ -1553,6 +1664,7 @@ export class AttendanceService {
             rawSource: 'TRACKER',
             source: 'TRACKER',
             shiftId: shift.id,
+            shiftVersion: shift.shiftVersion ?? null,
             selfieAssetId: dto.selfieAssetId || null,
             qrVerified: Boolean(qrVerifiedMeta),
             verificationStatus,
@@ -1803,7 +1915,7 @@ export class AttendanceService {
         );
       }
 
-      return { replayed: false, record: this.withLiveState(rec, policy) };
+      return { replayed: false as const, record: this.withLiveState(rec, policy), dateKey, requestedMode, method };
     });
 
     if (txOutcome.replayed) {
@@ -1817,12 +1929,12 @@ export class AttendanceService {
       resourceType: 'attendance_record',
       resourceId: txOutcome.record.id,
       newValues: {
-        dateKey,
+        dateKey: txOutcome.dateKey,
         status: txOutcome.record.status,
         lateMinutes: txOutcome.record.lateMinutes,
         discrepancyCode: txOutcome.record.discrepancyCode,
-        workMode: requestedMode,
-        method,
+        workMode: txOutcome.requestedMode,
+        method: txOutcome.method,
         qrVerified: Boolean(qrVerifiedMeta),
       },
     });
@@ -1834,7 +1946,10 @@ export class AttendanceService {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
 
-    const idemHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, undefined, emp.id);
+    const idemHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, undefined, emp.id, {
+      eventType: 'CHECK_OUT',
+      clientEventId: dto.clientEventId,
+    });
     if (idemHit?.record) {
       return idemHit.record;
     }
@@ -1862,14 +1977,6 @@ export class AttendanceService {
       });
     }
 
-    const now = new Date();
-    const { dateKey, dateUtc } = await this.reconciliation.resolveOperationalDateKeyForEmployee(
-      workspaceId,
-      emp,
-      now,
-      'CHECK_OUT',
-    );
-
     const hasLatInput = dto.latitude !== undefined && dto.latitude !== null;
     const hasLngInput = dto.longitude !== undefined && dto.longitude !== null;
     const clientChannel = this.resolveClientChannel(reqCtx);
@@ -1885,14 +1992,27 @@ export class AttendanceService {
     });
 
     const txResult = await this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
-      const innerIdem = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb, emp.id);
+      // Sample authoritative server clock inside the employee lock so checkout stays monotonic with check-in
+      const now = new Date();
+      const innerIdem = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb, emp.id, {
+        eventType: 'CHECK_OUT',
+        clientEventId: dto.clientEventId,
+      });
       if (innerIdem?.record) {
         return { replayed: true as const, record: innerIdem.record };
       }
 
+      const { dateKey, dateUtc } = await this.reconciliation.resolveOperationalDateKeyForEmployee(
+        workspaceId,
+        emp,
+        now,
+        'CHECK_OUT',
+        txClient,
+      );
+
       let existing: any = await txDb.attendanceRecord.findUnique({
         where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: dateUtc } },
-        include: { sessions: { orderBy: { startedAt: 'asc' } } },
+        include: { shift: true, sessions: { orderBy: { startedAt: 'asc' } } },
       });
       let resolvedKey = dateKey;
 
@@ -1907,7 +2027,7 @@ export class AttendanceService {
         if (openSessionRow && now.getTime() - openSessionRow.startedAt.getTime() < 24 * 3600_000) {
           const openRec = await txDb.attendanceRecord.findUnique({
             where: { id: openSessionRow.attendanceRecordId },
-            include: { sessions: { orderBy: { startedAt: 'asc' } } },
+            include: { shift: true, sessions: { orderBy: { startedAt: 'asc' } } },
           });
           if (openRec) {
             existing = openRec;
@@ -1921,7 +2041,7 @@ export class AttendanceService {
               checkInAt: { not: null },
               checkOutAt: null,
             },
-            include: { sessions: { orderBy: { startedAt: 'asc' } } },
+            include: { shift: true, sessions: { orderBy: { startedAt: 'asc' } } },
             orderBy: { date: 'desc' },
           });
           if (latestOpen && now.getTime() - latestOpen.checkInAt!.getTime() < 24 * 3600_000) {
@@ -1939,7 +2059,23 @@ export class AttendanceService {
         });
       }
 
-      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, resolvedKey, txClient);
+      const openWorkStartMs = (existing.sessions || [])
+        .filter((s: any) => s.sessionType !== 'BREAK' && !s.endedAt && s.startedAt)
+        .map((s: any) => new Date(s.startedAt).getTime());
+      const minAllowedOutMs = Math.max(
+        existing.checkInAt ? new Date(existing.checkInAt).getTime() : 0,
+        ...(openWorkStartMs.length ? openWorkStartMs : [0]),
+      );
+      if (minAllowedOutMs > 0 && now.getTime() < minAllowedOutMs) {
+        throw new ConflictException({
+          code: 'CHECKOUT_BEFORE_CHECKIN',
+          message: 'Check-out timestamp precedes the active check-in time.',
+        });
+      }
+
+      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, resolvedKey, txClient, {
+        employeeId: emp.id,
+      });
       if (existing.payrollLockedAt || (existing as any).periodLockedAt || lockedPeriod) {
         throw new ConflictException({
           code: existing.payrollLockedAt ? 'PAYROLL_PERIOD_LOCKED' : 'ATTENDANCE_PERIOD_LOCKED',
@@ -2345,12 +2481,7 @@ export class AttendanceService {
   ) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
-    if (dto.idempotencyKey) {
-      const hit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, undefined, emp.id);
-      if (hit?.record) return hit.record;
-    }
 
-    const now = new Date();
     const targetUpper = String(dto.targetMode || '').toUpperCase();
     const modeMap: Record<string, { workMode: string; sessionType: string }> = {
       OFFICE: { workMode: 'ON_SITE', sessionType: 'WORK' },
@@ -2368,14 +2499,27 @@ export class AttendanceService {
       });
     }
 
-    const op = await this.reconciliation.resolveOperationalDateKeyForEmployee(workspaceId, emp, now, 'CHECK_OUT');
+    if (dto.idempotencyKey) {
+      const hit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, undefined, emp.id, {
+        eventType: 'WORK_MODE_SWITCH',
+        workMode: resolvedTarget.workMode,
+      });
+      if (hit?.record) return hit.record;
+    }
+
     const wsSettings = await this.reconciliation.getAttendanceSettings(workspaceId).catch(() => null);
 
     const txRes = await this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
+      const now = new Date();
       if (dto.idempotencyKey) {
-        const innerHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb, emp.id);
+        const innerHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb, emp.id, {
+          eventType: 'WORK_MODE_SWITCH',
+          workMode: resolvedTarget.workMode,
+        });
         if (innerHit?.record) return { replayed: true as const, record: innerHit.record };
       }
+
+      const op = await this.reconciliation.resolveOperationalDateKeyForEmployee(workspaceId, emp, now, 'CHECK_OUT', txClient);
 
       let existing: any = await txDb.attendanceRecord.findUnique({
         where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: op.dateUtc } },
@@ -2404,7 +2548,9 @@ export class AttendanceService {
         });
       }
 
-      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, resolvedKey, txClient);
+      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, resolvedKey, txClient, {
+        employeeId: emp.id,
+      });
       if (existing.payrollLockedAt || (existing as any).periodLockedAt || lockedPeriod) {
         throw new ConflictException({
           code: existing.payrollLockedAt ? 'PAYROLL_PERIOD_LOCKED' : 'ATTENDANCE_PERIOD_LOCKED',
@@ -2628,11 +2774,13 @@ export class AttendanceService {
       clientChannel: this.resolveClientChannel(reqCtx) || (method.toUpperCase() === 'MOBILE' ? 'MOBILE' : 'WEB'),
     });
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
-    const now = new Date();
 
     return this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
+      const now = new Date();
       if (idempotencyKey) {
-        const hit = await this.findIdempotentPunchRecord(workspaceId, idempotencyKey, txDb, emp.id);
+        const hit = await this.findIdempotentPunchRecord(workspaceId, idempotencyKey, txDb, emp.id, {
+          eventType: 'BREAK_START',
+        });
         if (hit?.event?.attendanceRecordId) {
           const existingSess = await txDb.attendanceSession.findFirst({
             where: { workspaceId, idempotencyKey },
@@ -2682,6 +2830,17 @@ export class AttendanceService {
       }
       if (!record || !isOpenWorkRecord(record)) {
         throw new BadRequestException({ code: 'NO_ACTIVE_CHECKIN', message: 'Check in first before starting a break.' });
+      }
+
+      const resolvedBreakKey = record.date ? record.date.toISOString().slice(0, 10) : dateKey;
+      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, resolvedBreakKey, txClient, {
+        employeeId: emp.id,
+      });
+      if (record.payrollLockedAt || (record as any).periodLockedAt || lockedPeriod) {
+        throw new ConflictException({
+          code: record.payrollLockedAt ? 'PAYROLL_PERIOD_LOCKED' : 'ATTENDANCE_PERIOD_LOCKED',
+          message: 'Attendance for this date is locked by a closed attendance/payroll period.',
+        });
       }
 
       const activeBreak = await txDb.attendanceSession.findFirst({
@@ -2794,16 +2953,30 @@ export class AttendanceService {
       clientChannel: this.resolveClientChannel(reqCtx) || (method.toUpperCase() === 'MOBILE' ? 'MOBILE' : 'WEB'),
     });
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
-    const now = new Date();
 
     return this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
+      const now = new Date();
       if (idempotencyKey) {
-        const hit = await this.findIdempotentPunchRecord(workspaceId, idempotencyKey, txDb, emp.id);
+        const hit = await this.findIdempotentPunchRecord(workspaceId, idempotencyKey, txDb, emp.id, {
+          eventType: 'BREAK_END',
+        });
         if (hit?.event?.attendanceRecordId) {
-          const ended = await txDb.attendanceSession.findFirst({
-            where: { workspaceId, attendanceRecordId: hit.event.attendanceRecordId, sessionType: 'BREAK', endedAt: { not: null } },
-            orderBy: { endedAt: 'desc' },
-          });
+          const endedExact = hit.event.occurredAt
+            ? await txDb.attendanceSession.findFirst({
+                where: {
+                  workspaceId,
+                  attendanceRecordId: hit.event.attendanceRecordId,
+                  sessionType: 'BREAK',
+                  endedAt: hit.event.occurredAt,
+                },
+              })
+            : null;
+          const ended =
+            endedExact ||
+            (await txDb.attendanceSession.findFirst({
+              where: { workspaceId, attendanceRecordId: hit.event.attendanceRecordId, sessionType: 'BREAK', endedAt: { not: null } },
+              orderBy: { endedAt: 'desc' },
+            }));
           if (ended) return { ...ended, liveState: hit.record?.liveState ?? 'WORKING' };
         }
       }
@@ -2815,13 +2988,32 @@ export class AttendanceService {
         throw new BadRequestException({ code: 'NO_ACTIVE_BREAK', message: 'No active break session found.' });
       }
 
+      if (now.getTime() < new Date(activeBreak.startedAt).getTime()) {
+        throw new ConflictException({
+          code: 'BREAK_END_BEFORE_START',
+          message: 'Break end timestamp precedes break start time.',
+        });
+      }
+
+      const record = await txDb.attendanceRecord.findUnique({ where: { id: activeBreak.attendanceRecordId } });
+      if (record) {
+        const dk = record.date.toISOString().slice(0, 10);
+        const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dk, txClient, {
+          employeeId: emp.id,
+        });
+        if (record.payrollLockedAt || (record as any).periodLockedAt || lockedPeriod) {
+          throw new ConflictException({
+            code: record.payrollLockedAt ? 'PAYROLL_PERIOD_LOCKED' : 'ATTENDANCE_PERIOD_LOCKED',
+            message: 'Attendance for this date is locked by a closed attendance/payroll period.',
+          });
+        }
+      }
+
       const durationMinutes = Math.max(1, Math.round((now.getTime() - activeBreak.startedAt.getTime()) / 60_000));
       const closed = await txDb.attendanceSession.update({
         where: { id: activeBreak.id },
         data: { endedAt: now, durationMinutes },
       });
-
-      const record = await txDb.attendanceRecord.findUnique({ where: { id: activeBreak.attendanceRecordId } });
       if (record) {
         const dk = record.date.toISOString().slice(0, 10);
         await this.appendPunchEvent(
@@ -2951,7 +3143,9 @@ export class AttendanceService {
       const checkInDate = checkInInput ?? existing?.checkInAt ?? null;
       const checkOutDate = checkOutInput ?? existing?.checkOutAt ?? null;
 
-      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dateKey, txClient);
+      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dateKey, txClient, {
+        employeeId: employee.id,
+      });
       if (existing?.payrollLockedAt || (existing as any)?.periodLockedAt || lockedPeriod) {
         const lockRes = await this.reconciliation.recalculateEmployeeDay(workspaceId, employee.id, dateKey, {
           actorId,
@@ -3101,17 +3295,35 @@ export class AttendanceService {
       }
     }
 
-    const updated = await this.prisma.attendanceRecord.update({
-      where: { id: recordId },
-      data: {
-        approvedById: actorId,
-        approvedAt: new Date(),
-        verificationReviewedById: actorId,
-        verificationReviewedAt: new Date(),
-        ...(record.verificationStatus === 'FLAGGED' || record.verificationStatus === 'REVIEW_REQUIRED' || record.verificationStatus === 'PENDING'
-          ? { verificationStatus: 'VERIFIED' }
-          : {}),
-      },
+    const updated = await this.runWithEmployeeLock(workspaceId, record.employeeId, async (txDb, txClient) => {
+      const fresh = await txDb.attendanceRecord.findFirst({
+        where: { id: recordId, workspaceId },
+      });
+      if (!fresh) throw new NotFoundException('Attendance record not found.');
+
+      const dk = fresh.date.toISOString().slice(0, 10);
+      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dk, txClient, {
+        employeeId: fresh.employeeId,
+      });
+      if (fresh.payrollLockedAt || (fresh as any).periodLockedAt || lockedPeriod) {
+        throw new ConflictException({
+          code: fresh.payrollLockedAt ? 'PAYROLL_PERIOD_LOCKED' : 'ATTENDANCE_PERIOD_LOCKED',
+          message: 'Cannot approve attendance in a locked attendance or payroll period.',
+        });
+      }
+
+      return txDb.attendanceRecord.update({
+        where: { id: recordId },
+        data: {
+          approvedById: actorId,
+          approvedAt: new Date(),
+          verificationReviewedById: actorId,
+          verificationReviewedAt: new Date(),
+          ...(fresh.verificationStatus === 'FLAGGED' || fresh.verificationStatus === 'REVIEW_REQUIRED' || fresh.verificationStatus === 'PENDING'
+            ? { verificationStatus: 'VERIFIED' }
+            : {}),
+        },
+      });
     });
 
     await this.audit.logEvent({
@@ -3208,7 +3420,9 @@ export class AttendanceService {
     const resolvedRecord = await this.runWithEmployeeLock(workspaceId, record.employeeId, async (txDb, txClient) => {
       const fresh = await txDb.attendanceRecord.findUnique({ where: { id: record.id } });
       if (!fresh) throw new NotFoundException('Attendance record not found.');
-      const discLockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, discDateKey, txClient);
+      const discLockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, discDateKey, txClient, {
+        employeeId: fresh.employeeId,
+      });
       const discLocked = Boolean(fresh.payrollLockedAt || (fresh as any).periodLockedAt || discLockedPeriod);
 
       if (discLocked) {
@@ -3445,6 +3659,17 @@ export class AttendanceService {
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
     }
+    if (typeof (this.prisma as any).workspaceDataRetentionSetting?.findUnique === 'function') {
+      const hold = await this.prisma.workspaceDataRetentionSetting
+        .findUnique({ where: { workspaceId }, select: { legalHold: true } })
+        .catch(() => null);
+      if (hold?.legalHold) {
+        throw new ConflictException({
+          code: 'LEGAL_HOLD_ACTIVE',
+          message: 'Workspace data retention is paused under an active legal hold. Nothing was purged.',
+        });
+      }
+    }
     const settings = await this.reconciliation.getAttendanceSettings(workspaceId);
     const retentionDays = settings.locationPolicy.retentionDays;
     if (!Number.isFinite(retentionDays) || retentionDays < 1) {
@@ -3452,17 +3677,69 @@ export class AttendanceService {
     }
     const now = new Date();
     const cutoff = new Date(now.getTime() - retentionDays * 86_400_000);
+    const openReviews =
+      typeof (this.prisma as any).attendanceVerificationReview?.findMany === 'function'
+        ? await this.prisma.attendanceVerificationReview
+            .findMany({
+              where: { workspaceId, status: { in: ['PENDING', 'MORE_EVIDENCE_REQUESTED', 'APPEALED'] } },
+              select: { attendanceRecordId: true },
+            })
+            .catch(() => [])
+        : [];
+    const heldRecordIds = [...new Set(openReviews.map((r: any) => r.attendanceRecordId).filter(Boolean))];
+    const openAttRequests =
+      typeof (this.prisma as any).hrmsWorkforceRequest?.findMany === 'function'
+        ? await (this.prisma as any).hrmsWorkforceRequest
+            .findMany({
+              where: {
+                workspaceId,
+                requestType: { startsWith: 'ATTENDANCE_' },
+                status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] },
+                targetDate: { not: null },
+              },
+              select: { employeeId: true, targetDate: true },
+            })
+            .catch(() => [])
+        : [];
+    if (openAttRequests.length && typeof (this.prisma as any).attendanceRecord?.findMany === 'function') {
+      const matchingAtt = await this.prisma.attendanceRecord
+        .findMany({
+          where: {
+            workspaceId,
+            OR: openAttRequests.map((req: any) => ({
+              employeeId: req.employeeId,
+              date: req.targetDate,
+            })),
+          },
+          select: { id: true },
+        })
+        .catch(() => []);
+      for (const rec of matchingAtt) {
+        if (!heldRecordIds.includes(rec.id)) heldRecordIds.push(rec.id);
+      }
+    }
     const [punchRes, stampRes] = await Promise.all([
       (this.prisma as any).attendancePunchEvent?.updateMany
         ? (this.prisma as any).attendancePunchEvent
           .updateMany({
-            where: { workspaceId, occurredAt: { lt: cutoff }, locationPurgedAt: null, locationData: { not: Prisma.JsonNull } },
+            where: {
+              workspaceId,
+              occurredAt: { lt: cutoff },
+              locationPurgedAt: null,
+              locationData: { not: Prisma.JsonNull },
+              ...(heldRecordIds.length ? { NOT: { attendanceRecordId: { in: heldRecordIds } } } : {}),
+            },
             data: { locationData: Prisma.JsonNull, locationPurgedAt: now },
           })
           .catch(() => ({ count: 0 }))
         : Promise.resolve({ count: 0 }),
       this.prisma.locationAttendanceStamp.updateMany({
-        where: { workspaceId, recordedAt: { lt: cutoff }, coordinatesPurgedAt: null },
+        where: {
+          workspaceId,
+          recordedAt: { lt: cutoff },
+          coordinatesPurgedAt: null,
+          ...(heldRecordIds.length ? { attendanceRecordId: { notIn: heldRecordIds } } : {}),
+        },
         data: { latitude: null, longitude: null, accuracyMeters: null, coordinatesPurgedAt: now },
       }),
     ]);
@@ -3581,24 +3858,6 @@ export class AttendanceService {
         });
       }
     }
-    if (regPolicy.maxRegularizationRequestsPerMonth != null && isSelfSubmission) {
-      const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
-      const usedThisMonth = await this.prisma.hrmsWorkforceRequest.count({
-        where: {
-          workspaceId,
-          employeeId: emp.id,
-          requestType: 'ATTENDANCE_REGULARIZATION',
-          status: { in: ['PENDING', 'APPROVED'] },
-          createdAt: { gte: monthStart },
-        },
-      });
-      if (usedThisMonth >= regPolicy.maxRegularizationRequestsPerMonth) {
-        throw new ConflictException({
-          code: 'REGULARIZATION_MONTHLY_QUOTA_EXCEEDED',
-          message: `Monthly regularization limit (${regPolicy.maxRegularizationRequestsPerMonth}) reached under your attendance policy.`,
-        });
-      }
-    }
     if (regPolicy.regularizationRequireEvidence && !dto.attachmentAssetId && !dto.proofUrl) {
       throw new BadRequestException({
         code: 'REGULARIZATION_EVIDENCE_REQUIRED',
@@ -3607,86 +3866,165 @@ export class AttendanceService {
     }
 
     const requestedCategory = (dto.correctionCategory || 'GENERAL').trim().toUpperCase();
-    const day = await this.prisma.attendanceRecord.findUnique({
-      where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: targetDate } },
-      include: { sessions: { orderBy: { startedAt: 'asc' } } },
-    });
-    if (day && this.withLiveState(day).liveState === 'MISSING_PUNCH') {
-      // Approving a request without the time would close the day with a number nobody stated
-      const missing = !day.checkInAt && !dto.requestedCheckInAt ? 'CHECK_IN' : !day.checkOutAt && !dto.requestedCheckOutAt ? 'CHECK_OUT' : null;
-      if (missing) {
-        throw new BadRequestException({
-          code: 'PUNCH_TIME_REQUIRED',
-          message: `Enter the missing ${missing === 'CHECK_IN' ? 'check-in' : 'check-out'} time for ${targetDateKey}.`,
-          missing,
-        });
-      }
-    }
-    const existingPendingCorrections = await this.prisma.hrmsWorkforceRequest.findMany({
-      where: {
-        workspaceId,
-        employeeId: emp.id,
-        requestType: 'ATTENDANCE_REGULARIZATION',
-        status: 'PENDING',
-        targetDate,
-      },
-      select: { id: true, payload: true },
-    });
-    const hasDuplicateIssue = existingPendingCorrections.some((existingReq) => {
-      const existingCategory = String((existingReq.payload as any)?.correctionCategory || 'GENERAL')
-        .trim()
-        .toUpperCase();
-      return (
-        existingCategory === requestedCategory ||
-        existingCategory === 'GENERAL' ||
-        requestedCategory === 'GENERAL'
-      );
-    });
-    if (hasDuplicateIssue) {
-      throw new ConflictException({
-        code: 'DUPLICATE_CORRECTION_REQUEST',
-        message: `An unresolved regularization request already exists for ${targetDateKey}.`,
-      });
-    }
-
+    const trimmedIdempotencyKey = dto.idempotencyKey?.trim() || null;
+    const requestedWorkMode = dto.workMode || emp.workMode || 'ON_SITE';
     const previewSnapshot = await this.reconciliation
       .previewEmployeeDay(workspaceId, emp.id, targetDateKey, {
         overrideCheckInAt: dto.requestedCheckInAt ? new Date(dto.requestedCheckInAt) : undefined,
         overrideCheckOutAt: dto.requestedCheckOutAt ? new Date(dto.requestedCheckOutAt) : undefined,
-        overrideWorkMode: dto.workMode || emp.workMode || 'ON_SITE',
+        overrideWorkMode: requestedWorkMode,
         regularized: true,
       })
       .catch(() => null);
     const mcCfg = (regPolicy as any)?.makerChecker || {};
 
-    const row = await (this.prisma.hrmsWorkforceRequest as any).create({
-      data: {
-        workspaceId,
-        employeeId: emp.id,
-        userId: emp.userId || actorId,
-        requestType: 'ATTENDANCE_REGULARIZATION',
-        title: dto.title?.trim() || `Attendance Regularization (${targetDateKey})`,
-        targetDate,
-        workMode: dto.workMode || emp.workMode || 'ON_SITE',
-        beforeSnapshot: previewSnapshot?.diff?.before || null,
-        afterSnapshot: previewSnapshot?.diff?.after || null,
-        snapshotHash: previewSnapshot?.existingSnapshotHash || computeAttendanceStateHash(null),
-        evidenceUrls: dto.proofUrl ? [dto.proofUrl] : [],
-        attachmentAssetId: dto.attachmentAssetId || null,
-        slaDueAt: new Date(Date.now() + Number(mcCfg.slaDeadlineHours ?? 48) * 3600_000),
-        payload: {
-          checkInAt: dto.requestedCheckInAt || null,
-          checkOutAt: dto.requestedCheckOutAt || null,
+    const txResult = await this.runWithEmployeeLock(workspaceId, emp.id, async (txDb) => {
+      if (trimmedIdempotencyKey) {
+        const recentReqs = await txDb.hrmsWorkforceRequest.findMany({
+          where: {
+            workspaceId,
+            employeeId: emp.id,
+            requestType: 'ATTENDANCE_REGULARIZATION',
+            status: { notIn: ['CANCELLED', 'WITHDRAWN', 'EXPIRED'] },
+          },
+          include: { employee: { select: { id: true, fullName: true, employeeCode: true } } },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+        });
+        const idempHit = recentReqs.find(
+          (r) => String((r.payload as any)?.idempotencyKey || '') === trimmedIdempotencyKey,
+        );
+        if (idempHit) {
+          const hitDateKey = idempHit.targetDate ? idempHit.targetDate.toISOString().slice(0, 10) : null;
+          const hitPayload = (idempHit.payload as any) || {};
+          const sameIn = (hitPayload.checkInAt || null) === (dto.requestedCheckInAt || null);
+          const sameOut = (hitPayload.checkOutAt || null) === (dto.requestedCheckOutAt || null);
+          const sameMode = (idempHit.workMode || emp.workMode || 'ON_SITE') === requestedWorkMode;
+          if (hitDateKey !== targetDateKey || !sameIn || !sameOut || !sameMode) {
+            throw new ConflictException({
+              code: 'IDEMPOTENCY_KEY_CONFLICT',
+              message: 'Idempotency key already used for a different attendance correction payload.',
+            });
+          }
+          return { deduplicated: true, row: idempHit };
+        }
+      }
+
+      if (regPolicy.maxRegularizationRequestsPerMonth != null && isSelfSubmission) {
+        const wsDateNow = await this.getWorkspaceTodayDateUtc(workspaceId);
+        const monthStart = localDateTimeInTzToUtc(`${wsDateNow.dateKey.slice(0, 7)}-01`, '00:00', wsDateNow.timezone);
+        const usedThisMonth = await txDb.hrmsWorkforceRequest.count({
+          where: {
+            workspaceId,
+            employeeId: emp.id,
+            requestType: 'ATTENDANCE_REGULARIZATION',
+            status: { in: ['PENDING', 'IN_REVIEW', 'APPROVED'] },
+            createdAt: { gte: monthStart },
+          },
+        });
+        if (usedThisMonth >= regPolicy.maxRegularizationRequestsPerMonth) {
+          throw new ConflictException({
+            code: 'REGULARIZATION_MONTHLY_QUOTA_EXCEEDED',
+            message: `Monthly regularization limit (${regPolicy.maxRegularizationRequestsPerMonth}) reached under your attendance policy.`,
+          });
+        }
+      }
+
+      const day = await txDb.attendanceRecord.findUnique({
+        where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: targetDate } },
+        include: { sessions: { orderBy: { startedAt: 'asc' } } },
+      });
+      if (dto.requestedCheckOutAt && !dto.requestedCheckInAt && day?.checkInAt) {
+        if (new Date(dto.requestedCheckOutAt).getTime() <= new Date(day.checkInAt).getTime()) {
+          throw new BadRequestException({
+            code: 'INVALID_TIME_RANGE',
+            message: 'Requested check-out time must be later than existing check-in time.',
+          });
+        }
+      }
+      if (dto.requestedCheckInAt && !dto.requestedCheckOutAt && day?.checkOutAt) {
+        if (new Date(day.checkOutAt).getTime() <= new Date(dto.requestedCheckInAt).getTime()) {
+          throw new BadRequestException({
+            code: 'INVALID_TIME_RANGE',
+            message: 'Requested check-in time must be earlier than existing check-out time.',
+          });
+        }
+      }
+      if (day && this.withLiveState(day).liveState === 'MISSING_PUNCH') {
+        // Approving a request without the time would close the day with a number nobody stated
+        const missing = !day.checkInAt && !dto.requestedCheckInAt ? 'CHECK_IN' : !day.checkOutAt && !dto.requestedCheckOutAt ? 'CHECK_OUT' : null;
+        if (missing) {
+          throw new BadRequestException({
+            code: 'PUNCH_TIME_REQUIRED',
+            message: `Enter the missing ${missing === 'CHECK_IN' ? 'check-in' : 'check-out'} time for ${targetDateKey}.`,
+            missing,
+          });
+        }
+      }
+
+      const existingPendingCorrections = await txDb.hrmsWorkforceRequest.findMany({
+        where: {
+          workspaceId,
+          employeeId: emp.id,
+          requestType: 'ATTENDANCE_REGULARIZATION',
+          status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] },
+          targetDate,
+        },
+        select: { id: true, payload: true },
+      });
+      const hasDuplicateIssue = existingPendingCorrections.some((existingReq) => {
+        const existingCategory = String((existingReq.payload as any)?.correctionCategory || 'GENERAL')
+          .trim()
+          .toUpperCase();
+        return (
+          existingCategory === requestedCategory ||
+          existingCategory === 'GENERAL' ||
+          requestedCategory === 'GENERAL'
+        );
+      });
+      if (hasDuplicateIssue) {
+        throw new ConflictException({
+          code: 'DUPLICATE_CORRECTION_REQUEST',
+          message: `An unresolved regularization request already exists for ${targetDateKey}.`,
+        });
+      }
+
+      const createdRow = await (txDb.hrmsWorkforceRequest as any).create({
+        data: {
+          workspaceId,
+          employeeId: emp.id,
+          userId: emp.userId || actorId,
+          requestType: 'ATTENDANCE_REGULARIZATION',
+          title: dto.title?.trim() || `Attendance Regularization (${targetDateKey})`,
+          targetDate,
+          workMode: requestedWorkMode,
+          beforeSnapshot: previewSnapshot?.diff?.before || null,
+          afterSnapshot: previewSnapshot?.diff?.after || null,
+          snapshotHash: previewSnapshot?.existingSnapshotHash || computeAttendanceStateHash(day || null),
+          evidenceUrls: dto.proofUrl ? [dto.proofUrl] : [],
           attachmentAssetId: dto.attachmentAssetId || null,
-          proofUrl: dto.proofUrl || null,
-          correctionCategory: requestedCategory,
-          submittedByUserId: actorId,
-          source: 'ATTENDANCE_MODULE',
-        } as Prisma.InputJsonValue,
-        reason: dto.reason.trim(),
-        status: 'PENDING',
-      },
+          slaDueAt: new Date(Date.now() + Number(mcCfg.slaDeadlineHours ?? 48) * 3600_000),
+          payload: {
+            checkInAt: dto.requestedCheckInAt || null,
+            checkOutAt: dto.requestedCheckOutAt || null,
+            attachmentAssetId: dto.attachmentAssetId || null,
+            proofUrl: dto.proofUrl || null,
+            correctionCategory: requestedCategory,
+            submittedByUserId: actorId,
+            idempotencyKey: trimmedIdempotencyKey,
+            source: 'ATTENDANCE_MODULE',
+          } as Prisma.InputJsonValue,
+          reason: dto.reason.trim(),
+          status: 'PENDING',
+        },
+      });
+      return { deduplicated: false, row: createdRow };
     });
+
+    if (txResult.deduplicated) {
+      return txResult.row;
+    }
+    const row = txResult.row;
 
     try {
       const definition = buildConditionalApprovalDefinition({
@@ -3778,6 +4116,9 @@ export class AttendanceService {
     requestId: string,
     dto: DecideAttendanceCorrectionDto,
   ) {
+    if (typeof (this.authz as any).invalidatePermissionCache === 'function') {
+      (this.authz as any).invalidatePermissionCache(workspaceId, actorId, false);
+    }
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_APPROVE, { workspaceId });
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'attendance_corrections');
@@ -3844,31 +4185,107 @@ export class AttendanceService {
       }
     }
 
-    // The approval engine has the final word: its refusals are never overridden here.
-    const linked = await decideLinkedApproval(
-      { prisma: this.prisma, engine: this.approvalEngine },
-      { actorId, workspaceId, approvalRequestId: req.approvalRequestId, decision: dto.decision, comment: dto.comment },
-    );
-    if (linked.outcome === 'IN_REVIEW') {
-      // This level is approved, the next one still has to decide: attendance stays as it is
-      // It stays PENDING until the last level: month closing, payroll checks, counts and both apps look for that
-      const waiting = await this.prisma.hrmsWorkforceRequest.update({
-        where: { id: req.id },
-        data: { status: 'PENDING', reviewComment: dto.comment || null },
-      });
-      return { ...waiting, status: 'IN_REVIEW' };
-    }
-
     const outcome =
       dto.decision === 'APPROVE'
         ? 'APPROVED'
         : dto.decision === 'REJECT'
           ? 'REJECTED'
           : 'CHANGES_REQUESTED';
+
+    // Recovery support (CT-08): if linked ApprovalRequest already settled to the matching state while
+    // HrmsWorkforceRequest is still PENDING/IN_REVIEW after a transient tx rollback, allow replay to finish applying.
+    let existingLinkedStatus: string | null = null;
+    if (req.approvalRequestId && (this.prisma as any).approvalRequest?.findUnique) {
+      const existingLinked = await (this.prisma as any).approvalRequest
+        .findUnique({ where: { id: req.approvalRequestId }, select: { status: true } })
+        .catch(() => null);
+      existingLinkedStatus = existingLinked?.status || null;
+    }
+
+    const alreadyMatchedTerminal =
+      (existingLinkedStatus === 'APPROVED' && dto.decision === 'APPROVE') ||
+      (existingLinkedStatus === 'REJECTED' && dto.decision === 'REJECT') ||
+      (existingLinkedStatus === 'CHANGES_REQUESTED' && (dto.decision === 'REQUEST_CHANGES' || dto.decision === 'REQUEST_PROOF'));
+
+    if (!alreadyMatchedTerminal) {
+      // The approval engine has the final word: its refusals are never overridden here.
+      const linked = await decideLinkedApproval(
+        { prisma: this.prisma, engine: this.approvalEngine },
+        { actorId, workspaceId, approvalRequestId: req.approvalRequestId, decision: dto.decision, comment: dto.comment },
+      );
+      if (linked.outcome === 'IN_REVIEW') {
+        // This level is approved, the next one still has to decide: attendance stays as it is
+        // It stays PENDING until the last level: month closing, payroll checks, counts and both apps look for that
+        const waiting = await this.prisma.hrmsWorkforceRequest.update({
+          where: { id: req.id },
+          data: { status: 'PENDING', reviewComment: dto.comment || null },
+        });
+        return { ...waiting, status: 'IN_REVIEW' };
+      }
+    }
+
     const updated = await this.runWithEmployeeLock(workspaceId, req.employeeId, async (txDb, txClient) => {
+      // Re-verify actor authority & active membership under lock against concurrent role/suspension revocation
+      if (txClient && typeof (this.authz as any).lockActorAuthority === 'function') {
+        await (this.authz as any).lockActorAuthority(txClient, actorId, { workspaceId });
+      } else if (typeof (this.authz as any).invalidatePermissionCache === 'function') {
+        (this.authz as any).invalidatePermissionCache(workspaceId, actorId, false);
+      }
+      await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_APPROVE, { workspaceId });
+      const freshScope =
+        typeof (this.authz as any).getEffectiveScope === 'function'
+          ? await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_APPROVE, { workspaceId })
+          : PermissionScope.NO_ACCESS;
+      const freshSets = await this.resolveVisibleScopeSets(actorId, workspaceId, freshScope);
+      this.assertEmployeeWithinVisibleScope(
+        freshSets,
+        { id: req.employeeId, userId: req.employee?.userId ?? req.userId },
+        'You cannot approve or reject regularization requests outside your authorized scope.',
+      );
+
+      const currentReq = await txDb.hrmsWorkforceRequest.findFirst({
+        where: { id: req.id, workspaceId },
+      });
+      if (!currentReq) throw new NotFoundException('Attendance regularization request not found.');
+      if (currentReq.status === 'CHANGES_REQUESTED') {
+        throw new ConflictException({
+          code: 'APPROVAL_AWAITING_RESUBMISSION',
+          message: 'This request was sent back. It has to be submitted again before it can be decided.',
+        });
+      }
+      if (!['PENDING', 'IN_REVIEW'].includes(currentReq.status)) {
+        return currentReq;
+      }
+
+      const payload = (currentReq.payload as Record<string, any> | null) || {};
+      let dateKey: string | null = null;
+      let existingBefore: any = null;
+      if (outcome === 'APPROVED' && currentReq.targetDate) {
+        dateKey = formatDateKeyInTz(currentReq.targetDate, 'UTC');
+        const dateUtc = this.normalizeDateUtc(dateKey);
+        existingBefore = await txDb.attendanceRecord.findUnique({
+          where: { workspaceId_employeeId_date: { workspaceId, employeeId: currentReq.employeeId, date: dateUtc } },
+          include: { sessions: { orderBy: { startedAt: 'asc' } } },
+        });
+        if ((currentReq as any).snapshotHash && existingBefore && computeAttendanceStateHash(existingBefore) !== (currentReq as any).snapshotHash) {
+          throw new ConflictException({
+            code: 'APPROVAL_STALE',
+            message: 'Underlying attendance record changed since submission. Please resubmit.',
+          });
+        }
+        const effIn = payload.checkInAt ? new Date(payload.checkInAt) : existingBefore?.checkInAt ? new Date(existingBefore.checkInAt) : null;
+        const effOut = payload.checkOutAt ? new Date(payload.checkOutAt) : existingBefore?.checkOutAt ? new Date(existingBefore.checkOutAt) : null;
+        if (effIn && effOut && effOut.getTime() <= effIn.getTime()) {
+          throw new BadRequestException({
+            code: 'INVALID_TIME_RANGE',
+            message: 'Approved check-out time must be later than check-in time.',
+          });
+        }
+      }
+
       // Whoever closes the open request applies it; the engine's own event may get here first
       const claimed = await txDb.hrmsWorkforceRequest.updateMany({
-        where: { id: req.id, status: { in: ['PENDING', 'IN_REVIEW'] } },
+        where: { id: currentReq.id, status: { in: ['PENDING', 'IN_REVIEW'] } },
         data: {
           status: outcome,
           reviewedById: actorId,
@@ -3876,68 +4293,122 @@ export class AttendanceService {
           reviewComment: dto.comment || null,
         },
       });
-      const row = await txDb.hrmsWorkforceRequest.findUniqueOrThrow({ where: { id: req.id } });
+      const row = await txDb.hrmsWorkforceRequest.findUniqueOrThrow({ where: { id: currentReq.id } });
       if (claimed.count === 0) return row;
 
-      if (outcome === 'APPROVED' && req.targetDate) {
-        const payload = (req.payload as Record<string, any> | null) || {};
-        const dateKey = formatDateKeyInTz(req.targetDate, 'UTC');
-        const recalc = await this.reconciliation.recalculateEmployeeDay(workspaceId, req.employeeId, dateKey, {
+      if (outcome === 'APPROVED' && dateKey) {
+        const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dateKey, txClient, {
+          employeeId: currentReq.employeeId,
+        });
+        const isLocked = Boolean(existingBefore?.payrollLockedAt || (existingBefore as any)?.periodLockedAt || lockedPeriod);
+
+        if (!isLocked && payload.checkOutAt && existingBefore?.id && typeof (txDb as any).attendanceSession?.findMany === 'function') {
+          const outAtDate = new Date(payload.checkOutAt);
+          const openSessions = await (txDb as any).attendanceSession.findMany({
+            where: { attendanceRecordId: existingBefore.id, endedAt: null },
+          });
+          for (const sess of openSessions) {
+            if (outAtDate.getTime() > new Date(sess.startedAt).getTime()) {
+              const durationMinutes = Math.max(0, Math.round((outAtDate.getTime() - new Date(sess.startedAt).getTime()) / 60_000));
+              await (txDb as any).attendanceSession.update({
+                where: { id: sess.id },
+                data: { endedAt: outAtDate, durationMinutes, source: 'REGULARIZATION' },
+              });
+            }
+          }
+        }
+
+        const recalc = await this.reconciliation.recalculateEmployeeDay(workspaceId, currentReq.employeeId, dateKey, {
           actorId,
           overrideCheckInAt: payload.checkInAt ? new Date(payload.checkInAt) : undefined,
           overrideCheckOutAt: payload.checkOutAt ? new Date(payload.checkOutAt) : undefined,
+          overrideWorkMode: (currentReq as any).workMode || undefined,
           regularized: true,
-          regularizationRequestId: req.id,
-          reason: req.reason || dto.comment || 'Approved attendance regularization',
+          regularizationRequestId: currentReq.id,
+          reason: currentReq.reason || dto.comment || 'Approved attendance regularization',
           createIfMissing: true,
           prismaTx: txClient,
         });
         if (typeof (txDb as any).attendanceAdjustmentEntry?.create === 'function') {
-          await (txDb as any).attendanceAdjustmentEntry
-            .create({
-              data: {
-                workspaceId,
-                employeeId: req.employeeId,
-                attendanceRecordId: recalc?.record?.id ?? null,
-                dateKey,
-                source: 'REGULARIZATION',
-                category: payload.correctionCategory || 'ATTENDANCE_REGULARIZATION',
-                beforeSnapshot: (req as any).beforeSnapshot || null,
-                afterSnapshot: recalc?.record
-                  ? {
-                      status: recalc.record.status,
-                      workMode: recalc.record.workMode,
-                      workMinutes: recalc.record.workMinutes,
-                      payableUnits: Number(recalc.record.payableUnits ?? 0),
-                    }
-                  : (req as any).afterSnapshot || null,
-                reason: req.reason || dto.comment || 'Approved attendance regularization',
-                workforceRequestId: req.id,
-                approvalRequestId: req.approvalRequestId || null,
-                actorId: req.userId || req.employeeId,
-                approvedById: actorId,
-                approvedAt: new Date(),
-              },
-            })
-            .catch(() => null);
+          const beforeSnap = (currentReq as any).beforeSnapshot || (existingBefore
+            ? {
+                status: existingBefore.status,
+                workMode: existingBefore.workMode,
+                checkInAt: existingBefore.checkInAt ? new Date(existingBefore.checkInAt).toISOString() : null,
+                checkOutAt: existingBefore.checkOutAt ? new Date(existingBefore.checkOutAt).toISOString() : null,
+                workMinutes: Number(existingBefore.workMinutes || 0),
+                overtimeMinutes: Number(existingBefore.overtimeMinutes || 0),
+                payableUnits: decToNum(existingBefore.payableUnits ?? 0, 4),
+              }
+            : null);
+          const afterSnap = recalc?.record
+            ? {
+                status: recalc.record.status,
+                workMode: recalc.record.workMode,
+                checkInAt: recalc.record.checkInAt ? new Date(recalc.record.checkInAt).toISOString() : null,
+                checkOutAt: recalc.record.checkOutAt ? new Date(recalc.record.checkOutAt).toISOString() : null,
+                workMinutes: Number(recalc.record.workMinutes || 0),
+                overtimeMinutes: Number(recalc.record.overtimeMinutes || 0),
+                payableUnits: decToNum(recalc.record.payableUnits ?? 0, 4),
+              }
+            : (currentReq as any).afterSnapshot || null;
+          const deltaSummary =
+            beforeSnap && afterSnap
+              ? {
+                  statusChanged: beforeSnap.status !== afterSnap.status,
+                  workModeChanged: beforeSnap.workMode !== afterSnap.workMode,
+                  checkInChanged: beforeSnap.checkInAt !== afterSnap.checkInAt,
+                  checkOutChanged: beforeSnap.checkOutAt !== afterSnap.checkOutAt,
+                  workMinutesDelta: Number(afterSnap.workMinutes || 0) - Number(beforeSnap.workMinutes || 0),
+                  overtimeMinutesDelta: Number(afterSnap.overtimeMinutes || 0) - Number(beforeSnap.overtimeMinutes || 0),
+                  payableUnitsDelta: roundDec(dec(afterSnap.payableUnits || 0).minus(dec(beforeSnap.payableUnits || 0)), 4).toNumber(),
+                }
+              : null;
+
+          await (txDb as any).attendanceAdjustmentEntry.create({
+            data: {
+              workspaceId,
+              employeeId: currentReq.employeeId,
+              attendanceRecordId: recalc?.record?.id ?? existingBefore?.id ?? null,
+              dateKey,
+              source: 'REGULARIZATION',
+              category: payload.correctionCategory || 'ATTENDANCE_REGULARIZATION',
+              beforeSnapshot: beforeSnap,
+              afterSnapshot: afterSnap,
+              deltaSummary,
+              reason: currentReq.reason || dto.comment || 'Approved attendance regularization',
+              workforceRequestId: currentReq.id,
+              approvalRequestId: currentReq.approvalRequestId || null,
+              actorId: payload.submittedByUserId || currentReq.userId || currentReq.employeeId,
+              approvedById: actorId,
+              approvedAt: new Date(),
+            },
+          });
         }
       }
 
+      const eventName =
+        outcome === 'APPROVED'
+          ? 'attendance.regularization.approved'
+          : outcome === 'REJECTED'
+            ? 'attendance.regularization.rejected'
+            : 'attendance.regularization.changes_requested';
+
       await this.emitAttendanceOutbox(
-        outcome === 'APPROVED' ? 'attendance.regularization.approved' : 'attendance.regularization.rejected',
+        eventName,
         workspaceId,
         actorId,
         'ATTENDANCE_REGULARIZATION',
-        req.id,
+        currentReq.id,
         {
-          requestId: req.id,
-          employeeId: req.employeeId,
+          requestId: currentReq.id,
+          employeeId: currentReq.employeeId,
           employeeCode: req.employee.employeeCode,
           employeeName: req.employee.fullName,
-          userId: req.employee.userId || req.userId,
+          userId: req.employee.userId || currentReq.userId,
           departmentId: req.employee.departmentId ?? null,
           reportingManagerId: req.employee.reportingManagerId ?? null,
-          targetDate: req.targetDate ? req.targetDate.toISOString().slice(0, 10) : null,
+          targetDate: currentReq.targetDate ? currentReq.targetDate.toISOString().slice(0, 10) : null,
           decision: outcome,
           comment: dto.comment || null,
         },
@@ -4218,7 +4689,9 @@ export class AttendanceService {
         const existing = await txDb.attendanceRecord.findUnique({
           where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: dateUtc } },
         });
-        const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dateKey, txClient);
+        const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, dateKey, txClient, {
+          employeeId: emp.id,
+        });
         const isLocked = Boolean(existing?.payrollLockedAt || (existing as any)?.periodLockedAt || lockedPeriod);
         if (!isLocked && item.status && !inAt && !outAt) {
           await txDb.attendanceRecord.upsert({
@@ -4351,9 +4824,39 @@ export class AttendanceService {
     const effectiveOfflineMaxHours = Math.min(policy.offlineMaxAgeHours ?? 72, platformMaxOffline);
     const maxAgeMs = effectiveOfflineMaxHours * 3600_000;
     const now = new Date();
-    const sorted = [...(dto.events || [])].sort(
-      (a, b) => new Date(a.occurredAt).getTime() - new Date(b.occurredAt).getTime(),
-    );
+    const eventLifecycleRank: Record<string, number> = {
+      CHECK_IN: 0,
+      BREAK_START: 1,
+      WORK_MODE_SWITCH: 2,
+      FIELD_VISIT_CHECK_IN: 3,
+      FIELD_VISIT_COMPLETE: 4,
+      BREAK_END: 5,
+      CHECK_OUT: 6,
+    };
+    const sorted = [...(dto.events || [])].sort((a, b) => {
+      const diff = new Date(a.occurredAt).getTime() - new Date(b.occurredAt).getTime();
+      if (diff !== 0) return diff;
+      return (eventLifecycleRank[a.eventType] ?? 99) - (eventLifecycleRank[b.eventType] ?? 99);
+    });
+    const failedCheckInDates = new Set<string>();
+    const pushEarlyRejection = (
+      evt: { idempotencyKey: string; eventType: string },
+      code: string,
+      message: string,
+      dateKey?: string,
+    ) => {
+      if (evt.eventType === 'CHECK_IN' && dateKey) {
+        failedCheckInDates.add(dateKey);
+      }
+      outcomes.push({
+        idempotencyKey: evt.idempotencyKey,
+        eventType: evt.eventType,
+        outcome: 'REJECTED',
+        code,
+        message,
+        ...(dateKey ? { dateKey } : {}),
+      });
+    };
 
     const outcomes: Array<{
       idempotencyKey: string;
@@ -4366,15 +4869,25 @@ export class AttendanceService {
     }> = [];
 
     for (const evt of sorted) {
+      const parsedOccurredAt = evt.occurredAt ? new Date(evt.occurredAt) : undefined;
+      const expectedOcc =
+        parsedOccurredAt && Number.isFinite(parsedOccurredAt.getTime()) ? parsedOccurredAt : undefined;
       let hit: Awaited<ReturnType<AttendanceService['findIdempotentPunchRecord']>> = null;
       try {
-        hit = await this.findIdempotentPunchRecord(workspaceId, evt.idempotencyKey, undefined, emp.id);
+        hit = await this.findIdempotentPunchRecord(workspaceId, evt.idempotencyKey, undefined, emp.id, {
+          eventType: evt.eventType,
+          workMode: evt.workMode || undefined,
+          clientEventId: evt.clientEventId,
+          occurredAt: expectedOcc,
+          maxOccurredAtSkewMs: 1_000,
+        });
       } catch (err: any) {
+        const errCode = err?.getResponse?.()?.code || 'IDEMPOTENCY_KEY_REUSED';
         outcomes.push({
           idempotencyKey: evt.idempotencyKey,
           eventType: evt.eventType,
-          outcome: 'REJECTED',
-          code: err?.getResponse?.()?.code || 'IDEMPOTENCY_KEY_REUSED',
+          outcome: errCode === 'IDEMPOTENCY_CONFLICT' ? 'CONFLICT' : 'REJECTED',
+          code: errCode,
           message: err?.getResponse?.()?.message || 'This punch identifier was already used.',
         });
         continue;
@@ -4385,6 +4898,7 @@ export class AttendanceService {
           eventType: evt.eventType,
           outcome: 'DUPLICATE_IDEMPOTENT',
           dateKey: hit.event?.dateKey,
+          verificationStatus: hit.record?.verificationStatus,
         });
         continue;
       }
@@ -4417,6 +4931,20 @@ export class AttendanceService {
         occurredAt,
         evt.eventType === 'CHECK_IN' ? 'CHECK_IN' : 'CHECK_OUT',
       );
+      if (
+        failedCheckInDates.has(op.dateKey) &&
+        (evt.eventType === 'BREAK_START' || evt.eventType === 'BREAK_END' || evt.eventType === 'CHECK_OUT')
+      ) {
+        outcomes.push({
+          idempotencyKey: evt.idempotencyKey,
+          eventType: evt.eventType,
+          outcome: 'CONFLICT',
+          code: 'PREDECESSOR_PUNCH_FAILED',
+          message: 'Cannot apply dependent punch because its earlier offline check-in in this sync batch failed or was rejected.',
+          dateKey: op.dateKey,
+        });
+        continue;
+      }
       const dayPolicy = await this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, emp, op.dateUtc);
       const workMode = (evt.workMode || emp.workMode || 'ON_SITE').toUpperCase();
       const dayOfflineMaxHours =
@@ -4424,36 +4952,20 @@ export class AttendanceService {
           ? Math.min(dayPolicy.fieldPolicy?.offlineFieldMaxAgeHours ?? dayPolicy.offlineMaxAgeHours ?? 72, platformMaxOffline)
           : Math.min(dayPolicy.offlineMaxAgeHours ?? 72, platformMaxOffline);
       if (now.getTime() - occurredAt.getTime() > dayOfflineMaxHours * 3600_000) {
-        outcomes.push({
-          idempotencyKey: evt.idempotencyKey,
-          eventType: evt.eventType,
-          outcome: 'REJECTED',
-          code: 'OFFLINE_EVENT_EXPIRED',
-          message: `Offline ${workMode.toLowerCase()} punch exceeded policy sync window of ${dayOfflineMaxHours} hours. Submit a regularization request.`,
-          dateKey: op.dateKey,
-        });
+        pushEarlyRejection(
+          evt,
+          'OFFLINE_EVENT_EXPIRED',
+          `Offline ${workMode.toLowerCase()} punch exceeded policy sync window of ${dayOfflineMaxHours} hours. Submit a regularization request.`,
+          op.dateKey,
+        );
         continue;
       }
       if (!(VALID_WORK_MODES as readonly string[]).includes(workMode)) {
-        outcomes.push({
-          idempotencyKey: evt.idempotencyKey,
-          eventType: evt.eventType,
-          outcome: 'REJECTED',
-          code: 'INVALID_WORK_MODE',
-          message: `Unsupported workMode "${workMode}".`,
-          dateKey: op.dateKey,
-        });
+        pushEarlyRejection(evt, 'INVALID_WORK_MODE', `Unsupported workMode "${workMode}".`, op.dateKey);
         continue;
       }
       if (workMode === 'REMOTE' && !dayPolicy.allowRemoteCheckIn) {
-        outcomes.push({
-          idempotencyKey: evt.idempotencyKey,
-          eventType: evt.eventType,
-          outcome: 'REJECTED',
-          code: 'REMOTE_CHECKIN_DISABLED',
-          message: 'Remote attendance is disabled by policy.',
-          dateKey: op.dateKey,
-        });
+        pushEarlyRejection(evt, 'REMOTE_CHECKIN_DISABLED', 'Remote attendance is disabled by policy.', op.dateKey);
         continue;
       }
 
@@ -4542,6 +5054,7 @@ export class AttendanceService {
           isOffline: true,
         });
         if (!orch.ok) {
+          if (evt.eventType === 'CHECK_IN') failedCheckInDates.add(op.dateKey);
           outcomes.push({
             idempotencyKey: evt.idempotencyKey,
             eventType: evt.eventType,
@@ -4553,6 +5066,7 @@ export class AttendanceService {
           continue;
         }
       } catch (err: any) {
+        if (evt.eventType === 'CHECK_IN') failedCheckInDates.add(op.dateKey);
         const resObj = (err?.getResponse?.() || {}) as Record<string, any>;
         outcomes.push({
           idempotencyKey: evt.idempotencyKey,
@@ -4575,11 +5089,18 @@ export class AttendanceService {
           : null;
 
       const applyEvent = () => this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
-        const innerHit = await this.findIdempotentPunchRecord(workspaceId, evt.idempotencyKey, txDb, emp.id);
+        const innerHit = await this.findIdempotentPunchRecord(workspaceId, evt.idempotencyKey, txDb, emp.id, {
+          eventType: evt.eventType,
+          workMode: evt.workMode || undefined,
+          clientEventId: evt.clientEventId,
+          occurredAt,
+          maxOccurredAtSkewMs: 1_000,
+        });
         if (innerHit) {
           return {
             outcome: 'DUPLICATE_IDEMPOTENT' as const,
             code: 'DUPLICATE_IDEMPOTENT',
+            verificationStatus: innerHit.record?.verificationStatus,
           };
         }
 
@@ -4587,7 +5108,9 @@ export class AttendanceService {
           where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: op.dateUtc } },
           include: { sessions: { orderBy: { startedAt: 'asc' } } },
         });
-        const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, op.dateKey, txClient);
+        const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, op.dateKey, txClient, {
+          employeeId: emp.id,
+        });
 
         if (existing?.payrollLockedAt || (existing as any)?.periodLockedAt || lockedPeriod) {
           const lockCode = existing?.payrollLockedAt ? 'PAYROLL_PERIOD_LOCKED' : 'ATTENDANCE_PERIOD_LOCKED';
@@ -4724,6 +5247,7 @@ export class AttendanceService {
                 rawSource: 'TRACKER',
                 source: 'TRACKER',
                 shiftId: op.shift.id,
+                shiftVersion: op.shift.shiftVersion ?? null,
                 offlineSynced: true,
                 selfieAssetId: evt.selfieAssetId || null,
                 qrVerified: Boolean(qrVerifiedMeta),
@@ -5025,6 +5549,7 @@ export class AttendanceService {
               occurredAt,
               dateKey: op.dateKey,
               idempotencyKey: evt.idempotencyKey,
+              clientEventId: evt.clientEventId,
               isOffline: true,
               createdById: actorId,
             },
@@ -5058,6 +5583,7 @@ export class AttendanceService {
               occurredAt,
               dateKey: op.dateKey,
               idempotencyKey: evt.idempotencyKey,
+              clientEventId: evt.clientEventId,
               isOffline: true,
               createdById: actorId,
             },
@@ -5181,6 +5707,7 @@ export class AttendanceService {
               occurredAt,
               dateKey: op.dateKey,
               idempotencyKey: evt.idempotencyKey,
+              clientEventId: evt.clientEventId,
               isOffline: true,
               locationData: punchLocationData,
               createdById: actorId,
@@ -5199,16 +5726,39 @@ export class AttendanceService {
         return { outcome: 'CONFLICT' as const, code: 'UNAPPLICABLE_EVENT', message: 'Event state mismatch against current server record.' };
       });
 
-      let evtOutcome: Awaited<ReturnType<typeof applyEvent>> | { outcome: 'DUPLICATE_IDEMPOTENT' | 'REJECTED' | 'RETRY'; code?: string; message?: string };
+      let evtOutcome: Awaited<ReturnType<typeof applyEvent>> | { outcome: 'DUPLICATE_IDEMPOTENT' | 'CONFLICT' | 'REJECTED' | 'RETRY'; code?: string; message?: string; verificationStatus?: string };
       try {
         evtOutcome = await applyEvent();
       } catch (err: any) {
         const response = (typeof err?.getResponse === 'function' ? err.getResponse() : null) as Record<string, any> | null;
         if (err?.code === 'P2002') {
-          // The same event arrived twice at the same moment and the other copy won
-          evtOutcome = { outcome: 'DUPLICATE_IDEMPOTENT', code: 'DUPLICATE_IDEMPOTENT' };
+          try {
+            const raceHit = await this.findIdempotentPunchRecord(workspaceId, evt.idempotencyKey, undefined, emp.id, {
+              eventType: evt.eventType,
+              workMode: evt.workMode || undefined,
+              clientEventId: evt.clientEventId,
+              occurredAt,
+              maxOccurredAtSkewMs: 1_000,
+            });
+            evtOutcome = {
+              outcome: 'DUPLICATE_IDEMPOTENT',
+              code: 'DUPLICATE_IDEMPOTENT',
+              verificationStatus: raceHit?.record?.verificationStatus,
+            };
+          } catch (conflictErr: any) {
+            const cResp = (typeof conflictErr?.getResponse === 'function' ? conflictErr.getResponse() : null) as Record<string, any> | null;
+            evtOutcome = {
+              outcome: 'CONFLICT',
+              code: cResp?.code || 'IDEMPOTENCY_CONFLICT',
+              message: cResp?.message || 'This punch identifier was concurrently submitted with a conflicting payload.',
+            };
+          }
         } else if (response) {
-          evtOutcome = { outcome: 'REJECTED', code: response.code || 'PUNCH_REJECTED', message: response.message };
+          evtOutcome = {
+            outcome: response.code === 'IDEMPOTENCY_CONFLICT' ? 'CONFLICT' : 'REJECTED',
+            code: response.code || 'PUNCH_REJECTED',
+            message: response.message,
+          };
         } else {
           // Later events build on this one. Stop here and let the device send the rest of the queue again.
           outcomes.push({
@@ -5221,6 +5771,14 @@ export class AttendanceService {
           });
           break;
         }
+      }
+
+      if (
+        evt.eventType === 'CHECK_IN' &&
+        (evtOutcome.outcome === 'REJECTED' ||
+          (evtOutcome.outcome === 'CONFLICT' && evtOutcome.code !== 'ALREADY_CHECKED_IN'))
+      ) {
+        failedCheckInDates.add(op.dateKey);
       }
 
       outcomes.push({
@@ -5322,20 +5880,28 @@ export class AttendanceService {
           where: { workspaceId, employeeCode: ev.identifier.trim(), deletedAt: null },
         }));
 
-      if (!employee) {
-        errors.push({ index: idx, identifier: ev.identifier, reason: 'Employee or badge credential not found' });
+      if (!employee || employee.deletedAt || (employee.status && employee.status !== 'ACTIVE')) {
+        errors.push({
+          index: idx,
+          identifier: ev.identifier,
+          reason: !employee ? 'Employee or badge credential not found' : 'Employee is not active in this workspace',
+        });
         continue;
       }
 
       const extId = ev.externalEventId || `${adapter.id}:${ev.identifier}:${occurredAt.toISOString()}`;
-      const existingHit = await this.findIdempotentPunchRecord(workspaceId, `bio:${extId}`);
+      const existingHit = await this.findIdempotentPunchRecord(workspaceId, `bio:${extId}`, undefined, employee.id, {
+        occurredAt,
+      });
       if (existingHit) {
         processedCount += 1;
         continue;
       }
 
       const wasProcessed = await this.runWithEmployeeLock(workspaceId, employee.id, async (txDb, txClient) => {
-        const innerHit = await this.findIdempotentPunchRecord(workspaceId, `bio:${extId}`, txDb);
+        const innerHit = await this.findIdempotentPunchRecord(workspaceId, `bio:${extId}`, txDb, employee.id, {
+          occurredAt,
+        });
         if (innerHit) return true;
 
         const op = await this.reconciliation.resolveOperationalDateKeyForEmployee(
@@ -5349,7 +5915,9 @@ export class AttendanceService {
           where: { workspaceId_employeeId_date: { workspaceId, employeeId: employee.id, date: op.dateUtc } },
           include: { sessions: { orderBy: { startedAt: 'asc' } } },
         });
-        const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, op.dateKey, txClient);
+        const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, op.dateKey, txClient, {
+          employeeId: employee.id,
+        });
         const recLocked = Boolean(existingRec?.payrollLockedAt || (existingRec as any)?.periodLockedAt || lockedPeriod);
         if (recLocked) {
           errors.push({ index: idx, identifier: ev.identifier, reason: `Date ${op.dateKey} is locked by closed attendance/payroll period` });
@@ -5361,6 +5929,11 @@ export class AttendanceService {
           Boolean(existingRec?.checkInAt && !existingRec?.checkOutAt);
         const resolvedAction =
           typeUpper === 'AUTO' ? (hasOpenWork ? 'CHECK_OUT' : 'CHECK_IN') : typeUpper;
+
+        if (resolvedAction === 'CHECK_OUT' && existingRec?.checkInAt && occurredAt.getTime() < new Date(existingRec.checkInAt).getTime()) {
+          errors.push({ index: idx, identifier: ev.identifier, reason: 'Check-out timestamp precedes active check-in time' });
+          return false;
+        }
 
         const bioVerResults = [
           {
@@ -5389,6 +5962,7 @@ export class AttendanceService {
                 rawSource: 'BIOMETRIC_WEBHOOK',
                 source: 'TRACKER',
                 shiftId: op.shift.id,
+                shiftVersion: op.shift.shiftVersion ?? null,
                 verificationStatus: 'VERIFIED',
               },
             });

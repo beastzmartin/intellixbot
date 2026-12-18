@@ -136,7 +136,7 @@ function formatCheckInTime(iso: string | null | undefined, timeZone = 'UTC'): st
 
 const COLSPAN_CLASS: Record<WidgetColSpan, string> = {
   4: 'col-span-12 md:col-span-6 lg:col-span-4',
-  6: 'col-span-12 lg:col-span-6',
+  6: 'col-span-12 md:col-span-6 lg:col-span-6',
   8: 'col-span-12 lg:col-span-8',
   12: 'col-span-12',
 };
@@ -371,6 +371,7 @@ export function CustomizableDashboardCanvas({
 }) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
@@ -418,12 +419,28 @@ export function CustomizableDashboardCanvas({
   );
 
   return (
-    <div
-      className={cn(
-        'grid grid-cols-12 gap-4',
-        editMode && 'rounded-[14px] border border-dashed border-border-strong bg-muted/20 p-3',
+    <div className="space-y-4">
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-[14px] border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive-ink flex items-center justify-between gap-3"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="font-medium hover:underline shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
       )}
-    >
+      <div
+        className={cn(
+          'grid grid-cols-12 gap-4',
+          editMode && 'rounded-[14px] border border-dashed border-border-strong bg-muted/20 p-3',
+        )}
+      >
       {layout.map((placement, idx) => {
         const descriptor = descriptorMap.get(placement.widgetId);
         const minSpan = descriptor?.minColSpan ?? 4;
@@ -559,12 +576,14 @@ export function CustomizableDashboardCanvas({
                 onOpenTask={onOpenTask}
                 onPrefetchTask={prefetchTask}
                 onRefresh={onRefresh}
+                onActionError={setActionError}
                 onToggleTaskGate={handleToggleTaskGate}
               />
             </div>
           </div>
         );
       })}
+      </div>
       {completionGate.renderGateModals()}
     </div>
   );
@@ -578,6 +597,7 @@ function RenderedDashboardWidget({
   onOpenTask,
   onPrefetchTask,
   onRefresh,
+  onActionError,
   onToggleTaskGate,
 }: {
   placement: DashboardWidgetPlacement;
@@ -588,6 +608,7 @@ function RenderedDashboardWidget({
   onOpenTask: (taskId: string) => void;
   onPrefetchTask: (taskId: string) => void;
   onRefresh: () => Promise<void> | void;
+  onActionError?: (msg: string | null) => void;
   onToggleTaskGate: (t: any) => Promise<boolean>;
 }) {
   const { hasPermission } = useWorkspace();
@@ -1227,8 +1248,8 @@ function RenderedDashboardWidget({
         </DashboardSection>
       ) : (
         <DashboardUnavailableBanner
-          title="Billing Restricted"
-          message="Billing controls are available only to workspace owners or billing administrators."
+          title="Billing insights unavailable"
+          message="Billing details are available only to workspace owners or authorized billing delegates."
           tone="warning"
         />
       );
@@ -1373,8 +1394,15 @@ function RenderedDashboardWidget({
                 busy={busyId === 'timer'}
                 onStop={async () => {
                   setBusyId('timer');
-                  await tasksApi.stopTimer(myTime.activeTimer.id).finally(() => setBusyId(null));
-                  await onRefresh();
+                  try {
+                    onActionError?.(null);
+                    await tasksApi.stopTimer(myTime.activeTimer.id);
+                    await onRefresh();
+                  } catch (err: any) {
+                    onActionError?.(err?.message || 'Unable to stop the active timer. Please try again.');
+                  } finally {
+                    setBusyId(null);
+                  }
                 }}
               />
             ) : (
@@ -1401,7 +1429,19 @@ function RenderedDashboardWidget({
 
     case 'my_attendance_card': {
       const myAtt = sec.myAttendance || {};
-      if (!myAtt.available) return null;
+      if (!myAtt.available) {
+        return (
+          <DashboardUnavailableBanner
+            title={customTitle || 'My attendance today'}
+            message={
+              myAtt.reason === 'MODULE_DISABLED'
+                ? 'Attendance tracking module is disabled in this workspace.'
+                : 'You do not have permission to view attendance details here.'
+            }
+            tone="info"
+          />
+        );
+      }
       return (
         <DashboardSection
           widgetId="my_attendance_card"
@@ -1430,9 +1470,12 @@ function RenderedDashboardWidget({
                 onClick={async () => {
                   setBusyId('att');
                   try {
+                    onActionError?.(null);
                     if (!myAtt.checkedIn) await hrApi.checkIn(workspaceId);
                     else await hrApi.checkOut(workspaceId);
                     await onRefresh();
+                  } catch (err: any) {
+                    onActionError?.(err?.message || 'Unable to update attendance status.');
                   } finally {
                     setBusyId(null);
                   }
@@ -1574,11 +1617,20 @@ function RenderedDashboardWidget({
                 {!n.readAt && (
                   <button
                     type="button"
+                    disabled={busyId === `notif:${n.id}`}
                     onClick={async () => {
-                      await notificationsApi.markAsRead(n.id);
-                      await onRefresh();
+                      setBusyId(`notif:${n.id}`);
+                      try {
+                        onActionError?.(null);
+                        await notificationsApi.markAsRead(n.id);
+                        await onRefresh();
+                      } catch (err: any) {
+                        onActionError?.(err?.message || 'Unable to mark notification as read.');
+                      } finally {
+                        setBusyId(null);
+                      }
                     }}
-                    className="text-[11px] font-medium text-primary-ink hover:underline shrink-0 cursor-pointer"
+                    className="text-[11px] font-medium text-primary-ink hover:underline shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     Mark read
                   </button>
@@ -1631,8 +1683,15 @@ function RenderedDashboardWidget({
                     disabled={busyId === lv.id}
                     onClick={async () => {
                       setBusyId(lv.id);
-                      await hrApi.approveLeaveRequest(workspaceId, lv.id).finally(() => setBusyId(null));
-                      await onRefresh();
+                      try {
+                        onActionError?.(null);
+                        await hrApi.approveLeaveRequest(workspaceId, lv.id);
+                        await onRefresh();
+                      } catch (err: any) {
+                        onActionError?.(err?.message || 'Unable to approve leave request.');
+                      } finally {
+                        setBusyId(null);
+                      }
                     }}
                     className="h-7 px-2.5 text-xs"
                   >

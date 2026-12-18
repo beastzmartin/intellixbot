@@ -171,8 +171,35 @@ export function Meter({ used, limit, name }: { used: number; limit: number | nul
 const control =
   'w-full rounded-xl border border-border bg-input px-3 text-sm shadow-[inset_0_1px_2px_rgba(15,23,42,0.04)] outline-none transition-[border-color,box-shadow] duration-150 focus:border-primary focus:ring-4 focus:ring-primary/10 disabled:opacity-60';
 
-export function Field({ name, value, onChange, type = 'text', hint, placeholder, disabled, rows, required }: { name: string; value: string; onChange: (v: string) => void; type?: string; hint?: string; placeholder?: string; disabled?: boolean; rows?: number; required?: boolean }) {
+export function Field({
+  name,
+  value,
+  onChange,
+  type = 'text',
+  hint,
+  error,
+  placeholder,
+  disabled,
+  rows,
+  required,
+  autoComplete,
+  spellCheck,
+}: {
+  name: string;
+  value: string;
+  onChange: (v: string) => void;
+  type?: string;
+  hint?: string;
+  error?: string;
+  placeholder?: string;
+  disabled?: boolean;
+  rows?: number;
+  required?: boolean;
+  autoComplete?: string;
+  spellCheck?: boolean;
+}) {
   const id = useId();
+  const descIds = [hint ? `${id}-hint` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined;
   return (
     <div>
       <label htmlFor={id} className="mb-1 block text-sm font-medium">
@@ -180,11 +207,44 @@ export function Field({ name, value, onChange, type = 'text', hint, placeholder,
         {required && <span className="text-destructive"> *</span>}
       </label>
       {rows ? (
-        <textarea id={id} rows={rows} value={value} disabled={disabled} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} className={cn(control, 'py-2')} />
+        <textarea
+          id={id}
+          rows={rows}
+          value={value}
+          disabled={disabled}
+          placeholder={placeholder}
+          autoComplete={autoComplete}
+          spellCheck={spellCheck}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={descIds}
+          onChange={(e) => onChange(e.target.value)}
+          className={cn(control, 'py-2', error && 'border-destructive focus:border-destructive')}
+        />
       ) : (
-        <input id={id} type={type} value={value} disabled={disabled} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} className={cn(control, 'h-10')} />
+        <input
+          id={id}
+          type={type}
+          value={value}
+          disabled={disabled}
+          placeholder={placeholder}
+          autoComplete={autoComplete}
+          spellCheck={spellCheck}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={descIds}
+          onChange={(e) => onChange(e.target.value)}
+          className={cn(control, 'h-10', error && 'border-destructive focus:border-destructive')}
+        />
       )}
-      {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
+      {error && (
+        <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      {hint && (
+        <p id={`${id}-hint`} className="mt-1 text-xs text-muted-foreground">
+          {hint}
+        </p>
+      )}
     </div>
   );
 }
@@ -305,16 +365,34 @@ export function Drawer({ title, subtitle, onClose, children }: { title: string; 
 }
 
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: Array<[T, string]>; value: T; onChange: (v: T) => void }) {
+  const refs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onKeyDown = (i: number, e: React.KeyboardEvent<HTMLButtonElement>) => {
+    let next = -1;
+    if (e.key === 'ArrowRight') next = (i + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') next = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tabs.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    const [k] = tabs[next];
+    onChange(k);
+    refs.current[next]?.focus();
+  };
   return (
     <div className="-mx-1 overflow-x-auto px-1">
       <div className="inline-flex min-w-max items-center gap-1 rounded-xl border border-border/60 bg-muted/70 p-1" role="tablist">
-        {tabs.map(([k, l]) => (
+        {tabs.map(([k, l], i) => (
           <button
             key={k}
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
             type="button"
             role="tab"
             aria-selected={value === k}
+            tabIndex={value === k ? 0 : -1}
             onClick={() => onChange(k)}
+            onKeyDown={(e) => onKeyDown(i, e)}
             className={cn(
               'h-8 whitespace-nowrap rounded-lg px-3 text-[13px] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               value === k ? 'bg-surface text-foreground shadow-[0_1px_3px_rgba(15,23,42,0.08)] ring-1 ring-border/70' : 'text-muted-foreground hover:text-foreground',

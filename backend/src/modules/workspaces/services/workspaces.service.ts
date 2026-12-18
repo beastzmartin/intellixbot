@@ -23,9 +23,10 @@ import {
 } from './membership-lifecycle.helper';
 import { HierarchyService } from '../../approvals/hierarchy/hierarchy.service';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { inspectAndValidateUpload } from '../../integrations/file-security.util';
 import { AccountNoticeService, NoticeKind } from '../../auth/services/account-notice.service';
 import { memberTypeForRole } from '../../people/people.constants';
-import { RESTRICTED_MEMBER_TYPES, SCOPED_MEMBER_TYPES, isRestrictedMemberType } from '../../people/member-types';
+import { RESTRICTED_MEMBER_TYPES, SCOPED_MEMBER_TYPES, isClientMemberType, isRestrictedMemberType } from '../../people/member-types';
 import { assertSeatAvailableTx, resolveWorkspaceSeatLimit } from './seat-capacity.helper';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -50,9 +51,14 @@ import {
   MODULE_DEPENDENCY_WARNINGS,
   resolveDefaultWorkspaceModules,
 } from '../../rbac/constants/permissions.constant';
+import { ProjectAccessService } from '../../projects/services/project-access.service';
+import { readableTaskWhere, resolveTaskReadContext } from '../../tasks/services/task-read-policy.helper';
 
 @Injectable()
 export class WorkspacesService {
+  // Property injection: these services are also built by hand in many tests
+  @Optional() @Inject(forwardRef(() => ProjectAccessService)) private readonly projectAccess?: ProjectAccessService;
+
   @Optional() @Inject(forwardRef(() => HierarchyService)) private readonly hierarchy?: HierarchyService;
 
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
@@ -1276,6 +1282,14 @@ export class WorkspacesService {
 
     try {
       const now = new Date();
+      // PHX-003: the totals of this page cover the projects and tasks the reader may open. Archived projects count.
+      const ctx = await resolveTaskReadContext(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        workspaceId,
+      );
+      const openTasks = { AND: [readableTaskWhere(ctx, userId)] };
+      const openProjects = ctx.accessibleProjectIds ? { id: { in: ctx.accessibleProjectIds } } : {};
       const canViewBilling = await this.authz.can(userId, PermissionKey.BILLING_VIEW, { workspaceId });
       const canViewAudit = await this.authz.can(userId, PermissionKey.AUDIT_READ, { workspaceId });
       const canViewInvitations = await this.authz.can(userId, PermissionKey.INVITATION_READ, {
@@ -1316,19 +1330,20 @@ export class WorkspacesService {
           where: { workspaceId, deletedAt: null },
         }),
         this.prisma.project.count({
-          where: { workspaceId, status: { in: ['ACTIVE', 'IN_PROGRESS'] }, deletedAt: null },
+          where: { workspaceId, status: { in: ['ACTIVE', 'IN_PROGRESS'] }, deletedAt: null, ...openProjects },
         }),
         this.prisma.project.count({
-          where: { workspaceId, deletedAt: null },
+          where: { workspaceId, deletedAt: null, ...openProjects },
         }),
         this.prisma.task.count({
-          where: { workspaceId, deletedAt: null, isArchived: false },
+          where: { workspaceId, deletedAt: null, isArchived: false, ...openTasks },
         }),
         this.prisma.task.count({
-          where: { workspaceId, deletedAt: null, status: { category: 'DONE' } },
+          where: { workspaceId, deletedAt: null, status: { category: 'DONE' }, ...openTasks },
         }),
         this.prisma.task.count({
           where: {
+            ...openTasks,
             workspaceId,
             deletedAt: null,
             isArchived: false,
@@ -1364,7 +1379,7 @@ export class WorkspacesService {
           : Promise.resolve(null),
         this.prisma.task.groupBy({
           by: ['priority'],
-          where: { workspaceId, deletedAt: null, isArchived: false },
+          where: { workspaceId, deletedAt: null, isArchived: false, ...openTasks },
           _count: { id: true },
         }),
       ]);
@@ -1654,6 +1669,13 @@ export class WorkspacesService {
       (Array.isArray(dto.moduleWarningsAck) && dto.moduleWarningsAck.length > 0);
 
     if (dto.enabledModules !== undefined) {
+      const normalizedNext = new Set((dto.enabledModules || []).map((m) => String(m).toLowerCase()));
+      if (normalizedNext.has('inventory') && !normalizedNext.has('records')) {
+        throw new BadRequestException({
+          code: 'MODULE_DEPENDENCY_REQUIRED',
+          message: 'Inventory Master Data requires Universal Records Database ("records") to be enabled.',
+        });
+      }
       const impact = await this.getModuleDisableImpact(userId, workspaceId, dto.enabledModules);
       if (impact.requiresConfirmation && !warningsAccepted) {
         throw new BadRequestException({
@@ -1787,6 +1809,32 @@ export class WorkspacesService {
             data: { enabledModules: JSON.stringify(dto.enabledModules) } as any,
           })
           .catch(() => null);
+        const modSet = new Set((dto.enabledModules || []).map((m) => String(m).toLowerCase()));
+        for (const resKey of ['records', 'inventory'] as const) {
+          const isOn = modSet.has(resKey);
+          await (this.prisma as any).workspaceResourceModuleState
+            ?.upsert?.({
+              where: { workspaceId_moduleKey: { workspaceId, moduleKey: resKey } },
+              create: {
+                workspaceId,
+                moduleKey: resKey,
+                status: isOn ? 'ACTIVE' : 'DISABLED',
+                presetKey: 'SIMPLE',
+                enabledFeatures: JSON.stringify(
+                  resKey === 'records'
+                    ? ['records_types', 'records_custom_fields', 'records_relationships', 'resource_bulk_import', 'resource_bulk_export']
+                    : ['inventory_catalog', 'inventory_categories', 'inventory_identifiers', 'inventory_variants', 'inventory_uoms', 'inventory_locations'],
+                ),
+                ...(isOn ? { activatedAt: new Date(), activatedBy: userId } : { disabledAt: new Date(), disabledBy: userId }),
+              },
+              update: {
+                status: isOn ? 'ACTIVE' : 'DISABLED',
+                ...(isOn ? { activatedAt: new Date(), activatedBy: userId, disabledAt: null, disabledBy: null } : { disabledAt: new Date(), disabledBy: userId }),
+                version: { increment: 1 },
+              },
+            })
+            ?.catch?.(() => null);
+        }
       }
 
       if (this.authz.invalidateAndNotify) {
@@ -2315,16 +2363,27 @@ export class WorkspacesService {
     await this.assertCanManageMember(userId, workspaceId, membership as any);
 
     const nextRole = await (this.prisma as any).role?.findUnique?.({ where: { id: newRoleId } });
-    if (nextRole?.workspaceId && nextRole.workspaceId !== workspaceId) {
-      throw new BadRequestException({
-        code: 'INVALID_WORKSPACE_REFERENCE',
-        message: 'The selected role does not belong to this workspace.',
-      });
+    if (nextRole) {
+      if (nextRole.workspaceId && nextRole.workspaceId !== workspaceId) {
+        throw new BadRequestException({
+          code: 'INVALID_WORKSPACE_REFERENCE',
+          message: 'The selected role does not belong to this workspace.',
+        });
+      }
+      if (nextRole.key === SystemRoleKey.OWNER) {
+        throw new ForbiddenException({
+          code: 'OWNER_ROLE_PROTECTED',
+          message: 'Cannot assign the Workspace Owner role directly. Transfer ownership instead.',
+        });
+      }
     }
-    const nextType = memberTypeForRole(nextRole?.key);
+    const nextType = nextRole
+      ? memberTypeForRole(nextRole.key, nextRole.isSystemRole)
+      : null;
     const isRestricted = isRestrictedMemberType((membership as any).memberType);
-    // A custom role has no member type of its own and is always an internal role
-    const nextIsScoped = SCOPED_MEMBER_TYPES.includes(nextType || '');
+    // Custom roles remain internal member roles; scoped and client roles keep separate conversion lifecycles.
+    const nextIsScoped =
+      SCOPED_MEMBER_TYPES.includes(nextType || '') || isClientMemberType(nextType);
     if (isRestricted !== nextIsScoped) {
       throw new BadRequestException({
         code: 'USE_CONVERSION',
@@ -2337,7 +2396,11 @@ export class WorkspacesService {
     const updated = await this.prisma.workspaceMembership.update({
       where: { id: memberId },
       // memberType drives dashboards and filters, so it must follow the role
-      data: { roleId: newRoleId, ...(nextType ? { memberType: nextType, accountType: null } : {}) },
+      data: {
+        roleId: newRoleId,
+        permissionRevision: { increment: 1 },
+        ...(nextType ? { memberType: nextType, accountType: null } : {}),
+      } as any,
       include: { role: true },
     });
     if (this.outboxService) {
@@ -2416,8 +2479,10 @@ export class WorkspacesService {
     let pendingSeatIds: string[] = [];
     const suspended = await this.prisma.$transaction(async (tx) => {
       const p = tx as any;
-      const updated = await tx.workspaceMembership.update({
-        where: { id: memberId },
+      // PHX-016 (C06): only the state that was checked is suspended. A removal or another change committed since
+      // then is not overwritten, so a removed person can never come back as "suspended" and later be reactivated.
+      const claimed = await tx.workspaceMembership.updateMany({
+        where: { id: memberId, workspaceId, status: membership.status },
         data: {
           status: 'SUSPENDED',
           suspendedAt: (membership as any).suspendedAt || now,
@@ -2425,6 +2490,13 @@ export class WorkspacesService {
           permissionRevision: { increment: 1 },
         } as any,
       });
+      if (claimed.count !== 1) {
+        throw new ConflictException({
+          code: 'MEMBERSHIP_CHANGED',
+          message: 'This membership changed while you were suspending it. Reload and try again.',
+        });
+      }
+      const updated = await tx.workspaceMembership.findUniqueOrThrow({ where: { id: memberId } });
 
       await p.employee
         ?.updateMany?.({
@@ -3103,6 +3175,33 @@ export class WorkspacesService {
         'WORKSPACE',
       ));
 
+    const targetRole = await (this.prisma as any).role?.findUnique?.({ where: { id: targetRoleId } });
+    if (targetRole) {
+      if (targetRole.workspaceId && targetRole.workspaceId !== workspaceId) {
+        throw new BadRequestException({
+          code: 'INVALID_WORKSPACE_REFERENCE',
+          message: 'The selected role does not belong to this workspace.',
+        });
+      }
+      if (targetRole.key === SystemRoleKey.OWNER) {
+        throw new ForbiddenException({
+          code: 'OWNER_ROLE_PROTECTED',
+          message: 'Cannot convert a member directly into Workspace Owner.',
+        });
+      }
+      const roleMappedType = memberTypeForRole(targetRole.key, targetRole.isSystemRole);
+      if (isRestrictedMemberType(roleMappedType)) {
+        throw new BadRequestException({
+          code: 'INVALID_CONVERSION_ROLE',
+          message: 'Converted members must receive an internal workspace role.',
+        });
+      }
+    }
+    const resolvedMemberType =
+      dto.memberType ||
+      (targetRole ? memberTypeForRole(targetRole.key, targetRole.isSystemRole) : null) ||
+      'EMPLOYEE';
+
     await this.authz.validateDelegationCeiling(userId, targetRoleId, { workspaceId });
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -3117,7 +3216,7 @@ export class WorkspacesService {
         where: { id: memberId },
         data: {
           roleId: targetRoleId,
-          memberType: dto.memberType || 'EMPLOYEE',
+          memberType: resolvedMemberType,
           accountType: null,
           departmentId: dto.departmentId ?? (membership as any).departmentId,
           designation: dto.designation ?? (membership as any).designation,
@@ -3183,7 +3282,7 @@ export class WorkspacesService {
       action: 'membership.guest_converted',
       resourceType: 'workspace_membership',
       resourceId: memberId,
-      newValues: { roleId: targetRoleId, memberType: dto.memberType || 'EMPLOYEE' },
+      newValues: { roleId: targetRoleId, memberType: resolvedMemberType },
     });
     await this.announceMemberChange('workspace.membership.changed', workspaceId, userId, membership.userId, {
       membership_status: 'a full member',
@@ -3273,21 +3372,37 @@ export class WorkspacesService {
     if (!this.platformStorage) {
       throw new BadRequestException({ code: 'STORAGE_UNAVAILABLE', message: 'Storage service unavailable.' });
     }
-    if (!String(file.mimetype || '').startsWith('image/')) {
-      throw new BadRequestException({ code: 'INVALID_LOGO_TYPE', message: 'Workspace logo must be an image.' });
-    }
+    const inspected = inspectAndValidateUpload({
+      originalFileName: file?.originalname || 'logo.png',
+      mimeType: file?.mimetype,
+      buffer: file?.buffer,
+      maxBytes: 5 * 1024 * 1024,
+      requireImage: true,
+    });
     const uploaded = await this.platformStorage.uploadFile({
       workspaceId,
       ownerUserId: userId,
       entityType: 'WORKSPACE_LOGO',
       entityId: workspaceId,
-      originalFileName: file.originalname || 'logo.png',
-      mimeType: file.mimetype || 'image/png',
-      buffer: file.buffer,
+      originalFileName: inspected.cleanFileName,
+      mimeType: inspected.verifiedMimeType,
+      buffer: inspected.buffer,
       isPrivate: true,
     });
     const logoUrl = `/api/v1/files/assets/${uploaded.assetId}/download?inline=1&workspaceId=${encodeURIComponent(workspaceId)}`;
-    await this.updateWorkspace(userId, workspaceId, { logoUrl } as any);
+    try {
+      await this.updateWorkspace(userId, workspaceId, { logoUrl } as any);
+    } catch (err) {
+      await this.platformStorage
+        .deleteObject({
+          providerKey: uploaded.providerKey,
+          storageKey: uploaded.storageKey,
+          bucketName: uploaded.bucketName,
+          assetId: uploaded.assetId,
+        })
+        .catch(() => undefined);
+      throw err;
+    }
     return {
       logoUrl,
       asset: uploaded,

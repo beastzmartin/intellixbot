@@ -126,6 +126,12 @@ export class SubmitManualAttendanceV3Dto extends PreviewManualAttendanceDto {
   @IsBoolean()
   @IsOptional()
   allowRetroAdjustment?: boolean;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(120)
+  @IsOptional()
+  idempotencyKey?: string;
 }
 
 export const BULK_ACTION_TYPES = [
@@ -433,6 +439,12 @@ export class ResolveMissingPunchDto {
   @IsBoolean()
   @IsOptional()
   submitForApproval?: boolean;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(120)
+  @IsOptional()
+  idempotencyKey?: string;
 }
 
 export class CreateAttendanceDisputeDto {
@@ -511,6 +523,12 @@ export class CreateAttendanceDisputeDto {
   @IsString()
   @IsOptional()
   attachmentAssetId?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(120)
+  @IsOptional()
+  idempotencyKey?: string;
 }
 
 export class UnifiedApprovalDecisionDto {
@@ -589,6 +607,12 @@ export class UnifiedApprovalResubmitDto {
   @IsString()
   @IsOptional()
   attachmentAssetId?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(120)
+  @IsOptional()
+  idempotencyKey?: string;
 }
 
 export class UnifiedApprovalCommentDto {
@@ -673,4 +697,10 @@ export class ReverseAdjustmentDto {
   @IsBoolean()
   @IsOptional()
   submitForApproval?: boolean;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(120)
+  @IsOptional()
+  idempotencyKey?: string;
 }

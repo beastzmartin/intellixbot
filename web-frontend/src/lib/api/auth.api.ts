@@ -249,6 +249,14 @@ export const authApi = {
 
   startGoogle: (redirect?: string | null) =>
     post<{ authorizationUrl: string }>('/auth/google/start', redirect ? { redirect } : {}),
+  exchangeGoogleCode: async (code: string): Promise<{ accessToken: string; expiresInSeconds: number }> => {
+    const res = await post<{ tokens: { accessToken: string; expiresInSeconds: number } }>(
+      '/auth/google/exchange',
+      { code },
+    );
+    setAccessToken(res.tokens.accessToken, res.tokens.expiresInSeconds);
+    return res.tokens;
+  },
   linkGoogle: () => post<{ authorizationUrl: string }>('/auth/google/link/start'),
 
   logout: async (): Promise<void> => {

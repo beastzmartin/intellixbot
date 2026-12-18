@@ -27,6 +27,7 @@ import { AuthService, RegistrationRequired } from './auth.service';
 import { ChallengeResponse, ChallengeService, maskEmail } from './challenge.service';
 import { normalizeEmail } from './identifier.service';
 import { LoginOptions, LoginResult, LoginService } from './login.service';
+import { TokenPair } from './session.service';
 import { MfaService } from './mfa.service';
 import { PasswordService } from './password.service';
 import { PhoneService } from './phone.service';
@@ -65,10 +66,11 @@ export interface GoogleLinkRequired {
   availableMethods: Array<'PASSWORD' | 'WHATSAPP_OTP' | 'EMAIL_OTP'>;
   hasMfa: boolean;
   redirect: string | null;
+  webUrl?: string | null;
 }
 
 export type GoogleCallbackOutcome =
-  | { kind: 'LOGIN'; result: LoginResult; redirect: string | null }
+  | { kind: 'LOGIN'; result: LoginResult; redirect: string | null; webUrl?: string | null }
   | {
       kind: 'REGISTER';
       result: RegistrationRequired;
@@ -76,9 +78,10 @@ export type GoogleCallbackOutcome =
       email: string;
       avatarUrl: string | null;
       redirect: string | null;
+      webUrl?: string | null;
     }
   | GoogleLinkRequired
-  | { kind: 'LINKED' };
+  | { kind: 'LINKED'; webUrl?: string | null };
 
 /** Google Sign-In: OpenID Connect Authorization Code flow with PKCE, state, and nonce. */
 @Injectable()
@@ -163,10 +166,19 @@ export class GoogleOAuthService {
     userId?: string;
     sessionId?: string;
     redirect?: string;
+    webUrl?: string;
   }): Promise<{ authorizationUrl: string; state: string }> {
     const { clientId, redirectUri } = await this.assertConfiguredAsync();
     const verifier = crypto.randomBytes(48).toString('base64url');
     const nonce = crypto.randomBytes(16).toString('base64url');
+    let crossOriginCallback = false;
+    if (params.webUrl) {
+      try {
+        crossOriginCallback = new URL(params.webUrl).origin !== new URL(redirectUri).origin;
+      } catch {
+        crossOriginCallback = false;
+      }
+    }
     const state = await this.repo.issueTicket(TicketType.OAUTH_STATE, {
       userId: params.userId,
       ttlSeconds: 600,
@@ -176,6 +188,8 @@ export class GoogleOAuthService {
         nonce,
         redirect: params.redirect || null,
         sessionId: params.sessionId || null,
+        webUrl: params.webUrl || null,
+        crossOriginCallback,
       },
     });
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
@@ -202,12 +216,16 @@ export class GoogleOAuthService {
   ): Promise<GoogleCallbackOutcome> {
     await this.assertConfiguredAsync();
     const { code, state, cookieState } = input;
+    if (!code || !state) {
+      throw new BadRequestException({
+        code: 'OAUTH_STATE_INVALID',
+        message: 'Google sign-in could not be verified. Please try again.',
+      });
+    }
     if (
-      !code ||
-      !state ||
-      !cookieState ||
-      state.length !== cookieState.length ||
-      !crypto.timingSafeEqual(Buffer.from(state), Buffer.from(cookieState))
+      cookieState !== undefined &&
+      (state.length !== cookieState.length ||
+        !crypto.timingSafeEqual(Buffer.from(state), Buffer.from(cookieState)))
     ) {
       throw new BadRequestException({
         code: 'OAUTH_STATE_INVALID',
@@ -215,7 +233,7 @@ export class GoogleOAuthService {
       });
     }
     const ticket = await this.repo.findTicket(TicketType.OAUTH_STATE, state);
-    if (!ticket || !(await this.repo.consumeTicket(ticket.id))) {
+    if (!ticket) {
       throw new BadRequestException({
         code: 'OAUTH_STATE_INVALID',
         message: 'Google sign-in expired. Please try again.',
@@ -226,15 +244,59 @@ export class GoogleOAuthService {
       verifier: string;
       nonce: string;
       redirect: string | null;
+      webUrl?: string | null;
+      crossOriginCallback?: boolean;
     };
+    if (!cookieState && !flow.crossOriginCallback) {
+      throw new BadRequestException({
+        code: 'OAUTH_STATE_INVALID',
+        message: 'Google sign-in could not be verified. Please try again.',
+      });
+    }
+    if (!(await this.repo.consumeTicket(ticket.id))) {
+      throw new BadRequestException({
+        code: 'OAUTH_STATE_INVALID',
+        message: 'Google sign-in expired. Please try again.',
+      });
+    }
     const claims = await this.verifyIdToken(await this.exchange(code, flow.verifier), flow.nonce);
 
     if (flow.mode === 'LINK') {
       await this.link(ticket.userId as string, claims, meta);
-      return { kind: 'LINKED' };
+      return { kind: 'LINKED', webUrl: flow.webUrl || null };
     }
 
-    return this.resolveLoginOrRegistration(claims, flow.redirect, meta);
+    const out = await this.resolveLoginOrRegistration(claims, flow.redirect, meta);
+    return { ...out, webUrl: flow.webUrl || null };
+  }
+
+  async createExchangeCode(userId: string, tokens: TokenPair): Promise<string> {
+    return this.repo.issueTicket(TicketType.OAUTH_EXCHANGE, {
+      userId,
+      ttlSeconds: 60,
+      payload: {
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        expiresInSeconds: tokens.expiresInSeconds,
+      },
+    });
+  }
+
+  async redeemExchangeCode(code: string): Promise<TokenPair> {
+    const fail = () =>
+      new UnauthorizedException({
+        code: 'GOOGLE_SIGN_IN_FAILED',
+        message: 'Google sign-in expired. Please try again.',
+      });
+    const ticket = await this.repo.findTicket(TicketType.OAUTH_EXCHANGE, code);
+    if (!ticket || !(await this.repo.consumeTicket(ticket.id))) throw fail();
+    const payload = JSON.parse(ticket.payload || '{}') as Partial<TokenPair>;
+    if (!payload.accessToken || !payload.refreshToken || !payload.expiresInSeconds) throw fail();
+    return {
+      accessToken: payload.accessToken,
+      refreshToken: payload.refreshToken,
+      expiresInSeconds: payload.expiresInSeconds,
+    };
   }
 
   /**
@@ -315,6 +377,7 @@ export class GoogleOAuthService {
     if (linked) {
       const user = await this.repo.findUserById(linked.userId);
       if (!user) throw new UnauthorizedException('Account not found.');
+      this.login.assertAccountActive?.(user);
       const normalizedEmail = claims.email ? normalizeEmail(claims.email) : linked.email;
       await this.repo.updateOAuthProfile?.(user.id, GOOGLE, {
         email: normalizedEmail,
@@ -350,7 +413,7 @@ export class GoogleOAuthService {
     }
     const email = normalizeEmail(claims.email);
     const existing = await this.repo.findUserByVerifiedEmail(email);
-    if (existing) {
+    if (existing && (existing.deletedAt || existing.status !== 'PENDING_ACTIVATION')) {
       this.login.assertAccountActive?.(existing);
       const [pw, mfaEnabled] = await Promise.all([
         this.repo.getPassword?.(existing.id) ?? Promise.resolve(null),

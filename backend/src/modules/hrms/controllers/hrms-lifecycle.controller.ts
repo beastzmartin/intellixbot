@@ -16,6 +16,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { applySafeDownloadHeaders } from '../../integrations/file-security.util';
 import {
   AcknowledgeReviewDto,
   AddCandidateCommDto,
@@ -32,6 +33,7 @@ import {
   CreateJobRequisitionDto,
   CreatePerformanceCycleDto,
   CreatePipDto,
+  DecidePerformanceRecommendationDto,
   DecideRequisitionDto,
   EnrollTrainingDto,
   HrmsAiDraftDto,
@@ -66,6 +68,7 @@ import {
   UpsertSkillDto,
   UpsertSuccessionPlanDto,
   UpsertTrainingProgramDto,
+  WithdrawPerformanceRecommendationDto,
 } from '../dto/hrms-lifecycle.dto';
 import { HrmsAssetsHelpdeskService } from '../services/hrms-assets-helpdesk.service';
 import { HrmsLearningService } from '../services/hrms-learning.service';
@@ -210,8 +213,12 @@ export class HrmsLifecycleController {
     @Res() res: Response,
   ) {
     const file = await this.recruitment.downloadCandidateResume(u.id, wsId, candidateId);
-    res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${file.fileName}"`);
+    applySafeDownloadHeaders(res, {
+      mimeType: file.mimeType || 'application/octet-stream',
+      fileName: file.fileName,
+      buffer: file.buffer,
+      inlineRequested: false,
+    });
     res.send(file.buffer);
   }
 
@@ -266,8 +273,12 @@ export class HrmsLifecycleController {
     @Res() res: Response,
   ) {
     const pdf = await this.recruitment.renderOfferPdf(u.id, wsId, offerId);
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${pdf.fileName}"`);
+    applySafeDownloadHeaders(res, {
+      mimeType: 'application/pdf',
+      fileName: pdf.fileName,
+      buffer: pdf.buffer,
+      inlineRequested: false,
+    });
     res.send(pdf.buffer);
   }
 
@@ -485,9 +496,20 @@ export class HrmsLifecycleController {
     @CurrentUser() u: { id: string },
     @Param('workspaceId') wsId: string,
     @Param('reviewId') reviewId: string,
-    @Body() body: { decision: 'APPROVED' | 'REJECTED' },
+    @Body() dto: DecidePerformanceRecommendationDto,
   ) {
-    return this.performance.decideRecommendation(u.id, wsId, reviewId, body.decision);
+    return this.performance.decideRecommendation(u.id, wsId, reviewId, dto);
+  }
+
+  @Post('performance/reviews/:reviewId/recommendation/withdraw')
+  @ApiOperation({ summary: 'Withdraw a pending performance appraisal recommendation' })
+  withdrawRecommendation(
+    @CurrentUser() u: { id: string },
+    @Param('workspaceId') wsId: string,
+    @Param('reviewId') reviewId: string,
+    @Body() dto: WithdrawPerformanceRecommendationDto,
+  ) {
+    return this.performance.withdrawRecommendation(u.id, wsId, reviewId, dto?.reason);
   }
 
   @Get('performance/employees/:employeeId/task-insights')

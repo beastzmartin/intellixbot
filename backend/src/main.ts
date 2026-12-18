@@ -6,10 +6,13 @@ import helmet from 'helmet';
 import * as cookieParser from 'cookie-parser';
 import * as express from 'express';
 import type { Response } from 'express';
+import { isOriginExplicitlyAllowed, parseCorsAllowedOrigins } from './config/cors-policy.util';
+import { isLocalRuntime } from './config/runtime-mode';
 import * as fs from 'fs';
 import * as path from 'path';
 
 import { AppModule } from './app.module';
+import { getReleaseMetadata } from './config/release-metadata';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { TransformResponseInterceptor } from './common/interceptors/transform-response.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
@@ -50,34 +53,48 @@ async function bootstrap() {
   app.use(cookieParser());
 
   // Security Headers via Helmet
+  const docsEnabled = configService.get<boolean>('app.swagger.enabled', true);
   app.use(
     helmet({
       contentSecurityPolicy: {
         directives: {
           defaultSrc: [`'self'`],
-          styleSrc: [`'self'`, `'unsafe-inline'`],
-          imgSrc: [`'self'`, 'data:', 'validator.swagger.io'],
-          scriptSrc: [`'self'`, `https: 'unsafe-inline'`],
+          scriptSrc: [`'self'`],
+          styleSrc: docsEnabled ? [`'self'`, `'unsafe-inline'`] : [`'self'`],
+          imgSrc: docsEnabled ? [`'self'`, 'data:', 'validator.swagger.io'] : [`'self'`, 'data:'],
+          connectSrc: [`'self'`],
+          objectSrc: [`'none'`],
+          baseUri: [`'self'`],
+          frameAncestors: [`'none'`],
         },
       },
       crossOriginEmbedderPolicy: false,
     }),
   );
 
-  // CORS Policy Configuration
-  const allowedOrigins = configService.get<string[]>('app.cors.allowedOrigins', []);
+  // CORS Policy Configuration — reject wildcard origins with credentials and fail closed when unconfigured
+  const configuredCorsOrigins = configService.get<string[]>('app.cors.allowedOrigins', []);
+  const allowedOrigins = configuredCorsOrigins.filter((o) => o && o !== '*' && !o.includes('*'));
+  if (!isLocalRuntime() && allowedOrigins.length === 0) {
+    logger.warn('CORS_ALLOWED_ORIGINS is empty outside local development — all browser cross-origin requests will be rejected.');
+  }
   const allowCredentials = configService.get<boolean>('app.cors.credentials', true);
 
   app.enableCors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, server-to-server)
+      // Allow requests with no origin (like native mobile apps, curl, server-to-server)
       if (!origin) return callback(null, true);
 
-      if (allowedOrigins.includes(origin) || allowedOrigins.includes('*')) {
+      const effectiveAllowed =
+        allowedOrigins.length > 0
+          ? allowedOrigins
+          : parseCorsAllowedOrigins(process.env.CORS_ALLOWED_ORIGINS, { throwOnInvalid: false });
+
+      if (isOriginExplicitlyAllowed(origin, effectiveAllowed)) {
         callback(null, true);
       } else {
         logger.warn(`CORS rejected origin: ${origin}`);
-        callback(new Error(`Origin ${origin} not allowed by CORS policy.`));
+        callback(null, false);
       }
     },
     credentials: allowCredentials,
@@ -129,7 +146,7 @@ async function bootstrap() {
       .setDescription(
         'Authoritative Centralized Backend REST API specification for Web, Android, and iOS clients.',
       )
-      .setVersion('1.0.0')
+      .setVersion(getReleaseMetadata().version)
       .addBearerAuth(
         {
           type: 'http',

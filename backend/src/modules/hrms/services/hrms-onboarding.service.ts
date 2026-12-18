@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -11,8 +12,14 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
+import {
+  assertAuthoritativeLinkedApproval,
+  deterministicHrEventId,
+  submitLinkedApprovalInTx,
+} from '../domain/hr-approval-consistency';
+import { assertIndependentRecruitmentOrExitActor } from '../domain/hr-lifecycle-consistency';
 import {
   StartOnboardingPlanDto,
   SubmitPreJoiningFormDto,
@@ -53,6 +60,74 @@ export class HrmsOnboardingService {
     @Optional() private readonly notifications?: NotificationEngineService,
     @Optional() private readonly tenantSecurity?: TenantSecurityService,
   ) {}
+
+  private async runInTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    if (typeof (this.prisma as any).$transaction === 'function') {
+      return this.prisma.$transaction(fn);
+    }
+    return fn(this.prisma as unknown as Prisma.TransactionClient);
+  }
+
+  private async acquireOnboardingLock(tx: Prisma.TransactionClient, namespace: string, key: string): Promise<void> {
+    if (typeof (tx as any).$executeRaw === 'function') {
+      await (tx as any).$executeRaw(
+        Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${namespace}), hashtext(${key}))`,
+      );
+    }
+  }
+
+  private async logAuditInTx(tx: Prisma.TransactionClient, input: any): Promise<void> {
+    if (typeof (this.audit as any)?.logInTx === 'function') {
+      await (this.audit as any).logInTx(tx, input);
+    } else if (typeof (this.audit as any)?.log === 'function') {
+      await (this.audit as any).log(input);
+    }
+  }
+
+  private async recordOutboxInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      eventId: string;
+      workspaceId: string;
+      eventType: string;
+      aggregateType: string;
+      aggregateId: string;
+      actorId?: string | null;
+      data: Record<string, unknown>;
+    },
+  ): Promise<void> {
+    if (typeof (tx as any).outboxEvent?.createMany === 'function') {
+      await (tx as any).outboxEvent.createMany({
+        data: [
+          {
+            id: params.eventId,
+            workspaceId: params.workspaceId,
+            eventType: params.eventType,
+            eventVersion: 1,
+            aggregateType: params.aggregateType.toUpperCase(),
+            aggregateId: params.aggregateId,
+            aggregateVersion: 1,
+            payload: JSON.stringify({
+              eventId: params.eventId,
+              eventType: params.eventType,
+              eventVersion: 1,
+              occurredAt: new Date().toISOString(),
+              organizationId: null,
+              workspaceId: params.workspaceId,
+              actorId: params.actorId || null,
+              resourceType: params.aggregateType,
+              resourceId: params.aggregateId,
+              resourceVersion: 1,
+              correlationId: params.eventId,
+              data: params.data,
+            }),
+            status: 'PENDING',
+          },
+        ],
+        skipDuplicates: true,
+      });
+    }
+  }
 
   async listTemplates(actorId: string, workspaceId: string) {
     await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_ONBOARDING_VIEW, {
@@ -174,111 +249,12 @@ export class HrmsOnboardingService {
           })
         ).state;
 
-    const emp = await this.prisma.employee.findFirst({
-      where: { id: dto.employeeId, workspaceId, deletedAt: null },
-      include: { primaryManagerEmployee: { select: { userId: true } } },
-    });
-    if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
-
-    let template: any = null;
-    if (dto.templateId) {
-      template = await this.prisma.hrmsOnboardingTemplate.findFirst({ where: { id: dto.templateId, workspaceId } });
-      if (!template) {
-        throw new BadRequestException({
-          code: 'INVALID_WORKSPACE_REFERENCE',
-          message: 'Invalid templateId for this workspace.',
-        });
-      }
-    }
-
-    if (!template) {
-      const candidates = await this.prisma.hrmsOnboardingTemplate.findMany({
-        where: { workspaceId, isActive: true },
-      });
-      const matched = candidates
-        .filter((t) => {
-          if (t.scopeType === 'DESIGNATION') return Boolean(emp.designationId && t.designationId === emp.designationId);
-          if (t.scopeType === 'DEPARTMENT') return Boolean(emp.departmentId && t.departmentId === emp.departmentId);
-          if (t.scopeType === 'BRANCH') return Boolean(emp.branchId && t.branchId === emp.branchId);
-          if (t.scopeType === 'EMPLOYMENT_TYPE') return Boolean(emp.employmentType && t.employmentType === emp.employmentType);
-          return t.scopeType === 'WORKSPACE';
-        })
-        .sort((a, b) => (TEMPLATE_SCOPE_PRIORITY[b.scopeType] || 0) - (TEMPLATE_SCOPE_PRIORITY[a.scopeType] || 0));
-      template = matched[0] || null;
-    }
-
-    const startDate = dto.startDate ? new Date(dto.startDate) : emp.joiningDate || new Date();
-    const settings = await this.prisma.hrmsWorkspaceSettings.findUnique({ where: { workspaceId } });
-    const defaultProbationDays = settings?.defaultProbationDays ?? 90;
-    const probationEndDate = dto.probationEndDate
-      ? new Date(dto.probationEndDate)
-      : emp.probationEndDate || new Date(startDate.getTime() + defaultProbationDays * 86_400_000);
-
-    const templateItems = Array.isArray(template?.itemsJson) && (template.itemsJson as any[]).length > 0
-      ? (template.itemsJson as Array<any>)
-      : DEFAULT_ONBOARDING_ITEMS;
-
-    const linkedPolicyIds = Array.from(
-      new Set(templateItems.map((it) => it?.linkedPolicyId).filter((v): v is string => Boolean(v))),
+    const { plan, emp, createdEntries, alreadyExisted } = await this.runInTransaction((tx) =>
+      this.startOnboardingPlanCoreInTx(tx, actorId, workspaceId, dto, ctx),
     );
-    const linkedProgramIds = Array.from(
-      new Set(templateItems.map((it) => it?.linkedTrainingProgramId).filter((v): v is string => Boolean(v))),
-    );
-    if (this.tenantSecurity && (linkedPolicyIds.length > 0 || linkedProgramIds.length > 0)) {
-      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
-        { model: 'hrmsWorkforcePolicy', ids: linkedPolicyIds, field: 'linkedPolicyId' },
-        { model: 'hrmsTrainingProgram', ids: linkedProgramIds, field: 'linkedTrainingProgramId' },
-      ]);
+    if (alreadyExisted) {
+      return plan;
     }
-
-    const { plan, createdEntries } = await this.prisma.$transaction(async (tx) => {
-      const createdPlan = await tx.hrmsOnboardingPlan.create({
-        data: {
-          workspaceId,
-          employeeId: emp.id,
-          templateId: template?.id || null,
-          status: 'IN_PROGRESS',
-          startDate,
-          targetCompletionDate: dto.targetCompletionDate
-            ? new Date(dto.targetCompletionDate)
-            : new Date(startDate.getTime() + 30 * 86_400_000),
-          probationStatus: emp.status === 'PROBATION' ? 'IN_PROBATION' : 'CONFIRMED',
-          probationEndDate,
-          progressPct: 0,
-        },
-      });
-
-      const entries: Array<{ obTask: any; item: any; role: string; assignedToUserId: string | null; dueDate: Date }> = [];
-      for (let i = 0; i < templateItems.length; i++) {
-        const item = templateItems[i];
-        const dueDate = new Date(startDate.getTime() + Number(item.dueDaysOffset ?? (i + 1) * 2) * 86_400_000);
-        const role = String(item.assigneeRole || 'HR').toUpperCase();
-        let assignedToUserId: string | null = null;
-        if (role === 'EMPLOYEE') assignedToUserId = emp.userId || null;
-        else if (role === 'MANAGER') assignedToUserId = emp.primaryManagerEmployee?.userId || emp.reportingManagerId || null;
-        else assignedToUserId = actorId;
-
-        const obTask = await tx.hrmsOnboardingTask.create({
-          data: {
-            workspaceId,
-            planId: createdPlan.id,
-            employeeId: emp.id,
-            title: String(item.title),
-            description: item.description ? String(item.description) : null,
-            phase: String(item.phase || 'DAY_ONE').toUpperCase(),
-            assigneeRole: role,
-            assignedToUserId,
-            dueDate,
-            status: 'PENDING',
-            linkedPolicyId: item.linkedPolicyId || null,
-            linkedTrainingProgramId: item.linkedTrainingProgramId || null,
-            sortOrder: i,
-          },
-        });
-        entries.push({ obTask, item, role, assignedToUserId, dueDate });
-      }
-      return { plan: createdPlan, createdEntries: entries };
-    });
 
     // Optional Tasks module integration when subscribed (falls back cleanly when unsubscribed)
     const canCreateWorkspaceTasks = Boolean(state.features.tasksModuleSubscribed && dto.syncWorkspaceTasks !== false);
@@ -358,18 +334,168 @@ export class HrmsOnboardingService {
       createdTasks.push(obTask);
     }
 
-    await this.audit.log({
+    return { ...plan, tasks: createdTasks, tasksModuleSynced: canCreateWorkspaceTasks };
+  }
+
+  /**
+   * Transaction-bound variant used by candidate conversion so employee creation and onboarding plan
+   * creation commit atomically without orphaned records on failure.
+   */
+  async startOnboardingPlanInTx(
+    tx: Prisma.TransactionClient,
+    actorId: string,
+    workspaceId: string,
+    dto: StartOnboardingPlanDto,
+    ctx?: { skipAccessCheck?: boolean },
+  ) {
+    const { plan, createdEntries } = await this.startOnboardingPlanCoreInTx(tx, actorId, workspaceId, dto, ctx);
+    return { ...plan, tasks: createdEntries.map((e) => e.obTask), tasksModuleSynced: false };
+  }
+
+  private async startOnboardingPlanCoreInTx(
+    tx: Prisma.TransactionClient,
+    actorId: string,
+    workspaceId: string,
+    dto: StartOnboardingPlanDto,
+    ctx?: { skipAccessCheck?: boolean },
+  ) {
+    await this.acquireOnboardingLock(tx, 'hrms_onboard', `${workspaceId}:${dto.employeeId}`);
+
+    const empLookup: any = typeof (tx as any).employee?.findFirst === 'function' ? tx : this.prisma;
+    const emp = await empLookup.employee.findFirst({
+      where: { id: dto.employeeId, workspaceId, deletedAt: null },
+      include: { primaryManagerEmployee: { select: { userId: true } } },
+    });
+    if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
+
+    if (typeof (tx as any).hrmsOnboardingPlan?.findFirst === 'function') {
+      const existingPlan = await tx.hrmsOnboardingPlan.findFirst({
+        where: { workspaceId, employeeId: emp.id, status: { in: ['IN_PROGRESS', 'COMPLETED'] } },
+        include: { tasks: { orderBy: { sortOrder: 'asc' } } },
+      });
+      if (existingPlan) {
+        if (ctx?.skipAccessCheck) {
+          return { plan: existingPlan, emp, createdEntries: [], alreadyExisted: true };
+        }
+        throw new ConflictException({
+          code: 'ONBOARDING_PLAN_ALREADY_EXISTS',
+          message: `An onboarding plan already exists for ${emp.fullName}.`,
+          planId: existingPlan.id,
+        });
+      }
+    }
+
+    const tmplDb: any = typeof (tx as any).hrmsOnboardingTemplate?.findFirst === 'function' ? tx : this.prisma;
+    let template: any = null;
+    if (dto.templateId) {
+      template = await tmplDb.hrmsOnboardingTemplate.findFirst({ where: { id: dto.templateId, workspaceId } });
+      if (!template) {
+        throw new BadRequestException({
+          code: 'INVALID_WORKSPACE_REFERENCE',
+          message: 'Invalid templateId for this workspace.',
+        });
+      }
+    }
+
+    if (!template) {
+      const candidates = await tmplDb.hrmsOnboardingTemplate.findMany({
+        where: { workspaceId, isActive: true },
+      });
+      const matched = candidates
+        .filter((t: any) => {
+          if (t.scopeType === 'DESIGNATION') return Boolean(emp.designationId && t.designationId === emp.designationId);
+          if (t.scopeType === 'DEPARTMENT') return Boolean(emp.departmentId && t.departmentId === emp.departmentId);
+          if (t.scopeType === 'BRANCH') return Boolean(emp.branchId && t.branchId === emp.branchId);
+          if (t.scopeType === 'EMPLOYMENT_TYPE') return Boolean(emp.employmentType && t.employmentType === emp.employmentType);
+          return t.scopeType === 'WORKSPACE';
+        })
+        .sort((a: any, b: any) => (TEMPLATE_SCOPE_PRIORITY[b.scopeType] || 0) - (TEMPLATE_SCOPE_PRIORITY[a.scopeType] || 0));
+      template = matched[0] || null;
+    }
+
+    const startDate = dto.startDate ? new Date(dto.startDate) : emp.joiningDate || new Date();
+    const settingsDb: any = typeof (tx as any).hrmsWorkspaceSettings?.findUnique === 'function' ? tx : this.prisma;
+    const settings = await settingsDb.hrmsWorkspaceSettings.findUnique({ where: { workspaceId } });
+    const defaultProbationDays = settings?.defaultProbationDays ?? 90;
+    const probationEndDate = dto.probationEndDate
+      ? new Date(dto.probationEndDate)
+      : emp.probationEndDate || new Date(startDate.getTime() + defaultProbationDays * 86_400_000);
+
+    const templateItems = Array.isArray(template?.itemsJson) && (template.itemsJson as any[]).length > 0
+      ? (template.itemsJson as Array<any>)
+      : DEFAULT_ONBOARDING_ITEMS;
+
+    const linkedPolicyIds = Array.from(
+      new Set(templateItems.map((it) => it?.linkedPolicyId).filter((v): v is string => Boolean(v))),
+    );
+    const linkedProgramIds = Array.from(
+      new Set(templateItems.map((it) => it?.linkedTrainingProgramId).filter((v): v is string => Boolean(v))),
+    );
+    if (this.tenantSecurity && (linkedPolicyIds.length > 0 || linkedProgramIds.length > 0)) {
+      await this.tenantSecurity.assertEntitiesBelongToWorkspace(workspaceId, [
+        { model: 'hrmsWorkforcePolicy', ids: linkedPolicyIds, field: 'linkedPolicyId' },
+        { model: 'hrmsTrainingProgram', ids: linkedProgramIds, field: 'linkedTrainingProgramId' },
+      ]);
+    }
+
+    const createdPlan = await tx.hrmsOnboardingPlan.create({
+      data: {
+        workspaceId,
+        employeeId: emp.id,
+        templateId: template?.id || null,
+        status: 'IN_PROGRESS',
+        startDate,
+        targetCompletionDate: dto.targetCompletionDate
+          ? new Date(dto.targetCompletionDate)
+          : new Date(startDate.getTime() + 30 * 86_400_000),
+        probationStatus: emp.status === 'PROBATION' ? 'IN_PROBATION' : 'CONFIRMED',
+        probationEndDate,
+        progressPct: 0,
+      },
+    });
+
+    const entries: Array<{ obTask: any; item: any; role: string; assignedToUserId: string | null; dueDate: Date }> = [];
+    for (let i = 0; i < templateItems.length; i++) {
+      const item = templateItems[i];
+      const dueDate = new Date(startDate.getTime() + Number(item.dueDaysOffset ?? (i + 1) * 2) * 86_400_000);
+      const role = String(item.assigneeRole || 'HR').toUpperCase();
+      let assignedToUserId: string | null = null;
+      if (role === 'EMPLOYEE') assignedToUserId = emp.userId || null;
+      else if (role === 'MANAGER') assignedToUserId = emp.primaryManagerEmployee?.userId || emp.reportingManagerId || null;
+      else assignedToUserId = actorId;
+
+      const obTask = await tx.hrmsOnboardingTask.create({
+        data: {
+          workspaceId,
+          planId: createdPlan.id,
+          employeeId: emp.id,
+          title: String(item.title),
+          description: item.description ? String(item.description) : null,
+          phase: String(item.phase || 'DAY_ONE').toUpperCase(),
+          assigneeRole: role,
+          assignedToUserId,
+          dueDate,
+          status: 'PENDING',
+          linkedPolicyId: item.linkedPolicyId || null,
+          linkedTrainingProgramId: item.linkedTrainingProgramId || null,
+          sortOrder: i,
+        },
+      });
+      entries.push({ obTask, item, role, assignedToUserId, dueDate });
+    }
+
+    await this.logAuditInTx(tx, {
       workspaceId,
       actorId,
       employeeId: emp.id,
       category: 'ONBOARDING',
       action: 'ONBOARDING_PLAN_STARTED',
       resourceType: 'HrmsOnboardingPlan',
-      resourceId: plan.id,
-      summary: `Started onboarding plan for ${emp.fullName} with ${createdTasks.length} checklist items`,
+      resourceId: createdPlan.id,
+      summary: `Started onboarding plan for ${emp.fullName} with ${entries.length} checklist items`,
     });
 
-    return { ...plan, tasks: createdTasks, tasksModuleSynced: canCreateWorkspaceTasks };
+    return { plan: createdPlan, emp, createdEntries: entries, alreadyExisted: false };
   }
 
   async updateOnboardingTask(actorId: string, workspaceId: string, taskId: string, dto: UpdateOnboardingTaskDto) {
@@ -499,14 +625,14 @@ export class HrmsOnboardingService {
     if (!plan) throw new NotFoundException({ code: 'ONBOARDING_PLAN_NOT_FOUND', message: 'Onboarding plan not found.' });
     const canManage =
       auth.isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_ONBOARDING_MANAGE));
-    // Maker-checker invariant: even HR managers cannot review/confirm their own probation
-    if (plan.employee?.userId === actorId && !auth.isOwner) {
+    // Maker-checker invariant: nobody (including workspace owner or HR admin) can review/confirm their own probation
+    if (plan.employee?.userId === actorId) {
       throw new ForbiddenException({
         code: 'SELF_PROBATION_REVIEW_FORBIDDEN',
         message: 'You cannot submit or approve a probation decision for yourself.',
       });
     }
-    if (!canManage) {
+    if (!canManage || (auth.scope && auth.scope !== PermissionScope.ALL)) {
       const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, auth.scope);
       if (visible !== null && !visible.includes(plan.employeeId)) {
         throw new NotFoundException({ code: 'ONBOARDING_PLAN_NOT_FOUND', message: 'Onboarding plan not found in your team scope.' });
@@ -526,113 +652,211 @@ export class HrmsOnboardingService {
 
     const routeForApproval = !canManage || Boolean(dto.submitForApproval);
     if (routeForApproval && this.approvalEngine) {
-      await this.prisma.hrmsOnboardingPlan.updateMany({
-        where: { id: plan.id, workspaceId },
-        data: {
-          probationStatus: 'PENDING_REVIEW',
-          probationReviewJson: reviewPayload as Prisma.InputJsonValue,
-        },
-      });
-      let updated = await this.prisma.hrmsOnboardingPlan.findFirstOrThrow({ where: { id: plan.id, workspaceId } });
-      try {
-        const req = await this.approvalEngine.submit(actorId, {
-          workspaceId,
-          checkpoint: 'STATUS',
-          checkpointKey: `probation:${plan.id}`,
-          module: 'HRMS',
-          entityType: 'HRMS_PROBATION_REVIEW',
-          entityId: plan.id,
-          departmentId: plan.employee.departmentId || null,
-          title: `Probation ${dto.decision} for ${plan.employee.fullName} (${plan.employee.employeeCode})`,
-          remarks: dto.evaluationNotes,
-          idempotencyKey: `hrms_prob:${plan.id}:${Date.now()}`,
-          pendingChange: { type: 'HRMS_WORKFORCE', entityType: 'HRMS_PROBATION_REVIEW', entityId: plan.id },
-          skipReadiness: true,
+      return this.runInTransaction(async (tx) => {
+        await this.acquireOnboardingLock(tx, 'hrms_probation', plan.id);
+        const livePlan = await tx.hrmsOnboardingPlan.findFirst({
+          where: { id: plan.id, workspaceId },
+          include: { employee: true },
         });
-        if (req?.id) {
-          await this.prisma.hrmsOnboardingPlan.updateMany({
-            where: { id: plan.id, workspaceId },
-            data: { approvalRequestId: req.id },
+        if (!livePlan) throw new NotFoundException({ code: 'ONBOARDING_PLAN_NOT_FOUND', message: 'Onboarding plan not found.' });
+        if (livePlan.probationStatus === 'PENDING_REVIEW') {
+          throw new ConflictException({
+            code: 'PROBATION_REVIEW_ALREADY_PENDING',
+            message: 'A probation review is already pending approval for this plan.',
           });
-          updated = await this.prisma.hrmsOnboardingPlan.findFirstOrThrow({ where: { id: plan.id, workspaceId } });
         }
-      } catch {
-        // Direct apply remains available
-      }
-      return updated;
+
+        const linked = await submitLinkedApprovalInTx(
+          this.approvalEngine as any,
+          actorId,
+          {
+            workspaceId,
+            checkpoint: 'STATUS',
+            checkpointKey: `probation:${plan.id}`,
+            module: 'HRMS',
+            entityType: 'HRMS_PROBATION_REVIEW',
+            entityId: plan.id,
+            departmentId: livePlan.employee.departmentId || null,
+            title: `Probation ${dto.decision} for ${livePlan.employee.fullName} (${livePlan.employee.employeeCode})`,
+            remarks: dto.evaluationNotes,
+            idempotencyKey: `hrms_prob:${plan.id}:${livePlan.probationStatus}`,
+            pendingChange: { type: 'HRMS_WORKFORCE', entityType: 'HRMS_PROBATION_REVIEW', entityId: plan.id },
+            skipReadiness: true,
+          },
+          tx,
+        );
+
+        await tx.hrmsOnboardingPlan.updateMany({
+          where: { id: plan.id, workspaceId },
+          data: {
+            probationStatus: linked.mode === 'WORKFLOW_LINKED' ? 'PENDING_REVIEW' : livePlan.probationStatus,
+            probationReviewJson: reviewPayload as Prisma.InputJsonValue,
+            ...(linked.request?.id ? { approvalRequestId: linked.request.id } : {}),
+          },
+        });
+
+        if (linked.mode === 'NO_WORKFLOW') {
+          if (!canManage) {
+            throw new ForbiddenException({
+              code: 'PROBATION_APPROVAL_REQUIRED',
+              message: 'No approval workflow is configured for manager probation self-service; an authorized HR manager must review.',
+            });
+          }
+          return this.applyProbationDecisionInTx(tx, plan.id, reviewPayload, actorId);
+        }
+
+        await this.logAuditInTx(tx, {
+          workspaceId,
+          actorId,
+          employeeId: plan.employeeId,
+          category: 'ONBOARDING',
+          action: 'PROBATION_REVIEW_SUBMITTED',
+          resourceType: 'HrmsOnboardingPlan',
+          resourceId: plan.id,
+          summary: `Submitted probation ${dto.decision} for ${livePlan.employee.fullName}`,
+          metadata: { approvalRequestId: linked.request?.id || null },
+        });
+        return tx.hrmsOnboardingPlan.findFirstOrThrow({ where: { id: plan.id, workspaceId } });
+      });
     }
 
     return this.applyProbationDecision(plan.id, reviewPayload, actorId);
   }
 
-  async reconcileProbationApproval(planId: string, outcome: 'APPROVED' | 'REJECTED' | 'CANCELLED', actorId: string | null) {
-    const plan = await this.prisma.hrmsOnboardingPlan.findUnique({ where: { id: planId } });
-    if (!plan) return;
-    if (outcome !== 'APPROVED') {
-      await this.prisma.hrmsOnboardingPlan.update({
-        where: { id: planId },
-        data: { probationStatus: 'IN_PROBATION' },
-      });
-      return;
-    }
-    const reviewPayload = (plan.probationReviewJson as Record<string, any>) || { decision: 'CONFIRM' };
-    await this.applyProbationDecision(planId, reviewPayload, actorId || reviewPayload.reviewedById || 'SYSTEM');
+  async reconcileProbationApproval(
+    planId: string,
+    outcome: 'APPROVED' | 'REJECTED' | 'CANCELLED',
+    actorId: string | null,
+    context?: { workspaceId?: string; approvalRequestId?: string | null; comment?: string | null; fromApprovalCallback?: boolean },
+  ) {
+    return this.runInTransaction(async (tx) => {
+      await this.acquireOnboardingLock(tx, 'hrms_probation', planId);
+      const plan = await tx.hrmsOnboardingPlan.findUnique({ where: { id: planId }, include: { employee: true } });
+      if (!plan) return null;
+      if (context?.workspaceId && plan.workspaceId !== context.workspaceId) {
+        throw new ForbiddenException({
+          code: 'APPROVAL_LINKAGE_MISMATCH',
+          message: 'Onboarding plan does not belong to the requested workspace.',
+        });
+      }
+
+      const linkedReqId = context?.approvalRequestId || plan.approvalRequestId;
+      if (context?.fromApprovalCallback || linkedReqId) {
+        const linkedReq = linkedReqId
+          ? await tx.approvalRequest.findFirst({ where: { id: linkedReqId, workspaceId: plan.workspaceId } })
+          : null;
+        assertAuthoritativeLinkedApproval(linkedReq, {
+          workspaceId: plan.workspaceId,
+          entityType: 'HRMS_PROBATION_REVIEW',
+          entityId: plan.id,
+          expectedRequestId: plan.approvalRequestId,
+          requiredTerminalOutcome: outcome,
+        });
+      }
+
+      const reviewPayload = (plan.probationReviewJson as Record<string, any>) || { decision: 'CONFIRM' };
+      if (actorId && outcome === 'APPROVED') {
+        assertIndependentRecruitmentOrExitActor({
+          actorId,
+          initiatorIds: [reviewPayload.reviewedById],
+          subjectUserIds: [plan.employee?.userId],
+          code: 'SELF_PROBATION_REVIEW_FORBIDDEN',
+          message: 'Probation initiator or affected employee cannot approve their own probation review.',
+        });
+      }
+
+      if (outcome !== 'APPROVED') {
+        if (plan.probationStatus === 'IN_PROBATION') return plan;
+        await tx.hrmsOnboardingPlan.updateMany({
+          where: { id: planId, workspaceId: plan.workspaceId },
+          data: { probationStatus: 'IN_PROBATION' },
+        });
+        await this.logAuditInTx(tx, {
+          workspaceId: plan.workspaceId,
+          actorId,
+          employeeId: plan.employeeId,
+          category: 'ONBOARDING',
+          action: `PROBATION_REVIEW_${outcome}`,
+          resourceType: 'HrmsOnboardingPlan',
+          resourceId: plan.id,
+          summary: `Probation review ${outcome.toLowerCase()} for ${plan.employee.fullName}`,
+        });
+        return tx.hrmsOnboardingPlan.findUnique({ where: { id: planId } });
+      }
+
+      return this.applyProbationDecisionInTx(tx, planId, reviewPayload, actorId || reviewPayload.reviewedById || 'SYSTEM');
+    });
   }
 
   private async applyProbationDecision(planId: string, reviewPayload: Record<string, any>, actorId: string) {
-    const plan = await this.prisma.hrmsOnboardingPlan.findUnique({ where: { id: planId }, include: { employee: true } });
+    return this.runInTransaction(async (tx) => {
+      await this.acquireOnboardingLock(tx, 'hrms_probation', planId);
+      return this.applyProbationDecisionInTx(tx, planId, reviewPayload, actorId);
+    });
+  }
+
+  private async applyProbationDecisionInTx(
+    tx: Prisma.TransactionClient,
+    planId: string,
+    reviewPayload: Record<string, any>,
+    actorId: string,
+  ) {
+    const plan = await tx.hrmsOnboardingPlan.findUnique({ where: { id: planId }, include: { employee: true } });
     if (!plan) return null;
     const decision = String(reviewPayload.decision || 'CONFIRM');
     const nextProbStatus = decision === 'CONFIRM' ? 'CONFIRMED' : decision === 'EXTEND' ? 'EXTENDED' : 'TERMINATED';
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const planRes = await tx.hrmsOnboardingPlan.updateMany({
-        where: { id: plan.id, workspaceId: plan.workspaceId },
+    if (plan.probationStatus === nextProbStatus) {
+      return plan;
+    }
+
+    const planRes = await tx.hrmsOnboardingPlan.updateMany({
+      where: { id: plan.id, workspaceId: plan.workspaceId },
+      data: {
+        probationStatus: nextProbStatus,
+        probationEndDate: decision === 'EXTEND' && reviewPayload.extendedUntilDate ? new Date(reviewPayload.extendedUntilDate) : plan.probationEndDate,
+        probationReviewJson: reviewPayload as Prisma.InputJsonValue,
+      },
+    });
+    if (planRes.count === 0) {
+      throw new NotFoundException({ code: 'ONBOARDING_PLAN_NOT_FOUND', message: 'Onboarding plan not found.' });
+    }
+
+    if (decision === 'CONFIRM') {
+      await tx.employee.updateMany({
+        where: { id: plan.employeeId, workspaceId: plan.workspaceId, deletedAt: null },
+        data: { status: 'ACTIVE', confirmationDate: new Date() },
+      });
+      await tx.hrmsEmploymentHistory.create({
         data: {
-          probationStatus: nextProbStatus,
-          probationEndDate: decision === 'EXTEND' && reviewPayload.extendedUntilDate ? new Date(reviewPayload.extendedUntilDate) : plan.probationEndDate,
-          probationReviewJson: reviewPayload as Prisma.InputJsonValue,
+          workspaceId: plan.workspaceId,
+          employeeId: plan.employeeId,
+          changeType: 'PROBATION_CONFIRMED',
+          effectiveDate: new Date(),
+          reason: reviewPayload.evaluationNotes || 'Probation confirmed',
+          actorId: actorId || undefined,
         },
       });
-      if (planRes.count === 0) {
-        throw new NotFoundException({ code: 'ONBOARDING_PLAN_NOT_FOUND', message: 'Onboarding plan not found.' });
-      }
+    } else if (decision === 'EXTEND' && reviewPayload.extendedUntilDate) {
+      await tx.employee.updateMany({
+        where: { id: plan.employeeId, workspaceId: plan.workspaceId, deletedAt: null },
+        data: { probationEndDate: new Date(reviewPayload.extendedUntilDate) },
+      });
+      await tx.hrmsEmploymentHistory.create({
+        data: {
+          workspaceId: plan.workspaceId,
+          employeeId: plan.employeeId,
+          changeType: 'PROBATION_EXTENDED',
+          effectiveDate: new Date(),
+          reason: reviewPayload.evaluationNotes || 'Probation extended',
+          actorId: actorId || undefined,
+        },
+      });
+    }
 
-      if (decision === 'CONFIRM') {
-        await tx.employee.updateMany({
-          where: { id: plan.employeeId, workspaceId: plan.workspaceId, deletedAt: null },
-          data: { status: 'ACTIVE', confirmationDate: new Date() },
-        });
-        await tx.hrmsEmploymentHistory.create({
-          data: {
-            workspaceId: plan.workspaceId,
-            employeeId: plan.employeeId,
-            changeType: 'PROBATION_CONFIRMED',
-            effectiveDate: new Date(),
-            reason: reviewPayload.evaluationNotes || 'Probation confirmed',
-            actorId: actorId || undefined,
-          },
-        });
-      } else if (decision === 'EXTEND' && reviewPayload.extendedUntilDate) {
-        await tx.employee.updateMany({
-          where: { id: plan.employeeId, workspaceId: plan.workspaceId, deletedAt: null },
-          data: { probationEndDate: new Date(reviewPayload.extendedUntilDate) },
-        });
-        await tx.hrmsEmploymentHistory.create({
-          data: {
-            workspaceId: plan.workspaceId,
-            employeeId: plan.employeeId,
-            changeType: 'PROBATION_EXTENDED',
-            effectiveDate: new Date(),
-            reason: reviewPayload.evaluationNotes || 'Probation extended',
-            actorId: actorId || undefined,
-          },
-        });
-      }
-      return tx.hrmsOnboardingPlan.findFirstOrThrow({ where: { id: plan.id, workspaceId: plan.workspaceId } });
-    });
+    const updated = await tx.hrmsOnboardingPlan.findFirstOrThrow({ where: { id: plan.id, workspaceId: plan.workspaceId } });
 
-    await this.audit.log({
+    await this.logAuditInTx(tx, {
       workspaceId: plan.workspaceId,
       actorId,
       employeeId: plan.employeeId,
@@ -642,6 +866,17 @@ export class HrmsOnboardingService {
       resourceId: plan.id,
       summary: `Probation ${nextProbStatus} for ${plan.employee.fullName}`,
     });
+
+    await this.recordOutboxInTx(tx, {
+      eventId: deterministicHrEventId('PROBATION_DECIDED', plan.workspaceId, plan.id, nextProbStatus),
+      workspaceId: plan.workspaceId,
+      eventType: 'hrms.onboarding.probation.decided',
+      aggregateType: 'HrmsOnboardingPlan',
+      aggregateId: plan.id,
+      actorId,
+      data: { probationStatus: nextProbStatus, employeeId: plan.employeeId },
+    });
+
     return updated;
   }
 }

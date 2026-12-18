@@ -1,3 +1,4 @@
+import type { ReportDefinition } from '@prisma/client';
 import { requestAuthContext } from '../../auth/request-auth-context';
 import { MeteringService } from '../../saas/core/metering.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
@@ -468,6 +469,10 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     if (dto.queryConfig !== undefined) updateData.queryConfig = JSON.stringify(dto.queryConfig);
     if (dto.columnsConfig !== undefined) updateData.columnsConfig = JSON.stringify(dto.columnsConfig);
     if (dto.visibility !== undefined) updateData.visibility = dto.visibility;
+    // PHX-039: a link lives only while the report stays shared. Sharing it again later needs a new link.
+    if (dto.visibility !== undefined && (dto.visibility !== 'SHARED' || existing.visibility !== 'SHARED')) {
+      updateData.shareToken = null;
+    }
     if (dto.sharedWithUserIds !== undefined) {
       updateData.sharedWithUserIds = JSON.stringify(dto.sharedWithUserIds);
     }
@@ -530,11 +535,14 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
         message: 'A share link can only be enabled for a report with SHARED visibility.',
       });
     }
-    const shareToken: string | null | undefined =
+    // A token left over from an earlier sharing is not taken up again: whoever held it was shut out.
+    const visibility = dto.generateShareLink ? 'SHARED' : dto.visibility || existing.visibility;
+    const liveToken = existing.visibility === 'SHARED' && visibility === 'SHARED' ? existing.shareToken : null;
+    const shareToken: string | null =
       dto.generateShareLink === undefined
-        ? existing.shareToken
+        ? liveToken
         : dto.generateShareLink
-          ? existing.shareToken || crypto.randomBytes(16).toString('hex')
+          ? liveToken || crypto.randomBytes(16).toString('hex')
           : null;
 
     const updated = await this.db.reportDefinition.update({
@@ -544,7 +552,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
         ...(dto.sharedWithUserIds !== undefined
           ? { sharedWithUserIds: JSON.stringify(dto.sharedWithUserIds) }
           : {}),
-        ...(dto.generateShareLink !== undefined ? { shareToken } : {}),
+        shareToken,
       } as any,
     });
 
@@ -566,7 +574,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
               resourceId: reportId,
               title: `Report Shared: ${existing.name}`,
               body: `A workspace report "${existing.name}" has been shared with you.`,
-              metadata: { reportId, shareToken },
+              metadata: { reportId },
               deduplicationKey: `${targetUid}:report_shared:${reportId}:${Date.now()}`,
             }),
           null,
@@ -603,7 +611,8 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     ) {
       throw neutralUnavailable();
     }
-    const executed = await this.runReport(workspaceId, formatted.id, userId);
+    // The link was checked above. The figures themselves are still limited to what this reader may see.
+    const executed = await this.runReport(workspaceId, formatted.id, userId, undefined, report);
     return { report: formatted, execution: executed };
   }
 
@@ -722,7 +731,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
   /**
    * Runs a saved or built-in standard report and logs ReportRun history.
    */
-  async runReport(workspaceId: string, reportId: string, userId: string, runDto?: RunReportDto) {
+  async runReport(workspaceId: string, reportId: string, userId: string, runDto?: RunReportDto, authorized?: ReportDefinition) {
     const startTime = Date.now();
     let report: any;
 
@@ -731,7 +740,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       report = standards.find((s) => s.id === reportId);
       if (!report) throw new NotFoundException(`Standard report ${reportId} not found`);
     } else {
-      report = await this.getReport(workspaceId, reportId, userId);
+      report = authorized ?? (await this.getReport(workspaceId, reportId, userId));
     }
 
     const baseConfig = this.formatSavedReport(report).queryConfig || {};
@@ -1093,6 +1102,12 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       if (cached.expiresAt < new Date()) {
         this.exportCache.delete(downloadToken);
         throw new BadRequestException('Download token has expired');
+      }
+      // PHX-039: a file made while the report was shared is no way back in after it was closed
+      if (userId && cached.reportId && cached.reportId !== 'adhoc' && !cached.reportId.startsWith('std-')) {
+        await this.getReport(cached.workspaceId, cached.reportId, userId).catch(() => {
+          throw new NotFoundException('Download token not found or expired');
+        });
       }
       return cached;
     }

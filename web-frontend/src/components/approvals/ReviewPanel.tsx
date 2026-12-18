@@ -11,6 +11,8 @@ import { ApprovalDetails, approvalsApi } from '@/lib/api/approvals.api';
 import { workspacesApi } from '@/lib/api/workspaces.api';
 import { ACTION_TEXT, changedText, CHECKPOINT_SHORT, newId, STATUS_TEXT } from '@/lib/approvals/helpers';
 import { useAuth } from '@/lib/auth/AuthContext';
+import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
+import { ProofAiSummarySection } from './ProofAiSummarySection';
 import { cn } from '@/lib/utils';
 import { area, Choice, Confirm, Deadline, Label, LevelList, Note, People, Picker, Progress, Status, Timeline, Toggle } from './shared';
 
@@ -26,6 +28,7 @@ const parse = (raw: unknown): any[] => {
 
 export function ReviewPanel({ requestId, workspaceId, onClose, onChanged }: { requestId: string | null; workspaceId: string; onClose: () => void; onChanged?: () => void }) {
   const { user } = useAuth();
+  const { hasPermission } = useWorkspace();
   const [d, setD] = useState<ApprovalDetails | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -182,11 +185,14 @@ export function ReviewPanel({ requestId, workspaceId, onClose, onChanged }: { re
                   </div>
                 ))}
                 {proofs.map((p: any) => (
-                  <div key={p.id} className="space-y-1.5 rounded-xl border border-border p-3 text-sm">
+                  <div key={p.id} className="space-y-2 rounded-xl border border-border p-3 text-sm">
                     <p className="text-muted-foreground">Completion proof {p.version}, {p.submittedBy?.displayName}</p>
                     {p.notes && <p className="whitespace-pre-wrap break-words">{p.notes}</p>}
                     {p.externalUrl && /^https?:\/\//i.test(p.externalUrl) && <a href={p.externalUrl} target="_blank" rel="noopener noreferrer" className="block break-all text-primary hover:underline">{p.externalUrl}</a>}
                     <ul className="space-y-1">{parse(p.attachmentsJson).filter((a) => a.attachmentId).map((a) => file({ ...a, id: a.attachmentId }))}</ul>
+                    {t?.id && hasPermission('ai.use') && (d.actions.approve || hasPermission('task.approve')) && (
+                      <ProofAiSummarySection workspaceId={workspaceId} taskId={t.id} proofId={p.id} />
+                    )}
                   </div>
                 ))}
                 {t?.attachments?.length > 0 && <ul className="space-y-1">{t.attachments.map(file)}</ul>}

@@ -1,7 +1,10 @@
-import { apiClient, getAccessToken } from './client';
-import { API_CONFIG } from './config';
-
-const API_BASE_URL = API_CONFIG.baseUrl;
+import {
+  apiClient,
+  apiDownloadBlob,
+  apiFetch,
+  parseContentDispositionFilename,
+  triggerBrowserBlobDownload,
+} from './client';
 
 export interface HrmsSubscriptionState {
   available: boolean;
@@ -292,22 +295,14 @@ export const hrmsApi = {
     for (const [k, v] of Object.entries(params || {})) {
       if (v && v !== 'ALL') qs.set(k, v);
     }
-    const token = getAccessToken();
-    const res = await fetch(
-      `${API_BASE_URL}/workspaces/${workspaceId}/hrms/employees/export${qs.toString() ? `?${qs.toString()}` : ''}`,
-      {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        credentials: 'include',
-      },
+    const { blob, filename } = await apiDownloadBlob(
+      `/workspaces/${workspaceId}/hrms/employees/export${qs.toString() ? `?${qs.toString()}` : ''}`,
+      { timeoutMs: 60_000 },
     );
-    if (!res.ok) throw new Error('Unable to export CSV');
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `hrms-employees-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBrowserBlobDownload(
+      blob,
+      filename || `hrms-employees-${new Date().toISOString().slice(0, 10)}.csv`,
+    );
   },
 
   // --- Org Structure & Chart ---
@@ -367,54 +362,30 @@ export const hrmsApi = {
     return apiClient<HrmsDocumentItem[]>(`/workspaces/${workspaceId}/hrms/documents${q ? `?${q}` : ''}`);
   },
 
-  uploadDocument: async (workspaceId: string, employeeId: string, formData: FormData): Promise<HrmsDocumentItem> => {
-    const token = getAccessToken();
-    const res = await fetch(`${API_BASE_URL}/workspaces/${workspaceId}/hrms/employees/${employeeId}/documents`, {
+  uploadDocument: async (workspaceId: string, employeeId: string, formData: FormData): Promise<HrmsDocumentItem> =>
+    apiClient<HrmsDocumentItem>(`/workspaces/${workspaceId}/hrms/employees/${employeeId}/documents`, {
       method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      credentials: 'include',
       body: formData,
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.message || err.detail || 'Document upload failed');
-    }
-    return res.json();
-  },
+      timeoutMs: 60_000,
+    }),
 
-  uploadDocumentVersion: async (workspaceId: string, documentId: string, formData: FormData): Promise<HrmsDocumentItem> => {
-    const token = getAccessToken();
-    const res = await fetch(`${API_BASE_URL}/workspaces/${workspaceId}/hrms/documents/${documentId}/versions`, {
+  uploadDocumentVersion: async (workspaceId: string, documentId: string, formData: FormData): Promise<HrmsDocumentItem> =>
+    apiClient<HrmsDocumentItem>(`/workspaces/${workspaceId}/hrms/documents/${documentId}/versions`, {
       method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      credentials: 'include',
       body: formData,
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.message || err.detail || 'Version upload failed');
-    }
-    return res.json();
-  },
+      timeoutMs: 60_000,
+    }),
 
   downloadDocument: async (workspaceId: string, documentId: string, fileName?: string, version?: number): Promise<void> => {
-    const token = getAccessToken();
     const qs = version ? `?version=${version}` : '';
-    const res = await fetch(`${API_BASE_URL}/workspaces/${workspaceId}/hrms/documents/${documentId}/download${qs}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      credentials: 'include',
+    const res = await apiFetch(`/workspaces/${workspaceId}/hrms/documents/${documentId}/download${qs}`, {
+      method: 'GET',
+      timeoutMs: 60_000,
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.message || 'Unable to download document');
-    }
     const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName || 'document';
-    a.click();
-    URL.revokeObjectURL(url);
+    const resolvedName =
+      parseContentDispositionFilename(res.headers.get('content-disposition')) || fileName || 'document';
+    triggerBrowserBlobDownload(blob, resolvedName);
   },
 
   acknowledgeDocument: (workspaceId: string, documentId: string, note?: string) =>
@@ -620,21 +591,11 @@ export const hrmsApi = {
   },
 
   downloadLeaveIcs: async (workspaceId: string) => {
-    const token = getAccessToken();
-    const res = await fetch(`${API_BASE_URL}/workspaces/${workspaceId}/hrms/leave/calendar.ics`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      credentials: 'include',
-    });
-    if (!res.ok) throw new Error('Calendar feed export failed');
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'hrms-leave-calendar.ics';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    const { blob, filename } = await apiDownloadBlob(
+      `/workspaces/${workspaceId}/hrms/leave/calendar.ics`,
+      { timeoutMs: 60_000 },
+    );
+    triggerBrowserBlobDownload(blob, filename || 'hrms-leave-calendar.ics');
   },
 
   // --- Holiday Calendars, Shifts, Roster, Workforce Requests & Attendance Sync ---
@@ -1078,10 +1039,11 @@ export const hrmsApi = {
     adjustmentId: string,
     decision: 'APPROVE' | 'REJECT',
     note?: string,
+    options?: { expectedReviewHash?: string; expectedDeltaAmount?: number; expectedDeltaPayableDays?: number },
   ) =>
     apiClient<any>(`/workspaces/${workspaceId}/hrms/payroll/retro-adjustments/${adjustmentId}/decide`, {
       method: 'POST',
-      body: JSON.stringify({ decision, note }),
+      body: JSON.stringify({ decision, note, ...options }),
     }),
 
   syncWorkspaceEmployees: (workspaceId: string, lookbackDays = 30) =>

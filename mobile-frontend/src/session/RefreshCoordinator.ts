@@ -24,11 +24,13 @@ import {rawRequest} from '../api/client';
 import {isRefreshTokenFamilyExpired} from '../api/problem-details';
 import {RefreshSchema} from '../api/responses';
 import {API_PATHS} from '../config/api';
+import {biometricLock} from '../security/BiometricLock';
 import {
   saveRefreshToken,
   loadRefreshToken,
   deleteRefreshToken,
   VaultError,
+  type StoredCredential,
 } from '../security/CredentialVault';
 
 type RefreshResult =
@@ -91,7 +93,7 @@ export class RefreshCoordinator {
   }
 
   private async executeRefresh(signal: AbortSignal): Promise<RefreshResult> {
-    let storedCredential: {refreshToken: string; sessionId: string};
+    let storedCredential: StoredCredential;
     try {
       storedCredential = await loadRefreshToken();
     } catch (err) {
@@ -125,7 +127,7 @@ export class RefreshCoordinator {
       return {ok: false, reason: 'family-revoked'};
     }
 
-    // AuthController_refresh returns { session: { id }, tokens: { accessToken, refreshToken?, expiresInSeconds } }.
+    // AuthController_refresh returns { session: { id }, user?, tokens: { accessToken, refreshToken?, expiresInSeconds } }.
     const parsed = RefreshSchema.safeParse(response.data);
     if (!parsed.success || parsed.data.tokens.refreshToken == null) {
       // Without a replacement refresh token the rotated family cannot be continued.
@@ -134,9 +136,22 @@ export class RefreshCoordinator {
     const tokens = parsed.data.tokens;
     const sessionId = parsed.data.session.id;
     const refreshToken = parsed.data.tokens.refreshToken;
+    const verifiedUserId = parsed.data.user?.id ?? storedCredential.userId ?? null;
+    if (
+      storedCredential.userId != null &&
+      parsed.data.user?.id != null &&
+      storedCredential.userId !== parsed.data.user.id
+    ) {
+      await deleteRefreshToken();
+      return {ok: false, reason: 'family-revoked'};
+    }
 
     try {
-      await saveRefreshToken(refreshToken, {sessionId});
+      await saveRefreshToken(refreshToken, {
+        sessionId,
+        userId: verifiedUserId,
+        biometricLock: biometricLock.isEnabled,
+      });
     } catch {
       return {ok: false, reason: 'vault-write-failed'};
     }

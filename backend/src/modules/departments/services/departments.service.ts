@@ -29,6 +29,7 @@ import {
 import {
   TASK_READ_PARENT_SELECT,
   isTaskEligibleForReadScope,
+  readableTaskWhere,
   resolveTaskReadContext,
 } from '../../tasks/services/task-read-policy.helper';
 
@@ -418,9 +419,7 @@ export class DepartmentsService {
               user: { select: { id: true, displayName: true, avatarUrl: true } },
             },
           },
-          _count: {
-            select: { members: true, tasks: { where: { deletedAt: null } } },
-          },
+          _count: { select: { members: true } },
         },
         orderBy: [{ createdAt: 'asc' }],
         take: dto.limit || 50,
@@ -429,29 +428,8 @@ export class DepartmentsService {
       this.prisma.department.count({ where }),
     ]);
 
-    // Calculate real task metrics per department
-    const now = new Date();
-    const departmentCards = await Promise.all(
-      departments.map(async (dept) => {
-        const [completedTasks, overdueTasks] = await Promise.all([
-          this.prisma.task.count({
-            where: { departmentId: dept.id, deletedAt: null, status: { category: 'DONE' } },
-          }),
-          this.prisma.task.count({
-            where: {
-              departmentId: dept.id,
-              deletedAt: null,
-              dueDate: { lt: now },
-              status: { category: { notIn: ['DONE', 'CANCELLED'] } },
-            },
-          }),
-        ]);
-
-        const totalTasks = dept._count.tasks;
-        const pendingTasks = Math.max(0, totalTasks - completedTasks);
-        const progressPercentage =
-          totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
-
+    const stats = await this.readableTaskStats(userId, workspaceId, departments.map((d) => d.id));
+    const departmentCards = departments.map((dept) => {
         return {
           id: dept.id,
           name: dept.name,
@@ -464,18 +442,11 @@ export class DepartmentsService {
           manager: dept.manager,
           memberAvatars: dept.members.map((m) => m.user),
           totalMembers: dept._count.members,
-          taskStats: {
-            totalTasks,
-            pendingTasks,
-            completedTasks,
-            overdueTasks,
-            progressPercentage,
-          },
+          taskStats: stats(dept.id),
           createdAt: dept.createdAt,
           updatedAt: dept.updatedAt,
         };
-      }),
-    );
+      });
 
     return {
       data: departmentCards,
@@ -549,9 +520,7 @@ export class DepartmentsService {
           where: { deletedAt: null },
           select: { id: true, name: true, code: true, status: true, icon: true, color: true },
         },
-        _count: {
-          select: { members: true, tasks: { where: { deletedAt: null } } },
-        },
+        _count: { select: { members: true } },
       },
     });
 
@@ -563,35 +532,61 @@ export class DepartmentsService {
       workspaceId: department.workspaceId,
     });
 
-    const now = new Date();
-    const [completedTasks, overdueTasks] = await Promise.all([
-      this.prisma.task.count({
-        where: { departmentId, deletedAt: null, status: { category: 'DONE' } },
-      }),
-      this.prisma.task.count({
-        where: {
-          departmentId,
-          deletedAt: null,
-          dueDate: { lt: now },
-          status: { category: { notIn: ['DONE', 'CANCELLED'] } },
-        },
-      }),
-    ]);
-
-    const totalTasks = department._count.tasks;
-    const pendingTasks = Math.max(0, totalTasks - completedTasks);
-    const progressPercentage = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
-
+    const taskStats = (await this.readableTaskStats(userId, department.workspaceId, [departmentId]))(departmentId);
     return {
       ...department,
-      taskStats: {
-        totalTasks,
-        pendingTasks,
-        completedTasks,
-        overdueTasks,
-        progressPercentage,
-      },
+      _count: { ...department._count, tasks: taskStats.totalTasks },
+      taskStats,
     };
+  }
+
+  /**
+   * PHX-003: the counters of department cards, over the tasks the reader may see. Three grouped counts cover any
+   * number of departments. Without project access nothing can be judged visible, so everything is zero.
+   */
+  private async readableTaskStats(userId: string, workspaceId: string, departmentIds: string[]) {
+    const byDepartment = async (where: Prisma.TaskWhereInput) => {
+      const rows = await this.prisma.task.groupBy({
+        by: ['departmentId'],
+        where: { ...where, workspaceId, departmentId: { in: departmentIds }, deletedAt: null },
+        _count: { _all: true },
+      });
+      return new Map(rows.map((r) => [r.departmentId, r._count._all]));
+    };
+    const readable = departmentIds.length ? await this.readableWhere(userId, workspaceId) : null;
+    const [total, completed, overdue] = readable
+      ? await Promise.all([
+          byDepartment({ AND: [readable] }),
+          byDepartment({ AND: [readable], status: { category: 'DONE' } }),
+          byDepartment({
+            AND: [readable],
+            dueDate: { lt: new Date() },
+            status: { category: { notIn: ['DONE', 'CANCELLED'] } },
+          }),
+        ])
+      : [new Map(), new Map(), new Map()];
+    return (departmentId: string) => {
+      const totalTasks = total.get(departmentId) ?? 0;
+      const completedTasks = completed.get(departmentId) ?? 0;
+      return {
+        totalTasks,
+        pendingTasks: Math.max(0, totalTasks - completedTasks),
+        completedTasks,
+        overdueTasks: overdue.get(departmentId) ?? 0,
+        progressPercentage: totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0,
+      };
+    };
+  }
+
+  /** The reader's task filter for this workspace; null when nothing may be shown. */
+  private async readableWhere(userId: string, workspaceId: string): Promise<Prisma.TaskWhereInput | null> {
+    if (!this.projectAccess) return null;
+    const ctx = await resolveTaskReadContext(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      workspaceId,
+    );
+    return ctx.readScope === PermissionScope.NO_ACCESS ? null : readableTaskWhere(ctx, userId);
   }
 
   /**
@@ -926,28 +921,33 @@ export class DepartmentsService {
         (activeWorkspaceMembers.length === 0 ? true : activeSet.has(m.userId)),
     );
 
-    // Calculate individual active task workload
-    const membersWithWorkload = await Promise.all(
-      eligible.map(async (m) => {
-        const activeTasks = await this.prisma.task.count({
+    // PHX-003: open work per person, over the tasks the reader may see
+    const readable = eligible.length ? await this.readableWhere(userId, dept.workspaceId) : null;
+    const open = readable
+      ? await this.prisma.taskAssignment.groupBy({
+          by: ['userId'],
           where: {
-            workspaceId: dept.workspaceId,
-            assignments: { some: { userId: m.userId } },
-            deletedAt: null,
-            status: { category: { notIn: ['DONE', 'CANCELLED'] } },
+            userId: { in: eligible.map((m) => m.userId) },
+            task: {
+              workspaceId: dept.workspaceId,
+              deletedAt: null,
+              status: { category: { notIn: ['DONE', 'CANCELLED'] } },
+              AND: [readable],
+            },
           },
-        });
-        const wsMeta = activeSet.get(m.userId);
-        return {
-          ...m,
-          activeTasks,
-          designation: wsMeta?.designation || null,
-          employeeCode: wsMeta?.employeeCode || null,
-        };
-      }),
-    );
-
-    return membersWithWorkload;
+          _count: { _all: true },
+        })
+      : [];
+    const openByUser = new Map(open.map((r) => [r.userId, r._count._all]));
+    return eligible.map((m) => {
+      const wsMeta = activeSet.get(m.userId);
+      return {
+        ...m,
+        activeTasks: openByUser.get(m.userId) ?? 0,
+        designation: wsMeta?.designation || null,
+        employeeCode: wsMeta?.employeeCode || null,
+      };
+    });
   }
 
   /**
@@ -1280,6 +1280,7 @@ export class DepartmentsService {
         workspaceId: dept.workspaceId,
         departmentId: dept.id,
         deletedAt: null,
+        AND: [readableTaskWhere(ctx, userId)],
       },
       include: DEPARTMENT_TASK_INCLUDE,
       orderBy: [{ dueDate: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'desc' }],
@@ -1293,6 +1294,7 @@ export class DepartmentsService {
         myDeptSet: ctx.myDeptSet,
         teamReportUserSet: ctx.teamReportUserSet,
         accessibleProjectSet: ctx.accessibleProjectSet,
+        inheritedHiddenTaskSet: ctx.inheritedHiddenTaskSet,
       }),
     );
   }

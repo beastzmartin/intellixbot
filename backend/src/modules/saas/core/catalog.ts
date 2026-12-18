@@ -5,7 +5,7 @@ export interface EntitlementDefinition {
   key: string;
   kind: EntitlementKind;
   name: string;
-  group: 'Tasks' | 'People' | 'Attendance' | 'HRMS' | 'Platform' | 'Limits';
+  group: 'Tasks' | 'People' | 'Attendance' | 'HRMS' | 'Resources' | 'Platform' | 'Limits';
   /** False = the capability is not built yet. It can be planned for, but is never granted. */
   available: boolean;
   /** LIMIT only: counted per calendar month instead of as a running total. */
@@ -96,6 +96,30 @@ export const ENTITLEMENT_CATALOG: EntitlementDefinition[] = [
   f('hr_reports', 'HR & Attendance Reports', 'Attendance', true),
   f('advanced_security', 'Advanced Security', 'Platform'),
   f('fingerprint_devices', 'Biometric & Attendance Devices', 'Attendance', true),
+  m('records', 'Universal Records Database', 'Resources'),
+  f('records_types', 'Configurable Record Types', 'Resources'),
+  f('records_custom_fields', 'Resource Custom Fields & Field Security', 'Resources'),
+  f('records_relationships', 'Typed Record Relationships', 'Resources'),
+  f('records_deduplication', 'Duplicate Detection & Record Merge', 'Resources'),
+  m('inventory', 'Inventory Master Data', 'Resources'),
+  f('inventory_catalog', 'Inventory Catalog & Classifications', 'Resources'),
+  f('inventory_categories', 'Hierarchical Inventory Categories', 'Resources'),
+  f('inventory_variants', 'Product Variants & Attribute Matrix', 'Resources'),
+  f('inventory_uoms', 'Units of Measure & Exact Conversions', 'Resources'),
+  f('inventory_identifiers', 'SKU, Barcode & QR Identifiers', 'Resources'),
+  f('inventory_locations', 'Hierarchical Warehouses & Locations', 'Resources'),
+  f('resource_bulk_import', 'Bulk CSV/XLSX Import', 'Resources'),
+  f('resource_bulk_export', 'Sanitized CSV/XLSX Export', 'Resources'),
+  // Planned Future Modules & Sub-features (strictly non-activatable in Prompt 01)
+  m('assets', 'Assets & Equipment Custody', 'Resources', false),
+  m('procurement', 'Suppliers, Purchase Orders & Receipts', 'Resources', false),
+  f('inventory_stock_ledger', 'Stock Ledger, Balances & Movements', 'Resources'),
+  f('inventory_reservations', 'Stock Reservations', 'Resources'),
+  f('inventory_transfers', 'Multi-location Stock Transfers', 'Resources'),
+  f('inventory_task_materials', 'Task Materials & Employee Custody', 'Resources'),
+  f('inventory_batches', 'Batch, Lot & Expiry Tracking', 'Resources', false),
+  f('inventory_serials', 'Serial-number Tracking', 'Resources', false),
+  f('inventory_stock_counts', 'Stock Counts & Cycle Counting', 'Resources', false),
   f('api_access', 'API Access', 'Platform', false),
   f('webhooks', 'Webhooks', 'Platform', false),
   f('white_label', 'White Label', 'Platform', false),
@@ -123,6 +147,13 @@ export const ENTITLEMENT_CATALOG: EntitlementDefinition[] = [
   l('attendance_trusted_devices_per_employee_max', 'Trusted devices per employee', 'devices'),
   l('attendance_bulk_records_max', 'Bulk attendance batch records', 'records'),
   l('attendance_import_rows_max', 'Attendance import rows per batch', 'rows'),
+  l('records_types_max', 'Universal record types', 'types'),
+  l('records_max', 'Universal records', 'records'),
+  l('records_custom_fields_max', 'Resource custom fields', 'fields'),
+  l('inventory_items_max', 'Inventory catalog items', 'items'),
+  l('inventory_variants_max', 'Inventory product variants', 'variants'),
+  l('inventory_locations_max', 'Warehouses & resource locations', 'locations'),
+  l('resource_import_rows_max', 'Resource bulk import rows per batch', 'rows'),
 ];
 
 /** Newly introduced Attendance sub-features auto-inherited when base `attendance` is granted unless explicitly revoked or flagged off. */

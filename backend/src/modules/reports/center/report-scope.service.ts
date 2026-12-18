@@ -11,6 +11,7 @@ import {
 } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
+import { resolveInheritedHiddenTaskIds } from '../../tasks/services/task-read-policy.helper';
 import {
   resolveLedWorkspaceTeamMemberIds,
   resolvePrimaryReportSubtreeUserIds,
@@ -39,6 +40,8 @@ export interface ReportActor {
   managedUserIds: string[];
   /** Projects the person may open, archived ones included. Private projects need explicit membership. */
   projectIds: string[];
+  /** Tasks outside every closed project by their own columns, but below a task of one (subtasks inherit privacy) */
+  inheritedHiddenTaskIds: string[];
   activeProjectIds: string[];
   memberProjectIds: string[];
   clientAccess: Array<{ projectId: string; clientId: string }>;
@@ -276,6 +279,7 @@ export class ReportScopeService {
     });
     return {
       projectIds,
+      inheritedHiddenTaskIds: await resolveInheritedHiddenTaskIds({ prisma: this.db }, workspaceId, projectIds),
       activeProjectIds: projectIds.filter((id) => !archived.has(id)),
       memberProjectIds: Array.from(
         new Set([...memberships.map((m) => m.projectId), ...owned.map((o) => o.id)]),
@@ -344,6 +348,7 @@ export class ReportScopeService {
       departmentIds: [],
       managedUserIds: [],
       projectIds,
+      inheritedHiddenTaskIds: [],
       activeProjectIds: projectIds,
       memberProjectIds: projectIds,
       clientAccess: allowed.map((l) => ({ projectId: l.projectId, clientId: l.clientId })),
@@ -399,6 +404,9 @@ export class ReportScopeService {
       return and(parts);
     }
     parts.push(sql`(t.project_id IS NULL OR t.project_id = ANY(${textArray(a.projectIds)}))`);
+    if (a.inheritedHiddenTaskIds.length) {
+      parts.push(sql`NOT (t.id = ANY(${textArray(a.inheritedHiddenTaskIds)}))`);
+    }
     parts.push(this.scopeCondition(a, a.taskScope));
     if (o.scope !== a.taskScope) {
       parts.push(this.scopeCondition(a, o.scope));
@@ -421,7 +429,10 @@ export class ReportScopeService {
       this.db.$queryRaw<Array<{ id: string }>>`
         SELECT t.id FROM tasks t WHERE t.workspace_id = ${workspaceId} AND t.created_by <> ${userId} AND ${PRIVATE_TASK}`,
     ]);
-    return { projectIds: new Set(p.projectIds), hiddenTaskIds: new Set(hidden.map((h) => h.id)) };
+    return {
+      projectIds: new Set(p.projectIds),
+      hiddenTaskIds: new Set([...hidden.map((h) => h.id), ...p.inheritedHiddenTaskIds]),
+    };
   }
 
   ownTimeOnly(a: ReportActor): boolean {

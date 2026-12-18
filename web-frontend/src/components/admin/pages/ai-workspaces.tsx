@@ -11,8 +11,9 @@ import { Button } from '@/components/ui/Button';
 import { useAdminAccess } from '@/components/admin/AdminShell';
 import { ActionDialog, Check, Choice, Drawer, Field, LoadState, PageHeader, Panel, PlainTable, Stat, Status, Tabs, adminSend, useAdmin } from '@/components/admin/kit';
 import { label, queryString, when } from '@/lib/admin/format';
-import { BILLING_MODES, limitPayload, limitUnit, modeLabel, periodWord } from '@/lib/admin/ai-control';
-import { AI, Dot, FEATURE_RULE_LABEL, KeyValue, adminDelete, featureRuleOptions, pct, usd } from '@/components/admin/ai/shared';
+import { BILLING_MODES, PROVIDER_SCOPES, limitPayload, limitUnit, modeLabel, ownershipLabel, periodWord } from '@/lib/admin/ai-control';
+import { AI, AI_PROVIDERS, Dot, FEATURE_RULE_LABEL, KeyValue, adminDelete, featureRuleOptions, pct, providerLabel, usd } from '@/components/admin/ai/shared';
+import { Notice } from '@/components/auth/AuthShell';
 import { LimitForm } from '@/components/admin/pages/ai-limits';
 
 export function AiWorkspacesPage() {
@@ -200,63 +201,165 @@ function Overview({ d }: { d: any }) {
 
 function Settings({ d, workspaceId, canManage, onChanged }: { d: any; workspaceId: string; canManage: boolean; onChanged: () => void }) {
   const c = d.config;
+  const gov = d.credentialGovernance;
+  const creds: any[] = d.providerCredentials || [];
   const [edit, setEdit] = useState(false);
-  const [key, setKey] = useState<null | 'set' | 'remove'>(null);
+  const [prefModal, setPrefModal] = useState(false);
+  const [prefVal, setPrefVal] = useState<string>(c.providerPreference || 'AUTO');
+  const [byokKeyModal, setByokKeyModal] = useState<null | { provider: 'OPENROUTER' | 'GROQ'; action: 'set' | 'remove' | 'disable' | 'enable' }>(null);
   const [v, setV] = useState<any>({});
   const [apiKey, setApiKey] = useState('');
+  const [testNotice, setTestNotice] = useState<{ tone: 'info' | 'error'; msg: string } | null>(null);
+  const [testingProv, setTestingProv] = useState<string | null>(null);
   const groups = featureRuleOptions(d.features);
+
+  const testWsKey = async (p: 'OPENROUTER' | 'GROQ') => {
+    setTestingProv(p);
+    setTestNotice(null);
+    try {
+      const r = await adminSend<any>('POST', `${AI_PROVIDERS}/workspaces/${workspaceId}/${p.toLowerCase()}/key/test`);
+      setTestNotice({ tone: 'info', msg: `${providerLabel(p)} BYOK key verified (${r.modelCount ?? 0} models).` });
+      onChanged();
+    } catch (e) {
+      setTestNotice({ tone: 'error', msg: (e as Error).message });
+      onChanged();
+    } finally {
+      setTestingProv(null);
+    }
+  };
+
   return (
     <>
       <Panel
-        title="AI settings"
+        title="AI settings & governance"
         actions={
           canManage ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setV({
-                  enabled: c.enabled,
-                  monthlyBudgetUsd: c.monthlyBudgetUsd ?? '',
-                  perUserDailyRequests: c.perUserDailyRequests ?? '',
-                  cacheEnabled: c.cacheEnabled,
-                  requireOwnKey: c.requireOwnKey,
-                  dataCollection: c.dataCollection || '',
-                  voiceProcessing: c.voiceProcessing || 'CLOUD',
-                  disabledFeatures: c.disabledFeatures || [],
-                });
-                setEdit(true);
-              }}
-            >
-              Edit
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setPrefVal(c.providerPreference || 'AUTO');
+                  setPrefModal(true);
+                }}
+              >
+                Provider preference
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setV({
+                    enabled: c.enabled,
+                    monthlyBudgetUsd: c.monthlyBudgetUsd ?? '',
+                    perUserDailyRequests: c.perUserDailyRequests ?? '',
+                    cacheEnabled: c.cacheEnabled,
+                    requireOwnKey: c.requireOwnKey,
+                    dataCollection: c.dataCollection || '',
+                    voiceProcessing: c.voiceProcessing || 'CLOUD',
+                    disabledFeatures: c.disabledFeatures || [],
+                  });
+                  setEdit(true);
+                }}
+              >
+                Edit settings
+              </Button>
+            </div>
           ) : undefined
         }
       >
         <KeyValue
           items={[
-            ['AI', c.enabled ? 'On' : 'Off'],
-            ['Switched off', c.disabledFeatures?.length ? c.disabledFeatures.map((x: string) => FEATURE_RULE_LABEL(x, d.features)).join(', ') : 'Nothing'],
+            ['AI status', c.enabled ? 'On' : 'Off'],
+            ['Effective credential ownership', ownershipLabel(gov?.effectiveOwnership)],
+            ['Platform-funded fallback', gov ? (gov.platformFallbackAllowed ? 'Allowed' : 'Blocked (BYOK / requireOwnKey)') : '—'],
+            ['Provider preference', c.providerPreference || 'AUTO'],
+            ['Switched off features', c.disabledFeatures?.length ? c.disabledFeatures.map((x: string) => FEATURE_RULE_LABEL(x, d.features)).join(', ') : 'Nothing'],
             ['Monthly budget (provider cost)', c.monthlyBudgetUsd === null ? 'Platform default' : usd(c.monthlyBudgetUsd)],
             ['Requests per member per day', c.perUserDailyRequests ?? 'No cap'],
             ['Cache', c.cacheEnabled ? 'On' : 'Off'],
             ['Data policy', c.dataCollection ? label(c.dataCollection) : 'Platform setting'],
-            ['Voice', c.voiceProcessing === 'DEVICE_ONLY' ? 'Device only (no cloud transcription)' : 'Cloud transcription allowed'],
-            ['Own OpenRouter key', d.key?.configured ? `${d.key.hint || 'Set'}${c.requireOwnKey ? ' · required' : ''}` : 'None'],
+            ['Voice privacy', c.voiceProcessing === 'DEVICE_ONLY' ? 'Device only (no cloud transcription)' : 'Cloud transcription allowed'],
+            ['Require own keys (BYOK)', c.requireOwnKey ? 'Required' : 'Optional'],
           ]}
         />
-        {canManage && (
-          <div className="mt-4 flex gap-2">
-            <Button size="sm" variant="secondary" onClick={() => setKey('set')}>
-              {d.key?.configured ? 'Replace key' : 'Add own key'}
-            </Button>
-            {d.key?.configured && (
-              <Button size="sm" variant="ghost" onClick={() => setKey('remove')}>
-                Remove key
-              </Button>
-            )}
-          </div>
+      </Panel>
+
+      <Panel title="Workspace BYOK credentials" hint="Write-only, workspace-sealed keys. When a BYOK key is set, requests on that provider never fall back to platform credits">
+        {testNotice && <Notice tone={testNotice.tone} className="mb-4">{testNotice.msg}</Notice>}
+        {!gov?.byokAllowed && (
+          <Notice tone="info" className="mb-4">Workspace BYOK is currently disabled globally on the platform.</Notice>
         )}
+        <div className="divide-y divide-border">
+          {(['OPENROUTER', 'GROQ'] as const).map((p) => {
+            const cred = creds.find((x) => x.provider === p);
+            return (
+              <div key={p} className="flex flex-wrap items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+                <div>
+                  <p className="text-sm font-medium">{providerLabel(p)} BYOK Key</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {cred?.configured ? (
+                      <Dot
+                        tone={cred.disabledAt ? 'warn' : cred.status === 'FAILED' ? 'bad' : 'ok'}
+                        label={`${cred.hint || 'Configured'}${cred.disabledAt ? ' · Disabled' : ` · ${cred.status || 'SAVED'}`}`}
+                      />
+                    ) : (
+                      <Dot tone="off" label="None saved" />
+                    )}
+                  </p>
+                  {cred?.lastError && <p className="mt-1 text-xs text-destructive">{cred.lastError}</p>}
+                </div>
+                {canManage && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!gov?.byokAllowed}
+                      onClick={() => {
+                        setApiKey('');
+                        setByokKeyModal({ provider: p, action: 'set' });
+                      }}
+                    >
+                      {cred?.configured ? 'Rotate key' : 'Add key'}
+                    </Button>
+                    {cred?.configured && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={Boolean(cred.disabledAt)}
+                          loading={testingProv === p}
+                          onClick={() => void testWsKey(p)}
+                        >
+                          Test
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setByokKeyModal({
+                              provider: p,
+                              action: cred.disabledAt ? 'enable' : 'disable',
+                            })
+                          }
+                        >
+                          {cred.disabledAt ? 'Enable' : 'Disable'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setByokKeyModal({ provider: p, action: 'remove' })}
+                        >
+                          Remove
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </Panel>
       {edit && (
         <ActionDialog
@@ -293,7 +396,7 @@ function Settings({ d, workspaceId, canManage, onChanged }: { d: any; workspaceI
             </div>
           </fieldset>
           <Check name="Cache identical answers" checked={v.cacheEnabled} onChange={(x) => setV({ ...v, cacheEnabled: x })} />
-          <Check name="Only use the workspace’s own key" checked={v.requireOwnKey} onChange={(x) => setV({ ...v, requireOwnKey: x })} />
+          <Check name="Only use the workspace’s own keys (BYOK)" checked={v.requireOwnKey} onChange={(x) => setV({ ...v, requireOwnKey: x })} />
           <Check
             name="Keep voice on the device"
             hint="Refuses cloud transcription for this workspace; only on-device dictation remains"
@@ -302,34 +405,84 @@ function Settings({ d, workspaceId, canManage, onChanged }: { d: any; workspaceI
           />
         </ActionDialog>
       )}
-      {key === 'set' && (
+      {prefModal && (
         <ActionDialog
-          title="Workspace OpenRouter key"
-          description="Checked with OpenRouter, then stored encrypted and sealed to this workspace. Requests on it are paid by the workspace and never charged credits."
-          confirm="Save key"
+          title="Workspace provider preference"
+          description="Applied when the platform enables per-workspace provider selection."
+          confirm="Save preference"
+          onClose={() => setPrefModal(false)}
+          onConfirm={async (reason) => {
+            await adminSend('PUT', `${AI_PROVIDERS}/workspaces/${workspaceId}/preference`, {
+              providerPreference: prefVal,
+              reason,
+            });
+            onChanged();
+          }}
+        >
+          <Choice name="Preferred provider scope" value={prefVal} onChange={setPrefVal} options={PROVIDER_SCOPES} />
+        </ActionDialog>
+      )}
+      {byokKeyModal?.action === 'set' && (
+        <ActionDialog
+          title={`Workspace ${providerLabel(byokKeyModal.provider)} BYOK key`}
+          description="Verified first, then stored encrypted with an AAD bound to this workspace. Platform fallback is disabled for this workspace's provider."
+          confirm="Verify and save key"
           disabled={apiKey.trim().length < 10}
           onClose={() => {
-            setKey(null);
+            setByokKeyModal(null);
             setApiKey('');
           }}
           onConfirm={async (reason) => {
-            await adminSend('PUT', `${AI}/workspaces/${workspaceId}/key`, { apiKey: apiKey.trim(), reason });
+            await adminSend('PUT', `${AI_PROVIDERS}/workspaces/${workspaceId}/${byokKeyModal.provider.toLowerCase()}/key`, {
+              apiKey: apiKey.trim(),
+              reason,
+            });
             setApiKey('');
             onChanged();
           }}
         >
-          <Field name="API key" type="password" value={apiKey} onChange={setApiKey} required />
+          <Field
+            name={`${providerLabel(byokKeyModal.provider)} API key`}
+            type="password"
+            value={apiKey}
+            onChange={setApiKey}
+            placeholder={byokKeyModal.provider === 'GROQ' ? 'gsk_…' : 'sk-or-v1-…'}
+            autoComplete="off"
+            spellCheck={false}
+            required
+          />
         </ActionDialog>
       )}
-      {key === 'remove' && (
+      {(byokKeyModal?.action === 'disable' || byokKeyModal?.action === 'enable') && (
         <ActionDialog
-          title="Remove the workspace key"
-          description="The workspace goes back to the platform key, unless it is required to use its own."
+          title={`${byokKeyModal.action === 'disable' ? 'Disable' : 'Enable'} workspace ${providerLabel(byokKeyModal.provider)} key`}
+          description={
+            byokKeyModal.action === 'disable'
+              ? 'Disabling pauses BYOK requests on this provider; if requireOwnKey is enabled, no platform fallback occurs.'
+              : 'Re-enables this workspace BYOK credential.'
+          }
+          confirm={byokKeyModal.action === 'disable' ? 'Disable key' : 'Enable key'}
+          danger={byokKeyModal.action === 'disable'}
+          onClose={() => setByokKeyModal(null)}
+          onConfirm={async (reason) => {
+            await adminSend(
+              'PUT',
+              `${AI_PROVIDERS}/workspaces/${workspaceId}/${byokKeyModal.provider.toLowerCase()}/key/disabled`,
+              { disabled: byokKeyModal.action === 'disable', reason },
+            );
+            onChanged();
+          }}
+        />
+      )}
+      {byokKeyModal?.action === 'remove' && (
+        <ActionDialog
+          title={`Remove workspace ${providerLabel(byokKeyModal.provider)} key`}
+          description="Deletes the workspace BYOK key. Requests fall back to platform funding only if requireOwnKey is off."
           confirm="Remove key"
           danger
-          onClose={() => setKey(null)}
+          onClose={() => setByokKeyModal(null)}
           onConfirm={async (reason) => {
-            await adminDelete(`${AI}/workspaces/${workspaceId}/key?${new URLSearchParams({ reason })}`);
+            await adminDelete(`${AI_PROVIDERS}/workspaces/${workspaceId}/${byokKeyModal.provider.toLowerCase()}/key`, { reason });
             onChanged();
           }}
         />

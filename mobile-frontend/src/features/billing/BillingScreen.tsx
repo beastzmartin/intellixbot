@@ -16,6 +16,7 @@ import {Text} from '../../design/components/Text';
 import {spacing} from '../../design/theme';
 import {Group, Message, Page, Row, Skeleton} from '../account/ui';
 import {fetchWorkspaceAiBilling} from '../ai/api/aiApi';
+import {aiBillingRows} from '../ai/services/aiBillingSummary';
 import {useScope} from '../workspaces';
 
 import {loadModularBilling, loadPlanBilling} from './api';
@@ -135,11 +136,11 @@ export function BillingScreen(): React.JSX.Element {
         </Group>
       )}
 
-      {ai.data != null && (
-        <Group title="AI credits">
-          <Row label="Credit balance" detail={ai.data.creditBalanceInr != null ? `₹${ai.data.creditBalanceInr.toFixed(2)}` : ai.data.creditBalanceUsd != null ? `$${ai.data.creditBalanceUsd.toFixed(2)}` : '—'} />
-          {ai.data.monthRequests != null && <Row label="Requests this month" detail={String(ai.data.monthRequests)} />}
-          {ai.data.voiceMinutesRemaining != null && <Row label="Voice minutes left" detail={String(ai.data.voiceMinutesRemaining)} />}
+      {ai.data != null && aiBillingRows(ai.data).length > 0 && (
+        <Group title="AI credits" footer="Figures from the AI billing service. AI credits are separate from the wallet.">
+          {aiBillingRows(ai.data).map(r => (
+            <Row key={r.label} label={r.label} detail={r.value} />
+          ))}
         </Group>
       )}
 

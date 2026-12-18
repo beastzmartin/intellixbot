@@ -20,6 +20,7 @@ import { ensureDeviceCookie, publicTokens, requestMeta, setAuthCookies } from '.
 import { CurrentSession } from '../decorators/current-session.decorator';
 import { CurrentUser } from '../decorators/current-user.decorator';
 import {
+  GoogleExchangeDto,
   GoogleLinkChallengeDto,
   GoogleLinkConfirmDto,
   GoogleNativeDto,
@@ -42,14 +43,45 @@ export function safeInternalPath(path?: string | null): string | null {
 export class GoogleController {
   private readonly logger = new Logger(GoogleController.name);
   private readonly webUrl: string;
+  private readonly allowedWebOrigins: Set<string>;
 
   constructor(
     private readonly google: GoogleOAuthService,
-    config: ConfigService,
+    private readonly config: ConfigService,
   ) {
     this.webUrl = config
       .get<string>('intellix.appWebUrl', 'http://localhost:3000')
       .replace(/\/$/, '');
+    const corsOrigins = config.get<string[]>('app.cors.allowedOrigins', []);
+    this.allowedWebOrigins = new Set(
+      [this.webUrl, ...corsOrigins]
+        .map((o) => {
+          try {
+            return new URL(o).origin;
+          } catch {
+            return '';
+          }
+        })
+        .filter(Boolean),
+    );
+  }
+
+  private resolveAllowedWebUrl(req: Request): string | undefined {
+    const raw =
+      (typeof req.headers.origin === 'string' && req.headers.origin) ||
+      (typeof req.headers.referer === 'string' && req.headers.referer) ||
+      '';
+    if (!raw) return undefined;
+    try {
+      const origin = new URL(raw).origin;
+      if (this.allowedWebOrigins.has(origin)) return origin;
+      if (isLocalRuntime() && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+        return origin;
+      }
+    } catch {
+      // ignore invalid origin/referer
+    }
+    return undefined;
   }
 
   private stateCookie(res: Response, state: string): void {
@@ -65,13 +97,27 @@ export class GoogleController {
   @Post('start')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Begin Google Sign-In' })
-  async start(@Body() dto: GoogleStartDto, @Res({ passthrough: true }) res: Response) {
+  async start(
+    @Body() dto: GoogleStartDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
     const { authorizationUrl, state } = await this.google.start({
       mode: 'LOGIN',
       redirect: safeInternalPath(dto.redirect) || undefined,
+      webUrl: this.resolveAllowedWebUrl(req),
     });
     this.stateCookie(res, state);
     return { authorizationUrl };
+  }
+
+  @Post('exchange')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Exchange single-use Google callback code for session cookies and access token' })
+  async exchange(@Body() dto: GoogleExchangeDto, @Res({ passthrough: true }) res: Response) {
+    const tokens = await this.google.redeemExchangeCode(dto.code);
+    setAuthCookies(res, tokens, true);
+    return { tokens: publicTokens(tokens, 'WEB') };
   }
 
   @Post('link/start')
@@ -83,12 +129,14 @@ export class GoogleController {
   async linkStart(
     @CurrentUser() user: User,
     @CurrentSession() session: Session,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
     const { authorizationUrl, state } = await this.google.start({
       mode: 'LINK',
       userId: user.id,
       sessionId: session.id,
+      webUrl: this.resolveAllowedWebUrl(req),
     });
     this.stateCookie(res, state);
     return { authorizationUrl };
@@ -165,13 +213,15 @@ export class GoogleController {
   ) {
     const cookieState = req.cookies?.[STATE_COOKIE] as string | undefined;
     res.clearCookie(STATE_COOKIE, { path: '/api/v1/auth/google' });
+    let targetWebUrl = this.webUrl;
     // Tokens travel in the URL fragment, which browsers never send to servers or in Referer.
     const go = (path: string, fragment: Record<string, string> = {}) =>
-      res.redirect(`${this.webUrl}${path}#${new URLSearchParams(fragment)}`);
+      res.redirect(`${targetWebUrl}${path}#${new URLSearchParams(fragment)}`);
     if (providerError) return go('/login', { error: 'GOOGLE_CANCELLED' });
     try {
       const meta = { ...requestMeta(req), deviceToken: ensureDeviceCookie(req, res) };
       const out = await this.google.callback({ code, state, cookieState }, meta);
+      if (out.webUrl) targetWebUrl = out.webUrl;
       if (out.kind === 'LINKED') return go('/account', { tab: 'connected', connected: 'google' });
       const redirect: Record<string, string> = out.redirect ? { redirect: out.redirect } : {};
       if (out.kind === 'LINK_REQUIRED') {
@@ -213,6 +263,8 @@ export class GoogleController {
       }
       if ('tokens' in out.result) {
         setAuthCookies(res, out.result.tokens, true);
+        const exchangeCode = await this.google.createExchangeCode(out.result.user.id, out.result.tokens);
+        return go('/auth/callback', { ...redirect, code: exchangeCode });
       }
       return go('/auth/callback', redirect);
     } catch (err) {

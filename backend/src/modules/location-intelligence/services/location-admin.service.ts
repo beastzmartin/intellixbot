@@ -116,10 +116,21 @@ export class LocationAdminService {
     if (dto.expectedUpdatedAt && new Date(String(dto.expectedUpdatedAt)).getTime() !== current.updatedAt.getTime()) {
       throw new ConflictException({ code: 'CONFIG_CHANGED', message: 'Someone else changed these settings. Reload and try again.' });
     }
-    const updated = await this.prisma.locationWorkspaceConfig.update({
-      where: { workspaceId },
-      data: { ...data, updatedById: actorId },
-    });
+    const updated =
+      typeof (this.prisma as any).$transaction === 'function'
+        ? await this.prisma.$transaction(async (tx) => {
+            if (typeof (tx as any).$executeRaw === 'function') {
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('li:legalhold'), hashtext(${workspaceId}))`;
+            }
+            return tx.locationWorkspaceConfig.update({
+              where: { workspaceId },
+              data: { ...data, updatedById: actorId },
+            });
+          })
+        : await this.prisma.locationWorkspaceConfig.update({
+            where: { workspaceId },
+            data: { ...data, updatedById: actorId },
+          });
     const previous: Record<string, unknown> = {};
     Object.keys(data).forEach((k) => (previous[k] = (current as any)[k]));
     await this.audit.logEvent({

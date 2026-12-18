@@ -26,16 +26,20 @@
 
 import {AppState, type AppStateStatus} from 'react-native';
 
+import {getPersistentStorage} from '../infrastructure/offline/storageAdapter';
+
 import {loadRefreshToken, VaultError, type StoredCredential} from './CredentialVault';
 
 export type BiometricLockState = 'unlocked' | 'locked' | 'checking';
 export type BiometricLockListener = (state: BiometricLockState) => void;
 
 const LOCK_ON_BACKGROUND_DELAY_MS = 60_000;
+const BIOMETRIC_PREF_KEY = '@atmp/biometric_lock_enabled/v1';
 
 class BiometricLockManager {
   private _locked: boolean = false;
   private _enabled: boolean = false;
+  private _hydrated: boolean = false;
   private _listeners = new Set<BiometricLockListener>();
   private _backgroundTimer: ReturnType<typeof setTimeout> | null = null;
   private _appStateSub: {remove: () => void} | null = null;
@@ -44,13 +48,44 @@ class BiometricLockManager {
     this._appStateSub = AppState.addEventListener('change', this.handleAppStateChange);
   }
 
+  async hydrate(): Promise<boolean> {
+    if (this._hydrated) {
+      return this._enabled;
+    }
+    try {
+      const saved = await getPersistentStorage().getItem(BIOMETRIC_PREF_KEY);
+      if (saved === 'true') {
+        this._enabled = true;
+      } else if (saved === 'false') {
+        this._enabled = false;
+      }
+    } catch {
+      // Keep default disabled state if storage read fails.
+    } finally {
+      this._hydrated = true;
+    }
+    return this._enabled;
+  }
+
   enable(): void {
     this._enabled = true;
+    this._hydrated = true;
+    void getPersistentStorage()
+      .setItem(BIOMETRIC_PREF_KEY, 'true')
+      .catch(() => undefined);
   }
 
   disable(): void {
     this._enabled = false;
+    this._hydrated = true;
     this._locked = false;
+    if (this._backgroundTimer != null) {
+      clearTimeout(this._backgroundTimer);
+      this._backgroundTimer = null;
+    }
+    void getPersistentStorage()
+      .setItem(BIOMETRIC_PREF_KEY, 'false')
+      .catch(() => undefined);
     this.emit('unlocked');
   }
 
@@ -116,7 +151,11 @@ class BiometricLockManager {
     if (!this._enabled) {return;}
 
     if (nextState === 'background' || nextState === 'inactive') {
+      if (this._backgroundTimer != null) {
+        clearTimeout(this._backgroundTimer);
+      }
       this._backgroundTimer = setTimeout(() => {
+        this._backgroundTimer = null;
         this.lock();
       }, LOCK_ON_BACKGROUND_DELAY_MS);
     } else if (nextState === 'active') {

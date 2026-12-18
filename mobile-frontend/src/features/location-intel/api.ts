@@ -167,6 +167,14 @@ export function fetchMyHistory(scope: ConfirmedScope, from: string, to: string, 
   return scopedRead(scope, path(scope, 'me/history'), HistorySchema, {signal, query: {from, to}});
 }
 
+/**
+ * GET people/{userId}/history — one person's journey in the manager's scope (location_intel.history_view).
+ * The server checks scope for that person and writes an audit event for every view by someone else.
+ */
+export function fetchPersonHistory(scope: ConfirmedScope, userId: string, from: string, to: string, signal?: AbortSignal): Promise<ApiResult<HistoryResponse> | null> {
+  return scopedRead(scope, path(scope, `people/${encodeURIComponent(userId)}/history`), HistorySchema, {signal, query: {from, to}});
+}
+
 export function fetchMyGaps(scope: ConfirmedScope, signal?: AbortSignal): Promise<ApiResult<GapReport[]> | null> {
   return scopedRead(scope, path(scope, 'me/gaps'), z.array(GapSchema), {signal});
 }

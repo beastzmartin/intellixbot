@@ -436,6 +436,56 @@ export enum PermissionKey {
   WORKPLACE_DOCUMENTS_VIEW = 'workplace.documents.view',
   WORKPLACE_ONBOARDING_VIEW = 'workplace.onboarding.view',
   WORKPLACE_LEARNING_VIEW = 'workplace.learning.view',
+
+  // Universal Resource Platform, Records Database & Inventory Master Data (Master Prompt 01)
+  RESOURCES_SETTINGS_READ = 'resources.settings.read',
+  RESOURCES_SETTINGS_MANAGE = 'resources.settings.manage',
+  RESOURCES_TEMPLATES_VIEW = 'resources.templates.view',
+  RESOURCES_TEMPLATES_INSTALL = 'resources.templates.install',
+  RECORDS_READ = 'records.read',
+  RECORDS_CREATE = 'records.create',
+  RECORDS_UPDATE = 'records.update',
+  RECORDS_DELETE = 'records.delete',
+  RECORDS_TYPES_READ = 'records.types.read',
+  RECORDS_TYPES_MANAGE = 'records.types.manage',
+  RECORDS_FIELDS_MANAGE = 'records.fields.manage',
+  RECORDS_RELATIONSHIPS_MANAGE = 'records.relationships.manage',
+  RECORDS_MERGE = 'records.merge',
+  RECORDS_IMPORT = 'records.import',
+  RECORDS_EXPORT = 'records.export',
+  INVENTORY_READ = 'inventory.read',
+  INVENTORY_ITEMS_CREATE = 'inventory.items.create',
+  INVENTORY_ITEMS_UPDATE = 'inventory.items.update',
+  INVENTORY_ITEMS_ARCHIVE = 'inventory.items.archive',
+  INVENTORY_VARIANTS_MANAGE = 'inventory.variants.manage',
+  INVENTORY_CATEGORIES_MANAGE = 'inventory.categories.manage',
+  INVENTORY_UOMS_MANAGE = 'inventory.uoms.manage',
+  INVENTORY_LOCATIONS_READ = 'inventory.locations.read',
+  INVENTORY_LOCATIONS_MANAGE = 'inventory.locations.manage',
+  INVENTORY_IMPORT = 'inventory.import',
+  INVENTORY_EXPORT = 'inventory.export',
+  INVENTORY_STOCK_READ = 'inventory.stock.read',
+  INVENTORY_LEDGER_READ = 'inventory.ledger.read',
+  INVENTORY_COSTS_READ = 'inventory.costs.read',
+  INVENTORY_OPENING_POST = 'inventory.stock.opening',
+  INVENTORY_RECEIVE = 'inventory.stock.receive',
+  INVENTORY_ISSUE = 'inventory.stock.issue',
+  INVENTORY_RESERVATIONS_MANAGE = 'inventory.reservations.manage',
+  INVENTORY_TRANSFERS_CREATE = 'inventory.transfers.create',
+  INVENTORY_TRANSFERS_DISPATCH = 'inventory.transfers.dispatch',
+  INVENTORY_TRANSFERS_RECEIVE = 'inventory.transfers.receive',
+  INVENTORY_RETURNS_POST = 'inventory.stock.return',
+  INVENTORY_ADJUST = 'inventory.stock.adjust',
+  INVENTORY_RESTRICTED_RELEASE = 'inventory.stock.release',
+  INVENTORY_REVERSE = 'inventory.stock.reverse',
+  INVENTORY_RECONCILE = 'inventory.reconciliation.read',
+  INVENTORY_MATERIALS_READ = 'inventory.materials.read',
+  INVENTORY_MATERIALS_REQUEST = 'inventory.materials.request',
+  INVENTORY_MATERIALS_APPROVE = 'inventory.materials.approve',
+  INVENTORY_MATERIALS_ISSUE = 'inventory.materials.issue',
+  INVENTORY_MATERIALS_USE = 'inventory.materials.use',
+  INVENTORY_MATERIALS_RETURN_ACCEPT = 'inventory.materials.return_accept',
+  INVENTORY_MATERIALS_RECONCILE = 'inventory.materials.reconcile',
 }
 
 export type PermissionCategory =
@@ -476,7 +526,10 @@ export type PermissionCategory =
   | 'AI'
   | 'LOCATION'
   | 'HRMS'
-  | 'WORKPLACE';
+  | 'WORKPLACE'
+  | 'RESOURCES'
+  | 'RECORDS'
+  | 'INVENTORY';
 
 export interface PermissionDefinition {
   key: PermissionKey;
@@ -878,6 +931,56 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   def(PermissionKey.WORKPLACE_DOCUMENTS_VIEW, 'View Own Employee Documents', 'View, download, and acknowledge own non-confidential employment documents', 'WORKPLACE', 'My Workplace', 'Documents View'),
   def(PermissionKey.WORKPLACE_ONBOARDING_VIEW, 'View & Complete Own Onboarding', 'View own onboarding plan and complete assigned employee onboarding tasks', 'WORKPLACE', 'My Workplace', 'Onboarding View'),
   def(PermissionKey.WORKPLACE_LEARNING_VIEW, 'View Own Training & Skills', 'View own training enrollments, progress, and personal skill profile', 'WORKPLACE', 'My Workplace', 'Learning View'),
+
+  // Universal Resource Platform, Records Database & Inventory Master Data
+  def(PermissionKey.RESOURCES_SETTINGS_READ, 'View Resource Module Settings', 'View enabled resource modules, terminology, presets, and onboarding status', 'RESOURCES', 'Resources', 'Settings View'),
+  def(PermissionKey.RESOURCES_SETTINGS_MANAGE, 'Manage Resource Modules & Presets', 'Enable/disable Records and Inventory modules, apply presets, terminology, and run setup wizard', 'RESOURCES', 'Resources', 'Settings Manage'),
+  def(PermissionKey.RESOURCES_TEMPLATES_VIEW, 'View Industry Templates', 'Browse industry starter templates and installation history', 'RESOURCES', 'Resources', 'Templates View'),
+  def(PermissionKey.RESOURCES_TEMPLATES_INSTALL, 'Install Industry Templates', 'Preview and install template components (each component still needs its own create permission)', 'RESOURCES', 'Resources', 'Templates Install'),
+  def(PermissionKey.RECORDS_READ, 'View Universal Records', 'Browse and view record items, field values, and relationships within authorized scope', 'RECORDS', 'Records', 'View'),
+  def(PermissionKey.RECORDS_CREATE, 'Create Universal Records', 'Create new record items inside configured record types', 'RECORDS', 'Records', 'Create'),
+  def(PermissionKey.RECORDS_UPDATE, 'Edit Universal Records', 'Update record details and editable custom fields within scope', 'RECORDS', 'Records', 'Update'),
+  def(PermissionKey.RECORDS_DELETE, 'Archive or Delete Records', 'Archive or delete obsolete records within scope', 'RECORDS', 'Records', 'Delete'),
+  def(PermissionKey.RECORDS_TYPES_READ, 'View Record Type Schemas', 'Inspect configured record types and their field schemas', 'RECORDS', 'Records', 'Schema View'),
+  def(PermissionKey.RECORDS_TYPES_MANAGE, 'Manage Record Types', 'Create, configure, archive, and number record types', 'RECORDS', 'Records', 'Types Manage'),
+  def(PermissionKey.RECORDS_FIELDS_MANAGE, 'Manage Resource Custom Fields', 'Create, evolve, reorder, archive, and secure custom field definitions for records and items', 'RECORDS', 'Records', 'Fields Manage'),
+  def(PermissionKey.RECORDS_RELATIONSHIPS_MANAGE, 'Manage Record Relationships', 'Link and unlink typed relationships between records in scope', 'RECORDS', 'Records', 'Relationships'),
+  def(PermissionKey.RECORDS_MERGE, 'Merge Duplicate Records', 'Detect duplicate records and execute auditable record merges', 'RECORDS', 'Records', 'Merge'),
+  def(PermissionKey.RECORDS_IMPORT, 'Bulk Import Records', 'Upload and import CSV/XLSX files into Universal Records', 'RECORDS', 'Records', 'Import'),
+  def(PermissionKey.RECORDS_EXPORT, 'Export Records', 'Export authorized record directories and permitted custom fields to CSV/XLSX', 'RECORDS', 'Records', 'Export'),
+  def(PermissionKey.INVENTORY_READ, 'View Inventory Catalog', 'View inventory items, variants, categories, units of measure, and identifiers', 'INVENTORY', 'Inventory', 'View'),
+  def(PermissionKey.INVENTORY_ITEMS_CREATE, 'Create Inventory Items', 'Create catalog items with SKU/barcode identifiers and unit assignments', 'INVENTORY', 'Inventory', 'Create Item'),
+  def(PermissionKey.INVENTORY_ITEMS_UPDATE, 'Update Inventory Items', 'Update item specifications, classifications, pricing defaults, and identifiers', 'INVENTORY', 'Inventory', 'Update Item'),
+  def(PermissionKey.INVENTORY_ITEMS_ARCHIVE, 'Archive Inventory Items', 'Deactivate or archive catalog items and variants', 'INVENTORY', 'Inventory', 'Archive Item'),
+  def(PermissionKey.INVENTORY_VARIANTS_MANAGE, 'Manage Product Variants', 'Define variant attributes, generate variants, and manage variant SKUs/identifiers', 'INVENTORY', 'Inventory', 'Variants Manage'),
+  def(PermissionKey.INVENTORY_CATEGORIES_MANAGE, 'Manage Item Categories', 'Create, nest, reparent, and archive hierarchical inventory categories', 'INVENTORY', 'Inventory', 'Categories Manage'),
+  def(PermissionKey.INVENTORY_UOMS_MANAGE, 'Manage Units & Conversions', 'Create units of measure and configure exact Decimal conversions', 'INVENTORY', 'Inventory', 'UOMs Manage'),
+  def(PermissionKey.INVENTORY_LOCATIONS_READ, 'View Resource Locations', 'Browse authorized warehouses, branches, zones, aisles, racks, bins, and item location assignments', 'INVENTORY', 'Inventory', 'Locations View'),
+  def(PermissionKey.INVENTORY_LOCATIONS_MANAGE, 'Manage Resource Locations', 'Create, reparent, configure access scope, and bind item thresholds for locations', 'INVENTORY', 'Inventory', 'Locations Manage'),
+  def(PermissionKey.INVENTORY_IMPORT, 'Bulk Import Inventory', 'Upload and import CSV/XLSX files for inventory items, categories, and locations', 'INVENTORY', 'Inventory', 'Import'),
+  def(PermissionKey.INVENTORY_EXPORT, 'Export Inventory Master Data', 'Export authorized inventory catalogs, variants, categories, and locations to CSV/XLSX', 'INVENTORY', 'Inventory', 'Export'),
+  def(PermissionKey.INVENTORY_STOCK_READ, 'View Stock Balances', 'View physical, reserved, available and in-transit stock at authorized locations', 'INVENTORY', 'Inventory', 'Stock View'),
+  def(PermissionKey.INVENTORY_LEDGER_READ, 'View Stock Movement Ledger', 'View posted inventory transactions and movement history at authorized locations', 'INVENTORY', 'Inventory', 'Ledger View'),
+  def(PermissionKey.INVENTORY_COSTS_READ, 'View Inventory Costs & Valuation', 'See unit costs, movement values and inventory valuation totals', 'INVENTORY', 'Inventory', 'Costs View'),
+  def(PermissionKey.INVENTORY_OPENING_POST, 'Post Opening Stock', 'Establish the one-time opening balance of an item at a location', 'INVENTORY', 'Inventory', 'Opening Stock'),
+  def(PermissionKey.INVENTORY_RECEIVE, 'Receive Stock', 'Post manual stock receipts into authorized locations', 'INVENTORY', 'Inventory', 'Receive'),
+  def(PermissionKey.INVENTORY_ISSUE, 'Issue Stock', 'Issue or dispatch stock out of authorized locations', 'INVENTORY', 'Inventory', 'Issue'),
+  def(PermissionKey.INVENTORY_RESERVATIONS_MANAGE, 'Manage Stock Reservations', 'Reserve, release and modify reservations on available stock', 'INVENTORY', 'Inventory', 'Reservations'),
+  def(PermissionKey.INVENTORY_TRANSFERS_CREATE, 'Create Stock Transfers', 'Create and cancel undispatched location-to-location transfers', 'INVENTORY', 'Inventory', 'Transfers Create'),
+  def(PermissionKey.INVENTORY_TRANSFERS_DISPATCH, 'Dispatch Stock Transfers', 'Dispatch transfer stock from the source location into transit', 'INVENTORY', 'Inventory', 'Transfers Dispatch'),
+  def(PermissionKey.INVENTORY_TRANSFERS_RECEIVE, 'Receive Stock Transfers', 'Confirm receipt of in-transit stock at the destination location', 'INVENTORY', 'Inventory', 'Transfers Receive'),
+  def(PermissionKey.INVENTORY_RETURNS_POST, 'Post Stock Returns', 'Return previously issued stock against its original transaction', 'INVENTORY', 'Inventory', 'Returns'),
+  def(PermissionKey.INVENTORY_ADJUST, 'Post Stock Adjustments', 'Post positive/negative adjustments, wastage and condition changes', 'INVENTORY', 'Inventory', 'Adjust'),
+  def(PermissionKey.INVENTORY_RESTRICTED_RELEASE, 'Release Restricted Stock', 'Release quarantined, damaged or pending-inspection stock into usable stock', 'INVENTORY', 'Inventory', 'Release Restricted'),
+  def(PermissionKey.INVENTORY_REVERSE, 'Reverse Posted Transactions', 'Post compensating reversals of eligible inventory transactions', 'INVENTORY', 'Inventory', 'Reverse'),
+  def(PermissionKey.INVENTORY_RECONCILE, 'Run Inventory Reconciliation', 'Verify ledger, balances, reservations, transit and valuation consistency', 'INVENTORY', 'Inventory', 'Reconciliation'),
+  def(PermissionKey.INVENTORY_MATERIALS_READ, 'View Material Requests', 'View material requests, custody and task material reconciliation', 'INVENTORY', 'Inventory', 'Materials View'),
+  def(PermissionKey.INVENTORY_MATERIALS_REQUEST, 'Request Materials', 'Create and submit material requests for tasks or operations', 'INVENTORY', 'Inventory', 'Materials Request'),
+  def(PermissionKey.INVENTORY_MATERIALS_APPROVE, 'Approve Material Requests', 'Decide material requests (including partial quantities) through the approval engine', 'INVENTORY', 'Inventory', 'Materials Approve'),
+  def(PermissionKey.INVENTORY_MATERIALS_ISSUE, 'Issue Requested Materials', 'Reserve and issue approved materials from authorized warehouses', 'INVENTORY', 'Inventory', 'Materials Issue'),
+  def(PermissionKey.INVENTORY_MATERIALS_USE, 'Use Materials in Custody', 'Acknowledge handover, record consumption and wastage of own custody materials', 'INVENTORY', 'Inventory', 'Materials Use'),
+  def(PermissionKey.INVENTORY_MATERIALS_RETURN_ACCEPT, 'Accept Material Returns', 'Receive unused materials back from employee custody into a warehouse', 'INVENTORY', 'Inventory', 'Materials Return Accept'),
+  def(PermissionKey.INVENTORY_MATERIALS_RECONCILE, 'Supervise Material Reconciliation', 'View all material requests and custody, record on behalf of others, close requests', 'INVENTORY', 'Inventory', 'Materials Reconcile'),
 ];
 
 /**
@@ -1324,6 +1427,54 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.TEAM_ARCHIVE,
     PermissionKey.TEAM_RESTORE,
     PermissionKey.TEAM_MEMBERS_MANAGE,
+    PermissionKey.RESOURCES_SETTINGS_READ,
+    PermissionKey.RESOURCES_SETTINGS_MANAGE,
+    PermissionKey.RESOURCES_TEMPLATES_VIEW,
+    PermissionKey.RESOURCES_TEMPLATES_INSTALL,
+    PermissionKey.RECORDS_READ,
+    PermissionKey.RECORDS_CREATE,
+    PermissionKey.RECORDS_UPDATE,
+    PermissionKey.RECORDS_DELETE,
+    PermissionKey.RECORDS_TYPES_READ,
+    PermissionKey.RECORDS_TYPES_MANAGE,
+    PermissionKey.RECORDS_FIELDS_MANAGE,
+    PermissionKey.RECORDS_RELATIONSHIPS_MANAGE,
+    PermissionKey.RECORDS_MERGE,
+    PermissionKey.RECORDS_IMPORT,
+    PermissionKey.RECORDS_EXPORT,
+    PermissionKey.INVENTORY_READ,
+    PermissionKey.INVENTORY_ITEMS_CREATE,
+    PermissionKey.INVENTORY_ITEMS_UPDATE,
+    PermissionKey.INVENTORY_ITEMS_ARCHIVE,
+    PermissionKey.INVENTORY_VARIANTS_MANAGE,
+    PermissionKey.INVENTORY_CATEGORIES_MANAGE,
+    PermissionKey.INVENTORY_UOMS_MANAGE,
+    PermissionKey.INVENTORY_LOCATIONS_READ,
+    PermissionKey.INVENTORY_LOCATIONS_MANAGE,
+    PermissionKey.INVENTORY_IMPORT,
+    PermissionKey.INVENTORY_EXPORT,
+    PermissionKey.INVENTORY_STOCK_READ,
+    PermissionKey.INVENTORY_LEDGER_READ,
+    PermissionKey.INVENTORY_COSTS_READ,
+    PermissionKey.INVENTORY_OPENING_POST,
+    PermissionKey.INVENTORY_RECEIVE,
+    PermissionKey.INVENTORY_ISSUE,
+    PermissionKey.INVENTORY_RESERVATIONS_MANAGE,
+    PermissionKey.INVENTORY_TRANSFERS_CREATE,
+    PermissionKey.INVENTORY_TRANSFERS_DISPATCH,
+    PermissionKey.INVENTORY_TRANSFERS_RECEIVE,
+    PermissionKey.INVENTORY_RETURNS_POST,
+    PermissionKey.INVENTORY_ADJUST,
+    PermissionKey.INVENTORY_RESTRICTED_RELEASE,
+    PermissionKey.INVENTORY_REVERSE,
+    PermissionKey.INVENTORY_RECONCILE,
+    PermissionKey.INVENTORY_MATERIALS_READ,
+    PermissionKey.INVENTORY_MATERIALS_REQUEST,
+    PermissionKey.INVENTORY_MATERIALS_APPROVE,
+    PermissionKey.INVENTORY_MATERIALS_ISSUE,
+    PermissionKey.INVENTORY_MATERIALS_USE,
+    PermissionKey.INVENTORY_MATERIALS_RETURN_ACCEPT,
+    PermissionKey.INVENTORY_MATERIALS_RECONCILE,
   ],
   [SystemRoleKey.MANAGER]: [
     PermissionKey.HRMS_VIEW,
@@ -1464,6 +1615,44 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.APPROVAL_DELEGATE,
     PermissionKey.APPROVAL_REPORT_VIEW,
     PermissionKey.TEAM_READ,
+    PermissionKey.RESOURCES_SETTINGS_READ,
+    PermissionKey.RECORDS_READ,
+    PermissionKey.RECORDS_CREATE,
+    PermissionKey.RECORDS_UPDATE,
+    PermissionKey.RECORDS_DELETE,
+    PermissionKey.RECORDS_TYPES_READ,
+    PermissionKey.RECORDS_RELATIONSHIPS_MANAGE,
+    PermissionKey.RECORDS_MERGE,
+    PermissionKey.RECORDS_IMPORT,
+    PermissionKey.RECORDS_EXPORT,
+    PermissionKey.INVENTORY_READ,
+    PermissionKey.INVENTORY_ITEMS_CREATE,
+    PermissionKey.INVENTORY_ITEMS_UPDATE,
+    PermissionKey.INVENTORY_ITEMS_ARCHIVE,
+    PermissionKey.INVENTORY_VARIANTS_MANAGE,
+    PermissionKey.INVENTORY_CATEGORIES_MANAGE,
+    PermissionKey.INVENTORY_UOMS_MANAGE,
+    PermissionKey.INVENTORY_LOCATIONS_READ,
+    PermissionKey.INVENTORY_LOCATIONS_MANAGE,
+    PermissionKey.INVENTORY_IMPORT,
+    PermissionKey.INVENTORY_EXPORT,
+    PermissionKey.INVENTORY_STOCK_READ,
+    PermissionKey.INVENTORY_LEDGER_READ,
+    PermissionKey.INVENTORY_OPENING_POST,
+    PermissionKey.INVENTORY_RECEIVE,
+    PermissionKey.INVENTORY_ISSUE,
+    PermissionKey.INVENTORY_RESERVATIONS_MANAGE,
+    PermissionKey.INVENTORY_TRANSFERS_CREATE,
+    PermissionKey.INVENTORY_TRANSFERS_DISPATCH,
+    PermissionKey.INVENTORY_TRANSFERS_RECEIVE,
+    PermissionKey.INVENTORY_RETURNS_POST,
+    PermissionKey.INVENTORY_ADJUST,
+    PermissionKey.INVENTORY_MATERIALS_READ,
+    PermissionKey.INVENTORY_MATERIALS_REQUEST,
+    PermissionKey.INVENTORY_MATERIALS_APPROVE,
+    PermissionKey.INVENTORY_MATERIALS_ISSUE,
+    PermissionKey.INVENTORY_MATERIALS_USE,
+    PermissionKey.INVENTORY_MATERIALS_RETURN_ACCEPT,
   ],
   [SystemRoleKey.DEPARTMENT_HEAD]: [
     PermissionKey.HRMS_VIEW,
@@ -2045,6 +2234,19 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.APPROVAL_SUBMIT,
     PermissionKey.APPROVAL_DECIDE,
     PermissionKey.TASK_SETTINGS_VIEW,
+    PermissionKey.RESOURCES_SETTINGS_READ,
+    PermissionKey.RECORDS_READ,
+    PermissionKey.RECORDS_CREATE,
+    PermissionKey.RECORDS_UPDATE,
+    PermissionKey.RECORDS_TYPES_READ,
+    PermissionKey.RECORDS_RELATIONSHIPS_MANAGE,
+    PermissionKey.INVENTORY_READ,
+    PermissionKey.INVENTORY_ITEMS_CREATE,
+    PermissionKey.INVENTORY_LOCATIONS_READ,
+    PermissionKey.INVENTORY_STOCK_READ,
+    PermissionKey.INVENTORY_MATERIALS_READ,
+    PermissionKey.INVENTORY_MATERIALS_REQUEST,
+    PermissionKey.INVENTORY_MATERIALS_USE,
     PermissionKey.IDEA_READ,
     PermissionKey.AI_USE,
     PermissionKey.IDEA_CREATE,
@@ -2094,6 +2296,10 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.APPROVAL_READ,
     PermissionKey.IDEA_READ,
     PermissionKey.TEAM_READ,
+    PermissionKey.RECORDS_READ,
+    PermissionKey.RECORDS_TYPES_READ,
+    PermissionKey.INVENTORY_READ,
+    PermissionKey.INVENTORY_LOCATIONS_READ,
   ],
   [SystemRoleKey.GUEST]: [
     PermissionKey.WORKSPACE_READ,
@@ -2133,7 +2339,9 @@ export function getDefaultRolePermissionScope(
       permissionKey.startsWith('attendance.') ||
       permissionKey.startsWith('leave.') ||
       permissionKey.startsWith('workload.') ||
-      permissionKey.startsWith('reports.')
+      permissionKey.startsWith('reports.') ||
+      permissionKey.startsWith('records.') ||
+      permissionKey.startsWith('inventory.')
     ) {
       return PermissionScope.TEAM;
     }
@@ -2144,7 +2352,7 @@ export function getDefaultRolePermissionScope(
   }
 
   if (roleKey === SystemRoleKey.DEPARTMENT_HEAD) {
-    return /^(task|employees|hrms|attendance|leave|workload|reports|departments|analytics|location_intel|workspace\.members)\./.test(
+    return /^(task|employees|hrms|attendance|leave|workload|reports|departments|analytics|location_intel|workspace\.members|records|inventory)\./.test(
       permissionKey,
     )
       ? PermissionScope.DEPARTMENT
@@ -2226,7 +2434,9 @@ export type WorkspaceModuleKey =
   | 'time_tracking'
   | 'calendar'
   | 'integrations'
-  | 'billing';
+  | 'billing'
+  | 'records'
+  | 'inventory';
 
 export const ALL_WORKSPACE_MODULES: WorkspaceModuleKey[] = [
   'tasks',
@@ -2248,7 +2458,16 @@ export const ALL_WORKSPACE_MODULES: WorkspaceModuleKey[] = [
   'calendar',
   'integrations',
   'billing',
+  'records',
+  'inventory',
 ];
+
+/** Modules that MUST remain disabled by default until explicitly activated for a workspace. */
+export const OPT_IN_WORKSPACE_MODULES: WorkspaceModuleKey[] = ['records', 'inventory'];
+
+export const DEFAULT_ACTIVE_WORKSPACE_MODULES: WorkspaceModuleKey[] = ALL_WORKSPACE_MODULES.filter(
+  (m) => !OPT_IN_WORKSPACE_MODULES.includes(m),
+);
 
 export const PERSONAL_DEFAULT_MODULES: WorkspaceModuleKey[] = [
   'tasks',
@@ -2280,7 +2499,7 @@ export const TEAM_DEFAULT_MODULES: WorkspaceModuleKey[] = [
   'billing',
 ];
 
-export const BUSINESS_DEFAULT_MODULES: WorkspaceModuleKey[] = [...ALL_WORKSPACE_MODULES];
+export const BUSINESS_DEFAULT_MODULES: WorkspaceModuleKey[] = [...DEFAULT_ACTIVE_WORKSPACE_MODULES];
 
 export const ORGANIZATIONAL_ONLY_MODULES: WorkspaceModuleKey[] = [
   'employees',
@@ -2292,6 +2511,7 @@ export const ORGANIZATIONAL_ONLY_MODULES: WorkspaceModuleKey[] = [
   'approvals',
   'automation',
   'billing',
+  'inventory',
 ];
 
 export const MODULE_DEPENDENCY_WARNINGS: Record<string, string[]> = {
@@ -2301,6 +2521,7 @@ export const MODULE_DEPENDENCY_WARNINGS: Record<string, string[]> = {
   employees: ['attendance', 'leave', 'departments'],
   clients: ['projects'],
   approvals: ['tasks', 'projects', 'attendance'],
+  records: ['inventory'],
 };
 
 export function resolveDefaultWorkspaceModules(workspaceType?: string | null): WorkspaceModuleKey[] {
@@ -2337,6 +2558,8 @@ export function getModuleForPermissionKey(permissionKey: string): WorkspaceModul
   if (permissionKey.startsWith('billing.')) return 'billing';
   if (permissionKey.startsWith('project.') || permissionKey.startsWith('folder.')) return 'projects';
   if (permissionKey.startsWith('task.') || permissionKey.startsWith('task_list.')) return 'tasks';
+  if (permissionKey.startsWith('records.')) return 'records';
+  if (permissionKey.startsWith('inventory.')) return 'inventory';
   return null;
 }
 

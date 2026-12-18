@@ -28,7 +28,7 @@ services:
     image: redis:7.2-alpine
     container_name: atmp-redis
     restart: unless-stopped
-    command: redis-server --appendonly yes --requirepass ""
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy volatile-lru --requirepass ""
     ports:
       - "6379:6379"
     volumes:

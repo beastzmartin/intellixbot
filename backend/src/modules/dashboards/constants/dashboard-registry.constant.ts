@@ -1,3 +1,67 @@
+import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { isClientMemberType, isScopedMemberType } from '../../people/member-types';
+
+export const BILLING_DELEGATE_PERMISSIONS: readonly PermissionKey[] = [
+  PermissionKey.BILLING_VIEW,
+  PermissionKey.BILLING_MANAGE,
+  PermissionKey.BILLING_SUBSCRIPTION_MANAGE,
+  PermissionKey.BILLING_SEATS_MANAGE,
+  PermissionKey.BILLING_PAYMENTS_MAKE,
+  PermissionKey.BILLING_INVOICES_DOWNLOAD,
+  PermissionKey.BILLING_DETAILS_UPDATE,
+  PermissionKey.BILLING_AI_REQUEST,
+];
+
+export const OWNER_OVERVIEW_CAPABILITIES: readonly PermissionKey[] = [
+  PermissionKey.WORKSPACE_TRANSFER_OWNERSHIP,
+  PermissionKey.WORKSPACE_DELETE,
+  PermissionKey.WORKSPACE_UPDATE,
+  PermissionKey.BILLING_MANAGE,
+];
+
+export const ADMIN_OVERVIEW_CAPABILITIES: readonly PermissionKey[] = [
+  PermissionKey.SETTINGS_UPDATE,
+  PermissionKey.WORKSPACE_MEMBERS_MANAGE_ROLES,
+  PermissionKey.WORKSPACE_ROLES_READ,
+  PermissionKey.WORKSPACE_ROLES_CREATE,
+  PermissionKey.WORKSPACE_ROLES_UPDATE,
+  PermissionKey.PERMISSIONS_MANAGE,
+  PermissionKey.WORKSPACE_UPDATE,
+];
+
+export const DEPARTMENT_HEAD_OVERVIEW_CAPABILITIES: readonly PermissionKey[] = [
+  PermissionKey.DEPARTMENT_VIEW_REPORTS,
+  PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+  PermissionKey.DEPARTMENT_UPDATE,
+];
+
+export const MANAGER_OVERVIEW_CAPABILITIES: readonly PermissionKey[] = [
+  PermissionKey.EMPLOYEES_VIEW,
+  PermissionKey.TASK_READ,
+];
+
+export const PROJECT_MANAGER_OVERVIEW_CAPABILITIES: readonly PermissionKey[] = [
+  PermissionKey.PROJECT_CREATE,
+  PermissionKey.PROJECT_MANAGE_MEMBERS,
+];
+
+export const HR_OVERVIEW_CAPABILITIES: readonly PermissionKey[] = [
+  PermissionKey.ATTENDANCE_MANAGE,
+  PermissionKey.ATTENDANCE_SETTINGS_MANAGE,
+  PermissionKey.ATTENDANCE_DEVICES_MANAGE,
+  PermissionKey.ATTENDANCE_EVIDENCE_VIEW,
+  PermissionKey.LEAVE_MANAGE,
+  PermissionKey.HRMS_LEAVE_MANAGE,
+  PermissionKey.HRMS_ATTENDANCE_SYNC,
+  PermissionKey.HRMS_PAYROLL_VIEW,
+  PermissionKey.HRMS_PAYROLL_PREPARE,
+  PermissionKey.HRMS_PAYROLL_APPROVE,
+  PermissionKey.HRMS_PAYROLL_SETTINGS_MANAGE,
+  PermissionKey.HRMS_PAYROLL_DISBURSE,
+  PermissionKey.EMPLOYEES_MANAGE,
+  PermissionKey.HRMS_EMPLOYEES_CREATE,
+];
+
 export type DashboardPerspectiveKey =
   | 'OWNER_OVERVIEW'
   | 'ADMIN_OVERVIEW'
@@ -115,7 +179,7 @@ export const DASHBOARD_REGISTRY: Record<DashboardPerspectiveKey, DashboardDefini
     icon: 'Crown',
     priority: 95,
     supportedWorkspaceTypes: ['ORGANIZATION', 'BUSINESS', 'TEAM'],
-    requiredCapabilities: ['workspace.owner'],
+    requiredCapabilities: [...OWNER_OVERVIEW_CAPABILITIES],
     requiredModules: [],
     resourceScope: 'WORKSPACE',
     defaultLayout: [
@@ -127,7 +191,7 @@ export const DASHBOARD_REGISTRY: Record<DashboardPerspectiveKey, DashboardDefini
       { widgetId: 'operations_health', colSpan: 6, rowOrder: 4 },
       { widgetId: 'recent_activity', colSpan: 6, rowOrder: 4 },
     ],
-    availableWidgets: ['workspace_kpis', 'task_completion_trend', 'status_distribution', 'priority_distribution', 'deadline_buckets', 'department_performance', 'project_health_list', 'team_workload_table', 'approval_review_queue', 'operations_health', 'recent_activity'],
+    availableWidgets: ['workspace_kpis', 'task_completion_trend', 'status_distribution', 'priority_distribution', 'deadline_buckets', 'department_performance', 'project_health_list', 'team_workload_table', 'approval_review_queue', 'operations_health', 'subscription_usage_card', 'recent_activity'],
     quickActions: ['create_task', 'create_project', 'invite_people', 'create_department', 'add_client', 'generate_report', 'view_approvals', 'manage_workspace', 'manage_billing'],
     supportedFilters: ['dateRange', 'departmentId', 'projectId', 'status', 'priority'],
   },
@@ -141,7 +205,7 @@ export const DASHBOARD_REGISTRY: Record<DashboardPerspectiveKey, DashboardDefini
     icon: 'ShieldCheck',
     priority: 90,
     supportedWorkspaceTypes: ['ORGANIZATION', 'BUSINESS', 'TEAM'],
-    requiredCapabilities: ['workspace.settings.update', 'workspace.members.manage_roles', 'roles.manage', 'workspace.update'],
+    requiredCapabilities: [...ADMIN_OVERVIEW_CAPABILITIES],
     requiredModules: [],
     resourceScope: 'WORKSPACE',
     defaultLayout: [
@@ -152,8 +216,8 @@ export const DASHBOARD_REGISTRY: Record<DashboardPerspectiveKey, DashboardDefini
       { widgetId: 'operations_health', colSpan: 6, rowOrder: 3 },
       { widgetId: 'recent_activity', colSpan: 12, rowOrder: 4 },
     ],
-    availableWidgets: ['admin_governance_kpis', 'task_completion_trend', 'status_distribution', 'department_performance', 'project_health_list', 'approval_review_queue', 'operations_health', 'recent_activity'],
-    quickActions: ['invite_people', 'manage_members', 'manage_departments', 'manage_roles', 'view_approvals', 'manage_projects', 'generate_report', 'manage_workspace'],
+    availableWidgets: ['admin_governance_kpis', 'task_completion_trend', 'status_distribution', 'department_performance', 'project_health_list', 'approval_review_queue', 'operations_health', 'subscription_usage_card', 'recent_activity'],
+    quickActions: ['invite_people', 'manage_members', 'manage_departments', 'manage_roles', 'view_approvals', 'manage_projects', 'generate_report', 'manage_workspace', 'manage_billing'],
     supportedFilters: ['dateRange', 'departmentId', 'projectId', 'status', 'priority'],
   },
   DEPARTMENT_HEAD_OVERVIEW: {
@@ -166,7 +230,7 @@ export const DASHBOARD_REGISTRY: Record<DashboardPerspectiveKey, DashboardDefini
     icon: 'Building2',
     priority: 80,
     supportedWorkspaceTypes: ['ORGANIZATION', 'BUSINESS', 'TEAM'],
-    requiredCapabilities: ['departments.view_reports', 'departments.manage_members', 'departments.update'],
+    requiredCapabilities: [...DEPARTMENT_HEAD_OVERVIEW_CAPABILITIES],
     requiredModules: ['departments'],
     resourceScope: 'DEPARTMENT',
     defaultLayout: [
@@ -190,7 +254,7 @@ export const DASHBOARD_REGISTRY: Record<DashboardPerspectiveKey, DashboardDefini
     icon: 'Users',
     priority: 75,
     supportedWorkspaceTypes: ['ORGANIZATION', 'BUSINESS', 'TEAM'],
-    requiredCapabilities: ['employees.view', 'task.read'],
+    requiredCapabilities: [...MANAGER_OVERVIEW_CAPABILITIES],
     requiredModules: ['tasks'],
     resourceScope: 'TEAM',
     defaultLayout: [
@@ -214,7 +278,7 @@ export const DASHBOARD_REGISTRY: Record<DashboardPerspectiveKey, DashboardDefini
     icon: 'FolderKanban',
     priority: 70,
     supportedWorkspaceTypes: ['ORGANIZATION', 'BUSINESS', 'TEAM'],
-    requiredCapabilities: ['project.create', 'project.manage_members'],
+    requiredCapabilities: [...PROJECT_MANAGER_OVERVIEW_CAPABILITIES],
     requiredModules: ['projects'],
     resourceScope: 'PROJECT',
     defaultLayout: [
@@ -238,7 +302,7 @@ export const DASHBOARD_REGISTRY: Record<DashboardPerspectiveKey, DashboardDefini
     icon: 'Clock',
     priority: 65,
     supportedWorkspaceTypes: ['ORGANIZATION', 'BUSINESS', 'TEAM'],
-    requiredCapabilities: ['attendance.manage', 'leave.approve', 'attendance.reports.view', 'hr.manage'],
+    requiredCapabilities: [...HR_OVERVIEW_CAPABILITIES],
     requiredModules: ['attendance'],
     resourceScope: 'WORKSPACE',
     defaultLayout: [
@@ -246,7 +310,7 @@ export const DASHBOARD_REGISTRY: Record<DashboardPerspectiveKey, DashboardDefini
       { widgetId: 'my_attendance_card', colSpan: 6, rowOrder: 2 },
       { widgetId: 'recent_activity', colSpan: 6, rowOrder: 2 },
     ],
-    availableWidgets: ['hr_attendance_kpis', 'my_attendance_card', 'department_performance'],
+    availableWidgets: ['hr_attendance_kpis', 'my_attendance_card', 'department_performance', 'attendance_daily_trend', 'pending_leave_requests', 'employee_attendance_today', 'recent_activity', 'att_command_kpis', 'att_live_workforce_board', 'att_realtime_activity_feed', 'att_exception_inbox', 'att_org_breakdown', 'att_analytics_suite', 'att_device_sync_health', 'att_records_table'],
     quickActions: ['open_attendance', 'review_leave', 'generate_hr_report', 'open_employees'],
     supportedFilters: ['dateRange', 'departmentId'],
   },
@@ -357,7 +421,7 @@ export function resolveDashboardsForContext(
     if (ctx.memberModuleAccess && ctx.memberModuleAccess[mod] === false) return false;
     return true;
   };
-  const hasAny = (keys: string[]) => ctx.isOwner || keys.some((k) => permSet.has(k));
+  const hasAny = (keys: readonly string[]) => ctx.isOwner || keys.some((k) => permSet.has(k));
 
   const wsType = (ctx.workspaceType || '').toUpperCase();
   const memberType = (ctx.memberType || '').toUpperCase();
@@ -365,20 +429,26 @@ export function resolveDashboardsForContext(
 
   const eligibleKeys: DashboardPerspectiveKey[] = [];
 
-  if (ctx.isExternalClientOnly) {
+  const isClientContext = ctx.isExternalClientOnly || isClientMemberType(memberType);
+  const isScopedRestricted =
+    isScopedMemberType(memberType) ||
+    memberType === 'GUEST' ||
+    memberType === 'PROJECT_COLLABORATOR' ||
+    roleKey === 'GUEST' ||
+    roleKey === 'PROJECT_COLLABORATOR';
+
+  if (isClientContext) {
     eligibleKeys.push('CLIENT_PORTAL');
   } else if (wsType === 'PERSONAL') {
     if (ctx.isOwner) {
       eligibleKeys.push('PERSONAL_OVERVIEW');
     }
-  } else if (memberType === 'GUEST' || roleKey === 'GUEST') {
+  } else if (isScopedRestricted) {
     eligibleKeys.push('GUEST_WORKSPACE');
   } else if (ctx.membershipStatus === 'ACTIVE' || ctx.isOwner) {
     if (ctx.isOwner) {
       eligibleKeys.push('OWNER_OVERVIEW');
-    } else if (
-      hasAny(['workspace.settings.update', 'workspace.members.manage_roles', 'roles.manage', 'workspace.update'])
-    ) {
+    } else if (hasAny(ADMIN_OVERVIEW_CAPABILITIES)) {
       eligibleKeys.push('ADMIN_OVERVIEW');
     }
 
@@ -386,7 +456,8 @@ export function resolveDashboardsForContext(
     if (
       isModAvailable('departments') &&
       (managedDepts.length > 0 ||
-        hasAny(['departments.view_reports', 'departments.manage_members', 'departments.update']))
+        roleKey === 'DEPARTMENT_HEAD' ||
+        hasAny(DEPARTMENT_HEAD_OVERVIEW_CAPABILITIES))
     ) {
       eligibleKeys.push('DEPARTMENT_HEAD_OVERVIEW');
     }
@@ -396,7 +467,8 @@ export function resolveDashboardsForContext(
     if (
       managedTeam.length > 0 ||
       roleKey === 'MANAGER' ||
-      (permSet.has('employees.view') && ['TEAM', 'DEPARTMENT', 'ALL'].includes(taskScope))
+      roleKey === 'REPORTING_MANAGER' ||
+      (permSet.has(PermissionKey.EMPLOYEES_VIEW) && ['TEAM', 'DEPARTMENT', 'ALL'].includes(taskScope))
     ) {
       eligibleKeys.push('MANAGER_OVERVIEW');
     }
@@ -406,15 +478,14 @@ export function resolveDashboardsForContext(
     );
     if (
       isModAvailable('projects') &&
-      (managedProjects.length > 0 || hasAny(['project.create', 'project.manage_members']))
+      (managedProjects.length > 0 ||
+        roleKey === 'PROJECT_MANAGER' ||
+        hasAny(PROJECT_MANAGER_OVERVIEW_CAPABILITIES))
     ) {
       eligibleKeys.push('PROJECT_MANAGER_OVERVIEW');
     }
 
-    if (
-      isModAvailable('attendance') &&
-      hasAny(['attendance.manage', 'leave.approve', 'attendance.reports.view', 'hr.manage'])
-    ) {
+    if (isModAvailable('attendance') && hasAny(HR_OVERVIEW_CAPABILITIES)) {
       eligibleKeys.push('HR_ATTENDANCE_OVERVIEW');
     }
 
@@ -429,20 +500,29 @@ export function resolveDashboardsForContext(
   const eligibleDashboards = uniqueKeys.map((k) => DASHBOARD_REGISTRY[k]);
 
   let defaultDashboard: DashboardPerspectiveKey = 'MY_WORK';
-  if (ctx.isExternalClientOnly) {
+  if (isClientContext) {
     defaultDashboard = 'CLIENT_PORTAL';
   } else if (wsType === 'PERSONAL') {
     defaultDashboard = 'PERSONAL_OVERVIEW';
-  } else if (memberType === 'GUEST' || roleKey === 'GUEST') {
+  } else if (isScopedRestricted) {
     defaultDashboard = 'GUEST_WORKSPACE';
   } else if (uniqueKeys.includes('OWNER_OVERVIEW')) {
     defaultDashboard = 'OWNER_OVERVIEW';
   } else if (uniqueKeys.includes('ADMIN_OVERVIEW')) {
     defaultDashboard = 'ADMIN_OVERVIEW';
-  } else if (roleKey === 'MANAGER' && uniqueKeys.includes('MANAGER_OVERVIEW')) {
+  } else if (
+    (roleKey === 'MANAGER' || roleKey === 'REPORTING_MANAGER') &&
+    uniqueKeys.includes('MANAGER_OVERVIEW')
+  ) {
     // Managers also hold department permissions; their own dashboard still comes first
     defaultDashboard = 'MANAGER_OVERVIEW';
-  } else if (roleKey === 'HR_MANAGER' && uniqueKeys.includes('HR_ATTENDANCE_OVERVIEW')) {
+  } else if (
+    (roleKey === 'HR_MANAGER' ||
+      roleKey === 'HR_ADMIN' ||
+      roleKey === 'HR_EXECUTIVE' ||
+      roleKey === 'PAYROLL_MANAGER') &&
+    uniqueKeys.includes('HR_ATTENDANCE_OVERVIEW')
+  ) {
     defaultDashboard = 'HR_ATTENDANCE_OVERVIEW';
   } else if (roleKey === 'PROJECT_MANAGER' && uniqueKeys.includes('PROJECT_MANAGER_OVERVIEW')) {
     defaultDashboard = 'PROJECT_MANAGER_OVERVIEW';
@@ -452,7 +532,7 @@ export function resolveDashboardsForContext(
     defaultDashboard = 'MANAGER_OVERVIEW';
   } else if (
     uniqueKeys.includes('HR_ATTENDANCE_OVERVIEW') &&
-    !hasAny(['project.create', 'task.create'])
+    !hasAny([PermissionKey.PROJECT_CREATE, PermissionKey.TASK_CREATE])
   ) {
     defaultDashboard = 'HR_ATTENDANCE_OVERVIEW';
   } else if (uniqueKeys.includes('PROJECT_MANAGER_OVERVIEW')) {

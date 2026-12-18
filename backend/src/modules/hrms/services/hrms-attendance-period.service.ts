@@ -18,6 +18,7 @@ import { AttendanceReconciliationService } from '../../hr/services/attendance-re
 import {
   dateKeyToUtcDate,
   eachDateKey,
+  formatDateKeyInTz,
   getIsoWeekdayForKey,
 } from '../domain/workforce-calculator';
 import { decideLinkedApproval } from '../../approvals/services/linked-approval.helper';
@@ -506,7 +507,7 @@ export class HrmsAttendancePeriodService {
     );
     const dateKeys = eachDateKey(startKey, endKey);
     let openDiscrepancyCount = 0;
-    const todayKey = new Date().toISOString().slice(0, 10);
+    const todayKey = formatDateKeyInTz(new Date(), wsTz);
 
     const rows: ComputedEmployeePeriodMetrics[] = employees.map((emp) => {
       const empRecs = attRecords.filter((r) => r.employeeId === emp.id);
@@ -823,12 +824,12 @@ export class HrmsAttendancePeriodService {
       const empInput = inputMap.get(emp.id);
       if (empInput && !state.features.attendanceModuleSubscribed) {
         if (empInput.lopDays !== null && empInput.lopDays !== undefined) {
-          finalLopDays = Number(empInput.lopDays);
-          finalPayableDays = round2(Math.max(0, unified.basisDays - finalLopDays));
+          finalLopDays = round2(dec(empInput.lopDays));
+          finalPayableDays = round2(Prisma.Decimal.max(dec(0), dec(unified.basisDays).minus(dec(finalLopDays))));
         }
         if (empInput.payableDays !== null && empInput.payableDays !== undefined) {
-          finalPayableDays = Number(empInput.payableDays);
-          finalLopDays = round2(Math.max(0, unified.basisDays - finalPayableDays));
+          finalPayableDays = round2(dec(empInput.payableDays));
+          finalLopDays = round2(Prisma.Decimal.max(dec(0), dec(unified.basisDays).minus(dec(finalPayableDays))));
         }
         if (empInput.paidHours !== null && empInput.paidHours !== undefined) {
           totalWorkMinutes = Math.round(Number(empInput.paidHours) * 60);
@@ -942,13 +943,13 @@ export class HrmsAttendancePeriodService {
     const totalShiftAllowance = round2(
       rows.reduce(
         (s, r) =>
-          s +
-          r.shiftAllowanceAmount +
-          r.nightAllowanceAmount +
-          r.weekendAllowanceAmount +
-          r.holidayAllowanceAmount +
-          r.fieldAllowanceAmount,
-        0,
+          s
+            .plus(dec(r.shiftAllowanceAmount))
+            .plus(dec(r.nightAllowanceAmount))
+            .plus(dec(r.weekendAllowanceAmount))
+            .plus(dec(r.holidayAllowanceAmount))
+            .plus(dec(r.fieldAllowanceAmount)),
+        dec(0),
       ),
     );
     const totalApprovedOvertimeHours = round2(rows.reduce((s, r) => s + r.approvedOvertimeMinutes, 0) / 60);
@@ -1754,7 +1755,7 @@ export class HrmsAttendancePeriodService {
       const prevMap = new Map<string, any>(prevSnaps.map((p: any) => [p.employeeId, p]));
       for (const cur of snapshots) {
         const p = prevMap.get(cur.employeeId);
-        const deltaDays = round2(Number(cur.payableDays) - Number(p?.payableDays ?? cur.payableDays));
+        const deltaDays = roundDec(dec(cur.payableDays).minus(dec(p?.payableDays ?? cur.payableDays)), 2).toNumber();
         const deltaOt = Number(cur.approvedOvertimeMinutes) - Number(p?.approvedOvertimeMinutes ?? cur.approvedOvertimeMinutes);
         if (Math.abs(deltaDays) > 0 || Math.abs(deltaOt) > 0) {
           versionDiff.push({

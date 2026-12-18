@@ -174,7 +174,6 @@ function OverviewSection({ flash }: { flash: (t: 'ok' | 'err' | 'info', m: strin
                 ['FAILED', 'Failed'],
                 ['RETRYING', 'Retrying'],
                 ['SUPPRESSED', 'Suppressed'],
-                ['UNKNOWN_OUTCOME', 'Outcome unknown'],
               ]}
             />
             <Field name="From Date" type="date" value={filters.from} onChange={(v) => setFilters({ ...filters, from: v })} />
@@ -365,6 +364,7 @@ function SmtpSection({ flash }: { flash: (t: 'ok' | 'err' | 'info', m: string) =
   const [siteName, setSiteName] = useState('IntellixBot');
   const [providers, setProviders] = useState<any[]>([]);
   const [failures, setFailures] = useState<any[]>([]);
+  const [emailWebhooks, setEmailWebhooks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [testEmailTarget, setTestEmailTarget] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -389,10 +389,11 @@ function SmtpSection({ flash }: { flash: (t: 'ok' | 'err' | 'info', m: string) =
   const load = async () => {
     setLoading(true);
     try {
-      const [list, ov, site] = await Promise.all([
+      const [list, ov, site, wh] = await Promise.all([
         platformNotificationsApi.listProviders('EMAIL'),
         platformNotificationsApi.getOverview({ channel: 'EMAIL', status: 'FAILED' }),
         saasApi.site().catch(() => null),
+        platformNotificationsApi.listWebhooks({ channel: 'EMAIL' }).catch(() => ({ items: [] })),
       ]);
       if (site?.appName) {
         setSiteName(site.appName);
@@ -404,6 +405,7 @@ function SmtpSection({ flash }: { flash: (t: 'ok' | 'err' | 'info', m: string) =
       }
       setProviders(list);
       setFailures(ov?.providerHealth?.recentFailures?.filter((f: any) => f.channel === 'EMAIL') || []);
+      setEmailWebhooks(wh?.items || []);
     } finally {
       setLoading(false);
     }
@@ -668,6 +670,21 @@ function SmtpSection({ flash }: { flash: (t: 'ok' | 'err' | 'info', m: string) =
           ]}
         />
       </Panel>
+
+      <Panel title="Inbound Email Webhook Security & Events">
+        <PlainTable
+          empty="No inbound email webhook events recorded yet."
+          rows={emailWebhooks}
+          columns={[
+            { key: 'type', name: 'Event', render: (r) => r.eventType },
+            { key: 'sig', name: 'Signature', render: (r) => <Status value={r.signatureValid ? 'VERIFIED' : 'REJECTED'} /> },
+            { key: 'proc', name: 'Processing', render: (r) => <Status value={r.processingStatus} /> },
+            { key: 'mid', name: 'Provider ID', render: (r) => r.providerMessageId || '—' },
+            { key: 'err', name: 'Reason', render: (r) => r.errorMessage || '—' },
+            { key: 'at', name: 'Received', render: (r) => when(r.createdAt) },
+          ]}
+        />
+      </Panel>
     </div>
   );
 }
@@ -865,8 +882,10 @@ function WhatsAppSection({ flash }: { flash: (t: 'ok' | 'err' | 'info', m: strin
             columns={[
               { key: 'type', name: 'Event', render: (r) => r.eventType },
               { key: 'status', name: 'Message Status', render: (r) => <Status value={r.status || 'INFO'} /> },
+              { key: 'sig', name: 'Signature', render: (r) => <Status value={r.signatureValid ? 'VERIFIED' : 'REJECTED'} /> },
               { key: 'mid', name: 'Provider ID', render: (r) => r.providerMessageId || '—' },
               { key: 'proc', name: 'Processing', render: (r) => <Status value={r.processingStatus} /> },
+              { key: 'err', name: 'Reason', render: (r) => r.errorMessage || '—' },
               { key: 'at', name: 'Received', render: (r) => when(r.createdAt) },
             ]}
           />
@@ -1340,7 +1359,7 @@ function DeliveriesSection({ flash, failedOnly }: { flash: (t: 'ok' | 'err' | 'i
             name="Status"
             value={filters.status}
             onChange={(v) => setFilters({ ...filters, status: v })}
-            options={[['', 'All'], ['ACCEPTED', 'Accepted (SMTP/API)'], ['SENT', 'Sent'], ['DELIVERED', 'Delivered'], ['READ', 'Read'], ['FAILED', 'Failed'], ['RETRYING', 'Retrying'], ['SUPPRESSED', 'Suppressed'], ['UNKNOWN_OUTCOME', 'Outcome unknown']]}
+            options={[['', 'All'], ['ACCEPTED', 'Accepted (SMTP/API)'], ['SENT', 'Sent'], ['DELIVERED', 'Delivered'], ['READ', 'Read'], ['FAILED', 'Failed'], ['RETRYING', 'Retrying'], ['SUPPRESSED', 'Suppressed']]}
           />
         )}
       </div>
@@ -1366,11 +1385,13 @@ function DeliveriesSection({ flash, failedOnly }: { flash: (t: 'ok' | 'err' | 'i
           },
           { key: 'err', name: 'Message / Error', render: (r) => r.errorMessage || r.providerMessageId || '—' },
           { key: 'at', name: 'Created', render: (r) => when(r.createdAt) },
-          { key: 'act', name: '', render: (r) => (
-            <button type="button" onClick={async (e) => { e.stopPropagation(); await platformNotificationsApi.retryDelivery(r.id); flash('ok', 'Retried delivery.'); void load(); }} className="text-xs text-indigo-600 underline">
-              Retry
-            </button>
-          ) },
+          {
+            key: 'act', name: '', render: (r) => (
+              <button type="button" onClick={async (e) => { e.stopPropagation(); await platformNotificationsApi.retryDelivery(r.id); flash('ok', 'Retried delivery.'); void load(); }} className="text-xs text-indigo-600 underline">
+                Retry
+              </button>
+            )
+          },
         ]}
       />
 

@@ -928,17 +928,16 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
     }
   } else if (hourlyLeaves.length > 0) {
     for (const hr of hourlyLeaves) {
-      const rawHrs = hr.totalHours != null ? Number(hr.totalHours) : 0;
-      let hours = Number.isFinite(rawHrs) && rawHrs > 0 ? rawHrs : 0;
-      if (hours <= 0 && hr.startTime && hr.endTime) {
+      let hoursDec = hr.totalHours != null ? dec(hr.totalHours) : dec(0);
+      if (hoursDec.lessThanOrEqualTo(0) && hr.startTime && hr.endTime) {
         const sMins = parseHhMmMinutes(hr.startTime);
         const eMins = parseHhMmMinutes(hr.endTime);
         if (eMins > sMins) {
-          hours = (eMins - sMins) / 60;
+          hoursDec = dec(eMins - sMins).dividedBy(60);
         }
       }
-      if (hours <= 0) hours = 1;
-      const m = Math.round(hours * 60);
+      if (hoursDec.lessThanOrEqualTo(0)) hoursDec = dec(1);
+      const m = Math.round(hoursDec.times(60).toNumber());
       if (hr.isPaid) paidLeaveMinutes += m;
       else unpaidLeaveMinutes += m;
     }
@@ -979,7 +978,7 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
 
   // Case 1: Full-day approved leave (or two half-day approved leaves covering whole day)
   if (fullDayLeave || halfDayLeaves.length >= 2) {
-    const leaveUnits = Math.min(1, paidLeaveMinutes / minWorkMinutes);
+    const leaveUnits = Prisma.Decimal.min(dec(1), dec(paidLeaveMinutes).dividedBy(minWorkMinutes));
     if (hasRawPunch) {
       markDiscrepancy('LEAVE_PUNCH_CONFLICT');
     }
@@ -1483,9 +1482,9 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
       }
     }
   } else if (hourlyLeaves.length > 0 && checkOutAt) {
-    const leavePaidUnits = paidLeaveMinutes / minWorkMinutes;
-    const workedRatio = Math.min(1, workMinutes / minWorkMinutes);
-    workedUnits = Math.min(1, workedRatio + leavePaidUnits);
+    const leavePaidUnits = dec(paidLeaveMinutes).dividedBy(minWorkMinutes);
+    const workedRatio = Prisma.Decimal.min(dec(1), dec(workMinutes).dividedBy(minWorkMinutes));
+    workedUnits = roundDec(Prisma.Decimal.min(dec(1), workedRatio.plus(leavePaidUnits)), 4).toNumber();
     if (checkInAt) {
       const pStartMs = checkInAt.getTime();
       const pEndMs = checkOutAt.getTime();

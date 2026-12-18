@@ -413,12 +413,18 @@ describe('Mobile native platform readiness & Track B adapters', () => {
       'Partially supported',
       'Web-only by design',
       'Pending native implementation',
+      'Planned',
       'Disabled by permission',
       'Unavailable by plan',
     ]);
     expect(FEATURE_PARITY_REGISTRY.length).toBeGreaterThanOrEqual(25);
     for (const entry of FEATURE_PARITY_REGISTRY) {
       expect(validStatuses.has(entry.baselineStatus)).toBe(true);
+      if (entry.baselineStatus === 'Planned') {
+        // Not built on mobile yet: no mobile route, and the Web alternative is named.
+        expect(entry.mobileRoute).toBeUndefined();
+        expect(entry.webHandoffNote).toBeTruthy();
+      }
       if (entry.baselineStatus === 'Web-only by design') {
         expect(entry.webRoute).toBeTruthy();
         expect(entry.webHandoffNote).toBeTruthy();
@@ -451,9 +457,10 @@ describe('Mobile native platform readiness & Track B adapters', () => {
       expect(
         resolveFeatureParity(qrEntry, s, NO_ORG_ANSWERS, {platform: 'android', hasNativeQrScanner: false}),
       ).toBe('Pending native implementation');
-    expect(
-      resolveFeatureParity(qrEntry, s, NO_ORG_ANSWERS, {platform: 'ios', hasNativeQrScanner: true}),
-    ).toBe('Partially supported');
+      // A linked scanner (native or the expo-camera sheet) makes QR attendance available.
+      expect(
+        resolveFeatureParity(qrEntry, s, NO_ORG_ANSWERS, {platform: 'ios', hasNativeQrScanner: true}),
+      ).toBe('Supported');
     }
   });
 

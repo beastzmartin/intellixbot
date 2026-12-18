@@ -62,7 +62,7 @@ describe('Backend Core API (E2E Tests)', () => {
       });
   });
 
-  it('GET /api/v1/system/info should return system metadata and phase', () => {
+  it('GET /api/v1/system/info should return system metadata and centralized release metadata', () => {
     return request(app.getHttpServer())
       .get('/api/v1/system/info')
       .expect(200)
@@ -70,7 +70,12 @@ describe('Backend Core API (E2E Tests)', () => {
         expect(res.body.success).toBe(true);
         expect(res.body.data.name).toBe('Advanced Task Management Platform (ATMP)');
         expect(res.body.data.apiVersion).toBe('v1');
-        expect(res.body.data.phase).toContain('Phase 1');
+        expect(res.body.data.version).toBe('0.1.0');
+        expect(typeof res.body.data.releaseStage).toBe('string');
+        expect(res.body.data.releaseStage.length).toBeGreaterThan(0);
+        expect(res.body.data.phase).toBe(res.body.data.releaseStage);
+        expect(res.body.data.phase).not.toContain('Phase 1');
+        expect(res.body.data.phase).not.toContain('Phase 3');
       });
   });
 

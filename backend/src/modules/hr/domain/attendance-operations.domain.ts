@@ -19,6 +19,9 @@ export const FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
 /** Neutralizes spreadsheet formula injection (CSV/XLSX export protection). */
 export function sanitizeSpreadsheetCell(value: unknown): string {
   if (value === null || value === undefined) return '';
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : '';
+  }
   const str = String(value);
   if (!str) return '';
   if (FORMULA_PREFIXES.some((prefix) => str.startsWith(prefix))) {

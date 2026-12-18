@@ -27,11 +27,13 @@ const USERNAME_KEY = 'refresh_token';
 export interface SaveCredentialOptions {
   biometricLock?: boolean;
   sessionId: string;
+  userId?: string | null;
 }
 
 export interface StoredCredential {
   refreshToken: string;
   sessionId: string;
+  userId?: string | null;
 }
 
 export type VaultErrorCode =
@@ -89,7 +91,7 @@ export async function saveRefreshToken(
   refreshToken: string,
   options: SaveCredentialOptions,
 ): Promise<void> {
-  const {biometricLock = false, sessionId} = options;
+  const {biometricLock = false, sessionId, userId = null} = options;
 
   if (Platform.OS === 'android') {
     await verifyAndroidHardwareBacking();
@@ -98,7 +100,11 @@ export async function saveRefreshToken(
   const keychainOptions =
     Platform.OS === 'ios' ? buildIosOptions(biometricLock) : buildAndroidOptions();
 
-  const payload = JSON.stringify({refreshToken, sessionId});
+  const payload = JSON.stringify({
+    refreshToken,
+    sessionId,
+    ...(typeof userId === 'string' && userId.length > 0 ? {userId} : {}),
+  });
 
   const result = await Keychain.setInternetCredentials(
     SERVICE_ID,
@@ -163,8 +169,25 @@ export async function loadRefreshToken(
     throw new VaultError('VAULT_UNAVAILABLE', 'Stored credential has an unexpected structure.');
   }
 
-  const p = parsed as {refreshToken: string; sessionId: string};
-  return {refreshToken: p.refreshToken, sessionId: p.sessionId};
+  const p = parsed as {refreshToken: string; sessionId: string; userId?: unknown};
+  return {
+    refreshToken: p.refreshToken,
+    sessionId: p.sessionId,
+    userId: typeof p.userId === 'string' && p.userId.length > 0 ? p.userId : null,
+  };
+}
+
+export async function reprotectCredentialWithBiometric(
+  biometricLock: boolean,
+  promptMessage?: string,
+): Promise<StoredCredential> {
+  const current = await loadRefreshToken(promptMessage);
+  await saveRefreshToken(current.refreshToken, {
+    sessionId: current.sessionId,
+    userId: current.userId ?? null,
+    biometricLock,
+  });
+  return current;
 }
 
 export async function deleteRefreshToken(): Promise<void> {

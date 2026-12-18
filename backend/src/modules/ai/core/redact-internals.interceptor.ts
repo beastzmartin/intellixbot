@@ -7,7 +7,7 @@ import { map, Observable } from 'rxjs';
  * (`charged*`, credits, balances) stays.
  */
 const INTERNAL =
-  /^(cost[A-Za-z]*|estimated[A-Za-z]*Usd|estimatedNanos|[a-z]*Price|price[A-Za-z]*|pricing|markupBps|fixedFeeUsd|rateBps|platformCostUsd|grossMargin[A-Za-z]*|profit[A-Za-z]*|[a-zA-Z]*PerMillionUsd|perRequestUsd|[a-zA-Z]*PerMinuteUsd|[a-zA-Z]*PerSecondUsd|monthlyBudgetUsd|spentThisMonthUsd|budget|apiKey|keyHint|hint|unrated[A-Za-z]*)$/;
+  /^(cost[A-Za-z]*|uncertainCost[A-Za-z]*|finalizedCost[A-Za-z]*|estimated[A-Za-z]*Usd|estimatedNanos|[a-z]*Price|price[A-Za-z]*|pricing|markupBps|fixedFeeUsd|rateBps|platformCostUsd|grossMargin[A-Za-z]*|profit[A-Za-z]*|[a-zA-Z]*[pP]erMillionUsd|perRequestUsd|[a-zA-Z]*[pP]erMinuteUsd|[a-zA-Z]*[pP]erSecondUsd|[a-zA-Z]*[pP]erHourUsd|[a-zA-Z]*[pP]erMillionCharactersUsd|monthlyBudgetUsd|spentThisMonthUsd|budget|apiKey|keyHint|groqKeyHint|openrouterKeyHint|hint|unrated[A-Za-z]*)$/;
 
 /**
  * Removes internal fields. With `onlyUnder`, fields are removed only inside objects held under those keys

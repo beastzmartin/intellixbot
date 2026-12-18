@@ -46,6 +46,12 @@ export class AiSchedulerService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`AI catalog refresh failed: ${(err as Error).message}`);
       }
       try {
+        // Groq is synced on its own schedule, only when switched on and a platform Groq key exists
+        await this.catalog.refreshGroqIfDue();
+      } catch (err) {
+        this.logger.warn(`Groq catalog refresh failed: ${(err as Error).message}`);
+      }
+      try {
         const r = await this.ledger.reconcile();
         if (r.reconciled || r.abandoned)
           this.logger.log(

@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { sanitizeIntegrationError } from '../../integrations-hub/core/hub-util';
+import { assertPublicDestination, guardedFetch, NetGuardError } from '../../integrations-hub/core/net-guard';
 
 export interface WebPushVapidConfig {
   subject: string; // mailto:... or https://...
@@ -194,7 +196,7 @@ export class PushTransportService {
     }
 
     try {
-      const endpointUrl = new URL(subscription.endpoint);
+      const { url: endpointUrl } = await assertPublicDestination(subscription.endpoint);
       const audience = `${endpointUrl.protocol}//${endpointUrl.host}`;
       const jwt = this.signVapidJwt(audience, vapid.subject, vapid.publicKey, vapid.privateKey);
       const bodyJson = JSON.stringify(payload);
@@ -204,7 +206,7 @@ export class PushTransportService {
         subscription.auth,
       );
 
-      const response = await fetch(subscription.endpoint, {
+      const response = await guardedFetch(subscription.endpoint, {
         method: 'POST',
         headers: {
           Authorization: `vapid t=${jwt}, k=${vapid.publicKey}`,
@@ -213,7 +215,8 @@ export class PushTransportService {
           TTL: '86400',
         },
         body: new Uint8Array(encrypted),
-        signal: AbortSignal.timeout(10_000),
+        timeoutMs: 10_000,
+        maxBytes: 128 * 1024,
       });
 
       if (response.status === 201 || response.ok) {
@@ -238,12 +241,25 @@ export class PushTransportService {
         errorMessage: `Web Push endpoint returned HTTP ${response.status}.`,
       };
     } catch (err: any) {
+      if (err instanceof NetGuardError) {
+        this.logger.warn(`Web Push destination blocked (${err.code})`);
+        return {
+          success: false,
+          status: 'FAILED',
+          errorCategory:
+            ['BLOCKED_HOST', 'HTTPS_REQUIRED', 'INVALID_URL', 'CREDENTIALS_IN_URL', 'REDIRECT_REFUSED'].includes(err.code)
+              ? 'RECIPIENT_INVALID'
+              : 'NETWORK',
+          errorCode: err.code,
+          errorMessage: err.message,
+        };
+      }
       this.logger.warn(`Web Push dispatch failed: ${err?.message}`);
       return {
         success: false,
         status: 'FAILED',
         errorCategory: 'NETWORK',
-        errorMessage: err?.message || 'Web Push delivery error',
+        errorMessage: sanitizeIntegrationError(err, [vapid.privateKey]) || 'Web Push delivery error',
       };
     }
   }
@@ -275,6 +291,17 @@ export class PushTransportService {
         retryable: false,
       };
     }
+    const projectId = String(cfg.projectId || '').trim();
+    if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/i.test(projectId)) {
+      return {
+        success: false,
+        status: 'CONFIGURATION_ERROR',
+        errorCategory: 'CONFIG',
+        errorCode: 'FCM_INVALID_PROJECT_ID',
+        errorMessage: 'Firebase projectId contains invalid characters.',
+        retryable: false,
+      };
+    }
     let accessToken: string;
     try {
       accessToken = await this.getFcmAccessToken(cfg);
@@ -290,7 +317,7 @@ export class PushTransportService {
     }
     try {
       const res = await fetch(
-        `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/messages:send`,
+        `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`,
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
@@ -298,9 +325,20 @@ export class PushTransportService {
             ...(msg.validateOnly ? { validate_only: true } : {}),
             message: buildFcmMessage(deviceToken, msg, cfg),
           }),
+          redirect: 'manual',
           signal: AbortSignal.timeout(10_000),
         },
       );
+      if (res.status >= 300 && res.status < 400) {
+        return {
+          success: false,
+          status: 'FAILED',
+          errorCategory: 'NETWORK',
+          errorCode: 'REDIRECT_REFUSED',
+          errorMessage: `FCM returned unexpected redirect (${res.status}).`,
+          retryable: false,
+        };
+      }
       const body = await res.json().catch(() => null);
       if (res.ok) {
         // FCM accepted the message. This is not proof the device received it.
@@ -362,9 +400,9 @@ export class PushTransportService {
   private async mintAdcAccessToken(): Promise<{ token: string; expiresInSec: number }> {
     const res = await fetch(
       'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=https://www.googleapis.com/auth/firebase.messaging',
-      { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(3_000) },
+      { headers: { 'Metadata-Flavor': 'Google' }, redirect: 'manual', signal: AbortSignal.timeout(3_000) },
     );
-    const data = await res.json().catch(() => null);
+    const data = res.status >= 300 && res.status < 400 ? null : await res.json().catch(() => null);
     if (!res.ok || !data?.access_token) {
       throw new Error('Application Default Credentials are not available on this server.');
     }
@@ -460,9 +498,10 @@ export class PushTransportService {
         grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
         assertion,
       }),
+      redirect: 'manual',
       signal: AbortSignal.timeout(10_000),
     });
-    const data = await res.json().catch(() => null);
+    const data = res.status >= 300 && res.status < 400 ? null : await res.json().catch(() => null);
     if (!res.ok || !data?.access_token) {
       throw new Error(data?.error_description || 'Failed to obtain FCM OAuth token');
     }

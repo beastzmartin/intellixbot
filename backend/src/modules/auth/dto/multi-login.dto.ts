@@ -300,6 +300,14 @@ export class GoogleStartDto {
   redirect?: string;
 }
 
+export class GoogleExchangeDto {
+  @ApiProperty({ description: 'Single-use Google callback exchange code' })
+  @IsString()
+  @MinLength(16)
+  @MaxLength(256)
+  code!: string;
+}
+
 export class GoogleNativeDto extends ClientFields {
   @ApiProperty({ description: 'Google OIDC ID token issued by Google Sign-In SDK' })
   @IsString()

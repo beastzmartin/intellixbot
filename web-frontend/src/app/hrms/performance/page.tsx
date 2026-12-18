@@ -7,9 +7,11 @@ import { LifecycleStatusBadge, LifecycleSubNav, SectionTabBar } from '@/componen
 import { NativeModalDialog } from '@/components/hrms/PayrollSubNav';
 import { hrmsApi } from '@/lib/api/hrms.api';
 import { hrmsLifecycleApi } from '@/lib/api/hrms-lifecycle.api';
+import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
 export default function HrmsPerformancePage() {
+  const { user } = useAuth();
   const { activeWorkspaceId: wsId, hasPermission } = useWorkspace();
   const canManage = hasPermission('hrms.performance.manage');
 
@@ -316,11 +318,51 @@ export default function HrmsPerformancePage() {
                       void hrmsLifecycleApi
                         .submitRecommendation(wsId!, activeReview.id, { recommendationType: recType, justification: recJustification || 'Strong sustained performance.' })
                         .then(() => { setNotice('Recommendation routed for approval.'); setActiveReview(null); return load(); })
+                        .catch((e: any) => setError(e?.message || 'Unable to submit recommendation.'))
                     }
                     className="inline-flex items-center gap-1 rounded border border-border px-3 py-1 font-medium hover:bg-surface-hover"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" /> Submit for approval
                   </button>
+                  {activeReview.recommendationStatus === 'PENDING_APPROVAL' && (
+                    <div className="flex items-center justify-between border-t border-border pt-2">
+                      <span className="text-[11px] text-muted-foreground">Pending approval ({activeReview.recommendationType})</span>
+                      {user?.id && (activeReview.recommendationPayloadJson?.proposedById === user.id || activeReview.employee?.userId === user.id) ? (
+                        <span className="text-[11px] text-muted-foreground">Independent reviewer required</span>
+                      ) : (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void hrmsLifecycleApi
+                                .decideRecommendation(wsId!, activeReview.id, {
+                                  decision: 'APPROVED',
+                                  expectedCycleVersion: activeReview.recommendationPayloadJson?.cycleVersion,
+                                  expectedReviewHash: activeReview.recommendationPayloadJson?.reviewPayloadHash,
+                                })
+                                .then(() => { setNotice('Recommendation approved.'); setActiveReview(null); return load(); })
+                                .catch((e: any) => setError(e?.message || 'Unable to approve recommendation.'))
+                            }
+                            className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void hrmsLifecycleApi
+                                .decideRecommendation(wsId!, activeReview.id, { decision: 'REJECTED' })
+                                .then(() => { setNotice('Recommendation rejected.'); setActiveReview(null); return load(); })
+                                .catch((e: any) => setError(e?.message || 'Unable to reject recommendation.'))
+                            }
+                            className="rounded border border-border px-2.5 py-1 text-[11px] text-destructive hover:bg-surface-hover"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

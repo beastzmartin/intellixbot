@@ -3,6 +3,7 @@ import { evaluateRouteAccess } from '../workspace/route-access.ts';
 export type CommandItemId =
   | 'new-task'
   | 'new-task-ai'
+  | 'ask-ai-workspace'
   | 'toggle-theme'
   | 'nav-client-portal'
   | 'nav-my-workplace'
@@ -17,6 +18,7 @@ export type CommandItemId =
   | 'nav-calendar'
   | 'nav-clients'
   | 'nav-depts'
+  | 'nav-teams'
   | 'nav-templates'
   | 'nav-people'
   | 'nav-approvals'
@@ -31,6 +33,7 @@ export type CommandItemId =
   | 'nav-attendance-reports'
   | 'nav-leave'
   | 'nav-workspaces'
+  | 'nav-organizations'
   | 'nav-archive'
   | 'nav-trash'
   | 'nav-settings-tasks'
@@ -48,6 +51,7 @@ export interface CommandPaletteDescriptor {
   clientOnly?: boolean;
   requiresTaskCreate?: boolean;
   requiresAiTask?: boolean;
+  requiresAiUse?: boolean;
   requiresWorkspace?: boolean;
   allowExternalClient?: boolean;
 }
@@ -69,6 +73,13 @@ export const COMMAND_PALETTE_DESCRIPTORS: CommandPaletteDescriptor[] = [
     requiresWorkspace: true,
   },
   {
+    id: 'ask-ai-workspace',
+    group: 'Quick actions',
+    label: 'Ask AI workspace assistant',
+    requiresAiUse: true,
+    requiresWorkspace: true,
+  },
+  {
     id: 'toggle-theme',
     group: 'Quick actions',
     label: 'Toggle color theme',
@@ -87,6 +98,7 @@ export const COMMAND_PALETTE_DESCRIPTORS: CommandPaletteDescriptor[] = [
   { id: 'nav-calendar', group: 'Navigation', label: 'Calendar', path: '/calendar', requiresWorkspace: true },
   { id: 'nav-clients', group: 'Navigation', label: 'Clients', path: '/clients', requiresWorkspace: true },
   { id: 'nav-depts', group: 'Navigation', label: 'Departments', path: '/departments', requiresWorkspace: true },
+  { id: 'nav-teams', group: 'Navigation', label: 'Teams', path: '/teams', requiresWorkspace: true },
   { id: 'nav-templates', group: 'Navigation', label: 'Templates', path: '/templates', requiresWorkspace: true },
   { id: 'nav-people', group: 'Navigation', label: 'Members & roles', path: '/people', requiresWorkspace: true },
   { id: 'nav-approvals', group: 'Navigation', label: 'Approvals', path: '/approvals', requiresWorkspace: true },
@@ -101,6 +113,7 @@ export const COMMAND_PALETTE_DESCRIPTORS: CommandPaletteDescriptor[] = [
   { id: 'nav-attendance-reports', group: 'Navigation', label: 'HR reports', path: '/attendance/reports', requiresWorkspace: true },
   { id: 'nav-leave', group: 'Navigation', label: 'Leave management', path: '/leave', requiresWorkspace: true },
   { id: 'nav-workspaces', group: 'Navigation', label: 'Workspaces', path: '/workspaces', requiresWorkspace: true },
+  { id: 'nav-organizations', group: 'Navigation', label: 'Organizations', path: '/organizations', requiresWorkspace: true },
   { id: 'nav-archive', group: 'Navigation', label: 'Archive', path: '/archive', requiresWorkspace: true },
   { id: 'nav-trash', group: 'Navigation', label: 'Trash', path: '/trash', requiresWorkspace: true },
   { id: 'nav-settings-tasks', group: 'Navigation', label: 'Tasks settings', path: '/settings/tasks', requiresWorkspace: true },
@@ -123,6 +136,7 @@ export interface CommandPaletteFilterContext {
   memberModuleAccess?: Record<string, boolean> | null;
   workplaceAvailable?: boolean;
   canOpenAiTask?: boolean;
+  canOpenAiAssistant?: boolean;
   hasPermission: (key: string) => boolean;
   hasWorkplacePermission?: (key: string) => boolean;
   isModuleEnabled: (moduleKey: string) => boolean;
@@ -165,6 +179,15 @@ export function isCommandDescriptorAuthorized(
 
   if (item.requiresAiTask) {
     if (!ctx.canOpenAiTask || !ctx.hasPermission('ai.use')) return false;
+  }
+
+  if (item.requiresAiUse) {
+    const mType = (ctx.memberType || '').toUpperCase();
+    const restricted =
+      mType === 'GUEST' ||
+      mType === 'PROJECT_COLLABORATOR' ||
+      ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(mType);
+    if (!ctx.canOpenAiAssistant || !ctx.hasPermission('ai.use') || restricted) return false;
   }
 
   if (item.path) {

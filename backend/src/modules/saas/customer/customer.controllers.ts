@@ -14,6 +14,7 @@ import { CustomerDto, TicketReplyDto } from '../platform/platform.dto';
 import { SupportService } from '../platform/support.service';
 import { PortalService } from './portal.service';
 import { WALLET_ALERT_CHANNELS, WALLET_ALERT_RECIPIENT_MODES, WalletAlertService } from './wallet-alert.service';
+import { applySafeDownloadHeaders } from '../../integrations/file-security.util';
 
 const trim = () => Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
 type Cycle = 'MONTHLY' | 'QUARTERLY' | 'YEARLY';
@@ -122,8 +123,12 @@ export class BillingController {
   @Get('invoices/:invoiceId/pdf')
   async pdf(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Param('invoiceId') id: string, @Res() res: Response) {
     const f = await this.portal.invoicePdf(u, w, id);
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${f.name}"`);
+    applySafeDownloadHeaders(res, {
+      mimeType: 'application/pdf',
+      fileName: f.name,
+      buffer: f.buffer,
+      inlineRequested: false,
+    });
     res.send(f.buffer);
   }
 }

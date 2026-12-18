@@ -21,7 +21,14 @@ import { UploadedVoiceAttachment, VoiceNoteRecorder } from './VoiceNoteRecorder'
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { TaskItem, tasksApi } from '@/lib/api/tasks.api';
+import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
+import { ProofAiSummarySection } from '@/components/approvals/ProofAiSummarySection';
 import { EvidenceCapture } from './EvidenceCapture';
+import {
+  SAFE_PREVIEW_IMAGE_MIME_TYPES,
+  formatFileUploadError,
+  validateClientFileForUpload,
+} from '@/lib/files/uploadValidation';
 import {
   emptyEvidenceDraft,
   missingEvidence,
@@ -53,11 +60,12 @@ interface PendingProofAttachment {
   uploading?: boolean;
   progress?: number;
   error?: string;
+  _rawFile?: File;
 }
 
 function classifyMediaType(mimeType: string): 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT' {
-  const m = mimeType.toLowerCase();
-  if (m.startsWith('image/')) return 'IMAGE';
+  const m = String(mimeType || '').split(';')[0].trim().toLowerCase();
+  if (SAFE_PREVIEW_IMAGE_MIME_TYPES.has(m)) return 'IMAGE';
   if (m.startsWith('video/')) return 'VIDEO';
   if (m.startsWith('audio/')) return 'AUDIO';
   return 'DOCUMENT';
@@ -161,6 +169,7 @@ export function TaskProofModal({
   canReviewProof = false,
   onSubmittedOrReviewed,
 }: TaskProofModalProps) {
+  const { activeWorkspaceId, hasPermission } = useWorkspace();
   const baseId = useId();
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -232,19 +241,30 @@ export function TaskProofModal({
     };
   }, [pendingAttachments]);
 
-  const uploadFiles = async (files: FileList | null) => {
-    if (!files || !task?.id) return;
-    setErrorMessage(null);
-    const list = Array.from(files);
-    for (const file of list) {
-      const localUrl =
-        file.type.startsWith('image/') ||
-        file.type.startsWith('video/') ||
-        file.type.startsWith('audio/')
-          ? URL.createObjectURL(file)
-          : undefined;
-      const tempKey = `${file.name}-${Date.now()}-${Math.random()}`;
-      setPendingAttachments((prev) => [
+  const uploadSingleProofFile = async (file: File, tempKey?: string) => {
+    if (!task?.id) return;
+    const validation = validateClientFileForUpload(file);
+    if (!validation.valid) {
+      setErrorMessage(validation.message || 'Invalid proof file.');
+      return;
+    }
+    const localUrl =
+      SAFE_PREVIEW_IMAGE_MIME_TYPES.has(file.type.split(';')[0].trim().toLowerCase()) ||
+      file.type.startsWith('video/') ||
+      file.type.startsWith('audio/')
+        ? URL.createObjectURL(file)
+        : undefined;
+    const entryKey = tempKey || `${file.name}-${Date.now()}-${Math.random()}`;
+    setPendingAttachments((prev) => {
+      const exists = prev.some((p) => p.storageKey === entryKey);
+      if (exists) {
+        return prev.map((p) =>
+          p.storageKey === entryKey
+            ? { ...p, uploading: true, progress: 0, error: undefined }
+            : p,
+        );
+      }
+      return [
         ...prev,
         {
           originalFileName: file.name,
@@ -254,41 +274,52 @@ export function TaskProofModal({
           localPreviewUrl: localUrl,
           uploading: true,
           progress: 0,
-          storageKey: tempKey,
+          storageKey: entryKey,
+          _rawFile: file,
         },
-      ]);
+      ];
+    });
 
-      try {
-        const uploaded = await tasksApi.uploadTaskAttachment(task.id, file, {
-          fileName: file.name,
-          onProgress: (pct) => {
-            setPendingAttachments((prev) =>
-              prev.map((p) => (p.storageKey === tempKey ? { ...p, progress: pct } : p)),
-            );
-          },
-        });
-        setPendingAttachments((prev) =>
-          prev.map((p) =>
-            p.storageKey === tempKey
-              ? {
-                  ...p,
-                  attachmentId: uploaded.id,
-                  storageKey: uploaded.storageKey,
-                  uploading: false,
-                  progress: 100,
-                }
-              : p,
-          ),
-        );
-      } catch (err: any) {
-        setPendingAttachments((prev) =>
-          prev.map((p) =>
-            p.storageKey === tempKey
-              ? { ...p, uploading: false, error: err?.message || 'Upload failed' }
-              : p,
-          ),
-        );
-      }
+    try {
+      const uploaded = await tasksApi.uploadTaskAttachment(task.id, file, {
+        fileName: file.name,
+        onProgress: (pct) => {
+          setPendingAttachments((prev) =>
+            prev.map((p) => (p.storageKey === entryKey ? { ...p, progress: pct } : p)),
+          );
+        },
+      });
+      setPendingAttachments((prev) =>
+        prev.map((p) =>
+          p.storageKey === entryKey
+            ? {
+                ...p,
+                attachmentId: uploaded.id,
+                storageKey: uploaded.storageKey,
+                uploading: false,
+                progress: 100,
+                error: undefined,
+                _rawFile: undefined,
+              }
+            : p,
+        ),
+      );
+    } catch (err: any) {
+      setPendingAttachments((prev) =>
+        prev.map((p) =>
+          p.storageKey === entryKey
+            ? { ...p, uploading: false, error: formatFileUploadError(err, 'Upload failed') }
+            : p,
+        ),
+      );
+    }
+  };
+
+  const uploadFiles = async (files: FileList | null) => {
+    if (!files || !task?.id) return;
+    setErrorMessage(null);
+    for (const file of Array.from(files)) {
+      await uploadSingleProofFile(file);
     }
   };
 
@@ -683,7 +714,18 @@ export function TaskProofModal({
                       />
                     </div>
                   ) : att.error ? (
-                    <p className="text-destructive">{att.error}</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-destructive">{att.error}</p>
+                      {att._rawFile && (
+                        <button
+                          type="button"
+                          onClick={() => void uploadSingleProofFile(att._rawFile!, att.storageKey)}
+                          className="shrink-0 text-primary hover:underline font-medium"
+                        >
+                          Retry
+                        </button>
+                      )}
+                    </div>
                   ) : att.localPreviewUrl && att.mediaType === 'IMAGE' ? (
                     <img
                       src={att.localPreviewUrl}
@@ -749,6 +791,13 @@ export function TaskProofModal({
             <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
             Supervisor Proof Review
           </div>
+          {hasPermission('ai.use') && (task?.workspaceId || activeWorkspaceId) && task?.id && (
+            <ProofAiSummarySection
+              workspaceId={task.workspaceId || activeWorkspaceId!}
+              taskId={task.id}
+              proofId={latestProof?.id}
+            />
+          )}
           <div>
             <label htmlFor={`${baseId}-review-comment`} className="mb-1 block text-xs font-medium">
               Review Comment / Rejection Reason

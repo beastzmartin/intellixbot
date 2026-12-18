@@ -7,6 +7,7 @@ import {
   ArrowDown,
   ArrowUp,
   Briefcase,
+  Building2,
   Check,
   ChevronsUpDown,
   ExternalLink,
@@ -25,6 +26,7 @@ import {
 import { AssetImage } from '@/components/ui/AssetImage';
 import { cn } from '@/lib/utils';
 import { Workspace } from '@/lib/api/workspaces.api';
+import { canUserAdministerAnyOrganization } from '@/lib/api/organizations.api';
 import { notificationsApi } from '@/lib/api/notifications.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { resolveWorkspaceTypeLabel } from '@/lib/workspace/module-visibility';
@@ -52,11 +54,13 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
   const router = useRouter();
   const {
     workspaces,
+    organizations,
     activeWorkspace,
     activeWorkspaceId,
     personalWorkspace,
     clientPortalAccess,
     pendingInvitations,
+    isExternalClientOnly,
     isSwitching,
     canUseWorkspaces,
     hasPermission,
@@ -181,6 +185,12 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
     (activeWorkspace?.isOwner ||
       hasPermission('settings.read') ||
       hasPermission('workspace.update'));
+
+  const canAdminOrganizations = canUserAdministerAnyOrganization({
+    organizations,
+    isExternalClientOnly,
+    hasPermission,
+  });
 
   const canOpen = canUseWorkspaces || orgWorkspaces.length > 1 || (clientPortalAccess || []).length > 0;
 
@@ -608,6 +618,16 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
                   >
                     <Briefcase className="h-3.5 w-3.5" strokeWidth={1.5} />
                     <span>All workspaces</span>
+                  </Link>
+                )}
+                {canAdminOrganizations && (
+                  <Link
+                    href="/organizations"
+                    onClick={() => setOpen(false)}
+                    className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                  >
+                    <Building2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>Organizations</span>
                   </Link>
                 )}
                 {canManageSettings && (

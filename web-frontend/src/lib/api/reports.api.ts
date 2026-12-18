@@ -1,4 +1,4 @@
-import { apiClient, API_CONFIG, getAccessToken } from './client';
+import { apiClient, apiFetch, triggerBrowserBlobDownload } from './client';
 
 export type ReportDatePreset =
   | 'TODAY'
@@ -360,26 +360,12 @@ export const reportsApi = {
   },
 
   async downloadExportFile(downloadUrl: string, fileName: string): Promise<void> {
-    const cleanUrl = downloadUrl.startsWith('http')
+    const target = /^https?:\/\//i.test(downloadUrl)
       ? downloadUrl
-      : `${API_CONFIG.baseUrl.replace(/\/api\/v1$/, '')}${downloadUrl.startsWith('/') ? downloadUrl : `/${downloadUrl}`}`;
-    const token = getAccessToken();
-    const res = await fetch(cleanUrl, {
-      method: 'GET',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) {
-      throw new Error(`Export download failed (${res.status})`);
-    }
+      : downloadUrl.replace(/^\/api\/v1(?=\/)/, '');
+    const res = await apiFetch(target, { method: 'GET', timeoutMs: 60_000 });
     const blob = await res.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = objectUrl;
-    anchor.download = fileName;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(objectUrl);
+    triggerBrowserBlobDownload(blob, fileName);
   },
 
   // Schedules

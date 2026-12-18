@@ -27,10 +27,15 @@ export interface PickedFile {
 export interface FilePickerAdapter {
   isAvailable(): boolean;
   /** Resolves null when the person cancels. Throws FILE_PICKER_UNAVAILABLE when not linked. */
-  pickFile(): Promise<PickedFile | null>;
+  pickFile(options?: PickFileOptions): Promise<PickedFile | null>;
 }
 
 export const FILE_PICKER_UNAVAILABLE = 'FILE_PICKER_UNAVAILABLE';
+
+export interface PickFileOptions {
+  /** Narrows the system picker; the caller still validates what comes back. */
+  readonly kind?: 'any' | 'audio' | 'receipt';
+}
 
 interface NativePickerShape {
   pickDocument?: (mimeTypes?: string[]) => Promise<unknown>;
@@ -38,6 +43,7 @@ interface NativePickerShape {
 
 interface DocumentPickerModuleShape {
   pick: typeof LibPickFn;
+  types?: {audio?: string; allFiles?: string; images?: string; pdf?: string};
   errorCodes: {OPERATION_CANCELED: string};
   isErrorWithCode: (err: unknown) => err is {code: string};
 }
@@ -86,14 +92,23 @@ export function normalisePickedFile(raw: unknown): PickedFile | null {
 
 const nativeAdapter: FilePickerAdapter = {
   isAvailable: () => hasDocumentPickerRuntime() || typeof legacyNativeModule()?.pickDocument === 'function',
-  async pickFile(): Promise<PickedFile | null> {
+  async pickFile(options?: PickFileOptions): Promise<PickedFile | null> {
+    const audioOnly = options?.kind === 'audio';
     if (hasDocumentPickerRuntime()) {
       const lib = loadDocumentPickerModule();
       if (lib == null) {
         throw new Error(`${FILE_PICKER_UNAVAILABLE}: document picker module failed to load.`);
       }
       try {
-        const picked = await lib.pick({allowMultiSelection: false});
+        const audioType = lib.types?.audio;
+        const receiptTypes = [lib.types?.images, lib.types?.pdf].filter((t): t is string => t != null);
+        const picked = await lib.pick(
+          audioOnly && audioType != null
+            ? {allowMultiSelection: false, type: [audioType]}
+            : options?.kind === 'receipt' && receiptTypes.length > 0
+              ? {allowMultiSelection: false, type: receiptTypes}
+              : {allowMultiSelection: false},
+        );
         const first = Array.isArray(picked) ? picked[0] : picked;
         return normalisePickedFile(first ?? null);
       } catch (err) {
@@ -106,7 +121,7 @@ const nativeAdapter: FilePickerAdapter = {
     const legacy = legacyNativeModule();
     if (typeof legacy?.pickDocument === 'function') {
       try {
-        return normalisePickedFile(await legacy.pickDocument(['*/*']));
+        return normalisePickedFile(await legacy.pickDocument(audioOnly ? ['audio/*'] : options?.kind === 'receipt' ? ['image/*', 'application/pdf'] : ['*/*']));
       } catch (err) {
         const classified = classifyNativeError(err, 'Unable to open file picker.');
         if (classified.kind === 'cancelled') {

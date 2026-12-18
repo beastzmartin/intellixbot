@@ -26,6 +26,7 @@ import {
 } from '../constants/notification-event-registry';
 import { getZonedParts, normalizeTimeZone, zonedWallClockToUtc } from '../../../common/utils/timezone-date.util';
 import { AudienceSpec, normalizeAudienceSpec } from '../constants/notification-audience';
+import { acquireSystemLease, createWorkerInstanceId } from '../../../core/database/worker-lease.util';
 
 @Injectable()
 export class NotificationEngineService implements OnModuleInit {
@@ -45,6 +46,7 @@ export class NotificationEngineService implements OnModuleInit {
     @Optional() private readonly audit?: NotificationAuditService,
   ) {}
 
+  private readonly instanceId = createWorkerInstanceId('notif-engine');
   private lastDeadlineSweepAt = 0;
 
   onModuleInit(): void {
@@ -72,7 +74,21 @@ export class NotificationEngineService implements OnModuleInit {
    */
   async sweepDeadlineEvents(): Promise<void> {
     const nowMs = Date.now();
-    if (nowMs - this.lastDeadlineSweepAt < 60_000) return;
+    if (nowMs - this.lastDeadlineSweepAt < 55_000) return;
+
+    if (typeof (this.prisma as any)?.systemSetting?.findUnique === 'function') {
+      const lease = await acquireSystemLease(this.prisma, {
+        key: 'ops.notifDeadlineSweepLease',
+        ownerId: this.instanceId,
+        ttlMs: 55_000,
+        description: 'Notification deadline sweep cross-replica cooldown lease',
+      }).catch(() => null);
+      if (!lease) {
+        this.lastDeadlineSweepAt = nowMs;
+        return;
+      }
+      // Deliberately hold the 55s cooldown lease until expiry so another replica does not immediately re-sweep.
+    }
     this.lastDeadlineSweepAt = nowMs;
 
     const now = new Date();
@@ -1188,28 +1204,14 @@ export class NotificationEngineService implements OnModuleInit {
               projectId: ctx.projectId || null,
               eventKey: canonicalEventKey,
             };
-            const existingDigest = await this.prisma.notificationSchedule.findUnique({ where: { idempotencyKey: digestKey } });
-            if (existingDigest) {
-              const oldPayload = JSON.parse(existingDigest.payloadJson || '{}');
-              const items = Array.isArray(oldPayload.items) ? oldPayload.items : [];
-              items.push(digestItem);
-              await this.prisma.notificationSchedule.update({
-                where: { id: existingDigest.id },
-                data: { payloadJson: JSON.stringify({ ...oldPayload, items }) },
-              });
-            } else {
-              await this.delivery.createSchedule({
-                workspaceId,
-                userId: recipient.userId,
-                scheduleType: evalPolicy.deliveryFrequency === 'WEEKLY_DIGEST' ? 'DIGEST_WEEKLY' : 'DIGEST_DAILY',
-                eventKey: 'system.digest_summary',
-                payload: {
-                  items: [digestItem],
-                },
-                runAt,
-                idempotencyKey: digestKey,
-              });
-            }
+            await this.appendDigestScheduleItem({
+              workspaceId,
+              userId: recipient.userId,
+              scheduleType: evalPolicy.deliveryFrequency === 'WEEKLY_DIGEST' ? 'DIGEST_WEEKLY' : 'DIGEST_DAILY',
+              digestKey,
+              digestItem,
+              runAt,
+            });
             deferred++;
             continue;
           }
@@ -1336,5 +1338,82 @@ export class NotificationEngineService implements OnModuleInit {
     }
 
     return { dispatched, deferred, suppressed, deliveryIds };
+  }
+
+  /**
+   * Appends an item into a pending digest schedule atomically under a per-digest PostgreSQL transaction advisory lock
+   * so concurrent events for the same recipient never overwrite each other's items.
+   */
+  private async appendDigestScheduleItem(params: {
+    workspaceId?: string | null;
+    userId: string;
+    scheduleType: string;
+    digestKey: string;
+    digestItem: Record<string, any>;
+    runAt: Date;
+  }): Promise<void> {
+    const mergeInto = async (db: any, existing: any) => {
+      if (existing.status !== 'PENDING') {
+        const rolloverKey = `${params.digestKey}:ext:${crypto.randomUUID().slice(0, 8)}`;
+        await this.delivery.createSchedule({
+          workspaceId: params.workspaceId,
+          userId: params.userId,
+          scheduleType: params.scheduleType,
+          eventKey: 'system.digest_summary',
+          payload: { items: [params.digestItem] },
+          runAt: params.runAt,
+          idempotencyKey: rolloverKey,
+        });
+        return;
+      }
+      const oldPayload = JSON.parse(existing.payloadJson || '{}');
+      const items = Array.isArray(oldPayload.items) ? oldPayload.items : [];
+      items.push(params.digestItem);
+      await db.notificationSchedule.update({
+        where: { id: existing.id },
+        data: { payloadJson: JSON.stringify({ ...oldPayload, items }) },
+      });
+    };
+
+    if (typeof (this.prisma as any).$transaction === 'function') {
+      await this.prisma.$transaction(async (tx: any) => {
+        if (typeof tx.$executeRaw === 'function') {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`notif-digest:${params.digestKey}`}, 0))`;
+        }
+        const existing = await tx.notificationSchedule.findUnique({ where: { idempotencyKey: params.digestKey } });
+        if (existing) {
+          await mergeInto(tx, existing);
+          return;
+        }
+        await tx.notificationSchedule.create({
+          data: {
+            workspaceId: params.workspaceId || null,
+            userId: params.userId,
+            scheduleType: params.scheduleType,
+            eventKey: 'system.digest_summary',
+            payloadJson: JSON.stringify({ items: [params.digestItem] }),
+            runAt: params.runAt,
+            status: 'PENDING',
+            idempotencyKey: params.digestKey,
+          },
+        });
+      });
+      return;
+    }
+
+    const existing = await this.prisma.notificationSchedule.findUnique({ where: { idempotencyKey: params.digestKey } });
+    if (existing) {
+      await mergeInto(this.prisma, existing);
+    } else {
+      await this.delivery.createSchedule({
+        workspaceId: params.workspaceId,
+        userId: params.userId,
+        scheduleType: params.scheduleType,
+        eventKey: 'system.digest_summary',
+        payload: { items: [params.digestItem] },
+        runAt: params.runAt,
+        idempotencyKey: params.digestKey,
+      });
+    }
   }
 }

@@ -184,6 +184,7 @@ export const LIMIT_METRICS = [
   'INPUT_TOKENS',
   'OUTPUT_TOKENS',
   'AUDIO_MINUTES',
+  'SPEECH_CHARS',
 ] as const;
 export type LimitMetric = (typeof LIMIT_METRICS)[number];
 export const LIMIT_PERIODS = ['DAY', 'WEEK', 'MONTH', 'YEAR'] as const;
@@ -298,6 +299,7 @@ export function formatLimit(metric: LimitMetric, units: number): string {
   if (metric === 'COST_USD' || metric === 'CHARGE_USD')
     return `$${(units / NANOS_PER_USD).toFixed(4)}`;
   if (metric === 'AUDIO_MINUTES') return `${(units / 60).toFixed(1)} audio minutes`;
+  if (metric === 'SPEECH_CHARS') return `${units.toLocaleString('en')} speech characters`;
   if (metric === 'TOKENS') return `${units.toLocaleString('en')} tokens`;
   if (metric === 'INPUT_TOKENS') return `${units.toLocaleString('en')} input tokens`;
   if (metric === 'OUTPUT_TOKENS') return `${units.toLocaleString('en')} output tokens`;
@@ -490,7 +492,7 @@ export function toInr(usd: number, rate: number | null): number | null {
 // ---- redaction -----------------------------------------------------------------------------------------------
 
 const REDACTIONS: Array<[RegExp, string]> = [
-  [/\b(sk|pk|rk)-[A-Za-z0-9_-]{8,}\b/g, '[key]'],
+  [/\b(?:(sk|pk|rk)-[A-Za-z0-9_-]{8,}|gsk_[A-Za-z0-9_-]{8,})\b/g, '[key]'],
   [/\b(?:Bearer|token|apikey|api_key|password|secret)\s*[:=]?\s*\S{6,}/gi, '[secret]'],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]'],
   [/(?:\+?\d[\d\s-]{8,}\d)/g, '[number]'],
@@ -629,11 +631,20 @@ export function normalizeControlConfig(raw: Record<string, unknown>): AiControlC
 export const ROUTING_PROFILES = ['ECONOMY', 'BALANCED', 'QUALITY'] as const;
 export type RoutingProfile = (typeof ROUTING_PROFILES)[number];
 
+export const SELECTION_STRATEGIES = [
+  'PRIMARY_WITH_FALLBACK',
+  'COST_FIRST',
+  'LATENCY_FIRST',
+] as const;
+export type SelectionStrategy = (typeof SELECTION_STRATEGIES)[number];
+
 export interface FeatureRoute {
   feature: string;
   primaryModel: string | null;
   fallbackModels: string[];
   profile: RoutingProfile;
+  /** Candidate ordering strategy across eligible models of the same modality/unit. */
+  selectionStrategy: SelectionStrategy;
   /** USD per million tokens; OpenRouter's `max_price` and a filter on the model chain. */
   maxPromptPerMillion: number | null;
   maxOutputPerMillion: number | null;
@@ -644,6 +655,12 @@ export interface FeatureRoute {
   reasoningEffort: 'NONE' | 'LOW' | 'MEDIUM' | 'HIGH' | null;
   timeoutMs: number | null;
   maxRetries: number | null;
+  /** AUTO, OPENROUTER or GROQ; null follows the platform. */
+  routingStrategy: 'AUTO' | 'OPENROUTER' | 'GROQ' | null;
+  /** null follows the platform setting. */
+  crossProviderFallback: boolean | null;
+  /** Optimistic concurrency timestamp (ISO-8601). */
+  updatedAt?: string;
 }
 
 /** Whether a model's published price stays within the route's ceilings. Unknown prices pass. */

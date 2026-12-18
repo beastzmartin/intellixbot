@@ -1,7 +1,9 @@
-import { apiClient, getAccessToken } from './client';
-import { API_CONFIG } from './config';
-
-const API_BASE_URL = API_CONFIG.baseUrl;
+import {
+  apiClient,
+  apiFetch,
+  parseContentDispositionFilename,
+  triggerBrowserBlobDownload,
+} from './client';
 const base = (wsId: string) => `/workspaces/${wsId}/hrms`;
 
 const http = {
@@ -172,32 +174,16 @@ export const hrmsPart05Api = {
     http.post<any>(`${base(wsId)}/analytics/report`, body),
 
   exportCustomReport: async (wsId: string, body: RunHrmsCustomReportInput, format: 'csv' | 'xlsx' | 'pdf') => {
-    const token = getAccessToken();
-    const res = await fetch(`${API_BASE_URL}${base(wsId)}/analytics/export?format=${format}`, {
+    const res = await apiFetch(`${base(wsId)}/analytics/export?format=${format}`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      credentials: 'include',
       body: JSON.stringify(body),
+      timeoutMs: 60_000,
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.message || 'Report export failed');
-    }
     const blob = await res.blob();
-    const cd = res.headers.get('content-disposition') || '';
-    const match = /filename="?([^"]+)"?/i.exec(cd);
-    const filename = match?.[1] || `hrms-${body.dataset.toLowerCase()}.${format}`;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    const filename =
+      parseContentDispositionFilename(res.headers.get('content-disposition')) ||
+      `hrms-${body.dataset.toLowerCase()}.${format}`;
+    triggerBrowserBlobDownload(blob, filename);
     return filename;
   },
 

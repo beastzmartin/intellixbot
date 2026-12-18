@@ -13,6 +13,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { authConfig } from '../config/auth.config';
+import { validateEnvironment } from '../config/env.validation';
 import { DatabaseModule } from '../core/database/database.module';
 import { PrismaService } from '../core/database/prisma.service';
 import { SecretBoxService } from '../modules/auth/services/secret-box.service';
@@ -27,6 +28,8 @@ import { LocalToR2Migrator, MigrationStore } from '../modules/integrations/local
     ConfigModule.forRoot({
       isGlobal: true,
       load: [authConfig],
+      // PHX-018: an administrative process checks the same deployment settings as the API before it starts
+      validate: validateEnvironment,
       envFilePath: ['.env', '.env.local'],
     }),
     DatabaseModule,

@@ -6,6 +6,7 @@ import {
   Optional,
   forwardRef,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -18,6 +19,23 @@ import {
   UpdateDependencyDto,
 } from '../dto/task-relation.dto';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import {
+  assertTaskReadable,
+  resolveInheritedHiddenTaskIds,
+} from '../../tasks/services/task-read-policy.helper';
+import { assertTaskReferencesInWorkspace } from '../../tasks/services/task-reference-policy.helper';
+
+/** What the read policy needs to judge a task without another query for its own columns. */
+const TASK_LINK_SELECT = {
+  id: true,
+  workspaceId: true,
+  projectId: true,
+  parentTaskId: true,
+  createdBy: true,
+  ownerId: true,
+  departmentId: true,
+  deletedAt: true,
+} as const;
 
 @Injectable()
 export class TaskRelationsService {
@@ -31,6 +49,27 @@ export class TaskRelationsService {
     @Inject(forwardRef(() => ProjectAccessService))
     private readonly projectAccess?: ProjectAccessService,
   ) { }
+
+  /** PHX-002: links and watchers belong to the task, so they are as private as the task and everything above it. */
+  private assertReadable(userId: string, task: { id: string; workspaceId: string; projectId?: string | null }) {
+    return assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+    );
+  }
+
+  /** Which linked tasks may be named to the reader. */
+  private async linkFilter(userId: string, workspaceId: string) {
+    if (!this.projectAccess) return () => true;
+    const ids = await this.projectAccess.getAccessibleProjectIds(userId, workspaceId, { includeArchived: true });
+    const open = new Set(ids);
+    const hidden = new Set(
+      await resolveInheritedHiddenTaskIds({ prisma: this.prisma, devStore: this.devStore }, workspaceId, ids),
+    );
+    return (t?: { id: string; projectId?: string | null } | null) =>
+      !t || ((!t.projectId || open.has(t.projectId)) && !hidden.has(t.id));
+  }
 
   private async checkDependencyCycle(
     predecessorId: string,
@@ -190,7 +229,7 @@ export class TaskRelationsService {
 
     const predecessor = await this.prisma.task.findUnique({
       where: { id: predecessorTaskId },
-      select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: TASK_LINK_SELECT,
     });
 
     if (!predecessor || predecessor.deletedAt) {
@@ -203,10 +242,11 @@ export class TaskRelationsService {
     if (predecessor.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, predecessor.projectId, 'create_edit_tasks');
     }
+    await this.assertReadable(userId, predecessor);
 
     const successor = await this.prisma.task.findUnique({
       where: { id: dto.successorTaskId },
-      select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: TASK_LINK_SELECT,
     });
 
     if (!successor || successor.deletedAt || successor.workspaceId !== predecessor.workspaceId) {
@@ -215,9 +255,7 @@ export class TaskRelationsService {
         message: 'Successor task not found or belongs to a different workspace.',
       });
     }
-    if (successor.projectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, successor.projectId, 'view');
-    }
+    await this.assertReadable(userId, successor);
 
     await this.checkDependencyCycle(predecessorTaskId, dto.successorTaskId);
 
@@ -288,8 +326,8 @@ export class TaskRelationsService {
     const dep = await this.prisma.taskDependency.findUnique({
       where: { id: dependencyId },
       include: {
-        predecessor: { select: { projectId: true } },
-        successor: { select: { projectId: true } },
+        predecessor: { select: TASK_LINK_SELECT },
+        successor: { select: TASK_LINK_SELECT },
       },
     });
     if (!dep) {
@@ -299,9 +337,8 @@ export class TaskRelationsService {
     if (dep.predecessor?.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, dep.predecessor.projectId, 'create_edit_tasks');
     }
-    if (dep.successor?.projectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, dep.successor.projectId, 'view');
-    }
+    await this.assertReadable(userId, dep.predecessor);
+    await this.assertReadable(userId, dep.successor);
     return this.prisma.taskDependency.update({
       where: { id: dependencyId },
       data: {
@@ -340,8 +377,8 @@ export class TaskRelationsService {
     const dep = await this.prisma.taskDependency.findUnique({
       where: { id: dependencyId },
       include: {
-        predecessor: { select: { projectId: true } },
-        successor: { select: { projectId: true } },
+        predecessor: { select: TASK_LINK_SELECT },
+        successor: { select: TASK_LINK_SELECT },
       },
     });
 
@@ -355,9 +392,8 @@ export class TaskRelationsService {
     if (dep.predecessor?.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, dep.predecessor.projectId, 'create_edit_tasks');
     }
-    if (dep.successor?.projectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, dep.successor.projectId, 'view');
-    }
+    await this.assertReadable(userId, dep.predecessor);
+    await this.assertReadable(userId, dep.successor);
 
     await this.prisma.taskDependency.delete({ where: { id: dependencyId } });
     await this.bumpAndNotify(dep.workspaceId, dep.predecessorTaskId, 'dependency.removed');
@@ -395,21 +431,16 @@ export class TaskRelationsService {
     try {
       const task = await this.prisma.task.findUnique({
         where: { id: taskId },
-        select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
+        select: TASK_LINK_SELECT,
       });
 
       if (!task || task.deletedAt) {
         throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
       }
 
-      await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-        workspaceId: task.workspaceId,
-      });
-      if (task.projectId && this.projectAccess) {
-        await this.projectAccess.assertProjectAction(userId, task.projectId, 'view');
-      }
+      await this.assertReadable(userId, task);
 
-      const [predecessors, successors, accessibleIds] = await Promise.all([
+      const [predecessors, successors, mayName] = await Promise.all([
         this.prisma.taskDependency.findMany({
           where: { successorTaskId: taskId },
           include: {
@@ -446,19 +477,12 @@ export class TaskRelationsService {
             },
           },
         }),
-        this.projectAccess
-          ? this.projectAccess.getAccessibleProjectIds(userId, task.workspaceId, { includeArchived: true })
-          : Promise.resolve(null),
+        this.linkFilter(userId, task.workspaceId),
       ]);
 
-      const accessibleSet = accessibleIds ? new Set(accessibleIds) : null;
       return {
-        predecessors: predecessors.filter(
-          (p: any) => !accessibleSet || !p.predecessor?.projectId || accessibleSet.has(p.predecessor.projectId),
-        ),
-        successors: successors.filter(
-          (s: any) => !accessibleSet || !s.successor?.projectId || accessibleSet.has(s.successor.projectId),
-        ),
+        predecessors: predecessors.filter((p) => mayName(p.predecessor)),
+        successors: successors.filter((s) => mayName(s.successor)),
       };
     } catch (err: any) {
       if (err instanceof NotFoundException) throw err;
@@ -481,18 +505,13 @@ export class TaskRelationsService {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: TASK_LINK_SELECT,
     });
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
-    await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-      workspaceId: task.workspaceId,
-    });
-    if (task.projectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, task.projectId, 'view');
-    }
-    const [rels, accessibleIds] = await Promise.all([
+    await this.assertReadable(userId, task);
+    const [rels, mayName] = await Promise.all([
       this.prisma.taskRelationship.findMany({
         where: { OR: [{ sourceTaskId: taskId }, { targetTaskId: taskId }] },
         include: {
@@ -522,16 +541,9 @@ export class TaskRelationsService {
           },
         },
       }),
-      this.projectAccess
-        ? this.projectAccess.getAccessibleProjectIds(userId, task.workspaceId, { includeArchived: true })
-        : Promise.resolve(null),
+      this.linkFilter(userId, task.workspaceId),
     ]);
-    const accessibleSet = accessibleIds ? new Set(accessibleIds) : null;
-    return rels.filter(
-      (r: any) =>
-        (!accessibleSet || !r.sourceTask?.projectId || accessibleSet.has(r.sourceTask.projectId)) &&
-        (!accessibleSet || !r.targetTask?.projectId || accessibleSet.has(r.targetTask.projectId)),
-    );
+    return rels.filter((r) => mayName(r.sourceTask) && mayName(r.targetTask));
   }
 
   /**
@@ -571,7 +583,7 @@ export class TaskRelationsService {
 
     const source = await this.prisma.task.findUnique({
       where: { id: sourceTaskId },
-      select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: TASK_LINK_SELECT,
     });
 
     if (!source || source.deletedAt) {
@@ -588,10 +600,11 @@ export class TaskRelationsService {
     if (source.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, source.projectId, 'create_edit_tasks');
     }
+    await this.assertReadable(userId, source);
 
     const target = await this.prisma.task.findUnique({
       where: { id: dto.targetTaskId },
-      select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: TASK_LINK_SELECT,
     });
 
     if (!target || target.deletedAt || target.workspaceId !== source.workspaceId) {
@@ -600,9 +613,7 @@ export class TaskRelationsService {
         message: 'Target task not found or in different workspace.',
       });
     }
-    if (target.projectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, target.projectId, 'view');
-    }
+    await this.assertReadable(userId, target);
 
     return this.prisma.taskRelationship.create({
       data: {
@@ -639,6 +650,7 @@ export class TaskRelationsService {
 
     const rel = await this.prisma.taskRelationship.findUnique({
       where: { id: relationshipId },
+      include: { sourceTask: { select: TASK_LINK_SELECT }, targetTask: { select: TASK_LINK_SELECT } },
     });
 
     if (!rel) {
@@ -648,6 +660,11 @@ export class TaskRelationsService {
     await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
       workspaceId: rel.workspaceId,
     });
+    if (rel.sourceTask.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, rel.sourceTask.projectId, 'create_edit_tasks');
+    }
+    await this.assertReadable(userId, rel.sourceTask);
+    await this.assertReadable(userId, rel.targetTask);
 
     await this.prisma.taskRelationship.delete({ where: { id: relationshipId } });
     return { success: true, message: 'Relationship removed.' };
@@ -664,12 +681,12 @@ export class TaskRelationsService {
     }
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, deletedAt: true },
+      select: TASK_LINK_SELECT,
     });
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
-    await this.authz.assertPermission(userId, PermissionKey.TASK_READ, { workspaceId: task.workspaceId });
+    await this.assertReadable(userId, task);
     return this.prisma.taskWatcher.findMany({
       where: { taskId },
       include: { user: { select: { id: true, displayName: true, phoneNumber: true, avatarUrl: true } } },
@@ -679,9 +696,14 @@ export class TaskRelationsService {
   /**
    * Replaces full watchers list on a task.
    */
-  async setWatchers(userId: string, taskId: string, watcherIds: string[]) {
+  async setWatchers(
+    userId: string,
+    taskId: string,
+    watcherIds: string[],
+    opts?: { db?: Prisma.TransactionClient; skipVersionBump?: boolean; skipOutbox?: boolean },
+  ) {
     const uniqueIds = Array.from(new Set(watcherIds || []));
-    const devTask = this.devStore?.tasks.get(taskId);
+    const devTask = !opts?.db ? this.devStore?.tasks.get(taskId) : undefined;
     if (devTask && this.devStore?.isDevModeActive()) {
       await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, { workspaceId: devTask.workspaceId });
       const wsMembers = this.devStore.getWorkspaceMembers(devTask.workspaceId);
@@ -696,9 +718,10 @@ export class TaskRelationsService {
       return devTask.watchers;
     }
 
-    const task = await this.prisma.task.findUnique({
+    const db: any = opts?.db || this.prisma;
+    const task = await db.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: TASK_LINK_SELECT,
     });
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
@@ -707,8 +730,11 @@ export class TaskRelationsService {
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
     }
+    await this.assertReadable(userId, task);
+    // PHX-006: the whole list is checked before the old one is replaced
+    await assertTaskReferencesInWorkspace(db, { workspaceId: task.workspaceId, watcherIds: uniqueIds });
 
-    await this.prisma.$transaction(async (tx) => {
+    const writeWatchers = async (tx: any) => {
       await tx.taskWatcher.deleteMany({ where: { taskId } });
       if (uniqueIds.length > 0) {
         await tx.taskWatcher.createMany({
@@ -716,9 +742,18 @@ export class TaskRelationsService {
           skipDuplicates: true,
         });
       }
-    });
-    await this.bumpAndNotify(task.workspaceId, taskId, 'watchers.updated');
-    return this.prisma.taskWatcher.findMany({
+    };
+
+    if (opts?.db) {
+      await writeWatchers(opts.db);
+    } else {
+      await this.prisma.$transaction(async (tx) => writeWatchers(tx));
+    }
+
+    if (!opts?.skipVersionBump && !opts?.skipOutbox) {
+      await this.bumpAndNotify(task.workspaceId, taskId, 'watchers.updated');
+    }
+    return db.taskWatcher.findMany({
       where: { taskId },
       include: { user: { select: { id: true, displayName: true, phoneNumber: true, avatarUrl: true } } },
     });
@@ -752,7 +787,7 @@ export class TaskRelationsService {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, deletedAt: true },
+      select: TASK_LINK_SELECT,
     });
 
     if (!task || task.deletedAt) {
@@ -765,6 +800,10 @@ export class TaskRelationsService {
       watcherId !== userId ? PermissionKey.TASK_UPDATE : PermissionKey.TASK_READ,
       { workspaceId: task.workspaceId },
     );
+    await this.assertReadable(userId, task);
+    if (watcherId !== userId) {
+      await assertTaskReferencesInWorkspace(this.prisma, { workspaceId: task.workspaceId, watcherIds: [watcherId] });
+    }
 
     const watcher = await this.prisma.taskWatcher.upsert({
       where: { taskId_userId: { taskId, userId: watcherId } },
@@ -799,7 +838,7 @@ export class TaskRelationsService {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, deletedAt: true },
+      select: TASK_LINK_SELECT,
     });
 
     if (!task || task.deletedAt) {
@@ -812,6 +851,8 @@ export class TaskRelationsService {
       watcherId !== userId ? PermissionKey.TASK_UPDATE : PermissionKey.TASK_READ,
       { workspaceId: task.workspaceId },
     );
+    // Anybody may stop following a task, also one they can no longer open
+    if (watcherId !== userId) await this.assertReadable(userId, task);
 
     await this.prisma.taskWatcher.deleteMany({
       where: { taskId, userId: watcherId },

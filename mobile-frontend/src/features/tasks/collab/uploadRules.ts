@@ -16,7 +16,33 @@ import type {PickedFile} from '../../../infrastructure/files/filePicker';
 
 export const TASK_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
 export const WORKSPACE_FILE_MAX_BYTES = 50 * 1024 * 1024;
-export const BLOCKED_EXTENSIONS: ReadonlySet<string> = new Set(['.exe', '.bat', '.cmd', '.msi', '.com', '.scr', '.ps1', '.sh', '.vbs']);
+export const BLOCKED_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.exe', '.dll', '.sys', '.drv', '.ocx', '.cpl',
+  '.bat', '.cmd', '.com', '.scr', '.pif', '.msi', '.msp', '.mst',
+  '.ps1', '.psm1', '.psd1', '.vbs', '.vbe', '.wsf', '.wsh', '.hta',
+  '.jar', '.jnlp', '.reg', '.inf', '.lnk', '.scf', '.url',
+  '.sh', '.bash', '.zsh', '.csh', '.ksh', '.fish',
+  '.bin', '.run', '.appimage', '.deb', '.rpm', '.dmg', '.pkg', '.app',
+  '.so', '.dylib', '.elf', '.out',
+  '.html', '.htm', '.xhtml', '.shtml', '.mhtml', '.svg', '.svgz',
+  '.xml', '.xsl', '.xslt', '.dtd', '.xsd',
+  '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx',
+  '.php', '.php3', '.php4', '.php5', '.phtml', '.phar',
+  '.asp', '.aspx', '.jsp', '.jspx', '.cfm', '.cgi', '.pl', '.py', '.rb',
+  '.swf', '.wasm',
+]);
+
+const BLOCKED_MIMES = new Set([
+  'text/html',
+  'application/xhtml+xml',
+  'image/svg+xml',
+  'application/svg+xml',
+  'application/xml',
+  'text/xml',
+  'application/javascript',
+  'text/javascript',
+  'application/x-javascript',
+]);
 
 /** A MIME type the transport can label the part with: `type/subtype`, no parameters or spaces. */
 const MIME_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/i;
@@ -55,11 +81,19 @@ export function validateUpload(file: Pick<PickedFile, 'name' | 'mimeType' | 'siz
   if (file.sizeBytes > maxBytes) {
     return {code: 'ATTACHMENT_TOO_LARGE', message: `Files can be at most ${formatBytes(maxBytes)}. This one is ${formatBytes(file.sizeBytes)}.`};
   }
-  if (BLOCKED_EXTENSIONS.has(fileExtension(name))) {
-    return {code: 'DISALLOWED_FILE_TYPE', message: `${fileExtension(name)} files are blocked for security reasons.`};
+  const ext = fileExtension(name);
+  const parts = name.toLowerCase().split('.');
+  const hasBlockedInnerExt =
+    parts.length >= 3 && parts.slice(1, -1).some(p => BLOCKED_EXTENSIONS.has(`.${p}`));
+  if (BLOCKED_EXTENSIONS.has(ext) || hasBlockedInnerExt) {
+    return {code: 'DISALLOWED_FILE_TYPE', message: `${ext || name} files are blocked for security reasons.`};
   }
-  if (!MIME_RE.test(file.mimeType)) {
+  const normMime = (file.mimeType.split(';')[0] ?? '').trim().toLowerCase();
+  if (!MIME_RE.test(normMime)) {
     return {code: 'INVALID_MIME_TYPE', message: 'This file type could not be recognised.'};
+  }
+  if (BLOCKED_MIMES.has(normMime) || normMime.includes('svg') || normMime.includes('html')) {
+    return {code: 'DISALLOWED_FILE_TYPE', message: `${normMime} files are blocked for security reasons.`};
   }
   return null;
 }

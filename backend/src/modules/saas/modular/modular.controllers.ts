@@ -15,6 +15,7 @@ import { METHOD_TYPES, ManualPaymentsService, MethodType, ProofFile } from './ma
 import { ModularAdminService } from './modular-admin.service';
 import { ModularPortalService } from './modular-portal.service';
 import { ModularCycle } from './pricing';
+import { applySafeDownloadHeaders } from '../../integrations/file-security.util';
 
 const trim = () => Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
 const CYCLES = ['MONTHLY', 'YEARLY'];
@@ -70,10 +71,12 @@ class SubmissionDto {
 type Upload = { buffer: Buffer; mimetype: string; originalname: string; size: number } | undefined;
 const file = (f: Upload): ProofFile | undefined => (f ? { buffer: f.buffer, mimetype: f.mimetype, originalname: f.originalname, size: f.size } : undefined);
 const send = (res: Response, f: { buffer: Buffer; mimeType?: string; name?: string }, inline = false) => {
-  res.setHeader('Content-Type', f.mimeType || 'application/pdf');
-  res.setHeader('Cache-Control', 'private, no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  if (f.name) res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${f.name.replace(/[^\w.-]/g, '_')}"`);
+  applySafeDownloadHeaders(res, {
+    mimeType: f.mimeType || 'application/pdf',
+    fileName: f.name || 'file',
+    buffer: f.buffer,
+    inlineRequested: inline,
+  });
   res.send(f.buffer);
 };
 

@@ -18,10 +18,22 @@ import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
 import {Toast} from '../../../design/components/Toast';
 import {hairlineWidth, sizes, spacing, useTheme} from '../../../design/theme';
+import {getFilePicker} from '../../../infrastructure/files/filePicker';
+import {newClientEventId} from '../../../infrastructure/location/locationAdapter';
+import {classifyNativeError} from '../../../infrastructure/native/nativeErrors';
 import {useScope} from '../../workspaces';
 import {
+  RECEIPT_MAX_BYTES,
   createHrmsExpenseClaim,
   decideHrmsExpenseClaim,
+  extractExpenseReceipt,
+  nextPayrollPeriod,
+  receiptRequiredFor,
+  requestHrmsLoan,
+  validateLoanRequest,
+  withdrawHrmsLoan,
+  type ExpenseReceiptExtraction,
+  type ReceiptFile,
   fetchHrmsExpenseCategories,
   fetchHrmsExpenses,
   fetchHrmsLoans,
@@ -61,11 +73,25 @@ export function HrmsExpensesScreen(): React.JSX.Element {
   const [description, setDescription] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [receipt, setReceipt] = useState<ReceiptFile | null>(null);
+  const [reading, setReading] = useState(false);
+  const [aiResult, setAiResult] = useState<ExpenseReceiptExtraction | null>(null);
 
   const [busyClaimId, setBusyClaimId] = useState<string | null>(null);
   const [rejectTarget, setRejectTarget] = useState<HrmsExpenseClaim | null>(null);
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [loansExpanded, setLoansExpanded] = useState(false);
+  const [loanOpen, setLoanOpen] = useState(false);
+  const [loanType, setLoanType] = useState<'SALARY_ADVANCE' | 'EMPLOYEE_LOAN'>('SALARY_ADVANCE');
+  const [loanTitle, setLoanTitle] = useState('');
+  const [loanAmount, setLoanAmount] = useState('');
+  const [loanInstallments, setLoanInstallments] = useState('1');
+  const [loanPeriod, setLoanPeriod] = useState(nextPayrollPeriod());
+  const [loanReason, setLoanReason] = useState('');
+  const [loanError, setLoanError] = useState<string | null>(null);
+  const [loanBusy, setLoanBusy] = useState(false);
+  const [loanKey, setLoanKey] = useState(newClientEventId());
+  const [withdrawTarget, setWithdrawTarget] = useState<HrmsLoanItem | null>(null);
 
   useEffect(() => {
     if (toastMessage == null) {
@@ -111,27 +137,166 @@ export function HrmsExpensesScreen(): React.JSX.Element {
     }
   }, [canView, load]);
 
+  const selectedCategory = categories.find(c => c.id === categoryId) ?? null;
+  const parsedForRule = Number(amount);
+  const receiptNeeded = receiptRequiredFor(selectedCategory, parsedForRule);
+
+  /** Attach a receipt photo or PDF (kept with the claim as evidence; 10 MB server limit). */
+  const pickReceipt = async (): Promise<void> => {
+    setFormError(null);
+    const picker = getFilePicker();
+    if (!picker.isAvailable()) {
+      setFormError('Attaching files is not available in this app build.');
+      return;
+    }
+    try {
+      const picked = await picker.pickFile({kind: 'receipt'});
+      if (picked == null) {
+        return;
+      }
+      const isImage = /^image\/(jpeg|png|webp|heic|heif)$/i.test(picked.mimeType);
+      const isPdf = /pdf/i.test(picked.mimeType) || /\.pdf$/i.test(picked.name);
+      if (!isImage && !isPdf) {
+        setFormError('Attach a photo or a PDF of the receipt.');
+        return;
+      }
+      if (picked.sizeBytes > RECEIPT_MAX_BYTES) {
+        setFormError('This receipt is larger than 10 MB. Attach a smaller photo or PDF.');
+        return;
+      }
+      setReceipt({uri: picked.uri, name: picked.name, mimeType: picked.mimeType, sizeBytes: picked.sizeBytes});
+      setAiResult(null);
+    } catch (err) {
+      setFormError(classifyNativeError(err, 'Could not open the file picker.').message);
+    }
+  };
+
+  /** Advisory AI reading of a receipt photo: fills empty-or-matching fields; the person checks everything. */
+  const readReceipt = async (): Promise<void> => {
+    if (receipt == null || reading) {
+      return;
+    }
+    setReading(true);
+    setFormError(null);
+    try {
+      const res = await extractExpenseReceipt(scope, receipt);
+      if (!res.stillCurrent) {
+        return;
+      }
+      if (!res.result.ok) {
+        setFormError(res.result.problem.detail ?? 'The receipt could not be read. Enter the claim yourself.');
+        return;
+      }
+      const d = res.result.data.draft;
+      setAiResult(res.result.data);
+      if (d.title != null && title.trim() === '') {
+        setTitle(d.title);
+      }
+      if (d.amount != null && amount.trim() === '') {
+        setAmount(d.amount);
+      }
+      if (d.expenseDate != null && /^\d{4}-\d{2}-\d{2}/.test(d.expenseDate)) {
+        setExpenseDate(d.expenseDate.slice(0, 10));
+      }
+      if (d.categoryId != null && categoryId === '') {
+        setCategoryId(d.categoryId);
+      }
+    } finally {
+      setReading(false);
+    }
+  };
+
+  const submitLoan = async (): Promise<void> => {
+    if (loanBusy) {
+      return;
+    }
+    const invalid = validateLoanRequest({title: loanTitle, amount: loanAmount, installments: loanInstallments, period: loanPeriod});
+    if (invalid != null) {
+      setLoanError(invalid);
+      return;
+    }
+    setLoanBusy(true);
+    setLoanError(null);
+    try {
+      const res = await requestHrmsLoan(
+        scope,
+        {
+          loanType,
+          title: loanTitle.trim(),
+          principalAmount: Number(loanAmount),
+          installmentCount: Number(loanInstallments),
+          repaymentStartPeriod: loanPeriod.trim(),
+          ...(loanReason.trim() !== '' ? {reason: loanReason.trim()} : {}),
+        },
+        loanKey,
+      );
+      if (!res.stillCurrent) {
+        return;
+      }
+      if (res.result.ok) {
+        setLoanOpen(false);
+        setLoanTitle('');
+        setLoanAmount('');
+        setLoanReason('');
+        setLoanKey(newClientEventId());
+        setToastMessage('Request sent for approval. Nothing is deducted until it is approved.');
+        await load();
+      } else {
+        setLoanError(res.result.problem.detail ?? res.result.problem.title);
+      }
+    } finally {
+      setLoanBusy(false);
+    }
+  };
+
+  const confirmWithdraw = async (reason?: string): Promise<void> => {
+    if (withdrawTarget == null) {
+      return;
+    }
+    setBusyClaimId(withdrawTarget.id);
+    const res = await withdrawHrmsLoan(scope, withdrawTarget.id, reason);
+    setBusyClaimId(null);
+    if (res.result.ok) {
+      setWithdrawTarget(null);
+      setToastMessage('Request withdrawn.');
+      await load();
+    } else {
+      setError(res.result.problem.detail ?? res.result.problem.title);
+      setWithdrawTarget(null);
+    }
+  };
+
   const handleSubmit = async (): Promise<void> => {
     const parsedAmount = Number(amount);
     if (!categoryId || title.trim() === '' || Number.isNaN(parsedAmount) || parsedAmount <= 0 || submitting) {
       setFormError('Select a category, enter a title, and provide an amount greater than 0.');
       return;
     }
+    if (receiptRequiredFor(selectedCategory, parsedAmount) && receipt == null) {
+      setFormError('This category needs a receipt for this amount. Attach it to submit.');
+      return;
+    }
     setSubmitting(true);
     setFormError(null);
     const trimmedDesc = description.trim();
-    const res = await createHrmsExpenseClaim(scope, {
-      categoryId,
-      title: title.trim(),
-      expenseDate,
-      amount: parsedAmount,
-      ...(trimmedDesc !== '' ? {description: trimmedDesc} : {}),
-    });
+    const res = await createHrmsExpenseClaim(
+      scope,
+      {
+        categoryId,
+        title: title.trim(),
+        expenseDate,
+        amount: parsedAmount,
+        ...(trimmedDesc !== '' ? {description: trimmedDesc} : {}),
+      },
+      receipt,
+    );
     setSubmitting(false);
     if (res.result.ok) {
       setTitle('');
       setAmount('');
       setDescription('');
+      setReceipt(null);
+      setAiResult(null);
       setCreateMoreOpen(false);
       setCreateOpen(false);
       setToastMessage('Expense claim submitted.');
@@ -280,6 +445,9 @@ export function HrmsExpensesScreen(): React.JSX.Element {
           })
         )}
 
+        {canApply && (
+          <Button label="Request salary advance or loan" icon="plus" variant="secondary" onPress={(): void => { setLoanError(null); setLoanOpen(true); }} />
+        )}
         {loans.length > 0 && (
           <View style={styles.loansWrap}>
             <MoreOptionsToggle
@@ -295,8 +463,11 @@ export function HrmsExpensesScreen(): React.JSX.Element {
                     key={loan.id}
                     title={`${loan.loanNumber} · ${formatStatusLabel(loan.loanType)}`}
                     subtitle={`${loan.employee?.fullName ?? 'Employee'} · Monthly deduction ${Number(loan.installmentAmount).toFixed(2)} (${loan.installmentsCount} mo)`}
-                    meta={`Bal ${Number(loan.outstandingBalance).toFixed(2)}`}
-                    accessibilityLabel={`Loan ${loan.loanNumber}, balance ${Number(loan.outstandingBalance).toFixed(2)}`}
+                    meta={loan.status === 'PENDING_APPROVAL' ? 'Pending' : `Bal ${Number(loan.outstandingBalance).toFixed(2)}`}
+                    accessibilityLabel={`Loan ${loan.loanNumber}, ${formatStatusLabel(loan.status)}, balance ${Number(loan.outstandingBalance).toFixed(2)}`}
+                    {...(loan.status === 'PENDING_APPROVAL' && loan.employee?.userId === scope.accountId
+                      ? {trailing: <Button label="Withdraw" size="sm" variant="ghost" disabled={busyClaimId != null} onPress={(): void => setWithdrawTarget(loan)} />}
+                      : {})}
                   />
                 ))}
               </View>
@@ -376,6 +547,53 @@ export function HrmsExpensesScreen(): React.JSX.Element {
               maxDate={new Date().toISOString().slice(0, 10)}
               onChange={setExpenseDate}
             />
+            <View style={styles.receipt}>
+              <Text variant="labelSm" color="secondary">
+                Receipt{receiptNeeded ? ' (required for this amount)' : ' (optional)'}
+              </Text>
+              {receipt == null ? (
+                <Button label="Attach receipt" icon="paperclip" variant="secondary" size="sm" onPress={(): void => void pickReceipt()} />
+              ) : (
+                <>
+                  <ListRow
+                    icon="file-text"
+                    title={receipt.name}
+                    subtitle={`${(receipt.sizeBytes / 1024).toFixed(0)} KB`}
+                    trailing={<Button label="Remove" size="sm" variant="ghost" onPress={(): void => { setReceipt(null); setAiResult(null); }} />}
+                  />
+                  {/^image\//i.test(receipt.mimeType) && (
+                    <Button
+                      label="Fill from receipt (AI)"
+                      icon="sparkles"
+                      size="sm"
+                      variant="secondary"
+                      loading={reading}
+                      disabled={reading}
+                      onPress={(): void => void readReceipt()}
+                    />
+                  )}
+                </>
+              )}
+              {aiResult != null && (
+                <View style={styles.receipt} accessibilityLiveRegion="polite">
+                  <Text variant="bodySm" color={aiResult.draft.needsAttention ? 'warning' : 'secondary'}>
+                    {aiResult.checks.consistent === false
+                      ? 'Check these values: the receipt totals did not add up.'
+                      : aiResult.draft.needsAttention
+                        ? 'Some values could not be confirmed from the receipt. Check them before you submit.'
+                        : 'Values filled from the receipt. Check them before you submit.'}
+                  </Text>
+                  {aiResult.checks.issues.map((issue, i) => (
+                    <Text key={`issue-${i}`} variant="bodySm" color="secondary">
+                      • {issue}
+                    </Text>
+                  ))}
+                  <Text variant="caption" color="muted">
+                    {aiResult.notice}
+                  </Text>
+                </View>
+              )}
+            </View>
             <MoreOptionsToggle
               label="More options"
               summary={description.trim() !== '' ? 'Note added' : 'Notes & receipt context'}
@@ -394,6 +612,54 @@ export function HrmsExpensesScreen(): React.JSX.Element {
           </View>
         </Sheet>
       )}
+
+      {loanOpen && (
+        <Sheet
+          title="Salary advance or loan"
+          subtitle="Sent for approval; deductions start only after approval"
+          dismissDisabled={loanBusy}
+          onClose={(): void => {
+            if (!loanBusy) {
+              setLoanOpen(false);
+            }
+          }}
+          footer={<Button label="Send request" size="lg" loading={loanBusy} disabled={loanBusy} onPress={(): void => void submitLoan()} fullWidth />}
+        >
+          <View style={styles.form}>
+            {loanError != null && (
+              <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+                {loanError}
+              </Text>
+            )}
+            <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Request type">
+              <Chip label="Salary advance" role="radio" selected={loanType === 'SALARY_ADVANCE'} onPress={(): void => setLoanType('SALARY_ADVANCE')} />
+              <Chip label="Employee loan" role="radio" selected={loanType === 'EMPLOYEE_LOAN'} onPress={(): void => setLoanType('EMPLOYEE_LOAN')} />
+            </View>
+            <TextField label="Title" value={loanTitle} onChangeText={setLoanTitle} placeholder="e.g. Medical advance" accessibilityLabel="Request title" />
+            <TextField label="Amount" value={loanAmount} onChangeText={setLoanAmount} placeholder="0.00" keyboardType="decimal-pad" accessibilityLabel="Requested amount" />
+            <TextField label="Monthly installments" value={loanInstallments} onChangeText={setLoanInstallments} keyboardType="number-pad" accessibilityLabel="Number of monthly installments" />
+            <TextField label="First deduction month (YYYY-MM)" value={loanPeriod} onChangeText={setLoanPeriod} autoCapitalize="none" accessibilityLabel="First deduction month" />
+            <TextField label="Reason (optional)" value={loanReason} onChangeText={setLoanReason} multiline accessibilityLabel="Reason for the request" />
+            <Text variant="caption" color="muted">
+              Interest, limits and the final schedule are set by your organization; the approved schedule appears here after a decision.
+            </Text>
+          </View>
+        </Sheet>
+      )}
+
+      <ConfirmActionSheet
+        visible={withdrawTarget !== null}
+        title="Withdraw request"
+        summary={withdrawTarget != null ? `Withdraw ${withdrawTarget.loanNumber}? It will not be reviewed.` : null}
+        reasonLabel="Reason (optional)"
+        reasonPlaceholder="Why you are withdrawing"
+        confirmLabel="Withdraw"
+        destructive
+        busy={withdrawTarget != null && busyClaimId === withdrawTarget.id}
+        error={null}
+        onClose={(): void => setWithdrawTarget(null)}
+        onConfirm={(reason?: string): void => void confirmWithdraw(reason)}
+      />
 
       <ConfirmActionSheet
         visible={rejectTarget !== null}
@@ -451,6 +717,7 @@ const styles = StyleSheet.create({
   },
   flex: {flex: 1},
   form: {gap: spacing.md, paddingBottom: spacing.md},
+  receipt: {gap: spacing.xs},
   heroAction: {marginTop: spacing.md},
   loansList: {gap: spacing.xs},
   loansWrap: {marginTop: spacing.md, paddingHorizontal: spacing.md},

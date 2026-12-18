@@ -711,33 +711,59 @@ export class CentralWalletService {
    */
   async reconcile(workspaceId?: string, now = new Date()): Promise<ReconcileIssue[]> {
     const issues: ReconcileIssue[] = [];
+    const scopeFilter = workspaceId ? { workspaceId } : {};
     const wallets = await this.prisma.wallet.findMany({
-      where: workspaceId ? { workspaceId } : {},
+      where: scopeFilter,
     });
-    for (const w of wallets) {
-      const sums = await this.prisma.walletTransaction.groupBy({
-        by: ['direction'],
-        where: { walletId: w.id },
+    if (wallets.length > 0) {
+      const grouped = await this.prisma.walletTransaction.groupBy({
+        by: ['walletId', 'direction'],
+        where: { walletId: { in: wallets.map((w) => w.id) } },
         _sum: { amountMinor: true },
       });
-      const credit = sums.find((s) => s.direction === 'CREDIT')?._sum.amountMinor || 0;
-      const debit = sums.find((s) => s.direction === 'DEBIT')?._sum.amountMinor || 0;
-      if (credit - debit !== w.balanceMinor) {
-        issues.push({
-          workspaceId: w.workspaceId,
-          kind: 'BALANCE_LEDGER_MISMATCH',
-          reference: `wallet:${w.id}`,
-          expected: credit - debit,
-          actual: w.balanceMinor,
-        });
+      const totalsByWallet = new Map<string, { credit: number; debit: number }>();
+      for (const row of grouped) {
+        const entry = totalsByWallet.get(row.walletId) || { credit: 0, debit: 0 };
+        const sum = row._sum.amountMinor || 0;
+        if (row.direction === 'CREDIT') entry.credit += sum;
+        else if (row.direction === 'DEBIT') entry.debit += sum;
+        totalsByWallet.set(row.walletId, entry);
+      }
+      for (const w of wallets) {
+        const t = totalsByWallet.get(w.id) || { credit: 0, debit: 0 };
+        if (t.credit - t.debit !== w.balanceMinor) {
+          issues.push({
+            workspaceId: w.workspaceId,
+            kind: 'BALANCE_LEDGER_MISMATCH',
+            reference: `wallet:${w.id}`,
+            expected: t.credit - t.debit,
+            actual: w.balanceMinor,
+          });
+        }
       }
     }
+
     const holds = await this.prisma.walletHold.findMany({
       where: {
-        ...(workspaceId ? { workspaceId } : {}),
+        ...scopeFilter,
         OR: [{ status: 'COMMITTED' }, { status: 'HELD', expiresAt: { lte: now } }],
       },
     });
+    const committedHolds = holds.filter((h) => h.status !== 'HELD');
+    const batchedRefConditions: Array<{ reference: { startsWith?: string; in?: string[] } }> = [];
+    for (const h of committedHolds) {
+      batchedRefConditions.push({ reference: { startsWith: `hold:${h.reference}:` } });
+      const refs = this.refundRefs(h);
+      if (refs.length > 0) batchedRefConditions.push({ reference: { in: refs } });
+    }
+    const allHoldTxs =
+      batchedRefConditions.length > 0
+        ? await this.prisma.walletTransaction.findMany({
+            where: { ...scopeFilter, OR: batchedRefConditions },
+            select: { reference: true, direction: true, amountMinor: true },
+          })
+        : [];
+
     for (const h of holds) {
       if (h.status === 'HELD') {
         issues.push({
@@ -749,18 +775,15 @@ export class CentralWalletService {
         });
         continue;
       }
-      const txs = await this.prisma.walletTransaction.findMany({
-        where: {
-          OR: [
-            { reference: { startsWith: `hold:${h.reference}:` } },
-            { reference: { in: this.refundRefs(h) } },
-          ],
-        },
-      });
-      const debited = txs
+      const holdPrefix = `hold:${h.reference}:`;
+      const refundSet = new Set(this.refundRefs(h));
+      const matchedTxs = allHoldTxs.filter(
+        (t) => t.reference.startsWith(holdPrefix) || refundSet.has(t.reference),
+      );
+      const debited = matchedTxs
         .filter((t) => t.direction === 'DEBIT')
         .reduce((n, t) => n + t.amountMinor, 0);
-      const refunded = txs
+      const refunded = matchedTxs
         .filter((t) => t.direction === 'CREDIT')
         .reduce((n, t) => n + t.amountMinor, 0);
       if (debited !== h.committedMinor) {

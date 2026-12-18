@@ -74,14 +74,22 @@ const ROUTE_PERMISSIONS: RouteAccessRule[] = [
   {
     prefix: '/location-intelligence',
     permission: 'location_intel.tracked',
-    orPermissions: ['location_intel.live_view', 'location_intel.reports_view', 'location_intel.settings_manage'],
+    orPermissions: [
+      'location_intel.live_view',
+      'location_intel.history_view',
+      'location_intel.reports_view',
+      'location_intel.reports_export',
+      'location_intel.exceptions_review',
+      'location_intel.settings_manage',
+      'location_intel.places_manage',
+    ],
     excludeInPersonal: true,
     excludeForGuest: true,
     section: 'Location Intelligence',
   },
   { prefix: '/reports/analytics', permission: 'reports.view', requiredModule: 'reports', excludeForGuest: true, scope: 'WORKSPACE', section: 'Live analytics' },
   { prefix: '/reports', permission: 'reports.view', orPermission: 'reports.view_own', requiredModule: 'reports', excludeForGuest: true, scope: 'WORKSPACE', section: 'Reports & Analytics' },
-  { prefix: '/analytics', permission: 'workspace.read', excludeForGuest: true, scope: 'OWN', section: 'Personal Analytics' },
+  { prefix: '/analytics', permission: 'task.read', orPermission: 'analytics.read', requiredModule: 'tasks', excludeForGuest: true, scope: 'OWN', section: 'Personal Analytics' },
   { prefix: '/approvals', permission: 'approval.read', requiredModule: 'approvals', excludeInPersonal: true, excludeForGuest: true, scope: 'TEAM', section: 'Approvals' },
   { prefix: '/ideas', permission: 'idea.read', requiredModule: 'ideas', excludeForGuest: true, scope: 'OWN', section: 'Ideas' },
   { prefix: '/clients', permission: 'clients.read', requiredModule: 'clients', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Clients' },
@@ -98,7 +106,8 @@ const ROUTE_PERMISSIONS: RouteAccessRule[] = [
   { prefix: '/people', permission: 'employees.view', requiredAllPermissions: ['employees.view', 'workspace.members.read'], requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Members & Roles' },
   { prefix: '/members', permission: 'employees.view', requiredAllPermissions: ['employees.view', 'workspace.members.read'], requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Members & Roles' },
   { prefix: '/departments', permission: 'departments.view', requiredModule: 'departments', excludeInPersonal: true, excludeForGuest: true, scope: 'DEPARTMENT', section: 'Departments' },
-  { prefix: '/workload', permission: 'workload.read', excludeInPersonal: true, excludeForGuest: true, scope: 'TEAM', section: 'Workload' },
+  { prefix: '/teams', permission: 'team.read', excludeInPersonal: true, excludeForGuest: true, scope: 'TEAM', section: 'Teams' },
+  { prefix: '/workload', permission: 'workload.read', requiredModule: 'tasks', excludeInPersonal: true, excludeForGuest: true, scope: 'TEAM', section: 'Workload' },
   { prefix: '/automations/new', permission: 'automation.create', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'New Automation' },
   { prefix: '/automations', permission: 'automation.read', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Automations' },
   { prefix: '/activity', permission: 'activity.view', requiredModule: 'activity', excludeForGuest: true, scope: 'WORKSPACE', section: 'Activity' },
@@ -110,13 +119,29 @@ const ROUTE_PERMISSIONS: RouteAccessRule[] = [
   { prefix: '/integrations/whatsapp-assistant', permission: 'integrations.manage', requiredModule: 'integrations', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'WhatsApp Assistant' },
   { prefix: '/integrations/settings', permission: 'integrations.manage', requiredModule: 'integrations', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Integration Settings' },
   { prefix: '/integrations', permission: 'integrations.read', orPermission: 'integrations.manage', requiredModule: 'integrations', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Integrations' },
+  { prefix: '/records/import', permission: 'records.import', orPermission: 'records.create', requiredModule: 'records', excludeForGuest: true, scope: 'WORKSPACE', section: 'Import Records' },
+  { prefix: '/records/types', permission: 'records.types.read', orPermission: 'records.types.manage', requiredModule: 'records', excludeForGuest: true, scope: 'WORKSPACE', section: 'Record Types & Schema' },
+  { prefix: '/records', permission: 'records.read', orPermission: 'records.types.read', requiredModule: 'records', excludeForGuest: true, scope: 'WORKSPACE', section: 'Records' },
+  { prefix: '/inventory/categories', permission: 'inventory.read', orPermission: 'inventory.categories.manage', requiredModule: 'inventory', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Inventory Categories' },
+  { prefix: '/inventory/locations', permission: 'inventory.locations.read', orPermission: 'inventory.locations.manage', requiredModule: 'inventory', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Warehouses & Locations' },
+  { prefix: '/inventory/units', permission: 'inventory.uom.read', orPermission: 'inventory.uom.manage', requiredModule: 'inventory', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Units of Measure' },
+  { prefix: '/inventory/stock', permission: 'inventory.stock.read', requiredModule: 'inventory', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Stock' },
+  { prefix: '/inventory/replenishment', permission: 'inventory.stock.read', requiredModule: 'inventory', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Replenishment' },
+  { prefix: '/inventory/requests', permission: 'inventory.materials.read', orPermissions: ['inventory.materials.request', 'inventory.materials.use', 'inventory.materials.issue', 'inventory.materials.approve'], requiredModule: 'inventory', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Material Requests' },
+  { prefix: '/inventory/templates', permission: 'resources.templates.view', requiredModule: 'inventory', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Industry Templates' },
+  { prefix: '/inventory', permission: 'inventory.read', requiredModule: 'inventory', excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Inventory Catalog' },
+  { prefix: '/settings/resources', permission: 'resources.settings.read', orPermissions: ['resources.settings.manage', 'settings.security'], excludeForGuest: true, scope: 'WORKSPACE', section: 'Records & Inventory Setup' },
   { prefix: '/settings/tasks', permission: 'settings.update', orPermissions: ['workspace.update', 'task_settings.reminders.manage', 'task_settings.approvals.manage', 'task_settings.checklists.manage', 'task_settings.filters.manage', 'task_settings.workload.manage', 'task_settings.time_tracking.manage', 'task_settings.fields.manage'], requiredModule: 'tasks', excludeForGuest: true, scope: 'WORKSPACE', section: 'Tasks Settings' },
   { prefix: '/settings/notifications', permission: 'workspace.read', scope: 'WORKSPACE', section: 'Notification Settings' },
   { prefix: '/settings/locations', permission: 'workspace.read', excludeForGuest: true, scope: 'WORKSPACE', section: 'Saved Locations' },
+  { prefix: '/settings/data-retention', permission: 'settings.security', orPermissions: ['settings.update', 'workspace.update'], excludeForGuest: true, scope: 'WORKSPACE', section: 'Data & Retention' },
   { prefix: '/settings', permission: 'settings.update', orPermission: 'workspace.update', excludeForGuest: true, scope: 'WORKSPACE', section: 'Workspace Settings' },
   { prefix: '/billing', permission: 'billing.view', orPermissions: ['billing.manage', 'billing.subscription.manage', 'billing.seats.manage', 'billing.payments.make', 'billing.invoices.download', 'billing.details.update', 'billing.ai.request', 'personal.billing.manage'], excludeForGuest: true, scope: 'WORKSPACE', section: 'Billing & Plan' },
   { prefix: '/workspaces', permission: 'workspaces.view', excludeForGuest: true, scope: 'WORKSPACE', section: 'Workspaces' },
-  // Account-level routes: retain legitimate signed-in account access without workspace admin privileges
+  { prefix: '/organizations', permission: 'organization.update', orPermissions: ['organization.archive', 'organization.restore', 'organization.transfer_ownership', 'organization.members.manage_roles', 'organization.members.suspend', 'organization.members.remove', 'workspace.create'], excludeInPersonal: true, excludeForGuest: true, scope: 'WORKSPACE', section: 'Organizations' },
+  // Account-level and platform-admin boundaries: never locked by workspace-only guards
+  { prefix: '/account', permission: 'workspace.read', accountLevel: true, scope: 'ACCOUNT', section: 'Account' },
+  { prefix: '/super-admin', permission: 'workspace.read', accountLevel: true, scope: 'ACCOUNT', section: 'Platform administration' },
   { prefix: '/notifications', permission: 'notifications.view', orPermissions: ['notifications.manage', 'workspace.read'], accountLevel: true, scope: 'ACCOUNT', section: 'Notifications' },
   { prefix: '/support', permission: 'workspace.read', orPermission: 'settings.security', accountLevel: true, scope: 'ACCOUNT', section: 'Support' },
   { prefix: '/affiliate', permission: 'workspace.read', accountLevel: true, excludeForGuest: true, scope: 'ACCOUNT', section: 'Affiliate Program' },
@@ -164,7 +189,9 @@ export function evaluateRouteAccess(params: {
   href?: string | null;
   workspaceType?: string | null;
   memberType?: string | null;
+  roleKey?: string | null;
   isExternalClientOnly?: boolean;
+  hasClientPortalAccess?: boolean;
   isOwner?: boolean;
   enabledModules?: readonly string[] | null;
   memberModuleAccess?: Record<string, boolean> | null;
@@ -176,6 +203,7 @@ export function evaluateRouteAccess(params: {
   const path = (params.href || '').split('?')[0];
   const isClientPortal = path === '/client-portal' || path.startsWith('/client-portal/');
   const isAccountPortal = path === '/account' || path.startsWith('/account/');
+  const isSuperAdminPortal = path === '/super-admin' || path.startsWith('/super-admin/');
   const rule = getRoutePermission(path);
   const section = rule?.section || 'this page';
   const scope = rule?.scope;
@@ -185,12 +213,26 @@ export function evaluateRouteAccess(params: {
 
   const isPersonal = (params.workspaceType || '').toUpperCase() === 'PERSONAL';
   const mType = (params.memberType || '').toUpperCase();
-  const isGuest = mType === 'GUEST';
+  const rKey = (params.roleKey || '').toUpperCase();
+  const isGuest = ['GUEST', 'PROJECT_COLLABORATOR'].includes(mType) || ['GUEST', 'PROJECT_COLLABORATOR'].includes(rKey);
   const isClient = ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(mType);
+
+  if (isSuperAdminPortal) {
+    return { allowed: true, section: 'Platform administration', scope: 'ACCOUNT', redirectTo: '/super-admin' };
+  }
+
+  if (isAccountPortal) {
+    return {
+      allowed: true,
+      section: 'Account',
+      scope: 'ACCOUNT',
+      redirectTo: params.isExternalClientOnly ? '/client-portal' : '/dashboard',
+    };
+  }
 
   if (params.isExternalClientOnly) {
     const allowedAccountRoute = Boolean(rule?.accountLevel && !excludeForGuest);
-    if (isClientPortal || isAccountPortal || allowedAccountRoute) {
+    if (isClientPortal || allowedAccountRoute) {
       return { allowed: true, section: isClientPortal ? 'Client Portal' : section, scope: scope || 'CLIENT_PROJECTS', redirectTo: '/client-portal' };
     }
     return {
@@ -202,6 +244,9 @@ export function evaluateRouteAccess(params: {
     };
   }
   if (isClientPortal) {
+    if (isClient || params.hasClientPortalAccess) {
+      return { allowed: true, section: 'Client Portal', scope: 'CLIENT_PROJECTS', redirectTo: '/client-portal' };
+    }
     return { allowed: false, section: 'Client Portal', scope: 'CLIENT_PROJECTS', reason: 'client_only', redirectTo: '/dashboard' };
   }
 
@@ -274,6 +319,12 @@ export function evaluateRouteAccess(params: {
   }
   if (requiredModule && params.isModuleVisible && !params.isModuleVisible(requiredModule)) {
     return { allowed: false, section, scope, reason: 'module_disabled', redirectTo: '/dashboard' };
+  }
+  if ((requiredModule === 'records' || requiredModule === 'inventory') && !params.isModuleVisible) {
+    const mods = params.enabledModules;
+    if (!Array.isArray(mods) || !mods.includes(requiredModule) || (requiredModule === 'inventory' && !mods.includes('records'))) {
+      return { allowed: false, section, scope, reason: 'module_disabled', redirectTo: '/dashboard' };
+    }
   }
   if (!canOpenRoute(path, params.hasPermission)) {
     return { allowed: false, section, scope, reason: 'permission_denied', redirectTo: '/dashboard' };

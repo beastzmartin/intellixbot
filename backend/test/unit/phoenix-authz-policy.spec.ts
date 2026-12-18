@@ -18,6 +18,7 @@ import { TaskUnifiedService } from '../../src/modules/tasks/services/task-unifie
 import { EmployeesService } from '../../src/modules/hr/services/employees.service';
 import { ActivityFeedService } from '../../src/modules/activity/services/activity-feed.service';
 import { ReportsService } from '../../src/modules/reports/services/reports.service';
+import { usageWeek, workspaceAllowance } from '../../src/modules/location-intelligence/services/location-quota.service';
 import { TimeTrackingService } from '../../src/modules/time-tracking/services/time-tracking.service';
 import {
   PermissionKey,
@@ -36,6 +37,8 @@ jest.mock('../../src/modules/tasks/services/task-read-policy.helper', () => {
       teamReportUserSet: new Set<string>(),
       accessibleProjectIds: ['proj-public'],
       accessibleProjectSet: new Set(['proj-public']),
+      inheritedHiddenTaskIds: [],
+      inheritedHiddenTaskSet: new Set<string>(),
     })),
   };
 });
@@ -81,6 +84,28 @@ describe('PHX-002 inherited subtask privacy', () => {
     await expect(
       assertTaskReadable({ prisma, authz, projectAccess }, ACTOR, subtask),
     ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('follows the chain above the parent and refuses one that runs in a circle', async () => {
+    const rows: Record<string, any> = {
+      child: { id: 'child', workspaceId: WS, projectId: null, parentTaskId: 'middle' },
+      middle: { id: 'middle', workspaceId: WS, projectId: null, parentTaskId: 'root' },
+      root: { id: 'root', workspaceId: WS, projectId: 'proj-private', parentTaskId: null },
+    };
+    const prisma: any = { task: { findFirst: jest.fn(async ({ where }: any) => rows[where.id] ?? null) } };
+    const read = () =>
+      assertTaskReadable(
+        { prisma, authz, projectAccess: { assertProjectAction: denyPrivate() } },
+        ACTOR,
+        rows.child,
+      );
+    await expect(read()).rejects.toThrow(ForbiddenException);
+    rows.root.projectId = 'proj-public';
+    await expect(read()).resolves.toBeUndefined();
+    rows.root.parentTaskId = 'child';
+    await expect(read()).rejects.toThrow(ForbiddenException);
+    rows.root.parentTaskId = 'gone';
+    await expect(read()).rejects.toThrow(ForbiddenException);
   });
 
   it('gives the same decision for minimal and fully loaded projections', async () => {
@@ -549,6 +574,7 @@ describe('PHX-005 HR document write scope', () => {
 describe('PHX-008 activity CSV', () => {
   it('neutralises formula cells, blanks contact details and keeps the approved header set', async () => {
     const svc: any = Object.create(ActivityFeedService.prototype);
+    svc.authz = { assertPermission: jest.fn(async () => ({})) };
     svc.getWorkspaceActivity = jest.fn(async () => ({
       items: [
         {
@@ -588,8 +614,21 @@ describe('PHX-008 activity CSV', () => {
     expect(out.data).toContain('"line, with ""quotes""\nnext"');
   });
 
+  it('refuses people who may read the feed but not export the audit trail, before any row is read', async () => {
+    const svc: any = Object.create(ActivityFeedService.prototype);
+    svc.authz = {
+      assertPermission: jest.fn(async (_u: string, key: string) => {
+        if (key === PermissionKey.AUDIT_EXPORT) throw new ForbiddenException();
+      }),
+    };
+    svc.getWorkspaceActivity = jest.fn();
+    await expect(svc.exportActivity(ACTOR, WS, { format: 'csv' })).rejects.toThrow(ForbiddenException);
+    expect(svc.getWorkspaceActivity).not.toHaveBeenCalled();
+  });
+
   it('never emits contact details in JSON exports either', async () => {
     const svc: any = Object.create(ActivityFeedService.prototype);
+    svc.authz = { assertPermission: jest.fn(async () => ({})) };
     svc.getWorkspaceActivity = jest.fn(async () => ({
       items: [
         {
@@ -779,5 +818,23 @@ describe('PHX-009 time-entry lock and scope', () => {
     });
     await expect(svc.deleteTimeEntry(ACTOR, 'te-1')).resolves.toMatchObject({ success: true });
     expect(svc.prisma.timeEntry.updateMany).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('PHX-011 workspace allowance', () => {
+  it('is the configured weekly number within a week of the platform, or a quarter of that week', () => {
+    expect(workspaceAllowance(1000, null)).toBe(1750);
+    expect(workspaceAllowance(1000, 40)).toBe(40);
+    expect(workspaceAllowance(1000, 9000)).toBe(7000);
+    expect(workspaceAllowance(1000, 0)).toBe(0);
+    expect(workspaceAllowance(1)).toBe(2);
+    expect(workspaceAllowance(0, 10)).toBe(0);
+  });
+
+  it('counts weeks from Monday 00:00 UTC', () => {
+    expect(usageWeek(new Date('2026-12-14T00:00:00Z'))).toBe('2026-12-14');
+    expect(usageWeek(new Date('2026-12-20T23:59:59Z'))).toBe('2026-12-14');
+    expect(usageWeek(new Date('2026-12-21T00:00:00Z'))).toBe('2026-12-21');
+    expect(usageWeek(new Date('2027-01-01T12:00:00Z'))).toBe('2026-12-28');
   });
 });

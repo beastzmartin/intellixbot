@@ -2,6 +2,7 @@ import { All, Body, Controller, Delete, Get, Headers, HttpCode, Param, ParseUUID
 import { ApiBearerAuth, ApiExcludeEndpoint, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
+import { isOriginExplicitlyAllowed, parseCorsAllowedOrigins } from '../../../config/cors-policy.util';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { ConnectionsService } from '../core/connections.service';
@@ -115,9 +116,11 @@ export class McpServerController {
   @Post()
   @ApiOperation({ summary: 'MCP JSON-RPC endpoint (Authorization: Bearer itx_mcp_…)' })
   async post(@Headers('authorization') authorization: string, @Headers('origin') origin: string | undefined, @Body() body: any, @Res() res: Response) {
-    // Browsers on other sites must not be able to drive the server with a stolen token (DNS rebinding guidance)
-    const allowed = (process.env.CORS_ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
-    if (origin && allowed.length && !allowed.includes(origin)) {
+    // Browsers on other sites must not be able to drive the server with a stolen token (DNS rebinding guidance).
+    // If an Origin header is present, ALWAYS require an explicit match in configured CORS_ALLOWED_ORIGINS
+    // (fail closed even when CORS_ALLOWED_ORIGINS is empty; non-browser clients send no Origin header).
+    const allowed = parseCorsAllowedOrigins(process.env.CORS_ALLOWED_ORIGINS, { throwOnInvalid: false });
+    if (origin && !isOriginExplicitlyAllowed(origin, allowed)) {
       res.status(403).json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Origin not allowed.' } });
       return;
     }

@@ -1,7 +1,66 @@
-import { apiClient, getAccessToken } from './client';
-import { API_CONFIG } from './config';
+import {
+  apiClient,
+  apiFetch,
+  parseContentDispositionFilename,
+  triggerBrowserBlobDownload,
+} from './client';
 
-const API_BASE_URL = API_CONFIG.baseUrl;
+export const RECEIPT_AI_ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+export const RECEIPT_AI_MAX_BYTES = 20 * 1024 * 1024;
+
+export interface ExpenseAiExtractResult {
+  advisory: boolean;
+  humanReviewRequired: boolean;
+  notice: string;
+  extracted: {
+    merchant: string | null;
+    transactionDate: string | null;
+    currency: string | null;
+    lineItems: Array<{ description: string; amount: string | null }>;
+    subtotal: string | null;
+    tax: string | null;
+    discount: string | null;
+    total: string | null;
+    unreadableFields: string[];
+    suggestedCategory?: string | null;
+  };
+  checks: {
+    consistent: boolean | null;
+    issues: string[];
+    invalidAmounts: string[];
+    lineItemsSum: string | null;
+  };
+  draft: {
+    title: string | null;
+    expenseDate: string | null;
+    amount: string | null;
+    currency: string | null;
+    categoryId: string | null;
+    needsAttention: boolean;
+  };
+  meta: {
+    requestId: string;
+    model: string;
+    cached: boolean;
+    latencyMs: number;
+  };
+}
+
+export function validateReceiptImageForAi(file: File): string | null {
+  const mime = (file.type || '').toLowerCase();
+  const ext = file.name.split('.').pop()?.toLowerCase() || '';
+  if (mime === 'application/pdf' || ext === 'pdf') {
+    return 'AI extraction supports receipt images only (JPEG, PNG, WebP). You can still attach this PDF or enter claim details manually.';
+  }
+  const imageOk = RECEIPT_AI_ALLOWED_TYPES.has(mime) || ['jpg', 'jpeg', 'png', 'webp'].includes(ext);
+  if (!imageOk) {
+    return 'Unsupported file format for AI extraction. Upload a JPEG, PNG, or WebP receipt photo.';
+  }
+  if (file.size > RECEIPT_AI_MAX_BYTES) {
+    return 'Receipt image exceeds the 20 MB limit.';
+  }
+  return null;
+}
 
 export interface StatutoryReadiness {
   ready: boolean;
@@ -171,34 +230,14 @@ export interface PayrollDashboardResponse {
 }
 
 async function downloadAuthFile(path: string, fallbackName: string, method: 'GET' | 'POST' = 'GET') {
-  const token = getAccessToken();
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    method,
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    credentials: 'include',
-  });
-  if (!res.ok) {
-    let msg = `Download failed (${res.status})`;
-    try {
-      const err = await res.json();
-      msg = err?.message || err?.detail || msg;
-    } catch {
-      // ignore
-    }
-    throw new Error(msg);
-  }
+  const res = await apiFetch(path, { method, timeoutMs: 60_000 });
   const blob = await res.blob();
-  const cd = res.headers.get('content-disposition') || '';
-  const m = /filename="?([^"]+)"?/i.exec(cd);
-  const filename = m?.[1] || fallbackName;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  const parsedName = parseContentDispositionFilename(res.headers.get('content-disposition'));
+  const rawFilename = (parsedName || fallbackName)
+    .replace(/[\\/]+/g, '_')
+    .replace(/[^A-Za-z0-9._-]/g, '_');
+  const filename = rawFilename.length > 0 ? rawFilename : 'download';
+  triggerBrowserBlobDownload(blob, filename);
   return filename;
 }
 
@@ -306,8 +345,15 @@ export const hrmsPayrollApi = {
     http.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/approve`, { comment }),
   lockRun: (wsId: string, runId: string) => http.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/lock`, {}),
   finalizeRun: (wsId: string, runId: string) => http.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/finalize`, {}),
-  reverseRun: (wsId: string, runId: string, reason: string) =>
-    http.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/reverse`, { reason }),
+  reverseRun: (wsId: string, runId: string, reason: string, idempotencyKey?: string) =>
+    http.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/reverse`, { reason, idempotencyKey }),
+  decideRunReversal: (
+    wsId: string,
+    reversalRunId: string,
+    body: { decision: 'APPROVE' | 'REJECT'; note?: string; expectedSnapshotHash?: string; idempotencyKey?: string },
+  ) => http.post<PayrollRunSummary>(`${base(wsId)}/runs/${reversalRunId}/reversal/decide`, body),
+  cancelRunReversal: (wsId: string, reversalRunId: string, comment?: string) =>
+    http.post<PayrollRunSummary>(`${base(wsId)}/runs/${reversalRunId}/reversal/cancel`, { comment }),
   publishPayslips: (wsId: string, runId: string) =>
     http.post<{ publishedCount: number }>(`${base(wsId)}/runs/${runId}/publish-payslips`, {}),
   getRunReport: (wsId: string, runId: string, reportType: 'register' | 'department-costs' | 'deductions' | 'reimbursements' | 'variance') =>
@@ -355,16 +401,33 @@ export const hrmsPayrollApi = {
       adhocDeductions?: number;
     },
   ) => http.post<any>(`${base(wsId)}/salary-impact-preview`, body),
+  createRetroAdjustment: (
+    wsId: string,
+    body: {
+      employeeId: string;
+      sourceRunId?: string;
+      sourcePeriodKey: string;
+      targetPeriodKey: string;
+      deltaCategory?: string;
+      deltaPayableDays?: number;
+      deltaLopDays?: number;
+      deltaOvertimeHours?: number;
+      deltaAmount?: number;
+      reason: string;
+      idempotencyKey?: string;
+    },
+  ) => http.post<any>(`${base(wsId)}/retro-adjustments`, body),
   previewRetroAdjustment: (wsId: string, adjustmentId: string) =>
     http.get<any>(`${base(wsId)}/retro-adjustments/${adjustmentId}/preview`),
-  reverseRetroAdjustment: (wsId: string, adjustmentId: string, reason: string) =>
-    http.post<any>(`${base(wsId)}/retro-adjustments/${adjustmentId}/reverse`, { reason }),
+  reverseRetroAdjustment: (wsId: string, adjustmentId: string, reason: string, idempotencyKey?: string) =>
+    http.post<any>(`${base(wsId)}/retro-adjustments/${adjustmentId}/reverse`, { reason, idempotencyKey }),
 
   // Payslips
-  listPayslips: (wsId: string, params?: { employeeId?: string; periodKey?: string; mineOnly?: boolean }) => {
+  listPayslips: (wsId: string, params?: { employeeId?: string; periodKey?: string; payrollRunId?: string; mineOnly?: boolean }) => {
     const q = new URLSearchParams();
     if (params?.employeeId) q.set('employeeId', params.employeeId);
     if (params?.periodKey) q.set('periodKey', params.periodKey);
+    if (params?.payrollRunId) q.set('payrollRunId', params.payrollRunId);
     if (params?.mineOnly) q.set('mineOnly', 'true');
     const qs = q.toString();
     return http.get<{ selfOnly: boolean; items: any[] }>(`${base(wsId)}/payslips${qs ? `?${qs}` : ''}`);
@@ -390,27 +453,53 @@ export const hrmsPayrollApi = {
       if (v !== undefined && v !== null) form.append(k, String(v));
     });
     form.append('receipt', receiptFile);
-    const token = getAccessToken();
-    const res = await fetch(`${API_BASE_URL}${base(wsId)}/expenses`, {
+    return apiClient<any>(`${base(wsId)}/expenses`, {
       method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       body: form,
-      credentials: 'include',
+      timeoutMs: 60_000,
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.message || 'Failed to submit expense claim');
-    }
-    return res.json();
   },
-  decideExpense: (wsId: string, claimId: string, body: { decision: 'APPROVED' | 'REJECTED'; approvedAmount?: number; comment?: string }) =>
-    http.post<any>(`${base(wsId)}/expenses/${claimId}/decide`, body),
+  extractExpenseReceipt: async (wsId: string, receiptFile: File): Promise<ExpenseAiExtractResult> => {
+    const form = new FormData();
+    form.append('receipt', receiptFile);
+    return apiClient<ExpenseAiExtractResult>(`${base(wsId)}/expenses/ai-extract`, {
+      method: 'POST',
+      body: form,
+      timeoutMs: 120_000,
+    });
+  },
+  decideExpense: (
+    wsId: string,
+    claimId: string,
+    body: {
+      decision: 'APPROVED' | 'REJECTED';
+      approvedAmount?: number;
+      expectedAmount?: number;
+      expectedReviewHash?: string;
+      idempotencyKey?: string;
+      comment?: string;
+    },
+  ) => http.post<any>(`${base(wsId)}/expenses/${claimId}/decide`, body),
+  withdrawExpense: (wsId: string, claimId: string, reason?: string) =>
+    http.post<any>(`${base(wsId)}/expenses/${claimId}/withdraw`, { reason }),
+  resubmitExpense: (wsId: string, claimId: string, body: { title?: string; description?: string; amount?: number; idempotencyKey?: string }) =>
+    http.post<any>(`${base(wsId)}/expenses/${claimId}/resubmit`, body),
   listLoans: (wsId: string, status?: string) =>
     http.get<any[]>(`${base(wsId)}/loans${status && status !== 'ALL' ? `?status=${status}` : ''}`),
   createLoan: (wsId: string, body: any) => http.post<any>(`${base(wsId)}/loans`, body),
-  decideLoan: (wsId: string, loanId: string, body: { decision: 'APPROVED' | 'REJECTED'; comment?: string }) =>
-    http.post<any>(`${base(wsId)}/loans/${loanId}/decide`, body),
+  withdrawLoan: (wsId: string, loanId: string, reason?: string) =>
+    http.post<any>(`${base(wsId)}/loans/${loanId}/withdraw`, { reason }),
+  decideLoan: (
+    wsId: string,
+    loanId: string,
+    body: { decision: 'APPROVED' | 'REJECTED'; expectedReviewHash?: string; idempotencyKey?: string; comment?: string },
+  ) => http.post<any>(`${base(wsId)}/loans/${loanId}/decide`, body),
   listBenefits: (wsId: string) => http.get<{ plans: any[]; enrollments: any[] }>(`${base(wsId)}/benefits`),
   upsertBenefitPlan: (wsId: string, body: any) => http.post<any>(`${base(wsId)}/benefits/plans`, body),
   enrollBenefit: (wsId: string, body: any) => http.post<any>(`${base(wsId)}/benefits/enrollments`, body),
+  decideBenefitEnrollment: (
+    wsId: string,
+    enrollmentId: string,
+    body: { decision: 'APPROVED' | 'REJECTED'; idempotencyKey?: string; comment?: string },
+  ) => http.post<any>(`${base(wsId)}/benefits/enrollments/${enrollmentId}/decide`, body),
 };

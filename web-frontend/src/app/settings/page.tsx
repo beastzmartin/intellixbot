@@ -29,7 +29,10 @@ import { saasApi } from '@/lib/api/saas.api';
 import { workspacesApi } from '@/lib/api/workspaces.api';
 import { WorkspaceNotificationSettings } from '@/components/settings/WorkspaceNotificationSettings';
 import { NotificationPreferencesTab } from '@/components/account/NotificationPreferencesTab';
-import { WORKSPACE_MODULE_CATALOG } from '@/lib/workspace/module-visibility';
+import {
+  DEFAULT_ACTIVE_WORKSPACE_MODULES,
+  WORKSPACE_MODULE_CATALOG,
+} from '@/lib/workspace/module-visibility';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { AiUsageBilling } from '@/components/settings/AiUsageBilling';
 import { MyWorkplaceAdminConfigCard } from '@/components/workplace/MyWorkplaceAdminConfigCard';
@@ -176,8 +179,8 @@ export default function SettingsPage() {
         const mods =
           st.enabledModules ||
           ws.enabledModules ||
-          WORKSPACE_MODULE_CATALOG.map((m) => m.key);
-        setEnabledModules(Array.isArray(mods) ? mods : WORKSPACE_MODULE_CATALOG.map((m) => m.key));
+          DEFAULT_ACTIVE_WORKSPACE_MODULES;
+        setEnabledModules(Array.isArray(mods) ? mods : [...DEFAULT_ACTIVE_WORKSPACE_MODULES]);
       })
       .catch(() => null);
 
@@ -704,8 +707,23 @@ export default function SettingsPage() {
                 Control which sidebar sections and workspace capabilities are visible in {activeWorkspace?.name || 'this workspace'}.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              <CardContent className="space-y-4">
+                <div className="rounded-xl border border-border bg-muted/30 p-3 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-foreground">Records & Inventory Setup</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Configure optional Records Database, Inventory Master Data, presets, terminology, and the 8-step setup wizard.
+                    </div>
+                  </div>
+                  <Link
+                    href="/settings/resources"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-colors"
+                  >
+                    <span>Open Setup Center</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                 {WORKSPACE_MODULE_CATALOG.filter((m) => !isPersonalWorkspace || !m.organizationalOnly).map((mod) => {
                   const active = enabledModules.includes(mod.key);
                   const locked = mod.key === 'tasks';

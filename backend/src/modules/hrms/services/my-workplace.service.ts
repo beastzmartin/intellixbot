@@ -24,6 +24,7 @@ import {
   parseMyWorkplaceConfig,
 } from '../../rbac/constants/my-workplace.constant';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { computeSnapshotHash } from '../domain/payroll-calculator';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import {
   ApplyMyLeaveDto,
@@ -48,6 +49,7 @@ import { HrmsLeaveService } from './hrms-leave.service';
 import { HrmsPayrollPdfService } from './hrms-payroll-pdf.service';
 import { HrmsPayrollRunsService } from './hrms-payroll-runs.service';
 import { HrmsShiftsHolidaysService } from './hrms-shifts-holidays.service';
+import { formatDateKeyInTz, resolveTimeZone } from '../domain/workforce-calculator';
 
 const ALLOWED_PERSONAL_INFO_KEYS = new Set([
   'dateOfBirth',
@@ -258,6 +260,13 @@ export class MyWorkplaceService {
     };
   }
 
+  private async getWorkspaceTz(workspaceId: string): Promise<string> {
+    const ws = await this.prisma.workspace
+      .findUnique({ where: { id: workspaceId }, select: { timezone: true } })
+      .catch(() => null);
+    return resolveTimeZone(ws?.timezone);
+  }
+
   // ============================================================================
   // Landing Overview (Resolves only entitled & authorized features + concise summaries)
   // ============================================================================
@@ -267,7 +276,8 @@ export class MyWorkplaceService {
     const { features, config, permSet, isOwner, secCtx } = auth;
     const me = await this.access.resolveActorEmployee(actorId, workspaceId);
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const wsTz = await this.getWorkspaceTz(workspaceId);
+    const todayStr = formatDateKeyInTz(new Date(), wsTz);
     const todayStart = new Date(`${todayStr}T00:00:00.000Z`);
     const monthStart = new Date(`${todayStr.slice(0, 7)}-01T00:00:00.000Z`);
     const next30 = new Date(todayStart.getTime() + 30 * 86_400_000);
@@ -969,7 +979,8 @@ export class MyWorkplaceService {
     await this.access.assertWorkplaceSelfServiceAccess(actorId, workspaceId, 'attendance');
     const me = await this.access.resolveActorEmployee(actorId, workspaceId);
 
-    const todayStart = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+    const wsTz = await this.getWorkspaceTz(workspaceId);
+    const todayStart = new Date(`${formatDateKeyInTz(new Date(), wsTz)}T00:00:00.000Z`);
     const thirtyDaysAgo = new Date(todayStart.getTime() - 30 * 86_400_000);
 
     const [todayRecord, recentRecords, corrections, wsSettings] = await Promise.all([
@@ -1042,9 +1053,11 @@ export class MyWorkplaceService {
     await this.access.assertWorkplaceSelfServiceAccess(actorId, workspaceId, 'shifts');
     const me = await this.requireLinkedEmployee(actorId, workspaceId);
 
+    const wsTz = await this.getWorkspaceTz(workspaceId);
     const now = new Date();
-    const weekAgo = new Date(now.getTime() - 7 * 86_400_000);
-    const threeWeeksAhead = new Date(now.getTime() + 21 * 86_400_000);
+    const todayUtc = new Date(`${formatDateKeyInTz(now, wsTz)}T00:00:00.000Z`);
+    const weekAgo = new Date(todayUtc.getTime() - 7 * 86_400_000);
+    const threeWeeksAhead = new Date(todayUtc.getTime() + 21 * 86_400_000);
 
     const [assignments, rosterEntries, openShifts] = await Promise.all([
       this.prisma.hrmsShiftAssignment.findMany({
@@ -1101,7 +1114,7 @@ export class MyWorkplaceService {
               where: {
                 workspaceId,
                 status: 'OPEN',
-                date: { gte: new Date(now.toISOString().slice(0, 10)) },
+                date: { gte: todayUtc },
               },
               include: {
                 shift: { select: { id: true, name: true, code: true, startTime: true, endTime: true } },
@@ -1355,9 +1368,9 @@ export class MyWorkplaceService {
     const rows = await this.prisma.hrmsPayslip.findMany({
       where: { workspaceId, employeeId: me.id, isPublished: true },
       include: {
-        payrollRun: { select: { runNumber: true, runType: true, status: true } },
+        payrollRun: { select: { id: true, runNumber: true, runType: true, status: true } },
       },
-      orderBy: [{ periodKey: 'desc' }, { createdAt: 'desc' }],
+      orderBy: [{ periodKey: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       take: 100,
     });
 
@@ -1365,8 +1378,11 @@ export class MyWorkplaceService {
       items: rows.map((p) => ({
         id: p.id,
         payslipNumber: p.payslipNumber,
+        payrollRunId: p.payrollRunId,
         runNumber: p.payrollRun?.runNumber || '',
         runType: p.payrollRun?.runType || 'REGULAR',
+        runStatus: p.payrollRun?.status || 'FINALIZED',
+        isReversed: p.payrollRun?.status === 'REVERSED',
         periodKey: p.periodKey,
         periodStart: p.periodStart,
         periodEnd: p.periodEnd,
@@ -1387,12 +1403,16 @@ export class MyWorkplaceService {
 
     const payslip = await this.prisma.hrmsPayslip.findFirst({
       where: { id: payslipId, workspaceId, employeeId: me.id, isPublished: true },
+      include: {
+        payrollRun: { select: { id: true, runNumber: true, runType: true, status: true } },
+      },
     });
     if (!payslip) {
       throw new NotFoundException({ code: 'PAYSLIP_NOT_FOUND', message: 'Published payslip not found for your account.' });
     }
 
     const snapshot = this.payrollRuns.openPayrollJson<any>(workspaceId, 'payslip', payslip.id, payslip.snapshotEncrypted);
+    const integrityVerified = snapshot ? computeSnapshotHash(snapshot) === payslip.snapshotHash : false;
 
     await this.prisma.hrmsPayslipAccessLog.create({
       data: {
@@ -1409,6 +1429,11 @@ export class MyWorkplaceService {
     return {
       id: payslip.id,
       payslipNumber: payslip.payslipNumber,
+      payrollRunId: payslip.payrollRunId,
+      runNumber: payslip.payrollRun?.runNumber || snapshot?.runNumber || '',
+      runType: payslip.payrollRun?.runType || snapshot?.runType || 'REGULAR',
+      runStatus: payslip.payrollRun?.status || 'FINALIZED',
+      isReversed: payslip.payrollRun?.status === 'REVERSED',
       periodKey: payslip.periodKey,
       periodStart: payslip.periodStart,
       periodEnd: payslip.periodEnd,
@@ -1417,6 +1442,8 @@ export class MyWorkplaceService {
       grossPay: payslip.grossPay?.toString?.() ?? '0.00',
       totalDeductions: payslip.totalDeductions?.toString?.() ?? '0.00',
       netPay: payslip.netPay?.toString?.() ?? '0.00',
+      snapshotHash: payslip.snapshotHash,
+      integrityVerified,
       publishedAt: payslip.publishedAt,
       snapshot,
     };
@@ -1540,6 +1567,7 @@ export class MyWorkplaceService {
         expenseDate: dto.expenseDate,
         description: dto.description || (dto.merchant ? `Merchant: ${dto.merchant}` : undefined),
         payoutMode: dto.payoutMode,
+        idempotencyKey: dto.idempotencyKey,
       },
       undefined,
       { workplaceSelfService: true },
@@ -2634,8 +2662,9 @@ export class MyWorkplaceService {
       (isOwner || permSet.has(PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY));
 
     if (!hrmsActive && dto.requestType === 'ATTENDANCE_REGULARIZATION') {
+      const wsTz = dto.targetDate ? 'UTC' : await this.getWorkspaceTz(workspaceId);
       return this.attendanceService.submitCorrection(actorId, workspaceId, {
-        targetDate: dto.targetDate || new Date().toISOString().slice(0, 10),
+        targetDate: dto.targetDate || formatDateKeyInTz(new Date(), wsTz),
         reason: dto.reason || dto.title || 'Attendance regularization',
       } as any);
     }

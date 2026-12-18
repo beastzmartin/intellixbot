@@ -209,6 +209,8 @@ export class ApprovalRulesController {
     const text = await this.reports.csv(u, ws, key, q);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="approvals-${key.replace(/[^a-z]/g, '')}.csv"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.send(text);
   }
 }

@@ -423,6 +423,7 @@ export class ActivityFeedService {
             myDeptSet: taskCtx.myDeptSet,
             teamReportUserSet: taskCtx.teamReportUserSet,
             accessibleProjectSet: taskCtx.accessibleProjectSet,
+            inheritedHiddenTaskSet: taskCtx.inheritedHiddenTaskSet,
           });
         }
         // If no task record could be hydrated (e.g. deleted task or unmapped dev item), still enforce project & scope
@@ -956,6 +957,10 @@ export class ActivityFeedService {
     workspaceId: string,
     query: ExportActivityDto,
   ): Promise<{ data: string; contentType: string; filename: string }> {
+    // PHX-008: reading the feed and taking a copy of it away are two rights. The activity history is part of the
+    // workspace audit trail, whose export permission applies. Clients have none.
+    await this.authz.assertPermission(userId, PermissionKey.AUDIT_EXPORT, { workspaceId });
+
     // Same rows as the feed: project, task and employee visibility are applied by getWorkspaceActivity.
     const { items: feedItems } = await this.getWorkspaceActivity(userId, workspaceId, {
       ...query,
@@ -965,7 +970,7 @@ export class ActivityFeedService {
 
     // PHX-008: contact details (actor email / phone) are not part of any export audience. No separate
     // contact-data entitlement exists in the permission registry yet, so the conservative policy is to
-    // redact them for every export. Exports stay gated by ACTIVITY_VIEW (checked above).
+    // redact them for every export.
     const items: ActivityFeedItem[] = feedItems.map((item) => ({
       ...item,
       actor: { ...item.actor, email: undefined, phoneNumber: undefined },

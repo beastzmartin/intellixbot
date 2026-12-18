@@ -55,10 +55,20 @@ COPY --from=builder --chown=appuser:nodejs /usr/src/app/package.json ./package.j
 
 USER appuser
 
+ARG APP_VERSION=
+ARG APP_COMMIT_SHA=
+ARG APP_BUILD_TIME=
+ARG RELEASE_STAGE=
+ENV APP_VERSION=${APP_VERSION}
+ENV APP_COMMIT_SHA=${APP_COMMIT_SHA}
+ENV APP_BUILD_TIME=${APP_BUILD_TIME}
+ENV RELEASE_STAGE=${RELEASE_STAGE}
+
 EXPOSE 4000
 
-# Health check against liveness endpoint
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:4000/api/v1/health/live || exit 1
+# Liveness probe: verify Node HTTP server responsiveness without restarting on transient DB/Redis blips.
+# Deployment cutover and load balancers gate traffic via /api/v1/health/ready separately.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=4 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.APP_PORT || 4000) + '/api/v1/health/live', { signal: AbortSignal.timeout(4000) }).then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 CMD ["node", "dist/main"]

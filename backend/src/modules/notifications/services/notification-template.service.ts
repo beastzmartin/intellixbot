@@ -7,13 +7,16 @@ import {
   Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
+import {
+  escapeHtmlText,
+  sanitizeCssColor,
+  sanitizeEmailImageUrl,
+  sanitizeEmailTemplateHtml,
+  sanitizeEmailUrl,
+} from '../../../common/utils/html-sanitizer';
 import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { NotificationAuditService } from './notification-audit.service';
 import { NotificationRegistryService } from './notification-registry.service';
-import {
-  getEquivalentNotificationEventKeys,
-  normalizeNotificationEventKey,
-} from '../constants/notification-event-registry';
 
 export interface RenderedTemplate {
   templateId?: string;
@@ -44,7 +47,7 @@ export class NotificationTemplateService {
     private readonly registry: NotificationRegistryService,
     private readonly audit: NotificationAuditService,
     @Optional() @Inject(PlatformSettingsService) private readonly platformSettings?: PlatformSettingsService,
-  ) {}
+  ) { }
 
   escapeHtml(value: unknown): string {
     return String(value ?? '')
@@ -121,11 +124,7 @@ export class NotificationTemplateService {
     const rows = await this.prisma.notificationTemplate.findMany({
       where: {
         scopeKey: { in: scopeKeys },
-        ...(params.eventKey
-          ? {
-              eventKey: { in: getEquivalentNotificationEventKeys(params.eventKey) },
-            }
-          : {}),
+        ...(params.eventKey ? { eventKey: params.eventKey } : {}),
         ...(params.channel ? { channel: params.channel } : {}),
         ...(params.language ? { language: params.language } : {}),
       },
@@ -188,8 +187,7 @@ export class NotificationTemplateService {
       changeReason?: string;
     },
   ) {
-    const canonicalKey = normalizeNotificationEventKey(input.eventKey);
-    const event = await this.registry.getEvent(canonicalKey);
+    const event = await this.registry.getEvent(input.eventKey);
     if (!event) {
       throw new BadRequestException({ code: 'UNKNOWN_EVENT_KEY', message: `Unknown notification event "${input.eventKey}".` });
     }
@@ -200,12 +198,7 @@ export class NotificationTemplateService {
     if (input.channel === 'WHATSAPP' && input.workspaceId && !actor.isPlatformAdmin) {
       // Workspace owners may NOT create/modify approved WhatsApp template text locally
       const existingPlatform = await this.prisma.notificationTemplate.findFirst({
-        where: {
-          scopeKey: 'PLATFORM',
-          eventKey: { in: getEquivalentNotificationEventKeys(canonicalKey) },
-          channel: 'WHATSAPP',
-          language,
-        },
+        where: { scopeKey: 'PLATFORM', eventKey: input.eventKey, channel: 'WHATSAPP', language },
       });
       if (
         input.providerTemplateName &&
@@ -225,7 +218,7 @@ export class NotificationTemplateService {
       }
     }
 
-    const usedVars = this.validateTemplateVariables(canonicalKey, [
+    const usedVars = this.validateTemplateVariables(input.eventKey, [
       input.subject,
       input.htmlBody,
       input.textBody,
@@ -240,7 +233,7 @@ export class NotificationTemplateService {
       where: {
         scopeKey_eventKey_channel_language: {
           scopeKey,
-          eventKey: canonicalKey,
+          eventKey: input.eventKey,
           channel: input.channel,
           language,
         },
@@ -253,7 +246,7 @@ export class NotificationTemplateService {
     const dataPayload = {
       scopeKey,
       workspaceId: input.workspaceId || null,
-      eventKey: canonicalKey,
+      eventKey: input.eventKey,
       channel: input.channel,
       language,
       name: input.name.trim(),
@@ -272,24 +265,39 @@ export class NotificationTemplateService {
       providerTemplateName: input.providerTemplateName ?? existing?.providerTemplateName ?? null,
       providerCategory: input.providerCategory ?? existing?.providerCategory ?? (input.channel === 'WHATSAPP' ? 'UTILITY' : null),
       providerApprovalStatus: input.providerApprovalStatus ?? existing?.providerApprovalStatus ?? (input.channel === 'WHATSAPP' ? 'MANUAL' : null),
-      headerParamsJson: input.headerParams ? JSON.stringify(input.headerParams) : existing?.headerParamsJson ?? null,
-      bodyParamsJson: input.bodyParams ? JSON.stringify(input.bodyParams) : existing?.bodyParamsJson ?? null,
-      buttonParamsJson: input.buttonParams ? JSON.stringify(input.buttonParams) : existing?.buttonParamsJson ?? null,
+      headerParamsJson:
+        input.headerParams !== undefined
+          ? input.headerParams.length > 0
+            ? JSON.stringify(input.headerParams)
+            : null
+          : existing?.headerParamsJson ?? null,
+      bodyParamsJson:
+        input.bodyParams !== undefined
+          ? input.bodyParams.length > 0
+            ? JSON.stringify(input.bodyParams)
+            : null
+          : existing?.bodyParamsJson ?? null,
+      buttonParamsJson:
+        input.buttonParams !== undefined
+          ? input.buttonParams.length > 0
+            ? JSON.stringify(input.buttonParams)
+            : null
+          : existing?.buttonParamsJson ?? null,
       brandingConfigJson: input.brandingConfig ? JSON.stringify(input.brandingConfig) : existing?.brandingConfigJson ?? null,
       updatedBy: actor.userId || null,
     };
 
     const saved = existing
       ? await this.prisma.notificationTemplate.update({
-          where: { id: existing.id },
-          data: dataPayload,
-        })
+        where: { id: existing.id },
+        data: dataPayload,
+      })
       : await this.prisma.notificationTemplate.create({
-          data: {
-            ...dataPayload,
-            createdBy: actor.userId || null,
-          },
-        });
+        data: {
+          ...dataPayload,
+          createdBy: actor.userId || null,
+        },
+      });
 
     await this.prisma.notificationTemplateVersion.create({
       data: {
@@ -359,12 +367,10 @@ export class NotificationTemplateService {
     }
 
     const lang = params.language || 'en';
-    const canonicalKey = normalizeNotificationEventKey(params.eventKey);
-    const equivalentKeys = getEquivalentNotificationEventKeys(canonicalKey);
     const candidates = await this.prisma.notificationTemplate
       .findMany({
         where: {
-          eventKey: equivalentKeys.length > 1 ? { in: equivalentKeys } : canonicalKey,
+          eventKey: params.eventKey,
           channel: params.channel,
           isActive: true,
           scopeKey: { in: params.workspaceId ? [params.workspaceId, 'PLATFORM'] : ['PLATFORM'] },
@@ -373,14 +379,12 @@ export class NotificationTemplateService {
       })
       .catch(() => []);
 
-    // Precedence: Canonical/Workspace+Lang -> Canonical/Workspace+en -> Legacy alias fallbacks
-    const rankCandidate = (c: any) => (c.eventKey === canonicalKey ? 0 : 1);
-    const sorted = [...candidates].sort((a, b) => rankCandidate(a) - rankCandidate(b));
+    // Precedence: Workspace+Lang -> Workspace+en -> Platform+Lang -> Platform+en
     const pick =
-      sorted.find((c) => c.scopeKey === params.workspaceId && c.language === lang) ||
-      sorted.find((c) => c.scopeKey === params.workspaceId && c.language === 'en') ||
-      sorted.find((c) => c.scopeKey === 'PLATFORM' && c.language === lang) ||
-      sorted.find((c) => c.scopeKey === 'PLATFORM' && c.language === 'en');
+      candidates.find((c) => c.scopeKey === params.workspaceId && c.language === lang) ||
+      candidates.find((c) => c.scopeKey === params.workspaceId && c.language === 'en') ||
+      candidates.find((c) => c.scopeKey === 'PLATFORM' && c.language === lang) ||
+      candidates.find((c) => c.scopeKey === 'PLATFORM' && c.language === 'en');
 
     return pick ? this.hydrate(pick) : null;
   }
@@ -405,15 +409,21 @@ export class NotificationTemplateService {
     const vars = { ...params.variables };
 
     const appUrl = (process.env.APP_WEB_URL || 'http://localhost:3000').replace(/\/$/, '');
-    const rawDeepLink = this.interpolate(tpl?.deepLinkTemplate || desc?.defaultDeepLink || '/notifications', vars);
-    const fullActionUrl = rawDeepLink.startsWith('http') ? rawDeepLink : `${appUrl}${rawDeepLink.startsWith('/') ? '' : '/'}${rawDeepLink}`;
-    const prefsUrl = params.preferencesUrl || `${appUrl}/account?tab=notifications`;
+    const rawDeepLink = this.interpolate(tpl?.deepLinkTemplate || desc?.defaultDeepLink || '/notifications', vars).trim();
+    const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawDeepLink);
+    const candidateActionUrl = hasScheme
+      ? rawDeepLink
+      : `${appUrl}${rawDeepLink.startsWith('/') ? '' : '/'}${rawDeepLink}`;
+    const fullActionUrl = sanitizeEmailUrl(candidateActionUrl, `${appUrl}/notifications`);
+    const prefsUrl = sanitizeEmailUrl(params.preferencesUrl || `${appUrl}/account?tab=notifications`, `${appUrl}/account?tab=notifications`);
 
     if (params.channel === 'EMAIL') {
       const subject = this.interpolate(
         tpl?.subject || desc?.defaultEmailSubject || desc?.displayName || 'Notification',
         vars,
-      );
+      )
+        .replace(/[\r\n]+/g, ' ')
+        .trim();
       const title = this.interpolate(
         tpl?.titleTemplate || desc?.defaultTitleTemplate || desc?.displayName || 'Update',
         vars,
@@ -428,11 +438,11 @@ export class NotificationTemplateService {
           : await this.platformSettings?.get('branding.appName').catch(() => null);
       const siteName = typeof rawBrand === 'string' && rawBrand.trim() ? rawBrand.trim() : 'IntellixBot';
       const actionLabel = tpl?.actionLabel || `Open in ${siteName}`;
-      const customHtml = tpl?.htmlBody ? this.interpolate(tpl.htmlBody, vars, { htmlEscape: true }) : null;
+      const customHtml = tpl?.htmlBody
+        ? sanitizeEmailTemplateHtml(this.interpolate(tpl.htmlBody, vars, { htmlEscape: true }))
+        : null;
       const wsName = params.workspaceBranding?.name || String(vars.workspace_name || siteName);
-      const accent = /^#[0-9A-Fa-f]{3,8}$/.test(String(params.workspaceBranding?.accentColor || ''))
-        ? String(params.workspaceBranding!.accentColor)
-        : '#4f46e5';
+      const accent = sanitizeCssColor(params.workspaceBranding?.accentColor, '#4f46e5');
 
       const html =
         customHtml ||
@@ -464,17 +474,31 @@ export class NotificationTemplateService {
     }
 
     if (params.channel === 'WHATSAPP') {
-      const headerParams = (tpl?.headerParams || []).map((p: string) => ({
+      const headerParams = (tpl?.headerParams?.length ? tpl.headerParams : []).map((p: string) => ({
         type: 'text' as const,
         text: this.interpolate(p, vars),
       }));
-      const bodyParams = (tpl?.bodyParams || ['{{user_name}}', desc?.defaultBodyTemplate || '{{task_title}}']).map(
-        (p: string) => ({
-          type: 'text' as const,
-          text: this.interpolate(p, vars) || '—',
-        }),
-      );
-      const buttonParams = (tpl?.buttonParams || []).map((b: any) => ({
+      const explicitBodyParams = Array.isArray(tpl?.bodyParams) && tpl.bodyParams.length > 0 ? tpl.bodyParams : null;
+      let fallbackBodyTemplates: string[];
+      if (explicitBodyParams) {
+        fallbackBodyTemplates = explicitBodyParams;
+      } else if (tpl?.bodyTemplate || tpl?.textBody) {
+        const templateVars = this.extractVariables(tpl.bodyTemplate || tpl.textBody);
+        fallbackBodyTemplates = templateVars.map((v) => `{{${v}}}`);
+      } else if (desc?.defaultBodyTemplate) {
+        const descVars = this.extractVariables(desc.defaultBodyTemplate);
+        fallbackBodyTemplates =
+          descVars.length > 0
+            ? descVars.map((v) => `{{${v}}}`)
+            : ['{{user_name}}', '{{task_title}}'];
+      } else {
+        fallbackBodyTemplates = ['{{user_name}}', '{{task_title}}'];
+      }
+      const bodyParams = fallbackBodyTemplates.map((p: string) => ({
+        type: 'text' as const,
+        text: this.interpolate(p, vars) || '—',
+      }));
+      const buttonParams = (tpl?.buttonParams?.length ? tpl.buttonParams : []).map((b: any) => ({
         index: String(b.index ?? '0'),
         subType: (b.subType || 'url') as 'url' | 'quick_reply',
         parameters: (Array.isArray(b.parameters) ? b.parameters : [String(b.urlVar || '{{resource_id}}')]).map(
@@ -529,15 +553,17 @@ export class NotificationTemplateService {
     footerText?: string;
     preferencesUrl: string;
   }): string {
-    const ws = this.escapeHtml(params.workspaceName);
-    const siteName = this.escapeHtml(params.siteName || 'IntellixBot');
-    const title = this.escapeHtml(params.title);
-    const body = this.escapeHtml(params.body).replace(/\n/g, '<br/>');
-    const actionLabel = this.escapeHtml(params.actionLabel);
-    const actionUrl = this.escapeHtml(params.actionUrl);
-    const prefsUrl = this.escapeHtml(params.preferencesUrl);
+    const ws = escapeHtmlText(params.workspaceName);
+    const siteName = escapeHtmlText(params.siteName || 'IntellixBot');
+    const title = escapeHtmlText(params.title);
+    const body = escapeHtmlText(params.body).replace(/\n/g, '<br/>');
+    const actionLabel = escapeHtmlText(params.actionLabel);
+    const actionUrl = escapeHtmlText(sanitizeEmailUrl(params.actionUrl, '#'));
+    const prefsUrl = escapeHtmlText(sanitizeEmailUrl(params.preferencesUrl, '#'));
+    const safeLogoUrl = sanitizeEmailImageUrl(params.logoUrl);
+    const safeAccentColor = sanitizeCssColor(params.accentColor, '#4f46e5');
     const footer = params.footerText
-      ? this.escapeHtml(params.footerText)
+      ? escapeHtmlText(params.footerText)
       : `Sent by ${ws} via ${siteName} Centralized Notification Engine.`;
 
     return `<!DOCTYPE html>
@@ -547,21 +573,21 @@ export class NotificationTemplateService {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
     <tr>
       <td style="padding:20px 28px;border-bottom:1px solid #f1f5f9;background:#ffffff;">
-        ${params.logoUrl ? `<img src="${this.escapeHtml(params.logoUrl)}" alt="${ws}" style="height:32px;border-radius:6px;vertical-align:middle;margin-right:10px;" />` : ''}
-        <span style="font-size:13px;font-weight:700;color:${this.escapeHtml(params.accentColor)};letter-spacing:0.02em;">${ws}</span>
+        ${safeLogoUrl ? `<img src="${escapeHtmlText(safeLogoUrl)}" alt="${ws}" style="height:32px;border-radius:6px;vertical-align:middle;margin-right:10px;" />` : ''}
+        <span style="font-size:13px;font-weight:700;color:${safeAccentColor};letter-spacing:0.02em;">${ws}</span>
       </td>
     </tr>
     <tr>
       <td style="padding:28px;">
         <h1 style="margin:0 0 12px;font-size:20px;line-height:1.35;color:#0f172a;">${title}</h1>
         <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#334155;">${body}</p>
-        <a href="${actionUrl}" style="display:inline-block;background:${this.escapeHtml(params.accentColor)};color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 22px;border-radius:10px;">${actionLabel}</a>
+        <a href="${actionUrl}" style="display:inline-block;background:${safeAccentColor};color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 22px;border-radius:10px;">${actionLabel}</a>
       </td>
     </tr>
     <tr>
       <td style="padding:18px 28px;background:#f8fafc;border-top:1px solid #f1f5f9;font-size:12px;color:#64748b;line-height:1.5;">
         <div>${footer}</div>
-        <div style="margin-top:6px;"><a href="${prefsUrl}" style="color:${this.escapeHtml(params.accentColor)};text-decoration:underline;">Manage notification preferences &amp; unsubscribe</a></div>
+        <div style="margin-top:6px;"><a href="${prefsUrl}" style="color:${safeAccentColor};text-decoration:underline;">Manage notification preferences &amp; unsubscribe</a></div>
       </td>
     </tr>
   </table>

@@ -2,9 +2,11 @@
  * Location Intelligence tracking engine: records only while the server authorises it, buffers offline,
  * drops only readings the server settled, adapts its interval and reports why recording stops.
  */
+import {NativeModules} from 'react-native';
+
 import type {IngestResult, OutgoingPoint, TrackingDecision} from '../../../src/features/location-intel/api';
-import {mergeBuffer, TrackingEngine} from '../../../src/features/location-intel/trackingEngine';
-import type {LocationAdapter, LocationCapture} from '../../../src/infrastructure/location/locationAdapter';
+import {mergeBuffer, ENGINE_LIMITS, TrackingEngine} from '../../../src/features/location-intel/trackingEngine';
+import {type LocationAdapter, type LocationCapture, startAuthorizedBackgroundTracking} from '../../../src/infrastructure/location/locationAdapter';
 
 const decision = (over: Partial<TrackingDecision> = {}): TrackingDecision => ({
   moduleActive: true,
@@ -150,5 +152,155 @@ describe('tracking engine', () => {
     const r = mergeBuffer([p('a', '1'), p('b', '2')], [p('b', '2'), p('c', '3'), p('d', '4')], 3);
     expect(r.buffer.map(x => x.clientPointId)).toEqual(['b', 'c', 'd']);
     expect(r.dropped).toBe(1);
+  });
+
+  it('PHX-036 mock bridge: stops native background tracking when online decision refresh revokes consent or schedule ends', async () => {
+    const nativeMods = NativeModules as Record<string, unknown>;
+    const startBg = jest.fn().mockResolvedValue(true);
+    const stopBg = jest.fn().mockResolvedValue(true);
+    nativeMods.AtmpLocation = {
+      startBackgroundTracking: startBg,
+      stopBackgroundTracking: stopBg,
+    };
+
+    const listeners: Array<(raw: unknown) => void> = [];
+    (nativeMods.AtmpLocation as Record<string, unknown>).addListener = jest.fn((_ev: string, cb: (raw: unknown) => void) => {
+      listeners.push(cb);
+      return {remove: jest.fn()};
+    });
+    (nativeMods.AtmpLocation as Record<string, unknown>).removeListeners = jest.fn();
+
+    let currentDecision = decision();
+    let t = Date.parse('2026-12-05T08:00:00Z');
+    const storage = memoryStorage();
+    const uploads: OutgoingPoint[][] = [];
+    const engine = new TrackingEngine({
+      adapter: {
+        isAvailable: () => true,
+        source: () => 'MOBILE',
+        openSettings: async () => false,
+        captureOnce: async () => reading(25, new Date(t).toISOString()),
+      },
+      storage,
+      storageKey: 'bg_refresh_buf',
+      devicePlatform: 'android',
+      fetchDecision: async () => currentDecision,
+      upload: async points => {
+        uploads.push(points);
+        return {
+          received: points.length,
+          accepted: currentDecision.authorisedNow ? points.length : 0,
+          duplicates: 0,
+          rejected: currentDecision.authorisedNow ? {} : {OUTSIDE_SCHEDULE: points.length},
+          settledClientPointIds: points.map(p => p.clientPointId),
+          tracking: currentDecision,
+          intervals: null,
+          serverTime: new Date(t).toISOString(),
+        };
+      },
+      reportStatus: async () => undefined,
+      isOnline: () => true,
+      now: () => t,
+      setTimer: () => ({}),
+      clearTimer: () => undefined,
+    });
+
+    try {
+      engine.setBackgroundOptIn(true);
+      await engine.start();
+      await engine.tick();
+      await engine.stop(true);
+      expect(startBg).toHaveBeenCalledTimes(1);
+
+      // Advance past decisionRefreshMs and simulate consent withdrawal / schedule end on server
+      t += ENGINE_LIMITS.decisionRefreshMs + 1000;
+      currentDecision = decision({
+        authorisedNow: false,
+        reason: 'NO_CONSENT',
+        consent: {status: 'WITHDRAWN', version: 1, current: false, decidedAt: new Date(t).toISOString()},
+      });
+
+      const handleBg = (engine as unknown as {
+        handleBackgroundCapture: (c: Extract<LocationCapture, {kind: 'reading'}>) => Promise<void>;
+      }).handleBackgroundCapture.bind(engine);
+      await handleBg({
+        kind: 'reading',
+        latitude: 25.25,
+        longitude: 55.25,
+        accuracyMeters: 10,
+        capturedAt: new Date(t).toISOString(),
+        source: 'MOBILE',
+      });
+
+      expect(stopBg).toHaveBeenCalled();
+      expect(engine.snapshot().buffered).toBe(0); // Unauthorized reading was neither buffered nor uploaded
+      expect(uploads).toHaveLength(1); // Only the initial pre-background reading flushed during stop(true)
+
+      let isOnline = true;
+      currentDecision = decision();
+      // Replace isOnline check cleanly using a second engine offline->online transition in background:
+      const engine2 = new TrackingEngine({
+        adapter: {
+          isAvailable: () => true,
+          source: () => 'MOBILE',
+          openSettings: async () => false,
+          captureOnce: async () => reading(25, new Date(t).toISOString()),
+        },
+        storage,
+        storageKey: 'bg_flush_stop_buf',
+        devicePlatform: 'android',
+        fetchDecision: async () => currentDecision,
+        upload: async points => {
+          uploads.push(points);
+          return {
+            received: points.length,
+            accepted: 0,
+            duplicates: 0,
+            rejected: {PAUSED: points.length},
+            settledClientPointIds: points.map(p => p.clientPointId),
+            tracking: currentDecision,
+            intervals: null,
+            serverTime: new Date(t).toISOString(),
+          };
+        },
+        reportStatus: async () => undefined,
+        isOnline: () => isOnline,
+        now: () => t,
+        setTimer: () => ({}),
+        clearTimer: () => undefined,
+      });
+      engine2.setBackgroundOptIn(true);
+      await engine2.start();
+      isOnline = false; // Capture 1 point while offline so buffer stays non-empty in background
+      await engine2.tick();
+      await engine2.stop(true);
+      stopBg.mockClear();
+      isOnline = true;
+      currentDecision = decision({authorisedNow: false, reason: 'PAUSED', paused: true});
+      await engine2.flush(true);
+      expect(stopBg).toHaveBeenCalledTimes(1);
+      expect(engine2.snapshot().buffered).toBe(0);
+    } finally {
+      delete nativeMods.AtmpLocation;
+    }
+  });
+
+  it('PHX-036 mock bridge: fails closed without consent and never leaks queued readings across workspace switch', async () => {
+    const blocked = await startAuthorizedBackgroundTracking({
+      disclosureAccepted: false,
+      trackingAuthorized: true,
+      intervalSeconds: 60,
+    });
+    expect(blocked).toMatchObject({ok: false, code: 'CONSENT_REQUIRED'});
+
+    // If upload fails due to workspace switch ('error'), offline buffer stays intact under its own workspace key
+    const h = setup({
+      captures: [reading(25)],
+      upload: () => 'error',
+    });
+    await h.engine.start();
+    await h.engine.tick();
+    await h.engine.flush(true);
+    expect(h.engine.snapshot().buffered).toBe(1);
   });
 });

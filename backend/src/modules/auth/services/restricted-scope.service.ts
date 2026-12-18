@@ -43,12 +43,12 @@ export class RestrictedScopeService {
     for (const taskId of await this.tasksOf(params)) await this.assertTask(userId, taskId);
   }
 
-  /** Cheap exit for the common case: people who are not restricted anywhere. */
+  /** Cheap exit for the common case: people who have never held a restricted membership. */
   private async isRestrictedAnywhere(userId: string): Promise<boolean> {
     if (typeof this.prisma.workspaceMembership?.findFirst !== 'function') return false;
     const row = await this.prisma.workspaceMembership
       .findFirst({
-        where: { userId, status: 'ACTIVE', memberType: { in: [...RESTRICTED_MEMBER_TYPES] } },
+        where: { userId, memberType: { in: [...RESTRICTED_MEMBER_TYPES] } },
         select: { id: true },
       })
       .catch(() => null);
@@ -135,9 +135,41 @@ export class RestrictedScopeService {
     if (!task) return;
     const m = await this.prisma.workspaceMembership.findUnique({
       where: { workspaceId_userId: { workspaceId: task.workspaceId, userId } },
-      select: { memberType: true, scopedProjectIds: true, scopedTaskIds: true },
+      select: {
+        status: true,
+        expiresAt: true,
+        memberType: true,
+        scopedProjectIds: true,
+        scopedTaskIds: true,
+        workspace: { select: { ownerId: true, deletedAt: true } },
+      },
     });
-    if (!m || !isRestrictedMemberType(m.memberType)) return;
+    if (!m) return;
+    if (m.workspace?.deletedAt) {
+      throw new ForbiddenException({
+        code: 'WORKSPACE_NOT_AVAILABLE',
+        message: 'Workspace not found or no longer active.',
+      });
+    }
+    const isOwner = m.workspace?.ownerId === userId;
+    const expired = Boolean(m.expiresAt && m.expiresAt <= new Date());
+    if (!isOwner && (m.status !== 'ACTIVE' || expired)) {
+      if (expired && m.status === 'ACTIVE') {
+        (this.prisma.workspaceMembership as any)
+          ?.update?.({
+            where: { workspaceId_userId: { workspaceId: task.workspaceId, userId } },
+            data: { status: 'EXPIRED' },
+          })
+          ?.catch?.(() => null);
+      }
+      throw new ForbiddenException({
+        code: 'MEMBERSHIP_INACTIVE',
+        message: expired
+          ? 'Your temporary access to this workspace has expired.'
+          : 'Your workspace membership is not active.',
+      });
+    }
+    if (!isRestrictedMemberType(m.memberType)) return;
     if (isClientMemberType(m.memberType)) {
       // These routes return the internal side of a task: comments, files, dependencies, time. A client uses the
       // shared deliverable through the client portal, which returns only what was made visible to them.

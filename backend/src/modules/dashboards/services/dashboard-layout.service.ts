@@ -22,6 +22,8 @@ import {
 } from '../constants/dashboard-widget-registry.constant';
 import { SaveDashboardLayoutDto } from '../dto/dashboard.dto';
 import { DashboardTelemetryService } from './dashboard-telemetry.service';
+import { isClientMemberType, isScopedMemberType } from '../../people/member-types';
+import { PermissionKey } from '../../rbac/constants/permissions.constant';
 
 export interface ResolvedLayoutResponse {
   workspaceId: string;
@@ -54,13 +56,14 @@ export class DashboardLayoutService {
     perspectiveInput?: string,
   ) {
     const secCtx = await this.authz.resolveUserSecurityContext(userId, workspaceId);
+    const isExternalClientOnly =
+      isClientMemberType(secCtx.memberType) ||
+      (!secCtx.membershipId && (secCtx.clientAccess || []).length > 0);
     const resolved = resolveDashboardsForContext({
       workspaceId: secCtx.workspaceId,
       workspaceType: secCtx.workspaceType,
       isOwner: secCtx.isOwner,
-      isExternalClientOnly:
-        secCtx.memberType === 'EXTERNAL_CLIENT' ||
-        (!secCtx.membershipId && (secCtx.clientAccess || []).length > 0),
+      isExternalClientOnly,
       membershipStatus: secCtx.membershipStatus,
       memberType: secCtx.memberType,
       roleKey: secCtx.role?.key || null,
@@ -80,17 +83,15 @@ export class DashboardLayoutService {
 
     if (isCommandCenter) {
       const enabledModSet = new Set((secCtx.enabledModules || []).map((m) => m.toLowerCase()));
-      const isExternalClientOnly =
-        secCtx.memberType === 'EXTERNAL_CLIENT' ||
-        (!secCtx.membershipId && (secCtx.clientAccess || []).length > 0);
       const permSet = new Set(secCtx.effectivePermissions || []);
+      const isScoped = isScopedMemberType(secCtx.memberType) || Boolean(secCtx.guestAccess?.isGuest);
       const attendanceAllowed =
         !isExternalClientOnly &&
-        !secCtx.guestAccess?.isGuest &&
+        !isScoped &&
         (secCtx.workspaceType || '').toUpperCase() !== 'PERSONAL' &&
         enabledModSet.has('attendance') &&
         (!secCtx.memberModuleAccess || secCtx.memberModuleAccess.attendance !== false) &&
-        (secCtx.isOwner || permSet.has('attendance.view'));
+        (secCtx.isOwner || permSet.has(PermissionKey.ATTENDANCE_VIEW));
 
       if (!attendanceAllowed) {
         this.telemetry?.recordAuthDenial('DASHBOARD_PERSPECTIVE_FORBIDDEN', workspaceId, userId);
@@ -196,12 +197,13 @@ export class DashboardLayoutService {
     }
 
     const reconciled = reconcileSavedLayout(parsedItems, authorizedWidgets);
-    const activeWidgets = reconciled.widgets.length > 0 ? reconciled.widgets : defaultWidgets;
+    const hasSavedWidgets = reconciled.widgets.length > 0;
+    const activeWidgets = hasSavedWidgets ? reconciled.widgets : defaultWidgets;
 
     return {
       workspaceId,
       perspective,
-      isCustomized: true,
+      isCustomized: hasSavedWidgets,
       revision: Number(savedRecord.revision || 1),
       presetVersion: Number(savedRecord.presetVersion || this.CURRENT_PRESET_VERSION),
       widgets: activeWidgets,
@@ -277,7 +279,6 @@ export class DashboardLayoutService {
     const existingRevision = currentRecord ? Number(currentRecord.revision || 1) : 1;
     if (
       dto.expectedRevision !== undefined &&
-      currentRecord &&
       dto.expectedRevision !== existingRevision
     ) {
       this.telemetry?.recordLayoutSave(true);
@@ -289,30 +290,95 @@ export class DashboardLayoutService {
       });
     }
 
-    const nextRevision = currentRecord ? existingRevision + 1 : 2;
+    const nextRevision = existingRevision + 1;
     const now = new Date();
+    const layoutDelegate = (this.prisma as any).userDashboardLayout;
 
-    if (!dbOffline && typeof (this.prisma as any).userDashboardLayout?.upsert === 'function') {
+    if (!dbOffline && layoutDelegate) {
       try {
-        await (this.prisma as any).userDashboardLayout.upsert({
-          where: { userId_workspaceId_perspective: { userId, workspaceId, perspective } },
-          create: {
-            userId,
-            workspaceId,
-            perspective,
-            presetVersion: this.CURRENT_PRESET_VERSION,
-            revision: nextRevision,
-            layoutJson: serializedLayout,
-            filtersJson: serializedFilters,
-          },
-          update: {
-            presetVersion: this.CURRENT_PRESET_VERSION,
-            revision: nextRevision,
-            layoutJson: serializedLayout,
-            ...(dto.savedFilters !== undefined ? { filtersJson: serializedFilters } : {}),
-          },
-        });
+        if (!currentRecord && typeof layoutDelegate.create === 'function') {
+          try {
+            await layoutDelegate.create({
+              data: {
+                userId,
+                workspaceId,
+                perspective,
+                presetVersion: this.CURRENT_PRESET_VERSION,
+                revision: nextRevision,
+                layoutJson: serializedLayout,
+                filtersJson: serializedFilters,
+              },
+            });
+          } catch (createErr: any) {
+            if (createErr?.code === 'P2002') {
+              const latest = await layoutDelegate
+                .findUnique?.({
+                  where: { userId_workspaceId_perspective: { userId, workspaceId, perspective } },
+                  select: { revision: true },
+                })
+                .catch(() => null);
+              this.telemetry?.recordLayoutSave(true);
+              throw new ConflictException({
+                code: 'LAYOUT_REVISION_CONFLICT',
+                message:
+                  'Your dashboard layout was already created from another session or device. Reload to sync changes.',
+                currentRevision: Number(latest?.revision || 2),
+              });
+            }
+            throw createErr;
+          }
+        } else if (currentRecord && typeof layoutDelegate.updateMany === 'function') {
+          const updated = await layoutDelegate.updateMany({
+            where: {
+              userId,
+              workspaceId,
+              perspective,
+              revision: existingRevision,
+            },
+            data: {
+              presetVersion: this.CURRENT_PRESET_VERSION,
+              revision: nextRevision,
+              layoutJson: serializedLayout,
+              ...(dto.savedFilters !== undefined ? { filtersJson: serializedFilters } : {}),
+            },
+          });
+          if (Number(updated?.count ?? 0) === 0) {
+            const latest = await layoutDelegate
+              .findUnique?.({
+                where: { userId_workspaceId_perspective: { userId, workspaceId, perspective } },
+                select: { revision: true },
+              })
+              .catch(() => null);
+            this.telemetry?.recordLayoutSave(true);
+            throw new ConflictException({
+              code: 'LAYOUT_REVISION_CONFLICT',
+              message:
+                'Your dashboard layout was updated from another session or device. Reload to sync changes.',
+              currentRevision: Number(latest?.revision || existingRevision + 1),
+            });
+          }
+        } else if (typeof layoutDelegate.upsert === 'function') {
+          await layoutDelegate.upsert({
+            where: { userId_workspaceId_perspective: { userId, workspaceId, perspective } },
+            create: {
+              userId,
+              workspaceId,
+              perspective,
+              presetVersion: this.CURRENT_PRESET_VERSION,
+              revision: nextRevision,
+              layoutJson: serializedLayout,
+              filtersJson: serializedFilters,
+            },
+            update: {
+              presetVersion: this.CURRENT_PRESET_VERSION,
+              revision: nextRevision,
+              layoutJson: serializedLayout,
+              ...(dto.savedFilters !== undefined ? { filtersJson: serializedFilters } : {}),
+            },
+          });
+        }
       } catch (err) {
+        if (err instanceof ConflictException) throw err;
         if (!this.devStore?.isDatabaseConnectionError(err)) throw err;
         dbOffline = true;
       }

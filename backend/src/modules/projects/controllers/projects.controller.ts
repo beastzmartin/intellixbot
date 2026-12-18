@@ -9,12 +9,14 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  NotFoundException,
   Query,
   Res,
   Header,
 } from '@nestjs/common';
 import { Response } from 'express';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
+import { applySafeDownloadHeaders } from '../../integrations/file-security.util';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { ProjectsService } from '../services/projects.service';
@@ -610,18 +612,20 @@ export class ProjectsController {
     @CurrentUser('id') userId: string,
     @Param('projectId') projectId: string,
     @Param('fileId') fileId: string,
+    @Query('inline') inline: string | undefined,
     @Res() res: Response,
   ) {
     const { file, buffer } = await this.collaborationService.downloadFile(userId, projectId, fileId);
-    res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="${encodeURIComponent(file.originalFileName)}"`,
-    );
-    if (buffer) {
-      return res.send(buffer);
+    if (!buffer) {
+      throw new NotFoundException({ code: 'FILE_BINARY_MISSING', message: 'File bytes were not found on storage.' });
     }
-    return res.status(200).json({ file });
+    applySafeDownloadHeaders(res, {
+      mimeType: file.mimeType,
+      fileName: file.originalFileName,
+      buffer,
+      inlineRequested: inline === '1' || inline === 'true',
+    });
+    return res.send(buffer);
   }
 
   @Delete('projects/:projectId/files/:fileId')

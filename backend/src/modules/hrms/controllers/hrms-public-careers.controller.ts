@@ -22,9 +22,15 @@ export class HrmsPublicCareersController {
   constructor(private readonly recruitment: HrmsRecruitmentService) {}
 
   @Get(':workspaceSlug')
-  @ApiOperation({ summary: 'List publicly open roles for an opted-in organization careers portal' })
+  @ApiOperation({ summary: 'List publicly open roles for an opted-in active organization careers portal' })
   getPortal(@Param('workspaceSlug') workspaceSlug: string) {
     return this.recruitment.getPublicCareersPortal(workspaceSlug);
+  }
+
+  @Get(':workspaceSlug/jobs/:openingId')
+  @ApiOperation({ summary: 'Fetch details for a single publicly eligible open role' })
+  getJobDetail(@Param('workspaceSlug') workspaceSlug: string, @Param('openingId') openingId: string) {
+    return this.recruitment.getPublicJobDetail(workspaceSlug, openingId);
   }
 
   @Post(':workspaceSlug/jobs/:openingId/apply')

@@ -28,9 +28,15 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { AuthorizationService } from '../rbac/services/authorization.service';
 import { PermissionKey, PermissionScope } from '../rbac/constants/permissions.constant';
 import { ProjectAccessService } from '../projects/services/project-access.service';
+import {
+  applySafeDownloadHeaders,
+  clampPresignedTtlSeconds,
+  isSafePreviewMimeForPresignedUrl,
+} from './file-security.util';
 import { assertTaskReadable } from '../tasks/services/task-read-policy.helper';
 import {
   assertUserInVisibleScope,
+  resolveVisibleEmployeeIds,
   resolveVisibleEmployeeUserIds,
 } from '../hr/services/employee-scope.helper';
 import { PlatformStorageService } from './platform-storage.service';
@@ -112,6 +118,12 @@ export class FilesController {
       throw new ForbiddenException({
         code: 'USE_ATTENDANCE_SELFIE',
         message: 'Upload or access attendance selfies exclusively via the Attendance verification endpoint.',
+      });
+    }
+    if (String(entityType || '').toUpperCase() === 'RESOURCE_IMPORT_FILE') {
+      throw new ForbiddenException({
+        code: 'USE_RESOURCE_IMPORTS',
+        message: 'Resource import files can only be uploaded and inspected via the Resources Bulk Import endpoints.',
       });
     }
   }
@@ -239,17 +251,25 @@ export class FilesController {
       typeof (this.authz as any).getEffectiveScope === 'function'
         ? await this.authz.getEffectiveScope(userId, PermissionKey.EMPLOYEES_VIEW, { workspaceId: asset.workspaceId })
         : PermissionScope.NO_ACCESS;
-    const visibleUserIds = await resolveVisibleEmployeeUserIds(
+    const visibleEmpIds = await resolveVisibleEmployeeIds(
       this.prisma,
       userId,
       asset.workspaceId,
       scope,
       this.devStore,
     );
-    assertUserInVisibleScope(visibleUserIds, emp.userId);
+    if (visibleEmpIds !== null && !visibleEmpIds.includes(emp.id)) {
+      this.denyAsset();
+    }
   }
 
   private async assertCanReadAsset(userId: string, asset: any, queryWorkspaceId?: string) {
+    if (asset?.expiresAt && new Date(asset.expiresAt).getTime() <= Date.now()) {
+      throw new ForbiddenException({
+        code: 'FILE_ASSET_EXPIRED',
+        message: 'This file upload reference has expired.',
+      });
+    }
     const kind = String(asset.entityType || '').toUpperCase();
     this.assertNotIdeaFile(kind);
     if (queryWorkspaceId && asset.workspaceId) {
@@ -327,6 +347,14 @@ export class FilesController {
         return;
       }
 
+      case 'RESOURCE_ATTACHMENT': {
+        await this.authz.assertPermission(userId, PermissionKey.RECORDS_READ, {
+          workspaceId: asset.workspaceId,
+        });
+        return;
+      }
+
+      case 'ATTENDANCE_CORRECTION_PROOF':
       case 'GENERAL': {
         await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, {
           workspaceId: asset.workspaceId,
@@ -363,11 +391,23 @@ export class FilesController {
     }
   }
 
+  /** PHX-005: personnel files change only through the employee's own routes, which check who the employee is. */
+  private assertNotEmployeeDocument(entityType?: string) {
+    if (String(entityType || '').toUpperCase() !== 'EMPLOYEE_DOCUMENT') return;
+    throw new ForbiddenException({
+      code: 'USE_EMPLOYEE_DOCUMENTS',
+      message: 'Employee documents are added and removed from the employee record.',
+    });
+  }
+
   private async assertCanDeleteAsset(userId: string, asset: any, queryWorkspaceId?: string) {
     this.assertNotIdeaFile(asset.entityType);
+    this.assertNotEmployeeDocument(asset.entityType);
     if (queryWorkspaceId && asset.workspaceId) {
       this.storage.assertWorkspaceIsolation(asset.workspaceId, queryWorkspaceId);
     }
+    // Revalidate current read/project/task authorization before allowing deletion
+    await this.assertCanReadAsset(userId, asset, queryWorkspaceId);
     if (asset.ownerUserId === userId) {
       if (!asset.workspaceId) return;
       await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, {
@@ -398,12 +438,20 @@ export class FilesController {
       throw new BadRequestException({ code: 'FILE_REQUIRED', message: 'Attach a file under form field "file".' });
     }
     this.assertNotIdeaFile(entityType);
+    this.assertNotEmployeeDocument(entityType);
+    const normalizedType = String(entityType || 'GENERAL').trim().toUpperCase() || 'GENERAL';
+    if (!['GENERAL', 'ATTENDANCE_CORRECTION_PROOF'].includes(normalizedType)) {
+      throw new ForbiddenException({
+        code: 'DISALLOWED_ENTITY_TYPE',
+        message: 'Upload files to protected domain resources through their dedicated module endpoints.',
+      });
+    }
     await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, { workspaceId });
     const uploaded = await this.storage.uploadFile({
       workspaceId,
       ownerUserId: userId,
-      entityType: (entityType as any) || 'GENERAL',
-      entityId: entityId || null,
+      entityType: normalizedType as any,
+      entityId: null,
       originalFileName: file.originalname || 'file.bin',
       mimeType: file.mimetype || 'application/octet-stream',
       buffer: file.buffer,
@@ -411,6 +459,7 @@ export class FilesController {
     });
     return {
       ...uploaded,
+      id: uploaded.assetId,
       downloadUrl: `/api/v1/files/assets/${uploaded.assetId}/download`,
     };
   }
@@ -440,16 +489,16 @@ export class FilesController {
   ) {
     const asset = await this.storage.getAssetById(assetId);
     await this.assertCanReadAsset(userId, asset, workspaceId);
-    const requestedExpiry = expiresSeconds ? Number(expiresSeconds) : 900;
-    const clampedExpiry = Number.isFinite(requestedExpiry)
-      ? Math.min(Math.max(Math.round(requestedExpiry), 30), 900)
-      : 900;
-    const url = await this.storage.getSignedUrl({
-      providerKey: asset.providerKey,
-      storageKey: asset.storageKey,
-      bucketName: asset.bucketName,
-      expiresSeconds: clampedExpiry,
-    });
+    const clampedExpiry = clampPresignedTtlSeconds(expiresSeconds ? Number(expiresSeconds) : 300);
+    const safeForPresigned = isSafePreviewMimeForPresignedUrl(asset.mimeType, asset.originalFileName);
+    const url = safeForPresigned
+      ? await this.storage.getSignedUrl({
+          providerKey: asset.providerKey,
+          storageKey: asset.storageKey,
+          bucketName: asset.bucketName,
+          expiresSeconds: clampedExpiry,
+        })
+      : null;
     return {
       assetId: asset.id,
       providerKey: asset.providerKey,
@@ -474,12 +523,12 @@ export class FilesController {
       storageKey: asset.storageKey,
       bucketName: asset.bucketName,
     });
-    res.setHeader('Content-Type', asset.mimeType || 'application/octet-stream');
-    res.setHeader('Content-Length', String(buffer.byteLength));
-    res.setHeader(
-      'Content-Disposition',
-      `${inline === '1' || inline === 'true' ? 'inline' : 'attachment'}; filename="${encodeURIComponent(asset.originalFileName || 'file')}"`,
-    );
+    applySafeDownloadHeaders(res, {
+      mimeType: asset.mimeType,
+      fileName: asset.originalFileName,
+      buffer,
+      inlineRequested: inline === '1' || inline === 'true',
+    });
     return res.send(buffer);
   }
 

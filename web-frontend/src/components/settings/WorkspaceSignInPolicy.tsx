@@ -153,7 +153,7 @@ export function WorkspaceSignInPolicy({ workspaceId, workspaceName }: { workspac
               />
               <Toggle
                 label="Require two-factor for privileged roles"
-                hint="Owners, administrators, managers, and HR managers."
+                hint="Owners, administrators, managers, HR & payroll roles, and sensitive custom/org roles."
                 checked={policy.requireMfaForPrivileged}
                 onChange={(v) => patch({ requireMfaForPrivileged: v })}
               />

@@ -443,6 +443,7 @@ export class CreateEmployeeDocumentDto {
   @ApiPropertyOptional() @IsString() @IsOptional() templateId?: string;
   @ApiPropertyOptional({ type: [String] }) @IsArray() @IsString({ each: true }) @IsOptional() tags?: string[];
   @ApiPropertyOptional() @IsString() @IsOptional() @MaxLength(400) changeNote?: string;
+  @ApiPropertyOptional() @IsString() @IsOptional() @MaxLength(120) idempotencyKey?: string;
 }
 
 export class GenerateDocumentFromTemplateDto {

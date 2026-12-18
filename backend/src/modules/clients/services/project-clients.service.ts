@@ -4,7 +4,14 @@ import { BadRequestException, ConflictException, ForbiddenException, Inject, Inj
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import { Prisma } from '@prisma/client';
-import { SignOffTarget, lockSignOff, refreshSignOff, refreshSignOffsOfClient } from './client-signoff.helper';
+import {
+  SignOffTarget,
+  currentCycle,
+  inCycle,
+  lockSignOff,
+  refreshSignOff,
+  refreshSignOffsOfClient,
+} from './client-signoff.helper';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -1363,12 +1370,20 @@ export class ProjectClientsService {
     const target = { projectId, entityType: dto.entityType, entityId: dto.entityId };
     const { approvals, asked } = await this.prisma.$transaction(async (tx) => {
       await lockSignOff(tx, target);
+      // PHX-022: a question about a task is about its current completion cycle; open questions of an earlier cycle
+      // are no longer answerable and do not stand in for a new one
+      const cycle = await currentCycle(tx, target);
       // "All clients" asks each of them, so one answer never speaks for the others. One open question per client:
       // a second delivery of the same request finds the first one.
       const reviewers: Array<string | null> = dto.clientId ? [dto.clientId] : await this.clientsWhoMayApprove(tx, target);
       if (!reviewers.length) reviewers.push(null);
       const open = await tx.clientApproval.findMany({
-        where: { ...target, approvalStageId: null, status: 'AWAITING_CLIENT_APPROVAL' },
+        where: {
+          ...target,
+          approvalStageId: null,
+          status: 'AWAITING_CLIENT_APPROVAL',
+          ...inCycle(cycle),
+        },
         include: { history: true, requester: { select: { id: true, displayName: true } } },
         orderBy: { requestedAt: 'asc' },
       });
@@ -1430,6 +1445,7 @@ export class ProjectClientsService {
             status: 'AWAITING_CLIENT_APPROVAL',
             requestedById: userId,
             supportingFileIds: dto.supportingFileIds?.length ? JSON.stringify(dto.supportingFileIds) : null,
+            completionCycle: cycle,
           },
         });
         await tx.clientApprovalHistory.create({
@@ -1540,10 +1556,14 @@ export class ProjectClientsService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await lockSignOff(tx, approval);
+      // PHX-022: a resubmission asks about the task as it is now, so it belongs to the task's current cycle. Within a
+      // cycle the other clients' answers stay as they are (decision of 14 Dec).
+      const cycle = await currentCycle(tx, approval);
       // The next review cycle starts once, and only after the last one was answered
       const started = await tx.clientApproval.updateMany({
         where: { id: approvalId, status: approval.status, submissionCount: approval.submissionCount },
         data: {
+          completionCycle: cycle,
           status: 'AWAITING_CLIENT_APPROVAL',
           reviewedByUserId: null,
           reviewedAt: null,

@@ -74,6 +74,14 @@ export async function resetWorkspace(
   await prisma.notificationConsent.deleteMany({ where: { scopeKey: workspaceId } });
   await prisma.notificationChannelConfig.deleteMany({ where: { scopeKey: workspaceId } });
   await prisma.notificationUserPreference.deleteMany({ where: { workspaceId } });
+  const [invoices, payments, payrollRuns] = await Promise.all([
+    prisma.workspaceInvoice.count({ where: { workspaceId } }),
+    prisma.payment.count({ where: { workspaceId } }),
+    prisma.hrmsPayrollRun.count({ where: { workspaceId } }),
+  ]);
+  if (invoices === 0 && payments === 0 && payrollRuns === 0) {
+    await prisma.workspaceSubscription.deleteMany({ where: { workspaceId } });
+  }
   await prisma.workspace.delete({ where: { id: workspaceId } });
   log(`  workspace ${target.name} deleted`);
   for (let i = 0; i < target.syntheticUserIds.length; i += 500) {

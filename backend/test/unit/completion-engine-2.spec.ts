@@ -650,6 +650,8 @@ describe('FIX-06 Completion cycles', () => {
       },
       taskActivity: { create: jest.fn(async () => ({})) },
     };
+    // The reopen's conditional write runs in a transaction (it also recomputes any client sign-off)
+    svc.prisma.$transaction = jest.fn(async (fn: any) => fn(svc.prisma));
     svc.authz = makeAuthz();
     svc.taskStatusesService = { ensureDefaultStatuses: jest.fn(async () => undefined) };
     svc.approvalGate = {
@@ -792,6 +794,11 @@ describe('FIX-08 Concurrency and truthful answers', () => {
       isArchived: false,
       completionCycle: 4,
       status: { category: { not: 'DONE' } },
+      // Phase 04: and the completion rules and client sign-off readiness was decided under
+      requiresCompletionProof: false,
+      completionEvidenceRules: null,
+      requiresClientApproval: false,
+      clientApprovalStatus: 'NOT_REQUESTED',
     });
   });
 

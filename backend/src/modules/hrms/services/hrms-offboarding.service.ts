@@ -12,9 +12,22 @@ import { Prisma } from '@prisma/client';
 import PDFDocument = require('pdfkit');
 import { PrismaService } from '../../../core/database/prisma.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
+import { decideLinkedApproval } from '../../approvals/services/linked-approval.helper';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
+import {
+  assertAuthoritativeLinkedApproval,
+  deterministicHrEventId,
+  submitLinkedApprovalInTx,
+} from '../domain/hr-approval-consistency';
+import {
+  assertIndependentRecruitmentOrExitActor,
+  assertOffboardingEligibleForRevocation,
+  computeOffboardingReviewHash,
+  OffboardingDecision,
+  validateOffboardingDecisionTransition,
+} from '../domain/hr-lifecycle-consistency';
 import {
   ApproveOffboardingDto,
   InitiateOffboardingDto,
@@ -48,6 +61,91 @@ export class HrmsOffboardingService {
     private readonly approvalEngine?: ApprovalEngineService,
     @Optional() private readonly notifications?: NotificationEngineService,
   ) {}
+
+  private async runInTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    if (typeof (this.prisma as any).$transaction === 'function') {
+      return this.prisma.$transaction(fn);
+    }
+    return fn(this.prisma as unknown as Prisma.TransactionClient);
+  }
+
+  private async acquireOffboardingLock(tx: Prisma.TransactionClient, namespace: string, key: string): Promise<void> {
+    if (typeof (tx as any).$executeRaw === 'function') {
+      await (tx as any).$executeRaw(
+        Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${namespace}), hashtext(${key}))`,
+      );
+    }
+  }
+
+  private async logAuditInTx(tx: Prisma.TransactionClient, input: any): Promise<void> {
+    if (typeof (this.audit as any)?.logInTx === 'function') {
+      await (this.audit as any).logInTx(tx, input);
+    } else if (typeof (this.audit as any)?.log === 'function') {
+      await (this.audit as any).log(input);
+    }
+  }
+
+  private async recordOutboxInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      eventId: string;
+      workspaceId: string;
+      eventType: string;
+      aggregateType: string;
+      aggregateId: string;
+      actorId?: string | null;
+      data: Record<string, unknown>;
+    },
+  ): Promise<void> {
+    if (typeof (tx as any).outboxEvent?.createMany === 'function') {
+      await (tx as any).outboxEvent.createMany({
+        data: [
+          {
+            id: params.eventId,
+            workspaceId: params.workspaceId,
+            eventType: params.eventType,
+            eventVersion: 1,
+            aggregateType: params.aggregateType.toUpperCase(),
+            aggregateId: params.aggregateId,
+            aggregateVersion: 1,
+            payload: JSON.stringify({
+              eventId: params.eventId,
+              eventType: params.eventType,
+              eventVersion: 1,
+              occurredAt: new Date().toISOString(),
+              organizationId: null,
+              workspaceId: params.workspaceId,
+              actorId: params.actorId || null,
+              resourceType: params.aggregateType,
+              resourceId: params.aggregateId,
+              resourceVersion: 1,
+              correlationId: params.eventId,
+              data: params.data,
+            }),
+            status: 'PENDING',
+          },
+        ],
+        skipDuplicates: true,
+      });
+    }
+  }
+
+  private async assertEmployeeInScope(
+    actorId: string,
+    workspaceId: string,
+    scope: PermissionScope | undefined,
+    employeeId: string,
+  ): Promise<void> {
+    if (!scope || scope === PermissionScope.ALL) return;
+    if (typeof (this.access as any)?.resolveVisibleEmployeeIds !== 'function') return;
+    const visible = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
+    if (visible !== null && !visible.includes(employeeId)) {
+      throw new ForbiddenException({
+        code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+        message: 'Employee is outside your authorized offboarding scope.',
+      });
+    }
+  }
 
   async listCases(actorId: string, workspaceId: string, status?: string) {
     const { scope, state } = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_OFFBOARDING_VIEW, {
@@ -100,22 +198,13 @@ export class HrmsOffboardingService {
     const employeeId = dto.employeeId || actorEmp?.id;
     if (!employeeId) throw new BadRequestException({ code: 'EMPLOYEE_REQUIRED', message: 'employeeId is required.' });
 
-    const [emp, activeCase, assignedAssets, settings, count] = await Promise.all([
-      this.prisma.employee.findFirst({ where: { id: employeeId, workspaceId, deletedAt: null } }),
-      this.prisma.hrmsOffboardingCase.findFirst({
-        where: { workspaceId, employeeId, status: { notIn: ['COMPLETED', 'WITHDRAWN', 'REJECTED'] } },
-      }),
-      this.prisma.hrmsAsset.findMany({ where: { workspaceId, currentEmployeeId: employeeId, status: 'ASSIGNED' } }),
-      this.prisma.hrmsWorkspaceSettings.findUnique({ where: { workspaceId } }),
-      this.prisma.hrmsOffboardingCase.count({ where: { workspaceId } }),
-    ]);
-
-    if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
-    if (activeCase) {
-      throw new ConflictException({
-        code: 'OFFBOARDING_ALREADY_ACTIVE',
-        message: `An active offboarding case (${activeCase.caseNumber}) already exists for ${emp.fullName}.`,
+    const isSelfService = Boolean(actorEmp?.id && employeeId === actorEmp.id);
+    if (!isSelfService) {
+      const manageAuth = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_OFFBOARDING_MANAGE, {
+        write: true,
+        feature: 'hrms_offboarding',
       });
+      await this.assertEmployeeInScope(actorId, workspaceId, manageAuth.scope, employeeId);
     }
 
     const resigDate = dto.resignationDate ? new Date(dto.resignationDate) : new Date();
@@ -123,14 +212,35 @@ export class HrmsOffboardingService {
     const requestedLwd = dto.requestedLastWorkingDate
       ? new Date(dto.requestedLastWorkingDate)
       : new Date(resigDate.getTime() + noticeDays * 86_400_000);
-    const retentionMonths = settings?.employeeRetentionMonths ?? 84;
-    const retentionUntil = new Date(requestedLwd);
-    retentionUntil.setUTCMonth(retentionUntil.getUTCMonth() + retentionMonths);
-
-    const caseNumber = `EXT-${new Date().getUTCFullYear()}-${String(count + 1).padStart(4, '0')}`;
     const submit = dto.submitForApproval !== false;
 
-    const created = await this.prisma.$transaction(async (tx) => {
+    return this.runInTransaction(async (tx) => {
+      await this.acquireOffboardingLock(tx, 'hrms_offboard_emp', `${workspaceId}:${employeeId}`);
+
+      const [emp, activeCase, assignedAssets, settings, count] = await Promise.all([
+        tx.employee.findFirst({ where: { id: employeeId, workspaceId, deletedAt: null } }),
+        tx.hrmsOffboardingCase.findFirst({
+          where: { workspaceId, employeeId, status: { notIn: ['COMPLETED', 'WITHDRAWN', 'REJECTED'] } },
+        }),
+        tx.hrmsAsset.findMany({ where: { workspaceId, currentEmployeeId: employeeId, status: 'ASSIGNED' } }),
+        tx.hrmsWorkspaceSettings.findUnique({ where: { workspaceId } }),
+        tx.hrmsOffboardingCase.count({ where: { workspaceId } }),
+      ]);
+
+      if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
+      if (activeCase) {
+        throw new ConflictException({
+          code: 'OFFBOARDING_ALREADY_ACTIVE',
+          message: `An active offboarding case (${activeCase.caseNumber}) already exists for ${emp.fullName}.`,
+        });
+      }
+
+      const retentionMonths = settings?.employeeRetentionMonths ?? 84;
+      const retentionUntil = new Date(requestedLwd);
+      retentionUntil.setUTCMonth(retentionUntil.getUTCMonth() + retentionMonths);
+
+      const caseNumber = `EXT-${new Date().getUTCFullYear()}-${String(count + 1).padStart(4, '0')}`;
+
       const offCase = await tx.hrmsOffboardingCase.create({
         data: {
           workspaceId,
@@ -174,123 +284,359 @@ export class HrmsOffboardingService {
         });
       }
 
+      if (submit && this.approvalEngine) {
+        const linked = await submitLinkedApprovalInTx(
+          this.approvalEngine as any,
+          actorId,
+          {
+            workspaceId,
+            checkpoint: 'STATUS',
+            checkpointKey: `offboarding:${offCase.id}`,
+            module: 'HRMS',
+            entityType: 'HRMS_OFFBOARDING',
+            entityId: offCase.id,
+            departmentId: emp.departmentId || null,
+            title: `Exit / Separation ${offCase.caseNumber}: ${emp.fullName} (LWD ${requestedLwd.toISOString().slice(0, 10)})`,
+            remarks: dto.reasonDetails || null,
+            idempotencyKey: `hrms_offboard:${offCase.id}`,
+            pendingChange: { type: 'HRMS_WORKFORCE', entityType: 'HRMS_OFFBOARDING', entityId: offCase.id },
+            skipReadiness: true,
+          },
+          tx,
+        );
+        if (linked.request?.id) {
+          await tx.hrmsOffboardingCase.update({
+            where: { id: offCase.id },
+            data: { approvalRequestId: linked.request.id },
+          });
+        }
+      }
+
+      await this.logAuditInTx(tx, {
+        workspaceId,
+        actorId,
+        employeeId: emp.id,
+        category: 'OFFBOARDING',
+        action: 'OFFBOARDING_INITIATED',
+        resourceType: 'HrmsOffboardingCase',
+        resourceId: offCase.id,
+        summary: `Initiated offboarding ${caseNumber} (${dto.separationType || 'RESIGNATION'}) for ${emp.fullName} with ${assignedAssets.length} asset recovery check(s)`,
+        metadata: {
+          reviewHash: computeOffboardingReviewHash({
+            workspaceId: offCase.workspaceId,
+            caseId: offCase.id,
+            employeeId: offCase.employeeId,
+            separationType: offCase.separationType,
+            requestedLastWorkingDate: offCase.requestedLastWorkingDate,
+            noticePeriodDays: offCase.noticePeriodDays,
+          }),
+        },
+      });
+
       return tx.hrmsOffboardingCase.findUnique({
         where: { id: offCase.id },
         include: { clearanceItems: true, employee: { select: { id: true, employeeCode: true, fullName: true } } },
       });
     });
-
-    if (submit && created && this.approvalEngine) {
-      try {
-        const req = await this.approvalEngine.submit(actorId, {
-          workspaceId,
-          checkpoint: 'STATUS',
-          checkpointKey: `offboarding:${created.id}`,
-          module: 'HRMS',
-          entityType: 'HRMS_OFFBOARDING',
-          entityId: created.id,
-          departmentId: emp.departmentId || null,
-          title: `Exit / Separation ${created.caseNumber}: ${emp.fullName} (LWD ${requestedLwd.toISOString().slice(0, 10)})`,
-          remarks: dto.reasonDetails || null,
-          idempotencyKey: `hrms_offboard:${created.id}`,
-          pendingChange: { type: 'HRMS_WORKFORCE', entityType: 'HRMS_OFFBOARDING', entityId: created.id },
-          skipReadiness: true,
-        });
-        if (req?.id) {
-          await this.prisma.hrmsOffboardingCase.update({
-            where: { id: created.id },
-            data: { approvalRequestId: req.id },
-          });
-        }
-      } catch {
-        // Direct approval remains available
-      }
-    }
-
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      employeeId: emp.id,
-      category: 'OFFBOARDING',
-      action: 'OFFBOARDING_INITIATED',
-      resourceType: 'HrmsOffboardingCase',
-      resourceId: created?.id,
-      summary: `Initiated offboarding ${caseNumber} (${dto.separationType || 'RESIGNATION'}) for ${emp.fullName} with ${assignedAssets.length} asset recovery check(s)`,
-    });
-    return created;
   }
 
   async decideExit(actorId: string, workspaceId: string, caseId: string, dto: ApproveOffboardingDto) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_OFFBOARDING_MANAGE, {
-      write: true,
-      feature: 'hrms_offboarding',
-    });
-    const offCase = await this.prisma.hrmsOffboardingCase.findFirst({
+    const decision = dto.decision as OffboardingDecision;
+    const preCase = await this.prisma.hrmsOffboardingCase.findFirst({
       where: { id: caseId, workspaceId },
       include: { employee: { select: { id: true, fullName: true, userId: true } } },
     });
-    if (!offCase) throw new NotFoundException({ code: 'OFFBOARDING_NOT_FOUND', message: 'Offboarding case not found.' });
+    if (!preCase) throw new NotFoundException({ code: 'OFFBOARDING_NOT_FOUND', message: 'Offboarding case not found.' });
 
-    const nextStatus =
-      dto.decision === 'APPROVE'
-        ? 'CLEARANCE_IN_PROGRESS'
-        : dto.decision === 'REJECT'
-          ? 'REJECTED'
-          : 'WITHDRAWN';
-    const approvedLwd = dto.approvedLastWorkingDate
-      ? new Date(dto.approvedLastWorkingDate)
-      : offCase.requestedLastWorkingDate;
+    const isInitiatorOrSelf = preCase.initiatedById === actorId || preCase.employee?.userId === actorId;
+    if (decision === 'WITHDRAW' && isInitiatorOrSelf) {
+      await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_OFFBOARDING_VIEW, {
+        write: true,
+        feature: 'hrms_offboarding',
+        allowSelfServiceWhenRestricted: true,
+      });
+    } else {
+      const auth = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_OFFBOARDING_MANAGE, {
+        write: true,
+        feature: 'hrms_offboarding',
+      });
+      await this.assertEmployeeInScope(actorId, workspaceId, auth.scope, preCase.employeeId);
+    }
 
-    const updated = await this.prisma.hrmsOffboardingCase.update({
-      where: { id: offCase.id },
-      data: {
-        status: nextStatus,
-        approvedLastWorkingDate: dto.decision === 'APPROVE' ? approvedLwd : offCase.approvedLastWorkingDate,
-        noticeBuyoutDays: dto.noticeBuyoutDays ?? offCase.noticeBuyoutDays,
-      },
+    validateOffboardingDecisionTransition(preCase.status, decision);
+
+    if (dto.expectedReviewHash) {
+      const currentHash = computeOffboardingReviewHash({
+        workspaceId: preCase.workspaceId,
+        caseId: preCase.id,
+        employeeId: preCase.employeeId,
+        separationType: preCase.separationType,
+        requestedLastWorkingDate: preCase.requestedLastWorkingDate,
+        noticePeriodDays: preCase.noticePeriodDays,
+      });
+      if (dto.expectedReviewHash.trim() !== currentHash) {
+        throw new ConflictException({
+          code: 'REVIEWED_PAYLOAD_MISMATCH',
+          message: 'Offboarding exit details changed after review. Reload and re-verify before deciding.',
+        });
+      }
+    }
+
+    if (decision === 'APPROVE' || decision === 'REJECT') {
+      assertIndependentRecruitmentOrExitActor({
+        actorId,
+        initiatorIds: [preCase.initiatedById],
+        subjectUserIds: [preCase.employee?.userId],
+        code: 'MAKER_CHECKER_VIOLATION',
+        message: 'Exit initiator or affected employee cannot independently approve or reject this offboarding case.',
+      });
+    }
+
+    let linkedRequestId = preCase.approvalRequestId;
+    if (
+      preCase.approvalRequestId &&
+      ['SUBMITTED', 'PENDING_APPROVAL'].includes(preCase.status) &&
+      (decision === 'APPROVE' || decision === 'REJECT')
+    ) {
+      const linked = await decideLinkedApproval(
+        { prisma: this.prisma, engine: this.approvalEngine },
+        {
+          actorId,
+          workspaceId,
+          approvalRequestId: preCase.approvalRequestId,
+          expectedEntityType: 'HRMS_OFFBOARDING',
+          expectedEntityId: preCase.id,
+          decision: decision === 'APPROVE' ? 'APPROVE' : 'REJECT',
+          comment: dto.comment || null,
+          idempotencyKey: dto.idempotencyKey,
+        },
+      );
+      linkedRequestId = linked.request?.id || preCase.approvalRequestId;
+      if (linked.outcome === 'IN_REVIEW') {
+        const current = await this.prisma.hrmsOffboardingCase.findUniqueOrThrow({ where: { id: preCase.id } });
+        return { ...current, approvalOutcome: 'IN_REVIEW' };
+      }
+    } else if (
+      decision === 'WITHDRAW' &&
+      preCase.approvalRequestId &&
+      ['SUBMITTED', 'PENDING_APPROVAL'].includes(preCase.status) &&
+      this.approvalEngine
+    ) {
+      const req = await this.prisma.approvalRequest.findFirst({
+        where: { id: preCase.approvalRequestId, workspaceId },
+      });
+      if (req && ['IN_PROGRESS', 'PENDING', 'QUEUED', 'CHANGES_REQUESTED'].includes(req.status)) {
+        if (req.requestedById === actorId) {
+          await this.approvalEngine.withdraw(actorId, req.id, dto.comment || 'Offboarding withdrawn by initiator');
+        } else {
+          await this.approvalEngine.cancel(actorId, req.id, dto.comment || 'Offboarding withdrawn by HR administrator');
+        }
+      }
+    }
+
+    return this.reconcileOffboardingDecisionInternal(preCase.id, decision, actorId, {
+      workspaceId,
+      approvalRequestId: linkedRequestId,
+      comment: dto.comment || null,
+      approvedLastWorkingDate: dto.approvedLastWorkingDate,
+      noticeBuyoutDays: dto.noticeBuyoutDays,
+      fromLinkedDecision: Boolean(
+        preCase.approvalRequestId && ['SUBMITTED', 'PENDING_APPROVAL'].includes(preCase.status) && (decision === 'APPROVE' || decision === 'REJECT'),
+      ),
+      expectedReviewHash: dto.expectedReviewHash,
+    });
+  }
+
+  async reconcileOffboardingApproval(
+    caseId: string,
+    outcome: 'APPROVED' | 'REJECTED' | 'CANCELLED',
+    actorId?: string | null,
+    context?: {
+      workspaceId?: string;
+      approvalRequestId?: string | null;
+      comment?: string | null;
+      fromApprovalCallback?: boolean;
+    },
+  ) {
+    const decision: OffboardingDecision = outcome === 'APPROVED' ? 'APPROVE' : outcome === 'REJECTED' ? 'REJECT' : 'WITHDRAW';
+    return this.reconcileOffboardingDecisionInternal(caseId, decision, actorId ?? null, {
+      workspaceId: context?.workspaceId,
+      approvalRequestId: context?.approvalRequestId,
+      comment: context?.comment || null,
+      fromApprovalCallback: context?.fromApprovalCallback ?? true,
+      requiredLinkedOutcome: outcome,
+    });
+  }
+
+  private async reconcileOffboardingDecisionInternal(
+    caseId: string,
+    decision: OffboardingDecision,
+    actorId: string | null,
+    context?: {
+      workspaceId?: string;
+      approvalRequestId?: string | null;
+      comment?: string | null;
+      approvedLastWorkingDate?: string;
+      noticeBuyoutDays?: number;
+      fromApprovalCallback?: boolean;
+      fromLinkedDecision?: boolean;
+      expectedReviewHash?: string;
+      requiredLinkedOutcome?: 'APPROVED' | 'REJECTED' | 'CANCELLED';
+    },
+  ) {
+    const { updated, employeeUserId, employeeFullName } = await this.runInTransaction(async (tx) => {
+      await this.acquireOffboardingLock(tx, 'hrms_offboard_case', caseId);
+      const offCase = await tx.hrmsOffboardingCase.findUnique({
+        where: { id: caseId },
+        include: { employee: { select: { id: true, fullName: true, userId: true } } },
+      });
+      if (!offCase) return { updated: null as any, employeeUserId: null, employeeFullName: '' };
+      if (context?.workspaceId && offCase.workspaceId !== context.workspaceId) {
+        throw new ForbiddenException({
+          code: 'APPROVAL_LINKAGE_MISMATCH',
+          message: 'Offboarding case does not belong to the requested workspace.',
+        });
+      }
+
+      const targetStatus =
+        decision === 'APPROVE' ? 'CLEARANCE_IN_PROGRESS' : decision === 'REJECT' ? 'REJECTED' : 'WITHDRAWN';
+
+      if (
+        context?.fromApprovalCallback &&
+        offCase.status === targetStatus &&
+        (!context.approvalRequestId || offCase.approvalRequestId === context.approvalRequestId)
+      ) {
+        return { updated: offCase, employeeUserId: null, employeeFullName: offCase.employee?.fullName || '' };
+      }
+
+      if (!context?.fromApprovalCallback && actorId && decision !== 'WITHDRAW') {
+        if (typeof (this.access as any)?.lockAndReassertAccess === 'function') {
+          const liveAuth = await (this.access as any).lockAndReassertAccess(
+            tx,
+            actorId,
+            offCase.workspaceId,
+            PermissionKey.HRMS_OFFBOARDING_MANAGE,
+            { write: true, feature: 'hrms_offboarding' },
+          );
+          await this.assertEmployeeInScope(actorId, offCase.workspaceId, liveAuth.scope, offCase.employeeId);
+        }
+        assertIndependentRecruitmentOrExitActor({
+          actorId,
+          initiatorIds: [offCase.initiatedById],
+          subjectUserIds: [offCase.employee?.userId],
+          code: 'MAKER_CHECKER_VIOLATION',
+          message: 'Exit initiator or affected employee cannot independently approve or reject this offboarding case.',
+        });
+      }
+
+      const nextStatus = validateOffboardingDecisionTransition(offCase.status, decision);
+
+      if (context?.expectedReviewHash) {
+        const currentHash = computeOffboardingReviewHash({
+          workspaceId: offCase.workspaceId,
+          caseId: offCase.id,
+          employeeId: offCase.employeeId,
+          separationType: offCase.separationType,
+          requestedLastWorkingDate: offCase.requestedLastWorkingDate,
+          noticePeriodDays: offCase.noticePeriodDays,
+        });
+        if (context.expectedReviewHash.trim() !== currentHash) {
+          throw new ConflictException({
+            code: 'REVIEWED_PAYLOAD_MISMATCH',
+            message: 'Offboarding exit details changed after review. Reload before committing.',
+          });
+        }
+      }
+
+      if (context?.fromApprovalCallback || context?.fromLinkedDecision) {
+        const linkedReqId = context.approvalRequestId || offCase.approvalRequestId;
+        const linkedReq = linkedReqId
+          ? await tx.approvalRequest.findFirst({ where: { id: linkedReqId, workspaceId: offCase.workspaceId } })
+          : null;
+        const expectedOutcome =
+          context.requiredLinkedOutcome || (decision === 'APPROVE' ? 'APPROVED' : decision === 'REJECT' ? 'REJECTED' : 'CANCELLED');
+        assertAuthoritativeLinkedApproval(linkedReq, {
+          workspaceId: offCase.workspaceId,
+          entityType: 'HRMS_OFFBOARDING',
+          entityId: offCase.id,
+          expectedRequestId: offCase.approvalRequestId,
+          requiredTerminalOutcome: expectedOutcome,
+        });
+      }
+
+      const approvedLwd = context?.approvedLastWorkingDate
+        ? new Date(context.approvedLastWorkingDate)
+        : offCase.requestedLastWorkingDate;
+
+      const claim = await tx.hrmsOffboardingCase.updateMany({
+        where: { id: offCase.id, workspaceId: offCase.workspaceId, status: offCase.status },
+        data: {
+          status: nextStatus,
+          approvedLastWorkingDate: decision === 'APPROVE' ? approvedLwd : offCase.approvedLastWorkingDate,
+          noticeBuyoutDays: context?.noticeBuyoutDays ?? offCase.noticeBuyoutDays,
+        },
+      });
+      if (claim.count === 0) {
+        throw new ConflictException({
+          code: 'OFFBOARDING_CONCURRENT_CONFLICT',
+          message: 'Offboarding case was modified concurrently. Reload and try again.',
+        });
+      }
+      const next = await tx.hrmsOffboardingCase.findUniqueOrThrow({ where: { id: offCase.id } });
+
+      await this.logAuditInTx(tx, {
+        workspaceId: offCase.workspaceId,
+        actorId,
+        employeeId: offCase.employeeId,
+        category: 'OFFBOARDING',
+        action: `OFFBOARDING_${decision}`,
+        resourceType: 'HrmsOffboardingCase',
+        resourceId: offCase.id,
+        summary: `Offboarding ${offCase.caseNumber} marked ${nextStatus}`,
+        metadata: context?.comment ? { comment: context.comment } : undefined,
+      });
+
+      await this.recordOutboxInTx(tx, {
+        eventId: deterministicHrEventId(
+          'OFFBOARDING_DECIDED',
+          offCase.workspaceId,
+          offCase.id,
+          `${nextStatus}:${offCase.approvalRequestId || 'direct'}`,
+        ),
+        workspaceId: offCase.workspaceId,
+        eventType: 'hrms.offboarding.decided',
+        aggregateType: 'HrmsOffboardingCase',
+        aggregateId: offCase.id,
+        actorId,
+        data: { status: nextStatus, caseNumber: offCase.caseNumber },
+      });
+
+      return {
+        updated: next,
+        employeeUserId: offCase.employee?.userId || null,
+        employeeFullName: offCase.employee?.fullName || 'Employee',
+      };
     });
 
-    if (this.notifications && offCase.employee.userId) {
+    if (updated && this.notifications && employeeUserId) {
       await this.notifications
         .dispatch({
           eventKey: 'hrms.offboarding.updated',
-          workspaceId,
-          actorId,
+          workspaceId: updated.workspaceId,
+          actorId: actorId || undefined,
           resourceType: 'HrmsOffboardingCase',
-          resourceId: offCase.id,
-          targetUserId: offCase.employee.userId,
+          resourceId: updated.id,
+          targetUserId: employeeUserId,
           variables: {
-            employee_name: offCase.employee.fullName,
-            case_number: offCase.caseNumber,
-            offboarding_status: nextStatus,
+            employee_name: employeeFullName,
+            case_number: updated.caseNumber,
+            offboarding_status: updated.status,
           },
         })
         .catch(() => null);
     }
 
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      employeeId: offCase.employeeId,
-      category: 'OFFBOARDING',
-      action: `OFFBOARDING_${dto.decision}`,
-      resourceType: 'HrmsOffboardingCase',
-      resourceId: offCase.id,
-      summary: `Offboarding ${offCase.caseNumber} marked ${nextStatus}`,
-    });
     return updated;
-  }
-
-  async reconcileOffboardingApproval(caseId: string, outcome: 'APPROVED' | 'REJECTED' | 'CANCELLED') {
-    const offCase = await this.prisma.hrmsOffboardingCase.findUnique({ where: { id: caseId } });
-    if (!offCase) return;
-    await this.prisma.hrmsOffboardingCase.update({
-      where: { id: caseId },
-      data: {
-        status: outcome === 'APPROVED' ? 'CLEARANCE_IN_PROGRESS' : outcome === 'REJECTED' ? 'REJECTED' : 'WITHDRAWN',
-        approvedLastWorkingDate: outcome === 'APPROVED' ? offCase.requestedLastWorkingDate : offCase.approvedLastWorkingDate,
-      },
-    });
   }
 
   async updateClearanceItem(actorId: string, workspaceId: string, itemId: string, dto: UpdateClearanceItemDto) {
@@ -443,7 +789,7 @@ export class HrmsOffboardingService {
    * and preserves historical records per configured employee retention months.
    */
   async revokeAccessAndCompleteExit(actorId: string, workspaceId: string, caseId: string) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_OFFBOARDING_MANAGE, {
+    const auth = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_OFFBOARDING_MANAGE, {
       write: true,
       feature: 'hrms_offboarding',
     });
@@ -452,6 +798,8 @@ export class HrmsOffboardingService {
       include: { employee: true, clearanceItems: true },
     });
     if (!offCase) throw new NotFoundException({ code: 'OFFBOARDING_NOT_FOUND', message: 'Offboarding case not found.' });
+    await this.assertEmployeeInScope(actorId, workspaceId, auth.scope, offCase.employeeId);
+    assertOffboardingEligibleForRevocation(offCase.status);
 
     const pendingAssets = offCase.clearanceItems.filter(
       (i) => i.linkedAssetId && i.status !== 'CLEARED' && i.status !== 'WAIVED',
@@ -490,7 +838,49 @@ export class HrmsOffboardingService {
     const nextEmpStatus = offCase.separationType === 'TERMINATION' || offCase.separationType === 'ABSCONDING' ? 'TERMINATED' : 'RESIGNED';
     const exitDate = offCase.approvedLastWorkingDate || offCase.requestedLastWorkingDate;
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    return this.runInTransaction(async (tx) => {
+      await this.acquireOffboardingLock(tx, 'hrms_offboard_case', offCase.id);
+
+      const liveCase =
+        typeof (tx as any).hrmsOffboardingCase?.findFirst === 'function'
+          ? await tx.hrmsOffboardingCase.findFirst({
+              where: { id: offCase.id, workspaceId },
+              include: { employee: true, clearanceItems: true },
+            })
+          : offCase;
+      if (!liveCase) throw new NotFoundException({ code: 'OFFBOARDING_NOT_FOUND', message: 'Offboarding case not found.' });
+      assertOffboardingEligibleForRevocation(liveCase.status);
+
+      let completedCase: any;
+      if (typeof (tx as any).hrmsOffboardingCase?.updateMany === 'function') {
+        const claim = await tx.hrmsOffboardingCase.updateMany({
+          where: {
+            id: offCase.id,
+            workspaceId,
+            ...(liveCase.status ? { status: { in: ['CLEARANCE_IN_PROGRESS', 'READY_FOR_FNF', 'NOTICE_PERIOD'] } } : {}),
+          },
+          data: {
+            accessRevokedAt: new Date(),
+            status: 'COMPLETED',
+          },
+        });
+        if (claim.count === 0) {
+          throw new ConflictException({
+            code: 'OFFBOARDING_ALREADY_COMPLETED',
+            message: 'Offboarding access revocation and completion have already been executed.',
+          });
+        }
+        completedCase = await tx.hrmsOffboardingCase.findUniqueOrThrow({ where: { id: offCase.id } });
+      } else {
+        completedCase = await tx.hrmsOffboardingCase.update({
+          where: { id: offCase.id },
+          data: {
+            accessRevokedAt: new Date(),
+            status: 'COMPLETED',
+          },
+        });
+      }
+
       if (offCase.employee.userId) {
         await tx.workspaceMembership.updateMany({
           where: { workspaceId, userId: offCase.employee.userId, status: { not: 'DEACTIVATED' } },
@@ -505,7 +895,7 @@ export class HrmsOffboardingService {
           exitReason: offCase.reasonDetails || offCase.reasonCategory || offCase.separationType,
         },
       });
-      // Synchronize future schedules/requests after exitDate while preserving historical attendance/leave records
+      // Synchronize future schedules/requests after exitDate while preserving historical attendance/leave/payroll/loan records
       await tx.hrmsShiftRosterEntry.updateMany({
         where: { workspaceId, employeeId: offCase.employeeId, date: { gt: exitDate }, status: { in: ['SCHEDULED', 'REMOTE'] } },
         data: { status: 'OFF', notes: `Employee offboarded (${nextEmpStatus})`, updatedById: actorId },
@@ -535,33 +925,37 @@ export class HrmsOffboardingService {
           actorId,
         },
       });
-      return tx.hrmsOffboardingCase.update({
-        where: { id: offCase.id },
-        data: {
-          accessRevokedAt: new Date(),
-          status: 'COMPLETED',
-        },
-      });
-    });
 
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      employeeId: offCase.employeeId,
-      category: 'OFFBOARDING',
-      action: 'OFFBOARDING_COMPLETED_ACCESS_REVOKED',
-      resourceType: 'HrmsOffboardingCase',
-      resourceId: offCase.id,
-      summary: `Revoked workspace access and completed offboarding ${offCase.caseNumber} (${nextEmpStatus})`,
+      await this.logAuditInTx(tx, {
+        workspaceId,
+        actorId,
+        employeeId: offCase.employeeId,
+        category: 'OFFBOARDING',
+        action: 'OFFBOARDING_COMPLETED_ACCESS_REVOKED',
+        resourceType: 'HrmsOffboardingCase',
+        resourceId: offCase.id,
+        summary: `Revoked workspace access and completed offboarding ${offCase.caseNumber} (${nextEmpStatus})`,
+      });
+
+      await this.recordOutboxInTx(tx, {
+        eventId: deterministicHrEventId('OFFBOARDING_COMPLETED', workspaceId, offCase.id, 'COMPLETED'),
+        workspaceId,
+        eventType: 'hrms.offboarding.completed',
+        aggregateType: 'HrmsOffboardingCase',
+        aggregateId: offCase.id,
+        actorId,
+        data: { employeeId: offCase.employeeId, status: nextEmpStatus },
+      });
+
+      return completedCase;
     });
-    return updated;
   }
 
   /**
    * Integrates with Payroll Part 03 to create a FULL_AND_FINAL payroll run for the exiting employee.
    */
   async initiateFullAndFinalPayroll(actorId: string, workspaceId: string, caseId: string, dto: InitiateOffboardingFnfDto) {
-    await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_OFFBOARDING_MANAGE, {
+    const auth = await this.access.assertAccess(actorId, workspaceId, PermissionKey.HRMS_OFFBOARDING_MANAGE, {
       write: true,
       feature: 'hrms_offboarding',
     });
@@ -573,6 +967,14 @@ export class HrmsOffboardingService {
       include: { employee: { select: { id: true, fullName: true, employeeCode: true } } },
     });
     if (!offCase) throw new NotFoundException({ code: 'OFFBOARDING_NOT_FOUND', message: 'Offboarding case not found.' });
+    await this.assertEmployeeInScope(actorId, workspaceId, auth.scope, offCase.employeeId);
+
+    if (!['CLEARANCE_IN_PROGRESS', 'READY_FOR_FNF', 'NOTICE_PERIOD', 'COMPLETED'].includes(offCase.status)) {
+      throw new ConflictException({
+        code: 'OFFBOARDING_NOT_APPROVED_FOR_EXIT',
+        message: `Full & Final payroll cannot be initiated while offboarding case is in status ${offCase.status}.`,
+      });
+    }
     if (offCase.fnfPayrollRunId) {
       return { alreadyLinked: true, payrollRunId: offCase.fnfPayrollRunId };
     }
@@ -584,8 +986,8 @@ export class HrmsOffboardingService {
       notes: dto.notes || `Full & Final settlement linked to offboarding ${offCase.caseNumber} (${offCase.employee.fullName})`,
     } as any);
 
-    await this.prisma.hrmsOffboardingCase.update({
-      where: { id: offCase.id },
+    await this.prisma.hrmsOffboardingCase.updateMany({
+      where: { id: offCase.id, workspaceId, fnfPayrollRunId: null },
       data: { fnfPayrollRunId: run.id },
     });
 

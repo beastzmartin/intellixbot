@@ -109,7 +109,7 @@ describe('Voice routing: capabilities, languages, settings', () => {
   });
 
   it('maps priority languages; Hinglish stays code-switched (auto)', () => {
-    expect(VOICE_LANGUAGES.map((l) => l.code)).toEqual(['auto', 'en', 'hi', 'hinglish', 'as']);
+    expect(VOICE_LANGUAGES.map((l) => l.code)).toEqual(['auto', 'en', 'hi', 'bn', 'hinglish', 'as']);
     expect(whisperLanguage('hinglish')).toBeUndefined();
     expect(whisperLanguage('as')).toBe('as');
     expect(whisperLanguage('hi')).toBe('hi');

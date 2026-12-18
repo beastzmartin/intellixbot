@@ -179,15 +179,30 @@ export interface AccessConfig {
 
 export const ACTIVATION_METHODS = ['DIRECT', 'WHATSAPP', 'EMAIL', 'PASSWORD_SETUP', 'LINK', 'NONE'] as const;
 
-export const memberTypeForRole = (roleKey: string | null | undefined): string | null =>
-  ({
+export const memberTypeForRole = (
+  roleKey: string | null | undefined,
+  isSystemRole = true,
+): string | null => {
+  const normalized = (roleKey || '').trim().toUpperCase();
+  const mapped: Record<string, string> = {
+    OWNER: 'OWNER',
     ADMIN: 'ADMIN',
     MANAGER: 'MANAGER',
     DEPARTMENT_HEAD: 'MANAGER',
     PROJECT_MANAGER: 'MANAGER',
+    REPORTING_MANAGER: 'MANAGER',
+    HR_ADMIN: 'EMPLOYEE',
     HR_MANAGER: 'EMPLOYEE',
+    HR_EXECUTIVE: 'EMPLOYEE',
+    PAYROLL_MANAGER: 'EMPLOYEE',
     MEMBER: 'EMPLOYEE',
     VIEWER: 'VIEWER',
     GUEST: 'GUEST',
     PROJECT_COLLABORATOR: 'PROJECT_COLLABORATOR',
-  })[(roleKey || '').toUpperCase()] || null;
+    CLIENT: 'CLIENT',
+    EXTERNAL_CLIENT: 'EXTERNAL_CLIENT',
+    CLIENT_EXTERNAL: 'CLIENT_EXTERNAL',
+  };
+  if (mapped[normalized]) return mapped[normalized];
+  return isSystemRole ? null : 'EMPLOYEE';
+};

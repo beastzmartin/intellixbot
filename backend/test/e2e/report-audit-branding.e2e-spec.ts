@@ -306,6 +306,8 @@ describe('Reports Dynamic Branding, Summary Counters, Security & Performance (Po
   beforeEach(async () => {
     token = owner;
     await prisma.generatedReport.deleteMany({});
+    await prisma.approvalAuditLog.deleteMany({});
+    await prisma.approvalDecision.deleteMany({});
     await prisma.approvalRequest.deleteMany({});
     await prisma.task.deleteMany({});
     await prisma.systemSetting.deleteMany({ where: { key: { startsWith: 'branding.' } } });

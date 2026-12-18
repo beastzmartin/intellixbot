@@ -113,6 +113,8 @@ export class AiControlHooksService implements AiControlHooks {
         (m) =>
           this.catalog.isUsable(m, kind) &&
           overrides.get(m.id)?.enabled !== false &&
+          // Price-ranked profiles never pick a model whose price is unknown
+          !this.catalog.isPriceUnknown(m) &&
           withinCeiling(r, Number(m.promptPrice) || 0, Number(m.completionPrice) || 0),
       );
       const tiered = rows.filter((m) => overrides.get(m.id)?.tier === r.profile);
@@ -127,6 +129,10 @@ export class AiControlHooksService implements AiControlHooks {
         .slice(0, 3)
         .map((m) => m.id);
     }
+    const latencyByModel =
+      r.selectionStrategy === 'LATENCY_FIRST'
+        ? await this.store.recentModelLatency()
+        : undefined;
     return {
       primaryModel: r.primaryModel,
       fallbackModels: r.fallbackModels,
@@ -141,6 +147,10 @@ export class AiControlHooksService implements AiControlHooks {
       reasoningEffort: r.reasoningEffort,
       timeoutMs: r.timeoutMs,
       maxRetries: r.maxRetries,
+      routingStrategy: r.routingStrategy,
+      selectionStrategy: r.selectionStrategy,
+      latencyByModel,
+      crossProviderFallback: r.crossProviderFallback,
     };
   }
 
@@ -216,6 +226,7 @@ export class AiControlHooksService implements AiControlHooks {
     if (l.metric === 'COST_USD' || l.metric === 'CHARGE_USD')
       return Number(input.estimatedCostNanos);
     if (l.metric === 'AUDIO_MINUTES') return Math.ceil(input.estimatedAudioSeconds);
+    if (l.metric === 'SPEECH_CHARS') return Math.max(0, Math.ceil(input.estimatedSpeechChars ?? 0));
     return 0; // tokens are only known afterwards: the limit refuses once it has been used up
   }
 
@@ -236,7 +247,7 @@ export class AiControlHooksService implements AiControlHooks {
       l.metric === 'REQUESTS'
         ? Prisma.sql`COUNT(*)`
         : l.metric === 'COST_USD'
-          ? Prisma.sql`COALESCE(SUM(CASE WHEN status = 'PENDING' THEN GREATEST(cost_nanos, estimated_cost_nanos) ELSE cost_nanos END), 0)`
+          ? Prisma.sql`COALESCE(SUM(CASE WHEN status = 'PENDING' THEN GREATEST(cost_nanos + uncertain_cost_nanos, estimated_cost_nanos) ELSE cost_nanos + uncertain_cost_nanos END), 0)`
           : l.metric === 'CHARGE_USD'
             ? // Finished requests count what was charged; running ones their estimate
               Prisma.sql`COALESCE(SUM(CASE WHEN status = 'PENDING' THEN GREATEST(cost_nanos, estimated_cost_nanos) ELSE COALESCE(charged_nanos, 0) END), 0)`
@@ -246,7 +257,9 @@ export class AiControlHooksService implements AiControlHooks {
                 ? Prisma.sql`COALESCE(SUM(prompt_tokens), 0)`
                 : l.metric === 'OUTPUT_TOKENS'
                   ? Prisma.sql`COALESCE(SUM(completion_tokens), 0)`
-                  : Prisma.sql`COALESCE(SUM(audio_seconds), 0)`;
+                  : l.metric === 'SPEECH_CHARS'
+                    ? Prisma.sql`COALESCE(SUM(CASE WHEN status = 'PENDING' THEN input_chars ELSE speech_chars END), 0)`
+                    : Prisma.sql`COALESCE(SUM(audio_seconds), 0)`;
     const rows = await db.$queryRaw<Array<{ v: unknown }>>`
       SELECT (${expr})::float8 AS v FROM ai_requests
       WHERE workspace_id = ${workspaceId} AND created_at >= ${since}
@@ -270,11 +283,34 @@ export class AiControlHooksService implements AiControlHooks {
           status: true,
           errorCode: true,
           keySource: true,
+          transportProvider: true,
         },
       });
       if (req?.workspaceId && req.userId)
         await this.evaluateAlerts(req.workspaceId, req.userId, req.feature);
-      if (req?.keySource === 'PLATFORM') await this.providerHealth(req.status, req.errorCode);
+      if (req?.keySource === 'PLATFORM') {
+        await this.providerHealth(
+          req.status,
+          req.errorCode,
+          req.transportProvider === 'GROQ' ? 'GROQ' : 'OPENROUTER',
+        );
+      } else if (req?.keySource === 'WORKSPACE' && req.workspaceId) {
+        const p = req.transportProvider === 'GROQ' ? 'groq' : 'openrouter';
+        const dedupeKey = `key:ws:${req.workspaceId}:${p}`;
+        if (req.status === 'SUCCESS') {
+          await this.alerts.resolve(dedupeKey);
+        } else if (req.status === 'FAILED' && req.errorCode === 'AI_KEY_INVALID') {
+          const label = p === 'groq' ? 'Groq' : 'OpenRouter';
+          await this.alerts.raise({
+            kind: 'KEY_PROBLEM',
+            severity: 'WARNING',
+            workspaceId: req.workspaceId,
+            dedupeKey,
+            message: `${label} rejected this workspace's BYOK key on a live request.`,
+            data: { provider: p.toUpperCase() },
+          });
+        }
+      }
     } catch (err) {
       this.logger.warn(`AI alerts evaluation failed: ${(err as Error).message}`);
     }
@@ -287,11 +323,24 @@ export class AiControlHooksService implements AiControlHooks {
    * Live requests on the platform key report problems as they happen, without waiting for upkeep: a rejected key,
    * exhausted OpenRouter credit, and outages (many failures in 15 minutes). A success clears key and outage alerts.
    */
-  async providerHealth(status: string, errorCode: string | null) {
+  async providerHealth(
+    status: string,
+    errorCode: string | null,
+    provider: 'OPENROUTER' | 'GROQ' = 'OPENROUTER',
+  ) {
+    const isGroq = provider === 'GROQ';
+    const label = isGroq ? 'Groq' : 'OpenRouter';
+    const keyDedupe = isGroq ? 'key:platform:groq' : 'key:platform';
+    const creditsDedupe = isGroq ? 'provider-credits:groq' : 'provider-credits';
+    const failuresDedupe = isGroq ? 'provider-failures:groq' : 'provider-failures';
+    const rateDedupe = `rate-limit:${provider.toLowerCase()}`;
     if (status === 'SUCCESS') {
-      for (const key of [...this.openProviderAlerts]) {
-        await this.alerts.resolve(key);
-        this.openProviderAlerts.delete(key);
+      for (const key of [keyDedupe, failuresDedupe, rateDedupe]) {
+        if (this.openProviderAlerts.has(key) || (!isGroq && this.openProviderAlerts.has('key:'))) {
+          await this.alerts.resolve(key === 'key:platform' ? 'key:' : key);
+          this.openProviderAlerts.delete(key);
+          if (!isGroq && key === 'key:platform') this.openProviderAlerts.delete('key:');
+        }
       }
       return;
     }
@@ -300,23 +349,43 @@ export class AiControlHooksService implements AiControlHooks {
       await this.alerts.raise({
         kind: 'KEY_PROBLEM',
         severity: 'CRITICAL',
-        dedupeKey: 'key:platform',
-        message:
-          'OpenRouter rejected the platform key on a live request. AI requests on the platform key fail until it is replaced.',
+        dedupeKey: keyDedupe,
+        message: `${label} rejected the platform key on a live request. AI requests on the platform key fail until it is replaced.`,
+        data: { provider },
       });
-      this.openProviderAlerts.add('key:');
+      this.openProviderAlerts.add(isGroq ? keyDedupe : 'key:');
       return;
     }
     if (errorCode === 'AI_PROVIDER_CREDITS') {
       await this.alerts.raise({
         kind: 'PROVIDER_LOW_CREDITS',
         severity: 'CRITICAL',
-        dedupeKey: 'provider-credits',
-        message:
-          'OpenRouter refused a request because the account has no credit left. Add credit or raise the key limit.',
-        data: { limitRemainingUsd: 0 },
+        dedupeKey: creditsDedupe,
+        message: `${label} refused a request because the account has no credit left. Add credit or raise the key limit.`,
+        data: { limitRemainingUsd: 0, provider },
       });
       return;
+    }
+    if (errorCode === 'AI_PROVIDER_RATE_LIMITED') {
+      const rlSince = new Date(Date.now() - 15 * 60_000);
+      const rlCount = await this.prisma.aiRequest.count({
+        where: {
+          keySource: 'PLATFORM',
+          transportProvider: provider,
+          createdAt: { gte: rlSince },
+          errorCode: 'AI_PROVIDER_RATE_LIMITED',
+        },
+      });
+      if (rlCount >= 3) {
+        await this.alerts.raise({
+          kind: 'RATE_LIMITED',
+          severity: 'WARNING',
+          dedupeKey: rateDedupe,
+          message: `${label} rate-limited ${rlCount} platform requests in the last 15 minutes.`,
+          data: { provider, count: rlCount },
+        });
+        this.openProviderAlerts.add(rateDedupe);
+      }
     }
     if (!OUTAGE_CODES.has(errorCode)) return;
     const cfg = await this.store.config();
@@ -325,6 +394,7 @@ export class AiControlHooksService implements AiControlHooks {
       by: ['status'],
       where: {
         keySource: 'PLATFORM',
+        ...(isGroq ? { transportProvider: 'GROQ' } : {}),
         createdAt: { gte: since },
         status: { in: ['SUCCESS', 'FAILED'] },
       },
@@ -336,11 +406,13 @@ export class AiControlHooksService implements AiControlHooks {
       await this.alerts.raise({
         kind: 'PROVIDER_FAILURES',
         severity: 'CRITICAL',
-        dedupeKey: 'provider-failures',
-        message: `${failed} of ${failed + ok} AI requests on the platform key failed in the last 15 minutes (last error ${errorCode}).`,
-        data: { failed, succeeded: ok, lastError: errorCode },
+        dedupeKey: failuresDedupe,
+        message: isGroq
+          ? `${failed} of ${failed + ok} Groq AI requests on the platform key failed in the last 15 minutes (last error ${errorCode}).`
+          : `${failed} of ${failed + ok} AI requests on the platform key failed in the last 15 minutes (last error ${errorCode}).`,
+        data: { failed, succeeded: ok, lastError: errorCode, provider },
       });
-      this.openProviderAlerts.add('provider-failures');
+      this.openProviderAlerts.add(failuresDedupe);
     }
   }
 

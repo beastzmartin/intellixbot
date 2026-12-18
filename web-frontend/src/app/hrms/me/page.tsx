@@ -26,6 +26,7 @@ import {
 import { EmployeeCodeTag, EmployeeStatusBadge, HrmsShell } from '@/components/hrms/HrmsShell';
 import { LifecycleStatusBadge, SectionTabBar } from '@/components/hrms/LifecycleSubNav';
 import { NativeModalDialog } from '@/components/hrms/PayrollSubNav';
+import { ExpenseReceiptAiPanel } from '@/components/hrms/ExpenseReceiptAiPanel';
 import { hrmsApi } from '@/lib/api/hrms.api';
 import { hrmsLifecycleApi } from '@/lib/api/hrms-lifecycle.api';
 import { hrmsPart05Api } from '@/lib/api/hrms-part05.api';
@@ -35,7 +36,7 @@ import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 type EssTab = 'overview' | 'profile' | 'time' | 'pay' | 'support';
 
 export default function HrmsSelfServicePortalPage() {
-  const { activeWorkspaceId: wsId } = useWorkspace();
+  const { activeWorkspaceId: wsId, hasPermission } = useWorkspace();
   const [tab, setTab] = useState<EssTab>('overview');
   const [revealSalary, setRevealSalary] = useState(false);
   const [portal, setPortal] = useState<any>(null);
@@ -102,6 +103,9 @@ export default function HrmsSelfServicePortalPage() {
     expenseDate: new Date().toISOString().slice(0, 10),
     notes: '',
   });
+  const [expenseReceiptFile, setExpenseReceiptFile] = useState<File | null>(null);
+  const [expenseAiExtracted, setExpenseAiExtracted] = useState(false);
+  const [expenseAiVerified, setExpenseAiVerified] = useState(false);
 
   const [showTicketModal, setShowTicketModal] = useState(false);
   const [ticketForm, setTicketForm] = useState({
@@ -291,17 +295,28 @@ export default function HrmsSelfServicePortalPage() {
   const handleSubmitExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!wsId) return;
+    if (expenseAiExtracted && !expenseAiVerified) {
+      setError('Review and confirm the AI-extracted receipt fields before submitting.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await hrmsPayrollApi.createExpenseClaim(wsId, {
-        categoryId: expenseForm.categoryId || expenseCats[0]?.id,
-        title: expenseForm.title,
-        amount: Number(expenseForm.amount || 0),
-        expenseDate: expenseForm.expenseDate,
-        notes: expenseForm.notes,
-      });
+      await hrmsPayrollApi.createExpenseClaim(
+        wsId,
+        {
+          categoryId: expenseForm.categoryId || expenseCats[0]?.id,
+          title: expenseForm.title,
+          amount: Number(expenseForm.amount || 0),
+          expenseDate: expenseForm.expenseDate,
+          notes: expenseForm.notes,
+        },
+        expenseReceiptFile,
+      );
       setShowExpenseModal(false);
+      setExpenseReceiptFile(null);
+      setExpenseAiExtracted(false);
+      setExpenseAiVerified(false);
       setExpenseForm({ categoryId: '', title: '', amount: '', expenseDate: new Date().toISOString().slice(0, 10), notes: '' });
       setNotice('Expense claim submitted for approval.');
       await loadPortal();
@@ -1047,6 +1062,7 @@ export default function HrmsSelfServicePortalPage() {
                       <thead className="border-b border-border text-muted-foreground">
                         <tr>
                           <th className="pb-2 font-medium">Period</th>
+                          <th className="pb-2 font-medium">Run</th>
                           <th className="pb-2 font-medium">Payslip #</th>
                           <th className="pb-2 font-medium">Net pay</th>
                           <th className="pb-2 text-right font-medium">PDF</th>
@@ -1056,6 +1072,19 @@ export default function HrmsSelfServicePortalPage() {
                         {(portal.payslips || []).map((ps: any) => (
                           <tr key={ps.id}>
                             <td className="py-2 font-mono tabular-nums">{ps.periodKey}</td>
+                            <td className="py-2">
+                              <span className="font-mono text-[11px]">{ps.runNumber || ps.payrollRun?.runNumber || '—'}</span>
+                              {(ps.runType || ps.payrollRun?.runType) && (
+                                <span className="ml-1 rounded border border-border px-1 py-0.5 text-[10px] text-muted-foreground">
+                                  {String(ps.runType || ps.payrollRun?.runType).replace(/_/g, ' ')}
+                                </span>
+                              )}
+                              {(ps.isReversed || ps.runStatus === 'REVERSED' || ps.payrollRun?.status === 'REVERSED') && (
+                                <span className="ml-1 rounded bg-destructive/10 px-1 py-0.5 text-[10px] text-destructive">
+                                  Reversed
+                                </span>
+                              )}
+                            </td>
                             <td className="py-2 font-mono">{ps.payslipNumber}</td>
                             <td className="py-2 tabular-nums">
                               {revealSalary ? `${ps.currency} ${Number(ps.netPay).toLocaleString()}` : `${ps.currency} ••••••`}
@@ -1384,9 +1413,42 @@ export default function HrmsSelfServicePortalPage() {
               <input id="exp-date" type="date" required value={expenseForm.expenseDate} onChange={(e) => setExpenseForm((f) => ({ ...f, expenseDate: e.target.value }))} className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-3 text-sm" />
             </div>
           </div>
+          {wsId && hasPermission('ai.use') && (hasPermission('hrms.expenses.apply') || hasPermission('hrms.payroll.prepare')) ? (
+            <ExpenseReceiptAiPanel
+              workspaceId={wsId}
+              inputId="ess-exp-receipt"
+              receiptFile={expenseReceiptFile}
+              onSelectReceiptFile={(f) => {
+                setExpenseReceiptFile(f);
+                if (!f) {
+                  setExpenseAiExtracted(false);
+                  setExpenseAiVerified(false);
+                }
+              }}
+              hasExtractedDraft={expenseAiExtracted}
+              verifiedChecked={expenseAiVerified}
+              onVerifiedChange={setExpenseAiVerified}
+              onDraftExtracted={() => setExpenseAiExtracted(true)}
+              onApplyDraft={(draft) => {
+                setExpenseForm((f) => ({
+                  ...f,
+                  ...(draft.title ? { title: draft.title } : {}),
+                  ...(draft.expenseDate ? { expenseDate: draft.expenseDate } : {}),
+                  ...(draft.amount ? { amount: draft.amount } : {}),
+                  ...(draft.categoryId ? { categoryId: draft.categoryId } : {}),
+                  ...(draft.description ? { notes: draft.description } : {}),
+                }));
+              }}
+            />
+          ) : (
+            <div>
+              <label htmlFor="ess-exp-receipt" className="block text-xs font-medium text-muted-foreground">Receipt (PDF/image)</label>
+              <input id="ess-exp-receipt" type="file" accept="image/*,application/pdf" onChange={(e) => setExpenseReceiptFile(e.target.files?.[0] || null)} className="mt-1 block w-full text-xs text-muted-foreground" />
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setShowExpenseModal(false)} className="h-8 rounded-lg border border-border px-3 text-xs">Cancel</button>
-            <button type="submit" disabled={busy} className="h-8 rounded-lg bg-foreground px-3 text-xs font-medium text-background">Submit claim</button>
+            <button type="submit" disabled={busy || (expenseAiExtracted && !expenseAiVerified)} className="h-8 rounded-lg bg-foreground px-3 text-xs font-medium text-background disabled:opacity-50">Submit claim</button>
           </div>
         </form>
       </NativeModalDialog>

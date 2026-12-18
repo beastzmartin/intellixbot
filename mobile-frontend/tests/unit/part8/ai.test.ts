@@ -129,19 +129,20 @@ describe('Module D — AI Assistant & Voice Task Creation', () => {
     const overview = WorkspaceAiOverviewSchema.parse({
       enabled: true,
       available: true,
-      rights: {use: true, read: true, manage: false},
+      rights: {canUse: true, canRead: true, canManage: false},
       openRouterApiKey: 'sk-secret',
     });
     expect((overview as Record<string, unknown>).openRouterApiKey).toBeUndefined();
 
+    // Real ai-billing.service.ts workspaceOverview() shape (nested), plus a field that must be dropped.
     const billing = WorkspaceAiBillingSchema.parse({
-      billingMode: 'INCLUDED',
-      creditBalanceUsd: 25,
-      monthRequests: 40,
+      billing: {mode: 'INCLUDED', modeLabel: 'Included in plan'},
+      credits: {balanceUsd: 25, balanceInr: null},
+      thisMonth: {requests: 40},
       providerSecret: 'secret',
     });
     expect((billing as Record<string, unknown>).providerSecret).toBeUndefined();
-    expect(billing.creditBalanceUsd).toBe(25);
+    expect(billing.credits?.balanceUsd).toBe(25);
   });
 
   it('resolves centralized AI capabilities from server overview, task context, and RBAC without guessing credits', () => {

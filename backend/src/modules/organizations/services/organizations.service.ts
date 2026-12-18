@@ -152,7 +152,8 @@ export class OrganizationsService {
     const org = await this.prisma.organization.findUnique({
       where: { id: organizationId },
       include: {
-        owner: { select: { id: true, displayName: true, phoneNumber: true, avatarUrl: true } },
+        // No phone number here: every organization member can read this profile (organization.read).
+        owner: { select: { id: true, displayName: true, avatarUrl: true } },
         _count: { select: { members: true, workspaces: true, teams: true } },
       },
     });

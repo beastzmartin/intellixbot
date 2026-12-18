@@ -75,7 +75,11 @@ export class RecoveryService {
     const resetToken = await this.repo.issueTicket(TicketType.PASSWORD_RESET, {
       userId: user.id,
       ttlSeconds: RESET_TTL_SECONDS,
-      payload: { requirement: extra.type, secondChallengeId: extra.challenge?.challengeId || null },
+      payload: {
+        requirement: extra.type,
+        secondChallengeId: extra.challenge?.challengeId || null,
+        secondChannel: extra.secondChannel || null,
+      },
     });
     return {
       resetToken,
@@ -93,7 +97,11 @@ export class RecoveryService {
     user: User,
     used: ChallengeChannel,
     meta: RequestMeta,
-  ): Promise<{ type: 'NONE' | 'MFA' | 'SECOND_CHANNEL'; challenge?: ChallengeResponse }> {
+  ): Promise<{
+    type: 'NONE' | 'MFA' | 'SECOND_CHANNEL';
+    challenge?: ChallengeResponse;
+    secondChannel?: ChallengeChannel;
+  }> {
     if (await this.mfa.isEnabled(user.id)) return { type: 'MFA' };
     const other: ChallengeChannel = used === 'EMAIL' ? 'WHATSAPP' : 'EMAIL';
     const value =
@@ -112,7 +120,7 @@ export class RecoveryService {
         userId: user.id,
         meta,
       });
-      return { type: 'SECOND_CHANNEL', challenge };
+      return { type: 'SECOND_CHANNEL', challenge, secondChannel: other };
     }
     return { type: 'NONE' };
   }
@@ -149,6 +157,7 @@ export class RecoveryService {
     const payload = JSON.parse(ticket.payload || '{}') as {
       requirement: string;
       secondChallengeId: string | null;
+      secondChannel?: ChallengeChannel | null;
     };
     if (payload.requirement === 'MFA') {
       const used = await this.mfa.verify(user.id, {
@@ -163,14 +172,20 @@ export class RecoveryService {
         });
       }
     } else if (payload.requirement === 'SECOND_CHANNEL') {
-      // Bound to this user + purpose, so any live resend of it is acceptable.
-      await this.challenges.verify({
+      // Bound to this user, purpose, and the opposite verified contact channel.
+      const secondVerified = await this.challenges.verify({
         challengeId: input.secondChallengeId || payload.secondChallengeId || '',
         otp: input.secondOtp,
         purposes: [ChallengePurpose.PASSWORD_RESET],
         userId: user.id,
         meta,
       });
+      if (payload.secondChannel && secondVerified.channel !== payload.secondChannel) {
+        throw new BadRequestException({
+          code: 'OTP_CHALLENGE_INVALID',
+          message: 'Verify using the second contact channel code.',
+        });
+      }
     }
     const hash = await this.passwords.hash(input.newPassword);
     if (!(await this.repo.consumeTicket(ticket.id))) throw expired();

@@ -70,34 +70,12 @@ export type DeepLinkTarget =
   | {readonly kind: 'activity'; readonly workspaceId?: string | undefined}
   | {readonly kind: 'my_workplace'; readonly workspaceId?: string | undefined; readonly section?: string | undefined};
 
-const ALLOWED_SCHEMES = new Set(['atmp:', 'https:', 'http:']);
-const ALLOWED_HOSTS = new Set([
-  'app.atmp.io',
-  'workspaces',
-  'approvals',
-  'ideas',
-  'tasks',
-  'projects',
-  'checklists',
-  'ai',
-  'analytics',
-  'workload',
-  'attendance',
-  'leave',
-  'hrms',
-  'location',
-  'reports',
-  'notifications',
-  'search',
-  'my-work',
-  'my-workplace',
-  'dashboard',
-  'activity',
-  'directory',
-  'people',
-  'departments',
-  'teams',
-]);
+/**
+ * Web links the app opens: https only, on the configured app-link host. `atmp://` links are parsed
+ * separately below. (Previously `http:` and bare route names such as `tasks` were also accepted as hosts,
+ * so `http://tasks/123` parsed; navigation was still permission-checked, but it is refused now.)
+ */
+const WEB_LINK_HOSTS = new Set(['app.atmp.io']);
 
 function parseSectionSegments(
   segments: ReadonlyArray<string>,
@@ -306,7 +284,7 @@ export function parseDeepLink(rawUrl: string): DeepLinkTarget | null {
   } else {
     try {
       const parsed = new URL(normalized);
-      if (!ALLOWED_SCHEMES.has(parsed.protocol) || !ALLOWED_HOSTS.has(parsed.hostname)) {
+      if (parsed.protocol !== 'https:' || !WEB_LINK_HOSTS.has(parsed.hostname) || parsed.username !== '' || parsed.password !== '' || parsed.port !== '') {
         return null;
       }
       pathSegments = parsed.pathname.split('/').filter(Boolean);

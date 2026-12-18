@@ -111,11 +111,7 @@ export function useVoiceRecorder(limits: {
       setState('recording');
       startTimer();
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Microphone recording is unavailable on this build.';
-      setError(msg);
+      setError(microphoneStartError(err));
       setState('idle');
     }
   }, [recorder, startTimer]);
@@ -175,4 +171,17 @@ export function useVoiceRecorder(limits: {
     pickFile,
     discard,
   };
+}
+
+/**
+ * The message shown when recording cannot start. Permission refusals get guidance (the system prompt is only shown
+ * after the person tapped record); other failures keep their own message.
+ */
+export function microphoneStartError(err: unknown): string {
+  const kind = (err as {failureKind?: string} | null)?.failureKind;
+  if (kind === 'permission-denied-permanent')
+    {return 'Microphone access is turned off for this app. Allow it in Settings to record, or type instead.';}
+  if (kind === 'permission-denied')
+    {return 'Microphone access was not allowed. Tap record again to allow it, or type instead.';}
+  return err instanceof Error && err.message ? err.message : 'Microphone recording is unavailable on this build.';
 }

@@ -33,8 +33,9 @@ import {
   ShellPendingScreen,
 } from '../features/workspaces/screens/ShellSurfaces';
 import {WorkspaceSwitcherSheet} from '../features/workspaces/screens/WorkspaceSwitcherSheet';
-import {clearAllOfflineCache, clearAllOfflineStateOnSignOut} from '../infrastructure/offline/cacheStore';
+import {clearAllOfflineCache} from '../infrastructure/offline/cacheStore';
 import {outboxQueue} from '../infrastructure/offline/outboxQueue';
+import {offlineSyncEngine} from '../infrastructure/offline/syncEngine';
 import {BootstrapScreen} from '../screens/BootstrapScreen';
 import {LockedScreen} from '../screens/LockedScreen';
 import {OfflineScreen} from '../screens/OfflineScreen';
@@ -130,17 +131,46 @@ export function RootNavigator(): React.JSX.Element {
   }, []);
 
   const prevSessionStatus = useRef<SessionState['status']>(session.status);
+  const lastAccountId = useRef<string | null>(
+    session.status === 'ready' ||
+      session.status === 'locked' ||
+      session.status === 'phone-verification-required'
+      ? session.identity.userId
+      : null,
+  );
 
-  // Sign-out / lock: forget account-bound state.
+  // Sign-out / lock / unexpected session expiry: isolate account state cleanly.
   useEffect(() => {
     const prevStatus = prevSessionStatus.current;
     prevSessionStatus.current = session.status;
+
+    if (
+      session.status === 'ready' ||
+      session.status === 'locked' ||
+      session.status === 'phone-verification-required'
+    ) {
+      if (session.identity.userId) {
+        lastAccountId.current = session.identity.userId;
+      }
+      if (session.status === 'ready' && session.identity.userId) {
+        void outboxQueue.resumeAuthPausedForAccount(session.identity.userId);
+      }
+    }
 
     if (session.status === 'locked') {
       void clearAllOfflineCache();
     }
     if (session.status === 'signed-out') {
-      void clearAllOfflineStateOnSignOut().then(() => outboxQueue.__resetForTests());
+      void clearAllOfflineCache();
+      const explicitAccountId = sessionManager.consumeExplicitSignOutAccountId();
+      if (explicitAccountId != null) {
+        // Explicit user sign-out purges only that user's outbox/receipts without exposing to next account.
+        void outboxQueue.clearForAccount(explicitAccountId);
+      } else if (lastAccountId.current != null) {
+        // Unexpected refresh expiry preserves pending punches in 'auth_required' state until re-auth.
+        void outboxQueue.pauseAccountForReauth(lastAccountId.current);
+      }
+      lastAccountId.current = null;
       // Do not reset on initial bootstrap -> signed-out transition; child MethodPicker
       // effects fire before parent effects in the same commit and call loadProviders().
       if (prevStatus !== 'bootstrapping' && prevStatus !== 'signed-out') {
@@ -153,7 +183,7 @@ export function RootNavigator(): React.JSX.Element {
       checkedSession.current = null;
       setOnboarding({status: 'unknown'});
     }
-  }, [session.status]);
+  }, [session]);
 
   // Onboarding check once per session.
   useEffect(() => {
@@ -174,11 +204,16 @@ export function RootNavigator(): React.JSX.Element {
   // Changed grants or a new scope invalidate organization answers too.
   useEffect(() => workspaceContext.onScopeChange(() => organizationAnswers.clear()), []);
 
-  // Revalidate on foreground.
+  // Revalidate and resume pending offline sync on foreground.
   useEffect(() => {
     const sub = AppState.addEventListener('change', next => {
       if (next === 'active' && sessionManager.getState().status === 'ready') {
-        void workspaceContext.revalidate();
+        void workspaceContext.revalidate().then(() => {
+          const wsState = workspaceContext.getState();
+          if (wsState.phase === 'ready') {
+            void offlineSyncEngine.flushScope(wsState.scope, {ignoreBackoff: true});
+          }
+        });
       }
     });
     return () => sub.remove();

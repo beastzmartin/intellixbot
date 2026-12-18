@@ -25,6 +25,7 @@ import { NotificationDeviceService } from './notification-device.service';
 import { NotificationRecipientService } from './notification-recipient.service';
 import { normalizeNotificationEventKey } from '../constants/notification-event-registry';
 import { v4 as uuidv4 } from 'uuid';
+import { assertPublicDestination, NetGuardError } from '../../integrations-hub/core/net-guard';
 
 @Injectable()
 export class NotificationsService implements OnModuleInit {
@@ -38,7 +39,7 @@ export class NotificationsService implements OnModuleInit {
     @Optional() private readonly policy?: NotificationPolicyService,
     @Optional() private readonly deviceService?: NotificationDeviceService,
     @Optional() private readonly recipients?: NotificationRecipientService,
-  ) {}
+  ) { }
 
   private async verifyWorkspaceAccess(userId: string, workspaceId?: string) {
     if (!workspaceId || !this.authz) return;
@@ -124,22 +125,49 @@ export class NotificationsService implements OnModuleInit {
 
     try {
       if (this.recipients) {
-        // Fetch active candidates and apply live resource/membership authorization before computing total and page slice.
-        const pageFetchLimit = Math.min(500, Math.max(100, (offset + limit) * 4));
-        const allCandidates = await this.prisma.notification.findMany({
-          where,
-          include: {
-            actor: {
-              select: { id: true, displayName: true, avatarUrl: true, phoneNumber: true },
+        // Stream across cursor batches so authorization filtering computes exact totals and arbitrary deep pages without capping at 500.
+        const batchSize = 500;
+        let cursorId: string | null = null;
+        let totalAuthorized = 0;
+        const pageItems: any[] = [];
+        const seenIds = new Set<string>();
+
+        while (true) {
+          const batch: any[] = await this.prisma.notification.findMany({
+            where,
+            include: {
+              actor: {
+                select: { id: true, displayName: true, avatarUrl: true, phoneNumber: true },
+              },
             },
-          },
-          orderBy: { createdAt: 'desc' },
-          take: pageFetchLimit,
-        });
-        const authorized = await this.recipients.filterAuthorizedNotifications(userId, allCandidates);
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            take: batchSize,
+            ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
+          });
+          if (!batch.length) break;
+
+          const fresh = batch.filter((n) => {
+            if (seenIds.has(n.id)) return false;
+            seenIds.add(n.id);
+            return true;
+          });
+          if (!fresh.length) break;
+
+          const authorizedBatch = await this.recipients.filterAuthorizedNotifications(userId, fresh);
+          for (const item of authorizedBatch) {
+            if (totalAuthorized >= offset && pageItems.length < limit) {
+              pageItems.push(item);
+            }
+            totalAuthorized++;
+          }
+
+          if (batch.length < batchSize) break;
+          cursorId = batch[batch.length - 1].id;
+        }
+
         return {
-          data: authorized.slice(offset, offset + limit),
-          meta: { total: authorized.length, limit, offset },
+          data: pageItems,
+          meta: { total: totalAuthorized, limit, offset },
         };
       }
 
@@ -204,19 +232,7 @@ export class NotificationsService implements OnModuleInit {
         OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }],
       };
       if (this.recipients) {
-        const unreadRows = await this.prisma.notification.findMany({
-          where: baseWhere,
-          select: {
-            id: true,
-            workspaceId: true,
-            resourceType: true,
-            resourceId: true,
-            eventKey: true,
-            type: true,
-          },
-          take: 500,
-        });
-        const authorized = await this.recipients.filterAuthorizedNotifications(userId, unreadRows);
+        const authorized = await this.collectAuthorizedUnreadRows(userId, baseWhere);
         return { unreadCount: authorized.length };
       }
       const count = await this.prisma.notification.count({
@@ -238,6 +254,47 @@ export class NotificationsService implements OnModuleInit {
     }
   }
 
+  /** Scans all unread notifications in batches so authorization filtering never silently truncates counts at 500. */
+  private async collectAuthorizedUnreadRows(userId: string, baseWhere: any): Promise<any[]> {
+    const batchSize = 500;
+    let cursorId: string | null = null;
+    const seenIds = new Set<string>();
+    const authorizedAll: any[] = [];
+
+    while (true) {
+      const batch: any[] = await this.prisma.notification.findMany({
+        where: baseWhere,
+        select: {
+          id: true,
+          workspaceId: true,
+          resourceType: true,
+          resourceId: true,
+          eventKey: true,
+          type: true,
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: batchSize,
+        ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
+      });
+      if (!batch.length) break;
+
+      const fresh = batch.filter((r) => {
+        if (seenIds.has(r.id)) return false;
+        seenIds.add(r.id);
+        return true;
+      });
+      if (!fresh.length) break;
+
+      const authBatch = await this.recipients!.filterAuthorizedNotifications(userId, fresh);
+      authorizedAll.push(...authBatch);
+
+      if (batch.length < batchSize) break;
+      cursorId = batch[batch.length - 1].id;
+    }
+
+    return authorizedAll;
+  }
+
   /**
    * Returns unread notification count broken down per active workspace.
    */
@@ -248,24 +305,12 @@ export class NotificationsService implements OnModuleInit {
     try {
       if (this.recipients) {
         const now = new Date();
-        const unreadRows = await this.prisma.notification.findMany({
-          where: {
-            recipientUserId: userId,
-            readAt: null,
-            archivedAt: null,
-            OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }],
-          },
-          select: {
-            id: true,
-            workspaceId: true,
-            resourceType: true,
-            resourceId: true,
-            eventKey: true,
-            type: true,
-          },
-          take: 500,
+        const authorized = await this.collectAuthorizedUnreadRows(userId, {
+          recipientUserId: userId,
+          readAt: null,
+          archivedAt: null,
+          OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }],
         });
-        const authorized = await this.recipients.filterAuthorizedNotifications(userId, unreadRows);
         const byWorkspace: Record<string, number> = {};
         for (const row of authorized) {
           byWorkspace[row.workspaceId] = (byWorkspace[row.workspaceId] || 0) + 1;
@@ -638,16 +683,16 @@ export class NotificationsService implements OnModuleInit {
       const updates =
         dto.preferences && dto.preferences.length > 0
           ? dto.preferences.map((p) => ({
-              workspaceId: p.workspaceId ?? dto.workspaceId ?? null,
-              channel: (p.channel || 'IN_APP') as any,
-              category: p.category,
-              eventKey: p.eventKey || '*',
-              enabled: p.enabled,
-              deliveryFrequency: p.deliveryFrequency,
-              soundEnabled: p.soundEnabled,
-            }))
+            workspaceId: p.workspaceId ?? dto.workspaceId ?? null,
+            channel: (p.channel || 'IN_APP') as any,
+            category: p.category,
+            eventKey: p.eventKey || '*',
+            enabled: p.enabled,
+            deliveryFrequency: p.deliveryFrequency,
+            soundEnabled: p.soundEnabled,
+          }))
           : dto.category && dto.enabled !== undefined
-          ? [
+            ? [
               {
                 workspaceId: dto.workspaceId ?? null,
                 channel: (dto.channel || 'IN_APP') as any,
@@ -658,7 +703,7 @@ export class NotificationsService implements OnModuleInit {
                 soundEnabled: dto.soundEnabled,
               },
             ]
-          : [];
+            : [];
 
       return this.policy.updateUserPreferences(userId, updates);
     }
@@ -732,6 +777,19 @@ export class NotificationsService implements OnModuleInit {
   }
 
   async registerPushSubscription(userId: string, dto: RegisterPushSubscriptionDto) {
+    if (!dto.platform || dto.platform === 'WEB') {
+      try {
+        await assertPublicDestination(dto.endpoint);
+      } catch (err) {
+        throw new BadRequestException({
+          code: err instanceof NetGuardError ? err.code : 'INVALID_PUSH_ENDPOINT',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Push subscription endpoint must be a valid public HTTPS URL.',
+        });
+      }
+    }
     if (this.deviceService) {
       await this.deviceService.registerDevice(userId, {
         platform: (dto.platform as any) || 'WEB',

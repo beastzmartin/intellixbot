@@ -1,4 +1,9 @@
-import { Injectable, Inject, forwardRef } from '@nestjs/common';
+import {
+  Injectable,
+  Inject,
+  forwardRef,
+  Optional,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
@@ -8,6 +13,9 @@ import { ApprovalContextService } from './approval-context.service';
 import { ApprovalEngineService } from './approval-engine.service';
 import { ACTIVE_REQUEST, OPEN, denied, notFound } from './approval-support';
 import { ApproverResolverService, TYPE_LABEL } from './approver-resolver.service';
+import { ProjectAccessService } from '../../projects/services/project-access.service';
+import { assertTaskReadable } from '../../tasks/services/task-read-policy.helper';
+import { resolveVisibleTimeUserIds } from '../../time-tracking/helpers/time-visibility.helper';
 
 export interface ListQuery {
   tab?: string;
@@ -80,6 +88,28 @@ export class ApprovalQueryService {
     @Inject(forwardRef(() => ApproverResolverService)) private readonly resolver: ApproverResolverService,
     @Inject(forwardRef(() => ApprovalEngineService)) private readonly engine: ApprovalEngineService,
   ) {}
+
+  @Optional() @Inject(forwardRef(() => ProjectAccessService)) private readonly projectAccess?: ProjectAccessService;
+
+  /**
+   * PHX-002: the approval history of a task is as private as the task. People who asked for an approval on it or were
+   * asked to decide keep their view, since approvers are often outside the project.
+   */
+  async assertTaskOpen(userId: string, taskId: string): Promise<void> {
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true },
+    });
+    if (!task || task.deletedAt) throw notFound('TASK_NOT_FOUND', 'Task not found.');
+    try {
+      await assertTaskReadable({ prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess }, userId, task);
+    } catch (err) {
+      const involved = await this.prisma.approvalRequest.count({
+        where: { taskId, OR: [{ requestedById: userId }, { stages: { some: { approvers: { some: { userId } } } } }] },
+      });
+      if (!involved) throw err;
+    }
+  }
 
   private can(userId: string, key: PermissionKey, workspaceId: string) {
     return this.authz.can(userId, key, { workspaceId });
@@ -334,6 +364,7 @@ export class ApprovalQueryService {
     const { definition, ...rest } = r;
     const def = normalizeDefinition(definition);
     const p = await this.permissions(userId, r.workspaceId);
+    const visibleTimeUsers = await resolveVisibleTimeUserIds(this.prisma, this.authz, userId, r.workspaceId);
     const all = p.viewAll || p.manage;
     const settings = await this.context.settings(r.workspaceId);
     const live = r.stages.filter((s) => s.submissionVersion === r.submissionVersion);
@@ -374,9 +405,20 @@ export class ApprovalQueryService {
         allowEscalate: cfg.allowEscalate !== false,
       };
     });
+    const scopedTask = rest.task
+      ? {
+          ...rest.task,
+          timeEntries: (rest.task.timeEntries || []).filter(
+            (te: any) =>
+              te.approvalStatus !== 'REJECTED' &&
+              (visibleTimeUsers === null || visibleTimeUsers.has(te.userId)),
+          ),
+        }
+      : rest.task;
     const audit = all || isReviewer || p.audit;
     return {
       ...rest,
+      task: scopedTask,
       displayStatus: displayStatus(r),
       rule: { name: r.workflow?.name || (r.auditLogs.find((l) => l.action === 'REQUEST_CREATED')?.notes || '').replace(/^Submitted under "|"$/g, '') || 'Manager approval', workflowId: r.workflowId, version: r.workflowVersion },
       requirements: def.requirements,
@@ -418,6 +460,7 @@ export class ApprovalQueryService {
     const task = await this.prisma.task.findUnique({ where: { id: taskId }, select: { id: true, workspaceId: true, deletedAt: true, requiresApproval: true, approvalStatus: true, workCompletedAt: true, approvedAt: true, completedAt: true, approvalHold: true } });
     if (!task || task.deletedAt) throw notFound('TASK_NOT_FOUND', 'Task not found.');
     await this.authz.assertPermission(userId, PermissionKey.TASK_READ, { workspaceId: task.workspaceId });
+    await this.assertTaskOpen(userId, taskId);
     const settings = await this.context.settings(task.workspaceId);
     const requests = await this.prisma.approvalRequest.findMany({ where: { taskId, module: { not: 'IDEA' } }, orderBy: { requestedAt: 'desc' }, take: 20, include: { workflow: { select: { name: true } }, requester: PERSON } });
     const live = requests.find((r) => ACTIVE_REQUEST.includes(r.status)) || requests[0] || null;

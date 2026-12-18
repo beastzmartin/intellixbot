@@ -49,7 +49,8 @@ export type ApprovalsStackParamList = {
 };
 
 export type IdeasStackParamList = {
-  IdeasHome: undefined;
+  /** `compose`: open New idea on arrival (Quick create). */
+  IdeasHome: {compose?: boolean | undefined} | undefined;
   IdeaDetail: {ideaId: string; workspaceId: string};
   IdeaConvert: {ideaId: string; workspaceId: string};
   AiTaskCreator:
@@ -72,6 +73,7 @@ export type ModuleStackParamList = {
   Invitations: {initialTab?: 'received' | 'sent'} | undefined;
   InviteCreate: undefined;
   AiAssistant: undefined;
+  AiAsk: undefined;
   AiTaskCreator:
     | {
         ideaId?: string;
@@ -138,7 +140,8 @@ export type WorkspaceStackParamList = {WorkspaceHome: undefined} & ModuleStackPa
 
 /** Projects tab (DEC-336): list → detail, tasks open inside the tab. */
 export type ProjectsStackParamList = {
-  ProjectsHome: undefined;
+  /** `compose`: open New project on arrival (Quick create). */
+  ProjectsHome: {compose?: boolean | undefined} | undefined;
   ProjectDetail: ModuleStackParamList['ProjectDetail'];
   TaskDetail: TaskDetailParams;
 };
@@ -149,7 +152,8 @@ export type ProjectsStackParamList = {
  */
 export type MoreStackParamList = ModuleStackParamList & {
   MoreHub: undefined;
-  IdeasHome: undefined;
+  /** `compose`: open New idea on arrival (Quick create). */
+  IdeasHome: {compose?: boolean | undefined} | undefined;
   IdeaDetail: IdeasStackParamList['IdeaDetail'];
   IdeaConvert: IdeasStackParamList['IdeaConvert'];
   /** `segment` opens a tab directly (More → Departments opens 'departments'). */
@@ -160,11 +164,26 @@ export type MoreStackParamList = ModuleStackParamList & {
   AddPeople: undefined;
   OrgChart: undefined;
   OrganizationInvitations: undefined;
+  OrganizationHub: undefined;
+  Automations: undefined;
+  ApprovalReports: undefined;
   WorkspaceRoles: undefined;
   WorkspaceModules: undefined;
   AttendanceSettingsSummary: undefined;
   Billing: undefined;
   NotificationCommandCenter: undefined;
+  NotificationDeliveries: {status?: string} | undefined;
+  NotificationAnalytics: undefined;
+  // Master Prompt 05 inventory
+  InventoryScan: undefined;
+  InventoryMyMaterials: undefined;
+  InventoryMaterialRequest: {requestId: string; reference?: string | undefined};
+  InventoryNewRequest: {itemId?: string | undefined; itemName?: string | undefined} | undefined;
+  InventoryOfflineWork: undefined;
+  InventoryStock: undefined;
+  InventoryStockPost: {kind: 'receive' | 'issue' | 'adjust'; itemId?: string | undefined; itemName?: string | undefined};
+  InventoryMovements: {itemId?: string | undefined} | undefined;
+  IntegrationsHub: undefined;
 };
 
 export type DirectoryStackParamList = {

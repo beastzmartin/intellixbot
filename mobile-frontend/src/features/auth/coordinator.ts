@@ -22,6 +22,7 @@ import {GoogleSignin} from '@react-native-google-signin/google-signin';
 import type {ApiError} from '../../api/client';
 import type {Challenge} from '../../api/responses';
 import {getEnvironment} from '../../config/environment';
+import {getGoogleIdentity} from '../../infrastructure/auth/googleIdentity';
 import {sessionEntryPoints} from '../../session';
 import type {AuthSuccessPayload} from '../../session/types';
 
@@ -35,12 +36,37 @@ import {
   resendOtp as resendOtpOperation,
   sendGoogleLinkChallenge,
   sendPhoneGateOtp,
+  startGoogleNativeChallenge,
   verifyMfa,
   verifyOtp,
   verifyPhoneGateOtp,
 } from './operations';
 import type {AuthOutcome} from './outcome';
 import type {AuthCoordinatorListener, AuthCoordinatorState, AuthProvider} from './types';
+
+function extractJwtNonce(idToken: string): string | null {
+  const parts = idToken.split('.');
+  if (parts.length !== 3 || !parts[1]) {
+    return null;
+  }
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=');
+    const decoded =
+      typeof atob === 'function'
+        ? atob(padded)
+        : typeof Buffer !== 'undefined'
+          ? Buffer.from(padded, 'base64').toString('utf8')
+          : null;
+    if (decoded == null) {
+      return null;
+    }
+    const claims = JSON.parse(decoded) as {nonce?: unknown};
+    return typeof claims.nonce === 'string' && claims.nonce.length > 0 ? claims.nonce : null;
+  } catch {
+    return null;
+  }
+}
 
 const INITIAL_STATE: AuthCoordinatorState = {
   phase: 'idle',
@@ -68,6 +94,12 @@ class AuthCoordinatorImpl {
   private _phoneVerificationToken: string | null = null;
   private _linkToken: string | null = null;
   private _linkOtpChannel: 'WHATSAPP' | 'EMAIL' | null = null;
+  private _googleNativeChallenge: {
+    challengeToken: string;
+    nonce: string;
+    issuedAtMs: number;
+    expiresInMs: number;
+  } | null = null;
 
   private _gen: number = 0;
   private _googleConfigured: boolean = false;
@@ -117,7 +149,8 @@ class AuthCoordinatorImpl {
       {id: 'whatsapp_otp', enabled: p.whatsappOtp},
       {id: 'email_password', enabled: p.password},
       {id: 'email_otp', enabled: p.emailOtp},
-      {id: 'google', enabled: p.google},
+      // Only offered when this build can bind the server's nonce into Google's ID token.
+      {id: 'google', enabled: p.google && getGoogleIdentity().isAvailable()},
     ];
     const registrationEnabled = p.registration !== false && p.registrationEnabled !== false;
     this._emit({...INITIAL_STATE, phase: 'method-picker', providers, registrationEnabled});
@@ -304,17 +337,44 @@ class AuthCoordinatorImpl {
     const gen = ++this._gen;
     this._emit({...this._state, phase: 'google-signing', submitting: true, error: null});
 
+    const challengeResult = await startGoogleNativeChallenge();
+    if (this._gen !== gen) {
+      return;
+    }
+    if (!challengeResult.ok) {
+      this._emit({
+        ...this._state,
+        phase: 'method-picker',
+        submitting: false,
+        error: this._errorMessage(challengeResult),
+      });
+      return;
+    }
+    this._googleNativeChallenge = {
+      challengeToken: challengeResult.data.challengeToken,
+      nonce: challengeResult.data.nonce,
+      issuedAtMs: Date.now(),
+      expiresInMs: Math.max(1, challengeResult.data.expiresIn) * 1000,
+    };
+
     let idToken: string | null | undefined;
     try {
-      const response = await GoogleSignin.signIn();
-      if (response.type !== 'success') {
+      // The nonce must reach Google so it is signed into the ID token; the plain google-signin package
+      // drops it, which made every mobile Google sign-in fail the server's nonce check.
+      idToken = await getGoogleIdentity().signInWithNonce({
+        webClientId: env.googleWebClientId,
+        iosClientId: env.googleIosClientId ?? null,
+        nonce: this._googleNativeChallenge.nonce,
+      });
+      if (idToken == null) {
+        this._googleNativeChallenge = null;
         if (this._gen === gen) {
           this._emit({...this._state, phase: 'method-picker', submitting: false});
         }
         return;
       }
-      idToken = response.data.idToken;
     } catch (err: unknown) {
+      this._googleNativeChallenge = null;
       if (this._gen === gen) {
         const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
         this._emit({...this._state, phase: 'method-picker', submitting: false, error: msg});
@@ -323,14 +383,46 @@ class AuthCoordinatorImpl {
     }
 
     if (idToken == null) {
+      this._googleNativeChallenge = null;
       if (this._gen === gen) {
         this._emit({...this._state, phase: 'method-picker', submitting: false, error: 'Google returned no ID token.'});
       }
       return;
     }
 
+    const challenge = this._googleNativeChallenge;
+    this._googleNativeChallenge = null;
+    if (
+      challenge == null ||
+      Date.now() - challenge.issuedAtMs > challenge.expiresInMs
+    ) {
+      if (this._gen === gen) {
+        this._emit({
+          ...this._state,
+          phase: 'method-picker',
+          submitting: false,
+          error: 'Google sign-in challenge expired. Please try again.',
+        });
+      }
+      return;
+    }
+
+    // A token without the challenge nonce would be refused by the server; never send it.
+    const jwtNonce = extractJwtNonce(idToken);
+    if (jwtNonce !== challenge.nonce) {
+      if (this._gen === gen) {
+        this._emit({
+          ...this._state,
+          phase: 'method-picker',
+          submitting: false,
+          error: 'Google sign-in could not be verified (nonce mismatch). Please try again.',
+        });
+      }
+      return;
+    }
+
     const prevState = this._state;
-    const result = await loginWithGoogleIdToken(idToken);
+    const result = await loginWithGoogleIdToken(idToken, challenge.challengeToken);
     if (this._gen !== gen) {
       return;
     }
@@ -647,6 +739,7 @@ class AuthCoordinatorImpl {
     this._phoneVerificationToken = null;
     this._linkToken = null;
     this._linkOtpChannel = null;
+    this._googleNativeChallenge = null;
   }
 
   private _configureGoogleIfNeeded(webClientId: string | null, iosClientId: string | null): void {

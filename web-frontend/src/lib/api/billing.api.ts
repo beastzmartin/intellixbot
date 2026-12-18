@@ -1,4 +1,4 @@
-import { API_CONFIG, apiClient, getAccessToken, refreshAccessToken } from './client';
+import { apiClient, apiFetch } from './client';
 
 export type ModularCycle = 'MONTHLY' | 'YEARLY';
 export type PayProvider = 'MANUAL' | 'ONLINE';
@@ -240,10 +240,7 @@ export const billingApi = {
 
 /** Fetches a protected file into an object URL, so the session token never appears in an address. */
 export async function protectedObjectUrl(path: string): Promise<{ url: string; type: string }> {
-  const go = () => fetch(`${API_CONFIG.baseUrl}${path}`, { credentials: 'include', headers: { Authorization: `Bearer ${getAccessToken() || ''}` } });
-  let res = await go();
-  if (res.status === 401 && (await refreshAccessToken())) res = await go();
-  if (!res.ok) throw new Error('The file could not be loaded.');
+  const res = await apiFetch(path, { method: 'GET', timeoutMs: 60_000 });
   const blob = await res.blob();
   return { url: URL.createObjectURL(blob), type: blob.type };
 }

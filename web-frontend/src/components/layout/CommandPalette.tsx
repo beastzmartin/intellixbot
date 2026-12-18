@@ -14,6 +14,7 @@ import {
   Sun,
   LayoutDashboard,
   UserCheck,
+  UsersRound,
   FolderKanban,
   Inbox,
   CalendarRange,
@@ -28,6 +29,7 @@ import {
   Globe,
   Lightbulb,
   Wand2,
+  Sparkles,
   Plug,
   SlidersHorizontal,
   Bell,
@@ -57,6 +59,8 @@ interface CommandPaletteProps {
   onOpenQuickTask: () => void;
   /** Opens the AI Task Creator; the item is hidden when not given. */
   onOpenAiTask?: () => void;
+  /** Opens the workspace AI assistant; hidden when not given. */
+  onOpenAiAssistant?: () => void;
 }
 
 interface CommandItem {
@@ -70,6 +74,7 @@ interface CommandItem {
 const COMMAND_ICONS: Record<CommandItemId, React.ComponentType<{ className?: string; strokeWidth?: string | number }>> = {
   'new-task': Plus,
   'new-task-ai': Wand2,
+  'ask-ai-workspace': Sparkles,
   'toggle-theme': Sun,
   'nav-client-portal': Globe,
   'nav-my-workplace': UserCheck,
@@ -84,6 +89,7 @@ const COMMAND_ICONS: Record<CommandItemId, React.ComponentType<{ className?: str
   'nav-calendar': CalendarDays,
   'nav-clients': Briefcase,
   'nav-depts': Building2,
+  'nav-teams': UsersRound,
   'nav-templates': LayoutTemplate,
   'nav-people': Users,
   'nav-approvals': FileCheck2,
@@ -98,6 +104,7 @@ const COMMAND_ICONS: Record<CommandItemId, React.ComponentType<{ className?: str
   'nav-attendance-reports': BarChart3,
   'nav-leave': CalendarOff,
   'nav-workspaces': Layers,
+  'nav-organizations': Building2,
   'nav-archive': Archive,
   'nav-trash': Trash2,
   'nav-settings-tasks': SlidersHorizontal,
@@ -127,7 +134,13 @@ interface SearchResults {
   files?: Array<{ id: string; originalFileName: string; taskId?: string; projectId?: string }>;
 }
 
-export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask }: CommandPaletteProps) {
+export function CommandPalette({
+  isOpen,
+  onClose,
+  onOpenQuickTask,
+  onOpenAiTask,
+  onOpenAiAssistant,
+}: CommandPaletteProps) {
   const router = useRouter();
   const { setTheme, resolvedTheme } = useTheme();
   const {
@@ -188,7 +201,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isOpen, activeWorkspaceId, query]);
+  }, [isOpen, contextSettled, isExternalClientOnly, activeWorkspaceId, query]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -207,7 +220,8 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
     evaluateRouteAccess({
       href,
       workspaceType: activeWorkspace?.type,
-      memberType,
+      memberType: activePermissionMatrix?.memberType,
+      roleKey: activePermissionMatrix?.role?.key || null,
       isExternalClientOnly,
       isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
       enabledModules: activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
@@ -230,6 +244,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
     memberModuleAccess: activeWorkspace?.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
     workplaceAvailable,
     canOpenAiTask: Boolean(onOpenAiTask),
+    canOpenAiAssistant: Boolean(onOpenAiAssistant),
     hasPermission,
     hasWorkplacePermission,
     isModuleEnabled: (m) => isModuleEnabled(m as WorkspaceModuleKey),
@@ -256,6 +271,16 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
         action: () => {
           onClose();
           onOpenAiTask();
+        },
+      });
+    } else if (desc.id === 'ask-ai-workspace' && onOpenAiAssistant) {
+      bucket.push({
+        id: desc.id,
+        label: desc.label,
+        icon: Sparkles,
+        action: () => {
+          onClose();
+          onOpenAiAssistant();
         },
       });
     } else if (desc.id === 'toggle-theme') {

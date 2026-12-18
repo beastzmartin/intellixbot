@@ -37,11 +37,47 @@ interface AuthenticatedSocket extends Socket {
   };
 }
 
+import { isOriginExplicitlyAllowed, parseCorsAllowedOrigins } from '../../../config/cors-policy.util';
+import { resolveJwtAccessSecret } from '../../../config/jwt-secret.util';
+import { isLocalRuntime } from '../../../config/runtime-mode';
+
+function isRealtimeOriginPermitted(origin: string | undefined): boolean {
+  if (!origin) return true;
+  const raw =
+    process.env.CORS_ALLOWED_ORIGINS !== undefined
+      ? process.env.CORS_ALLOWED_ORIGINS
+      : isLocalRuntime()
+        ? 'http://localhost:3000'
+        : '';
+  const allowed = parseCorsAllowedOrigins(raw, { throwOnInvalid: false });
+  return isOriginExplicitlyAllowed(origin, allowed);
+}
+
+function validateRealtimeOrigin(
+  origin: string | undefined,
+  callback: (err: Error | null, allow?: boolean) => void,
+) {
+  return callback(null, isRealtimeOriginPermitted(origin));
+}
+
+function validateRealtimeRequest(
+  req: { headers?: Record<string, string | string[] | undefined> },
+  callback: (err: string | null | undefined, success: boolean) => void,
+) {
+  const rawOrigin = req?.headers?.origin;
+  const origin = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
+  if (isRealtimeOriginPermitted(origin)) {
+    return callback(null, true);
+  }
+  return callback('WebSocket origin not allowed by CORS policy.', false);
+}
+
 @WebSocketGateway({
   cors: {
-    origin: '*',
+    origin: validateRealtimeOrigin,
     credentials: true,
   },
+  allowRequest: validateRealtimeRequest,
   namespace: '/realtime',
 })
 export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect {
@@ -60,10 +96,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     private readonly prisma: PrismaService,
     @Optional() private readonly signInPolicy?: WorkspaceAuthPolicyService,
   ) {
-    this.jwtSecret = this.configService.get<string>(
-      'auth.jwtSecret',
-      'dev_test_jwt_access_token_secret_strictly_32_chars',
-    );
+    this.jwtSecret = resolveJwtAccessSecret(this.configService);
 
     // Subscribe to all domain events published via the transactional outbox
     this.outboxService.subscribe('*', async (event: DomainEvent) => {
@@ -73,6 +106,26 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   async handleConnection(client: Socket) {
     try {
+      const origin = client.handshake.headers?.origin;
+      if (typeof origin === 'string' && origin.trim().length > 0) {
+        const configuredAllowed = this.configService.get<string[]>('app.cors.allowedOrigins', []);
+        const envRaw =
+          process.env.CORS_ALLOWED_ORIGINS !== undefined
+            ? process.env.CORS_ALLOWED_ORIGINS
+            : isLocalRuntime()
+              ? 'http://localhost:3000'
+              : '';
+        const allowed =
+          configuredAllowed.length > 0
+            ? configuredAllowed
+            : parseCorsAllowedOrigins(envRaw, { throwOnInvalid: false });
+        if (!isOriginExplicitlyAllowed(origin, allowed)) {
+          this.logger.warn(`WebSocket connection rejected: Origin ${origin} not allowed [socket=${client.id}]`);
+          client.disconnect(true);
+          return;
+        }
+      }
+
       const token =
         client.handshake.auth?.token ||
         client.handshake.headers?.authorization?.replace(/^Bearer\s+/i, '');
@@ -97,11 +150,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         session = SessionService.getDevSession(payload.sessionId) || null;
       }
 
-      // A valid signature is not enough: signed-out, expired, or suspended accounts must not connect
+      // A valid signature is not enough: signed-out, expired, deleted, or suspended accounts must not connect
       if (
         !session ||
         session.revokedAt ||
         new Date() > session.expiresAt ||
+        session.user.deletedAt ||
         session.user.status !== 'ACTIVE'
       ) {
         this.logger.warn(`Connection rejected: Inactive session [socket=${client.id}]`);

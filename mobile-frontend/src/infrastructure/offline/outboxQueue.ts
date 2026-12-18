@@ -13,7 +13,13 @@ import {getPersistentStorage} from './storageAdapter';
 const OUTBOX_KEY = '@atmp/offline_outbox/v1';
 const RECEIPTS_KEY = '@atmp/offline_sync_receipts/v1';
 
-export type OutboxItemStatus = 'queued' | 'syncing' | 'conflict' | 'failed' | 'expired';
+export type OutboxItemStatus =
+  | 'queued'
+  | 'syncing'
+  | 'auth_required'
+  | 'conflict'
+  | 'failed'
+  | 'expired';
 
 export interface SyncedReceipt {
   readonly idempotencyKey: string;
@@ -45,7 +51,8 @@ export type OutboxMutationKind =
   | 'milestone.status'
   | 'notification.action'
   | 'location.reading'
-  | 'attendance.punch';
+  | 'attendance.punch'
+  | 'inventory.command';
 
 export interface ApprovalDecisionPayload {
   readonly approvalId: string;
@@ -114,6 +121,9 @@ interface OutboxBase {
   readonly status: OutboxItemStatus;
   readonly lastError?: string | undefined;
   readonly conflictCode?: string | undefined;
+  readonly retryCount?: number | undefined;
+  readonly lastAttemptAt?: string | undefined;
+  readonly nextRetryAt?: string | undefined;
 }
 
 export type ApprovalOutboxMutation = OutboxBase & {readonly kind: 'approval.decision'; readonly payload: ApprovalDecisionPayload};
@@ -180,7 +190,29 @@ export interface AttendancePunchPayload {
   readonly breakCategory?: 'LUNCH' | 'TEA' | 'PERSONAL' | 'REST' | undefined;
 }
 export type AttendancePunchOutboxMutation = OutboxBase & {readonly kind: 'attendance.punch'; readonly payload: AttendancePunchPayload};
+/**
+ * Master Prompt 05: one queued inventory command for the server's offline sync gateway
+ * (POST /workspaces/:ws/inventory/sync/commands). `clientCommandId` is fixed when the entry is
+ * created and reused on every retry, so a lost response or a second attempt can never apply twice.
+ * The server re-checks permissions, stock and approval rules when the command arrives.
+ */
+export type InventoryCommandType = 'MATERIAL_REQUEST_CREATE' | 'MATERIAL_HANDOVER_ACKNOWLEDGE' | 'MATERIAL_CONSUME';
+export interface InventoryCommandPayload {
+  readonly clientCommandId: string;
+  readonly commandType: InventoryCommandType;
+  readonly schemaVersion: 1;
+  readonly body: Readonly<Record<string, unknown>>;
+  /** When the person captured it on this device. An observation only; never a posting date. */
+  readonly capturedAt: string;
+  readonly dependsOn?: ReadonlyArray<string> | undefined;
+  /** Short description for the Offline work list, e.g. "Request 4 × Fuel filter". */
+  readonly summary: string;
+  /** Request this command belongs to, when known (for showing it on that request). */
+  readonly requestId?: string | undefined;
+}
+export type InventoryCommandOutboxMutation = OutboxBase & {readonly kind: 'inventory.command'; readonly payload: InventoryCommandPayload};
 export type OutboxMutation =
+  | InventoryCommandOutboxMutation
   | AttendancePunchOutboxMutation
   | LocationReadingOutboxMutation
   | NotificationActionOutboxMutation
@@ -220,6 +252,7 @@ class OfflineOutboxQueueImpl {
   private items: OutboxMutation[] = [];
   private receipts: SyncedReceipt[] = [];
   private loaded = false;
+  private loadPromise: Promise<ReadonlyArray<OutboxMutation>> | null = null;
   private readonly listeners = new Set<OutboxListener>();
 
   private notify(): void {
@@ -233,44 +266,66 @@ class OfflineOutboxQueueImpl {
     if (this.loaded) {
       return [...this.items];
     }
-    const [raw, rawReceipts] = await Promise.all([
-      getPersistentStorage().getItem(OUTBOX_KEY),
-      getPersistentStorage().getItem(RECEIPTS_KEY),
-    ]);
-    if (raw != null) {
-      try {
-        const parsed = JSON.parse(raw) as OutboxMutation[];
-        if (Array.isArray(parsed)) {
-          // Reset any leftover 'syncing' status after app termination back to 'queued'
-          this.items = parsed.map(item =>
-            item.status === 'syncing' ? {...item, status: 'queued'} : item,
-          );
-        }
-      } catch {
-        this.items = [];
-      }
+    if (this.loadPromise != null) {
+      return this.loadPromise;
     }
-    if (rawReceipts != null) {
-      try {
-        const parsedReceipts = JSON.parse(rawReceipts) as SyncedReceipt[];
-        if (Array.isArray(parsedReceipts)) {
-          this.receipts = parsedReceipts.slice(0, 50);
+    this.loadPromise = (async () => {
+      const [raw, rawReceipts] = await Promise.all([
+        getPersistentStorage().getItem(OUTBOX_KEY),
+        getPersistentStorage().getItem(RECEIPTS_KEY),
+      ]);
+      if (raw != null) {
+        try {
+          const parsed = JSON.parse(raw) as OutboxMutation[];
+          if (Array.isArray(parsed)) {
+            // Quarantine invalid records lacking authenticated identity/workspace scope and reset leftover 'syncing'
+            this.items = parsed
+              .filter(
+                item =>
+                  item != null &&
+                  typeof item.accountId === 'string' &&
+                  item.accountId.trim().length > 0 &&
+                  typeof item.workspaceId === 'string' &&
+                  item.workspaceId.trim().length > 0,
+              )
+              .map(item =>
+                item.status === 'syncing' ? {...item, status: 'queued'} : item,
+              );
+          }
+        } catch {
+          this.items = [];
         }
-      } catch {
-        this.receipts = [];
       }
+      if (rawReceipts != null) {
+        try {
+          const parsedReceipts = JSON.parse(rawReceipts) as SyncedReceipt[];
+          if (Array.isArray(parsedReceipts)) {
+            this.receipts = parsedReceipts.slice(0, 50);
+          }
+        } catch {
+          this.receipts = [];
+        }
+      }
+      this.loaded = true;
+      return [...this.items];
+    })();
+    try {
+      return await this.loadPromise;
+    } finally {
+      this.loadPromise = null;
     }
-    this.loaded = true;
-    return [...this.items];
   }
 
-  private async persist(): Promise<void> {
-    await getPersistentStorage().setItem(OUTBOX_KEY, JSON.stringify(this.items));
+  private async commitItems(nextItems: OutboxMutation[]): Promise<void> {
+    await getPersistentStorage().setItem(OUTBOX_KEY, JSON.stringify(nextItems));
+    this.items = nextItems;
     this.notify();
   }
 
-  private async persistReceipts(): Promise<void> {
-    await getPersistentStorage().setItem(RECEIPTS_KEY, JSON.stringify(this.receipts.slice(0, 50)));
+  private async commitReceipts(nextReceipts: SyncedReceipt[]): Promise<void> {
+    const capped = nextReceipts.slice(0, 50);
+    await getPersistentStorage().setItem(RECEIPTS_KEY, JSON.stringify(capped));
+    this.receipts = capped;
     this.notify();
   }
 
@@ -283,6 +338,9 @@ class OfflineOutboxQueueImpl {
   }
 
   getForScope(scope: ConfirmedScope): ReadonlyArray<OutboxMutation> {
+    if (!scope?.accountId?.trim() || !scope?.workspaceId?.trim()) {
+      return [];
+    }
     return this.items.filter(
       item =>
         item.accountId === scope.accountId &&
@@ -296,12 +354,13 @@ class OfflineOutboxQueueImpl {
     payload: ApprovalDecisionPayload,
   ): Promise<ApprovalOutboxMutation> {
     await this.ensureLoaded();
+    const base = this.baseFor(scope);
     // Prevent duplicate queued decision for the same approval + stage in the same scope
     const duplicate = this.items.find(
       item =>
         item.kind === 'approval.decision' &&
-        item.accountId === scope.accountId &&
-        item.workspaceId === scope.workspaceId &&
+        item.accountId === base.accountId &&
+        item.workspaceId === base.workspaceId &&
         item.payload.approvalId === payload.approvalId &&
         item.payload.stageId === payload.stageId &&
         (item.status === 'queued' || item.status === 'syncing'),
@@ -311,14 +370,8 @@ class OfflineOutboxQueueImpl {
     }
 
     const entry: ApprovalOutboxMutation = {
-      localMutationId: generateUuidV4(),
-      idempotencyKey: generateUuidV4(),
+      ...base,
       kind: 'approval.decision',
-      accountId: scope.accountId,
-      workspaceId: scope.workspaceId,
-      organizationId: scope.organizationId,
-      queuedAt: new Date().toISOString(),
-      status: 'queued',
       payload,
     };
     this.items = [...this.items, entry];
@@ -327,11 +380,16 @@ class OfflineOutboxQueueImpl {
   }
 
   private baseFor(scope: ConfirmedScope): OutboxBase {
+    const accountId = typeof scope?.accountId === 'string' ? scope.accountId.trim() : '';
+    const workspaceId = typeof scope?.workspaceId === 'string' ? scope.workspaceId.trim() : '';
+    if (!accountId || !workspaceId) {
+      throw new Error('Cannot queue offline mutation without authenticated accountId and workspaceId.');
+    }
     return {
       localMutationId: generateUuidV4(),
       idempotencyKey: generateUuidV4(),
-      accountId: scope.accountId,
-      workspaceId: scope.workspaceId,
+      accountId,
+      workspaceId,
       organizationId: scope.organizationId,
       queuedAt: new Date().toISOString(),
       status: 'queued',
@@ -418,6 +476,11 @@ class OfflineOutboxQueueImpl {
     return entry;
   }
 
+  private async persist(): Promise<void> {
+    await getPersistentStorage().setItem(OUTBOX_KEY, JSON.stringify(this.items));
+    this.notify();
+  }
+
   /** Queues an offline attendance punch preserving exact client occurredAt timestamp & idempotency key. */
   async enqueueAttendancePunch(
     scope: ConfirmedScope,
@@ -425,15 +488,31 @@ class OfflineOutboxQueueImpl {
     options?: {idempotencyKey?: string | undefined},
   ): Promise<AttendancePunchOutboxMutation> {
     await this.ensureLoaded();
+    const targetIdem = options?.idempotencyKey;
+    const duplicate = this.items.find(
+      (i): i is AttendancePunchOutboxMutation =>
+        i.kind === 'attendance.punch' &&
+        i.accountId === scope.accountId &&
+        i.workspaceId === scope.workspaceId &&
+        i.organizationId === scope.organizationId &&
+        (i.status === 'queued' || i.status === 'syncing' || i.status === 'auth_required') &&
+        ((targetIdem != null && i.idempotencyKey === targetIdem) ||
+          i.payload.clientEventId === payload.clientEventId),
+    );
+    if (duplicate != null) {
+      return duplicate;
+    }
     const base = this.baseFor(scope);
     const entry: AttendancePunchOutboxMutation = {
       ...base,
-      idempotencyKey: options?.idempotencyKey ?? base.idempotencyKey,
+      idempotencyKey: targetIdem ?? base.idempotencyKey,
       kind: 'attendance.punch',
-      payload,
+      payload: {
+        ...payload,
+        clientRecordedAt: payload.clientRecordedAt ?? payload.occurredAt,
+      },
     };
-    this.items = [...this.items, entry];
-    await this.persist();
+    await this.commitItems([...this.items, entry]);
     return entry;
   }
 
@@ -496,29 +575,58 @@ class OfflineOutboxQueueImpl {
     return entry;
   }
 
+  /** Queues an inventory command (Master Prompt 05). The command id is created here, once. */
+  async enqueueInventoryCommand(
+    scope: ConfirmedScope,
+    payload: Omit<InventoryCommandPayload, 'clientCommandId' | 'schemaVersion' | 'capturedAt'> & {capturedAt?: string | undefined},
+  ): Promise<InventoryCommandOutboxMutation> {
+    await this.ensureLoaded();
+    const clientCommandId = generateUuidV4();
+    const entry: InventoryCommandOutboxMutation = {
+      ...this.baseFor(scope),
+      idempotencyKey: clientCommandId,
+      kind: 'inventory.command',
+      payload: {...payload, clientCommandId, schemaVersion: 1, capturedAt: payload.capturedAt ?? new Date().toISOString()},
+    };
+    this.items = [...this.items, entry];
+    await this.persist();
+    return entry;
+  }
+
   async updateStatus(
     localMutationId: string,
     status: OutboxItemStatus,
-    details?: {lastError?: string | undefined; conflictCode?: string | undefined},
+    details?: {
+      lastError?: string | undefined;
+      conflictCode?: string | undefined;
+      retryCount?: number | undefined;
+      lastAttemptAt?: string | undefined;
+      nextRetryAt?: string | undefined;
+    },
   ): Promise<void> {
     await this.ensureLoaded();
-    this.items = this.items.map(item =>
+    const nextItems = this.items.map(item =>
       item.localMutationId === localMutationId
         ? {
             ...item,
             status,
             lastError: details?.lastError,
             conflictCode: details?.conflictCode,
+            retryCount: details && 'retryCount' in details ? details.retryCount : item.retryCount,
+            lastAttemptAt:
+              details && 'lastAttemptAt' in details ? details.lastAttemptAt : item.lastAttemptAt,
+            nextRetryAt:
+              details && 'nextRetryAt' in details ? details.nextRetryAt : item.nextRetryAt,
           }
         : item,
     );
-    await this.persist();
+    await this.commitItems(nextItems);
   }
 
   async remove(localMutationId: string): Promise<void> {
     await this.ensureLoaded();
-    this.items = this.items.filter(item => item.localMutationId !== localMutationId);
-    await this.persist();
+    const nextItems = this.items.filter(item => item.localMutationId !== localMutationId);
+    await this.commitItems(nextItems);
   }
 
   getReceiptsForScope(scope: ConfirmedScope): ReadonlyArray<SyncedReceipt> {
@@ -533,8 +641,64 @@ class OfflineOutboxQueueImpl {
   async recordSyncedReceipt(receipt: SyncedReceipt): Promise<void> {
     await this.ensureLoaded();
     const filtered = this.receipts.filter(r => r.idempotencyKey !== receipt.idempotencyKey);
-    this.receipts = [receipt, ...filtered].slice(0, 50);
-    await this.persistReceipts();
+    await this.commitReceipts([receipt, ...filtered]);
+  }
+
+  getPendingForAccountCount(accountId: string): number {
+    if (!accountId?.trim()) {
+      return 0;
+    }
+    return this.items.filter(
+      item =>
+        item.accountId === accountId &&
+        (item.status === 'queued' || item.status === 'syncing' || item.status === 'auth_required'),
+    ).length;
+  }
+
+  async pauseAccountForReauth(
+    accountId: string,
+    reason = 'Session expired. Sign in again to resume syncing queued attendance.',
+  ): Promise<number> {
+    await this.ensureLoaded();
+    let changed = 0;
+    const nextItems = this.items.map(item => {
+      if (item.accountId === accountId && (item.status === 'queued' || item.status === 'syncing')) {
+        changed += 1;
+        return {
+          ...item,
+          status: 'auth_required' as const,
+          conflictCode: 'REAUTH_REQUIRED',
+          lastError: reason,
+        };
+      }
+      return item;
+    });
+    if (changed > 0) {
+      await this.commitItems(nextItems);
+    }
+    return changed;
+  }
+
+  async resumeAuthPausedForAccount(accountId: string): Promise<number> {
+    await this.ensureLoaded();
+    let changed = 0;
+    const nextItems = this.items.map(item => {
+      if (item.accountId === accountId && item.status === 'auth_required') {
+        changed += 1;
+        return {
+          ...item,
+          status: 'queued' as const,
+          conflictCode: undefined,
+          lastError: undefined,
+          nextRetryAt: undefined,
+        };
+      }
+      return item;
+    });
+    if (changed > 0) {
+      await this.commitItems(nextItems);
+    }
+    return changed;
   }
 
   async expireStaleAttendanceForScope(scope: ConfirmedScope, maxAgeHours: number, nowMs = Date.now()): Promise<number> {
@@ -583,6 +747,7 @@ class OfflineOutboxQueueImpl {
     this.items = [];
     this.receipts = [];
     this.loaded = true;
+    this.loadPromise = null;
     await Promise.all([
       getPersistentStorage().setItem(OUTBOX_KEY, JSON.stringify(this.items)),
       getPersistentStorage().setItem(RECEIPTS_KEY, JSON.stringify(this.receipts)),

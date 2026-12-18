@@ -8,12 +8,14 @@ import {Chip} from '../../../design/components/Chip';
 import {ListGroup, ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {SearchField} from '../../../design/components/SearchField';
+import {Segmented} from '../../../design/components/Segmented';
 import {Sheet} from '../../../design/components/Sheet';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {sizes, spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
-import {fetchLive, LIVE_STATUSES, STATUS_TEXT, type LivePerson} from '../api';
+import {fetchLive, fetchPersonHistory, LIVE_STATUSES, STATUS_TEXT, type LivePerson} from '../api';
+import {JourneyHistory} from '../components/JourneyHistory';
 
 const ago = (iso?: string | null): string => {
   if (!iso) {return 'no reading';}
@@ -24,7 +26,8 @@ const ago = (iso?: string | null): string => {
 /**
  * Team status for managers: who is moving, still, offline, paused or off schedule, with the age and
  * accuracy of each last reading. The list is limited to the viewer's scope by the server.
- * The map, history playback and reports are on the web.
+ * Tapping a person shows their journey (stops, journeys, no-data periods) when the viewer may see history.
+ * The map, route playback and reports are on the web.
  */
 export function TeamLocationScreen(): React.JSX.Element {
   const tokens = useTheme();
@@ -154,6 +157,7 @@ export function TeamLocationScreen(): React.JSX.Element {
             {selectedPerson.pauseReason != null && (
               <ListRow title="Pause reason" subtitle={selectedPerson.pauseReason} />
             )}
+            <PersonJourney userId={selectedPerson.userId} />
           </View>
         </Sheet>
       )}
@@ -181,4 +185,50 @@ const styles = StyleSheet.create({
   chips: {flexDirection: 'row', gap: spacing.sm, paddingVertical: 2},
   sheetBody: {padding: spacing.base, gap: spacing.sm},
   rowBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
+  journey: {gap: spacing.sm, paddingTop: spacing.md},
 });
+
+/**
+ * One person's journey for a manager (Mobile Part 8, B9/B10). Loaded only when opened and only with
+ * location_intel.history_view; the server checks this person is in the manager's scope and audits the view.
+ */
+function PersonJourney({userId}: {userId: string}): React.JSX.Element | null {
+  const scope = useScope();
+  const canHistory = useCapability('locationIntel.history', scope) === 'allowed';
+  const [range, setRange] = useState<'today' | '7d'>('today');
+  const bounds = useMemo(() => {
+    const to = new Date();
+    const from = new Date(to);
+    if (range === 'today') {
+      from.setHours(0, 0, 0, 0);
+    } else {
+      from.setDate(from.getDate() - 7);
+    }
+    return {from: from.toISOString(), to: to.toISOString()};
+  }, [range]);
+  const history = useScopedQuery({
+    scope,
+    key: ['location', 'person-history', userId, range],
+    enabled: canHistory,
+    load: useCallback((signal: AbortSignal) => fetchPersonHistory(scope, userId, bounds.from, bounds.to, signal), [scope, userId, bounds]),
+  });
+  if (!canHistory) {
+    return null;
+  }
+  return (
+    <View style={styles.journey}>
+      <Text variant="headingSm" accessibilityRole="header">
+        Journey
+      </Text>
+      <Segmented options={[{value: 'today', label: 'Today'}, {value: '7d', label: '7 days'}]} value={range} onChange={setRange} />
+      {history.data != null ? (
+        <JourneyHistory data={history.data} />
+      ) : (
+        <ScreenState kind={history.status === 'loading' ? 'loading' : history.status === 'denied' ? 'denied' : 'error'} message={history.error} onRetry={history.refresh} />
+      )}
+      <Text variant="caption" color="muted">
+        Opening someone’s journey is recorded in the audit log.
+      </Text>
+    </View>
+  );
+}

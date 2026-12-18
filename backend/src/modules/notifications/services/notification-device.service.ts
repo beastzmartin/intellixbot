@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { NotificationUsageService } from './notification-usage.service';
+import { assertPublicDestination, NetGuardError } from '../../integrations-hub/core/net-guard';
 
 export const MAX_ACTIVE_DEVICES = 20;
 
@@ -42,14 +43,16 @@ export class NotificationDeviceService {
       if (!dto.endpoint || !dto.p256dh || !dto.authSecret) {
         throw new BadRequestException({ code: 'INVALID_SUBSCRIPTION', message: 'A browser subscription needs its endpoint and keys.' });
       }
-      let endpoint: URL;
       try {
-        endpoint = new URL(dto.endpoint);
-      } catch {
-        throw new BadRequestException({ code: 'INVALID_SUBSCRIPTION', message: 'The push endpoint is not a valid URL.' });
-      }
-      if (endpoint.protocol !== 'https:') {
-        throw new BadRequestException({ code: 'INVALID_SUBSCRIPTION', message: 'The push endpoint must use HTTPS.' });
+        await assertPublicDestination(dto.endpoint);
+      } catch (err) {
+        throw new BadRequestException({
+          code: err instanceof NetGuardError ? err.code : 'INVALID_SUBSCRIPTION',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'The push endpoint must be a valid public HTTPS URL.',
+        });
       }
     }
     const installationId = dto.installationId?.trim() || null;

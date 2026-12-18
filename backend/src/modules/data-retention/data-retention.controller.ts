@@ -60,7 +60,8 @@ export class DataRetentionController {
   @Post('exports')
   @HttpCode(202)
   @ApiOperation({
-    summary: 'Export all workspace data now (CSV); e-mailed when ready; once per 24 hours',
+    summary:
+      'Export attendance, task, comment, attachment-metadata, and task-activity CSVs; e-mailed when ready; once per 24 hours',
   })
   exportNow(
     @CurrentUser('id') userId: string,

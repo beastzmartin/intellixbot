@@ -1,7 +1,7 @@
 import {wallTimeToUtcIso} from '../../../src/components/dates';
+import type {AttendanceRecord} from '../../../src/features/attendance/api';
 import {toApiPlatform} from '../../../src/features/attendance/attendanceOfflineService';
 import {computeLiveWorkTimers} from '../../../src/features/attendance/timer';
-import type {AttendanceRecord} from '../../../src/features/attendance/api';
 
 describe('attendance times, platforms and missing punches (DEC-364)', () => {
   it('reads a typed time in the workspace timezone', () => {

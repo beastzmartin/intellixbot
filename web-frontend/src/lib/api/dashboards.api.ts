@@ -3,16 +3,26 @@ import type { DashboardDefinition, DashboardPerspectiveKey } from './workspaces.
 
 export type LayoutPerspectiveKey = DashboardPerspectiveKey | 'ATTENDANCE_COMMAND_CENTER';
 
+export type CustomWidgetType =
+  | 'KPI_CARD'
+  | 'TASK_LIST'
+  | 'BAR_CHART'
+  | 'LINE_CHART'
+  | 'DONUT_CHART'
+  | 'WORKLOAD_SUMMARY'
+  | 'APPROVAL_QUEUE'
+  | 'RECENT_ACTIVITY';
+
 export interface DashboardWidget {
   id: string;
   dashboardId: string;
-  widgetType: 'KPI_CARD' | 'TASK_LIST' | 'BAR_CHART' | 'DONUT_CHART' | 'APPROVAL_QUEUE' | 'WORKLOAD_BAR';
+  widgetType: CustomWidgetType;
   title: string;
-  gridX: number;
-  gridY: number;
-  gridWidth: number;
-  gridHeight: number;
-  config: Record<string, any>;
+  metricId?: string | null;
+  queryConfig?: Record<string, any> | null;
+  displayConfig?: Record<string, any> | null;
+  layoutConfig?: { colSpan?: 4 | 6 | 8 | 12; w?: number; h?: number } | null;
+  sortOrder?: number;
   data?: any;
 }
 
@@ -20,9 +30,11 @@ export interface Dashboard {
   id: string;
   workspaceId: string;
   ownerId: string;
+  owner?: { id: string; displayName: string; avatarUrl?: string | null };
   name: string;
   description?: string | null;
   scopeType?: 'PERSONAL' | 'WORKSPACE' | 'PROJECT' | 'DEPARTMENT';
+  scopeId?: string | null;
   isDefault: boolean;
   visibility: 'PRIVATE' | 'WORKSPACE';
   widgets: DashboardWidget[];
@@ -34,18 +46,27 @@ export interface CreateDashboardDto {
   name: string;
   description?: string;
   scopeType?: 'PERSONAL' | 'WORKSPACE' | 'PROJECT' | 'DEPARTMENT';
+  scopeId?: string | null;
   visibility?: 'PRIVATE' | 'WORKSPACE';
   isDefault?: boolean;
 }
 
+export type UpdateDashboardDto = Partial<CreateDashboardDto>;
+
 export interface CreateWidgetDto {
-  widgetType: 'KPI_CARD' | 'TASK_LIST' | 'BAR_CHART' | 'DONUT_CHART' | 'APPROVAL_QUEUE' | 'WORKLOAD_BAR';
+  widgetType: CustomWidgetType;
   title: string;
-  gridX?: number;
-  gridY?: number;
-  gridWidth?: number;
-  gridHeight?: number;
-  config: Record<string, any>;
+  metricId?: string;
+  queryConfig?: Record<string, any>;
+  displayConfig?: Record<string, any>;
+  layoutConfig?: Record<string, any>;
+  sortOrder?: number;
+}
+
+export interface DashboardQueryResponse {
+  dashboardId: string;
+  refreshedAt: string;
+  widgetData: Record<string, any>;
 }
 
 export type DashboardDateRangePreset =
@@ -410,9 +431,17 @@ export const dashboardsApi = {
   async updateDashboard(
     _workspaceId: string,
     dashboardId: string,
-    data: Partial<CreateDashboardDto>,
+    data: UpdateDashboardDto,
   ): Promise<Dashboard> {
     const res = await apiClient.patch<Dashboard>(`/dashboards/${dashboardId}`, data);
+    return res.data;
+  },
+
+  async queryDashboardData(
+    _workspaceId: string,
+    dashboardId: string,
+  ): Promise<DashboardQueryResponse> {
+    const res = await apiClient.post<DashboardQueryResponse>(`/dashboards/${dashboardId}/query`, {});
     return res.data;
   },
 

@@ -44,6 +44,8 @@ if (!/_test$/.test(URL_.split('?')[0]))
 const prisma = new PrismaClient({ datasources: { db: { url: URL_ } } });
 const db = prisma as any;
 const audit = { logEvent: async () => undefined } as any;
+// Database suites build whole workspaces per test; Jest's 5 s default is too short on a small machine
+jest.setTimeout(120_000);
 
 /** A shared in-memory stand-in for Redis: versions are shared, publish/subscribe is not delivered. */
 function sharedRedis() {

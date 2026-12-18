@@ -17,6 +17,7 @@ import {addAssignees, moveTask, patchTask, removeAssignee} from '../api/collabor
 import type {TaskDetail} from '../api/schemas';
 import {fetchTaskDetail, setTaskLabels} from '../api/tasks';
 import {memberOptions} from '../collab/pickerState';
+import {withWorkloadConfirmation} from '../collab/workloadGate';
 import {OptionPickerSheet} from '../pickers/OptionPickerSheet';
 import {loadStateOf, usePickerContext} from '../pickers/TaskPickerFields';
 
@@ -61,7 +62,7 @@ export function AssigneeSheet({
           {
             patch: (p, v) => patchTask(scope, taskId, p, v),
             move: body => moveTask(scope, taskId, body),
-            addAssignees: userIds => addAssignees(scope, taskId, userIds),
+            addAssignees: userIds => withWorkloadConfirmation(override => addAssignees(scope, taskId, userIds, override)),
             removeAssignee: userId => removeAssignee(scope, taskId, userId),
             setLabels: labelIds => setTaskLabels(scope, taskId, labelIds),
           },

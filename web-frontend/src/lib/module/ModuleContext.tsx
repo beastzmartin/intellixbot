@@ -58,6 +58,8 @@ const TASKS_PATH_PREFIXES = [
   '/billing',
   '/integrations',
   '/location-intelligence',
+  '/records',
+  '/inventory',
 ];
 
 function isTasksPath(pathname: string | null): boolean {
@@ -101,9 +103,14 @@ export function ModuleProvider({ children }: { children: React.ReactNode }) {
   const [activeModule, setActiveModuleState] = useState<AppModule>('tasks');
 
   const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
-  const isGuest =
-    (activePermissionMatrix?.memberType || '').toUpperCase() === 'GUEST' ||
-    (activePermissionMatrix?.role?.key || '').toUpperCase() === 'GUEST';
+  const mTypeOrRole = (
+    activePermissionMatrix?.memberType ||
+    activePermissionMatrix?.role?.key ||
+    ''
+  ).toUpperCase();
+  const isGuest = ['GUEST', 'PROJECT_COLLABORATOR', 'CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(
+    mTypeOrRole,
+  );
   const contextSettled =
     hasResolvedContext && !isLoading && !isSwitching && (Boolean(activeWorkspace) || isExternalClientOnly);
 
@@ -125,6 +132,7 @@ export function ModuleProvider({ children }: { children: React.ReactNode }) {
         isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
         isExternalClientOnly,
         memberType: activePermissionMatrix?.memberType,
+        roleKey: activePermissionMatrix?.role?.key || null,
         enabledModules:
           activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
         memberModuleAccess:

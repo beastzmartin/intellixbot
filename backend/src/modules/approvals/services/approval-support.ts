@@ -17,6 +17,9 @@ export const LIVE_STAGE = ['ACTIVE', 'WAITING', 'BLOCKED'];
 /** Set only while the engine applies an approved change, so its own guards let it through. */
 export const applying = new AsyncLocalStorage<{ taskId?: string; entityId?: string; checkpoint: string; requestId: string }>();
 
+/** Set while Attendance/HRMS decide methods run linked approval synchronously, deferring side-effect application to the caller's locked tx. */
+export const synchronousLinkedDecide = new AsyncLocalStorage<boolean>();
+
 export const json = (v: unknown) => JSON.parse(JSON.stringify(v ?? null)) as Prisma.InputJsonValue;
 
 export async function lockRequest(tx: Tx, id: string) {

@@ -1,24 +1,24 @@
 import { notificationsApi } from '@/lib/api/notifications.api';
 
 /**
- * Browser push (Web Push with VAPID; Chrome delivers it through FCM).
+ * Browser push (Web Push with VAPID).
  *
- * - Never asks for permission on its own: `enableWebPush` runs only from a
- *   button the person pressed.
- * - The service worker shows the notification and tells open tabs about it;
- *   an open tab then posts the authenticated delivery receipt. With no tab
- *   open, the server keeps the delivery as "accepted", never "delivered".
+ * - Never asks for permission on its own: `enableWebPush` runs only from an
+ *   explicit user action and never re-prompts once `Notification.permission === 'denied'`.
+ * - Registers and cleans up subscriptions through `/push/subscriptions`, which
+ *   validates public push origins on the server and stays synced with delivery tokens.
  */
 
 export const SERVICE_WORKER_PATH = '/notification-sw.js';
 const STORAGE_KEY = 'atmp.webPushDeviceId';
+const SUBSCRIPTION_STORAGE_KEY = 'atmp.webPushSubscriptionId';
 
 export type WebPushState =
   | { kind: 'unsupported' }
   | { kind: 'server-off' }
   | { kind: 'denied' }
   | { kind: 'off' }
-  | { kind: 'on'; deviceId: string | null };
+  | { kind: 'on'; deviceId: string | null; subscriptionId: string | null };
 
 export function isWebPushSupported(): boolean {
   return (
@@ -40,40 +40,120 @@ export function urlBase64ToUint8Array(base64Url: string): Uint8Array {
   return out;
 }
 
-function readDeviceId(): string | null {
+function readStorage(key: string): string | null {
   try {
-    return window.localStorage.getItem(STORAGE_KEY);
+    return window.localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function writeDeviceId(id: string | null) {
+function writeStorage(key: string, id: string | null) {
   try {
-    if (id) window.localStorage.setItem(STORAGE_KEY, id);
-    else window.localStorage.removeItem(STORAGE_KEY);
+    if (id) window.localStorage.setItem(key, id);
+    else window.localStorage.removeItem(key);
   } catch {
     // Storage may be blocked; the server copy is the source of truth.
   }
+}
+
+function readDeviceId(): string | null {
+  return readStorage(STORAGE_KEY);
+}
+
+function writeDeviceId(id: string | null) {
+  writeStorage(STORAGE_KEY, id);
+}
+
+function readSubscriptionId(): string | null {
+  return readStorage(SUBSCRIPTION_STORAGE_KEY);
+}
+
+function writeSubscriptionId(id: string | null) {
+  writeStorage(SUBSCRIPTION_STORAGE_KEY, id);
+}
+
+async function cleanupStoredRegistration(endpoint?: string | null) {
+  const subId = readSubscriptionId();
+  const deviceId = readDeviceId();
+
+  if (subId) {
+    await notificationsApi.deletePushSubscription(subId).catch(() => undefined);
+  } else if (endpoint) {
+    const subs = await notificationsApi.listPushSubscriptions().catch(() => []);
+    const matched = subs.find((s) => s.endpoint === endpoint);
+    if (matched) {
+      await notificationsApi.deletePushSubscription(matched.id).catch(() => undefined);
+    }
+  }
+
+  if (deviceId) {
+    await notificationsApi.removeDevice(deviceId).catch(() => undefined);
+  } else if (endpoint && !subId) {
+    await notificationsApi.removeDevice(endpoint).catch(() => undefined);
+  }
+
+  writeSubscriptionId(null);
+  writeDeviceId(null);
 }
 
 export async function getWebPushState(): Promise<WebPushState> {
   if (!isWebPushSupported()) return { kind: 'unsupported' };
   const status = await notificationsApi.getPushAvailability().catch(() => null);
   if (!status?.webPushEnabled || !status.vapidPublicKey) return { kind: 'server-off' };
-  if (Notification.permission === 'denied') return { kind: 'denied' };
+
   const reg = await navigator.serviceWorker.getRegistration(SERVICE_WORKER_PATH).catch(() => undefined);
   const sub = await reg?.pushManager.getSubscription().catch(() => null);
-  return sub ? { kind: 'on', deviceId: readDeviceId() } : { kind: 'off' };
+
+  if (Notification.permission === 'denied') {
+    if (readSubscriptionId() || readDeviceId() || sub?.endpoint) {
+      await cleanupStoredRegistration(sub?.endpoint);
+      await sub?.unsubscribe().catch(() => false);
+    }
+    return { kind: 'denied' };
+  }
+
+  if (!sub) {
+    // Browser subscription expired or cleared externally; prune stale server registration.
+    if (readSubscriptionId() || readDeviceId()) {
+      await cleanupStoredRegistration();
+    }
+    return { kind: 'off' };
+  }
+
+  const serverSubs = await notificationsApi.listPushSubscriptions().catch(() => null);
+  if (Array.isArray(serverSubs)) {
+    const matched = serverSubs.find((s) => s.endpoint === sub.endpoint);
+    if (!matched) {
+      // Subscription was revoked or expired on the server; unsubscribe local worker cleanly.
+      await sub.unsubscribe().catch(() => false);
+      writeSubscriptionId(null);
+      writeDeviceId(null);
+      return { kind: 'off' };
+    }
+    writeSubscriptionId(matched.id);
+    return { kind: 'on', deviceId: readDeviceId(), subscriptionId: matched.id };
+  }
+
+  return { kind: 'on', deviceId: readDeviceId(), subscriptionId: readSubscriptionId() };
 }
 
 export async function enableWebPush(): Promise<WebPushState> {
   if (!isWebPushSupported()) return { kind: 'unsupported' };
+  if (Notification.permission === 'denied') {
+    await cleanupStoredRegistration();
+    return { kind: 'denied' };
+  }
+
   const status = await notificationsApi.getPushAvailability();
   if (!status.webPushEnabled || !status.vapidPublicKey) return { kind: 'server-off' };
 
-  const permission = await Notification.requestPermission();
-  if (permission !== 'granted') return { kind: 'denied' };
+  const permission =
+    Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+  if (permission !== 'granted') {
+    await cleanupStoredRegistration();
+    return { kind: 'denied' };
+  }
 
   const reg = await navigator.serviceWorker.register(SERVICE_WORKER_PATH, { scope: '/' });
   await navigator.serviceWorker.ready;
@@ -88,28 +168,24 @@ export async function enableWebPush(): Promise<WebPushState> {
   if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
     throw new Error('The browser returned an incomplete push subscription.');
   }
-  const device = await notificationsApi.registerDevice({
-    platform: 'WEB',
-    providerType: 'WEB_PUSH',
-    token: json.endpoint,
+
+  const created = await notificationsApi.registerPushSubscription({
     endpoint: json.endpoint,
+    auth: json.keys.auth,
     p256dh: json.keys.p256dh,
-    authSecret: json.keys.auth,
-    deviceName: describeBrowser(),
+    platform: 'WEB',
   });
-  writeDeviceId(device?.id || null);
-  return { kind: 'on', deviceId: device?.id || null };
+  writeSubscriptionId(created?.id || null);
+  writeDeviceId(null);
+  return { kind: 'on', deviceId: null, subscriptionId: created?.id || null };
 }
 
 export async function disableWebPush(): Promise<WebPushState> {
   if (!isWebPushSupported()) return { kind: 'unsupported' };
   const reg = await navigator.serviceWorker.getRegistration(SERVICE_WORKER_PATH).catch(() => undefined);
   const sub = await reg?.pushManager.getSubscription().catch(() => null);
-  const deviceId = readDeviceId();
-  if (deviceId) await notificationsApi.removeDevice(deviceId).catch(() => undefined);
-  else if (sub?.endpoint) await notificationsApi.removeDevice(sub.endpoint).catch(() => undefined);
+  await cleanupStoredRegistration(sub?.endpoint);
   await sub?.unsubscribe().catch(() => false);
-  writeDeviceId(null);
   return { kind: 'off' };
 }
 
@@ -129,11 +205,4 @@ export function listenForPushReceipts(): () => void {
   };
   navigator.serviceWorker.addEventListener('message', onMessage);
   return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-}
-
-function describeBrowser(): string {
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
-  const os = /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : '';
-  return os ? `${browser} on ${os}` : browser;
 }

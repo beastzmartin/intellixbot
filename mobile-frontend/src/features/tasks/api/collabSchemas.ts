@@ -110,6 +110,10 @@ const CommentBase = z.object({
   voiceDurationSeconds: z.number().nullable().optional(),
   transcript: nstr,
   transcriptStatus: nstr,
+  /** JSON string from the list endpoint, parsed array from transcript actions. */
+  transcriptSegments: z.union([z.string(), z.array(z.object({start: z.number(), end: z.number(), text: z.string()}))]).nullable().optional(),
+  transcriptOriginal: nstr,
+  transcriptEditedAt: nstr,
   createdAt: str,
   updatedAt: nstr,
   mentions: z.array(MentionSchema).optional(),

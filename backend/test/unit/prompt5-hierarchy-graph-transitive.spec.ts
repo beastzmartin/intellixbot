@@ -186,6 +186,7 @@ describe('Prompt 5 Unit Tests: Hierarchy Graph, Repair Report, Cycle Safety & Tr
           myDeptSet: new Set<string>(),
           teamReportUserSet: reportSet,
           accessibleProjectSet: null,
+          inheritedHiddenTaskSet: null,
         }),
       ).toBe(true);
       expect(
@@ -196,6 +197,7 @@ describe('Prompt 5 Unit Tests: Hierarchy Graph, Repair Report, Cycle Safety & Tr
           myDeptSet: new Set<string>(),
           teamReportUserSet: reportSet,
           accessibleProjectSet: null,
+          inheritedHiddenTaskSet: null,
         }),
       ).toBe(false);
     });

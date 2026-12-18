@@ -6,7 +6,7 @@
 
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React, {useCallback, useMemo, useState, useSyncExternalStore} from 'react';
+import React, {useCallback, useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import {StyleSheet, View} from 'react-native';
 
 import {evaluateCapability} from '../../../access/capabilities';
@@ -16,11 +16,14 @@ import {ScreenContainer} from '../../../design/components/Screen';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {SearchField} from '../../../design/components/SearchField';
 import {sizes, spacing} from '../../../design/theme';
+import {getPersistentStorage} from '../../../infrastructure/offline/storageAdapter';
 import type {MoreStackParamList} from '../../../navigation/types';
 import {isModuleAvailableForScope, useScope, useShellState, type AppModule} from '../index';
-import {buildMoreHub, filterMoreHub, type MoreDestination} from '../moreHub';
+import {buildMoreHub, filterMoreHub, RecentMoreItems, resolveRecentMoreItems, type MoreDestination, type MoreItem} from '../moreHub';
 
 type Props = NativeStackScreenProps<MoreStackParamList, 'MoreHub'>;
+
+const recentMore = new RecentMoreItems(getPersistentStorage());
 
 /** Untyped bridge for a destination already checked against MoreStackParamList by `MoreDestination`. */
 type NavigateByName = (screen: string, params?: object) => void;
@@ -49,8 +52,22 @@ export function MoreHubScreen({navigation}: Props): React.JSX.Element {
   );
   const visible = useMemo(() => filterMoreHub(groups, query), [groups, query]);
 
+  const [recentKeys, setRecentKeys] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    setRecentKeys([]);
+    void recentMore.list(scope.accountId, scope.workspaceId).then(keys => live && setRecentKeys(keys));
+    return () => {
+      live = false;
+    };
+  }, [scope.accountId, scope.workspaceId]);
+  const recentItems = useMemo(() => (query.trim() === '' ? resolveRecentMoreItems(groups, recentKeys) : []), [groups, recentKeys, query]);
+
   const open = useCallback(
-    (d: MoreDestination): void => {
+    (d: MoreDestination, item?: MoreItem): void => {
+      if (item != null) {
+        void recentMore.add(scope.accountId, scope.workspaceId, item.key).then(setRecentKeys);
+      }
       switch (d.kind) {
         case 'more':
           (navigation.navigate as unknown as NavigateByName)(d.screen, d.params);
@@ -70,13 +87,28 @@ export function MoreHubScreen({navigation}: Props): React.JSX.Element {
           return;
       }
     },
-    [navigation, rootNavigation],
+    [navigation, rootNavigation, scope.accountId, scope.workspaceId],
   );
 
   return (
     <ScreenContainer scroll keyboardAvoiding contentContainerStyle={styles.content}>
       <View style={styles.column}>
         <SearchField value={query} onChangeText={setQuery} placeholder="Search tools and settings" accessibilityLabel="Search More" />
+        {recentItems.length > 0 && (
+          <ListGroup title="Recent">
+            {recentItems.map(item => (
+              <ListRow
+                key={`recent-${item.key}`}
+                icon={item.icon}
+                title={item.title}
+                subtitle={item.subtitle}
+                showChevron
+                onPress={() => open(item.destination, item)}
+                testID={`more-recent-${item.key}`}
+              />
+            ))}
+          </ListGroup>
+        )}
         {visible.length === 0 ? (
           <ScreenState kind="empty-search" message={`Nothing in More matches “${query.trim()}”.`} />
         ) : (
@@ -90,7 +122,7 @@ export function MoreHubScreen({navigation}: Props): React.JSX.Element {
                   subtitle={item.subtitle}
                   meta={item.meta}
                   showChevron
-                  onPress={() => open(item.destination)}
+                  onPress={() => open(item.destination, item)}
                   testID={`more-item-${item.key}`}
                 />
               ))}

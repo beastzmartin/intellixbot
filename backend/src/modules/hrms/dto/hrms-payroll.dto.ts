@@ -10,7 +10,9 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Matches,
   Max,
+  MaxLength,
   Min,
   MinLength,
   ValidateNested,
@@ -249,7 +251,75 @@ export class PayrollRunActionDto {
 }
 
 export class ReversePayrollRunDto {
-  @ApiProperty() @IsString() @MinLength(5) reason!: string;
+  @ApiProperty() @IsString() @MinLength(5) @MaxLength(500) reason!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
+}
+
+export class DecidePayrollReversalDto {
+  @ApiProperty({ enum: ['APPROVE', 'REJECT'] })
+  @IsIn(['APPROVE', 'REJECT'])
+  decision!: 'APPROVE' | 'REJECT';
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) note?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) expectedSnapshotHash?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
+}
+
+export class CreateRetroAdjustmentDto {
+  @ApiProperty() @IsString() employeeId!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() sourceRunId?: string;
+  @ApiProperty({ example: '2026-11' })
+  @IsString()
+  @Matches(/^\d{4}-\d{2}$/, { message: 'sourcePeriodKey must follow YYYY-MM format.' })
+  sourcePeriodKey!: string;
+  @ApiProperty({ example: '2026-12' })
+  @IsString()
+  @Matches(/^\d{4}-\d{2}$/, { message: 'targetPeriodKey must follow YYYY-MM format.' })
+  targetPeriodKey!: string;
+  @ApiPropertyOptional({
+    enum: [
+      'ATTENDANCE_CHANGE',
+      'LEAVE_CHANGE',
+      'OVERTIME_CHANGE',
+      'ALLOWANCE_CHANGE',
+      'SALARY_REVISION',
+      'MANUAL_CORRECTION',
+    ],
+  })
+  @IsOptional()
+  @IsIn([
+    'ATTENDANCE_CHANGE',
+    'LEAVE_CHANGE',
+    'OVERTIME_CHANGE',
+    'ALLOWANCE_CHANGE',
+    'SALARY_REVISION',
+    'MANUAL_CORRECTION',
+  ])
+  deltaCategory?: string;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() deltaPayableDays?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() deltaLopDays?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() deltaOvertimeHours?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() deltaAmount?: number;
+  @ApiProperty() @IsString() @MinLength(3) @MaxLength(500) reason!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
+}
+
+export class UpdatePendingRetroAdjustmentDto {
+  @ApiPropertyOptional() @IsOptional() @IsNumber() deltaPayableDays?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() deltaLopDays?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() deltaOvertimeHours?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() deltaAmount?: number;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(3) @MaxLength(500) reason?: string;
+}
+
+export class DecideRetroAdjustmentDto {
+  @ApiProperty({ enum: ['APPROVE', 'REJECT'] })
+  @IsIn(['APPROVE', 'REJECT'])
+  decision!: 'APPROVE' | 'REJECT';
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) note?: string;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() expectedDeltaAmount?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() expectedDeltaPayableDays?: number;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) expectedReviewHash?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
 }
 
 export class ReconcileDisbursementLineDto {
@@ -301,12 +371,31 @@ export class CreateExpenseClaimDto {
   @IsOptional()
   @IsIn(['PAYROLL', 'DIRECT_REIMBURSEMENT'])
   payoutMode?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
+}
+
+export class UpdatePendingExpenseClaimDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(2) title?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() description?: string;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0.01) amount?: number;
+  @ApiPropertyOptional({ enum: ['PAYROLL', 'DIRECT_REIMBURSEMENT'] })
+  @IsOptional()
+  @IsIn(['PAYROLL', 'DIRECT_REIMBURSEMENT'])
+  payoutMode?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
 }
 
 export class DecideExpenseOrLoanDto {
   @ApiProperty({ enum: ['APPROVED', 'REJECTED'] }) @IsIn(['APPROVED', 'REJECTED']) decision!: 'APPROVED' | 'REJECTED';
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) approvedAmount?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) expectedAmount?: number;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) expectedReviewHash?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() comment?: string;
+}
+
+export class WithdrawHrRequestDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }
 
 export class CreateLoanAdvanceDto {
@@ -324,6 +413,7 @@ export class CreateLoanAdvanceDto {
   interestMethod?: string;
   @ApiProperty() @IsInt() @Min(1) @Max(120) installmentCount!: number;
   @ApiProperty({ example: '2026-12' }) @IsString() repaymentStartPeriod!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
 }
 
 export class UpsertBenefitPlanDto {
@@ -357,4 +447,11 @@ export class EnrollEmployeeBenefitDto {
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) employeeMonthlyDeduction?: number;
   @ApiPropertyOptional() @IsOptional() @IsString() policyMemberNumber?: string;
   @ApiPropertyOptional() @IsOptional() @IsArray() dependents?: Array<Record<string, unknown>>;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
+}
+
+export class DecideBenefitEnrollmentDto {
+  @ApiProperty({ enum: ['APPROVED', 'REJECTED'] }) @IsIn(['APPROVED', 'REJECTED']) decision!: 'APPROVED' | 'REJECTED';
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) idempotencyKey?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) comment?: string;
 }

@@ -288,6 +288,10 @@ export const CAPABILITIES = {
 
 
   // ---------------------------------------------------------------- Part 8: Ideas
+  /** Master Prompt 05 scanner: GET inventory/scan/resolve asserts inventory.read (+ inventory module). */
+  'inventory.scan': {scope: 'workspace', all: ['inventory.read'], module: 'inventory', notInPersonal: true, excludeForGuest: true, excludeForClient: true, source: 'scan-resolver.service.ts resolve()'},
+  /** My materials and offline material commands: material-requests.service.ts readScope()/create()/acknowledge()/consume(). */
+  'inventory.materials': {scope: 'workspace', all: [], any: ['inventory.materials.request', 'inventory.materials.use'], module: 'inventory', notInPersonal: true, excludeForGuest: true, excludeForClient: true, source: 'material-requests.service.ts; sync-gateway.service.ts'},
   'ideas.read': {scope: 'workspace', all: ['idea.read'], module: 'ideas', excludeForGuest: true, source: 'idea-core.service.ts actor()'},
   'ideas.create': {scope: 'workspace', all: ['idea.create'], module: 'ideas', excludeForGuest: true, source: 'ideas.service.ts create(), idea-ai.service.ts structure()'},
   'ideas.manage': {scope: 'workspace', all: ['idea.manage'], module: 'ideas', excludeForGuest: true, source: 'idea-core.service.ts ideaCapabilities()'},
@@ -322,14 +326,14 @@ export const CAPABILITIES = {
     source: 'dashboards.service.ts DASHBOARD_MANAGE',
   },
   /** Project / department / organization analytics assert analytics.read (analytics.service.ts). Personal analytics needs only a session. */
-  'analytics.read': {scope: 'workspace', all: ['analytics.read'], excludeForGuest: true, source: 'analytics.service.ts getProjectAnalytics(), getOperationalInsights()'},
+  'analytics.read': {scope: 'workspace', all: ['analytics.read'], excludeForGuest: true, excludeForClient: true, source: 'analytics.service.ts getProjectAnalytics(), getOperationalInsights()'},
   /**
    * Personal task figures on Home (GET /me/analytics, analytics.service.ts personal analytics: session only).
    * Guests and external clients have no personal task workload in the workspace, so Home does not ask (DEC-336).
    */
   'analytics.personal': {scope: 'workspace', all: [], excludeForGuest: true, excludeForClient: true, source: 'analytics.service.ts getPersonalAnalytics() (GET /me/analytics)'},
   /** Department analytics also asserts department.view (permission key departments.view). */
-  'analytics.departments': {scope: 'workspace', all: ['analytics.read', 'departments.view'], module: 'departments', notInPersonal: true, excludeForGuest: true, source: 'analytics.service.ts getDepartmentAnalytics()'},
+  'analytics.departments': {scope: 'workspace', all: ['analytics.read', 'departments.view'], module: 'departments', notInPersonal: true, excludeForGuest: true, excludeForClient: true, source: 'analytics.service.ts getDepartmentAnalytics()'},
 
   // ---------------------------------------------------------------- Part 9: Workload
   /**
@@ -337,7 +341,7 @@ export const CAPABILITIES = {
    * item `workload` (navigation-registry.constant.ts) uses the same key since DEC-336; `workload.view`
    * is granted alongside it (team-access.constant.ts) but no endpoint asserts it.
    */
-  'workload.read': {scope: 'workspace', all: ['workload.read'], notInPersonal: true, excludeForGuest: true, source: 'workload.service.ts getWorkspaceWorkload()'},
+  'workload.read': {scope: 'workspace', all: ['workload.read'], module: 'tasks', notInPersonal: true, excludeForGuest: true, excludeForClient: true, source: 'workload.service.ts getWorkspaceWorkload()'},
 
   // ---------------------------------------------------------------- More hub: workspace administration (DEC-336)
   /** billing-rights.ts billingRights(): view = billing.view, manage = billing.manage; workspaces.service.ts getBilling() asserts billing.view. */
@@ -361,6 +365,21 @@ export const CAPABILITIES = {
     excludeForGuest: true,
     source: "navigation-registry.constant.ts 'alerts-wallet'; notification-command-center.service.ts overview()",
   },
+  /** Integrations hub (Mobile Part 15): connections.service.ts catalog()/listForWorkspace() need membership only; workspace rows need integrations.read. */
+  'integrations.hub': {scope: 'workspace', all: ['workspace.read'], excludeForGuest: true, excludeForClient: true, source: 'connections.service.ts catalog(), listForWorkspace()'},
+  'integrations.read': {scope: 'workspace', all: ['integrations.read'], excludeForGuest: true, source: 'connections.service.ts load(read), activity(), usage()'},
+  'integrations.manage': {scope: 'workspace', all: ['integrations.manage'], excludeForGuest: true, source: 'connections.service.ts load(manage); mcp-connections.service.ts decide()'},
+  /** Inventory stock (Mobile Part 16): inventory-stock.controller.ts @RequirePermissions + @RequireModule('inventory'). */
+  'inventory.stock': {scope: 'workspace', all: ['inventory.stock.read'], module: 'inventory', notInPersonal: true, excludeForGuest: true, excludeForClient: true, source: 'inventory-stock.controller.ts overview(), listStock(), itemStock()'},
+  'inventory.ledger': {scope: 'workspace', all: ['inventory.ledger.read'], module: 'inventory', notInPersonal: true, excludeForGuest: true, excludeForClient: true, source: 'inventory-stock.controller.ts movements()'},
+  'inventory.receive': {scope: 'workspace', all: ['inventory.stock.receive'], module: 'inventory', notInPersonal: true, excludeForGuest: true, excludeForClient: true, source: 'inventory-stock.controller.ts receipt()'},
+  'inventory.issue': {scope: 'workspace', all: ['inventory.stock.issue'], module: 'inventory', notInPersonal: true, excludeForGuest: true, excludeForClient: true, source: 'inventory-stock.controller.ts issue()'},
+  'inventory.adjust': {scope: 'workspace', all: ['inventory.stock.adjust'], module: 'inventory', notInPersonal: true, excludeForGuest: true, excludeForClient: true, source: 'inventory-stock.controller.ts adjustment()'},
+  'inventory.transfersReceive': {scope: 'workspace', all: ['inventory.transfers.receive'], module: 'inventory', notInPersonal: true, excludeForGuest: true, excludeForClient: true, source: 'inventory-stock.controller.ts receiveTransfer()'},
+  /** Delivery center + analytics (Mobile Part 14): workspace-notifications.controller.ts listDeliveries(), analytics(), deliveryDetail(). */
+  'notifications.logs': {scope: 'workspace', all: ['notifications.logs.view'], notInPersonal: true, excludeForGuest: true, source: 'workspace-notifications.controller.ts listDeliveries(); notification-command-center.service.ts analytics()'},
+  /** Retry a failed delivery / decide an unknown outcome: retryDelivery(), resolveUnknown() assert notifications.retry. */
+  'notifications.retry': {scope: 'workspace', all: ['notifications.retry'], notInPersonal: true, excludeForGuest: true, source: 'workspace-notifications.controller.ts retryDelivery(), resolveUnknown()'},
   /** Server nav item `settings` (navigation-registry.constant.ts): requiredAnyPermissions settings.update | workspace.update. */
   'settings.workspace': {
     scope: 'workspace',
@@ -503,13 +522,28 @@ export const CAPABILITIES = {
   'locationIntel.self': {
     scope: 'workspace',
     all: [],
-    any: ['location_intel.tracked', 'location_intel.live_view', 'location_intel.reports_view', 'location_intel.settings_manage'],
+    any: [
+      'location_intel.tracked',
+      'location_intel.live_view',
+      'location_intel.history_view',
+      'location_intel.reports_view',
+      'location_intel.exceptions_review',
+      'location_intel.settings_manage',
+      'location_intel.places_manage',
+    ],
     notInPersonal: true,
     excludeForGuest: true,
     source: 'location-insights.service.ts me()',
   },
   /** Team live status, scoped server-side to the viewer's reporting/department scope. */
   'locationIntel.live': {scope: 'workspace', all: ['location_intel.live_view'], notInPersonal: true, excludeForGuest: true, source: 'location-insights.service.ts live()'},
+  /** Approval reports (Mobile Part 11): approval-reports.service.ts report() needs approval_report.view; rows are limited to visible approvals. */
+  'approvals.reports': {scope: 'workspace', all: ['approval_report.view'], notInPersonal: true, excludeForGuest: true, source: 'approval-reports.service.ts report()'},
+  /** Quick Rules (Mobile Part 12): automation-rules.service.ts list()/usage() need automation.read. */
+  'automations.read': {scope: 'workspace', all: ['automation.read'], notInPersonal: true, excludeForGuest: true, source: 'automation-rules.service.ts list(), usage()'},
+  'automations.history': {scope: 'workspace', all: ['automation.history'], notInPersonal: true, excludeForGuest: true, source: 'automation-rules.service.ts runs(), run()'},
+  'automations.activate': {scope: 'workspace', all: ['automation.activate'], notInPersonal: true, excludeForGuest: true, source: 'automation-rules.service.ts activate(), pause()'},
+  'locationIntel.history': {scope: 'workspace', all: ['location_intel.history_view'], notInPersonal: true, excludeForGuest: true, source: 'location-insights.service.ts history() (scope-checked, audited)'},
   'leave.view': {scope: 'workspace', all: ['leave.view'], module: 'leave', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'leave.service.ts listLeaveRequests()'},
   'leave.create': {scope: 'workspace', all: ['leave.create'], module: 'leave', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'leave.service.ts createLeaveRequest()'},
   'leave.approve': {scope: 'workspace', all: ['leave.view', 'leave.approve'], module: 'leave', notInPersonal: true, excludeForGuest: true, navGroup: 'attendance', source: 'leave.service.ts approveLeaveRequest()'},
@@ -545,6 +579,12 @@ export const CAPABILITIES = {
   'invitations.edit': {scope: 'workspace', all: ['invitation.edit'], notInPersonal: true, excludeForGuest: true, source: 'invitations.service.ts updateInvitation()'},
   'invitations.extend': {scope: 'workspace', all: ['invitation.resend'], notInPersonal: true, excludeForGuest: true, source: 'invitations.service.ts extendInvitation()'},
   'invitations.organization': {scope: 'organization', all: ['invitation.read'], excludeForGuest: true, source: 'invitations.service.ts listInvitationsForScope({organizationId})'},
+  /** Organization hub (Mobile Part 6): profile and counts. organizations.service.ts getOrganization() asserts organization.read. */
+  'organization.read': {scope: 'organization', all: ['organization.read'], excludeForGuest: true, source: 'organizations.service.ts getOrganization(), getOrganizationWorkspaces()'},
+  /** Organization member list (no phone numbers shown on mobile). */
+  'organization.members': {scope: 'organization', all: ['organization.members.read'], excludeForGuest: true, source: 'organizations.service.ts getOrganizationMembers()'},
+  'organization.membersSuspend': {scope: 'organization', all: ['organization.members.suspend'], excludeForGuest: true, source: 'organizations.service.ts suspendMember(), reactivateMember()'},
+  'organization.membersRemove': {scope: 'organization', all: ['organization.members.remove'], excludeForGuest: true, source: 'organizations.service.ts removeMember()'},
   'hierarchy.read': {scope: 'workspace', all: ['departments.view'], module: 'departments', notInPersonal: true, excludeForGuest: true, source: 'hierarchy.service.ts chart()'},
   'hierarchy.person': {scope: 'workspace', all: ['employees.view', 'workspace.read'], module: 'employees', notInPersonal: true, excludeForGuest: true, source: 'hierarchy.service.ts getPerson()'},
   'hierarchy.manage': {scope: 'workspace', all: ['org_hierarchy.manage'], notInPersonal: true, excludeForGuest: true, source: 'hierarchy.service.ts savePerson(), saveDepartment()'},
@@ -561,7 +601,8 @@ export const CAPABILITIES = {
   'search.read': {scope: 'workspace', all: ['workspace.read'], excludeForClient: true, source: 'productivity-views.service.ts searchWorkspace()'},
   'views.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views.service.ts listSavedViews(), getViewTasks()'},
   'views.manage': {scope: 'workspace', all: ['workspace.read', 'view.manage'], excludeForGuest: true, source: 'productivity-views.service.ts createSavedView(), updateSavedView(), deleteSavedView(), reorderSavedViews()'},
-  'activity.feed': {scope: 'workspace', all: ['activity.view'], module: 'activity', excludeForGuest: true, source: 'activity-feed.service.ts getWorkspaceActivity(), getCategoryCounts(), exportActivity()'},
+  'activity.feed': {scope: 'workspace', all: ['activity.view'], module: 'activity', excludeForGuest: true, source: 'activity-feed.service.ts getWorkspaceActivity(), getCategoryCounts()'},
+  'activity.export': {scope: 'workspace', all: ['activity.view', 'audit.export'], module: 'activity', excludeForGuest: true, source: 'activity-feed.service.ts exportActivity()'},
 
   // ---------------------------------------------------------------- HRMS module (organizational workspaces only)
   'hrms.view': {scope: 'workspace', all: ['hrms.view'], module: 'hrms', notInPersonal: true, excludeForGuest: true, navGroup: 'hrms', source: 'hrms-settings.service.ts getDashboard()'},
@@ -854,7 +895,54 @@ export const CAPABILITIES = {
     workplaceFeature: 'reports',
     source: 'my-workplace.controller.ts getReports()',
   },
+  /** Optional Universal Records module (Phase 1 master foundation). */
+  'records.read': {
+    scope: 'workspace',
+    all: [],
+    any: ['records.read', 'records.types.read'],
+    module: 'records',
+    excludeForGuest: true,
+    excludeForClient: true,
+    source: 'resources.controller.ts listRecords()',
+  },
+  'records.create': {
+    scope: 'workspace',
+    all: ['records.create'],
+    module: 'records',
+    excludeForGuest: true,
+    excludeForClient: true,
+    source: 'resources.controller.ts createRecord()',
+  },
+  /** Optional Inventory Master Data module (Phase 1 master foundation, requires records). */
+  'inventory.read': {
+    scope: 'workspace',
+    all: ['inventory.read'],
+    module: 'inventory',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    source: 'inventory.controller.ts listItems()',
+  },
+  'inventory.locations.read': {
+    scope: 'workspace',
+    all: ['inventory.locations.read'],
+    module: 'inventory',
+    notInPersonal: true,
+    excludeForGuest: true,
+    excludeForClient: true,
+    source: 'inventory.controller.ts listLocations()',
+  },
+  'resources.settings': {
+    scope: 'workspace',
+    all: [],
+    any: ['resources.settings.read', 'resources.settings.manage', 'settings.security'],
+    excludeForGuest: true,
+    excludeForClient: true,
+    source: 'resources.controller.ts getModulesOverview()',
+  },
 } as const satisfies Record<string, Capability>;
+
+const OPT_IN_MODULES = new Set<string>(['records', 'inventory']);
 
 export type CapabilityId = keyof typeof CAPABILITIES;
 
@@ -875,7 +963,7 @@ export function evaluateCapability(
   }
   const cap: Capability = CAPABILITIES[id];
   const mType = (scope.memberType ?? '').toUpperCase();
-  const isGuest = mType === 'GUEST';
+  const isGuest = mType === 'GUEST' || mType === 'PROJECT_COLLABORATOR';
   const isClient = mType === 'CLIENT' || mType === 'EXTERNAL_CLIENT' || mType === 'CLIENT_EXTERNAL';
   if (cap.excludeForGuest === true && isGuest) {
     return 'denied';
@@ -972,14 +1060,20 @@ export function evaluateCapability(
         const eligibleMods = requiredMods.filter(
           m =>
             enabledModules.includes(m) &&
+            (m !== 'inventory' || enabledModules.includes('records')) &&
             (scope.isOwner || memberModuleAccess == null || memberModuleAccess[m] !== false),
         );
         if (eligibleMods.length === 0) {
           return 'denied';
         }
-      } else if (!scope.isOwner && memberModuleAccess != null) {
-        if (!requiredMods.some(m => memberModuleAccess[m] !== false)) {
+      } else {
+        if (requiredMods.some(m => OPT_IN_MODULES.has(m))) {
           return 'denied';
+        }
+        if (!scope.isOwner && memberModuleAccess != null) {
+          if (!requiredMods.some(m => memberModuleAccess[m] !== false)) {
+            return 'denied';
+          }
         }
       }
     }

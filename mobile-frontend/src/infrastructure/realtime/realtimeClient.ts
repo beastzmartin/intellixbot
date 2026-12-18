@@ -44,6 +44,12 @@ const NAMESPACE = '/realtime';
 const MAX_DEDUPE_IDS = 500;
 const BASE_RECONNECT_MS = 1_000;
 const MAX_RECONNECT_MS = 30_000;
+const MAX_AUTH_RETRIES = 2;
+
+export interface RealtimeConnectOptions {
+  readonly onRefreshToken?: (() => Promise<string | null>) | undefined;
+  readonly onAuthFailed?: (() => void) | undefined;
+}
 
 export function toSocketIoUrl(apiOrigin: string): string {
   const wsOrigin = apiOrigin.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:').replace(/\/+$/, '');
@@ -55,6 +61,9 @@ export class RealtimeClient {
   private status: RealtimeConnectionStatus = 'disconnected';
   private namespaceReady = false;
   private getToken: (() => string | null) | null = null;
+  private onRefreshToken: (() => Promise<string | null>) | null = null;
+  private onAuthFailed: (() => void) | null = null;
+  private pendingRefreshedToken: string | null = null;
   private activeChannels = new Set<string>();
   private readonly eventListeners = new Set<RealtimeEventListener>();
   private readonly statusListeners = new Set<RealtimeStatusListener>();
@@ -62,7 +71,15 @@ export class RealtimeClient {
   private readonly seenSet = new Set<string>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
+  private authAttempt = 0;
+  private connectionGeneration = 0;
+  private authRefreshHandledForSocket = false;
   private shouldStayConnected = false;
+  /** App in the background: socket closed on purpose, channels kept, no reconnect timer. */
+  private suspended = false;
+  /** A connection reached `connected` at least once since connect(); the next one is a recovery. */
+  private hasConnectedOnce = false;
+  private readonly resyncListeners = new Set<() => void>();
   private readonly wsFactory: WebSocketFactory;
 
   constructor(wsFactory?: WebSocketFactory) {
@@ -88,8 +105,76 @@ export class RealtimeClient {
     };
   }
 
-  connect(getToken: () => string | null): void {
+  /**
+   * Called after a connection is re-established (network back, app foregrounded, token refreshed) so screens
+   * can reload what they may have missed. Not called for the first connection.
+   */
+  subscribeResync(listener: () => void): () => void {
+    this.resyncListeners.add(listener);
+    return () => {
+      this.resyncListeners.delete(listener);
+    };
+  }
+
+  /** True while connect() is in force (connected, connecting, reconnecting or suspended). */
+  isActive(): boolean {
+    return this.shouldStayConnected;
+  }
+
+  /** App went to the background: close the socket (the OS would kill it), keep channels, stop retrying. */
+  suspend(): void {
+    if (!this.shouldStayConnected || this.suspended) {
+      return;
+    }
+    this.suspended = true;
+    this.connectionGeneration += 1;
+    this.clearReconnectTimer();
+    this.namespaceReady = false;
+    if (this.ws != null) {
+      const sock = this.ws;
+      this.ws = null;
+      sock.onopen = null;
+      sock.onmessage = null;
+      sock.onerror = null;
+      sock.onclose = null;
+      try {
+        sock.close(1000, 'app_background');
+      } catch {
+        // Ignore close failures on already-closed sockets
+      }
+    }
+    this.setStatus('disconnected');
+  }
+
+  /**
+   * App came back to the foreground, or the network returned: reconnect now instead of waiting out the
+   * backoff. No-op when signed out or already connected.
+   */
+  resume(): void {
+    if (!this.shouldStayConnected) {
+      return;
+    }
+    const wasSuspended = this.suspended;
+    this.suspended = false;
+    if (!wasSuspended && (this.status === 'connected' || this.status === 'connecting')) {
+      return;
+    }
+    this.connectionGeneration += 1;
+    this.clearReconnectTimer();
+    this.reconnectAttempt = 0;
+    this.openSocket(true);
+  }
+
+  connect(getToken: () => string | null, options?: RealtimeConnectOptions): void {
+    this.suspended = false;
+    this.hasConnectedOnce = false;
     this.getToken = getToken;
+    this.onRefreshToken = options?.onRefreshToken ?? null;
+    this.onAuthFailed = options?.onAuthFailed ?? null;
+    this.pendingRefreshedToken = null;
+    this.reconnectAttempt = 0;
+    this.authAttempt = 0;
+    this.connectionGeneration += 1;
     this.shouldStayConnected = true;
     this.clearReconnectTimer();
     this.openSocket(false);
@@ -97,6 +182,11 @@ export class RealtimeClient {
 
   disconnect(): void {
     this.shouldStayConnected = false;
+    this.suspended = false;
+    this.hasConnectedOnce = false;
+    this.connectionGeneration += 1;
+    this.pendingRefreshedToken = null;
+    this.authRefreshHandledForSocket = false;
     this.clearReconnectTimer();
     this.namespaceReady = false;
     this.activeChannels.clear();
@@ -165,7 +255,7 @@ export class RealtimeClient {
   }
 
   private openSocket(isReconnect: boolean): void {
-    const token = this.getToken?.() ?? null;
+    const token = this.pendingRefreshedToken ?? this.getToken?.() ?? null;
     if (token == null || !this.shouldStayConnected) {
       this.setStatus('disconnected');
       return;
@@ -181,6 +271,8 @@ export class RealtimeClient {
     }
 
     this.namespaceReady = false;
+    this.authRefreshHandledForSocket = false;
+    const generation = this.connectionGeneration;
     this.setStatus(isReconnect ? 'reconnecting' : 'connecting');
 
     const url = toSocketIoUrl(getEnvironment().apiOrigin);
@@ -191,7 +283,7 @@ export class RealtimeClient {
       if (this.ws !== socket || typeof event.data !== 'string') {
         return;
       }
-      this.handlePacket(event.data);
+      this.handlePacket(event.data, generation);
     };
 
     socket.onerror = () => {
@@ -204,6 +296,9 @@ export class RealtimeClient {
       }
       this.ws = null;
       this.namespaceReady = false;
+      if (this.authRefreshHandledForSocket || this.suspended) {
+        return;
+      }
       if (this.shouldStayConnected) {
         this.scheduleReconnect();
       } else {
@@ -215,17 +310,84 @@ export class RealtimeClient {
   private scheduleReconnect(): void {
     this.clearReconnectTimer();
     this.setStatus('reconnecting');
-    const delay = Math.min(MAX_RECONNECT_MS, BASE_RECONNECT_MS * Math.pow(2, this.reconnectAttempt));
+    const baseDelay = Math.min(
+      MAX_RECONNECT_MS,
+      BASE_RECONNECT_MS * Math.pow(2, this.reconnectAttempt),
+    );
+    const jitter = 0.75 + Math.random() * 0.5;
+    const delay = Math.round(baseDelay * jitter);
     this.reconnectAttempt += 1;
+    const generation = this.connectionGeneration;
     this.reconnectTimer = setTimeout(() => {
+      if (!this.shouldStayConnected || generation !== this.connectionGeneration) {
+        return;
+      }
       this.openSocket(true);
     }, delay);
   }
 
-  private handlePacket(raw: string): void {
+  private async handleAuthRejected(generation: number): Promise<void> {
+    this.authRefreshHandledForSocket = true;
+    this.namespaceReady = false;
+    this.pendingRefreshedToken = null;
+    const socket = this.ws;
+    if (socket != null) {
+      try {
+        socket.close(4001, 'auth_rejected');
+      } catch {
+        // Ignore close errors
+      }
+      this.ws = null;
+    }
+
+    if (!this.shouldStayConnected || generation !== this.connectionGeneration) {
+      return;
+    }
+
+    this.authAttempt += 1;
+    if (this.authAttempt > MAX_AUTH_RETRIES || this.onRefreshToken == null) {
+      this.disconnect();
+      this.onAuthFailed?.();
+      return;
+    }
+
+    this.setStatus('reconnecting');
+    let nextToken: string | null = null;
+    try {
+      nextToken = await this.onRefreshToken();
+    } catch {
+      nextToken = null;
+    }
+
+    if (!this.shouldStayConnected || generation !== this.connectionGeneration) {
+      return;
+    }
+
+    if (nextToken == null || !nextToken.trim()) {
+      this.disconnect();
+      this.onAuthFailed?.();
+      return;
+    }
+
+    this.pendingRefreshedToken = nextToken;
+    const delay = Math.round(
+      Math.min(MAX_RECONNECT_MS, BASE_RECONNECT_MS * Math.pow(2, this.authAttempt - 1)) *
+        (0.75 + Math.random() * 0.25),
+    );
+    this.clearReconnectTimer();
+    this.reconnectTimer = setTimeout(() => {
+      if (!this.shouldStayConnected || generation !== this.connectionGeneration) {
+        return;
+      }
+      this.openSocket(true);
+    }, delay);
+  }
+
+  private handlePacket(raw: string, generation: number): void {
     // Engine.IO OPEN ('0{...}')
     if (raw.startsWith('0')) {
-      const token = this.getToken?.();
+      const token = this.pendingRefreshedToken ?? this.getToken?.() ?? null;
+      this.pendingRefreshedToken = null;
       if (token == null) {
         this.disconnect();
         return;
@@ -244,17 +406,27 @@ export class RealtimeClient {
     if (raw.startsWith(`40${NAMESPACE}`)) {
       this.namespaceReady = true;
       this.reconnectAttempt = 0;
+      this.authAttempt = 0;
       this.setStatus('connected');
       for (const channel of this.activeChannels) {
         this.sendNamespaceEvent('subscribe', {channel});
       }
+      if (this.hasConnectedOnce) {
+        for (const listener of this.resyncListeners) {
+          try {
+            listener();
+          } catch {
+            // A failing screen must not break the others.
+          }
+        }
+      }
+      this.hasConnectedOnce = true;
       return;
     }
 
     // Socket.IO CONNECT ERROR ('44/realtime,...')
     if (raw.startsWith(`44${NAMESPACE}`)) {
-      this.namespaceReady = false;
-      this.ws?.close(4001, 'auth_rejected');
+      void this.handleAuthRejected(generation);
       return;
     }
 

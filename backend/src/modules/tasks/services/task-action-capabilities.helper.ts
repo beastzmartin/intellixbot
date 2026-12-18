@@ -152,6 +152,7 @@ export async function resolveTaskActionCapabilities(
       myDeptSet,
       teamReportUserSet,
       accessibleProjectSet: null,
+      inheritedHiddenTaskSet: null,
       allowDeleted: options?.allowDeleted ?? false,
     });
   };
@@ -274,6 +275,7 @@ async function isTaskEligibleForReadScopeForRestore(
     myDeptSet,
     teamReportUserSet,
     accessibleProjectSet: null,
+    inheritedHiddenTaskSet: null,
     allowDeleted: true,
   });
 }

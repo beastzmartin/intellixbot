@@ -119,7 +119,13 @@ export default function HrmsDocumentsPage() {
       fd.append('category', uploadCategory);
       if (uploadExpiry) fd.append('expiryDate', uploadExpiry);
       fd.append('isConfidential', String(uploadConfidential));
-      fd.append('requiresAcknowledgment', String(uploadAck));
+      if (uploadAck !== undefined) fd.append('requiresAcknowledgment', String(uploadAck));
+      fd.append(
+        'idempotencyKey',
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      );
       if (uploadFile) fd.append('file', uploadFile);
       await hrmsApi.uploadDocument(activeWorkspaceId, uploadEmpId, fd);
       setUploadTitle('');

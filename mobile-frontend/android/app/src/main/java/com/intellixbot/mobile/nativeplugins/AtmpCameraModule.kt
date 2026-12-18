@@ -81,6 +81,16 @@ class AtmpCameraModule(private val reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
+  fun checkPermissionStatus(promise: Promise) {
+    if (!reactContext.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT)) {
+      promise.resolve("unavailable")
+      return
+    }
+    val hasCam = NativeErrors.hasPermissions(reactContext, arrayOf(Manifest.permission.CAMERA))
+    promise.resolve(if (hasCam) "granted" else "not_granted")
+  }
+
+  @ReactMethod
   fun captureFrontSelfie(promise: Promise) {
     if (!reactContext.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT)) {
       promise.reject(NativeErrors.UNSUPPORTED_DEVICE, "Front camera hardware is unavailable on this device.")

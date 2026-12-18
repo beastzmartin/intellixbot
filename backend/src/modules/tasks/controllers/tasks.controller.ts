@@ -25,6 +25,7 @@ import { Response } from 'express';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { applySafeDownloadHeaders } from '../../integrations/file-security.util';
 import { TasksService } from '../services/tasks.service';
 import { TaskUnifiedService } from '../services/task-unified.service';
 import { TaskCompletionEngineService } from '../services/task-completion-engine.service';
@@ -43,6 +44,7 @@ import {
   TaskQueryDto,
   BulkTaskOperationDto,
   CreateTaskCommentDto,
+  EditVoiceTranscriptDto,
   CreateTaskAttachmentDto,
   ToggleCommentReactionDto,
   SaveTaskDraftDto,
@@ -69,7 +71,7 @@ export class TasksController {
     private readonly completionEngine?: TaskCompletionEngineService,
     @Optional() private readonly taskRemindersService?: TaskRemindersService,
     @Optional() private readonly voiceComments?: TaskVoiceCommentService,
-  ) {}
+  ) { }
 
   @Get('workspaces/:workspaceId/tasks/archived')
   @ApiOperation({ summary: 'List archived tasks' })
@@ -692,6 +694,37 @@ export class TasksController {
     return this.tasksService.createTaskComment(userId, taskId, dto);
   }
 
+  @Post('tasks/:taskId/comments/:commentId/transcript/retry')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Transcribe a voice comment again after a recoverable failure (author only; one run at a time)',
+  })
+  async retryVoiceTranscript(
+    @CurrentUser('id') userId: string,
+    @Param('taskId') taskId: string,
+    @Param('commentId') commentId: string,
+  ) {
+    if (!this.voiceComments)
+      throw new BadRequestException({ code: 'VOICE_COMMENTS_UNAVAILABLE', message: 'Voice comments are not available.' });
+    return this.voiceComments.retry(userId, taskId, commentId);
+  }
+
+  @Patch('tasks/:taskId/comments/:commentId/transcript')
+  @ApiOperation({
+    summary: 'Correct a voice comment transcript (author only; the machine transcript is kept)',
+  })
+  async editVoiceTranscript(
+    @CurrentUser('id') userId: string,
+    @Param('taskId') taskId: string,
+    @Param('commentId') commentId: string,
+    @Body() dto: EditVoiceTranscriptDto,
+  ) {
+    if (!this.voiceComments)
+      throw new BadRequestException({ code: 'VOICE_COMMENTS_UNAVAILABLE', message: 'Voice comments are not available.' });
+    return this.voiceComments.editTranscript(userId, taskId, commentId, dto.transcript);
+  }
+
   @Post('tasks/:taskId/comments/:commentId/reactions')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Toggle reaction on a task comment' })
@@ -766,12 +799,12 @@ export class TasksController {
     @Res() res: Response,
   ) {
     const { attachment, buffer } = await this.tasksService.getTaskAttachmentForDownload(userId, attachmentId);
-    res.setHeader('Content-Type', attachment.mimeType || 'application/octet-stream');
-    res.setHeader('Content-Length', String(buffer.byteLength));
-    res.setHeader(
-      'Content-Disposition',
-      `${inline === '1' || inline === 'true' ? 'inline' : 'attachment'}; filename="${encodeURIComponent(attachment.originalFileName || 'attachment')}"`,
-    );
+    applySafeDownloadHeaders(res, {
+      mimeType: attachment.mimeType,
+      fileName: attachment.originalFileName,
+      buffer,
+      inlineRequested: inline === '1' || inline === 'true',
+    });
     return res.send(buffer);
   }
 

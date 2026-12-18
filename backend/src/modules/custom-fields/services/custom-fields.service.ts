@@ -43,6 +43,7 @@ import {
   satisfiesRequired,
 } from '../custom-field-types';
 import { FieldViewer, fieldViewer, mayEdit, mayView } from '../custom-field-visibility';
+import { assertTaskReadable } from '../../tasks/services/task-read-policy.helper';
 
 type FieldOptionRow = CustomFieldOption;
 type FieldRow = CustomField & { options: CustomFieldOption[]; scopes: CustomFieldScope[] };
@@ -1285,6 +1286,8 @@ export class CustomFieldsService {
         departmentId: true,
         taskType: true,
         parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
         deletedAt: true,
         version: true,
       },
@@ -1298,6 +1301,7 @@ export class CustomFieldsService {
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, permission === PermissionKey.TASK_READ ? 'view' : 'create_edit_tasks');
     }
+    await assertTaskReadable({ prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess }, userId, task);
     return task;
   }
 

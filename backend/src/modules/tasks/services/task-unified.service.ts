@@ -550,6 +550,10 @@ export class TaskUnifiedService {
     await this.authz.assertPermission(userId, PermissionKey.TASK_READ, { workspaceId });
 
     try {
+      // PHX-010: a project's template describes the project's work, so it is listed with the project
+      const openProjects = this.projectAccess
+        ? new Set(await this.projectAccess.getAccessibleProjectIds(userId, workspaceId, { includeArchived: true }))
+        : null;
       const templates = await this.prisma.taskTemplate.findMany({
         where: {
           workspaceId,
@@ -562,6 +566,7 @@ export class TaskUnifiedService {
       return templates
         .filter((t) => {
           if (t.scopeType === 'PERSONAL' && t.createdBy !== userId) return false;
+          if (t.scopeType !== 'PERSONAL' && t.projectId && openProjects && !openProjects.has(t.projectId)) return false;
           if (t.scopeType === 'PROJECT' && query?.projectId && t.projectId && t.projectId !== query.projectId) {
             return false;
           }
@@ -613,6 +618,13 @@ export class TaskUnifiedService {
   async createTaskTemplate(userId: string, workspaceId: string, dto: CreateTaskTemplateDto) {
     await this.authz.assertPermission(userId, PermissionKey.TASK_CREATE, { workspaceId });
     const serialized = this.serializeTemplateData(dto.templateData || {});
+    // PHX-006: a template may only name a project and a department of this workspace, and a project its author can open
+    if (!this.devStore?.isDevModeActive()) {
+      const deps = { prisma: this.prisma, devStore: this.devStore };
+      await assertProjectInWorkspace(deps, workspaceId, dto.projectId);
+      await assertDepartmentsInWorkspace(deps, workspaceId, dto.departmentId ? [dto.departmentId] : []);
+      if (dto.projectId) await this.projectAccess?.assertProjectAction(userId, dto.projectId, 'view');
+    }
 
     try {
       const created = await this.prisma.taskTemplate.create({
@@ -659,10 +671,26 @@ export class TaskUnifiedService {
     }
   }
 
+  /** A personal template is its author's alone. Nobody can make somebody else's shared template personal either. */
+  private assertTemplateOwner(userId: string, template: { scopeType: string; createdBy: string }, nextScope?: string) {
+    if ((template.scopeType === 'PERSONAL' || nextScope === 'PERSONAL') && template.createdBy !== userId) {
+      throw new ForbiddenException({ code: 'TEMPLATE_ACCESS_DENIED', message: 'Personal templates belong to their creator.' });
+    }
+  }
+
+  /** A shared template of a project is as private as the project. One whose project is gone can still be cleaned up. */
+  private async assertTemplateProjectOpen(userId: string, template: { scopeType: string; projectId?: string | null }) {
+    if (template.scopeType === 'PERSONAL' || !template.projectId) return;
+    await this.projectAccess?.assertProjectAction(userId, template.projectId, 'view').catch((err: unknown) => {
+      if (!(err instanceof NotFoundException)) throw err;
+    });
+  }
+
   async updateTaskTemplate(userId: string, templateId: string, dto: UpdateTaskTemplateDto) {
     const devTmpl = this.devStore?.taskTemplates.get(templateId);
     if (devTmpl && this.devStore?.isDevModeActive()) {
       await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, { workspaceId: devTmpl.workspaceId });
+      this.assertTemplateOwner(userId, devTmpl, dto.scopeType);
       Object.assign(devTmpl, {
         ...(dto.name ? { name: dto.name.trim() } : {}),
         ...(dto.description !== undefined ? { description: dto.description } : {}),
@@ -681,10 +709,9 @@ export class TaskUnifiedService {
     if (!existing) {
       throw new NotFoundException({ code: 'TEMPLATE_NOT_FOUND', message: 'Task template not found.' });
     }
-    if (existing.scopeType === 'PERSONAL' && existing.createdBy !== userId) {
-      throw new ForbiddenException({ code: 'TEMPLATE_ACCESS_DENIED', message: 'Personal templates belong to their creator.' });
-    }
+    this.assertTemplateOwner(userId, existing, dto.scopeType);
     await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, { workspaceId: existing.workspaceId });
+    await this.assertTemplateProjectOpen(userId, existing);
 
     const updated = await this.prisma.taskTemplate.update({
       where: { id: templateId },
@@ -729,6 +756,7 @@ export class TaskUnifiedService {
     if (existing.scopeType === 'PERSONAL' && existing.createdBy !== userId) {
       throw new ForbiddenException({ code: 'TEMPLATE_ACCESS_DENIED', message: 'Personal templates belong to their creator.' });
     }
+    await this.assertTemplateProjectOpen(userId, existing);
     // The write repeats the tenant, scope and creator conditions so a concurrent ownership change cannot slip through.
     const result = await this.prisma.taskTemplate.updateMany({
       where: {
@@ -766,6 +794,7 @@ export class TaskUnifiedService {
     if (tmpl.scopeType === 'PERSONAL' && tmpl.createdBy !== userId) {
       throw new ForbiddenException({ code: 'TEMPLATE_ACCESS_DENIED', message: 'Cannot access another user’s personal template.' });
     }
+    if (!this.devStore?.isDevModeActive()) await this.assertTemplateProjectOpen(userId, tmpl);
 
     const raw = this.safeParseJson<Record<string, any>>(tmpl.templateData, {});
     const targetProjectId = overrideProjectId !== undefined ? overrideProjectId : raw.projectId || tmpl.projectId || null;

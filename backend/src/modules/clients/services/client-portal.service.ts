@@ -1,15 +1,20 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { storageProviderUnavailable } from '../../integrations/storage-errors';
+import {
+  DEFAULT_MAX_UPLOAD_BYTES,
+  inspectAndValidateUpload,
+  normalizeAndValidateStorageKey,
+  resolveContainedStoragePath,
+} from '../../integrations/file-security.util';
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, forwardRef } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as crypto from 'crypto';
 import { CustomFieldsService } from '../../custom-fields/services/custom-fields.service';
 import { TaskDeadlineService } from '../../task-settings/services/task-deadline.service';
 import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
-import { lockSignOff, refreshSignOff } from './client-signoff.helper';
+import { currentCycle, isOfCycle, lockSignOff, refreshSignOff } from './client-signoff.helper';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -24,12 +29,14 @@ import {
   ClientPortalCommentDto,
   ClientPortalPreferencesDto,
   DecideClientApprovalDto,
+  UploadClientPortalFileDto,
+  UpdateClientPortalProfileDto,
 } from '../dto/client.dto';
 
 const ALLOWED_EXTENSIONS = new Set([
   '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
   '.txt', '.md', '.csv', '.json', '.png', '.jpg', '.jpeg',
-  '.gif', '.webp', '.svg', '.zip',
+  '.gif', '.webp', '.zip',
 ]);
 
 @Injectable()
@@ -57,7 +64,7 @@ export class ClientPortalService {
     @Inject(forwardRef(() => ProjectCollaborationService))
     private readonly projectCollaboration?: ProjectCollaborationService,
     @Optional() private readonly signInPolicy?: WorkspaceAuthPolicyService,
-  ) {}
+  ) { }
 
   private isVisibleToClient(
     visibility: string | null | undefined,
@@ -155,7 +162,7 @@ export class ClientPortalService {
     // Update lastActiveAt silently
     await this.prisma.projectClient
       .update({ where: { id: pc.id }, data: { lastActiveAt: new Date() } })
-      .catch(() => {});
+      .catch(() => { });
 
     return { projectClient: pc, project: pc.project, client: pc.client, permissions };
   }
@@ -242,122 +249,122 @@ export class ClientPortalService {
       await Promise.all([
         permissions.viewSharedTasks
           ? this.prisma.task.findMany({
-              where: {
-                projectId,
-                deletedAt: null,
-                isArchived: false,
-                visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
-              },
-              select: {
-                id: true,
-                taskKey: true,
-                title: true,
-                description: true,
-                priority: true,
-                dueDate: true,
-                startDate: true,
-                completedAt: true,
-                progress: true,
-                visibility: true,
-                visibleClientIds: true,
-                requiresClientApproval: true,
-                clientApprovalStatus: true,
-                isClientRequest: true,
-                approvalHold: true,
-                status: { select: { id: true, name: true, color: true, category: true } },
-                milestone: { select: { id: true, title: true } },
-                attachments: {
-                  where: {
-                    deletedAt: null,
-                    visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
-                  },
-                  select: {
-                    id: true,
-                    originalFileName: true,
-                    mimeType: true,
-                    sizeBytes: true,
-                    visibility: true,
-                    visibleClientIds: true,
-                    downloadEnabled: true,
-                    createdAt: true,
-                    uploader: { select: { id: true, displayName: true } },
-                  },
+            where: {
+              projectId,
+              deletedAt: null,
+              isArchived: false,
+              visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
+            },
+            select: {
+              id: true,
+              taskKey: true,
+              title: true,
+              description: true,
+              priority: true,
+              dueDate: true,
+              startDate: true,
+              completedAt: true,
+              progress: true,
+              visibility: true,
+              visibleClientIds: true,
+              requiresClientApproval: true,
+              clientApprovalStatus: true,
+              isClientRequest: true,
+              approvalHold: true,
+              status: { select: { id: true, name: true, color: true, category: true } },
+              milestone: { select: { id: true, title: true } },
+              attachments: {
+                where: {
+                  deletedAt: null,
+                  visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
+                },
+                select: {
+                  id: true,
+                  originalFileName: true,
+                  mimeType: true,
+                  sizeBytes: true,
+                  visibility: true,
+                  visibleClientIds: true,
+                  downloadEnabled: true,
+                  createdAt: true,
+                  uploader: { select: { id: true, displayName: true } },
                 },
               },
-              orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
-            })
+            },
+            orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+          })
           : Promise.resolve([]),
         permissions.viewMilestones
           ? this.prisma.milestone.findMany({
-              where: {
-                projectId,
-                visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
-              },
-              select: {
-                id: true,
-                title: true,
-                description: true,
-                deliverables: true,
-                targetDate: true,
-                completionDate: true,
-                status: true,
-                progress: true,
-                visibility: true,
-                visibleClientIds: true,
-                requiresClientApproval: true,
-                clientApprovalStatus: true,
-              },
-              orderBy: [{ sortOrder: 'asc' }, { targetDate: 'asc' }],
-            })
+            where: {
+              projectId,
+              visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
+            },
+            select: {
+              id: true,
+              title: true,
+              description: true,
+              deliverables: true,
+              targetDate: true,
+              completionDate: true,
+              status: true,
+              progress: true,
+              visibility: true,
+              visibleClientIds: true,
+              requiresClientApproval: true,
+              clientApprovalStatus: true,
+            },
+            orderBy: [{ sortOrder: 'asc' }, { targetDate: 'asc' }],
+          })
           : Promise.resolve([]),
         permissions.viewSharedFiles
           ? this.prisma.projectAttachment.findMany({
-              where: {
-                projectId,
-                deletedAt: null,
-                visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
-              },
-              select: {
-                id: true,
-                originalFileName: true,
-                mimeType: true,
-                sizeBytes: true,
-                category: true,
-                description: true,
-                versionNumber: true,
-                visibility: true,
-                visibleClientIds: true,
-                downloadEnabled: true,
-                createdAt: true,
-                uploader: { select: { id: true, displayName: true } },
-              },
-              orderBy: { createdAt: 'desc' },
-            })
+            where: {
+              projectId,
+              deletedAt: null,
+              visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
+            },
+            select: {
+              id: true,
+              originalFileName: true,
+              mimeType: true,
+              sizeBytes: true,
+              category: true,
+              description: true,
+              versionNumber: true,
+              visibility: true,
+              visibleClientIds: true,
+              downloadEnabled: true,
+              createdAt: true,
+              uploader: { select: { id: true, displayName: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+          })
           : Promise.resolve([]),
         permissions.viewOverview || permissions.addComments
           ? this.prisma.projectComment.findMany({
-              where: {
-                projectId,
-                deletedAt: null,
-                parentCommentId: null,
-                visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
-              },
-              include: {
-                author: { select: { id: true, displayName: true, avatarUrl: true, accountType: true } },
-                reactions: { include: { user: { select: { id: true, displayName: true } } } },
-                replies: {
-                  where: {
-                    deletedAt: null,
-                    visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
-                  },
-                  include: {
-                    author: { select: { id: true, displayName: true, avatarUrl: true, accountType: true } },
-                  },
-                  orderBy: { createdAt: 'asc' },
+            where: {
+              projectId,
+              deletedAt: null,
+              parentCommentId: null,
+              visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
+            },
+            include: {
+              author: { select: { id: true, displayName: true, avatarUrl: true, accountType: true } },
+              reactions: { include: { user: { select: { id: true, displayName: true } } } },
+              replies: {
+                where: {
+                  deletedAt: null,
+                  visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
                 },
+                include: {
+                  author: { select: { id: true, displayName: true, avatarUrl: true, accountType: true } },
+                },
+                orderBy: { createdAt: 'asc' },
               },
-              orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
-            })
+            },
+            orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
+          })
           : Promise.resolve([]),
         this.prisma.clientApproval.findMany({
           where: {
@@ -373,23 +380,23 @@ export class ClientPortalService {
         }),
         permissions.viewOverview
           ? this.prisma.projectActivity.findMany({
-              where: {
-                projectId,
-                visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
-              },
-              select: {
-                id: true,
-                activityType: true,
-                entityType: true,
-                newValue: true,
-                visibility: true,
-                visibleClientIds: true,
-                createdAt: true,
-                actor: { select: { id: true, displayName: true, avatarUrl: true } },
-              },
-              orderBy: { createdAt: 'desc' },
-              take: 30,
-            })
+            where: {
+              projectId,
+              visibility: { in: ['CLIENT_VISIBLE', 'SELECTED_CLIENTS'] },
+            },
+            select: {
+              id: true,
+              activityType: true,
+              entityType: true,
+              newValue: true,
+              visibility: true,
+              visibleClientIds: true,
+              createdAt: true,
+              actor: { select: { id: true, displayName: true, avatarUrl: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 30,
+          })
           : Promise.resolve([]),
       ]);
 
@@ -423,13 +430,13 @@ export class ClientPortalService {
 
     const taskAttachmentFiles = permissions.viewSharedFiles
       ? sharedTasks.flatMap((t) =>
-          (t.attachments || []).map((a) => ({
-            ...a,
-            source: 'TASK' as const,
-            taskKey: t.taskKey,
-            taskTitle: t.title,
-          })),
-        )
+        (t.attachments || []).map((a) => ({
+          ...a,
+          source: 'TASK' as const,
+          taskKey: t.taskKey,
+          taskTitle: t.title,
+        })),
+      )
       : [];
 
     const files = [
@@ -575,18 +582,18 @@ export class ClientPortalService {
     const gate = this.approvalGate;
     const created = gate
       ? await (async () => {
-          const submitterId = await gate.submitterFor(project.workspaceId, project.owner.id);
-          const r = await gate.write(
-            project.workspaceId,
-            async (tx) => {
-              const task = await write(tx);
-              const outcome = await gate.created(submitterId, task.id, tx);
-              return { task: { ...task, approvalHold: outcome.held?.checkpoint === 'CREATION' ? 'CREATION' : null }, outcome };
-            },
-            (x) => [x.outcome],
-          );
-          return r.task;
-        })()
+        const submitterId = await gate.submitterFor(project.workspaceId, project.owner.id);
+        const r = await gate.write(
+          project.workspaceId,
+          async (tx) => {
+            const task = await write(tx);
+            const outcome = await gate.created(submitterId, task.id, tx);
+            return { task: { ...task, approvalHold: outcome.held?.checkpoint === 'CREATION' ? 'CREATION' : null }, outcome };
+          },
+          (x) => [x.outcome],
+        );
+        return r.task;
+      })()
       : await write(this.prisma as unknown as Prisma.TransactionClient);
 
     await this.projectCollaboration?.logProjectActivity({
@@ -678,7 +685,7 @@ export class ClientPortalService {
   async uploadPortalFile(
     userId: string,
     projectId: string,
-    dto: { originalFileName: string; mimeType: string; sizeBytes: number; contentBase64?: string; description?: string },
+    dto: UploadClientPortalFileDto,
   ) {
     const { project, client } = await this.assertClientProjectAccess(
       userId,
@@ -686,59 +693,83 @@ export class ClientPortalService {
       'uploadFiles',
     );
 
-    const cleanName = path.basename(dto.originalFileName).replace(/[^a-zA-Z0-9._-]/g, '_');
-    const ext = path.extname(cleanName).toLowerCase();
-    if (!ALLOWED_EXTENSIONS.has(ext)) {
-      throw new BadRequestException({ code: 'UNSUPPORTED_FILE_TYPE', message: `Unsupported file type "${ext}".` });
+    if (!dto.contentBase64) {
+      throw new BadRequestException({
+        code: 'MISSING_UPLOAD_CONTENT',
+        message: 'File contentBase64 payload is required.',
+      });
+    }
+    if (!this.platformStorage) {
+      throw storageProviderUnavailable();
     }
 
-    let storageKey = `${projectId}/client-${client.id}-${Date.now()}-${crypto.randomBytes(5).toString('hex')}-${cleanName}`;
-    let storageProvider = 'LOCAL_STORAGE';
-    let storageBucket: string | null = null;
-    let checksum: string | null = null;
-    if (dto.contentBase64) {
-      if (this.platformStorage) {
-        const uploaded = await this.platformStorage.uploadFile({
-          workspaceId: project.workspaceId,
-          ownerUserId: userId,
-          entityType: 'PROJECT_ATTACHMENT',
-          entityId: projectId,
-          originalFileName: cleanName,
-          mimeType: dto.mimeType,
-          contentBase64: dto.contentBase64,
-          visibility: 'CLIENT_VISIBLE',
-          isPrivate: true,
-        });
-        storageKey = uploaded.storageKey;
-        storageProvider = uploaded.providerKey;
-        storageBucket = uploaded.bucketName;
-        checksum = uploaded.checksumSha256;
-      } else {
-        throw storageProviderUnavailable();
-      }
-    }
-
-    await this.entitlements?.assertStorage(project.workspaceId, dto.sizeBytes || 0);
-    const uploaded = await this.prisma.projectAttachment.create({
-      data: {
-        workspaceId: project.workspaceId,
-        projectId,
-        uploadedBy: userId,
-        storageKey,
-        storageProvider,
-        storageBucket,
-        originalFileName: cleanName,
-        mimeType: dto.mimeType,
-        sizeBytes: dto.sizeBytes,
-        checksum,
-        category: 'CLIENT_UPLOAD',
-        description: dto.description || null,
-        visibility: 'CLIENT_VISIBLE',
-        visibleClientIds: JSON.stringify([client.id]),
-        downloadEnabled: true,
-      },
-      include: { uploader: { select: { id: true, displayName: true } } },
+    const inspected = inspectAndValidateUpload({
+      originalFileName: dto.originalFileName,
+      mimeType: dto.mimeType,
+      contentBase64: dto.contentBase64,
+      maxBytes: DEFAULT_MAX_UPLOAD_BYTES,
+      allowedExtensions: ALLOWED_EXTENSIONS,
     });
+
+    const executePortalUpload = async () => {
+      const stored = await this.platformStorage!.uploadFile({
+        workspaceId: project.workspaceId,
+        ownerUserId: userId,
+        entityType: 'PROJECT_ATTACHMENT',
+        entityId: projectId,
+        originalFileName: inspected.cleanFileName,
+        mimeType: inspected.verifiedMimeType,
+        buffer: inspected.buffer,
+        visibility: 'CLIENT_VISIBLE',
+        isPrivate: true,
+        skipQuotaCheck: true,
+      });
+
+      try {
+        return await this.prisma.projectAttachment.create({
+          data: {
+            workspaceId: project.workspaceId,
+            projectId,
+            uploadedBy: userId,
+            storageKey: stored.storageKey,
+            storageProvider: stored.providerKey,
+            storageBucket: stored.bucketName,
+            originalFileName: stored.originalFileName,
+            mimeType: stored.mimeType,
+            sizeBytes: stored.sizeBytes,
+            checksum: stored.checksumSha256,
+            category: 'CLIENT_UPLOAD',
+            description: dto.description || null,
+            visibility: 'CLIENT_VISIBLE',
+            visibleClientIds: JSON.stringify([client.id]),
+            downloadEnabled: true,
+          },
+          include: { uploader: { select: { id: true, displayName: true } } },
+        });
+      } catch (err) {
+        await this.platformStorage!
+          .deleteObject({
+            providerKey: stored.providerKey,
+            storageKey: stored.storageKey,
+            bucketName: stored.bucketName,
+            assetId: stored.assetId,
+          })
+          .catch(() => undefined);
+        throw err;
+      }
+    };
+
+    const uploaded =
+      this.entitlements && typeof this.entitlements.withStorageReservation === 'function'
+        ? await this.entitlements.withStorageReservation(
+          project.workspaceId,
+          inspected.sizeBytes,
+          executePortalUpload,
+        )
+        : await (async () => {
+          await this.entitlements?.assertStorage(project.workspaceId, inspected.sizeBytes);
+          return executePortalUpload();
+        })();
 
     await this.projectCollaboration?.logProjectActivity({
       workspaceId: project.workspaceId,
@@ -747,7 +778,7 @@ export class ClientPortalService {
       activityType: 'project.file.uploaded',
       entityType: 'file',
       entityId: uploaded.id,
-      newValue: cleanName,
+      newValue: inspected.cleanFileName,
       visibility: 'CLIENT_VISIBLE',
     });
 
@@ -775,10 +806,14 @@ export class ClientPortalService {
           })
           .catch(() => null);
       }
-      if (!buffer) {
-        const fullPath = path.resolve(this.uploadsRoot, projectFile.storageKey);
-        const exists = fullPath.startsWith(this.uploadsRoot) && fs.existsSync(fullPath);
-        buffer = exists ? fs.readFileSync(fullPath) : null;
+      if (!buffer && projectFile.storageKey) {
+        try {
+          const cleanKey = normalizeAndValidateStorageKey(projectFile.storageKey).replace(/^uploads\//, '');
+          const fullPath = resolveContainedStoragePath(this.uploadsRoot, cleanKey);
+          buffer = fs.existsSync(fullPath) ? fs.readFileSync(fullPath) : null;
+        } catch {
+          buffer = null;
+        }
       }
       return { file: projectFile, buffer };
     }
@@ -872,6 +907,15 @@ export class ClientPortalService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await lockSignOff(tx, approval);
+      // PHX-022: a question about an earlier completion cycle of a reopened task is closed. Read under the lock, so a
+      // reopen either happened before this answer (and refuses it) or waits for it (and then sets the answer aside).
+      if (!isOfCycle(approval, await currentCycle(tx, approval))) {
+        throw new ConflictException({
+          code: 'CLIENT_APPROVAL_STALE',
+          reason: 'TASK_REOPENED',
+          message: 'This work was reopened after you were asked. Wait for the new request.',
+        });
+      }
       // PHX-022: of several decisions at once one wins. The others wait for this row and then no longer find it pending.
       const won = await tx.clientApproval.updateMany({
         where: { id: approvalId, status: 'AWAITING_CLIENT_APPROVAL', submissionCount: approval.submissionCount },
@@ -1010,7 +1054,7 @@ export class ClientPortalService {
 
   async updatePortalProfile(
     userId: string,
-    dto: { displayName?: string; email?: string; timezone?: string },
+    dto: UpdateClientPortalProfileDto,
   ) {
     if (dto.email !== undefined) {
       const current = await this.prisma.user.findUnique({

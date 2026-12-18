@@ -13,6 +13,7 @@ jest.mock('../../src/features/auth/operations', () => ({
   verifyOtp: jest.fn(),
   loginWithPassword: jest.fn(),
   requestEmailOtp: jest.fn(),
+  startGoogleNativeChallenge: jest.fn(),
   loginWithGoogleIdToken: jest.fn(),
   sendGoogleLinkChallenge: jest.fn(),
   confirmGoogleLink: jest.fn(),
@@ -30,9 +31,16 @@ jest.mock('../../src/config/environment', () => ({
 import {authCoordinator} from '../../src/features/auth/coordinator';
 import * as ops from '../../src/features/auth/operations';
 import type {AuthOutcome} from '../../src/features/auth/outcome';
+import {setGoogleIdentityAdapter} from '../../src/infrastructure/auth/googleIdentity';
 import {sessionEntryPoints} from '../../src/session';
 
 const m = ops as jest.Mocked<typeof ops>;
+const googleIdentity = {isAvailable: () => true, signInWithNonce: jest.fn<Promise<string | null>, [{webClientId: string; iosClientId: string | null; nonce: string}]>()};
+setGoogleIdentityAdapter(googleIdentity);
+const jwtWithNonce = (nonce: string): string => {
+  const b64 = (o: unknown): string => Buffer.from(JSON.stringify(o)).toString('base64url');
+  return `${b64({alg: 'RS256'})}.${b64({nonce, sub: 'g'})}.sig`;
+};
 const accept = sessionEntryPoints.acceptAuthResponse as jest.Mock;
 
 const CHALLENGE = {challengeId: 'c1', expiresIn: 300, resendAvailableIn: 60, maskedIdentifier: '+91******01'};
@@ -152,12 +160,17 @@ describe('AuthCoordinator', () => {
   });
 
   it('Google link: OTP proof uses the link token and the issued challenge', async () => {
-    const {GoogleSignin} = jest.requireMock('@react-native-google-signin/google-signin');
-    GoogleSignin.signIn.mockResolvedValueOnce({type: 'success', data: {idToken: 'idt'}});
+    m.startGoogleNativeChallenge.mockResolvedValueOnce(
+      ok({challengeToken: 'ct-1', nonce: 'nonce-1', expiresIn: 600}),
+    );
+    const idt = jwtWithNonce('nonce-1');
+    googleIdentity.signInWithNonce.mockResolvedValueOnce(idt);
     m.loginWithGoogleIdToken.mockResolvedValueOnce(
       ok({outcome: 'OAUTH_LINK_CHALLENGE', linkToken: 'lt', maskedExistingIdentifier: 's***@x.com', requiredProof: 'otp', otpChannel: 'WHATSAPP'}),
     );
     await authCoordinator.signInWithGoogle();
+    expect(googleIdentity.signInWithNonce).toHaveBeenCalledWith({webClientId: 'web-client', iosClientId: null, nonce: 'nonce-1'});
+    expect(m.loginWithGoogleIdToken).toHaveBeenCalledWith(idt, 'ct-1');
     expect(authCoordinator.getState().phase).toBe('link-consent');
     m.sendGoogleLinkChallenge.mockResolvedValueOnce(ok({...CHALLENGE, challengeId: 'l1'}));
     await authCoordinator.confirmLink();

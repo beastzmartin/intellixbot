@@ -15,6 +15,7 @@ import { ApprovalContextService, TaskContext } from './approval-context.service'
 import { ApprovalRulesService, legacyDefinition, Selection } from './approval-rules.service';
 import { ACTIVE_REQUEST, LIVE_STAGE, OPEN, TX, Tx, audit, bad, conflict, denied, json, limited, lockRequest, notFound } from './approval-support';
 import { ApproverResolverService } from './approver-resolver.service';
+import { lockSignOff, refreshSignOff } from '../../clients/services/client-signoff.helper';
 
 export interface SubmitInput {
   workspaceId: string;
@@ -157,6 +158,8 @@ export class ApprovalEngineService implements OnModuleInit {
           approvalRequestId: request.id,
           title: request.title,
           module: request.module,
+          entityType: request.entityType,
+          entityId: request.entityId,
           taskId: request.taskId,
           taskKey: task?.taskKey || '',
           taskTitle: task?.title || request.title,
@@ -609,14 +612,25 @@ export class ApprovalEngineService implements OnModuleInit {
     const data = { status: 'PENDING', source: p.source, reason: p.reason, originalUserId: p.originalUserId || null, delegationId: p.delegationId || null, isExternal: p.isExternal || false, assignedAt: new Date(), respondedAt: null };
     if (old) await run.tx.approvalStageApprover.update({ where: { id: old.id }, data });
     else await run.tx.approvalStageApprover.create({ data: { workspaceId: run.request.workspaceId, stageId, userId: p.userId, ...data } });
-    if (p.isExternal && run.request.projectId)
+    if (p.isExternal && run.request.projectId) {
+      const entityType = run.request.entityType || (run.request.taskId ? 'TASK' : 'GENERAL');
+      const entityId = run.request.taskId || run.request.entityId || run.request.id;
+      // PHX-022: the client signs off the task's current completion cycle
+      const of =
+        entityType === 'TASK' && run.request.taskId
+          ? await run.tx.task.findUnique({
+              where: { id: run.request.taskId },
+              select: { completionCycle: true },
+            })
+          : null;
       await run.tx.clientApproval.create({
         data: {
+          completionCycle: of ? (of.completionCycle ?? 1) : null,
           workspaceId: run.request.workspaceId,
           projectId: run.request.projectId,
           clientId: p.clientId || null,
-          entityType: 'TASK',
-          entityId: run.request.taskId || run.request.entityId || run.request.id,
+          entityType,
+          entityId,
           title: run.request.title || 'Approval',
           description: run.request.notes,
           requestedById: run.request.requestedById,
@@ -624,6 +638,7 @@ export class ApprovalEngineService implements OnModuleInit {
           approvalStageId: stageId,
         },
       });
+    }
     return true;
   }
 
@@ -656,7 +671,34 @@ export class ApprovalEngineService implements OnModuleInit {
   private async closeStage(run: Run, stage: { id: string }, status: string) {
     await run.tx.approvalRequestStage.update({ where: { id: stage.id }, data: { status, completedAt: new Date(), nextActionAt: null } });
     await run.tx.approvalStageApprover.updateMany({ where: { stageId: stage.id, status: 'PENDING' }, data: { status: 'CLOSED' } });
+    const pendingClientSignOffs =
+      typeof (run.tx.clientApproval as any)?.findMany === 'function'
+        ? await run.tx.clientApproval.findMany({
+            where: { approvalStageId: stage.id, status: 'AWAITING_CLIENT_APPROVAL' },
+            select: { projectId: true, entityType: true, entityId: true },
+          })
+        : [];
+    const signOffTargets = Array.from(
+      new Map(
+        pendingClientSignOffs
+          .filter((c) => c.projectId && (c.entityType === 'TASK' || c.entityType === 'MILESTONE'))
+          .map((c) => [
+            `${c.projectId}:${c.entityType}:${c.entityId}`,
+            { projectId: c.projectId!, entityType: c.entityType, entityId: c.entityId },
+          ]),
+      ).values(),
+    ).sort((a, b) =>
+      `${a.projectId}:${a.entityType}:${a.entityId}`.localeCompare(`${b.projectId}:${b.entityType}:${b.entityId}`),
+    );
+    if (typeof (run.tx as any).$executeRaw === 'function') {
+      for (const target of signOffTargets) {
+        await lockSignOff(run.tx, target);
+      }
+    }
     await run.tx.clientApproval.updateMany({ where: { approvalStageId: stage.id, status: 'AWAITING_CLIENT_APPROVAL' }, data: { status: 'NOT_REQUESTED' } });
+    for (const target of signOffTargets) {
+      await refreshSignOff(run.tx, target);
+    }
   }
 
   private async closeLive(run: Run, status: string) {
@@ -730,7 +772,18 @@ export class ApprovalEngineService implements OnModuleInit {
       if (def.completeOnApprove) await this.queue(tx, request, '000:complete', 'COMPLETE_TASK', { statusId: def.statuses.approved || null }, run.actorId);
     }
     if (request.checkpoint === 'CREATION' && request.taskId) await this.release(tx, request, run.actorId);
-    if (request.pendingChange) await this.queue(tx, request, '001:apply', 'APPLY_CHANGE', request.pendingChange, request.requestedById);
+    if (request.pendingChange) {
+      const pendingType = (request.pendingChange as Record<string, unknown> | null)?.type;
+      const applyActorId = pendingType === 'HRMS_WORKFORCE' ? run.actorId : request.requestedById;
+      await this.queue(
+        tx,
+        request,
+        '001:apply',
+        'APPLY_CHANGE',
+        request.pendingChange,
+        applyActorId,
+      );
+    }
     let i = 10;
     for (const a of def.actions.approved) await this.queue(tx, request, `${String(i++).padStart(3, '0')}:approved`, a.type, a.config || {}, run.actorId);
     for (const n of run.graph.nodes.filter((x) => x.type === 'COMPLETE_TASK')) await this.queue(tx, request, `${String(i++).padStart(3, '0')}:${n.id}`, 'COMPLETE_TASK', n.config || {}, run.actorId);

@@ -9,7 +9,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { dec } from '../../../common/utils/decimal.util';
+import { dec, decToNum, roundDec } from '../../../common/utils/decimal.util';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { TenantSecurityService } from '../../rbac/services/tenant-security.service';
@@ -21,6 +21,7 @@ import { assertNotRequestMaker, decideLinkedApproval } from '../../approvals/ser
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
 import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
+import { computeAttendanceStateHash } from '../../hr/domain/attendance-operations.domain';
 import { resolveAssignedShiftAssignment, resolveAttendancePolicy, ResolvedShiftConfig } from '../../hr/domain/attendance-calculator';
 import {
   DEFAULT_SCHEDULING_CONFIG,
@@ -35,6 +36,7 @@ import {
   dateKeyToUtcDate,
   eachDateKey,
   evaluateShiftTiming,
+  formatDateKeyInTz,
   getIsoWeekdayForKey,
   matchLeavePolicy,
   parseHhMmMinutes,
@@ -245,6 +247,13 @@ export class HrmsShiftsHolidaysService {
       shiftAllowanceMode: row.shiftAllowanceMode || 'NONE',
       shiftVersion: row.currentVersion ?? 1,
     };
+  }
+
+  private async getWorkspaceTz(workspaceId: string): Promise<string> {
+    const ws = await this.prisma.workspace
+      .findUnique({ where: { id: workspaceId }, select: { timezone: true } })
+      .catch(() => null);
+    return resolveTimeZone(ws?.timezone);
   }
 
   async getWorkspaceSchedulingContext(workspaceId: string) {
@@ -475,7 +484,8 @@ export class HrmsShiftsHolidaysService {
     });
     // Note: Historical dates remain pinned to their stored AttendanceRecord.shiftVersion; only reconcile today cleanly for new punches.
     if (shiftId) {
-      const todayKey = new Date().toISOString().slice(0, 10);
+      const wsTz = await this.getWorkspaceTz(workspaceId);
+      const todayKey = formatDateKeyInTz(new Date(), wsTz);
       await this.safeReconcileDates(workspaceId, todayKey, todayKey);
     }
     return row;
@@ -694,8 +704,10 @@ export class HrmsShiftsHolidaysService {
       summary: `Assigned shift ${shift.name} (${dto.scopeType})`,
     });
 
-    const todayKey = new Date().toISOString().slice(0, 10);
-    const minFromKey = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
+    const wsTz = await this.getWorkspaceTz(workspaceId);
+    const now = new Date();
+    const todayKey = formatDateKeyInTz(now, wsTz);
+    const minFromKey = formatDateKeyInTz(new Date(now.getTime() - 14 * 86_400_000), wsTz);
     const effFromKey = dto.effectiveFrom.slice(0, 10);
     const fromKey = effFromKey > minFromKey ? effFromKey : minFromKey;
     const effToKey = dto.effectiveTo ? dto.effectiveTo.slice(0, 10) : todayKey;
@@ -1024,8 +1036,9 @@ export class HrmsShiftsHolidaysService {
       ? (query.groupBy || 'employee').toLowerCase()
       : 'employee';
 
+    const wsTz = await this.getWorkspaceTz(workspaceId);
     const now = new Date();
-    const fromKey = query.from?.slice(0, 10) || now.toISOString().slice(0, 10);
+    const fromKey = query.from?.slice(0, 10) || formatDateKeyInTz(now, wsTz);
     const fromDate = dateKeyToUtcDate(fromKey);
     const defaultSpanDays = view === 'daily' ? 0 : view === 'monthly' ? 29 : 6;
     const toDate = query.to ? dateKeyToUtcDate(query.to.slice(0, 10)) : new Date(fromDate.getTime() + defaultSpanDays * 86_400_000);
@@ -1508,13 +1521,30 @@ export class HrmsShiftsHolidaysService {
 
     if (resolvedTargetDate && ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT', 'OPEN_SHIFT_CLAIM', 'SHIFT_CHANGE', 'EMERGENCY_SHIFT_CHANGE'].includes(requestType)) {
       const locked = this.attendanceReconciliation
-        ? await this.attendanceReconciliation.isDatePeriodLocked(workspaceId, resolvedTargetDate.toISOString().slice(0, 10))
+        ? await this.attendanceReconciliation.isDatePeriodLocked(workspaceId, resolvedTargetDate.toISOString().slice(0, 10), undefined, {
+            employeeId: emp.id,
+          })
         : null;
       if (locked) {
         throw new ConflictException({
           code: 'ATTENDANCE_PERIOD_LOCKED',
           message: 'Cannot submit schedule modification for a locked attendance/payroll period.',
         });
+      }
+    }
+
+    const reqPayload = (dto.payload as Record<string, any> | undefined) || {};
+    let regSnapshotHash: string | null = null;
+    if (requestType === 'ATTENDANCE_REGULARIZATION') {
+      const regInRaw = reqPayload.requestedCheckInAt || reqPayload.checkInAt;
+      const regOutRaw = reqPayload.requestedCheckOutAt || reqPayload.checkOutAt;
+      const regIn = regInRaw ? new Date(regInRaw) : null;
+      const regOut = regOutRaw ? new Date(regOutRaw) : null;
+      if ((regIn && (!Number.isFinite(regIn.getTime()) || regIn.getTime() > Date.now())) || (regOut && (!Number.isFinite(regOut.getTime()) || regOut.getTime() > Date.now()))) {
+        throw new BadRequestException({ code: 'INVALID_PUNCH_TIME', message: 'A punch time cannot be invalid or in the future.' });
+      }
+      if (regIn && regOut && regOut.getTime() <= regIn.getTime()) {
+        throw new BadRequestException({ code: 'INVALID_TIME_RANGE', message: 'Requested check-out must be later than check-in.' });
       }
     }
 
@@ -1542,31 +1572,112 @@ export class HrmsShiftsHolidaysService {
       POLICY_EXCEPTION: 'Policy exception request',
     };
 
-    const reqRow = await (this.prisma.hrmsWorkforceRequest as any).create({
-      data: {
-        workspaceId,
-        employeeId: emp.id,
-        userId: emp.userId || null,
-        requestType,
-        title: dto.title?.trim() || `${defaultTitles[requestType] || requestType} — ${emp.fullName}`,
-        targetDate: resolvedTargetDate,
-        endDate: dto.endDate ? dateKeyToUtcDate(dto.endDate.slice(0, 10)) : null,
-        targetEmployeeId: dto.targetEmployeeId || null,
-        shiftId: resolvedShiftId,
-        openShiftId,
-        peerStatus: requiresPeer ? 'PENDING' : 'NOT_REQUIRED',
-        expiresAt,
-        conflictSummary: conflictSummary ? (conflictSummary as Prisma.InputJsonValue) : Prisma.DbNull,
-        requestedMinutes: dto.requestedMinutes ?? null,
-        grantCompOff: dto.grantCompOff ?? false,
-        compOffDays: dto.compOffDays ?? (dto.grantCompOff && dto.requestedMinutes ? Math.round((dto.requestedMinutes / 480) * 2) / 2 : 0),
-        workMode: resolvedWorkMode,
-        // Set by the server: the submitter may never decide this request, also when it is about someone else
-        payload: { ...(dto.payload || {}), submittedByUserId: actorId } as Prisma.InputJsonValue,
-        reason: dto.reason?.trim() || null,
-        status: 'PENDING',
-      },
-    });
+    const trimmedIdemp = typeof reqPayload.idempotencyKey === 'string' ? reqPayload.idempotencyKey.trim() || null : null;
+    const createWorkforceRow = async (txDb: any) => {
+      if (requestType === 'ATTENDANCE_REGULARIZATION') {
+        if (trimmedIdemp) {
+          const recent = await txDb.hrmsWorkforceRequest.findMany({
+            where: {
+              workspaceId,
+              employeeId: emp.id,
+              requestType: 'ATTENDANCE_REGULARIZATION',
+              status: { notIn: ['CANCELLED', 'WITHDRAWN', 'EXPIRED'] },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 30,
+          });
+          const hit = recent.find((r: any) => String(r.payload?.idempotencyKey || '') === trimmedIdemp);
+          if (hit) {
+            return { deduplicated: true, reqRow: hit };
+          }
+        }
+        const existingRec = resolvedTargetDate
+          ? await txDb.attendanceRecord.findUnique({
+              where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: resolvedTargetDate } },
+            })
+          : null;
+        regSnapshotHash = computeAttendanceStateHash(existingRec || null);
+        const regInRaw = reqPayload.requestedCheckInAt || reqPayload.checkInAt;
+        const regOutRaw = reqPayload.requestedCheckOutAt || reqPayload.checkOutAt;
+        if (regOutRaw && !regInRaw && existingRec?.checkInAt && new Date(regOutRaw).getTime() <= new Date(existingRec.checkInAt).getTime()) {
+          throw new BadRequestException({ code: 'INVALID_TIME_RANGE', message: 'Requested check-out must be later than existing check-in.' });
+        }
+        if (regInRaw && !regOutRaw && existingRec?.checkOutAt && new Date(existingRec.checkOutAt).getTime() <= new Date(regInRaw).getTime()) {
+          throw new BadRequestException({ code: 'INVALID_TIME_RANGE', message: 'Requested check-in must be earlier than existing check-out.' });
+        }
+        if (resolvedTargetDate) {
+          const duplicateOpen = await txDb.hrmsWorkforceRequest.findFirst({
+            where: {
+              workspaceId,
+              employeeId: emp.id,
+              targetDate: resolvedTargetDate,
+              requestType: 'ATTENDANCE_REGULARIZATION',
+              status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] },
+            },
+            select: { id: true },
+          });
+          if (duplicateOpen) {
+            throw new ConflictException({
+              code: 'DUPLICATE_CORRECTION_REQUEST',
+              message: `An unresolved regularization request already exists for ${resolvedTargetDate.toISOString().slice(0, 10)}.`,
+              workforceRequestId: duplicateOpen.id,
+            });
+          }
+        }
+      }
+      const created = await (txDb.hrmsWorkforceRequest as any).create({
+        data: {
+          workspaceId,
+          employeeId: emp.id,
+          userId: emp.userId || null,
+          requestType,
+          title: dto.title?.trim() || `${defaultTitles[requestType] || requestType} — ${emp.fullName}`,
+          targetDate: resolvedTargetDate,
+          endDate: dto.endDate ? dateKeyToUtcDate(dto.endDate.slice(0, 10)) : null,
+          targetEmployeeId: dto.targetEmployeeId || null,
+          shiftId: resolvedShiftId,
+          openShiftId,
+          peerStatus: requiresPeer ? 'PENDING' : 'NOT_REQUIRED',
+          expiresAt,
+          conflictSummary: conflictSummary ? (conflictSummary as Prisma.InputJsonValue) : Prisma.DbNull,
+          requestedMinutes: dto.requestedMinutes ?? null,
+          grantCompOff: dto.grantCompOff ?? false,
+          compOffDays:
+            dto.compOffDays ??
+            (dto.grantCompOff && dto.requestedMinutes
+              ? dec(dto.requestedMinutes)
+                  .dividedBy(480)
+                  .times(2)
+                  .toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP)
+                  .dividedBy(2)
+                  .toNumber()
+              : 0),
+          workMode: resolvedWorkMode,
+          ...(regSnapshotHash ? { snapshotHash: regSnapshotHash } : {}),
+          // Set by the server: the submitter may never decide this request, also when it is about someone else
+          payload: { ...reqPayload, submittedByUserId: actorId, ...(trimmedIdemp ? { idempotencyKey: trimmedIdemp } : {}) } as Prisma.InputJsonValue,
+          reason: dto.reason?.trim() || null,
+          status: 'PENDING',
+        },
+      });
+      return { deduplicated: false, reqRow: created };
+    };
+
+    const submitOutcome =
+      requestType === 'ATTENDANCE_REGULARIZATION' && typeof (this.prisma as any).$transaction === 'function'
+        ? await this.prisma.$transaction(async (rawTx: any) => {
+            if (typeof rawTx?.$executeRawUnsafe === 'function') {
+              await rawTx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, `att:${workspaceId}`, emp.id);
+            }
+            const db = rawTx && typeof rawTx.hrmsWorkforceRequest?.create === 'function' ? rawTx : this.prisma;
+            return createWorkforceRow(db);
+          })
+        : await createWorkforceRow(this.prisma);
+
+    if (submitOutcome.deduplicated) {
+      return submitOutcome.reqRow;
+    }
+    const reqRow = submitOutcome.reqRow;
 
     // Submit into centralized ApprovalEngineService (skip immediate auto-approve while peer acceptance is pending)
     let approvalReqId: string | null = null;
@@ -1926,12 +2037,30 @@ export class HrmsShiftsHolidaysService {
       if (req.targetDate && ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT', 'OPEN_SHIFT_CLAIM', 'SHIFT_CHANGE', 'EMERGENCY_SHIFT_CHANGE'].includes(req.requestType)) {
         const dk = req.targetDate.toISOString().slice(0, 10);
         const locked = this.attendanceReconciliation
-          ? await this.attendanceReconciliation.isDatePeriodLocked(workspaceId, dk)
+          ? await this.attendanceReconciliation.isDatePeriodLocked(workspaceId, dk, undefined, { employeeId: req.employeeId })
           : null;
         if (locked) {
           throw new ConflictException({
             code: 'ATTENDANCE_PERIOD_LOCKED',
             message: `Cannot approve schedule change for locked period (${dk}).`,
+          });
+        }
+      }
+
+      if (req.requestType === 'ATTENDANCE_REGULARIZATION' && req.snapshotHash && req.targetDate) {
+        const liveRec = await this.prisma.attendanceRecord
+          .findUnique({
+            where: { workspaceId_employeeId_date: { workspaceId, employeeId: req.employeeId, date: req.targetDate } },
+          })
+          .catch(() => null);
+        if (liveRec && computeAttendanceStateHash(liveRec) !== req.snapshotHash) {
+          await (this.prisma.hrmsWorkforceRequest as any).update({
+            where: { id: req.id },
+            data: { status: 'EXPIRED', reviewComment: 'Invalidated automatically (APPROVAL_STALE): attendance record changed after submission.' },
+          });
+          throw new ConflictException({
+            code: 'APPROVAL_STALE',
+            message: 'Underlying attendance record changed since submission. Please resubmit.',
           });
         }
       }
@@ -1950,14 +2079,29 @@ export class HrmsShiftsHolidaysService {
       'Maker-checker policy blocks deciding a workforce request that you submitted.',
     );
 
-    // The approval engine has the final word: its refusals are never overridden here.
-    const linked = await decideLinkedApproval(
-      { prisma: this.prisma, engine: this.approvalEngine },
-      { actorId, workspaceId, approvalRequestId: req.approvalRequestId, decision, comment },
-    );
-    if (linked.outcome === 'IN_REVIEW') {
-      // This level is approved, the next one still has to decide: the request stays pending.
-      return (this.prisma.hrmsWorkforceRequest as any).findFirst({ where: { id: req.id, workspaceId } });
+    // CT-08 recovery guard: if linked ApprovalRequest already settled to the matching state while
+    // HrmsWorkforceRequest is still PENDING/IN_REVIEW, allow replay to finish applying.
+    let existingLinkedStatus: string | null = null;
+    if (req.approvalRequestId && (this.prisma as any).approvalRequest?.findUnique) {
+      const existingLinked = await (this.prisma as any).approvalRequest
+        .findUnique({ where: { id: req.approvalRequestId }, select: { status: true } })
+        .catch(() => null);
+      existingLinkedStatus = existingLinked?.status || null;
+    }
+    const alreadyMatchedTerminal =
+      (existingLinkedStatus === 'APPROVED' && decision === 'APPROVE') ||
+      (existingLinkedStatus === 'REJECTED' && decision === 'REJECT');
+
+    if (!alreadyMatchedTerminal) {
+      // The approval engine has the final word: its refusals are never overridden here.
+      const linked = await decideLinkedApproval(
+        { prisma: this.prisma, engine: this.approvalEngine },
+        { actorId, workspaceId, approvalRequestId: req.approvalRequestId, decision, comment },
+      );
+      if (linked.outcome === 'IN_REVIEW') {
+        // This level is approved, the next one still has to decide: the request stays pending.
+        return (this.prisma.hrmsWorkforceRequest as any).findFirst({ where: { id: req.id, workspaceId } });
+      }
     }
 
     return this.reconcileWorkforceRequest(req.id, decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', actorId, comment);
@@ -1980,6 +2124,21 @@ export class HrmsShiftsHolidaysService {
 
     let alreadyHandled = false;
     await this.prisma.$transaction(async (tx: any) => {
+      if (!actorId && req.approvalRequestId && typeof tx.approvalDecision?.findFirst === 'function') {
+        const lastDecision = await tx.approvalDecision.findFirst({
+          where: { requestId: req.approvalRequestId },
+          orderBy: { decidedAt: 'desc' },
+          select: { approverId: true },
+        });
+        if (lastDecision?.approverId) actorId = lastDecision.approverId;
+      }
+      // Serialize with AttendanceService/AttendanceOperationsService via shared employee advisory lock
+      if (typeof tx.$executeRawUnsafe === 'function') {
+        const lockEmpIds = Array.from(new Set([req.employeeId, req.targetEmployeeId].filter(Boolean))).sort();
+        for (const empId of lockEmpIds) {
+          await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, `att:${req.workspaceId}`, empId);
+        }
+      }
       // The approver's click and the approval event can arrive together: the row lock lets only the first one apply
       if (typeof tx.$queryRaw === 'function') {
         await tx.$queryRaw`SELECT id FROM hrms_workforce_requests WHERE id = ${req.id} FOR UPDATE`;
@@ -2400,12 +2559,30 @@ export class HrmsShiftsHolidaysService {
         if (req.requestType === 'ATTENDANCE_REGULARIZATION' && req.targetDate && !this.attendanceReconciliation) {
           const checkInAt = payload.requestedCheckInAt || payload.checkInAt ? new Date(payload.requestedCheckInAt || payload.checkInAt) : null;
           const checkOutAt = payload.requestedCheckOutAt || payload.checkOutAt ? new Date(payload.requestedCheckOutAt || payload.checkOutAt) : null;
+          const existingRec = await tx.attendanceRecord.findUnique({
+            where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: req.targetDate } },
+          });
+          if (existingRec?.payrollLockedAt || (existingRec as any)?.periodLockedAt) {
+            throw new ConflictException({
+              code: existingRec?.payrollLockedAt ? 'PAYROLL_PERIOD_LOCKED' : 'ATTENDANCE_PERIOD_LOCKED',
+              message: 'Cannot apply direct fallback regularization to a locked attendance/payroll record.',
+            });
+          }
+          const effIn = checkInAt || existingRec?.checkInAt || null;
+          const effOut = checkOutAt || existingRec?.checkOutAt || null;
+          if (effIn && effOut && new Date(effOut).getTime() <= new Date(effIn).getTime()) {
+            throw new BadRequestException({ code: 'INVALID_TIME_RANGE', message: 'Check-out must be later than check-in.' });
+          }
+          if (payload.workMinutes === undefined && !(effIn && effOut)) {
+            throw new BadRequestException({
+              code: 'PUNCH_TIME_REQUIRED',
+              message: 'Check-in and check-out times are required when reconciliation engine is unavailable.',
+            });
+          }
           const workMinutes =
             payload.workMinutes !== undefined
               ? Number(payload.workMinutes)
-              : checkInAt && checkOutAt
-                ? Math.max(0, Math.round((checkOutAt.getTime() - checkInAt.getTime()) / 60_000))
-                : 480;
+              : Math.max(0, Math.round((new Date(effOut!).getTime() - new Date(effIn!).getTime()) / 60_000));
           await tx.attendanceRecord.upsert({
             where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: req.targetDate } },
             create: {
@@ -2439,13 +2616,173 @@ export class HrmsShiftsHolidaysService {
             },
           });
         }
+
+        if (this.attendanceReconciliation && req.targetDate) {
+          const dk = req.targetDate.toISOString().slice(0, 10);
+          if (req.requestType === 'WORK_FROM_HOME' || req.requestType === 'ON_DUTY') {
+            const end = req.endDate || req.targetDate;
+            const keys = eachDateKey(dk, end.toISOString().slice(0, 10), 60);
+            for (const dayKey of keys) {
+              await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dayKey, {
+                actorId,
+                createIfMissing: true,
+                reason: req.reason || (req.requestType === 'ON_DUTY' ? 'Approved on-duty' : 'Approved WFH'),
+                prismaTx: tx,
+              });
+            }
+          } else if (
+            ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT', 'OPEN_SHIFT_CLAIM', 'SHIFT_CHANGE', 'EMERGENCY_SHIFT_CHANGE'].includes(
+              req.requestType,
+            )
+          ) {
+            const end = req.endDate || req.targetDate;
+            const keys = eachDateKey(dk, end.toISOString().slice(0, 10), 60);
+            for (const dayKey of keys) {
+              await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dayKey, {
+                actorId,
+                reason: req.reason || `Approved ${req.requestType}`,
+                prismaTx: tx,
+              });
+              if (req.targetEmployeeId && ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT'].includes(req.requestType)) {
+                await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.targetEmployeeId, dayKey, {
+                  actorId,
+                  reason: req.reason || `Approved ${req.requestType}`,
+                  prismaTx: tx,
+                });
+              }
+            }
+          } else if (req.requestType === 'ATTENDANCE_REGULARIZATION') {
+            const checkInAt = payload.requestedCheckInAt || payload.checkInAt ? new Date(payload.requestedCheckInAt || payload.checkInAt) : undefined;
+            const checkOutAt = payload.requestedCheckOutAt || payload.checkOutAt ? new Date(payload.requestedCheckOutAt || payload.checkOutAt) : undefined;
+            const existingBefore = await tx.attendanceRecord.findUnique({
+              where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: req.targetDate } },
+              include: { sessions: { orderBy: { startedAt: 'asc' } } },
+            });
+            if (req.snapshotHash && existingBefore && computeAttendanceStateHash(existingBefore) !== req.snapshotHash) {
+              throw new ConflictException({
+                code: 'APPROVAL_STALE',
+                message: 'Underlying attendance record changed since submission. Please resubmit.',
+              });
+            }
+            const effIn = checkInAt || existingBefore?.checkInAt || null;
+            const effOut = checkOutAt || existingBefore?.checkOutAt || null;
+            if (effIn && effOut && new Date(effOut).getTime() <= new Date(effIn).getTime()) {
+              throw new BadRequestException({ code: 'INVALID_TIME_RANGE', message: 'Check-out must be later than check-in.' });
+            }
+            const lockedPeriod = await this.attendanceReconciliation.isDatePeriodLocked(req.workspaceId, dk, tx, {
+              employeeId: req.employeeId,
+            });
+            const isLocked = Boolean(existingBefore?.payrollLockedAt || (existingBefore as any)?.periodLockedAt || lockedPeriod);
+            if (!isLocked && checkOutAt && existingBefore?.id && typeof tx.attendanceSession?.findMany === 'function') {
+              const openSessions = await tx.attendanceSession.findMany({
+                where: { attendanceRecordId: existingBefore.id, endedAt: null },
+              });
+              for (const sess of openSessions) {
+                if (checkOutAt.getTime() > new Date(sess.startedAt).getTime()) {
+                  await tx.attendanceSession.update({
+                    where: { id: sess.id },
+                    data: {
+                      endedAt: checkOutAt,
+                      durationMinutes: Math.max(0, Math.round((checkOutAt.getTime() - new Date(sess.startedAt).getTime()) / 60_000)),
+                      source: 'REGULARIZATION',
+                    },
+                  });
+                }
+              }
+            }
+            const recalc = await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dk, {
+              actorId,
+              overrideCheckInAt: checkInAt,
+              overrideCheckOutAt: checkOutAt,
+              overrideWorkMode: req.workMode || undefined,
+              regularized: true,
+              regularizationRequestId: req.id,
+              reason: req.reason || 'Approved attendance regularization',
+              createIfMissing: true,
+              prismaTx: tx,
+            });
+            if (typeof tx.attendanceAdjustmentEntry?.create === 'function') {
+              const beforeSnap = existingBefore
+                ? {
+                    status: existingBefore.status,
+                    workMode: existingBefore.workMode,
+                    checkInAt: existingBefore.checkInAt ? new Date(existingBefore.checkInAt).toISOString() : null,
+                    checkOutAt: existingBefore.checkOutAt ? new Date(existingBefore.checkOutAt).toISOString() : null,
+                    workMinutes: Number(existingBefore.workMinutes || 0),
+                    overtimeMinutes: Number(existingBefore.overtimeMinutes || 0),
+                    payableUnits: decToNum(existingBefore.payableUnits ?? 0, 4),
+                  }
+                : null;
+              const afterSnap = recalc?.record
+                ? {
+                    status: recalc.record.status,
+                    workMode: recalc.record.workMode,
+                    checkInAt: recalc.record.checkInAt ? new Date(recalc.record.checkInAt).toISOString() : null,
+                    checkOutAt: recalc.record.checkOutAt ? new Date(recalc.record.checkOutAt).toISOString() : null,
+                    workMinutes: Number(recalc.record.workMinutes || 0),
+                    overtimeMinutes: Number(recalc.record.overtimeMinutes || 0),
+                    payableUnits: decToNum(recalc.record.payableUnits ?? 0, 4),
+                  }
+                : null;
+              await tx.attendanceAdjustmentEntry.create({
+                data: {
+                  workspaceId: req.workspaceId,
+                  employeeId: req.employeeId,
+                  attendanceRecordId: recalc?.record?.id ?? existingBefore?.id ?? null,
+                  dateKey: dk,
+                  source: 'REGULARIZATION',
+                  category: payload.correctionCategory || 'ATTENDANCE_REGULARIZATION',
+                  beforeSnapshot: beforeSnap,
+                  afterSnapshot: afterSnap,
+                  deltaSummary:
+                    beforeSnap && afterSnap
+                      ? {
+                          statusChanged: beforeSnap.status !== afterSnap.status,
+                          checkInChanged: beforeSnap.checkInAt !== afterSnap.checkInAt,
+                          checkOutChanged: beforeSnap.checkOutAt !== afterSnap.checkOutAt,
+                          workMinutesDelta: Number(afterSnap.workMinutes || 0) - Number(beforeSnap.workMinutes || 0),
+                          payableUnitsDelta: roundDec(dec(afterSnap.payableUnits || 0).minus(dec(beforeSnap.payableUnits || 0)), 4).toNumber(),
+                        }
+                      : null,
+                  reason: req.reason || 'Approved attendance regularization',
+                  workforceRequestId: req.id,
+                  approvalRequestId: req.approvalRequestId || null,
+                  actorId: payload.submittedByUserId || req.userId || req.employeeId,
+                  approvedById: actorId,
+                  approvedAt: new Date(),
+                },
+              });
+            }
+          } else if (req.requestType === 'OVERTIME') {
+            await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dk, {
+              actorId,
+              reason: 'Approved overtime',
+              prismaTx: tx,
+            });
+            if (req.grantCompOff && dec(req.compOffDays).greaterThan(0)) {
+              await this.outbox
+                ?.recordEvent(
+                  {
+                    eventType: 'hrms.compoff.credited',
+                    workspaceId: req.workspaceId,
+                    actorId: actorId || undefined,
+                    resourceType: 'hrms_workforce_request',
+                    resourceId: req.id,
+                    data: { employeeId: req.employeeId, days: req.compOffDays, targetDate: dk },
+                  },
+                  tx,
+                )
+                ?.catch(() => null);
+            }
+          }
+        }
       }
 
       await tx.hrmsWorkforceRequest.update({
         where: { id: req.id },
         data: {
           status: outcome,
-          compOffGranted: outcome === 'APPROVED' && req.grantCompOff && req.compOffDays > 0 ? true : req.compOffGranted,
+          compOffGranted: outcome === 'APPROVED' && req.grantCompOff && dec(req.compOffDays).greaterThan(0) ? true : req.compOffGranted,
           reviewedById: actorId || req.reviewedById,
           reviewedAt: new Date(),
           reviewComment: comment ?? req.reviewComment,
@@ -2454,69 +2791,6 @@ export class HrmsShiftsHolidaysService {
     });
     if (alreadyHandled) {
       return (this.prisma.hrmsWorkforceRequest as any).findUnique({ where: { id: req.id }, include: { employee: true } });
-    }
-
-    if (outcome === 'APPROVED' && this.attendanceReconciliation && req.targetDate) {
-      const dk = req.targetDate.toISOString().slice(0, 10);
-      if (req.requestType === 'WORK_FROM_HOME' || req.requestType === 'ON_DUTY') {
-        const end = req.endDate || req.targetDate;
-        const keys = eachDateKey(dk, end.toISOString().slice(0, 10), 60);
-        for (const dayKey of keys) {
-          await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dayKey, {
-            actorId,
-            createIfMissing: true,
-            reason: req.reason || (req.requestType === 'ON_DUTY' ? 'Approved on-duty' : 'Approved WFH'),
-          });
-        }
-      } else if (
-        ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT', 'OPEN_SHIFT_CLAIM', 'SHIFT_CHANGE', 'EMERGENCY_SHIFT_CHANGE'].includes(
-          req.requestType,
-        )
-      ) {
-        const end = req.endDate || req.targetDate;
-        const keys = eachDateKey(dk, end.toISOString().slice(0, 10), 60);
-        for (const dayKey of keys) {
-          await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dayKey, {
-            actorId,
-            reason: req.reason || `Approved ${req.requestType}`,
-          });
-          if (req.targetEmployeeId && ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT'].includes(req.requestType)) {
-            await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.targetEmployeeId, dayKey, {
-              actorId,
-              reason: req.reason || `Approved ${req.requestType}`,
-            });
-          }
-        }
-      } else if (req.requestType === 'ATTENDANCE_REGULARIZATION') {
-        const checkInAt = payload.requestedCheckInAt || payload.checkInAt ? new Date(payload.requestedCheckInAt || payload.checkInAt) : undefined;
-        const checkOutAt = payload.requestedCheckOutAt || payload.checkOutAt ? new Date(payload.requestedCheckOutAt || payload.checkOutAt) : undefined;
-        await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dk, {
-          actorId,
-          overrideCheckInAt: checkInAt,
-          overrideCheckOutAt: checkOutAt,
-          regularized: true,
-          regularizationRequestId: req.id,
-          reason: req.reason || 'Approved attendance regularization',
-          createIfMissing: true,
-        });
-      } else if (req.requestType === 'OVERTIME') {
-        await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dk, {
-          actorId,
-          reason: 'Approved overtime',
-        });
-        if (req.grantCompOff && req.compOffDays > 0) {
-          await this.outbox
-            ?.recordEvent({
-              eventType: 'hrms.compoff.credited',
-              workspaceId: req.workspaceId,
-              actorId: actorId || undefined,
-              resourceType: 'hrms_workforce_request',
-              resourceId: req.id,
-              data: { employeeId: req.employeeId, days: req.compOffDays, targetDate: dk },
-            })
-            ?.catch(() => null);
-        }
-      }
     }
 
     if (req.userId) {
@@ -2566,9 +2840,12 @@ export class HrmsShiftsHolidaysService {
       [PermissionKey.HRMS_ATTENDANCE_SYNC, PermissionKey.HRMS_SHIFTS_VIEW, PermissionKey.ATTENDANCE_VIEW],
       { feature: 'hrms_shifts', allowSelfServiceWhenRestricted: true },
     );
+    const wsTz = await this.getWorkspaceTz(workspaceId);
     const now = new Date();
-    const fromDate = query.from ? dateKeyToUtcDate(query.from.slice(0, 10)) : dateKeyToUtcDate(new Date(now.getTime() - 14 * 86_400_000).toISOString().slice(0, 10));
-    const toDate = query.to ? dateKeyToUtcDate(query.to.slice(0, 10)) : dateKeyToUtcDate(now.toISOString().slice(0, 10));
+    const fromDate = query.from
+      ? dateKeyToUtcDate(query.from.slice(0, 10))
+      : dateKeyToUtcDate(formatDateKeyInTz(new Date(now.getTime() - 14 * 86_400_000), wsTz));
+    const toDate = query.to ? dateKeyToUtcDate(query.to.slice(0, 10)) : dateKeyToUtcDate(formatDateKeyInTz(now, wsTz));
     const visibleEmpIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
     if (query.employeeId && visibleEmpIds !== null && !visibleEmpIds.includes(query.employeeId)) {
       throw new ForbiddenException('You cannot inspect attendance outside your scope.');
@@ -2605,9 +2882,10 @@ export class HrmsShiftsHolidaysService {
       [PermissionKey.HRMS_ATTENDANCE_SYNC, PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_MANAGE],
       { write: true, feature: 'hrms_attendance_sync' },
     );
+    const wsTz = await this.getWorkspaceTz(workspaceId);
     const now = new Date();
-    const fromKey = query.from?.slice(0, 10) || new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
-    const toKey = query.to?.slice(0, 10) || now.toISOString().slice(0, 10);
+    const fromKey = query.from?.slice(0, 10) || formatDateKeyInTz(new Date(now.getTime() - 7 * 86_400_000), wsTz);
+    const toKey = query.to?.slice(0, 10) || formatDateKeyInTz(now, wsTz);
 
     const summary = this.attendanceReconciliation
       ? await this.attendanceReconciliation.reconcileWorkspaceRange(workspaceId, fromKey, toKey, {
@@ -2952,8 +3230,9 @@ export class HrmsShiftsHolidaysService {
       [PermissionKey.HRMS_VIEW, PermissionKey.HRMS_LEAVE_VIEW, PermissionKey.TASK_READ],
       { feature: 'hrms_leave', allowSelfServiceWhenRestricted: true },
     );
+    const wsTz = await this.getWorkspaceTz(workspaceId);
     const now = new Date();
-    const fromDate = query.from ? dateKeyToUtcDate(query.from.slice(0, 10)) : dateKeyToUtcDate(now.toISOString().slice(0, 10));
+    const fromDate = query.from ? dateKeyToUtcDate(query.from.slice(0, 10)) : dateKeyToUtcDate(formatDateKeyInTz(now, wsTz));
     const toDate = query.to ? dateKeyToUtcDate(query.to.slice(0, 10)) : new Date(fromDate.getTime() + 14 * 86_400_000);
 
     const filterClauses: any[] = [];

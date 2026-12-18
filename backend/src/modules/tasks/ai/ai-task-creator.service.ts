@@ -358,7 +358,7 @@ export class AiTaskCreatorService {
       0.2,
       input.format,
     );
-    const resolved = resolveModelOutput(data, catalog);
+    const resolved = resolveModelOutput(data, catalog, input.instruction);
     ambiguousDateWarnings(input.instruction, resolved.drafts).forEach((w, i) => resolved.drafts[i].warnings.push(...w));
     // A project or department chosen by the person applies where the model left it empty
     for (const d of resolved.drafts) {

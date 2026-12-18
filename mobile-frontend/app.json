@@ -56,7 +56,19 @@
     "plugins": [
       "@react-native-google-signin/google-signin",
       "expo-asset",
-      "./plugins/withAtmpNative"
+      "./plugins/withAtmpNative",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Capture a live selfie or scan office QR codes for attendance, and scan item, location and document codes in Inventory when you tap Scan."
+        }
+      ],
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ]
     ],
     "extra": {
       "eas": {
@@ -70,7 +82,7 @@
         "applinks:app.atmp.io"
       ],
       "infoPlist": {
-        "NSCameraUsageDescription": "Capture a live front-camera selfie or scan office QR codes when required by workspace attendance verification.",
+        "NSCameraUsageDescription": "Capture a live selfie or scan office QR codes for attendance, and scan item, location and document codes in Inventory when you tap Scan.",
         "NSMicrophoneUsageDescription": "Record voice notes for AI task creation, ideas, and task comments when you tap Record.",
         "NSSpeechRecognitionUsageDescription": "Transcribe spoken audio live into task drafts, ideas, and comments when enabled by you.",
         "NSLocationWhenInUseUsageDescription": "Verify your location when checking in, completing location-aware tasks, or logging field visits.",
@@ -78,7 +90,8 @@
         "UIBackgroundModes": [
           "location",
           "remote-notification"
-        ]
+        ],
+        "NSFaceIDUsageDescription": "Unlock IntellixBot with Face ID when you turn on app lock in Preferences."
       }
     }
   }

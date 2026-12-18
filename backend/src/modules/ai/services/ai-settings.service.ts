@@ -14,10 +14,24 @@ import {
   FeatureModelChoice,
   MODEL_ID_PATTERN,
 } from '../core/ai.constants';
+import {
+  AI_ROUTING_STRATEGIES,
+  AiRoutingStrategy,
+  AiTransportProvider,
+  PROVIDER_LABEL,
+} from '../core/ai-provider';
 
 const PLATFORM_ID = 'platform';
 const platformAad = 'ai-platform-key:v1';
 const workspaceAad = (workspaceId: string) => `ai-workspace-key:${workspaceId}:v1`;
+// Groq keys use their own AADs, so a sealed value moved between providers or workspaces does not open
+const groqPlatformAad = 'ai-platform-groq-key:v1';
+const groqWorkspaceAad = (workspaceId: string) => `ai-workspace-groq-key:${workspaceId}:v1`;
+
+const strategy = (v: unknown, def: AiRoutingStrategy): AiRoutingStrategy =>
+  typeof v === 'string' && (AI_ROUTING_STRATEGIES as readonly string[]).includes(v)
+    ? (v as AiRoutingStrategy)
+    : def;
 
 type Raw = Record<string, unknown>;
 
@@ -94,7 +108,7 @@ export function featureLimits(v: unknown): Record<string, number> {
   return out;
 }
 
-const VOICE_CODES = new Set(['auto', 'en', 'hi', 'hinglish', 'as']);
+const VOICE_CODES = new Set(['auto', 'en', 'hi', 'hinglish', 'as', 'bn']);
 
 /** Known voice language codes only; an empty or invalid list falls back to the default. */
 export function voiceLanguageCodes(v: unknown, fallback: string[]): string[] {
@@ -167,7 +181,41 @@ export function normalizePlatformConfig(raw: Raw): AiPlatformConfig {
     catalogRefreshHours: int(raw.catalogRefreshHours, d.catalogRefreshHours, 1, 168),
     disabledFeatures: featureRules(raw.disabledFeatures),
     featureDailyLimits: featureLimits(raw.featureDailyLimits),
+    routingStrategy: strategy(raw.routingStrategy, d.routingStrategy),
+    providers: providerSwitches(raw.providers, d.providers),
+    crossProviderFallback: bool(raw.crossProviderFallback, d.crossProviderFallback),
+    textPaidFallback: bool(raw.textPaidFallback, d.textPaidFallback),
+    allowWorkspaceProviderChoice: bool(
+      raw.allowWorkspaceProviderChoice,
+      d.allowWorkspaceProviderChoice,
+    ),
+    speechEnabled: bool(raw.speechEnabled, d.speechEnabled),
+    defaultSpeechModel: model(raw.defaultSpeechModel, d.defaultSpeechModel),
+    defaultSpeechVoice:
+      typeof raw.defaultSpeechVoice === 'string' &&
+      /^[a-z][a-z0-9_-]{0,39}$/i.test(raw.defaultSpeechVoice)
+        ? raw.defaultSpeechVoice
+        : d.defaultSpeechVoice,
+    toolsEnabled: bool(raw.toolsEnabled, d.toolsEnabled),
+    visionEnabled: bool(raw.visionEnabled, d.visionEnabled),
+    defaultVisionModel: model(raw.defaultVisionModel, d.defaultVisionModel),
+    maxImagesPerRequest: int(raw.maxImagesPerRequest, d.maxImagesPerRequest, 1, 10),
+    maxImageBytes: int(raw.maxImageBytes, d.maxImageBytes, 64 * 1024, 20 * 1024 * 1024),
+    agentDeadlineMs: int(raw.agentDeadlineMs, d.agentDeadlineMs, 5_000, 90_000),
+    maxToolHops: int(raw.maxToolHops, d.maxToolHops, 1, 3),
   };
+}
+
+function providerSwitches(
+  v: unknown,
+  def: AiPlatformConfig['providers'],
+): AiPlatformConfig['providers'] {
+  const r = v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : {};
+  const one = (k: AiTransportProvider) => {
+    const x = r[k] && typeof r[k] === 'object' ? (r[k] as Raw) : {};
+    return { enabled: bool(x.enabled, def[k].enabled) };
+  };
+  return { OPENROUTER: one('OPENROUTER'), GROQ: one('GROQ') };
 }
 
 export function normalizeWorkspaceConfig(raw: Raw): AiWorkspaceConfig {
@@ -189,12 +237,34 @@ export function normalizeWorkspaceConfig(raw: Raw): AiWorkspaceConfig {
     voiceProcessing: raw.voiceProcessing === 'DEVICE_ONLY' ? 'DEVICE_ONLY' : d.voiceProcessing,
     disabledFeatures: featureRules(raw.disabledFeatures),
     featureDailyLimits: featureLimits(raw.featureDailyLimits),
+    providerPreference: strategy(raw.providerPreference, d.providerPreference),
   };
 }
 
 export interface ResolvedKey {
   apiKey: string;
   source: AiKeySource;
+}
+
+/** Credential for one provider in one workspace, or why there is none. */
+export type ProviderCredential =
+  | { ok: true; provider: AiTransportProvider; apiKey: string; source: AiKeySource }
+  | { ok: false; provider: AiTransportProvider; reason: 'NONE' | 'DISABLED' | 'BYOK_ONLY' };
+
+export type KeyVerification = 'NONE' | 'UNVERIFIED' | 'VERIFIED' | 'FAILED';
+
+/** Credential metadata as administrators see it. Never contains the key. */
+export interface CredentialStatus {
+  provider: AiTransportProvider;
+  owner: 'PLATFORM' | 'WORKSPACE';
+  configured: boolean;
+  origin: 'DATABASE' | 'ENVIRONMENT' | null;
+  hint: string | null;
+  status: KeyVerification;
+  verifiedAt: Date | null;
+  lastError: string | null;
+  disabledAt: Date | null;
+  rotatedAt: Date | null;
 }
 
 /**
@@ -366,6 +436,302 @@ export class AiSettingsService {
     return p ? { apiKey: p.apiKey, source: 'PLATFORM' } : null;
   }
 
+  // ---- multi-provider credentials ---------------------------------------------------------------------------
+
+  private groqEnvKey(): string {
+    return (process.env.GROQ_API_KEY || '').trim();
+  }
+
+  /** The platform-managed key of a provider (database first, then environment); null when absent or disabled. */
+  async platformProviderKey(
+    provider: AiTransportProvider,
+  ): Promise<{ apiKey: string; origin: 'DATABASE' | 'ENVIRONMENT' } | null> {
+    if (provider === 'OPENROUTER') return this.platformKey();
+    const row = await this.platformRow();
+    if (row.groqKeyDisabledAt) return null;
+    if (row.groqKeyEncrypted) {
+      try {
+        return {
+          apiKey: this.secretBox.open(row.groqKeyEncrypted, groqPlatformAad),
+          origin: 'DATABASE',
+        };
+      } catch {
+        this.logger.error(
+          'The stored Groq platform key could not be decrypted (encryption key changed?)',
+        );
+        return null;
+      }
+    }
+    const env = this.groqEnvKey();
+    return env ? { apiKey: env, origin: 'ENVIRONMENT' } : null;
+  }
+
+  /**
+   * A workspace's own (BYOK) key for a provider. `disabled` when saved but switched off. A value that does not open
+   * (sealed for another workspace, or the encryption key changed) counts as no key, as it always has.
+   */
+  async workspaceProviderKey(
+    workspaceId: string,
+    provider: AiTransportProvider,
+  ): Promise<{ apiKey: string } | { disabled: true } | null> {
+    const row = await this.workspaceRow(workspaceId);
+    if (!row) return null;
+    if (provider === 'OPENROUTER') {
+      if (!row.apiKeyEncrypted) return null;
+      const key = await this.workspaceKey(workspaceId);
+      if (!key) return null;
+      return row.apiKeyDisabledAt ? { disabled: true } : { apiKey: key };
+    }
+    if (!row.groqKeyEncrypted) return null;
+    let key: string;
+    try {
+      key = this.secretBox.open(row.groqKeyEncrypted, groqWorkspaceAad(workspaceId));
+    } catch {
+      this.logger.error(`The Groq key of workspace ${workspaceId} could not be decrypted`);
+      return null;
+    }
+    return row.groqKeyDisabledAt ? { disabled: true } : { apiKey: key };
+  }
+
+  /** True when the workspace has a usable or switched-off own key for any provider. */
+  async workspaceHasByok(workspaceId: string): Promise<boolean> {
+    for (const p of ['OPENROUTER', 'GROQ'] as const)
+      if (await this.workspaceProviderKey(workspaceId, p)) return true;
+    return false;
+  }
+
+  /**
+   * The credential a request in this workspace uses for a provider. A workspace that brought any own key (or
+   * requires its own key) runs only on its own keys: it never falls back to platform-funded credentials.
+   */
+  async resolveProviderCredential(
+    workspaceId: string | null,
+    platform: AiPlatformConfig,
+    workspace: AiWorkspaceConfig | null,
+    provider: AiTransportProvider,
+  ): Promise<ProviderCredential> {
+    if (workspaceId && platform.allowWorkspaceKeys) {
+      const own = await this.workspaceProviderKey(workspaceId, provider);
+      if (own && 'apiKey' in own)
+        return { ok: true, provider, apiKey: own.apiKey, source: 'WORKSPACE' };
+      if (own && 'disabled' in own) return { ok: false, provider, reason: 'DISABLED' };
+      if (await this.workspaceHasByok(workspaceId))
+        return { ok: false, provider, reason: 'BYOK_ONLY' };
+    }
+    if (workspace?.requireOwnKey) return { ok: false, provider, reason: 'BYOK_ONLY' };
+    const p = await this.platformProviderKey(provider);
+    return p
+      ? { ok: true, provider, apiKey: p.apiKey, source: 'PLATFORM' }
+      : { ok: false, provider, reason: 'NONE' };
+  }
+
+  async setPlatformProviderKey(
+    provider: AiTransportProvider,
+    apiKey: string | null,
+    userId: string | null,
+  ) {
+    if (provider === 'OPENROUTER') {
+      await this.setPlatformKey(apiKey, userId);
+      if (apiKey) await this.updatePlatformRow({ apiKeyRotatedAt: new Date() });
+      return;
+    }
+    await this.updatePlatformRow(
+      apiKey
+        ? {
+            groqKeyEncrypted: this.secretBox.seal(apiKey, groqPlatformAad),
+            groqKeyHint: maskSecret(apiKey),
+            groqKeyStatus: 'UNVERIFIED',
+            groqKeyVerifiedAt: null,
+            groqKeyLastError: null,
+            groqKeyRotatedAt: new Date(),
+            groqKeyUpdatedBy: userId,
+          }
+        : {
+            groqKeyEncrypted: null,
+            groqKeyHint: null,
+            groqKeyStatus: 'NONE',
+            groqKeyVerifiedAt: null,
+            groqKeyLastError: null,
+            groqKeyUpdatedBy: userId,
+          },
+    );
+  }
+
+  async setPlatformProviderKeyDisabled(provider: AiTransportProvider, disabled: boolean) {
+    await this.updatePlatformRow(
+      provider === 'OPENROUTER'
+        ? { apiKeyDisabledAt: disabled ? new Date() : null }
+        : { groqKeyDisabledAt: disabled ? new Date() : null },
+    );
+  }
+
+  /** Records a connectivity check. The error text is the engine's sanitised message, never the provider body. */
+  async recordPlatformProviderCheck(provider: AiTransportProvider, ok: boolean, error?: string) {
+    if (provider === 'OPENROUTER') {
+      if (ok) await this.markPlatformKeyVerified();
+      return;
+    }
+    await this.updatePlatformRow(
+      ok
+        ? { groqKeyStatus: 'VERIFIED', groqKeyVerifiedAt: new Date(), groqKeyLastError: null }
+        : { groqKeyStatus: 'FAILED', groqKeyLastError: (error || 'Check failed').slice(0, 300) },
+    );
+  }
+
+  async setWorkspaceProviderKey(
+    workspaceId: string,
+    provider: AiTransportProvider,
+    apiKey: string | null,
+    userId: string,
+  ) {
+    if (provider === 'OPENROUTER') {
+      await this.setWorkspaceKey(workspaceId, apiKey, userId);
+      await this.prisma.aiWorkspaceSettings.update({
+        where: { workspaceId },
+        data: { apiKeyDisabledAt: null, apiKeyRotatedAt: apiKey ? new Date() : null },
+      });
+      return;
+    }
+    const data = apiKey
+      ? {
+          groqKeyEncrypted: this.secretBox.seal(apiKey, groqWorkspaceAad(workspaceId)),
+          groqKeyHint: maskSecret(apiKey),
+          groqKeyStatus: 'UNVERIFIED',
+          groqKeyVerifiedAt: null,
+          groqKeyLastError: null,
+          groqKeyDisabledAt: null,
+          groqKeyRotatedAt: new Date(),
+          groqKeyUpdatedBy: userId,
+        }
+      : {
+          groqKeyEncrypted: null,
+          groqKeyHint: null,
+          groqKeyStatus: 'NONE',
+          groqKeyVerifiedAt: null,
+          groqKeyLastError: null,
+          groqKeyDisabledAt: null,
+          groqKeyUpdatedBy: userId,
+        };
+    await this.prisma.aiWorkspaceSettings.upsert({
+      where: { workspaceId },
+      create: { workspaceId, ...data },
+      update: data,
+    });
+  }
+
+  async setWorkspaceProviderKeyDisabled(
+    workspaceId: string,
+    provider: AiTransportProvider,
+    disabled: boolean,
+  ) {
+    await this.prisma.aiWorkspaceSettings.update({
+      where: { workspaceId },
+      data:
+        provider === 'OPENROUTER'
+          ? { apiKeyDisabledAt: disabled ? new Date() : null }
+          : { groqKeyDisabledAt: disabled ? new Date() : null },
+    });
+  }
+
+  async recordWorkspaceProviderCheck(
+    workspaceId: string,
+    provider: AiTransportProvider,
+    ok: boolean,
+    error?: string,
+  ) {
+    if (provider === 'OPENROUTER') {
+      if (ok) await this.markWorkspaceKeyVerified(workspaceId);
+      return;
+    }
+    await this.prisma.aiWorkspaceSettings.update({
+      where: { workspaceId },
+      data: ok
+        ? { groqKeyStatus: 'VERIFIED', groqKeyVerifiedAt: new Date(), groqKeyLastError: null }
+        : { groqKeyStatus: 'FAILED', groqKeyLastError: (error || 'Check failed').slice(0, 300) },
+    });
+  }
+
+  /** Platform credential metadata for every provider (administrators only). */
+  async platformCredentialStatus(): Promise<CredentialStatus[]> {
+    const row = await this.platformRow();
+    const orEnv = Boolean((process.env.OPENROUTER_API_KEY || '').trim());
+    const groqEnv = Boolean(this.groqEnvKey());
+    return [
+      {
+        provider: 'OPENROUTER',
+        owner: 'PLATFORM',
+        configured: (Boolean(row.apiKeyEncrypted) || orEnv) && !row.apiKeyDisabledAt,
+        origin: row.apiKeyEncrypted ? 'DATABASE' : orEnv ? 'ENVIRONMENT' : null,
+        hint: row.apiKeyHint,
+        status: row.apiKeyVerifiedAt
+          ? 'VERIFIED'
+          : row.apiKeyEncrypted || orEnv
+            ? 'UNVERIFIED'
+            : 'NONE',
+        verifiedAt: row.apiKeyVerifiedAt,
+        lastError: null,
+        disabledAt: row.apiKeyDisabledAt,
+        rotatedAt: row.apiKeyRotatedAt,
+      },
+      {
+        provider: 'GROQ',
+        owner: 'PLATFORM',
+        configured: (Boolean(row.groqKeyEncrypted) || groqEnv) && !row.groqKeyDisabledAt,
+        origin: row.groqKeyEncrypted ? 'DATABASE' : groqEnv ? 'ENVIRONMENT' : null,
+        hint: row.groqKeyHint,
+        status: row.groqKeyEncrypted
+          ? (row.groqKeyStatus as KeyVerification)
+          : groqEnv
+            ? 'UNVERIFIED'
+            : 'NONE',
+        verifiedAt: row.groqKeyVerifiedAt,
+        lastError: row.groqKeyLastError,
+        disabledAt: row.groqKeyDisabledAt,
+        rotatedAt: row.groqKeyRotatedAt,
+      },
+    ];
+  }
+
+  /** A workspace's own credential metadata per provider. Platform credentials are never included. */
+  async workspaceCredentialStatus(workspaceId: string): Promise<CredentialStatus[]> {
+    const ws = await this.workspaceRow(workspaceId);
+    return [
+      {
+        provider: 'OPENROUTER',
+        owner: 'WORKSPACE',
+        configured: Boolean(ws?.apiKeyEncrypted) && !ws?.apiKeyDisabledAt,
+        origin: ws?.apiKeyEncrypted ? 'DATABASE' : null,
+        hint: ws?.apiKeyHint || null,
+        status: ws?.apiKeyVerifiedAt ? 'VERIFIED' : ws?.apiKeyEncrypted ? 'UNVERIFIED' : 'NONE',
+        verifiedAt: ws?.apiKeyVerifiedAt || null,
+        lastError: null,
+        disabledAt: ws?.apiKeyDisabledAt || null,
+        rotatedAt: ws?.apiKeyRotatedAt || null,
+      },
+      {
+        provider: 'GROQ',
+        owner: 'WORKSPACE',
+        configured: Boolean(ws?.groqKeyEncrypted) && !ws?.groqKeyDisabledAt,
+        origin: ws?.groqKeyEncrypted ? 'DATABASE' : null,
+        hint: ws?.groqKeyHint || null,
+        status: (ws?.groqKeyStatus as KeyVerification) || 'NONE',
+        verifiedAt: ws?.groqKeyVerifiedAt || null,
+        lastError: ws?.groqKeyLastError || null,
+        disabledAt: ws?.groqKeyDisabledAt || null,
+        rotatedAt: ws?.groqKeyRotatedAt || null,
+      },
+    ];
+  }
+
+  /** Human sentence for a missing credential (no key material). */
+  static credentialRefusal(c: Extract<ProviderCredential, { ok: false }>): string {
+    const label = PROVIDER_LABEL[c.provider];
+    if (c.reason === 'DISABLED') return `This workspace's own ${label} key is switched off.`;
+    if (c.reason === 'BYOK_ONLY')
+      return `This workspace uses its own AI keys, and none is saved for ${label}.`;
+    return `AI is not set up yet: no ${label} key is configured.`;
+  }
+
   /** Platform key status for administrators: where the key comes from and its masked hint. */
   async keyStatus() {
     const row = await this.platformRow();
@@ -386,12 +752,21 @@ export class AiSettingsService {
   async workspaceKeyStatus(workspaceId: string) {
     const { platform } = await this.keyStatus();
     const ws = await this.workspaceRow(workspaceId);
+    const row = await this.platformRow();
+    const groqPlatform =
+      (Boolean(row.groqKeyEncrypted) || Boolean(this.groqEnvKey())) && !row.groqKeyDisabledAt;
     return {
-      platform: { configured: platform.configured },
+      platform: { configured: platform.configured, groqConfigured: groqPlatform },
       workspace: {
         configured: Boolean(ws?.apiKeyEncrypted),
         hint: ws?.apiKeyHint || null,
         verifiedAt: ws?.apiKeyVerifiedAt || null,
+      },
+      workspaceGroq: {
+        configured: Boolean(ws?.groqKeyEncrypted) && !ws?.groqKeyDisabledAt,
+        hint: ws?.groqKeyHint || null,
+        status: (ws?.groqKeyStatus as KeyVerification) || 'NONE',
+        verifiedAt: ws?.groqKeyVerifiedAt || null,
       },
     };
   }

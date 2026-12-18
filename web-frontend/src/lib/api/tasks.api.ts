@@ -1,4 +1,38 @@
 import { apiClient, apiDownloadBlob, apiUploadWithProgress } from './client';
+import { withWorkloadConfirmation } from '../tasks/workload-confirmation';
+import type { VoiceTranscriptSegment } from '../voice/transcript';
+
+export type { VoiceTranscriptSegment };
+
+export interface TaskProofAiSummaryResult {
+  advisory: boolean;
+  humanReviewRequired: boolean;
+  notice: string;
+  proof: {
+    id: string;
+    version: number;
+    status: string;
+    proofType: string;
+  };
+  analysedFiles: Array<{ attachmentId: string; fileName: string }>;
+  notAnalysed: Array<{ fileName: string; reason: string }>;
+  status: 'NO_ANALYSABLE_EVIDENCE' | 'READY';
+  summary: {
+    overview: string;
+    visibleElements: string[];
+    visibleText: string[];
+    relevantObservations: string[];
+    potentialInconsistencies: string[];
+    missingOrUnclear: string[];
+    questionsForReviewer: string[];
+  } | null;
+  meta: {
+    requestId: string;
+    model: string;
+    cached: boolean;
+    latencyMs: number;
+  } | null;
+}
 
 export interface TaskStatus {
   id: string;
@@ -91,7 +125,13 @@ export interface TaskComment {
   voiceAttachmentId?: string | null;
   voiceDurationSeconds?: number | null;
   transcript?: string | null;
-  transcriptStatus?: 'NONE' | 'DONE' | 'FAILED' | 'UNAVAILABLE';
+  transcriptStatus?: 'NONE' | 'PROCESSING' | 'DONE' | 'FAILED' | 'UNAVAILABLE';
+  /** Timestamped pieces when the speech model returns them (JSON string from list endpoints). */
+  transcriptSegments?: VoiceTranscriptSegment[] | string | null;
+  transcriptLanguage?: string | null;
+  /** The machine transcript, kept when the author edits `transcript`. */
+  transcriptOriginal?: string | null;
+  transcriptEditedAt?: string | null;
   replies?: TaskComment[];
   reactions?: Array<{
     id: string;
@@ -654,17 +694,28 @@ export const tasksApi = {
   },
 
   updateTask: async (id: string, payload: UpdateTaskPayload): Promise<TaskItem> => {
-    return apiClient<TaskItem>(`/tasks/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
+    // Assignee changes opt in to the workload confirmation step (DEC-457).
+    if (payload.assigneeIds === undefined) {
+      return apiClient<TaskItem>(`/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+    }
+    return withWorkloadConfirmation((override) =>
+      apiClient<TaskItem>(`/tasks/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ ...payload, overrideOverloadWarning: override }),
+      }),
+    );
   },
 
   replaceTask: async (id: string, payload: UpdateTaskPayload): Promise<TaskItem> => {
-    return apiClient<TaskItem>(`/tasks/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
+    if (payload.assigneeIds === undefined) {
+      return apiClient<TaskItem>(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+    }
+    return withWorkloadConfirmation((override) =>
+      apiClient<TaskItem>(`/tasks/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ ...payload, overrideOverloadWarning: override }),
+      }),
+    );
   },
 
   completeTask: async (id: string): Promise<TaskItem> => {
@@ -697,10 +748,12 @@ export const tasksApi = {
   },
 
   assignUsers: async (id: string, userIds: string[]): Promise<{ count: number }> => {
-    return apiClient<{ count: number }>(`/tasks/${id}/assignees`, {
-      method: 'POST',
-      body: JSON.stringify({ userIds }),
-    });
+    return withWorkloadConfirmation((override) =>
+      apiClient<{ count: number }>(`/tasks/${id}/assignees`, {
+        method: 'POST',
+        body: JSON.stringify(override ? { userIds, overrideOverloadWarning: true } : { userIds }),
+      }),
+    );
   },
 
   removeAssignee: async (taskId: string, userId: string): Promise<{ success: boolean }> => {
@@ -807,6 +860,21 @@ export const tasksApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  summarizeCompletionProof: async (
+    workspaceId: string,
+    taskId: string,
+    proofId?: string,
+  ): Promise<TaskProofAiSummaryResult> => {
+    return apiClient<TaskProofAiSummaryResult>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}/proofs/ai-summary`,
+      {
+        method: 'POST',
+        body: JSON.stringify(proofId ? { proofId } : {}),
+        timeoutMs: 120_000,
+      },
+    );
   },
 
   verifyTaskLocation: async (
@@ -1196,6 +1264,25 @@ export const tasksApi = {
   // Comments
   getTaskComments: async (taskId: string): Promise<TaskComment[]> => {
     return apiClient<TaskComment[]>(`/tasks/${taskId}/comments`);
+  },
+
+  /** Transcribe a voice comment again (author only; the server runs at most one attempt at a time). */
+  retryVoiceTranscript: async (taskId: string, commentId: string): Promise<TaskComment> => {
+    return apiClient<TaskComment>(`/tasks/${taskId}/comments/${commentId}/transcript/retry`, {
+      method: 'POST',
+    });
+  },
+
+  /** Correct a voice comment transcript (author only; the machine transcript is kept). */
+  editVoiceTranscript: async (
+    taskId: string,
+    commentId: string,
+    transcript: string,
+  ): Promise<TaskComment> => {
+    return apiClient<TaskComment>(`/tasks/${taskId}/comments/${commentId}/transcript`, {
+      method: 'PATCH',
+      body: JSON.stringify({ transcript }),
+    });
   },
 
   createTaskComment: async (

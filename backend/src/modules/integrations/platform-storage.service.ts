@@ -13,6 +13,18 @@ import { CloudflareR2Driver } from './cloudflare-r2.driver';
 import { LocalStorageDriver } from './local-storage.driver';
 import { PlatformIntegrationsService } from './platform-integrations.service';
 import { StorageDriver } from './storage-driver.interface';
+import { EntitlementsService } from '../saas/core/entitlements.service';
+import {
+  BLOCKED_DANGEROUS_EXTENSIONS,
+  DEFAULT_MAX_UPLOAD_BYTES,
+  clampPresignedTtlSeconds,
+  decodeUploadBufferStrict,
+  inspectAndValidateUpload,
+  isBlockedFilename,
+  isDangerousMimeType,
+  normalizeAndValidateStorageKey,
+  sanitizeOriginalFilename,
+} from './file-security.util';
 
 export type StoredEntityType =
   | 'TASK_ATTACHMENT'
@@ -35,6 +47,8 @@ export type StoredEntityType =
   | 'PAYMENT_PROOF'
   | 'PAYMENT_QR'
   | 'DATA_EXPORT'
+  | 'RESOURCE_IMPORT_FILE'
+  | 'RESOURCE_ATTACHMENT'
   | 'GENERAL';
 
 export interface UploadStoredFileInput {
@@ -50,6 +64,7 @@ export interface UploadStoredFileInput {
   isPrivate?: boolean;
   customKey?: string;
   expiresAt?: Date | null;
+  skipQuotaCheck?: boolean;
 }
 
 export interface UploadedStoredFileResult {
@@ -64,7 +79,7 @@ export interface UploadedStoredFileResult {
   expiresAt?: string | null;
 }
 
-const BLOCKED_EXTENSIONS = new Set(['.exe', '.bat', '.cmd', '.msi', '.com', '.scr', '.ps1', '.sh', '.vbs']);
+const BLOCKED_EXTENSIONS = BLOCKED_DANGEROUS_EXTENSIONS;
 
 @Injectable()
 export class PlatformStorageService {
@@ -74,6 +89,7 @@ export class PlatformStorageService {
     private readonly integrations: PlatformIntegrationsService,
     private readonly prisma: PrismaService,
     @Optional() private readonly devStore?: DevFallbackStore,
+    @Optional() private readonly entitlements?: EntitlementsService,
   ) {}
 
   private isDbOffline(err: any): boolean {
@@ -117,8 +133,7 @@ export class PlatformStorageService {
   decodeBuffer(buffer?: Buffer | null, contentBase64?: string | null): Buffer | null {
     if (buffer && buffer.byteLength > 0) return buffer;
     if (contentBase64) {
-      const stripped = contentBase64.replace(/^data:[^;]+;base64,/, '');
-      const decoded = Buffer.from(stripped, 'base64');
+      const { buffer: decoded } = decodeUploadBufferStrict(undefined, contentBase64);
       return decoded.byteLength > 0 ? decoded : null;
     }
     return null;
@@ -130,12 +145,18 @@ export class PlatformStorageService {
     sizeBytes: number,
     config: Record<string, any>,
   ): string {
-    const cleanName = path.basename(originalFileName || 'file.bin').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const cleanName = sanitizeOriginalFilename(originalFileName || 'file.bin', 'file.bin');
     const ext = path.extname(cleanName).toLowerCase();
-    if (BLOCKED_EXTENSIONS.has(ext)) {
+    if (BLOCKED_EXTENSIONS.has(ext) || isBlockedFilename(cleanName)) {
       throw new BadRequestException({
         code: 'DISALLOWED_FILE_TYPE',
-        message: `File extension "${ext}" is blocked for security reasons.`,
+        message: `File extension "${ext || cleanName}" is blocked for security reasons.`,
+      });
+    }
+    if (isDangerousMimeType(mimeType)) {
+      throw new BadRequestException({
+        code: 'DISALLOWED_FILE_TYPE',
+        message: `MIME type "${mimeType}" is blocked for security reasons.`,
       });
     }
 
@@ -192,68 +213,105 @@ export class PlatformStorageService {
 
   async uploadFile(input: UploadStoredFileInput): Promise<UploadedStoredFileResult> {
     const active = await this.integrations.getDefaultStorageProvider();
-    const rawBuffer = this.decodeBuffer(input.buffer, input.contentBase64);
-    if (!rawBuffer || rawBuffer.byteLength === 0) {
-      throw new BadRequestException({ code: 'EMPTY_UPLOAD_FILE', message: 'Uploaded file is empty.' });
-    }
+    const maxMb = Number(active.config?.maxUploadSizeMb || 25);
+    const maxBytes = Math.min(
+      Number.isFinite(maxMb) && maxMb > 0 ? maxMb * 1024 * 1024 : DEFAULT_MAX_UPLOAD_BYTES,
+      DEFAULT_MAX_UPLOAD_BYTES,
+    );
 
+    const inspected = inspectAndValidateUpload({
+      originalFileName: input.originalFileName,
+      mimeType: input.mimeType,
+      buffer: input.buffer ?? undefined,
+      contentBase64: input.contentBase64 ?? undefined,
+      maxBytes,
+    });
+    const rawBuffer = inspected.buffer;
     const cleanName = this.validateFilePolicy(
-      input.originalFileName,
-      input.mimeType,
+      inspected.cleanFileName,
+      inspected.verifiedMimeType,
       rawBuffer.byteLength,
       active.config,
     );
+    const verifiedMime = inspected.verifiedMimeType;
 
-    const storageKey =
-      input.customKey ||
-      this.buildScopedStorageKey({
-        prefix: active.key === 'CLOUDFLARE_R2' ? active.config.pathPrefix : '',
-        workspaceId: input.workspaceId,
-        ownerUserId: input.ownerUserId,
-        entityType: input.entityType,
-        entityId: input.entityId,
-        cleanFileName: cleanName,
-      });
+    const storageKey = input.customKey
+      ? normalizeAndValidateStorageKey(input.customKey)
+      : this.buildScopedStorageKey({
+          prefix: active.key === 'CLOUDFLARE_R2' ? active.config.pathPrefix : '',
+          workspaceId: input.workspaceId,
+          ownerUserId: input.ownerUserId,
+          entityType: input.entityType,
+          entityId: input.entityId,
+          cleanFileName: cleanName,
+        });
 
     const { driver } = await this.getDriverByProviderKey(active.key);
-    const uploaded = await driver.putObject({
-      key: storageKey,
-      buffer: rawBuffer,
-      contentType: input.mimeType || 'application/octet-stream',
-    });
 
-    const assetRecord = await this.recordAssetMetadata({
-      workspaceId: input.workspaceId || null,
-      ownerUserId: input.ownerUserId,
-      entityType: input.entityType,
-      entityId: input.entityId || null,
-      providerKey: uploaded.providerKey,
-      bucketName: uploaded.bucketName,
-      storageKey: uploaded.storageKey,
-      originalFileName: cleanName,
-      mimeType: input.mimeType || 'application/octet-stream',
-      sizeBytes: uploaded.sizeBytes,
-      checksum: uploaded.checksumSha256,
-      isPrivate: input.isPrivate ?? true,
-      visibility: input.visibility || 'INTERNAL_ONLY',
-      expiresAt: input.expiresAt ?? null,
-    }).catch(async (err: unknown) => {
-      // No metadata row means no reachable asset: withdraw the object so it is not left orphaned.
-      await driver.deleteObject(uploaded.storageKey, uploaded.bucketName).catch(() => undefined);
-      throw err;
-    });
+    const executeUpload = async (): Promise<UploadedStoredFileResult> => {
+      const uploaded = await driver.putObject({
+        key: storageKey,
+        buffer: rawBuffer,
+        contentType: verifiedMime,
+      });
 
-    return {
-      assetId: assetRecord.id,
-      providerKey: uploaded.providerKey,
-      bucketName: uploaded.bucketName,
-      storageKey: uploaded.storageKey,
-      originalFileName: cleanName,
-      mimeType: input.mimeType || 'application/octet-stream',
-      sizeBytes: uploaded.sizeBytes,
-      checksumSha256: uploaded.checksumSha256,
-      expiresAt: assetRecord.expiresAt ? new Date(assetRecord.expiresAt).toISOString() : null,
+      const assetRecord = await this.recordAssetMetadata({
+        workspaceId: input.workspaceId || null,
+        ownerUserId: input.ownerUserId,
+        entityType: input.entityType,
+        entityId: input.entityId || null,
+        providerKey: uploaded.providerKey,
+        bucketName: uploaded.bucketName,
+        storageKey: uploaded.storageKey,
+        originalFileName: cleanName,
+        mimeType: verifiedMime,
+        sizeBytes: uploaded.sizeBytes,
+        checksum: uploaded.checksumSha256,
+        isPrivate: input.isPrivate ?? true,
+        visibility: input.visibility || 'INTERNAL_ONLY',
+        expiresAt: input.expiresAt ?? null,
+      }).catch(async (err: unknown) => {
+        // No metadata row means no reachable asset: withdraw the object so it is not left orphaned.
+        await driver.deleteObject(uploaded.storageKey, uploaded.bucketName).catch(() => undefined);
+        throw err;
+      });
+
+      return {
+        assetId: assetRecord.id,
+        providerKey: uploaded.providerKey,
+        bucketName: uploaded.bucketName,
+        storageKey: uploaded.storageKey,
+        originalFileName: cleanName,
+        mimeType: verifiedMime,
+        sizeBytes: uploaded.sizeBytes,
+        checksumSha256: uploaded.checksumSha256,
+        expiresAt: assetRecord.expiresAt ? new Date(assetRecord.expiresAt).toISOString() : null,
+      };
     };
+
+    if (
+      !input.skipQuotaCheck &&
+      input.workspaceId &&
+      this.entitlements &&
+      typeof this.entitlements.withStorageReservation === 'function'
+    ) {
+      return this.entitlements.withStorageReservation(
+        input.workspaceId,
+        rawBuffer.byteLength,
+        executeUpload,
+      );
+    }
+
+    if (
+      !input.skipQuotaCheck &&
+      input.workspaceId &&
+      this.entitlements &&
+      typeof this.entitlements.assertStorage === 'function'
+    ) {
+      await this.entitlements.assertStorage(input.workspaceId, rawBuffer.byteLength);
+    }
+
+    return executeUpload();
   }
 
   /**
@@ -494,11 +552,15 @@ export class PlatformStorageService {
     storageKey: string;
     bucketName?: string | null;
     expiresSeconds?: number;
+    responseContentDisposition?: string;
+    responseContentType?: string;
   }): Promise<string | null> {
     const { driver } = await this.getDriverByProviderKey(params.providerKey);
     return driver.getPresignedUrl(params.storageKey, {
-      expiresSeconds: params.expiresSeconds,
+      expiresSeconds: clampPresignedTtlSeconds(params.expiresSeconds),
       bucketName: params.bucketName,
+      responseContentDisposition: params.responseContentDisposition,
+      responseContentType: params.responseContentType,
     });
   }
 

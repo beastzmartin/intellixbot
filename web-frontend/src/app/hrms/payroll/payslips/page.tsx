@@ -104,6 +104,7 @@ export default function PayrollPayslipsPage() {
             <thead className="sticky top-0 border-b border-border bg-muted/40 text-muted-foreground">
               <tr>
                 <th scope="col" className="px-5 py-3 font-medium">Payslip #</th>
+                <th scope="col" className="px-4 py-3 font-medium">Run</th>
                 <th scope="col" className="px-4 py-3 font-medium">Employee</th>
                 <th scope="col" className="px-4 py-3 font-medium">Period</th>
                 <th scope="col" className="px-4 py-3 text-right font-medium">Gross</th>
@@ -115,10 +116,10 @@ export default function PayrollPayslipsPage() {
             </thead>
             <tbody className="divide-y divide-border">
               {loading ? (
-                <tr><td colSpan={8} className="px-5 py-8 text-center text-muted-foreground">Loading payslips...</td></tr>
+                <tr><td colSpan={9} className="px-5 py-8 text-center text-muted-foreground">Loading payslips...</td></tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-5 py-10 text-center text-muted-foreground">
+                  <td colSpan={9} className="px-5 py-10 text-center text-muted-foreground">
                     <FileSpreadsheet className="mx-auto mb-2 h-5 w-5 text-muted-foreground" strokeWidth={1.5} />
                     No published payslips available for this filter.
                   </td>
@@ -127,6 +128,21 @@ export default function PayrollPayslipsPage() {
                 items.map((p) => (
                   <tr key={p.id} className="hover:bg-surface-hover/50">
                     <th scope="row" className="px-5 py-3 font-mono font-medium text-foreground">{p.payslipNumber}</th>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-foreground">{p.runNumber || '—'}</span>
+                        {p.runType && (
+                          <span className="rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            {String(p.runType).replace(/_/g, ' ')}
+                          </span>
+                        )}
+                        {(p.isReversed || p.runStatus === 'REVERSED') && (
+                          <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+                            Reversed
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <EmployeeCodeTag code={p.employee.employeeCode} />
@@ -163,7 +179,11 @@ export default function PayrollPayslipsPage() {
       <NativeModalDialog
         open={Boolean(selected)}
         title={selected ? `Payslip ${selected.payslipNumber}` : 'Payslip'}
-        subtitle={selected ? `Period ${selected.periodKey} · Immutable SHA-256 ${String(selected.snapshotHash).slice(0, 16)}` : undefined}
+        subtitle={
+          selected
+            ? `Period ${selected.periodKey}${selected.runNumber ? ` · ${selected.runNumber}` : ''}${selected.runType ? ` (${String(selected.runType).replace(/_/g, ' ')})` : ''} · Immutable SHA-256 ${String(selected.snapshotHash).slice(0, 16)}`
+            : undefined
+        }
         onClose={() => setSelected(null)}
         maxWidthClass="max-w-2xl"
       >

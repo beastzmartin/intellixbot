@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { workspacesApi } from '@/lib/api/workspaces.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import {
+  DEFAULT_ACTIVE_WORKSPACE_MODULES,
   PERSONAL_DEFAULT_MODULES,
   WORKSPACE_MODULE_CATALOG,
   type WorkspaceModuleKey,
@@ -94,7 +95,7 @@ const TEAM_DEFAULT_MODULES: WorkspaceModuleKey[] = [
   'billing',
 ];
 
-const BUSINESS_DEFAULT_MODULES: WorkspaceModuleKey[] = WORKSPACE_MODULE_CATALOG.map((m) => m.key);
+const BUSINESS_DEFAULT_MODULES: WorkspaceModuleKey[] = [...DEFAULT_ACTIVE_WORKSPACE_MODULES];
 
 function getDefaultModulesForType(type: 'BUSINESS' | 'TEAM' | 'PERSONAL'): WorkspaceModuleKey[] {
   if (type === 'PERSONAL') return [...PERSONAL_DEFAULT_MODULES];

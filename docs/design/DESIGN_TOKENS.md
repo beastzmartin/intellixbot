@@ -1,6 +1,6 @@
 # Semantic Design Tokens Specification
 
-> **Scope: web frontend.** Mobile tokens are defined only in [`.ai/MOBILE_DESIGN_SYSTEM.md`](../../.ai/MOBILE_DESIGN_SYSTEM.md) and implemented in `mobile-frontend/src/design/tokens.ts` (`DEC-326`).
+> **Scope: web frontend.** Mobile tokens are governed by [`.ai/MOBILE_UI_GUIDE.md`](../../.ai/MOBILE_UI_GUIDE.md) (`GRAPHITE 3.0`) and implemented in `mobile-frontend/src/design/tokens.ts`.
 
 The TaskFlow design system uses semantic CSS custom properties defined in `:root` and `.dark` (`[data-theme='dark']`) ensuring cohesive contrast across all viewports.
 

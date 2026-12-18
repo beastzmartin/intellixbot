@@ -915,6 +915,9 @@ async function removeDemo(ws: { id: string; name: string }): Promise<void> {
     where: { ...w, ...ids(IDEAS.map((_, i) => `idea:${i}`)) },
   });
   await prisma.client.deleteMany({ where: { ...w, ...ids(CLIENTS.map((c) => `client:${c[0]}`)) } });
+  await prisma.attendanceRecord.deleteMany({
+    where: { ...w, employeeId: { in: PEOPLE.map((p) => k(`employee:${p[0]}`)) } },
+  });
   await prisma.employee.deleteMany({
     where: { ...w, ...ids(PEOPLE.map((p) => `employee:${p[0]}`)) },
   });

@@ -8,6 +8,7 @@ import { HrmsPayrollController } from './controllers/hrms-payroll.controller';
 import { HrmsPortalAdminController } from './controllers/hrms-portal-admin.controller';
 import { HrmsPublicCareersController } from './controllers/hrms-public-careers.controller';
 import { MyWorkplaceController } from './controllers/my-workplace.controller';
+import { HrmsExpenseAiService } from './services/hrms-expense-ai.service';
 import { HrmsAccessService } from './services/hrms-access.service';
 import { HrmsAnalyticsService } from './services/hrms-analytics.service';
 import { HrmsAssetsHelpdeskService } from './services/hrms-assets-helpdesk.service';
@@ -48,6 +49,7 @@ import { MyWorkplaceService } from './services/my-workplace.service';
     MyWorkplaceController,
   ],
   providers: [
+    HrmsExpenseAiService,
     HrmsAccessService,
     HrmsAuditService,
     HrmsEmployeesService,

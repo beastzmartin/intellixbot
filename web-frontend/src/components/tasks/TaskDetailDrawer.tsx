@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic';
 import { queryCache } from '@/lib/data/query-cache';
 import { TaskFieldsCard } from './fields/TaskFieldsCard';
 import { timeLabel } from '@/lib/tasks/custom-fields';
+import { formatFileUploadError, validateClientFileForUpload } from '@/lib/files/uploadValidation';
 import { useRouter } from 'next/navigation';
 import {
   X,
@@ -235,6 +236,8 @@ export function TaskDetailDrawer({
   // Attachment upload simulator
   const [attachmentVisibility, setAttachmentVisibility] = useState<'INTERNAL_ONLY' | 'CLIENT_VISIBLE'>('INTERNAL_ONLY');
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
+  const [attachmentUploadProgress, setAttachmentUploadProgress] = useState<{ fileName: string; percent: number } | null>(null);
+  const [failedAttachmentFiles, setFailedAttachmentFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Active bottom tab
@@ -477,13 +480,13 @@ export function TaskDetailDrawer({
     const allowed: string[] = item.proofTypes?.length
       ? item.proofTypes
       : taskPolicyBundle?.effective?.checklistAllowedProofTypes || [
-          'COMMENT',
-          'PHOTO',
-          'VIDEO',
-          'DOCUMENT',
-          'VOICE_NOTE',
-          'FILE',
-        ];
+        'COMMENT',
+        'PHOTO',
+        'VIDEO',
+        'DOCUMENT',
+        'VOICE_NOTE',
+        'FILE',
+      ];
     const defaultType =
       item.proofType && item.proofType !== 'NO_PROOF' && item.proofType !== 'MULTI'
         ? item.proofType
@@ -611,7 +614,7 @@ export function TaskDetailDrawer({
       setTimeEntries(entries);
     } catch (err: any) {
       setGovernanceNotice(err?.detail || err?.message || 'Failed to review time log.');
-      await tasksApi.getTaskTimeEntries(task.id).then(setTimeEntries).catch(() => {});
+      await tasksApi.getTaskTimeEntries(task.id).then(setTimeEntries).catch(() => { });
     }
   };
 
@@ -955,26 +958,50 @@ export function TaskDetailDrawer({
   };
 
   // Real binary multipart attachment upload & authorized download
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!task || !e.target.files || e.target.files.length === 0) return;
-    const files = Array.from(e.target.files);
+  const uploadSelectedTaskFiles = async (files: File[]) => {
+    if (!task || files.length === 0) return;
+    const validFiles: File[] = [];
+    for (const file of files) {
+      const check = validateClientFileForUpload(file);
+      if (!check.valid) {
+        setGovernanceNotice(check.message || 'Unsupported or disallowed file.');
+        return;
+      }
+      validFiles.push(file);
+    }
+    const failed: File[] = [];
     try {
       setIsUploadingAttachment(true);
       setGovernanceNotice(null);
-      for (const file of files) {
-        await tasksApi.uploadTaskAttachment(task.id, file, {
-          fileName: file.name,
-          visibility: attachmentVisibility,
-        });
+      setFailedAttachmentFiles([]);
+      for (const file of validFiles) {
+        try {
+          setAttachmentUploadProgress({ fileName: file.name, percent: 5 });
+          await tasksApi.uploadTaskAttachment(task.id, file, {
+            fileName: file.name,
+            visibility: attachmentVisibility,
+            onProgress: (pct) => setAttachmentUploadProgress({ fileName: file.name, percent: pct }),
+          });
+        } catch (fileErr: any) {
+          failed.push(file);
+          setGovernanceNotice(formatFileUploadError(fileErr, `Failed to attach "${file.name}".`));
+        }
       }
+      setFailedAttachmentFiles(failed);
       const atts = await tasksApi.getTaskAttachments(task.id);
       setAttachments(atts);
     } catch (err: any) {
-      setGovernanceNotice(err?.message || 'Failed to attach file.');
+      setGovernanceNotice(formatFileUploadError(err, 'Failed to attach file.'));
     } finally {
       setIsUploadingAttachment(false);
+      setAttachmentUploadProgress(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!task || !e.target.files || e.target.files.length === 0) return;
+    await uploadSelectedTaskFiles(Array.from(e.target.files));
   };
 
   const handleDownloadTaskAttachment = async (att: { id?: string; attachmentId?: string; originalFileName?: string; fileName?: string }) => {
@@ -1155,9 +1182,8 @@ export function TaskDetailDrawer({
             <button
               type="button"
               onClick={() => setIsFavorite(!isFavorite)}
-              className={`h-8 w-8 rounded-lg border border-border bg-card flex items-center justify-center transition-colors ${
-                isFavorite ? 'text-amber-500 border-amber-500/40 bg-amber-500/10' : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-              }`}
+              className={`h-8 w-8 rounded-lg border border-border bg-card flex items-center justify-center transition-colors ${isFavorite ? 'text-amber-500 border-amber-500/40 bg-amber-500/10' : 'text-muted-foreground hover:text-foreground hover:bg-muted'
+                }`}
               title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
             >
               <Star className="h-4 w-4" fill={isFavorite ? 'currentColor' : 'none'} />
@@ -1332,15 +1358,14 @@ export function TaskDetailDrawer({
                       ))}
                   </select>
                   <span
-                    className={`absolute left-2 w-2 h-2 rounded-full pointer-events-none ${
-                      task.status?.category === 'DONE'
+                    className={`absolute left-2 w-2 h-2 rounded-full pointer-events-none ${task.status?.category === 'DONE'
                         ? 'bg-emerald-500'
                         : task.status?.category === 'ACTIVE'
-                        ? 'bg-blue-500'
-                        : task.status?.category === 'CANCELLED'
-                        ? 'bg-rose-500'
-                        : 'bg-slate-400'
-                    }`}
+                          ? 'bg-blue-500'
+                          : task.status?.category === 'CANCELLED'
+                            ? 'bg-rose-500'
+                            : 'bg-slate-400'
+                      }`}
                   />
                   <ChevronDown className="absolute right-1.5 h-3 w-3 text-muted-foreground pointer-events-none" />
                 </div>
@@ -1351,15 +1376,14 @@ export function TaskDetailDrawer({
                     value={task.priority}
                     disabled={!canUpdateTask}
                     onChange={(e) => handlePriorityChange(e.target.value)}
-                    className={`h-7 rounded-lg border pl-6 pr-6 text-xs font-semibold appearance-none cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
-                      task.priority === 'URGENT'
+                    className={`h-7 rounded-lg border pl-6 pr-6 text-xs font-semibold appearance-none cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${task.priority === 'URGENT'
                         ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400'
                         : task.priority === 'HIGH'
-                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                        : task.priority === 'MEDIUM'
-                        ? 'border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400'
-                        : 'border-border bg-background text-foreground'
-                    }`}
+                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                          : task.priority === 'MEDIUM'
+                            ? 'border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                            : 'border-border bg-background text-foreground'
+                      }`}
                   >
                     <option value="URGENT">Urgent</option>
                     <option value="HIGH">High</option>
@@ -1367,9 +1391,8 @@ export function TaskDetailDrawer({
                     <option value="LOW">Low</option>
                     <option value="NONE">None</option>
                   </select>
-                  <AlertCircle className={`absolute left-2 h-3 w-3 pointer-events-none ${
-                    task.priority === 'URGENT' ? 'text-rose-500' : task.priority === 'HIGH' ? 'text-amber-500' : task.priority === 'MEDIUM' ? 'text-blue-500' : 'text-muted-foreground'
-                  }`} />
+                  <AlertCircle className={`absolute left-2 h-3 w-3 pointer-events-none ${task.priority === 'URGENT' ? 'text-rose-500' : task.priority === 'HIGH' ? 'text-amber-500' : task.priority === 'MEDIUM' ? 'text-blue-500' : 'text-muted-foreground'
+                    }`} />
                   <ChevronDown className="absolute right-1.5 h-3 w-3 text-muted-foreground pointer-events-none" />
                 </div>
               </div>
@@ -1383,13 +1406,12 @@ export function TaskDetailDrawer({
                     if (!label) return null;
                     return (
                       <span
-                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
-                          label.variant === 'destructive'
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${label.variant === 'destructive'
                             ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400'
                             : label.variant === 'warning'
-                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                            : 'border-border bg-background text-muted-foreground'
-                        }`}
+                              ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                              : 'border-border bg-background text-muted-foreground'
+                          }`}
                       >
                         {label.text}
                       </span>
@@ -1525,12 +1547,12 @@ export function TaskDetailDrawer({
                             ? task.links
                             : typeof task.links === 'string'
                               ? (() => {
-                                  try {
-                                    return JSON.parse(task.links);
-                                  } catch {
-                                    return [];
-                                  }
-                                })()
+                                try {
+                                  return JSON.parse(task.links);
+                                } catch {
+                                  return [];
+                                }
+                              })()
                               : [];
                           if (!parsedLinks.length) return null;
                           return (
@@ -1602,9 +1624,8 @@ export function TaskDetailDrawer({
                                   {subtask.taskKey}
                                 </span>
                                 <span
-                                  className={`text-xs font-medium text-foreground truncate ${
-                                    isDone ? 'line-through text-muted-foreground' : ''
-                                  }`}
+                                  className={`text-xs font-medium text-foreground truncate ${isDone ? 'line-through text-muted-foreground' : ''
+                                    }`}
                                 >
                                   {subtask.title}
                                 </span>
@@ -1683,8 +1704,8 @@ export function TaskDetailDrawer({
                                         {item.approvalStatus && item.approvalStatus !== 'NONE'
                                           ? item.approvalStatus
                                           : item.isCompleted
-                                          ? 'DONE'
-                                          : 'OPEN'}
+                                            ? 'DONE'
+                                            : 'OPEN'}
                                       </Badge>
                                     </div>
                                     <div className="flex items-center gap-1.5 shrink-0">
@@ -1702,27 +1723,27 @@ export function TaskDetailDrawer({
                                       {item.approvalStatus === 'SUBMITTED_FOR_REVIEW' &&
                                         canReviewChecklistTask &&
                                         item.completedBy !== currentUser?.id && (
-                                        <>
-                                          <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="primary"
-                                            className="h-6 px-2 text-[10px]"
-                                            onClick={() => handleReviewChecklistItem(item.id, 'APPROVE')}
-                                          >
-                                            Approve
-                                          </Button>
-                                          <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            className="h-6 px-2 text-[10px]"
-                                            onClick={() => handleReviewChecklistItem(item.id, 'REQUEST_CHANGES')}
-                                          >
-                                            Revise
-                                          </Button>
-                                        </>
-                                      )}
+                                          <>
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="primary"
+                                              className="h-6 px-2 text-[10px]"
+                                              onClick={() => handleReviewChecklistItem(item.id, 'APPROVE')}
+                                            >
+                                              Approve
+                                            </Button>
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              className="h-6 px-2 text-[10px]"
+                                              onClick={() => handleReviewChecklistItem(item.id, 'REQUEST_CHANGES')}
+                                            >
+                                              Revise
+                                            </Button>
+                                          </>
+                                        )}
                                       <button
                                         type="button"
                                         onClick={() => handleViewSubmissions(item)}
@@ -1804,62 +1825,62 @@ export function TaskDetailDrawer({
                                 </span>
                               </div>
                               {canManageChecklistsTask && (
-                              <div className="flex items-center gap-0.5 shrink-0">
-                                {clIdx > 0 && (
+                                <div className="flex items-center gap-0.5 shrink-0">
+                                  {clIdx > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const ids = clArr.map((c) => c.id);
+                                        const [m] = ids.splice(clIdx, 1);
+                                        ids.splice(clIdx - 1, 0, m);
+                                        handleReorderChecklists(ids);
+                                      }}
+                                      className="p-1 text-muted-foreground hover:text-foreground"
+                                      title="Move checklist up"
+                                    >
+                                      <ChevronUp className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                  {clIdx < clArr.length - 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const ids = clArr.map((c) => c.id);
+                                        const [m] = ids.splice(clIdx, 1);
+                                        ids.splice(clIdx + 1, 0, m);
+                                        handleReorderChecklists(ids);
+                                      }}
+                                      className="p-1 text-muted-foreground hover:text-foreground"
+                                      title="Move checklist down"
+                                    >
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      const ids = clArr.map((c) => c.id);
-                                      const [m] = ids.splice(clIdx, 1);
-                                      ids.splice(clIdx - 1, 0, m);
-                                      handleReorderChecklists(ids);
+                                    onClick={async () => {
+                                      await tasksApi.duplicateChecklist(checklist.id);
+                                      await loadTask(task.id);
                                     }}
-                                    className="p-1 text-muted-foreground hover:text-foreground"
-                                    title="Move checklist up"
+                                    className="p-1 text-muted-foreground hover:text-primary"
+                                    title="Duplicate checklist"
                                   >
-                                    <ChevronUp className="h-3.5 w-3.5" />
+                                    <Copy className="h-3.5 w-3.5" />
                                   </button>
-                                )}
-                                {clIdx < clArr.length - 1 && (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      const ids = clArr.map((c) => c.id);
-                                      const [m] = ids.splice(clIdx, 1);
-                                      ids.splice(clIdx + 1, 0, m);
-                                      handleReorderChecklists(ids);
+                                    onClick={async () => {
+                                      await tasksApi.deleteChecklist(checklist.id);
+                                      const updated = await tasksApi.getTask(task.id);
+                                      setTask(updated);
+                                      onTaskUpdated?.(updated);
                                     }}
-                                    className="p-1 text-muted-foreground hover:text-foreground"
-                                    title="Move checklist down"
+                                    className="text-muted-foreground hover:text-destructive p-1 transition-colors"
+                                    title="Delete checklist"
                                   >
-                                    <ChevronDown className="h-3.5 w-3.5" />
+                                    <Trash2 className="h-3.5 w-3.5" />
                                   </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    await tasksApi.duplicateChecklist(checklist.id);
-                                    await loadTask(task.id);
-                                  }}
-                                  className="p-1 text-muted-foreground hover:text-primary"
-                                  title="Duplicate checklist"
-                                >
-                                  <Copy className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    await tasksApi.deleteChecklist(checklist.id);
-                                    const updated = await tasksApi.getTask(task.id);
-                                    setTask(updated);
-                                    onTaskUpdated?.(updated);
-                                  }}
-                                  className="text-muted-foreground hover:text-destructive p-1 transition-colors"
-                                  title="Delete checklist"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
+                                </div>
                               )}
                             </div>
 
@@ -1891,11 +1912,10 @@ export function TaskDetailDrawer({
                                       setDragItemInfo(null);
                                       await handleReorderChecklistItems(checklist.id, reordered);
                                     }}
-                                    className={`rounded-lg border px-2.5 py-1.5 transition-colors ${
-                                      item.isArchived
+                                    className={`rounded-lg border px-2.5 py-1.5 transition-colors ${item.isArchived
                                         ? 'border-border/40 bg-muted/30 opacity-70'
                                         : 'border-border/50 bg-card/50 hover:border-border'
-                                    }`}
+                                      }`}
                                   >
                                     <div className="flex items-center justify-between gap-2 group">
                                       <label className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer">
@@ -1912,9 +1932,8 @@ export function TaskDetailDrawer({
                                         <div className="min-w-0 flex-1">
                                           <div className="flex items-center gap-1.5 flex-wrap">
                                             <span
-                                              className={`text-xs ${
-                                                item.isCompleted ? 'line-through text-muted-foreground' : 'text-foreground font-medium'
-                                              }`}
+                                              className={`text-xs ${item.isCompleted ? 'line-through text-muted-foreground' : 'text-foreground font-medium'
+                                                }`}
                                             >
                                               {item.title}
                                             </span>
@@ -1951,89 +1970,89 @@ export function TaskDetailDrawer({
                                       </label>
 
                                       {canManageChecklistsTask && (
-                              <div className="flex items-center gap-0.5 shrink-0">
-                                        {item.isArchived ? (
-                                          <button
-                                            type="button"
-                                            onClick={async () => {
-                                              await tasksApi.restoreChecklistItem(item.id);
-                                              await loadTask(task.id);
-                                              const all = await tasksApi.getTaskChecklists(task.id, true).catch(() => null);
-                                              if (all) setFullChecklistsWithArchived(all);
-                                            }}
-                                            className="p-1 text-primary hover:underline text-[10px] flex items-center gap-1"
-                                            title="Restore item"
-                                          >
-                                            <ArchiveRestore className="h-3 w-3" /> Restore
-                                          </button>
-                                        ) : (
-                                          <>
+                                        <div className="flex items-center gap-0.5 shrink-0">
+                                          {item.isArchived ? (
                                             <button
                                               type="button"
-                                              onClick={() =>
-                                                isEditingThis ? setEditingItemId(null) : handleStartEditChecklistItem(item)
-                                              }
-                                              className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-primary p-0.5 transition-opacity"
-                                              title="Edit checklist item properties"
+                                              onClick={async () => {
+                                                await tasksApi.restoreChecklistItem(item.id);
+                                                await loadTask(task.id);
+                                                const all = await tasksApi.getTaskChecklists(task.id, true).catch(() => null);
+                                                if (all) setFullChecklistsWithArchived(all);
+                                              }}
+                                              className="p-1 text-primary hover:underline text-[10px] flex items-center gap-1"
+                                              title="Restore item"
                                             >
-                                              <Pencil className="h-3 w-3" />
+                                              <ArchiveRestore className="h-3 w-3" /> Restore
                                             </button>
-                                            {iIdx > 0 && (
+                                          ) : (
+                                            <>
                                               <button
                                                 type="button"
-                                                onClick={() => {
-                                                  const ids = iArr.filter((x) => !x.isArchived).map((x) => x.id);
-                                                  const pos = ids.indexOf(item.id);
-                                                  if (pos > 0) {
-                                                    const [m] = ids.splice(pos, 1);
-                                                    ids.splice(pos - 1, 0, m);
-                                                    handleReorderChecklistItems(checklist.id, ids);
-                                                  }
-                                                }}
-                                                className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground p-0.5 transition-opacity"
-                                                title="Move up"
+                                                onClick={() =>
+                                                  isEditingThis ? setEditingItemId(null) : handleStartEditChecklistItem(item)
+                                                }
+                                                className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-primary p-0.5 transition-opacity"
+                                                title="Edit checklist item properties"
                                               >
-                                                <ChevronUp className="h-3 w-3" />
+                                                <Pencil className="h-3 w-3" />
                                               </button>
-                                            )}
-                                            <button
-                                              type="button"
-                                              onClick={async () => {
-                                                await tasksApi.duplicateChecklistItem(item.id);
-                                                await loadTask(task.id);
-                                              }}
-                                              className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-primary p-0.5 transition-opacity"
-                                              title="Duplicate item"
-                                            >
-                                              <Copy className="h-3 w-3" />
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={async () => {
-                                                await tasksApi.archiveChecklistItem(item.id);
-                                                await loadTask(task.id);
-                                              }}
-                                              className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-amber-600 p-0.5 transition-opacity"
-                                              title="Archive item safely"
-                                            >
-                                              <Archive className="h-3 w-3" />
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={async () => {
-                                                await tasksApi.deleteChecklistItem(item.id);
-                                                const updated = await tasksApi.getTask(task.id);
-                                                setTask(updated);
-                                                onTaskUpdated?.(updated);
-                                              }}
-                                              className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive p-0.5 transition-opacity"
-                                              title="Delete item"
-                                            >
-                                              <X className="h-3 w-3" />
-                                            </button>
-                                          </>
-                                        )}
-                                      </div>
+                                              {iIdx > 0 && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    const ids = iArr.filter((x) => !x.isArchived).map((x) => x.id);
+                                                    const pos = ids.indexOf(item.id);
+                                                    if (pos > 0) {
+                                                      const [m] = ids.splice(pos, 1);
+                                                      ids.splice(pos - 1, 0, m);
+                                                      handleReorderChecklistItems(checklist.id, ids);
+                                                    }
+                                                  }}
+                                                  className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground p-0.5 transition-opacity"
+                                                  title="Move up"
+                                                >
+                                                  <ChevronUp className="h-3 w-3" />
+                                                </button>
+                                              )}
+                                              <button
+                                                type="button"
+                                                onClick={async () => {
+                                                  await tasksApi.duplicateChecklistItem(item.id);
+                                                  await loadTask(task.id);
+                                                }}
+                                                className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-primary p-0.5 transition-opacity"
+                                                title="Duplicate item"
+                                              >
+                                                <Copy className="h-3 w-3" />
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={async () => {
+                                                  await tasksApi.archiveChecklistItem(item.id);
+                                                  await loadTask(task.id);
+                                                }}
+                                                className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-amber-600 p-0.5 transition-opacity"
+                                                title="Archive item safely"
+                                              >
+                                                <Archive className="h-3 w-3" />
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={async () => {
+                                                  await tasksApi.deleteChecklistItem(item.id);
+                                                  const updated = await tasksApi.getTask(task.id);
+                                                  setTask(updated);
+                                                  onTaskUpdated?.(updated);
+                                                }}
+                                                className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive p-0.5 transition-opacity"
+                                                title="Delete item"
+                                              >
+                                                <X className="h-3 w-3" />
+                                              </button>
+                                            </>
+                                          )}
+                                        </div>
                                       )}
                                     </div>
 
@@ -2131,11 +2150,10 @@ export function TaskDetailDrawer({
                                                         proofTypes: next.length ? next : ['COMMENT'],
                                                       });
                                                     }}
-                                                    className={`px-1.5 py-0.5 rounded border text-[9px] ${
-                                                      active
+                                                    className={`px-1.5 py-0.5 rounded border text-[9px] ${active
                                                         ? 'bg-primary text-primary-foreground border-primary'
                                                         : 'bg-input border-border text-muted-foreground'
-                                                    }`}
+                                                      }`}
                                                   >
                                                     {pt.replace('_', ' ')}
                                                   </button>
@@ -2368,54 +2386,78 @@ export function TaskDetailDrawer({
                           Attachments ({attachments.length})
                         </span>
                         {canUploadAttachmentTask && (
-                        <div className="flex items-center gap-2">
-                          {task.projectId && (
-                            <select
-                              value={attachmentVisibility}
-                              onChange={(e) => setAttachmentVisibility(e.target.value as any)}
-                              className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-foreground font-medium"
-                            >
-                              <option value="INTERNAL_ONLY">Internal</option>
-                              <option value="CLIENT_VISIBLE">Client Visible</option>
-                            </select>
-                          )}
-                          <input
-                            type="file"
-                            multiple
-                            ref={fileInputRef}
-                            onChange={handleFileUpload}
-                            className="hidden"
-                          />
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => fileInputRef.current?.click()}
-                            disabled={isUploadingAttachment}
-                            className="h-7 text-xs gap-1 text-primary hover:text-primary font-medium"
-                          >
-                            {isUploadingAttachment ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Paperclip className="h-3.5 w-3.5" />
+                          <div className="flex items-center gap-2">
+                            {task.projectId && (
+                              <select
+                                value={attachmentVisibility}
+                                onChange={(e) => setAttachmentVisibility(e.target.value as any)}
+                                className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-foreground font-medium"
+                              >
+                                <option value="INTERNAL_ONLY">Internal</option>
+                                <option value="CLIENT_VISIBLE">Client Visible</option>
+                              </select>
                             )}
-                            Upload File
-                          </Button>
-                        </div>
+                            <input
+                              type="file"
+                              multiple
+                              ref={fileInputRef}
+                              onChange={handleFileUpload}
+                              className="hidden"
+                            />
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => fileInputRef.current?.click()}
+                              disabled={isUploadingAttachment}
+                              className="h-7 text-xs gap-1 text-primary hover:text-primary font-medium"
+                            >
+                              {isUploadingAttachment ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Paperclip className="h-3.5 w-3.5" />
+                              )}
+                              Upload File
+                            </Button>
+                          </div>
                         )}
                       </div>
 
+                      {attachmentUploadProgress && (
+                        <div className="mb-2 rounded-lg border border-border bg-card p-2 text-xs space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="truncate font-medium">Uploading {attachmentUploadProgress.fileName}</span>
+                            <span className="text-muted-foreground">{attachmentUploadProgress.percent}%</span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                            <div className="h-full bg-primary transition-all" style={{ width: `${attachmentUploadProgress.percent}%` }} />
+                          </div>
+                        </div>
+                      )}
+                      {failedAttachmentFiles.length > 0 && !isUploadingAttachment && (
+                        <div className="mb-2 flex justify-end">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void uploadSelectedTaskFiles(failedAttachmentFiles)}
+                            className="h-7 text-xs"
+                          >
+                            Retry failed attachment{failedAttachmentFiles.length > 1 ? 's' : ''} ({failedAttachmentFiles.length})
+                          </Button>
+                        </div>
+                      )}
                       {attachments.length === 0 ? (
                         canUploadAttachmentTask ? (
-                        <div
-                          onClick={() => fileInputRef.current?.click()}
-                          className="p-6 rounded-xl border border-dashed border-border text-center cursor-pointer hover:bg-muted/30 transition-colors"
-                        >
-                          <Paperclip className="h-6 w-6 text-muted-foreground mx-auto mb-1.5" />
-                          <p className="text-xs font-medium text-foreground">Click or drop files to attach documentation</p>
-                          <p className="text-[11px] text-muted-foreground mt-0.5">Images, PDFs, audio/video, or archives (max 25 MB)</p>
-                        </div>
+                          <div
+                            onClick={() => fileInputRef.current?.click()}
+                            className="p-6 rounded-xl border border-dashed border-border text-center cursor-pointer hover:bg-muted/30 transition-colors"
+                          >
+                            <Paperclip className="h-6 w-6 text-muted-foreground mx-auto mb-1.5" />
+                            <p className="text-xs font-medium text-foreground">Click or drop files to attach documentation</p>
+                            <p className="text-[11px] text-muted-foreground mt-0.5">Images, PDFs, audio/video, or archives (max 25 MB)</p>
+                          </div>
                         ) : (
-                        <p className="text-xs text-muted-foreground italic py-3 text-center">No attachments on this task.</p>
+                          <p className="text-xs text-muted-foreground italic py-3 text-center">No attachments on this task.</p>
                         )
                       ) : (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2444,18 +2486,18 @@ export function TaskDetailDrawer({
                                 </button>
                                 {(canModerateAttachmentsTask ||
                                   (att.uploadedBy === currentUser?.id && canDeleteOwnAttachmentTask)) && (
-                                  <button
-                                    type="button"
-                                    aria-label={`Delete ${att.originalFileName}`}
-                                    onClick={async () => {
-                                      await tasksApi.deleteTaskAttachment(att.id);
-                                      setAttachments(attachments.filter((a) => a.id !== att.id));
-                                    }}
-                                    className="text-muted-foreground hover:text-destructive p-1 transition-colors"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
+                                    <button
+                                      type="button"
+                                      aria-label={`Delete ${att.originalFileName}`}
+                                      onClick={async () => {
+                                        await tasksApi.deleteTaskAttachment(att.id);
+                                        setAttachments(attachments.filter((a) => a.id !== att.id));
+                                      }}
+                                      className="text-muted-foreground hover:text-destructive p-1 transition-colors"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
                               </div>
                             </div>
                           ))}
@@ -2469,11 +2511,10 @@ export function TaskDetailDrawer({
                         <button
                           type="button"
                           onClick={() => setActiveTab('comments')}
-                          className={`flex items-center gap-2 pb-2.5 text-xs font-bold transition-colors border-b-2 -mb-1 ${
-                            activeTab === 'comments'
+                          className={`flex items-center gap-2 pb-2.5 text-xs font-bold transition-colors border-b-2 -mb-1 ${activeTab === 'comments'
                               ? 'border-primary text-primary'
                               : 'border-transparent text-muted-foreground hover:text-foreground'
-                          }`}
+                            }`}
                         >
                           <MessageSquare className="h-3.5 w-3.5" />
                           Comments ({comments.length})
@@ -2481,11 +2522,10 @@ export function TaskDetailDrawer({
                         <button
                           type="button"
                           onClick={() => setActiveTab('activity')}
-                          className={`flex items-center gap-2 pb-2.5 text-xs font-bold transition-colors border-b-2 -mb-1 ${
-                            activeTab === 'activity'
+                          className={`flex items-center gap-2 pb-2.5 text-xs font-bold transition-colors border-b-2 -mb-1 ${activeTab === 'activity'
                               ? 'border-primary text-primary'
                               : 'border-transparent text-muted-foreground hover:text-foreground'
-                          }`}
+                            }`}
                         >
                           <History className="h-3.5 w-3.5" />
                           Activity History ({activity.length})
@@ -2515,19 +2555,19 @@ export function TaskDetailDrawer({
                                         </span>
                                         {(canModerateCommentsTask ||
                                           (comment.authorId === currentUser?.id && canDeleteOwnCommentTask)) && (
-                                          <button
-                                            type="button"
-                                            aria-label="Delete comment"
-                                            onClick={async () => {
-                                              await tasksApi.deleteTaskComment(comment.id);
-                                              setComments((prev) => prev.filter((c) => c.id !== comment.id));
-                                            }}
-                                            className="text-muted-foreground hover:text-destructive p-0.5 transition-colors"
-                                            title="Delete comment"
-                                          >
-                                            <Trash2 className="h-3 w-3" />
-                                          </button>
-                                        )}
+                                            <button
+                                              type="button"
+                                              aria-label="Delete comment"
+                                              onClick={async () => {
+                                                await tasksApi.deleteTaskComment(comment.id);
+                                                setComments((prev) => prev.filter((c) => c.id !== comment.id));
+                                              }}
+                                              className="text-muted-foreground hover:text-destructive p-0.5 transition-colors"
+                                              title="Delete comment"
+                                            >
+                                              <Trash2 className="h-3 w-3" />
+                                            </button>
+                                          )}
                                       </div>
                                     </div>
                                     {comment.content ? (
@@ -2541,6 +2581,14 @@ export function TaskDetailDrawer({
                                         durationSeconds={comment.voiceDurationSeconds}
                                         transcript={comment.transcript}
                                         transcriptStatus={comment.transcriptStatus}
+                                        taskId={task.id}
+                                        commentId={comment.id}
+                                        segments={comment.transcriptSegments}
+                                        edited={Boolean(comment.transcriptEditedAt)}
+                                        canEdit={comment.authorId === currentUser?.id}
+                                        onChanged={() => {
+                                          void tasksApi.getTaskComments(task.id).then(setComments).catch(() => { });
+                                        }}
                                       />
                                     ) : null}
 
@@ -2560,11 +2608,10 @@ export function TaskDetailDrawer({
                                           key={rx.emoji}
                                           type="button"
                                           onClick={() => handleToggleReaction(comment.id, rx.emoji)}
-                                          className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-md text-[11px] border transition-colors ${
-                                            rx.reacted
+                                          className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-md text-[11px] border transition-colors ${rx.reacted
                                               ? 'bg-primary/10 border-primary text-primary font-bold'
                                               : 'bg-background border-border text-muted-foreground hover:bg-muted'
-                                          }`}
+                                            }`}
                                         >
                                           <span>{rx.emoji}</span>
                                           <span>{rx.count}</span>
@@ -2592,74 +2639,74 @@ export function TaskDetailDrawer({
 
                           {/* Comment Composer */}
                           {canCommentTask && (
-                          <form onSubmit={handleAddComment} className="space-y-2.5 pt-2">
-                            <DictateButton
-                              workspaceId={workspaceId}
-                              label="Dictate comment"
-                              onText={(t) => setNewComment((c) => (c.trim() ? `${c.trim()} ${t}` : t))}
-                            />
-                            <textarea
-                              value={newComment}
-                              onChange={(e) => {
-                                setNewComment(e.target.value);
-                                startTyping();
-                              }}
-                              onBlur={() => stopTyping()}
-                              placeholder="Write a comment... (use @ to mention members)"
-                              rows={3}
-                              className="w-full rounded-lg border border-border bg-background p-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary leading-relaxed"
-                            />
-
-                            <div className="flex flex-wrap items-center gap-3">
-                              <VoiceNoteRecorder
-                                key={voiceRecorderKey}
-                                taskId={task.id}
-                                maxSeconds={300}
-                                onCaptured={(v) => setVoiceComment(v)}
-                                onCleared={() => setVoiceComment(null)}
+                            <form onSubmit={handleAddComment} className="space-y-2.5 pt-2">
+                              <DictateButton
+                                workspaceId={workspaceId}
+                                label="Dictate comment"
+                                onText={(t) => setNewComment((c) => (c.trim() ? `${c.trim()} ${t}` : t))}
                               />
-                              {voiceComment ? (
-                                <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                                  <input
-                                    type="checkbox"
-                                    checked={transcribeVoice}
-                                    onChange={(e) => setTranscribeVoice(e.target.checked)}
-                                  />
-                                  Add a transcript (uses AI credits)
-                                </label>
-                              ) : null}
-                            </div>
+                              <textarea
+                                value={newComment}
+                                onChange={(e) => {
+                                  setNewComment(e.target.value);
+                                  startTyping();
+                                }}
+                                onBlur={() => stopTyping()}
+                                placeholder="Write a comment... (use @ to mention members)"
+                                rows={3}
+                                className="w-full rounded-lg border border-border bg-background p-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary leading-relaxed"
+                              />
 
-                            {/* Typing indicator */}
-                            {typingUsers.length > 0 && (
-                              <div className="flex items-center space-x-1.5 text-[11px] text-muted-foreground animate-pulse py-0.5">
-                                <div className="flex space-x-0.5">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce" />
-                                  <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:0.2s]" />
-                                  <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:0.4s]" />
-                                </div>
-                                <span>
-                                  {typingUsers.map((u) => u.displayName).join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing...
-                                </span>
+                              <div className="flex flex-wrap items-center gap-3">
+                                <VoiceNoteRecorder
+                                  key={voiceRecorderKey}
+                                  taskId={task.id}
+                                  maxSeconds={300}
+                                  onCaptured={(v) => setVoiceComment(v)}
+                                  onCleared={() => setVoiceComment(null)}
+                                />
+                                {voiceComment ? (
+                                  <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                                    <input
+                                      type="checkbox"
+                                      checked={transcribeVoice}
+                                      onChange={(e) => setTranscribeVoice(e.target.checked)}
+                                    />
+                                    Add a transcript (uses AI credits)
+                                  </label>
+                                ) : null}
                               </div>
-                            )}
 
-                            <div className="flex items-center justify-between gap-2">
-                              {task.projectId ? (
-                                <select
-                                  value={commentVisibility}
-                                  onChange={(e) => setCommentVisibility(e.target.value as any)}
-                                  className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground font-medium"
-                                >
-                                  <option value="INTERNAL_ONLY">🔒 Internal Only</option>
-                                  <option value="CLIENT_VISIBLE">🌐 Visible to Client</option>
-                                </select>
-                              ) : <span />}
-                              <Button type="submit" size="sm" isLoading={isSubmittingComment} disabled={!newComment.trim() && !voiceComment?.attachmentId}>
-                                Send Comment
-                              </Button>
-                            </div>
-                          </form>
+                              {/* Typing indicator */}
+                              {typingUsers.length > 0 && (
+                                <div className="flex items-center space-x-1.5 text-[11px] text-muted-foreground animate-pulse py-0.5">
+                                  <div className="flex space-x-0.5">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:0.2s]" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:0.4s]" />
+                                  </div>
+                                  <span>
+                                    {typingUsers.map((u) => u.displayName).join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing...
+                                  </span>
+                                </div>
+                              )}
+
+                              <div className="flex items-center justify-between gap-2">
+                                {task.projectId ? (
+                                  <select
+                                    value={commentVisibility}
+                                    onChange={(e) => setCommentVisibility(e.target.value as any)}
+                                    className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground font-medium"
+                                  >
+                                    <option value="INTERNAL_ONLY">🔒 Internal Only</option>
+                                    <option value="CLIENT_VISIBLE">🌐 Visible to Client</option>
+                                  </select>
+                                ) : <span />}
+                                <Button type="submit" size="sm" isLoading={isSubmittingComment} disabled={!newComment.trim() && !voiceComment?.attachmentId}>
+                                  Send Comment
+                                </Button>
+                              </div>
+                            </form>
                           )}
                         </div>
                       ) : (
@@ -2675,7 +2722,7 @@ export function TaskDetailDrawer({
                                 <div className="h-2 w-2 rounded-full bg-primary mt-1.5 shrink-0" />
                                 <div className="flex-1">
                                   <span className="font-semibold text-foreground">{act.actor?.displayName || 'User'} </span>
-{act.activityType === 'task.custom_field.updated' ? (
+                                  {act.activityType === 'task.custom_field.updated' ? (
                                     <span className="text-foreground/80">
                                       {act.changedField?.startsWith('customField:') ? (
                                         <>
@@ -2690,17 +2737,17 @@ export function TaskDetailDrawer({
                                     </span>
                                   ) : (
                                     <>
-                                  <span className="text-muted-foreground">
-                                    {(act.activityType || act.action || 'updated').toLowerCase().replace(/[_.]/g, ' ')}{' '}
-                                  </span>
-                                  {(act.changedField || act.fieldChanged) && (
-                                    <span className="font-semibold text-foreground">
-                                      ({act.changedField || act.fieldChanged})
-                                    </span>
-                                  )}
-                                  {act.newValue && (
-                                    <span className="text-foreground/80"> → {act.newValue}</span>
-                                  )}
+                                      <span className="text-muted-foreground">
+                                        {(act.activityType || act.action || 'updated').toLowerCase().replace(/[_.]/g, ' ')}{' '}
+                                      </span>
+                                      {(act.changedField || act.fieldChanged) && (
+                                        <span className="font-semibold text-foreground">
+                                          ({act.changedField || act.fieldChanged})
+                                        </span>
+                                      )}
+                                      {act.newValue && (
+                                        <span className="text-foreground/80"> → {act.newValue}</span>
+                                      )}
                                     </>
                                   )}
                                   <div className="text-[10px] text-muted-foreground mt-0.5">
@@ -2818,9 +2865,8 @@ export function TaskDetailDrawer({
                                           key={m.user.id}
                                           type="button"
                                           onClick={() => handleToggleAssignee(m.user.id)}
-                                          className={`flex w-full items-center justify-between px-2 py-1.5 rounded-lg text-xs hover:bg-muted ${
-                                            isAssigned ? 'text-primary font-semibold' : 'text-foreground'
-                                          }`}
+                                          className={`flex w-full items-center justify-between px-2 py-1.5 rounded-lg text-xs hover:bg-muted ${isAssigned ? 'text-primary font-semibold' : 'text-foreground'
+                                            }`}
                                         >
                                           <div className="flex items-center gap-1.5 truncate">
                                             <Avatar
@@ -3015,11 +3061,10 @@ export function TaskDetailDrawer({
                                   <button
                                     type="button"
                                     onClick={handleToggleUntilDone}
-                                    className={`h-7 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
-                                      task.untilDone
+                                    className={`h-7 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${task.untilDone
                                         ? 'border-amber-500/40 bg-amber-500/10 text-amber-600'
                                         : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                                    }`}
+                                      }`}
                                   >
                                     {task.untilDone ? 'Enabled' : 'Disabled'}
                                   </button>
@@ -3215,16 +3260,15 @@ export function TaskDetailDrawer({
                               onClick={async () => {
                                 const updated = await tasksApi.updateTask(task.id, {
                                   requiresClientApproval: !task.requiresClientApproval,
-                                  ...( !task.requiresClientApproval ? { visibility: 'CLIENT_VISIBLE' } : {} ),
+                                  ...(!task.requiresClientApproval ? { visibility: 'CLIENT_VISIBLE' } : {}),
                                 });
                                 setTask(updated);
                                 onTaskUpdated?.(updated);
                               }}
-                              className={`h-7 rounded-lg border px-2.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-70 ${
-                                task.requiresClientApproval
+                              className={`h-7 rounded-lg border px-2.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-70 ${task.requiresClientApproval
                                   ? 'border-amber-500/40 bg-amber-500/10 text-amber-600'
                                   : 'border-border bg-background text-muted-foreground'
-                              }`}
+                                }`}
                             >
                               {task.requiresClientApproval ? `Required (${task.clientApprovalStatus || 'PENDING'})` : 'Not Required'}
                             </button>
@@ -3276,9 +3320,8 @@ export function TaskDetailDrawer({
                                       key={lbl.id}
                                       type="button"
                                       onClick={() => handleToggleTaskLabel(lbl.id)}
-                                      className={`flex w-full items-center justify-between px-2 py-1 rounded text-xs hover:bg-muted ${
-                                        selected ? 'font-bold text-primary' : 'text-foreground'
-                                      }`}
+                                      className={`flex w-full items-center justify-between px-2 py-1 rounded text-xs hover:bg-muted ${selected ? 'font-bold text-primary' : 'text-foreground'
+                                        }`}
                                     >
                                       <span className="flex items-center gap-1.5 truncate">
                                         <span className="w-2 h-2 rounded-full" style={{ backgroundColor: lbl.color }} />
@@ -3304,11 +3347,11 @@ export function TaskDetailDrawer({
                             <Badge
                               variant={
                                 (task as any).locationVerificationStatus === 'VERIFIED' ||
-                                (task as any).locationVerificationStatus === 'EXCEPTION_APPROVED'
+                                  (task as any).locationVerificationStatus === 'EXCEPTION_APPROVED'
                                   ? 'success'
                                   : (task as any).locationVerificationStatus === 'OUTSIDE_RADIUS' ||
-                                      (task as any).locationVerificationStatus === 'PERMISSION_DENIED' ||
-                                      (task as any).locationVerificationStatus === 'EXCEPTION_REJECTED'
+                                    (task as any).locationVerificationStatus === 'PERMISSION_DENIED' ||
+                                    (task as any).locationVerificationStatus === 'EXCEPTION_REJECTED'
                                     ? 'destructive'
                                     : 'warning'
                               }
@@ -3326,7 +3369,7 @@ export function TaskDetailDrawer({
                           >
                             <MapPin className="h-3.5 w-3.5 text-primary" />
                             {(task as any).locationVerificationStatus === 'VERIFIED' ||
-                            (task as any).locationVerificationStatus === 'EXCEPTION_APPROVED'
+                              (task as any).locationVerificationStatus === 'EXCEPTION_APPROVED'
                               ? 'View Location Check-In'
                               : 'Verify On-Site Location / Exception'}
                           </Button>
@@ -3386,8 +3429,8 @@ export function TaskDetailDrawer({
                           <Badge
                             variant={
                               task.completionProofStatus === 'APPROVED' ||
-                              task.completionProofStatus === 'SUBMITTED' ||
-                              task.completionProofSubmittedAt
+                                task.completionProofStatus === 'SUBMITTED' ||
+                                task.completionProofSubmittedAt
                                 ? task.completionProofStatus === 'REJECTED' ||
                                   task.completionProofStatus === 'CHANGES_REQUESTED'
                                   ? 'destructive'
@@ -3428,7 +3471,7 @@ export function TaskDetailDrawer({
                               onClick={() => completionGate.openProofModal(task)}
                             >
                               {task.completionProofStatus === 'REJECTED' ||
-                              task.completionProofStatus === 'CHANGES_REQUESTED'
+                                task.completionProofStatus === 'CHANGES_REQUESTED'
                                 ? 'Resubmit Completion Proof'
                                 : task.completionProofSubmittedAt
                                   ? 'View / Review Proof'
@@ -3518,39 +3561,39 @@ export function TaskDetailDrawer({
       {task && (
         <>
           {showLogTimeModal && (
-          <LogTimeModal
-            isOpen
-            onClose={() => setShowLogTimeModal(false)}
-            taskId={task.id}
-            taskTitle={task.title}
-            onTimeLogged={() => loadTask(task.id)}
-          />
+            <LogTimeModal
+              isOpen
+              onClose={() => setShowLogTimeModal(false)}
+              taskId={task.id}
+              taskTitle={task.title}
+              onTimeLogged={() => loadTask(task.id)}
+            />
           )}
 
           {showMoveModal && (
-          <TaskMoveModal
-            isOpen
-            onClose={() => setShowMoveModal(false)}
-            taskId={task.id}
-            taskTitle={task.title}
-            workspaceId={workspaceId}
-            onMoved={() => {
-              onClose();
-              if (onTaskUpdated && task) onTaskUpdated(task);
-            }}
-          />
+            <TaskMoveModal
+              isOpen
+              onClose={() => setShowMoveModal(false)}
+              taskId={task.id}
+              taskTitle={task.title}
+              workspaceId={workspaceId}
+              onMoved={() => {
+                onClose();
+                if (onTaskUpdated && task) onTaskUpdated(task);
+              }}
+            />
           )}
 
           {showDuplicateModal && (
-          <TaskDuplicateModal
-            isOpen
-            onClose={() => setShowDuplicateModal(false)}
-            taskId={task.id}
-            originalTitle={task.title}
-            onDuplicated={(newTask) => {
-              if (onTaskUpdated) onTaskUpdated(newTask);
-            }}
-          />
+            <TaskDuplicateModal
+              isOpen
+              onClose={() => setShowDuplicateModal(false)}
+              taskId={task.id}
+              originalTitle={task.title}
+              onDuplicated={(newTask) => {
+                if (onTaskUpdated) onTaskUpdated(newTask);
+              }}
+            />
           )}
 
           <Dialog
@@ -3735,9 +3778,9 @@ export function TaskDetailDrawer({
                             onClick={() =>
                               att.attachmentId
                                 ? void handleDownloadTaskAttachment({
-                                    id: att.attachmentId,
-                                    fileName: att.fileName,
-                                  })
+                                  id: att.attachmentId,
+                                  fileName: att.fileName,
+                                })
                                 : undefined
                             }
                             className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-0.5 text-[10px] hover:bg-muted"

@@ -31,7 +31,7 @@ import type {ConfirmedScope} from '../../workspaces/types';
 import type {TaskRow} from '../api/schemas';
 import {CreateTaskSheet} from '../editor/CreateTaskSheet';
 import {BoardView} from '../workspace/BoardView';
-import {EMPTY_FILTERS, buildQuery, filterChips, summaryFrom, type TaskScopeTab} from '../workspace/logic';
+import {EMPTY_FILTERS, PRIMARY_SCOPE_TABS, SECONDARY_SCOPE_NAMES, buildQuery, filterChips, summaryFrom, type TaskScopeTab} from '../workspace/logic';
 import {DEFAULT_PREFS, loadViewPrefs, saveViewPrefs, type ViewPrefs} from '../workspace/prefs';
 import {FilterSheet, QuickActionsSheet} from '../workspace/sheets';
 import {TaskListView} from '../workspace/TaskListView';
@@ -78,7 +78,12 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
   const tokens = useTheme();
   const online = useIsOnline();
   const navigation = useNavigation<NativeStackNavigationProp<TasksStackParamList, 'TasksHome'>>();
-  const [prefs, setPrefs] = useState<ViewPrefs>({...DEFAULT_PREFS, ...initial});
+  // Organisation views make no sense in a personal workspace; a saved one falls back to My Tasks.
+  const [prefs, setPrefs] = useState<ViewPrefs>(() => {
+    const merged = {...DEFAULT_PREFS, ...initial};
+    const orgOnly = merged.tab === 'team' || merged.tab === 'assigned_by_me';
+    return scope.isPersonal && orgOnly ? {...merged, tab: 'mine'} : merged;
+  });
   const [searching, setSearching] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [search, setSearch] = useState('');
@@ -146,8 +151,26 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
     }
   }, [route.params?.compose, canCreate, navigation]);
 
+  const secondaryTab = PRIMARY_SCOPE_TABS.includes(tab) ? null : (tab as keyof typeof SECONDARY_SCOPE_NAMES);
+
   const menuItems = useMemo<ActionMenuItem[]>(() => {
+    const viewItem = (value: keyof typeof SECONDARY_SCOPE_NAMES, icon: ActionMenuItem['icon'], detail: string): ActionMenuItem => ({
+      key: `scope-${value}`,
+      icon,
+      label: SECONDARY_SCOPE_NAMES[value],
+      detail: tab === value ? 'Showing now' : detail,
+      onPress: () => {
+        selection.clear();
+        update({tab: value});
+      },
+    });
+    const views: ActionMenuItem[] = [viewItem('watching', 'eye', 'Tasks you follow')];
+    if (!scope.isPersonal) {
+      views.unshift(viewItem('assigned_by_me', 'users', 'Work you handed to others'));
+      views.push(viewItem('team', 'building', "Your departments' tasks you can see"));
+    }
     const items: ActionMenuItem[] = [
+      ...views,
       {
         key: 'layout',
         icon: layout === 'list' ? 'board' : 'list',
@@ -182,13 +205,22 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
     }
     items.push({key: 'refresh', icon: 'refresh', label: 'Refresh tasks', onPress: list.refresh});
     return items;
-  }, [canArchive, canBulk, canInbox, canReviewQueue, canTemplates, canTrash, canViews, layout, list.refresh, navigation, selection, update]);
+  }, [canArchive, canBulk, canInbox, canReviewQueue, canTemplates, canTrash, canViews, layout, list.refresh, navigation, scope.isPersonal, selection, tab, update]);
 
   return (
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
       <View style={[styles.header, {backgroundColor: tokens.canvas, borderBottomColor: tokens.hairline}]}>
         <View style={styles.headerInner}>
           <Segmented options={TABS} value={tab} onChange={selectTab} accessibilityLabel="Task scope" />
+          {secondaryTab != null && (
+            <View style={[styles.selectBanner, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]} accessibilityLiveRegion="polite">
+              <Icon name="eye" size={16} color={tokens.textSecondary} />
+              <Text variant="labelSm" style={styles.flex}>
+                Showing: {SECONDARY_SCOPE_NAMES[secondaryTab]}
+              </Text>
+              <Button label="My Tasks" size="sm" variant="ghost" onPress={() => selectTab('mine')} />
+            </View>
+          )}
           <View style={styles.toolbar}>
             <View style={styles.summary} accessibilityLiveRegion="polite">
               {summary != null && (

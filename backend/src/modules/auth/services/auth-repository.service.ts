@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import * as crypto from 'crypto';
 import {
   AuthTicket,
@@ -13,8 +13,15 @@ import {
   WorkspaceAuthPolicy,
 } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { PermissionScope } from '../../rbac/constants/permissions.constant';
 import { authDevStore as mem } from '../auth-dev.store';
-import { isDatabaseConnectionError, isLocalDevEnvironment, TicketType } from '../auth.constants';
+import {
+  isDatabaseConnectionError,
+  isLocalDevEnvironment,
+  isPrivilegedRoleKey,
+  PRIVILEGED_ROLE_KEYS,
+  TicketType,
+} from '../auth.constants';
 
 const OPEN_STATUSES = ['PENDING_SEND', 'SENT', 'DELIVERY_UNKNOWN'];
 
@@ -142,75 +149,264 @@ export class AuthRepository {
   }
 
   /**
-   * Adopts an owner-created pending account once its contact has been proven, instead of creating a
-   * second global account. Only unrevoked activations count, and the claim is single-winner.
+   * Adopts an owner-created pending account once its contact(s) have been proven, instead of
+   * creating a duplicate global account. Supports phone-invited, email-invited, and already
+   * phone/email-populated PENDING_ACTIVATION accounts atomically without reactivating
+   * suspended/disabled/deleted users or merging conflicting accounts.
    */
+  claimOrActivatePendingAccount(params: {
+    existingPendingUserId?: string;
+    verifiedEmail?: string | null;
+    verifiedPhone?: string | null;
+    profile: Partial<User>;
+    passwordHash?: string;
+    oauth?: {
+      provider: string;
+      providerAccountId: string;
+      email: string | null;
+      displayName?: string | null;
+      avatarUrl?: string | null;
+    };
+  }): Promise<User | null> {
+    const { existingPendingUserId, verifiedEmail, verifiedPhone, profile, passwordHash, oauth } = params;
+    return this.run(
+      async () => {
+        const candidateIds = new Set<string>();
+        if (existingPendingUserId) candidateIds.add(existingPendingUserId);
+
+        if (verifiedPhone) {
+          const byPhone = await this.prisma.user.findFirst({
+            where: { phoneNumber: verifiedPhone, status: 'PENDING_ACTIVATION', deletedAt: null },
+            select: { id: true },
+          });
+          if (byPhone?.id) candidateIds.add(byPhone.id);
+        }
+
+        if (verifiedEmail) {
+          const byEmail = await this.prisma.user.findFirst({
+            where: { email: verifiedEmail, status: 'PENDING_ACTIVATION', deletedAt: null },
+            select: { id: true },
+          });
+          if (byEmail?.id) candidateIds.add(byEmail.id);
+        }
+
+        if (typeof this.prisma.invitation?.findMany === 'function' && (verifiedEmail || verifiedPhone)) {
+          const invMatches = await this.prisma.invitation.findMany({
+            where: {
+              kind: 'ACTIVATION',
+              provisionedUserId: { not: null },
+              status: { in: ['PENDING', 'SENT', 'DELIVERED'] },
+              expiresAt: { gt: new Date() },
+              OR: [
+                ...(verifiedEmail ? [{ recipientEmail: verifiedEmail }] : []),
+                ...(verifiedPhone ? [{ recipientPhoneNumber: verifiedPhone }] : []),
+              ],
+            },
+            orderBy: { createdAt: 'asc' },
+            select: { provisionedUserId: true },
+          });
+          for (const inv of invMatches) {
+            if (inv.provisionedUserId) candidateIds.add(inv.provisionedUserId);
+          }
+        } else if (typeof this.prisma.invitation?.findFirst === 'function' && (verifiedEmail || verifiedPhone)) {
+          const pending = await this.prisma.invitation.findFirst({
+            where: {
+              kind: 'ACTIVATION',
+              provisionedUserId: { not: null },
+              status: { in: ['PENDING', 'SENT', 'DELIVERED'] },
+              expiresAt: { gt: new Date() },
+              OR: [
+                ...(verifiedEmail ? [{ recipientEmail: verifiedEmail }] : []),
+                ...(verifiedPhone ? [{ recipientPhoneNumber: verifiedPhone }] : []),
+              ],
+            },
+            orderBy: { createdAt: 'asc' },
+          });
+          if (pending?.provisionedUserId) candidateIds.add(pending.provisionedUserId);
+        }
+
+        if (candidateIds.size === 0) return null;
+
+        const eligibleRows = await this.prisma.user.findMany({
+          where: { id: { in: [...candidateIds] }, status: 'PENDING_ACTIVATION', deletedAt: null },
+          select: { id: true },
+        });
+        if (eligibleRows.length === 0) return null;
+        if (eligibleRows.length > 1) {
+          throw new ConflictException({
+            code: 'ACCOUNT_CONFLICT',
+            message:
+              'Pending invitations for this email and mobile number belong to different accounts. Contact your workspace administrator.',
+          });
+        }
+
+        const id = eligibleRows[0].id;
+        const now = new Date();
+        return this.prisma.$transaction(async (tx) => {
+          const target = await tx.user.findUnique({ where: { id } });
+          if (!target || target.deletedAt || target.status !== 'PENDING_ACTIVATION') {
+            return null;
+          }
+
+          if (verifiedPhone) {
+            const phoneOther = await tx.user.findFirst({
+              where: { phoneNumber: verifiedPhone, id: { not: id } },
+              select: { id: true },
+            });
+            if (phoneOther) {
+              throw new ConflictException({
+                code: 'PHONE_BELONGS_TO_ANOTHER_ACCOUNT',
+                message: 'This mobile number is already registered with another account.',
+              });
+            }
+          }
+
+          if (verifiedEmail) {
+            const verifiedOther = await tx.user.findFirst({
+              where: { email: verifiedEmail, emailVerifiedAt: { not: null }, id: { not: id } },
+              select: { id: true },
+            });
+            if (verifiedOther) {
+              throw new ConflictException({
+                code: 'IDENTIFIER_BELONGS_TO_ANOTHER_ACCOUNT',
+                message: 'Another account already holds this verified email address.',
+              });
+            }
+            await tx.user.updateMany({
+              where: { email: verifiedEmail, emailVerifiedAt: null, id: { not: id } },
+              data: { email: null },
+            });
+          }
+
+          if (oauth) {
+            const oauthOther = await tx.oAuthAccount.findUnique({
+              where: {
+                provider_providerAccountId: {
+                  provider: oauth.provider,
+                  providerAccountId: oauth.providerAccountId,
+                },
+              },
+              select: { userId: true },
+            });
+            if (oauthOther && oauthOther.userId !== id) {
+              throw new ConflictException({
+                code: 'GOOGLE_ALREADY_LINKED',
+                message: 'This Google account is connected to a different account.',
+              });
+            }
+          }
+
+          const resolvedEmail = verifiedEmail || profile.email || null;
+          const resolvedEmailVerifiedAt = verifiedEmail
+            ? now
+            : profile.email && profile.emailVerifiedAt
+              ? profile.emailVerifiedAt
+              : null;
+          const resolvedPhone = verifiedPhone || profile.phoneNumber || null;
+          const resolvedPhoneVerifiedAt = verifiedPhone
+            ? now
+            : profile.phoneNumber
+              ? profile.phoneVerifiedAt || now
+              : null;
+
+          const claimed = await tx.user.updateMany({
+            where: { id, status: 'PENDING_ACTIVATION', deletedAt: null },
+            data: {
+              status: 'ACTIVE',
+              ...(resolvedEmail ? { email: resolvedEmail, emailVerifiedAt: resolvedEmailVerifiedAt } : {}),
+              ...(resolvedPhone ? { phoneNumber: resolvedPhone, phoneVerifiedAt: resolvedPhoneVerifiedAt } : {}),
+              ...(profile.displayName ? { displayName: profile.displayName } : {}),
+              ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+              ...(profile.accountType &&
+              (!target.accountType ||
+                target.accountType === 'INTERNAL' ||
+                profile.accountType === 'HYBRID')
+                ? { accountType: profile.accountType }
+                : {}),
+              ...(profile.termsAcceptedAt ? { termsAcceptedAt: profile.termsAcceptedAt } : {}),
+            },
+          });
+          if (claimed.count !== 1) return null;
+
+          if (passwordHash) {
+            const existingPw = await tx.passwordCredential.findUnique({ where: { userId: id } });
+            if (!existingPw) {
+              await tx.passwordCredential.create({ data: { userId: id, passwordHash } });
+            }
+          }
+
+          if (oauth) {
+            const userOAuths = await tx.oAuthAccount.findMany({ where: { userId: id } });
+            if (!userOAuths.some((a) => a.provider === oauth.provider)) {
+              await tx.oAuthAccount.create({
+                data: {
+                  userId: id,
+                  provider: oauth.provider,
+                  providerAccountId: oauth.providerAccountId,
+                  email: oauth.email,
+                  displayName: oauth.displayName ?? null,
+                  avatarUrl: oauth.avatarUrl ?? null,
+                  lastUsedAt: now,
+                },
+              });
+            }
+          }
+
+          // Accounts prepared at platform level have no workspace to join; preserve all workspace/org invitations
+          if (typeof tx.invitation?.updateMany === 'function') {
+            await tx.invitation.updateMany({
+              where: {
+                provisionedUserId: id,
+                kind: 'ACTIVATION',
+                workspaceId: null,
+                organizationId: null,
+              },
+              data: { status: 'ACCEPTED', acceptedAt: now, acceptedBy: id },
+            });
+          }
+
+          return tx.user.findUnique({ where: { id } });
+        });
+      },
+      () => {
+        const match = [...mem.users.values()].find(
+          (u) =>
+            !u.deletedAt &&
+            u.status === 'PENDING_ACTIVATION' &&
+            ((existingPendingUserId && u.id === existingPendingUserId) ||
+              (verifiedPhone && u.phoneNumber === verifiedPhone) ||
+              (verifiedEmail && u.email === verifiedEmail)),
+        );
+        if (!match) return null;
+        const now = new Date();
+        Object.assign(match, {
+          status: 'ACTIVE',
+          ...(verifiedEmail ? { email: verifiedEmail, emailVerifiedAt: now } : {}),
+          ...(verifiedPhone ? { phoneNumber: verifiedPhone, phoneVerifiedAt: now } : {}),
+          ...(profile.displayName ? { displayName: profile.displayName } : {}),
+          ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+          ...(profile.termsAcceptedAt ? { termsAcceptedAt: profile.termsAcceptedAt } : {}),
+          updatedAt: now,
+        });
+        if (passwordHash && !mem.passwords.has(match.id)) {
+          this.devSetPassword(match.id, passwordHash);
+        }
+        if (oauth) this.devLinkOAuth(match.id, oauth);
+        return match;
+      },
+    );
+  }
+
   claimPendingAccount(
     channel: 'WHATSAPP' | 'EMAIL',
     contact: string,
     profile: Partial<User>,
   ): Promise<User | null> {
-    return this.run(
-      async () => {
-        if (typeof this.prisma.invitation?.findFirst !== 'function') return null;
-        const pending = await this.prisma.invitation.findFirst({
-          where: {
-            kind: 'ACTIVATION',
-            provisionedUserId: { not: null },
-            status: { in: ['PENDING', 'SENT', 'DELIVERED', 'EXPIRED'] },
-            ...(channel === 'EMAIL'
-              ? { recipientEmail: contact }
-              : { recipientPhoneNumber: contact }),
-          },
-          orderBy: { createdAt: 'asc' },
-        });
-        if (!pending?.provisionedUserId) return null;
-        const id = pending.provisionedUserId;
-        const now = new Date();
-        return this.prisma.$transaction(async (tx) => {
-          if (channel === 'EMAIL') {
-            await tx.user.updateMany({
-              where: { email: contact, emailVerifiedAt: null },
-              data: { email: null },
-            });
-          }
-          const claimed = await tx.user.updateMany({
-            where: { id, status: 'PENDING_ACTIVATION' },
-            data: {
-              status: 'ACTIVE',
-              ...(channel === 'EMAIL'
-                ? { email: contact, emailVerifiedAt: now }
-                : { phoneNumber: contact, phoneVerifiedAt: now }),
-              ...(channel === 'EMAIL' && profile.phoneNumber
-                ? {
-                    phoneNumber: profile.phoneNumber,
-                    phoneVerifiedAt: profile.phoneVerifiedAt || now,
-                  }
-                : {}),
-              ...(channel === 'WHATSAPP' && profile.email && profile.emailVerifiedAt
-                ? {
-                    email: profile.email,
-                    emailVerifiedAt: profile.emailVerifiedAt,
-                  }
-                : {}),
-              ...(profile.displayName ? { displayName: profile.displayName } : {}),
-              ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
-              ...(profile.accountType ? { accountType: profile.accountType } : {}),
-              ...(profile.termsAcceptedAt ? { termsAcceptedAt: profile.termsAcceptedAt } : {}),
-            },
-          });
-          if (claimed.count === 1) {
-            // Accounts prepared by the platform have no workspace to join, so nothing else is pending
-            await tx.invitation.updateMany({
-              where: { provisionedUserId: id, kind: 'ACTIVATION', workspaceId: null, organizationId: null },
-              data: { status: 'ACCEPTED', acceptedAt: now, acceptedBy: id },
-            });
-          }
-          return claimed.count === 1 ? tx.user.findUnique({ where: { id } }) : null;
-        });
-      },
-      () => null,
-    );
+    return this.claimOrActivatePendingAccount({
+      verifiedEmail: channel === 'EMAIL' ? contact : profile.email || null,
+      verifiedPhone: channel === 'WHATSAPP' ? contact : profile.phoneNumber || null,
+      profile,
+    });
   }
 
   updateUser(id: string, data: Partial<User>): Promise<User> {
@@ -975,24 +1171,126 @@ export class AuthRepository {
     );
   }
 
-  /** Does this account hold an elevated role in any shared workspace? */
+  /** Does this account hold an elevated system, HR/payroll/managerial, custom, or org-level role anywhere? */
   isPrivilegedAnywhere(userId: string): Promise<boolean> {
     return this.run(
       async () => {
-        const [owned, member] = await Promise.all([
+        const now = new Date();
+        const activeMembershipFilter = {
+          userId,
+          status: 'ACTIVE',
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          workspace: { type: { not: 'PERSONAL' }, deletedAt: null, status: { not: 'DELETED' } },
+        };
+
+        const [ownedWs, ownedOrg, platAdmin] = await Promise.all([
           this.prisma.workspace.count({
-            where: { ownerId: userId, type: { not: 'PERSONAL' }, deletedAt: null },
+            where: { ownerId: userId, type: { not: 'PERSONAL' }, deletedAt: null, status: { not: 'DELETED' } },
           }),
-          this.prisma.workspaceMembership.count({
+          typeof (this.prisma as any).organization?.count === 'function'
+            ? (this.prisma as any).organization.count({
+                where: { ownerId: userId, deletedAt: null, status: 'ACTIVE' },
+              })
+            : Promise.resolve(0),
+          typeof (this.prisma as any).platformAdmin?.count === 'function'
+            ? (this.prisma as any).platformAdmin.count({
+                where: { userId, status: 'ACTIVE' },
+              })
+            : Promise.resolve(0),
+        ]);
+        if (ownedWs + ownedOrg + platAdmin > 0) return true;
+
+        if (typeof this.prisma.workspaceMembership?.findMany === 'function') {
+          const memberships = await this.prisma.workspaceMembership.findMany({
+            where: activeMembershipFilter,
+            select: {
+              role: {
+                select: {
+                  key: true,
+                  permissions: {
+                    where: { granted: true, scope: { not: PermissionScope.NO_ACCESS } },
+                    select: { permission: { select: { key: true } } },
+                  },
+                },
+              },
+              permissionOverrides: {
+                select: { effect: true, scope: true, permission: { select: { key: true } } },
+              },
+            },
+          });
+          for (const m of memberships) {
+            const grantedKeys = new Set<string>();
+            for (const rp of m.role?.permissions || []) {
+              if (rp?.permission?.key) grantedKeys.add(rp.permission.key);
+            }
+            for (const ov of m.permissionOverrides || []) {
+              const key = ov?.permission?.key;
+              if (!key) continue;
+              if (ov.effect === 'DENY' || ov.scope === PermissionScope.NO_ACCESS) {
+                grantedKeys.delete(key);
+              } else if (ov.effect === 'ALLOW') {
+                grantedKeys.add(key);
+              }
+            }
+            if (isPrivilegedRoleKey(false, m.role?.key, { grantedPermissionKeys: grantedKeys })) {
+              return true;
+            }
+          }
+        } else {
+          const count = await this.prisma.workspaceMembership.count({
+            where: {
+              ...activeMembershipFilter,
+              role: { key: { in: [...PRIVILEGED_ROLE_KEYS] } },
+            },
+          });
+          if (count > 0) return true;
+        }
+
+        if (typeof (this.prisma as any).organizationMembership?.findMany === 'function') {
+          const orgMemberships = await (this.prisma as any).organizationMembership.findMany({
             where: {
               userId,
               status: 'ACTIVE',
-              workspace: { type: { not: 'PERSONAL' }, deletedAt: null },
-              role: { key: { in: ['OWNER', 'ADMIN'] } },
+              organization: { deletedAt: null, status: 'ACTIVE' },
             },
-          }),
-        ]);
-        return owned + member > 0;
+            select: {
+              role: {
+                select: {
+                  key: true,
+                  permissions: {
+                    where: { granted: true, scope: { not: PermissionScope.NO_ACCESS } },
+                    select: { permission: { select: { key: true } } },
+                  },
+                },
+              },
+            },
+          });
+          for (const om of orgMemberships) {
+            const grantedKeys = (om.role?.permissions || [])
+              .map((rp: any) => rp?.permission?.key)
+              .filter(Boolean);
+            if (
+              isPrivilegedRoleKey(false, undefined, {
+                orgRoleKey: om.role?.key,
+                grantedPermissionKeys: grantedKeys,
+              })
+            ) {
+              return true;
+            }
+          }
+        } else if (typeof (this.prisma as any).organizationMembership?.count === 'function') {
+          const orgCount = await (this.prisma as any).organizationMembership.count({
+            where: {
+              userId,
+              status: 'ACTIVE',
+              organization: { deletedAt: null, status: 'ACTIVE' },
+              role: { key: { in: [...PRIVILEGED_ROLE_KEYS] } },
+            },
+          });
+          if (orgCount > 0) return true;
+        }
+
+        return false;
       },
       () => false,
     );

@@ -146,6 +146,8 @@ describe('Task, evidence and approval lifecycle (PostgreSQL, HTTP)', () => {
   beforeEach(async () => {
     jest.restoreAllMocks();
     await flush();
+    await prisma.approvalAuditLog.deleteMany({});
+    await prisma.approvalDecision.deleteMany({});
     await prisma.approvalRequest.deleteMany({});
     await prisma.approvalWorkflow.deleteMany({});
     await prisma.approvalSettings.deleteMany({});
@@ -650,5 +652,535 @@ describe('Task, evidence and approval lifecycle (PostgreSQL, HTTP)', () => {
     const same = item.approvalStatus === 'APPROVED' ? 'APPROVE' : 'REQUEST_CHANGES';
     expect(answer(await review(same))).toEqual([200]);
     expect(answer(await review(same === 'APPROVE' ? 'REQUEST_CHANGES' : 'APPROVE'))).toEqual([409, 'CHECKLIST_ITEM_ALREADY_REVIEWED']);
+  });
+  // ------------------------------------------------------------------ Phoenix phase 04: forced interleavings
+  // One side holds row locks in its own transaction (a separate connection); the test waits until PostgreSQL reports
+  // the other side waiting for a lock, then commits. Or a service call is paused at a known point. No sleeps.
+
+  /** Runs `fn` in a transaction of the test's own connection and keeps it open until `commit()` or `rollback()`. */
+  const hold = async (fn: (tx: any) => Promise<unknown>) => {
+    let finish!: (keep: boolean) => void;
+    const gate = new Promise<boolean>((r) => (finish = r));
+    let ready!: () => void;
+    const started = new Promise<void>((r) => (ready = r));
+    const done = prisma
+      .$transaction(
+        async (tx) => {
+          await fn(tx);
+          ready();
+          if (!(await gate)) throw new Error('rolled back on purpose');
+        },
+        { timeout: 60_000, maxWait: 30_000 },
+      )
+      .catch((e) => e);
+    await started;
+    return { commit: async () => (finish(true), done), rollback: async () => (finish(false), done) };
+  };
+  /** Waits until another session of this database waits for a row lock. */
+  const lockWaiter = async () => {
+    for (let i = 0; i < 500; i++) {
+      const [r] = await prisma.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      if (Number(r.n) > 0) return;
+      await new Promise((x) => setTimeout(x, 20));
+    }
+    throw new Error('nobody ever waited for the held lock');
+  };
+  /** Pauses the first matching call of `obj[method]` until released; later calls pass straight through. */
+  const pauseOnce = (obj: any, method: string, when: (...args: any[]) => boolean = () => true) => {
+    const real = obj[method].bind(obj);
+    let armed = true;
+    let reached!: () => void;
+    const at = new Promise<void>((r) => (reached = r));
+    let release!: () => void;
+    const go = new Promise<void>((r) => (release = r));
+    jest.spyOn(obj, method).mockImplementation(async (...args: any[]) => {
+      if (armed && when(...args)) {
+        armed = false;
+        reached();
+        await go;
+      }
+      return real(...args);
+    });
+    return { at, release };
+  };
+
+  it('P04 C02: a task whose checklist cannot be saved is not created, and the retry creates it once, complete', async () => {
+    const fn = 'p04_fail_checklist';
+    await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION ${fn}() RETURNS trigger AS $$ BEGIN IF NEW.title = 'P04 broken list' THEN RAISE EXCEPTION 'forced failure'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER ${fn} BEFORE INSERT ON checklists FOR EACH ROW EXECUTE FUNCTION ${fn}()`);
+    const body = draft({ title: 'P04 checklist task', idempotencyKey: 'p04-c02', checklists: [{ title: 'P04 broken list', items: [{ title: 'Photo of the meter', isRequired: true, assignedUserId: u.emma.id }] }] });
+    try {
+      const res = await call('mia', 'post', `/workspaces/${ws}/tasks/unified`, body);
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      serverErrors.splice(0);
+      // Seen from another connection: no task without its mandatory list
+      expect(await prisma.task.count({ where: { title: 'P04 checklist task' } })).toBe(0);
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${fn} ON checklists`);
+      await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${fn}()`);
+    }
+    const [a, b] = await Promise.all([call('mia', 'post', `/workspaces/${ws}/tasks/unified`, body), call('mia', 'post', `/workspaces/${ws}/tasks/unified`, body)]);
+    expect([a.status, b.status].every((x) => x < 300)).toBe(true);
+    const made = await prisma.task.findMany({ where: { title: 'P04 checklist task' }, include: { checklists: { include: { items: true } } } });
+    expect(made.map((t) => t.checklists.map((c) => c.items.length))).toEqual([[1]]);
+  });
+
+  it('P04 C07: a full-form save that began before the rules were tightened cannot loosen them', async () => {
+    const t = await create('mia', { title: 'P04 stale form' });
+    const { PrismaService } = await import('../../src/core/database/prisma.service');
+    const db = app.get(PrismaService);
+    // Emma's save has read and checked the task; it pauses before its write
+    const p = pauseOnce(db, '$transaction', (arg: unknown) => typeof arg === 'function');
+    const stale = call('emma', 'patch', `/tasks/${t.id}`, { description: 'From an old form', requiresCompletionProof: false });
+    await p.at;
+    jest.restoreAllMocks();
+    let tightened: unknown;
+    try {
+      tightened = await tried('mia', 'patch', `/tasks/${t.id}`, { requiresCompletionProof: true, completionProofType: 'COMMENT' });
+    } finally {
+      p.release();
+    }
+    expect(tightened).toEqual([200]);
+    const res = await stale;
+    const r: any = await row(t.id);
+    expect(r.requiresCompletionProof).toBe(true);
+    expect(answer(res)).toEqual([409, 'TASK_VERSION_CONFLICT']);
+    // An ordinary save without rule fields is not affected by the version
+    expect(await tried('emma', 'patch', `/tasks/${t.id}`, { description: 'Fresh save' })).toEqual([200]);
+  });
+
+  it('P04 C08: a proof rejection and a completion never both win', async () => {
+    const proofTask = async (title: string) => {
+      const t = await create('mia', { title, requiresCompletionProof: true, completionProofType: 'COMMENT', completionProofTypes: ['COMMENT'] });
+      await ok('emma', 'post', `/tasks/${t.id}/completion-proof`, { proofType: 'COMMENT', notes: 'Fixed the pump' });
+      return t.id as string;
+    };
+    const proofOf = async (id: string) => (await prisma.taskCompletionProof.findMany({ where: { taskId: id } })).map((x) => x.status);
+    const reject = (id: string) => call('owner', 'post', `/tasks/${id}/completion-proofs/review`, { decision: 'REJECT', rejectionReason: 'Blurry' });
+
+    // Order 1: the completion has checked the proof; the rejection commits before the completion writes
+    const first = await proofTask('P04 reject during completion');
+    const { PrismaService } = await import('../../src/core/database/prisma.service');
+    const db = app.get(PrismaService);
+    const p = pauseOnce(db.task, 'updateMany', (a: any) => a?.where?.completionCycle !== undefined && a?.data?.completedAt);
+    const completing = call('emma', 'post', `/tasks/${first}/complete`);
+    await p.at;
+    let rejected1: any;
+    try {
+      rejected1 = answer(await reject(first));
+    } finally {
+      p.release();
+    }
+    const done1 = await completing;
+    jest.restoreAllMocks();
+    expect(rejected1).toEqual([200]);
+    const state1 = [await category(first), await proofOf(first)];
+    expect(state1[0] === 'DONE' && (state1[1] as string[]).includes('REJECTED')).toBe(false);
+    expect(answer(done1)[0]).toBe(409);
+
+    // Order 2: the rejection has checked the task; the completion commits while the rejection waits for the proof row
+    const second = await proofTask('P04 completion during rejection');
+    const proofRow = await prisma.taskCompletionProof.findFirstOrThrow({ where: { taskId: second } });
+    const holder = await hold((tx) => tx.$executeRaw`SELECT 1 FROM task_completion_proofs WHERE id = ${proofRow.id} FOR UPDATE`);
+    const rejecting = reject(second);
+    await lockWaiter();
+    expect((await call('emma', 'post', `/tasks/${second}/complete`)).status).toBeLessThan(300);
+    await holder.commit();
+    const rej2 = await rejecting;
+    const state2 = [await category(second), await proofOf(second)];
+    expect(state2).toEqual(['DONE', ['SUBMITTED']]);
+    expect(answer(rej2)).toEqual([409, 'TASK_ALREADY_COMPLETED']);
+  });
+
+  it('P04 C10: proof sent while the item is being reassigned is checked against the new assignee', async () => {
+    const t = await create('mia', { title: 'P04 reassign', checklists: [{ title: 'L', items: [{ title: 'Meter photo', assignedUserId: u.emma.id, proofRequired: true, proofType: 'COMMENT' }] }] });
+    const item = await prisma.checklistItem.findFirstOrThrow({ where: { checklist: { taskId: t.id } } });
+    // The reassignment also puts Evan on the task, so that he can open it
+    const reassign = await hold(async (tx) => {
+      await tx.checklistItem.update({ where: { id: item.id }, data: { assignedUserId: u.evan.id } });
+      await tx.taskAssignment.create({ data: { workspaceId: ws, taskId: t.id, userId: u.evan.id, assignedBy: u.mia.id } });
+    });
+    const sent = call('emma', 'post', `/checklist-items/${item.id}/submit-proof`, { proofType: 'COMMENT', comment: 'Done' });
+    await lockWaiter();
+    await reassign.commit();
+    const res = await sent;
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(await prisma.checklistItemSubmission.count({ where: { checklistItemId: item.id } })).toBe(0);
+    // The new assignee's proof, delivered twice at once, is one submission
+    const proof = { proofType: 'COMMENT', comment: 'Evan did it' };
+    const twice = await Promise.all([call('evan', 'post', `/checklist-items/${item.id}/submit-proof`, proof), call('evan', 'post', `/checklist-items/${item.id}/submit-proof`, proof)]);
+    expect(twice.filter((r) => r.status < 300).length).toBeGreaterThanOrEqual(1);
+    const subs = await prisma.checklistItemSubmission.findMany({ where: { checklistItemId: item.id } });
+    expect(subs.map((x) => x.submittedById)).toEqual([u.evan.id]);
+    // A changed proof is a new version
+    expect((await call('evan', 'post', `/checklist-items/${item.id}/submit-proof`, { proofType: 'COMMENT', comment: 'Better photo' })).status).toBeLessThan(300);
+    expect(await prisma.checklistItemSubmission.count({ where: { checklistItemId: item.id } })).toBe(2);
+  });
+
+  // ------------------------------------------------------------------ Phase 04 completion (decisions of 15 Dec)
+
+  /** Waits until at least `n` other sessions of this database wait for a lock (row or advisory). */
+  const waiters = async (n: number) => {
+    for (let i = 0; i < 500; i++) {
+      const [r] = await prisma.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      if (Number(r.n) >= n) return;
+      await new Promise((x) => setTimeout(x, 20));
+    }
+    throw new Error(`fewer than ${n} sessions ever waited`);
+  };
+  /** Holds the lock client answers, requests and reopens of one task take, as a separate connection. */
+  const holdSignOff = (taskId: string) => hold((tx) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`client-approval:${project}:TASK:${taskId}`}, 0))`);
+  const ask = async (taskId: string, who: 'client' | 'client2') =>
+    (await ok('owner', 'post', `/projects/${project}/client-approvals`, { entityType: 'TASK', entityId: taskId, title: 'Look', clientId: clientIds[who] })).id as string;
+  const say = (who: Who, id: string, decision = 'APPROVED') =>
+    call(who, 'post', `/client-portal/projects/${project}/approvals/${id}/decide`, { decision, ...(decision === 'APPROVED' ? {} : { feedback: 'Please change it' }) });
+  /** A finished task that the first client signed off. */
+  const delivered = async (title: string) => {
+    const t = await create('mia', { title, requiresClientApproval: true });
+    const first = await ask(t.id, 'client');
+    expect(answer(await say('client', first))).toEqual([200]);
+    expect((await call('emma', 'post', `/tasks/${t.id}/complete`)).status).toBeLessThan(300);
+    return { id: t.id as string, first };
+  };
+  const signOff = async (id: string) => {
+    const r = await row(id);
+    return [r.completionCycle, r.status.category, r.clientApprovalStatus];
+  };
+  const approvalsOf = (taskId: string) =>
+    prisma.clientApproval.findMany({ where: { entityId: taskId }, orderBy: { requestedAt: 'asc' }, select: { clientId: true, status: true, completionCycle: true, submissionCount: true } });
+
+  it('PHX-022 reopen vs a client answer, both orders: an answer about the earlier delivery never signs off reopened work', async () => {
+    // Order 1: the answer holds the lock first and is recorded; the reopen then starts the next cycle without it
+    const a = await delivered('P04 answer first');
+    const late = await ask(a.id, 'client2');
+    let h = await holdSignOff(a.id);
+    const answering = say('client2', late);
+    await waiters(1);
+    const reopening = call('mia', 'post', `/tasks/${a.id}/reopen`, {});
+    await waiters(2);
+    await h.commit();
+    expect([answer(await answering), answer(await reopening)]).toEqual([[200], [200]]);
+    expect(await signOff(a.id)).toEqual([2, 'NOT_STARTED', 'NOT_REQUESTED']);
+    // History is kept as it was answered, about cycle 1
+    expect((await approvalsOf(a.id)).map((x) => [x.status, x.completionCycle])).toEqual([['APPROVED', 1], ['APPROVED', 1]]);
+    expect((await call('emma', 'post', `/tasks/${a.id}/complete`)).status).toBeGreaterThanOrEqual(400);
+
+    // Order 2: the reopen holds the lock first; the answer that arrives after it is refused and changes nothing
+    const b = await delivered('P04 reopen first');
+    const pending = await ask(b.id, 'client2');
+    h = await holdSignOff(b.id);
+    const reopening2 = call('mia', 'post', `/tasks/${b.id}/reopen`, {});
+    await waiters(1);
+    const answering2 = say('client2', pending);
+    await waiters(2);
+    await h.commit();
+    expect(answer(await reopening2)).toEqual([200]);
+    expect(answer(await answering2)).toEqual([409, 'CLIENT_APPROVAL_STALE']);
+    expect(await signOff(b.id)).toEqual([2, 'NOT_STARTED', 'NOT_REQUESTED']);
+    expect((await approvalsOf(b.id)).map((x) => [x.status, x.completionCycle])).toEqual([['APPROVED', 1], ['AWAITING_CLIENT_APPROVAL', 1]]);
+  });
+
+  it('PHX-022 reopen vs completion: a completion during the reopen changes nothing, and the next one needs the new sign-off', async () => {
+    const t = await delivered('P04 reopen vs complete');
+    // The reopen waits for the task row; meanwhile Emma completes the task that is still done
+    const h = await hold((tx) => tx.$executeRaw`SELECT 1 FROM tasks WHERE id = ${t.id} FOR UPDATE`);
+    const reopening = call('mia', 'post', `/tasks/${t.id}/reopen`, {});
+    await waiters(1);
+    expect((await call('emma', 'post', `/tasks/${t.id}/complete`)).status).toBeLessThan(300);
+    await h.commit();
+    expect(answer(await reopening)).toEqual([200]);
+    expect(await prisma.taskActivity.count({ where: { taskId: t.id, activityType: 'task.completed' } })).toBe(1);
+    expect(await signOff(t.id)).toEqual([2, 'NOT_STARTED', 'NOT_REQUESTED']);
+    const refused = await call('emma', 'post', `/tasks/${t.id}/complete`);
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(await category(t.id)).not.toBe('DONE');
+  });
+
+  it('PHX-022 replay and resubmission of an earlier-cycle approval', async () => {
+    const t = await delivered('P04 replay');
+    expect(answer(await call('mia', 'post', `/tasks/${t.id}/reopen`, {}))).toEqual([200]);
+    // The same answer sent again is the recorded answer, and does not sign off the reopened work
+    expect(answer(await say('client', t.first))).toEqual([200]);
+    expect(await signOff(t.id)).toEqual([2, 'NOT_STARTED', 'NOT_REQUESTED']);
+    // Resubmitting that request asks about the work as it is now: cycle 2
+    expect(answer(await call('mia', 'post', `/projects/${project}/client-approvals/${t.first}/resubmit`, { note: 'Reworked' }))).toEqual([200]);
+    expect((await approvalsOf(t.id)).map((x) => [x.status, x.completionCycle, x.submissionCount])).toEqual([['AWAITING_CLIENT_APPROVAL', 2, 2]]);
+    expect((await signOff(t.id))[2]).toBe('AWAITING_CLIENT_APPROVAL');
+    expect(answer(await say('client', t.first))).toEqual([200]);
+    expect((await signOff(t.id))[2]).toBe('APPROVED');
+    const history = await prisma.clientApprovalHistory.findMany({ where: { approvalId: t.first }, orderBy: { createdAt: 'asc' } });
+    expect(history.map((x) => x.action)).toEqual(['REQUESTED', 'APPROVED', 'RESUBMITTED', 'APPROVED']);
+  });
+
+  it('PHX-022 two clients approving the reopened work at the same moment both count, and only then is it signed off', async () => {
+    const t = await delivered('P04 two clients');
+    expect(answer(await call('mia', 'post', `/tasks/${t.id}/reopen`, {}))).toEqual([200]);
+    const one = await ask(t.id, 'client');
+    const two = await ask(t.id, 'client2');
+    expect((await signOff(t.id))[2]).toBe('AWAITING_CLIENT_APPROVAL');
+    const h = await holdSignOff(t.id);
+    const both = [say('client', one), say('client2', two)];
+    await waiters(2);
+    await h.commit();
+    expect((await Promise.all(both)).map(answer)).toEqual([[200], [200]]);
+    expect(await signOff(t.id)).toEqual([2, 'NOT_STARTED', 'APPROVED']);
+    expect((await approvalsOf(t.id)).map((x) => [x.status, x.completionCycle])).toEqual([['APPROVED', 1], ['APPROVED', 2], ['APPROVED', 2]]);
+    expect((await call('emma', 'post', `/tasks/${t.id}/complete`)).status).toBeLessThan(300);
+  });
+
+  it('PHX-022 a resubmission within one cycle keeps the other client approval (decision of 14 Dec)', async () => {
+    const t = await create('mia', { title: 'P04 same cycle', requiresClientApproval: true });
+    const one = await ask(t.id, 'client');
+    const two = await ask(t.id, 'client2');
+    expect(answer(await say('client', one))).toEqual([200]);
+    expect(answer(await say('client2', two, 'CHANGES_REQUESTED'))).toEqual([200]);
+    expect((await signOff(t.id))[2]).toBe('CHANGES_REQUESTED');
+    expect(answer(await call('mia', 'post', `/projects/${project}/client-approvals/${two}/resubmit`, { note: 'Changed' }))).toEqual([200]);
+    expect((await approvalsOf(t.id)).map((x) => [x.status, x.completionCycle, x.submissionCount])).toEqual([['APPROVED', 1, 1], ['AWAITING_CLIENT_APPROVAL', 1, 2]]);
+    expect(answer(await say('client2', two))).toEqual([200]);
+    expect((await signOff(t.id))[2]).toBe('APPROVED');
+  });
+
+  it('PHX-022 approvals stored before the column (no cycle) count for cycle 1 only', async () => {
+    const { refreshSignOff, lockSignOff } = await import('../../src/modules/clients/services/client-signoff.helper');
+    const refresh = (taskId: string) =>
+      prisma.$transaction(async (tx) => {
+        const target = { projectId: project, entityType: 'TASK', entityId: taskId };
+        await lockSignOff(tx, target);
+        return refreshSignOff(tx, target);
+      });
+    const t = await create('mia', { title: 'P04 legacy', requiresClientApproval: true });
+    const legacy = { workspaceId: ws, projectId: project, entityType: 'TASK', entityId: t.id, title: 'Old', requestedById: u.owner.id };
+    await prisma.clientApproval.create({ data: { ...legacy, clientId: clientIds.client, status: 'APPROVED', reviewedByUserId: u.client.id, reviewedAt: new Date() } });
+    expect(await refresh(t.id)).toBe('APPROVED');
+    // The same rows on a task that was reopened before the column existed no longer sign it off
+    await prisma.task.update({ where: { id: t.id }, data: { completionCycle: 2 } });
+    expect(await refresh(t.id)).toBe('NOT_REQUESTED');
+    // An open request from before the column, on that reopened task, cannot be answered
+    const open = await prisma.clientApproval.create({ data: { ...legacy, clientId: clientIds.client2, status: 'AWAITING_CLIENT_APPROVAL' } });
+    expect(answer(await say('client2', open.id))).toEqual([409, 'CLIENT_APPROVAL_STALE']);
+    expect(await refresh(t.id)).toBe('NOT_REQUESTED');
+  });
+
+  it('PHX-022 (was C12): after a reopen, an earlier approval does not sign off the work when the only client asked leaves', async () => {
+    const { refreshSignOffsOfClient } = await import('../../src/modules/clients/services/client-signoff.helper');
+    const t = await delivered('P04 reopened deliverable');
+    expect(answer(await call('mia', 'post', `/tasks/${t.id}/reopen`, {}))).toEqual([200]);
+    await ask(t.id, 'client2');
+    expect((await signOff(t.id))[2]).toBe('AWAITING_CLIENT_APPROVAL');
+    const link = await prisma.projectClient.findFirstOrThrow({ where: { projectId: project, clientId: clientIds.client2 } });
+    try {
+      await prisma.projectClient.update({ where: { id: link.id }, data: { status: 'REMOVED' } });
+      await refreshSignOffsOfClient(prisma as any, clientIds.client2, project);
+      // Before: the first client's approval of cycle 1 signed it off here ('APPROVED')
+      expect((await signOff(t.id))[2]).toBe('NOT_REQUESTED');
+      expect((await call('emma', 'post', `/tasks/${t.id}/complete`)).status).toBeGreaterThanOrEqual(400);
+    } finally {
+      await prisma.projectClient.update({ where: { id: link.id }, data: { status: 'ACTIVE' } });
+    }
+  });
+
+  it('completion vs a rule tightened or a sign-off withdrawn while it runs: the completion is refused', async () => {
+    const { PrismaService } = await import('../../src/core/database/prisma.service');
+    const db = app.get(PrismaService);
+    const completingWrite = (id: string) => (args: any) => args?.where?.id === id && args?.data?.statusId !== undefined;
+    // A proof requirement added after readiness was decided
+    const t = await create('mia', { title: 'P04 rule while completing' });
+    let p = pauseOnce(db.task, 'updateMany', completingWrite(t.id));
+    const completing = call('emma', 'post', `/tasks/${t.id}/complete`);
+    await p.at;
+    jest.restoreAllMocks();
+    try {
+      expect(await tried('mia', 'patch', `/tasks/${t.id}`, { requiresCompletionProof: true, completionProofType: 'COMMENT' })).toEqual([200]);
+    } finally {
+      p.release();
+    }
+    expect(answer(await completing)).toEqual([409, 'COMPLETION_CYCLE_CHANGED']);
+    expect(await category(t.id)).not.toBe('DONE');
+
+    // A second client asked after readiness saw the work approved
+    const s = await create('mia', { title: 'P04 sign-off while completing', requiresClientApproval: true });
+    expect(answer(await say('client', await ask(s.id, 'client')))).toEqual([200]);
+    p = pauseOnce(db.task, 'updateMany', completingWrite(s.id));
+    const completing2 = call('emma', 'post', `/tasks/${s.id}/complete`);
+    await p.at;
+    jest.restoreAllMocks();
+    try {
+      await ask(s.id, 'client2');
+    } finally {
+      p.release();
+    }
+    expect(answer(await completing2)).toEqual([409, 'COMPLETION_CYCLE_CHANGED']);
+    expect([await category(s.id), (await row(s.id)).clientApprovalStatus]).toEqual(['NOT_STARTED', 'AWAITING_CLIENT_APPROVAL']);
+  });
+
+  it('a milestone completed twice at once is completed and announced once; a sign-off withdrawn first refuses it', async () => {
+    const targetDate = new Date(Date.now() + 7 * 86400_000).toISOString();
+    const m = await ok('owner', 'post', `/projects/${project}/milestones`, { title: 'P04 milestone', targetDate });
+    const h = await hold((tx) => tx.$executeRaw`SELECT 1 FROM milestones WHERE id = ${m.id} FOR UPDATE`);
+    const twice = [call('owner', 'patch', `/projects/${project}/milestones/${m.id}`, { status: 'COMPLETED' }), call('owner', 'patch', `/projects/${project}/milestones/${m.id}`, { status: 'COMPLETED' })];
+    await waiters(2);
+    await h.commit();
+    expect((await Promise.all(twice)).map(answer)).toEqual([[200], [200]]);
+    expect(await prisma.projectActivity.count({ where: { entityId: m.id, activityType: 'milestone.completed' } })).toBe(1);
+    expect(await prisma.outboxEvent.count({ where: { aggregateId: m.id, eventType: 'milestone.completed' } })).toBe(1);
+
+    // Signed off by one client; a second client is asked while the completion waits for the milestone
+    const n = await ok('owner', 'post', `/projects/${project}/milestones`, { title: 'P04 signed milestone', targetDate });
+    const askM = async (who: 'client' | 'client2') =>
+      (await ok('owner', 'post', `/projects/${project}/client-approvals`, { entityType: 'MILESTONE', entityId: n.id, title: 'Look', clientId: clientIds[who] })).id as string;
+    expect(answer(await say('client', await askM('client')))).toEqual([200]);
+    const h2 = await hold((tx) => tx.$executeRaw`SELECT 1 FROM milestones WHERE id = ${n.id} FOR UPDATE`);
+    const asking = askM('client2');
+    await waiters(1);
+    const completing = call('owner', 'patch', `/projects/${project}/milestones/${n.id}`, { status: 'COMPLETED' });
+    await waiters(2);
+    await h2.commit();
+    await asking;
+    expect(answer(await completing)).toEqual([400, 'MILESTONE_CLIENT_APPROVAL_REQUIRED']);
+    const after = await prisma.milestone.findUniqueOrThrow({ where: { id: n.id } });
+    expect([after.status, after.clientApprovalStatus]).toEqual(['UPCOMING', 'AWAITING_CLIENT_APPROVAL']);
+  });
+
+  it('a repeat rule that cannot be saved undoes the task; the retry creates task and rule once', async () => {
+    const fn = 'p04_fail_recurrence';
+    await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION ${fn}() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'forced failure'; END $$ LANGUAGE plpgsql`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER ${fn} BEFORE INSERT ON recurrence_rules FOR EACH ROW EXECUTE FUNCTION ${fn}()`);
+    const body = draft({ title: 'P04 repeating', idempotencyKey: 'p04-repeat', dueDate: new Date(Date.now() + 3 * 86400_000).toISOString(), recurrenceRule: { recurrenceType: 'DAILY' } });
+    let failed: any;
+    try {
+      failed = await call('mia', 'post', `/workspaces/${ws}/tasks/unified`, body);
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER ${fn} ON recurrence_rules`);
+      await prisma.$executeRawUnsafe(`DROP FUNCTION ${fn}()`);
+    }
+    serverErrors.splice(0);
+    expect(failed.status).toBeGreaterThanOrEqual(400);
+    expect(await prisma.task.count({ where: { title: 'P04 repeating' } })).toBe(0);
+    const first = (await ok('mia', 'post', `/workspaces/${ws}/tasks/unified`, body)).primaryTask;
+    const again = await ok('mia', 'post', `/workspaces/${ws}/tasks/unified`, body);
+    expect([again.primaryTask.id, again.deduplicated]).toEqual([first.id, true]);
+    expect(await prisma.task.count({ where: { title: 'P04 repeating' } })).toBe(1);
+    expect(await prisma.recurrenceRule.count({ where: { sourceTaskId: first.id } })).toBe(1);
+  });
+
+  it('reminders asked for that cannot be saved undo the task; the retry creates task and reminders once', async () => {
+    const fn = 'p04_fail_reminder';
+    await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION ${fn}() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'forced failure'; END $$ LANGUAGE plpgsql`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER ${fn} BEFORE INSERT ON task_reminders FOR EACH ROW EXECUTE FUNCTION ${fn}()`);
+    const body = draft({ title: 'P04 reminded', idempotencyKey: 'p04-remind', dueDate: new Date(Date.now() + 3 * 86400_000).toISOString(), reminders: [{ reminderType: 'BEFORE_DUE_DATE', offsetMinutes: 60 }] });
+    let failed: any;
+    try {
+      failed = await call('mia', 'post', `/workspaces/${ws}/tasks/unified`, body);
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER ${fn} ON task_reminders`);
+      await prisma.$executeRawUnsafe(`DROP FUNCTION ${fn}()`);
+    }
+    serverErrors.splice(0);
+    expect(failed.status).toBeGreaterThanOrEqual(400);
+    expect(await prisma.task.count({ where: { title: 'P04 reminded' } })).toBe(0);
+    const first = (await ok('mia', 'post', `/workspaces/${ws}/tasks/unified`, body)).primaryTask;
+    const reminders = await prisma.taskReminder.count({ where: { taskId: first.id, status: 'PENDING' } });
+    expect(reminders).toBeGreaterThan(0);
+    const again = await ok('mia', 'post', `/workspaces/${ws}/tasks/unified`, body);
+    expect([again.primaryTask.id, again.deduplicated]).toEqual([first.id, true]);
+    expect([await prisma.task.count({ where: { title: 'P04 reminded' } }), await prisma.taskReminder.count({ where: { taskId: first.id } })]).toEqual([1, reminders]);
+  });
+
+  it('notification retry: two workers, and a worker that stopped half-way, deliver each event once', async () => {
+    const clone = <T extends object>(svc: T, own: object): T => Object.assign(Object.create(Object.getPrototypeOf(svc)), svc, own);
+    const worker = () => clone(outbox, { inFlight: null, isProcessing: false, lastRecovery: 0, dispatchedEventIds: new Set() });
+    const told = (taskId: string) => prisma.notification.count({ where: { recipientUserId: u.emma.id, resourceId: taskId } });
+    await flush();
+    // Two servers polling at once
+    const a = await create('mia', { title: 'P04 two workers' });
+    await Promise.all([worker().processPendingEvents(), worker().processPendingEvents()]);
+    await flush();
+    expect(await told(a.id)).toBe(1);
+    // A server stopped after it delivered but before it recorded that: the event comes back after the lease
+    const back = async (taskId: string) => {
+      const [e] = await prisma.$queryRaw<Array<{ id: string }>>`SELECT id FROM outbox_events WHERE aggregate_id = ${taskId} AND event_type = 'task.assignee.added'`;
+      await prisma.$executeRaw`UPDATE outbox_events SET status = 'PROCESSING', attempts = 1, updated_at = (now() AT TIME ZONE 'UTC') - interval '3 minutes' WHERE id = ${e.id}`;
+      return e.id;
+    };
+    const b = await create('mia', { title: 'P04 stopped after delivery' });
+    await flush();
+    expect(await told(b.id)).toBe(1);
+    const eb = await back(b.id);
+    // A server stopped after it claimed the event, before anything was delivered: as if its delivery never happened
+    const c = await create('mia', { title: 'P04 stopped before delivery' });
+    await flush();
+    await prisma.notification.deleteMany({ where: { recipientUserId: u.emma.id, resourceId: c.id } });
+    await prisma.notificationDelivery.deleteMany({ where: { userId: u.emma.id, resourceId: c.id } });
+    const ec = await back(c.id);
+    expect(await told(c.id)).toBe(0);
+    for (let i = 0; i < 5; i++) await worker().processPendingEvents();
+    const state = await prisma.outboxEvent.findMany({ where: { id: { in: [eb, ec] } }, select: { status: true } });
+    expect(state.map((x) => x.status)).toEqual(['PUBLISHED', 'PUBLISHED']);
+    expect([await told(b.id), await told(c.id)]).toEqual([1, 1]);
+  });
+
+  it('reminder worker: two workers at once, and a re-run after a stop, remind once', async () => {
+    const { TaskRemindersService } = await import('../../src/modules/task-settings/services/task-reminders.service');
+    const reminders = app.get(TaskRemindersService);
+    const worker = () => Object.assign(Object.create(Object.getPrototypeOf(reminders)), reminders, { isProcessing: false });
+    const t = await create('mia', { title: 'P04 reminder worker', dueDate: new Date(Date.now() + 86400_000).toISOString() });
+    await prisma.taskReminder.deleteMany({ where: { taskId: t.id } });
+    const rem = await prisma.taskReminder.create({
+      data: { workspaceId: ws, taskId: t.id, userId: u.emma.id, reminderType: 'BEFORE_DUE_DATE', scheduledAt: new Date(Date.now() - 1000), offsetMinutes: 60, intervalLabel: '1 hour before', channels: 'IN_APP', timezone: 'UTC', status: 'PENDING', deduplicationKey: `p04:${t.id}` },
+    });
+    const told = () => prisma.notificationDelivery.count({ where: { userId: u.emma.id, resourceId: t.id, channel: 'IN_APP' } });
+    await Promise.all([worker().processDueReminders(50), worker().processDueReminders(50)]);
+    expect((await prisma.taskReminder.findUniqueOrThrow({ where: { id: rem.id } })).status).toBe('PROCESSED');
+    const once = await told();
+    expect(once).toBe(1);
+    // As if the worker stopped before it recorded the reminder as processed
+    await prisma.taskReminder.update({ where: { id: rem.id }, data: { status: 'PENDING', processedAt: null } });
+    await worker().processDueReminders(50);
+    expect(await told()).toBe(once);
+  });
+
+  // ------------------------------------------------------------------ Checklist review follows the item's assignee
+
+  /** A task of Evan's with an item assigned to Emma (Lena's report) that Emma sent proof for; then Emma leaves the task. */
+  const itemOfEmma = async (title: string) => {
+    const t = await create('mia', { title, projectId: undefined, assigneeIds: [u.emma.id, u.evan.id], checklists: [{ title: 'L', items: [{ title, assignedUserId: u.emma.id, approvalRequired: true, proofRequired: true, proofType: 'COMMENT' }] }] });
+    const item = await prisma.checklistItem.findFirstOrThrow({ where: { checklist: { taskId: t.id } } });
+    await ok('emma', 'post', `/checklist-items/${item.id}/submit-proof`, { proofType: 'COMMENT', comment: 'Done' });
+    // Emma leaves the task: Evan owns it and works on it, so nothing of the task itself is within Lena's reach
+    await prisma.taskAssignment.deleteMany({ where: { taskId: t.id, userId: u.emma.id } });
+    await prisma.task.update({ where: { id: t.id }, data: { ownerId: u.evan.id } });
+    expect((await call('lena', 'get', `/tasks/${t.id}`)).status).toBe(403);
+    return item.id as string;
+  };
+  const queueOf = async (who: Who) => (await ok(who, 'get', `/workspaces/${ws}/checklists/review-queue?status=SUBMITTED_FOR_REVIEW`)).items.map((i: any) => i.title);
+
+  it('the review queue and the review follow the item assignee: a lead reviews her report\'s item on somebody else\'s task', async () => {
+    const id = await itemOfEmma('P04 item of a report');
+    expect(await queueOf('lena')).toContain('P04 item of a report');
+    expect(answer(await call('lena', 'post', `/checklist-items/${id}/review`, { decision: 'APPROVE' }))).toEqual([200]);
+  });
+
+  it('reassignment vs a review under way: the review is refused, and the previous assignee loses the item', async () => {
+    const id = await itemOfEmma('P04 item moving');
+    const h = await hold((tx) => tx.checklistItem.update({ where: { id }, data: { assignedUserId: u.evan.id } }));
+    const reviewing = call('lena', 'post', `/checklist-items/${id}/review`, { decision: 'APPROVE' });
+    await lockWaiter();
+    await h.commit();
+    expect(answer(await reviewing)).toEqual([409, 'CHECKLIST_ITEM_CHANGED']);
+    expect((await prisma.checklistItem.findUniqueOrThrow({ where: { id } })).approvalStatus).toBe('SUBMITTED_FOR_REVIEW');
+    expect(await queueOf('lena')).not.toContain('P04 item moving');
+    expect(await queueOf('emma')).not.toContain('P04 item moving');
+    expect((await call('emma', 'post', `/checklist-items/${id}/submit-proof`, { proofType: 'COMMENT', comment: 'Again' })).status).toBeGreaterThanOrEqual(400);
+    expect((await call('lena', 'post', `/checklist-items/${id}/review`, { decision: 'APPROVE' })).status).toBe(403);
+  });
+
+  it('the person an item is assigned to does not approve it, whoever sent the proof', async () => {
+    const t = await create('owner', { title: 'P04 own item', projectId: undefined, assigneeIds: [u.lena.id], checklists: [{ title: 'L', items: [{ title: 'Own item', assignedUserId: u.lena.id, approvalRequired: true, proofRequired: true, proofType: 'COMMENT' }] }] });
+    const item = await prisma.checklistItem.findFirstOrThrow({ where: { checklist: { taskId: t.id } } });
+    // The owner, who may act for others, sends the proof for Lena
+    expect((await call('owner', 'post', `/checklist-items/${item.id}/submit-proof`, { proofType: 'COMMENT', comment: 'For Lena' })).status).toBeLessThan(300);
+    expect(answer(await call('lena', 'post', `/checklist-items/${item.id}/review`, { decision: 'APPROVE' }))).toEqual([403, 'CHECKLIST_SELF_APPROVAL_DISALLOWED']);
+    expect(answer(await call('owner', 'post', `/checklist-items/${item.id}/review`, { decision: 'APPROVE' }))).toEqual([200]);
   });
 });

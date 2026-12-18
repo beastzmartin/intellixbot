@@ -59,7 +59,23 @@ const P = apiPaths.projectSub;
 
 // ---------------------------------------------------------------- portfolio
 
-export type QuickFilter = 'all' | 'my' | 'managed' | 'active' | 'completed' | 'overdue' | 'archived' | 'favorites' | 'recent';
+/** Server quick filters (ProjectListQueryDto.quickFilter); `on_hold` is sent as status=ON_HOLD. */
+export type QuickFilter =
+  | 'all'
+  | 'my'
+  | 'managed'
+  | 'active'
+  | 'completed'
+  | 'overdue'
+  | 'archived'
+  | 'favorites'
+  | 'recent'
+  | 'client_projects'
+  | 'internal_projects'
+  | 'on_hold';
+
+/** The server returns at most this many projects per request (ProjectListQueryDto.limit max 200). */
+export const PROJECT_LIST_LIMIT = 100;
 export type ProjectSort = 'name' | 'createdAt' | 'updatedAt' | 'startDate' | 'dueDate' | 'priority' | 'status' | 'progress';
 
 /** GET /workspaces/{id}/projects (project.read). Query names from ProjectListQueryDto. */
@@ -72,7 +88,8 @@ export function fetchProjects(
     signal,
     query: {
       search: q.search,
-      quickFilter: q.quickFilter,
+      ...(q.quickFilter === 'on_hold' ? {status: 'ON_HOLD'} : {quickFilter: q.quickFilter}),
+      limit: String(PROJECT_LIST_LIMIT),
       sortBy: q.sortBy,
       sortDirection: q.sortDirection,
       includeArchived: q.includeArchived === true ? 'true' : undefined,

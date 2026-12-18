@@ -113,7 +113,7 @@ function Pricing({ canManage }: { canManage: boolean }) {
                   ['Feature rates', Object.keys(c.featureRates).length ? `${Object.keys(c.featureRates).length} set` : 'All features 1×'],
                 ]}
               />
-              <h3 className="mb-2 mt-6 text-xs text-muted-foreground">What a request costing {usd(sample)} at OpenRouter is charged</h3>
+              <h3 className="mb-2 mt-6 text-xs text-muted-foreground">What a request costing {usd(sample)} at an AI provider is charged</h3>
               <PlainTable
                 columns={[
                   { key: 'label', name: 'Feature' },

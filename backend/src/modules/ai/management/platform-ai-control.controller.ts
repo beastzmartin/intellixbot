@@ -34,9 +34,13 @@ import {
   AddonPlanDto,
   AdjustCreditsDto,
   AlertsQueryDto,
+  AuditHistoryQueryDto,
   BillingRequestsQueryDto,
+  ControlledTestDto,
+  ControlledTestPreflightDto,
   DecideBillingRequestDto,
   ExportQueryDto,
+  ModelOverrideByIdDto,
   RefundDto,
   TrendQueryDto,
   UsageInvoiceDto,
@@ -207,6 +211,17 @@ export class PlatformAiControlController {
   @Can('ai.read')
   priceHistory(@Query('model') model: string) {
     return this.ops.priceHistory(String(model || ''));
+  }
+
+  @Put('models/override')
+  @Can('ai.manage')
+  @ApiOperation({
+    summary:
+      'Switch a catalog model on/off, set its tier/label/notes, or allow-list it (supports groq:* and vendor/model ids)',
+  })
+  updateModelById(@Admin() a: AdminContext, @Body() dto: ModelOverrideByIdDto) {
+    const { reason, modelId, ...input } = dto;
+    return this.admin.updateModel(a, modelId, input, reason);
   }
 
   @Put('models/:provider/:name')
@@ -697,10 +712,40 @@ export class PlatformAiControlController {
     return this.ops.runSmokeTests(a, dto);
   }
 
+  @Get('tests/preflight')
+  @Can('ai.read')
+  @ApiOperation({
+    summary:
+      'Pre-flight route, funding and paid-usage check for a controlled playground test',
+  })
+  controlledPreflight(@Admin() a: AdminContext, @Query() q: ControlledTestPreflightDto) {
+    return this.ops.controlledTestPreflight(a, q);
+  }
+
+  @Post('tests/run')
+  @Can('ai.manage')
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @ApiOperation({
+    summary:
+      'Controlled multi-modal test (text, JSON, STT, translation, speech, vision, route) through production engine, quotas and ledger',
+  })
+  runControlled(@Admin() a: AdminContext, @Body() dto: ControlledTestDto) {
+    return this.ops.runControlledTest(a, dto);
+  }
+
   @Get('tests')
   @Can('ai.read')
   tests(@Query('kind') kind?: string) {
     return this.ops.testRuns(kind || undefined);
+  }
+
+  @Get('audit')
+  @Can('ai.read')
+  @ApiOperation({
+    summary: 'Sanitized AI configuration, routing, policy and credential audit trail (zero secrets)',
+  })
+  auditHistory(@Query() q: AuditHistoryQueryDto) {
+    return this.ops.auditHistory(q);
   }
 
   @Post('playground')

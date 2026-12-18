@@ -58,7 +58,15 @@ function build(opts: {
     },
   };
   const insights = { historyFor: jest.fn(async () => opts.history) };
-  const svc = new LocationGoogleService(prisma as any, access as any, insights as any, googleMaps as any);
+  // Counting itself is tested on PostgreSQL; here only that a refusal stops the call
+  const quota = {
+    reserve: jest.fn(async (_ws: string, _p: string, _k: string, limits: { platform: number }) =>
+      (opts.usageCalls ?? 0) >= limits.platform ? 'PLATFORM_LIMIT' : 'OK',
+    ),
+    failed: jest.fn(async () => undefined),
+    record: jest.fn(async () => undefined),
+  };
+  const svc = new LocationGoogleService(prisma as any, access as any, insights as any, quota as any, googleMaps as any);
   return { svc, prisma, googleMaps, insights };
 }
 

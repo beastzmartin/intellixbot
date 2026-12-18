@@ -46,14 +46,10 @@ import { Card } from '@/components/ui/Card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
-import {
-  projectsApi,
-  Project,
-  ProjectTaskGroup,
-  ProjectMilestone,
-  ProjectProgressStatus,
-  ProjectNotificationPreference,
-} from '@/lib/api/projects.api';
+import { projectsApi, Project, ProjectTaskGroup, ProjectMilestone, ProjectProgressStatus, ProjectNotificationPreference } from '@/lib/api/projects.api';
+import { foldersApi, type ProjectFolder, type ProjectTaskListRecord } from '@/lib/api/folders.api';
+import { buildFolderTree, collectSubtreeFolderIds } from '@/lib/projects/folder-tree';
+import { ProjectFoldersPanel } from '@/components/projects/ProjectFoldersPanel';
 import { tasksApi, TaskItem, TaskStatus } from '@/lib/api/tasks.api';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
@@ -109,12 +105,16 @@ export default function ProjectDetailPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { user } = useAuth();
-  const { activeWorkspaceId, workspaceEpoch, hasPermission, activePermissionMatrix, isExternalClientOnly } = useWorkspace();
+  const { activeWorkspaceId, workspaceEpoch, hasPermission } = useWorkspace();
   const projectId = params.projectId as string;
 
   const [project, setProject] = useState<Project | null>(null);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [taskGroups, setTaskGroups] = useState<ProjectTaskGroup[]>([]);
+  const [folders, setFolders] = useState<ProjectFolder[]>([]);
+  const [taskLists, setTaskLists] = useState<ProjectTaskListRecord[]>([]);
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(searchParams.get('folderId'));
+  const [selectedTaskListId, setSelectedTaskListId] = useState<string | null>(searchParams.get('listId'));
   const [milestones, setMilestones] = useState<ProjectMilestone[]>([]);
   const [statuses, setStatuses] = useState<TaskStatus[]>([]);
   const [commentCount, setCommentCount] = useState<number>(0);
@@ -149,6 +149,7 @@ export default function ProjectDetailPage() {
     onError: (msg) => setError(msg),
   });
   const [createTaskGroupId, setCreateTaskGroupId] = useState<string | null>(null);
+  const [createTaskListId, setCreateTaskListId] = useState<string | null>(null);
   const [showSavedViewsModal, setShowSavedViewsModal] = useState(false);
 
   const [editProjectOpen, setEditProjectOpen] = useState(false);
@@ -167,8 +168,6 @@ export default function ProjectDetailPage() {
     tone: 'success' | 'error';
     message: string;
   } | null>(null);
-  const [requestingAccess, setRequestingAccess] = useState(false);
-  const [membershipRequested, setMembershipRequested] = useState(false);
 
   useEffect(() => {
     if (!actionNotice) return;
@@ -210,16 +209,20 @@ export default function ProjectDetailPage() {
       setCommentCount(proj.commentCount ?? 0);
       setFileCount(proj.fileCount ?? 0);
 
-      const [taskRes, groupList, msList, statusList, prefs] = await Promise.all([
+      const [taskRes, groupList, msList, statusList, prefs, folderList, listRes] = await Promise.all([
         tasksApi.queryTasks({ projectId, limit: 200 }).catch(() => ({ data: [] })),
         projectsApi.getTaskGroups(projectId).catch(() => []),
         projectsApi.getMilestones(projectId).catch(() => []),
         tasksApi.getWorkspaceStatuses(proj.workspaceId, projectId).catch(() => []),
         projectsApi.getNotificationPreferences(projectId).catch(() => null),
+        hasPermission('folder.read') ? foldersApi.listByProject(projectId).catch(() => []) : Promise.resolve([]),
+        hasPermission('task_list.read') ? foldersApi.listProjectTaskLists(projectId).catch(() => []) : Promise.resolve([]),
       ]);
 
       setTasks(taskRes.data || []);
       setTaskGroups(groupList || []);
+      setFolders(folderList || []);
+      setTaskLists(listRes || []);
       setMilestones(msList || []);
       setStatuses(statusList || []);
       if (prefs) setNotifPref(prefs);
@@ -361,9 +364,22 @@ export default function ProjectDetailPage() {
     }
   };
 
+  const folderTree = useMemo(() => buildFolderTree(folders), [folders]);
+
+  const activeFolderListIds = useMemo(() => {
+    if (!selectedFolderId) return null;
+    const ids = collectSubtreeFolderIds(folderTree.byId, selectedFolderId);
+    return new Set(taskLists.filter((l) => l.folderId && ids.has(l.folderId)).map((l) => l.id));
+  }, [selectedFolderId, folderTree.byId, taskLists]);
+
   const filteredTasks = useMemo(() => {
     const now = new Date();
     return tasks.filter((t) => {
+      if (selectedTaskListId && (t.taskListId || t.taskList?.id) !== selectedTaskListId) return false;
+      if (!selectedTaskListId && activeFolderListIds) {
+        const listId = t.taskListId || t.taskList?.id;
+        if (!listId || !activeFolderListIds.has(listId)) return false;
+      }
       if (taskQuickFilter === 'overdue') {
         if (t.status.category === 'DONE' || !t.dueDate || new Date(t.dueDate) >= now) return false;
       }
@@ -378,7 +394,7 @@ export default function ProjectDetailPage() {
       }
       return true;
     });
-  }, [tasks, searchQuery, activeFilters, taskQuickFilter]);
+  }, [tasks, searchQuery, activeFilters, taskQuickFilter, selectedTaskListId, activeFolderListIds]);
 
   const projPerms = resolveProjectActionPermissions(project);
   const canEditProject = projPerms.canEdit;
@@ -448,6 +464,7 @@ export default function ProjectDetailPage() {
               size="sm"
               onClick={() => {
                 setCreateTaskGroupId(null);
+                setCreateTaskListId(selectedTaskListId);
                 setShowCreateTaskModal(true);
               }}
               className="h-8 text-xs gap-1 shadow-xs"
@@ -728,19 +745,17 @@ export default function ProjectDetailPage() {
                 key={tab.id}
                 type="button"
                 onClick={() => handleTabChange(tab.id)}
-                className={`flex items-center gap-1.5 px-3 py-2 border-b-2 text-xs font-medium transition-colors whitespace-nowrap ${
-                  active
-                    ? 'border-primary text-primary'
-                    : 'border-transparent text-muted-foreground hover:text-foreground'
-                }`}
+                className={`flex items-center gap-1.5 px-3 py-2 border-b-2 text-xs font-medium transition-colors whitespace-nowrap ${active
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+                  }`}
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span>{tab.label}</span>
                 {tab.count !== undefined && (
                   <span
-                    className={`px-1.5 py-0 rounded font-mono text-[10px] tabular-nums ${
-                      active ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
-                    }`}
+                    className={`px-1.5 py-0 rounded font-mono text-[10px] tabular-nums ${active ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
+                      }`}
                   >
                     {tab.count}
                   </span>
@@ -750,61 +765,6 @@ export default function ProjectDetailPage() {
           })}
         </div>
       </Card>
-
-      {project.visibility === 'PUBLIC' && !canEditProject && !canCreateEditTasks && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-xs">
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <Globe className="h-4 w-4 text-emerald-600 shrink-0" />
-            <span>
-              <strong className="font-medium text-foreground">View-only public project.</strong>{' '}
-              Workspace visibility lets you inspect progress without editing rights unless you are added as a project member.
-            </span>
-          </div>
-          {(() => {
-            const memberType = (activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key || '').toUpperCase();
-            const isGuestOrClient =
-              isExternalClientOnly ||
-              memberType === 'GUEST' ||
-              ['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(memberType);
-            if (isGuestOrClient || project.isExplicitMember) return null;
-            if (project.membershipPendingRequest || membershipRequested) {
-              return (
-                <span className="rounded-md border border-border bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                  Membership requested
-                </span>
-              );
-            }
-            return (
-              <Button
-                size="sm"
-                variant="outline"
-                loading={requestingAccess}
-                onClick={async () => {
-                  try {
-                    setRequestingAccess(true);
-                    await projectsApi.requestMembership(project.id);
-                    setMembershipRequested(true);
-                    setActionNotice({
-                      tone: 'success',
-                      message: 'Contributor access request sent to the project owner and managers.',
-                    });
-                  } catch (e: any) {
-                    setActionNotice({
-                      tone: 'error',
-                      message: e?.message || 'Unable to submit membership request.',
-                    });
-                  } finally {
-                    setRequestingAccess(false);
-                  }
-                }}
-                className="h-7 text-xs"
-              >
-                Request contributor access
-              </Button>
-            );
-          })()}
-        </div>
-      )}
 
       {/* ==================== TAB WORKSPACES ==================== */}
 
@@ -842,6 +802,27 @@ export default function ProjectDetailPage() {
 
       {activeTab === 'tasks' && (
         <div className="space-y-4">
+          <ProjectFoldersPanel
+            workspaceId={project.workspaceId}
+            projectId={project.id}
+            projectName={project.name}
+            folders={folders}
+            taskLists={taskLists}
+            selectedFolderId={selectedFolderId}
+            selectedTaskListId={selectedTaskListId}
+            canViewFolders={hasPermission('folder.read')}
+            canManageFolders={canManageGroups && hasPermission('folder.create')}
+            canManageLists={canManageGroups && hasPermission('task_list.create')}
+            canCreateTasks={canCreateEditTasks}
+            onSelectFolder={setSelectedFolderId}
+            onSelectTaskList={setSelectedTaskListId}
+            onCreateTaskInList={(listId) => {
+              setCreateTaskGroupId(null);
+              setCreateTaskListId(listId);
+              setShowCreateTaskModal(true);
+            }}
+            onChanged={() => void fetchProjectData()}
+          />
           {/* Tasks Sub-View Switcher + Filter Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-2.5">
             <div className="flex flex-wrap items-center gap-1">
@@ -860,11 +841,10 @@ export default function ProjectDetailPage() {
                     key={sv.id}
                     type="button"
                     onClick={() => setTasksSubView(sv.id)}
-                    className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold ${
-                      tasksSubView === sv.id
-                        ? 'bg-primary text-primary-foreground'
-                        : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-                    }`}
+                    className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold ${tasksSubView === sv.id
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted'
+                      }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
                     <span>{sv.label}</span>
@@ -887,11 +867,10 @@ export default function ProjectDetailPage() {
               <button
                 type="button"
                 onClick={() => setTaskQuickFilter(taskQuickFilter === 'overdue' ? 'all' : 'overdue')}
-                className={`h-8 px-2.5 rounded-lg border text-xs font-semibold ${
-                  taskQuickFilter === 'overdue'
-                    ? 'border-destructive bg-destructive/10 text-destructive'
-                    : 'border-border text-muted-foreground'
-                }`}
+                className={`h-8 px-2.5 rounded-lg border text-xs font-semibold ${taskQuickFilter === 'overdue'
+                  ? 'border-destructive bg-destructive/10 text-destructive'
+                  : 'border-border text-muted-foreground'
+                  }`}
               >
                 Overdue Only
               </button>
@@ -1124,10 +1103,14 @@ export default function ProjectDetailPage() {
       {showCreateTaskModal && (
         <QuickCreateTaskModal
           isOpen
-          onClose={() => setShowCreateTaskModal(false)}
+          onClose={() => {
+            setShowCreateTaskModal(false);
+            setCreateTaskListId(null);
+          }}
           workspaceId={project.workspaceId}
           defaultProjectId={project.id}
           defaultTaskGroupId={createTaskGroupId}
+          defaultTaskListId={createTaskListId || selectedTaskListId || undefined}
           onTaskCreated={() => fetchProjectData()}
         />
       )}
@@ -1141,7 +1124,7 @@ export default function ProjectDetailPage() {
           projectId={project.id}
           currentViewType={activeTab}
           filters={activeFilters}
-          onViewSaved={() => {}}
+          onViewSaved={() => { }}
         />
       )}
 
@@ -1313,7 +1296,7 @@ export default function ProjectDetailPage() {
           isOpen
           onClose={() => setSaveTemplateOpen(false)}
           project={project}
-          onSaved={() => {}}
+          onSaved={() => { }}
         />
       )}
       {deleteOpen && (
@@ -1383,11 +1366,10 @@ export default function ProjectDetailPage() {
       {actionNotice && (
         <div
           role="status"
-          className={`fixed bottom-4 left-1/2 z-[90] -translate-x-1/2 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg ${
-            actionNotice.tone === 'error'
-              ? 'border-destructive/30 bg-surface text-destructive'
-              : 'border-border bg-surface text-foreground'
-          }`}
+          className={`fixed bottom-4 left-1/2 z-[90] -translate-x-1/2 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg ${actionNotice.tone === 'error'
+            ? 'border-destructive/30 bg-surface text-destructive'
+            : 'border-border bg-surface text-foreground'
+            }`}
         >
           {actionNotice.message}
         </div>

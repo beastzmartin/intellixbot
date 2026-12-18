@@ -19,7 +19,7 @@ import { organizationAnswers } from '../access/organizationAnswers';
 import { Glyph, type GlyphName } from '../design/components/Glyph';
 import { IconButton } from '../design/components/IconButton';
 import { useTheme } from '../design/theme';
-import { fontFamilies, typographyScale } from '../design/typography';
+import { fontFaces, typographyScale } from '../design/typography';
 import { AccountHomeScreen } from '../features/account/screens/AccountHomeScreen';
 import { ChangePasswordScreen } from '../features/account/screens/ChangePasswordScreen';
 import { DevicesScreen } from '../features/account/screens/DevicesScreen';
@@ -29,11 +29,13 @@ import { ProfileScreen } from '../features/account/screens/ProfileScreen';
 import { SecurityEventsScreen } from '../features/account/screens/SecurityEventsScreen';
 import { SignInMethodsScreen } from '../features/account/screens/SignInMethodsScreen';
 import { TwoFactorScreen } from '../features/account/screens/TwoFactorScreen';
+import { AiAskScreen } from '../features/ai/screens/AiAskScreen';
 import { AiAssistantScreen } from '../features/ai/screens/AiAssistantScreen';
 import { AiTaskCreatorScreen } from '../features/ai/screens/AiTaskCreatorScreen';
 import { AnalyticsScreen } from '../features/analytics/screens/AnalyticsScreen';
 import { useApprovalDashboard } from '../features/approvals/hooks/useApprovals';
 import { ApprovalDetailScreen } from '../features/approvals/screens/ApprovalDetailScreen';
+import { ApprovalReportsScreen } from '../features/approvals/screens/ApprovalReportsScreen';
 import { ApprovalsInboxScreen } from '../features/approvals/screens/ApprovalsInboxScreen';
 import { registerApprovalSyncHandlers } from '../features/approvals/services/approvalOfflineService';
 import { registerAttendanceSyncHandlers } from '../features/attendance/attendanceOfflineService';
@@ -43,6 +45,7 @@ import { AttendancePolicyScreen } from '../features/attendance/screens/Attendanc
 import { AttendanceRequestsScreen } from '../features/attendance/screens/AttendanceRequestsScreen';
 import { TeamAttendanceScreen } from '../features/attendance/screens/TeamAttendanceScreen';
 import { parseAccountLink } from '../features/auth/accountFlows/logic';
+import { AutomationsScreen } from '../features/automations/screens/AutomationsScreen';
 import { BillingScreen } from '../features/billing/BillingScreen';
 import { ActivityFeedScreen } from '../features/daily/screens/ActivityFeedScreen';
 import { DashboardScreen } from '../features/daily/screens/DashboardScreen';
@@ -72,6 +75,16 @@ import { HrmsShiftsScreen } from '../features/hrms/screens/HrmsShiftsScreen';
 import { IdeaConvertScreen } from '../features/ideas/screens/IdeaConvertScreen';
 import { IdeaDetailScreen } from '../features/ideas/screens/IdeaDetailScreen';
 import { IdeasHomeScreen } from '../features/ideas/screens/IdeasHomeScreen';
+import { IntegrationsHubScreen } from '../features/integrations/IntegrationsHubScreen';
+import { registerInventorySyncHandlers } from '../features/inventory/offlineService';
+import { InventoryScanScreen } from '../features/inventory/screens/InventoryScanScreen';
+import { MaterialRequestScreen } from '../features/inventory/screens/MaterialRequestScreen';
+import { MyMaterialsScreen } from '../features/inventory/screens/MyMaterialsScreen';
+import { NewMaterialRequestScreen } from '../features/inventory/screens/NewMaterialRequestScreen';
+import { OfflineWorkScreen } from '../features/inventory/screens/OfflineWorkScreen';
+import { StockMovementsScreen } from '../features/inventory/screens/StockMovementsScreen';
+import { StockPostScreen } from '../features/inventory/screens/StockPostScreen';
+import { StockScreen } from '../features/inventory/screens/StockScreen';
 import { InvitationsScreen } from '../features/invitations/screens/InvitationsScreen';
 import { InviteCreateScreen } from '../features/invitations/screens/InviteCreateScreen';
 import { LeaveApplyScreen } from '../features/leave/screens/LeaveApplyScreen';
@@ -80,13 +93,16 @@ import { MyLeaveScreen } from '../features/leave/screens/MyLeaveScreen';
 import { MyTrackingScreen } from '../features/location-intel/screens/MyTrackingScreen';
 import { TeamLocationScreen } from '../features/location-intel/screens/TeamLocationScreen';
 import { useLocationTrackingHost } from '../features/location-intel/useLocationTracking';
+import { NotificationAnalyticsScreen } from '../features/notification-center/NotificationAnalyticsScreen';
 import { NotificationCommandCenterScreen } from '../features/notification-center/NotificationCommandCenterScreen';
+import { NotificationDeliveriesScreen } from '../features/notification-center/NotificationDeliveriesScreen';
 import { notificationTarget } from '../features/notifications/logic';
 import { notificationCenter } from '../features/notifications/notificationCenter';
 import { registerNotificationSyncHandlers } from '../features/notifications/notificationOfflineService';
 import { pushRegistration } from '../features/notifications/pushRegistration';
 import { InboxScreen } from '../features/notifications/screens/InboxScreen';
 import { NotificationSettingsScreen } from '../features/notifications/screens/NotificationSettingsScreen';
+import { OrganizationHubScreen } from '../features/organization/screens/OrganizationHubScreen';
 import { AddPeopleScreen } from '../features/people/screens/AddPeopleScreen';
 import { OrganizationInvitationsScreen } from '../features/people/screens/OrganizationInvitationsScreen';
 import { OrgChartScreen } from '../features/people/screens/OrgChartScreen';
@@ -171,7 +187,7 @@ export function useStackOptions(): NativeStackNavigationOptions {
   return {
     headerStyle: { backgroundColor: tokens.surface },
     headerTintColor: tokens.textPrimary,
-    headerTitleStyle: { fontFamily: fontFamilies.sansSemiBold, fontSize: typographyScale.headingSm.fontSize, color: tokens.textPrimary },
+    headerTitleStyle: { ...fontFaces.sansSemiBold, fontSize: typographyScale.headingSm.fontSize, color: tokens.textPrimary },
     // A hairline under the header only, never a drop shadow; back shows the arrow without the previous title.
     headerShadowVisible: false,
     headerBackTitleVisible: false,
@@ -192,6 +208,7 @@ function moduleScreens(): React.JSX.Element {
       </ModuleScreen>
       <ModuleScreen name="InviteCreate" component={InviteCreateScreen} options={{ title: 'Invite someone' }} />
       <ModuleScreen name="AiAssistant" component={AiAssistantScreen} options={{ title: 'AI Assistant' }} />
+      <ModuleScreen name="AiAsk" component={AiAskScreen} options={{ title: 'Ask about my work' }} />
       <ModuleScreen name="AiTaskCreator" component={AiTaskCreatorScreen} options={{ title: 'AI Task Creator' }} />
       <ModuleScreen name="TaskDetail" component={TaskDetailScreen} options={{ title: 'Task' }} />
       <ModuleScreen name="Analytics" component={AnalyticsScreen} options={{ title: 'Analytics' }} />
@@ -278,11 +295,25 @@ function MoreTabStack(): React.JSX.Element {
       <MoreStack.Screen name="AddPeople" component={AddPeopleScreen} options={{ title: 'Add people' }} />
       <MoreStack.Screen name="OrgChart" component={OrgChartScreen} options={{ title: 'Org chart' }} />
       <MoreStack.Screen name="OrganizationInvitations" component={OrganizationInvitationsScreen} options={{ title: 'Organization invitations' }} />
+      <MoreStack.Screen name="OrganizationHub" component={OrganizationHubScreen} options={{ title: 'Organization' }} />
+      <MoreStack.Screen name="Automations" component={AutomationsScreen} options={{ title: 'Automations' }} />
+      <MoreStack.Screen name="ApprovalReports" component={ApprovalReportsScreen} options={{ title: 'Approval reports' }} />
       <MoreStack.Screen name="WorkspaceRoles" component={WorkspaceRolesScreen} options={{ title: 'Roles' }} />
       <MoreStack.Screen name="WorkspaceModules" component={WorkspaceModulesScreen} options={{ title: 'Workspace settings' }} />
       <MoreStack.Screen name="AttendanceSettingsSummary" component={AttendanceSettingsSummaryScreen} options={{ title: 'Attendance settings' }} />
       <MoreStack.Screen name="Billing" component={BillingScreen} options={{ title: 'Billing & plan' }} />
       <MoreStack.Screen name="NotificationCommandCenter" component={NotificationCommandCenterScreen} options={{ title: 'Alerts & wallet' }} />
+      <MoreStack.Screen name="NotificationDeliveries" component={NotificationDeliveriesScreen} options={{ title: 'Delivery center' }} />
+      <MoreStack.Screen name="NotificationAnalytics" component={NotificationAnalyticsScreen} options={{ title: 'Notification analytics' }} />
+      <MoreStack.Screen name="InventoryScan" component={InventoryScanScreen} options={{ title: 'Scan' }} />
+      <MoreStack.Screen name="InventoryStock" component={StockScreen} options={{ title: 'Stock' }} />
+      <MoreStack.Screen name="InventoryStockPost" component={StockPostScreen} options={({ route }) => ({ title: route.params.kind === 'receive' ? 'Receive stock' : route.params.kind === 'issue' ? 'Issue stock' : 'Adjust stock' })} />
+      <MoreStack.Screen name="InventoryMovements" component={StockMovementsScreen} options={{ title: 'Stock movements' }} />
+      <MoreStack.Screen name="IntegrationsHub" component={IntegrationsHubScreen} options={{ title: 'Integrations' }} />
+      <MoreStack.Screen name="InventoryMyMaterials" component={MyMaterialsScreen} options={{ title: 'My materials' }} />
+      <MoreStack.Screen name="InventoryMaterialRequest" component={MaterialRequestScreen} options={({ route }) => ({ title: route.params.reference ?? 'Material request' })} />
+      <MoreStack.Screen name="InventoryNewRequest" component={NewMaterialRequestScreen} options={{ title: 'Request materials' }} />
+      <MoreStack.Screen name="InventoryOfflineWork" component={OfflineWorkScreen} options={{ title: 'Offline work' }} />
       {moduleScreens()}
     </MoreStack.Navigator>
   );
@@ -456,6 +487,7 @@ export function TenantNavigator(): React.JSX.Element {
     registerLocationSyncHandlers();
     registerProjectSyncHandlers();
     registerNotificationSyncHandlers();
+    registerInventorySyncHandlers();
     offlineSyncEngine.configure({
       executor: async () => ({ outcome: 'failed', code: 'DECISION_NOT_SENT', message: 'Decisions are no longer sent from the queue. Open the request and decide again.' }),
       revalidator: async s => {
@@ -477,6 +509,7 @@ export function TenantNavigator(): React.JSX.Element {
           'milestone.status': 'projects.update',
           'location.reading': 'tasks.location',
           'attendance.punch': 'attendance.checkIn',
+          'inventory.command': 'inventory.materials',
         };
         const reqCap = capMap[kind];
         if (reqCap == null) {
@@ -602,7 +635,7 @@ export function TenantNavigator(): React.JSX.Element {
             shadowOpacity: 0,
           },
           tabBarItemStyle: { paddingVertical: 0 },
-          tabBarLabelStyle: { fontFamily: fontFamilies.sansMedium, fontSize: typographyScale.caption.fontSize, lineHeight: 14, marginTop: 2 },
+          tabBarLabelStyle: { ...fontFaces.sansMedium, fontSize: typographyScale.caption.fontSize, lineHeight: 14, marginTop: 2 },
           ...(def != null ? { tabBarIcon: tabIconRenderer(def.glyph) } : {}),
         };
       }}
@@ -610,7 +643,7 @@ export function TenantNavigator(): React.JSX.Element {
       {tabs.map(t => (
         <Tabs.Screen key={t.name} name={t.name} component={t.component} options={
           t.name === 'ApprovalsTab' && awaiting > 0
-            ? { title: t.title, tabBarBadge: awaiting > 99 ? '99+' : awaiting, tabBarAccessibilityLabel: `${t.title}, ${awaiting} awaiting your decision`, tabBarBadgeStyle: { backgroundColor: tokens.dangerFill, color: tokens.textOnBrand, fontSize: typographyScale.caption.fontSize, fontFamily: fontFamilies.sansMedium } }
+            ? { title: t.title, tabBarBadge: awaiting > 99 ? '99+' : awaiting, tabBarAccessibilityLabel: `${t.title}, ${awaiting} awaiting your decision`, tabBarBadgeStyle: { backgroundColor: tokens.dangerFill, color: tokens.textOnBrand, fontSize: typographyScale.caption.fontSize, ...fontFaces.sansMedium } }
             : { title: t.title, tabBarAccessibilityLabel: t.title }
         } />
       ))}

@@ -326,9 +326,13 @@ export class DatabaseRegistryService {
     };
   }
 
-  /** TLS verification needs the hostname; otherwise connect to the address that was checked. */
-  private connectHost(r: Resolved, pinned: string): string {
-    return r.sslMode === 'VERIFY_FULL' ? r.host : pinned;
+  /**
+   * Always connect TCP to the address checked by validateDatabaseHost (prevents DNS rebinding TOCTOU).
+   * For VERIFY_FULL with DNS hostnames, DatabaseConnectionManagerService tunnels TLS over the pinned IP
+   * while verifying the server certificate against `target.host`.
+   */
+  private connectHost(_r: Resolved, pinned: string): string {
+    return pinned;
   }
 
   /**

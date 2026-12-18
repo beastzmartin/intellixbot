@@ -33,7 +33,10 @@ export function LockedScreen(): React.JSX.Element {
     setErrorMessage(null);
     const result = await biometricLock.unlock('Unlock to continue');
 
-    if (result.success) {return;}
+    if (result.success) {
+      await sessionManager.completeBiometricUnlock(result.credential);
+      return;
+    }
 
     if (result.reason === 'invalidated') {
       await sessionManager.endSession({revokeServer: false});

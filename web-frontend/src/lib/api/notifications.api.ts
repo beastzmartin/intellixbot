@@ -306,6 +306,27 @@ export const notificationsApi = {
 
   removeDevice: (id: string) =>
     apiClient<{ removed: boolean }>(`/notifications/devices/${id}`, { method: 'DELETE' }),
+  listPushSubscriptions: () =>
+    apiClient<Array<{ id: string; userId: string; endpoint: string; platform: string; createdAt?: string; updatedAt?: string }>>(
+      '/push/subscriptions',
+    ),
+  registerPushSubscription: (payload: {
+    endpoint: string;
+    auth: string;
+    p256dh: string;
+    platform?: 'WEB' | 'ANDROID' | 'IOS';
+  }) =>
+    apiClient<{ id: string; userId: string; endpoint: string; platform: string }>(
+      '/push/subscriptions',
+      {
+        method: 'POST',
+        body: JSON.stringify({ platform: 'WEB', ...payload }),
+      },
+    ),
+  deletePushSubscription: (id: string) =>
+    apiClient<{ success?: boolean; deleted?: boolean }>(`/push/subscriptions/${id}`, {
+      method: 'DELETE',
+    }),
 };
 
 // =========================================================================

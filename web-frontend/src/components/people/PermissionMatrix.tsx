@@ -29,10 +29,15 @@ export function PermissionMatrix({
 }) {
   const [q, setQ] = useState('');
   const [changedOnly, setChangedOnly] = useState(false);
+  const query = q.trim().toLowerCase();
   const rows = useMemo(() => buildMatrix(keys), [keys]);
   const shown = rows.filter(
     (r) =>
-      r.label.toLowerCase().includes(q.trim().toLowerCase()) &&
+      (!query ||
+        r.label.toLowerCase().includes(query) ||
+        Object.values(r.cells).some((cellKeys) =>
+          (cellKeys || []).some((k) => k.toLowerCase().includes(query)),
+        )) &&
       (!changedOnly || Object.values(r.cells).some((k) => cellValue(k || [], value) !== '')),
   );
   return (
@@ -43,12 +48,12 @@ export function PermissionMatrix({
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Find a module"
-            aria-label="Find a module"
+            placeholder="Find a module or permission key"
+            aria-label="Find a module or permission key"
             className="w-full min-w-0 bg-transparent text-sm outline-none"
           />
         </div>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm text-foreground">
           <input
             type="checkbox"
             checked={changedOnly}
@@ -62,9 +67,9 @@ export function PermissionMatrix({
         <table className="w-full border-separate border-spacing-0 text-left text-xs">
           <thead>
             <tr>
-              <th className="sticky left-0 top-0 z-20 border-b border-border bg-muted px-3 py-2 font-semibold">Module</th>
+              <th className="sticky left-0 top-0 z-20 border-b border-border bg-muted px-3 py-2 font-semibold text-foreground">Module</th>
               {MATRIX_ACTIONS.map((a) => (
-                <th key={a} className="sticky top-0 z-10 border-b border-border bg-muted px-2 py-2 font-semibold">
+                <th key={a} className="sticky top-0 z-10 border-b border-border bg-muted px-2 py-2 font-semibold text-foreground">
                   {a}
                 </th>
               ))}
@@ -75,7 +80,7 @@ export function PermissionMatrix({
               <tr key={r.module}>
                 <th
                   scope="row"
-                  className="sticky left-0 z-10 whitespace-nowrap border-b border-border bg-surface px-3 py-1.5 font-medium"
+                  className="sticky left-0 z-10 whitespace-nowrap border-b border-border bg-surface px-3 py-1.5 font-medium text-foreground"
                 >
                   {r.label}
                 </th>
@@ -93,7 +98,11 @@ export function PermissionMatrix({
                     <td key={a} className="border-b border-border px-1 py-1">
                       <select
                         aria-label={`${r.label}: ${a}`}
-                        title={cell.join(', ')}
+                        title={
+                          grantable
+                            ? `${cell.join(', ')} (following role or override)`
+                            : `${cell.join(', ')} (delegation ceiling: only withholding / role default available)`
+                        }
                         value={v}
                         disabled={readOnly}
                         onChange={(e) => onChange(setCell(cell, e.target.value, value))}
@@ -102,11 +111,11 @@ export function PermissionMatrix({
                           v === ''
                             ? 'border-transparent bg-transparent text-muted-foreground hover:border-border'
                             : v === 'NO_ACCESS'
-                              ? 'border-destructive/40 bg-destructive/10 font-medium text-destructive'
+                              ? 'border-destructive/40 bg-destructive/15 font-medium text-destructive-ink'
                               : 'border-primary/40 bg-primary/10 font-medium text-primary',
                         )}
                       >
-                        <option value="">{roleValue(cell, role)} (role)</option>
+                        <option value="">{roleValue(cell, role)} (inherited)</option>
                         {v === 'MIXED' && <option value="MIXED">Mixed</option>}
                         {grantable &&
                           SCOPES.map((s) => (
@@ -114,7 +123,7 @@ export function PermissionMatrix({
                               {SCOPE_LABELS[s]}
                             </option>
                           ))}
-                        <option value="NO_ACCESS">No access</option>
+                        <option value="NO_ACCESS">No access (deny)</option>
                       </select>
                     </td>
                   );

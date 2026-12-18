@@ -1,5 +1,5 @@
 import {useNavigation} from '@react-navigation/native';
-import React, {useEffect, useMemo, useRef, useSyncExternalStore} from 'react';
+import React, {useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {AccessibilityInfo, findNodeHandle, Pressable, ScrollView, StyleSheet, useWindowDimensions, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
@@ -15,6 +15,8 @@ import {openTarget} from '../../../navigation/openTarget';
 import {notificationCenter} from '../../notifications/notificationCenter';
 import {consumeHeaderFocus} from '../focus';
 import {isModuleAvailableForScope, useScope, useShellState, workspaceContext, type AppModule, type ConfirmedScope} from '../index';
+
+import {QuickCreateSheet, useQuickCreateActions} from './QuickCreateSheet';
 
 export function scopeKindLabel(scope: {isPersonal: boolean; organizationName: string | null}): string {
   if (scope.isPersonal) {
@@ -99,8 +101,8 @@ export function WorkspaceHeaderTitle(): React.JSX.Element {
 }
 
 /**
- * Global utility cluster on every root tab header: Search, Notification Bell
- * with live unread count, and Account Avatar pill.
+ * Global utility cluster on every root tab header: Create (only when this person may create
+ * something here), Search, Notification Bell with live unread count, and Account Avatar pill.
  */
 export function TenantHeaderActions(): React.JSX.Element {
   const scope = useScope();
@@ -111,9 +113,15 @@ export function TenantHeaderActions(): React.JSX.Element {
   const unread = useSyncExternalStore(l => notificationCenter.subscribe(l), notificationCenter.getState);
   const unreadCount = unread.byWorkspace[scope.workspaceId] ?? 0;
   const displayName = state.phase === 'ready' ? state.snapshot.displayName : null;
+  const canCreateAnything = useQuickCreateActions().length > 0;
+  const [createOpen, setCreateOpen] = useState(false);
 
   return (
     <View style={styles.actionsRow}>
+      {canCreateAnything && (
+        <IconButton icon="plus" label="Create" onPress={() => setCreateOpen(true)} />
+      )}
+      {canCreateAnything && <QuickCreateSheet visible={createOpen} onClose={() => setCreateOpen(false)} />}
       {canSearch && (
         <IconButton
           icon="search"

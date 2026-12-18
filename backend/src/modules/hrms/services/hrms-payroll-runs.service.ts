@@ -30,13 +30,28 @@ import {
   toMoneyString,
 } from '../domain/payroll-calculator';
 import {
+  MAX_PAYSLIP_NUMBER_ATTEMPTS,
+  buildCandidatePayslipNumber,
+  classifyPayslipUniqueConstraintError,
+} from '../domain/payroll-payslip-identity';
+import {
+  assertPayrollMakerCheckerIndependence,
+  assertRetroReviewPayloadMatches,
+  computeRetroReviewPayloadHash,
+  deterministicPayrollEventId,
+} from '../domain/payroll-maker-checker';
+import {
   AddPayrollAdjustmentDto,
   BulkUpsertPayrollInputsDto,
   CreatePayrollRunDto,
+  CreateRetroAdjustmentDto,
+  DecidePayrollReversalDto,
+  DecideRetroAdjustmentDto,
   PayrollRunActionDto,
   ReconcileDisbursementsDto,
   ResolvePayrollExceptionDto,
   ReversePayrollRunDto,
+  UpdatePendingRetroAdjustmentDto,
 } from '../dto/hrms-payroll.dto';
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
@@ -104,8 +119,128 @@ export class HrmsPayrollRunsService {
     }
     const periodStart = startOverride ? new Date(startOverride) : new Date(Date.UTC(year, month - 1, 1));
     const periodEnd = endOverride ? new Date(endOverride) : new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
-    const calendarDays = Math.max(1, Math.round((periodEnd.getTime() - periodStart.getTime()) / 86_400_000) + 1);
+    const startDayMs = Date.UTC(periodStart.getUTCFullYear(), periodStart.getUTCMonth(), periodStart.getUTCDate());
+    const endDayMs = Date.UTC(periodEnd.getUTCFullYear(), periodEnd.getUTCMonth(), periodEnd.getUTCDate());
+    const calendarDays = Math.max(1, Math.floor((endDayMs - startDayMs) / 86_400_000) + 1);
     return { year, month, periodStart, periodEnd, calendarDays };
+  }
+
+  private async runInTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    if (typeof (this.prisma as any).$transaction === 'function') {
+      return this.prisma.$transaction(fn);
+    }
+    return fn(this.prisma as unknown as Prisma.TransactionClient);
+  }
+
+  private async acquireRunLock(tx: Prisma.TransactionClient, workspaceId: string, runId: string): Promise<void> {
+    if (typeof (tx as any).$executeRaw === 'function') {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_payroll_run:${workspaceId}`}), hashtext(${runId}))`;
+    }
+  }
+
+  private async acquirePeriodRunCreationLock(tx: Prisma.TransactionClient, workspaceId: string, periodKey: string): Promise<void> {
+    if (typeof (tx as any).$executeRaw === 'function') {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_payroll_period:${workspaceId}`}), hashtext(${periodKey}))`;
+    }
+  }
+
+  private async acquireLoanLock(tx: Prisma.TransactionClient, workspaceId: string, loanId: string): Promise<void> {
+    if (typeof (tx as any).$executeRaw === 'function') {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_loan:${workspaceId}`}), hashtext(${loanId}))`;
+    }
+  }
+
+  private async acquireRetroLock(tx: Prisma.TransactionClient, workspaceId: string, adjustmentId: string): Promise<void> {
+    if (typeof (tx as any).$executeRaw === 'function') {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_payroll_retro:${workspaceId}`}), hashtext(${adjustmentId}))`;
+    }
+  }
+
+  private async acquireSortedRunLocks(tx: Prisma.TransactionClient, workspaceId: string, runIds: string[]): Promise<void> {
+    const uniqueSorted = Array.from(new Set(runIds.filter(Boolean))).sort();
+    for (const id of uniqueSorted) {
+      await this.acquireRunLock(tx, workspaceId, id);
+    }
+  }
+
+  private async acquireSortedRetroLocks(
+    tx: Prisma.TransactionClient,
+    workspaceId: string,
+    adjustmentIds: string[],
+  ): Promise<void> {
+    const uniqueSorted = Array.from(new Set(adjustmentIds.filter(Boolean))).sort();
+    for (const id of uniqueSorted) {
+      await this.acquireRetroLock(tx, workspaceId, id);
+    }
+  }
+
+  private async recordOutboxInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      eventId: string;
+      workspaceId: string;
+      eventType: string;
+      aggregateType: string;
+      aggregateId: string;
+      actorId?: string | null;
+      data: Record<string, unknown>;
+    },
+  ): Promise<void> {
+    if (typeof (tx as any).outboxEvent?.createMany === 'function') {
+      const fullEvent = {
+        eventId: params.eventId,
+        eventType: params.eventType,
+        eventVersion: 1,
+        occurredAt: new Date().toISOString(),
+        organizationId: null,
+        workspaceId: params.workspaceId,
+        actorId: params.actorId || null,
+        resourceType: params.aggregateType,
+        resourceId: params.aggregateId,
+        resourceVersion: 1,
+        correlationId: params.eventId,
+        data: params.data,
+      };
+      await (tx as any).outboxEvent.createMany({
+        data: [
+          {
+            id: params.eventId,
+            workspaceId: params.workspaceId,
+            eventType: params.eventType,
+            eventVersion: 1,
+            aggregateType: params.aggregateType.toUpperCase(),
+            aggregateId: params.aggregateId,
+            aggregateVersion: 1,
+            payload: JSON.stringify(fullEvent),
+            status: 'PENDING',
+          },
+        ],
+        skipDuplicates: true,
+      });
+    }
+  }
+
+  private async lockAndReassertPayrollPermissionInTx(
+    tx: Prisma.TransactionClient,
+    actorId: string,
+    workspaceId: string,
+    permissions: PermissionKey[],
+    options: { write?: boolean; feature?: 'hrms_payroll' | 'hrms_expenses' | 'hrms_payslips' },
+  ) {
+    if (typeof (this.access as any).lockAndReassertPayrollAccess === 'function') {
+      return (this.access as any).lockAndReassertPayrollAccess(tx, actorId, workspaceId, permissions, options);
+    }
+    return this.access.assertPayrollAccess(actorId, workspaceId, permissions, options);
+  }
+
+  private deterministicFinalizedEventId(workspaceId: string, runId: string): string {
+    return deterministicPayrollEventId('hrms.payroll.finalized', workspaceId, runId);
+  }
+
+  private async resolveScopedEmployeeSet(actorId: string, workspaceId: string, scope: any): Promise<Set<string> | null> {
+    if (typeof this.access.resolveVisibleEmployeeIds !== 'function') return null;
+    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
+    return visibleIds !== null ? new Set(visibleIds) : null;
   }
 
   // ============================================================================
@@ -126,7 +261,7 @@ export class HrmsPayrollRunsService {
     );
 
     const showFigures = reveal === 'true';
-    const [settings, rules, recentRuns, pendingExpenses, activeLoans, activeCompCount, totalActiveEmployees, pendingArrears] =
+    const [settings, rules, recentRuns, pendingExpenses, activeLoansAgg, activeCompCount, totalActiveEmployees, pendingArrears] =
       await Promise.all([
         this.statutory.ensureSettings(workspaceId),
         this.prisma.hrmsStatutoryRuleSet.findMany({ where: { workspaceId, status: { in: ['DRAFT', 'VERIFIED'] } } }),
@@ -136,21 +271,32 @@ export class HrmsPayrollRunsService {
           take: 6,
         }),
         this.prisma.hrmsExpenseClaim.count({ where: { workspaceId, status: { in: ['PENDING_APPROVAL', 'APPROVED'] }, payrollRunId: null } }),
-        this.prisma.hrmsLoanAdvance.findMany({ where: { workspaceId, status: 'ACTIVE' }, select: { outstandingBalance: true } }),
+        this.prisma.hrmsLoanAdvance.aggregate({
+          where: { workspaceId, status: 'ACTIVE' },
+          _sum: { outstandingBalance: true },
+          _count: true,
+        }),
         this.prisma.hrmsEmployeeCompensation.count({ where: { workspaceId, status: 'ACTIVE' } }),
         this.prisma.employee.count({ where: { workspaceId, deletedAt: null, archivedAt: null, status: { in: ['ACTIVE', 'PROBATION', 'CONTRACTUAL', 'INTERNSHIP'] } } }),
         this.prisma.hrmsPayrollArrear.aggregate({ where: { workspaceId, status: 'PENDING_PAYOUT' }, _sum: { netArrearAmount: true }, _count: true }),
       ]);
 
     const readiness = this.statutory.evaluateStatutoryReadiness(settings, rules, new Date());
-    const latestRun = recentRuns[0] || null;
+    const latestRun =
+      recentRuns.find((r) => !(r.runType === 'REVERSAL' && r.status !== 'FINALIZED')) || recentRuns[0] || null;
     const curr = settings.currency || 'INR';
 
     let departmentBreakdown: Array<{ departmentId: string | null; departmentName: string; employeeCount: number; totalGross: string; totalNet: string; totalCtc: string }> = [];
     if (latestRun) {
       const items = await this.prisma.hrmsPayrollRunItem.findMany({
         where: { payrollRunId: latestRun.id },
-        include: { employee: { include: { department: { select: { id: true, name: true } } } } },
+        select: {
+          departmentId: true,
+          grossPay: true,
+          netPay: true,
+          ctcForPeriod: true,
+          employee: { select: { department: { select: { id: true, name: true } } } },
+        },
       });
       const deptMap = new Map<string, { id: string | null; name: string; count: number; gross: Prisma.Decimal; net: Prisma.Decimal; ctc: Prisma.Decimal }>();
       for (const it of items) {
@@ -176,7 +322,7 @@ export class HrmsPayrollRunsService {
         }));
     }
 
-    const totalLoanOutstanding = activeLoans.reduce((acc, l) => acc.plus(D(l.outstandingBalance)), D(0));
+    const totalLoanOutstanding = D(activeLoansAgg._sum?.outstandingBalance || 0);
 
     return {
       masked: !showFigures,
@@ -196,7 +342,7 @@ export class HrmsPayrollRunsService {
         configuredCompensations: activeCompCount,
         missingCompensationCount: Math.max(0, totalActiveEmployees - activeCompCount),
         pendingExpenseClaims: pendingExpenses,
-        activeLoansCount: activeLoans.length,
+        activeLoansCount: activeLoansAgg._count || 0,
         totalLoanOutstanding: showFigures ? toMoneyString(totalLoanOutstanding) : maskCurrency(curr),
         pendingArrearsCount: pendingArrears._count,
         pendingArrearsTotal: showFigures ? toMoneyString(pendingArrears._sum.netArrearAmount || 0) : maskCurrency(curr),
@@ -388,7 +534,7 @@ export class HrmsPayrollRunsService {
   }
 
   async getRunDetail(actorId: string, workspaceId: string, runId: string, reveal?: string) {
-    await this.access.assertPayrollAccess(
+    const auth = await this.access.assertPayrollAccess(
       actorId,
       workspaceId,
       [
@@ -417,7 +563,7 @@ export class HrmsPayrollRunsService {
               },
             },
             adjustments: { orderBy: { createdAt: 'asc' } },
-            payslip: { select: { id: true, payslipNumber: true, isPublished: true, snapshotHash: true } },
+            payslip: { select: { id: true, payslipNumber: true, isPublished: true, publishedAt: true, snapshotHash: true } },
           },
           orderBy: { employee: { fullName: 'asc' } },
         },
@@ -426,11 +572,13 @@ export class HrmsPayrollRunsService {
     });
     if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
 
+    const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, auth.scope);
+    const scopedItems = visibleSet ? run.items.filter((it) => visibleSet.has(it.employeeId)) : run.items;
     const showBreakdown = reveal === 'true';
 
     return {
       ...this.serializeRunSummary(run),
-      items: run.items.map((it) => ({
+      items: scopedItems.map((it) => ({
         ...it,
         calendarDays: it.calendarDays.toString(),
         workingDays: it.workingDays.toString(),
@@ -480,14 +628,34 @@ export class HrmsPayrollRunsService {
     const { periodStart, periodEnd } = this.parsePeriodRange(dto.periodKey, dto.periodStart, dto.periodEnd);
     const settings = await this.statutory.ensureSettings(workspaceId);
 
-    const run = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_payroll_run:${workspaceId}:${dto.periodKey}:${dto.legalEntityId || 'ALL'}`}))`;
+    const { run, reused } = await this.runInTransaction(async (tx) => {
+      await this.acquirePeriodRunCreationLock(tx, workspaceId, dto.periodKey);
 
       if (dto.idempotencyKey) {
         const existingByKey = await tx.hrmsPayrollRun.findUnique({
           where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey: dto.idempotencyKey } },
         });
-        if (existingByKey) return existingByKey;
+        if (existingByKey) return { run: existingByKey, reused: true };
+      }
+
+      if (dto.correctsRunId) {
+        const correctedRun = await tx.hrmsPayrollRun.findFirst({
+          where: { id: dto.correctsRunId, workspaceId },
+          select: { id: true, status: true, reversedByRunId: true, runType: true },
+        });
+        if (!correctedRun) {
+          throw new NotFoundException({
+            code: 'CORRECTED_RUN_NOT_FOUND',
+            message: 'Referenced payroll run to correct was not found in this workspace.',
+          });
+        }
+        if (runType === 'REGULAR' && (correctedRun.status !== 'REVERSED' || !correctedRun.reversedByRunId)) {
+          throw new ConflictException({
+            code: 'ORIGINAL_RUN_NOT_REVERSED',
+            message:
+              'A replacement regular payroll run can only be created after the original run reversal has been independently approved and completed.',
+          });
+        }
       }
 
       if (runType === 'REGULAR') {
@@ -512,11 +680,33 @@ export class HrmsPayrollRunsService {
         }
       }
 
-      const seqCount = await tx.hrmsPayrollRun.count({ where: { workspaceId, periodKey: dto.periodKey } });
+      const existingPeriodRuns = await tx.hrmsPayrollRun.findMany({
+        where: { workspaceId, periodKey: dto.periodKey },
+        select: { runNumber: true },
+      });
+      let maxSeq = existingPeriodRuns.length;
+      for (const existing of existingPeriodRuns) {
+        const m = /-(\d+)$/.exec(existing.runNumber);
+        if (m) {
+          const parsed = Number(m[1]);
+          if (Number.isFinite(parsed) && parsed > maxSeq) maxSeq = parsed;
+        }
+      }
       const prefix = runType === 'REGULAR' ? 'PR' : runType === 'OFF_CYCLE' ? 'OC' : runType === 'FULL_AND_FINAL' ? 'FNF' : 'COR';
-      const runNumber = `${prefix}-${dto.periodKey.replace('-', '')}-${String(seqCount + 1).padStart(2, '0')}`;
+      const periodCompact = dto.periodKey.replace('-', '');
+      let seq = maxSeq + 1;
+      let runNumber = `${prefix}-${periodCompact}-${String(seq).padStart(2, '0')}`;
+      for (let attempt = 0; attempt < 32; attempt++) {
+        const clash = await tx.hrmsPayrollRun.findUnique({
+          where: { workspaceId_runNumber: { workspaceId, runNumber } },
+          select: { id: true },
+        });
+        if (!clash) break;
+        seq += 1;
+        runNumber = `${prefix}-${periodCompact}-${String(seq).padStart(2, '0')}`;
+      }
 
-      return tx.hrmsPayrollRun.create({
+      const created = await tx.hrmsPayrollRun.create({
         data: {
           workspaceId,
           runNumber,
@@ -537,17 +727,24 @@ export class HrmsPayrollRunsService {
           notes: dto.notes?.trim() || null,
         },
       });
+      return { run: created, reused: false };
     });
 
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      category: 'PAYROLL',
-      action: 'PAYROLL_RUN_CREATED',
-      resourceType: 'HrmsPayrollRun',
-      resourceId: run.id,
-      summary: `Created ${run.runType} payroll run ${run.runNumber} for ${run.periodKey}`,
-    });
+    if (!reused) {
+      await this.audit.log({
+        workspaceId,
+        actorId,
+        category: 'PAYROLL',
+        action: 'PAYROLL_RUN_CREATED',
+        resourceType: 'HrmsPayrollRun',
+        resourceId: run.id,
+        summary: `Created ${run.runType} payroll run ${run.runNumber} for ${run.periodKey}`,
+      });
+    }
+
+    if (reused && ['APPROVED', 'LOCKED', 'FINALIZED', 'REVERSED', 'CANCELLED'].includes(run.status)) {
+      return this.getRunDetail(actorId, workspaceId, run.id, 'true');
+    }
 
     // Automatically run initial calculation so draft immediately populates items & exceptions
     return this.calculateRun(actorId, workspaceId, run.id, { employeeIds: dto.employeeIds });
@@ -572,7 +769,7 @@ export class HrmsPayrollRunsService {
 
     const run = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
     if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
-    if (['LOCKED', 'FINALIZED', 'REVERSED', 'CANCELLED'].includes(run.status)) {
+    if (['APPROVED', 'LOCKED', 'FINALIZED', 'REVERSED', 'CANCELLED'].includes(run.status)) {
       throw new ConflictException({
         code: 'PAYROLL_RUN_IMMUTABLE',
         message: `Payroll run ${run.runNumber} is ${run.status} and cannot be recalculated.`,
@@ -871,6 +1068,7 @@ export class HrmsPayrollRunsService {
         payrollRun: {
           status: 'FINALIZED',
           reversedByRunId: null,
+          runType: { not: 'REVERSAL' },
           periodKey: { gte: fyStartPeriod, lt: run.periodKey },
         },
       },
@@ -888,7 +1086,24 @@ export class HrmsPayrollRunsService {
     const inputByEmp = new Map(payrollInputs.map((i) => [i.employeeId, i]));
     const existingItemByEmp = new Map(existingItems.map((i) => [i.employeeId, i]));
 
-    const calculatedRun = await this.prisma.$transaction(async (tx) => {
+    const calculatedRun = await this.runInTransaction(async (tx) => {
+      await this.acquireRunLock(tx, workspaceId, run.id);
+      if (typeof tx.hrmsPayrollRun?.findUnique === 'function') {
+        const lockedRunState = await tx.hrmsPayrollRun.findUnique({
+          where: { id: run.id },
+          select: { id: true, workspaceId: true, runNumber: true, status: true },
+        });
+        if (!lockedRunState || lockedRunState.workspaceId !== workspaceId) {
+          throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+        }
+        if (['APPROVED', 'LOCKED', 'FINALIZED', 'REVERSED', 'CANCELLED'].includes(lockedRunState.status)) {
+          throw new ConflictException({
+            code: 'PAYROLL_RUN_IMMUTABLE',
+            message: `Payroll run ${lockedRunState.runNumber} is ${lockedRunState.status} and cannot be recalculated.`,
+          });
+        }
+      }
+
       let totalGross = D(0);
       let totalEarnings = D(0);
       let totalDeductions = D(0);
@@ -992,7 +1207,7 @@ export class HrmsPayrollRunsService {
         let nightOtMins = 0;
         let openEmpDiscrepancies = 0;
         let scheduledWorkingDaysEmp = 0;
-        let workedOnScheduledDaysEmp = 0;
+        let workedOnScheduledDaysEmp = D(0);
         let paidOffsAndHolidaysEmp = 0;
 
         const shiftsMapForAllowances = new Map<string, any>();
@@ -1067,21 +1282,23 @@ export class HrmsPayrollRunsService {
             }
             countedOtDates.add(attDk);
           }
-          const baseDayMins = a.shift?.minWorkMinutes || Number(settings.standardDailyHours || 8) * 60 || 480;
-          const pLeaveUnits = (a.paidLeaveMinutes || 0) > 0 ? Math.min(1, a.paidLeaveMinutes / baseDayMins) : 0;
-          if (pLeaveUnits > 0) {
-            paidLeaveDays = paidLeaveDays.plus(D(pLeaveUnits).toDecimalPlaces(2));
+          const baseDayMins = a.shift?.minWorkMinutes || D(settings.standardDailyHours || 8).times(60).toNumber() || 480;
+          const pLeaveUnitsDec =
+            (a.paidLeaveMinutes || 0) > 0
+              ? Decimal.min(D(1), D(a.paidLeaveMinutes).dividedBy(baseDayMins))
+              : D(0);
+          if (pLeaveUnitsDec.greaterThan(0)) {
+            paidLeaveDays = paidLeaveDays.plus(pLeaveUnitsDec);
           }
           const unitsDec = a.payableUnits != null ? D(a.payableUnits) : D(a.status === 'ABSENT' ? 0 : a.status === 'HALF_DAY' ? 0.5 : 1);
-          const units = unitsDec.toNumber();
           const isDayOff = Boolean(a.isHoliday || a.isWeeklyOff || a.status === 'HOLIDAY' || a.status === 'WEEKLY_OFF');
           if (isDayOff) {
             paidOffsAndHolidaysEmp += 1;
           } else {
             scheduledWorkingDaysEmp += 1;
-            workedOnScheduledDaysEmp += Math.max(0, units - pLeaveUnits);
+            workedOnScheduledDaysEmp = workedOnScheduledDaysEmp.plus(Decimal.max(D(0), unitsDec.minus(pLeaveUnitsDec)));
             if (unitsDec.lessThan(1)) {
-              lopDays = lopDays.plus(D(1).minus(unitsDec).toDecimalPlaces(2));
+              lopDays = lopDays.plus(D(1).minus(unitsDec));
             }
           }
           if (a.discrepancyStatus === 'OPEN') {
@@ -1121,8 +1338,8 @@ export class HrmsPayrollRunsService {
         let liveAllowanceExplanations = liveAllowanceResult.explanations;
 
         // Only fold in approved LeaveRequest days that do NOT already have a reconciled AttendanceRecord row (deduplicated per dateKey)
-        const fallbackLeaveWeightByDate = new Map<string, number>();
-          const stdDailyHrs = Math.max(1, Number(settings.standardDailyHours || 8));
+        const fallbackLeaveWeightByDate = new Map<string, Prisma.Decimal>();
+        const stdDailyHrs = Math.max(1, D(settings.standardDailyHours || 8).toNumber());
         for (const lr of empLeaves) {
           const isPaid = lr.leaveTypeConfig ? lr.leaveTypeConfig.isPaid : lr.leaveType !== 'UNPAID';
           const lStart = lr.startDate.toISOString().slice(0, 10);
@@ -1130,23 +1347,25 @@ export class HrmsPayrollRunsService {
           const boundedStart = lStart < periodStartKey ? periodStartKey : lStart;
           const boundedEnd = lEnd > periodEndKey ? periodEndKey : lEnd;
           const keys = eachDateKey(boundedStart, boundedEnd, 45);
-          const weightPerDay = resolveLeaveDurationUnits({
-            durationMode: lr.durationMode || 'FULL_DAY',
-            totalHours: (lr as any).totalHours,
-            startTime: lr.startTime,
-            endTime: lr.endTime,
-            standardDailyHours: stdDailyHrs,
-          });
+          const weightPerDay = D(
+            resolveLeaveDurationUnits({
+              durationMode: lr.durationMode || 'FULL_DAY',
+              totalHours: (lr as any).totalHours,
+              startTime: lr.startTime,
+              endTime: lr.endTime,
+              standardDailyHours: stdDailyHrs,
+            }),
+          );
 
           for (const dk of keys) {
             if (!attByDateKey.has(dk)) {
-              const already = fallbackLeaveWeightByDate.get(dk) || 0;
-              const remainingRoom = Math.max(0, 1 - already);
-              const appliedWeight = Math.min(remainingRoom, weightPerDay);
-              if (appliedWeight <= 0) continue;
-              fallbackLeaveWeightByDate.set(dk, already + appliedWeight);
-              if (isPaid) paidLeaveDays = paidLeaveDays.plus(D(appliedWeight));
-              else lopDays = lopDays.plus(D(appliedWeight));
+              const already = fallbackLeaveWeightByDate.get(dk) || D(0);
+              const remainingRoom = Decimal.max(D(0), D(1).minus(already));
+              const appliedWeight = Decimal.min(remainingRoom, weightPerDay);
+              if (appliedWeight.lessThanOrEqualTo(0)) continue;
+              fallbackLeaveWeightByDate.set(dk, already.plus(appliedWeight));
+              if (isPaid) paidLeaveDays = paidLeaveDays.plus(appliedWeight);
+              else lopDays = lopDays.plus(appliedWeight);
             }
           }
         }
@@ -1195,26 +1414,28 @@ export class HrmsPayrollRunsService {
               return s <= dk && e >= dk;
             });
             if (isOnDuty) {
-              workedOnScheduledDaysEmp += 1;
+              workedOnScheduledDaysEmp = workedOnScheduledDaysEmp.plus(1);
               continue;
             }
 
             if (!auth.state.features.attendanceModuleSubscribed) {
               // In HRMS-only mode without attendance tracking, future/present scheduled days count as worked unless leave/LOP input exists
-              const coveredByLeave = fallbackLeaveWeightByDate.get(dk) || 0;
-              workedOnScheduledDaysEmp += Math.max(0, 1 - coveredByLeave);
+              const coveredByLeave = fallbackLeaveWeightByDate.get(dk) || D(0);
+              workedOnScheduledDaysEmp = workedOnScheduledDaysEmp.plus(Decimal.max(D(0), D(1).minus(coveredByLeave)));
               continue;
             }
 
             if (dk > todayKey) {
-              workedOnScheduledDaysEmp += Math.max(0, 1 - (fallbackLeaveWeightByDate.get(dk) || 0));
+              workedOnScheduledDaysEmp = workedOnScheduledDaysEmp.plus(
+                Decimal.max(D(0), D(1).minus(fallbackLeaveWeightByDate.get(dk) || D(0))),
+              );
               continue;
             }
 
-            const coveredByLeave = fallbackLeaveWeightByDate.get(dk) || 0;
-            const unloggedPortion = Math.max(0, 1 - coveredByLeave);
-            if (unloggedPortion > 0) {
-              lopDays = lopDays.plus(D(unloggedPortion).toDecimalPlaces(2));
+            const coveredByLeave = fallbackLeaveWeightByDate.get(dk) || D(0);
+            const unloggedPortion = Decimal.max(D(0), D(1).minus(coveredByLeave));
+            if (unloggedPortion.greaterThan(0)) {
+              lopDays = lopDays.plus(unloggedPortion);
               unloggedWorkingDays += 1;
             }
           }
@@ -1272,10 +1493,10 @@ export class HrmsPayrollRunsService {
           activeDaysInPeriod,
           scheduledWorkingDays: scheduledWorkingDaysEmp || Number(settings.standardWorkingDays || 26),
           standardWorkingDays: Number(settings.standardWorkingDays || 26),
-          rawCalendarPayableDays: Math.max(0, activeDaysInPeriod - lopDays.toNumber()),
+          rawCalendarPayableDays: Decimal.max(D(0), D(activeDaysInPeriod).minus(lopDays)).toNumber(),
           rawLopDays: lopDays.toNumber(),
           lateDeductionDays: lateDedRes.lateDeductionDays,
-          workedOnScheduledDays: workedOnScheduledDaysEmp,
+          workedOnScheduledDays: workedOnScheduledDaysEmp.toNumber(),
           paidLeaveDays: paidLeaveDays.toNumber(),
           paidOffsAndHolidays: paidOffsAndHolidaysEmp,
         });
@@ -1407,17 +1628,17 @@ export class HrmsPayrollRunsService {
                 .plus(D(b.carriedForward))
                 .plus(D(b.adjusted))
                 .minus(D(b.used).plus(D(b.encashed)).plus(D(b.expired)));
-              const available = Math.max(0, availDec.toNumber());
-              const cap = pol && Number(pol.maxEncashmentDays || 0) > 0 ? Math.min(available, Number(pol.maxEncashmentDays)) : available;
-              return acc + cap;
-            }, 0);
-          if (encashableDays > 0) {
+              const available = Decimal.max(D(0), availDec);
+              const cap = pol && D(pol.maxEncashmentDays || 0).greaterThan(0) ? Decimal.min(available, D(pol.maxEncashmentDays)) : available;
+              return acc.plus(cap);
+            }, D(0));
+          if (encashableDays.greaterThan(0)) {
             const perDayDiv =
               settings.lopDayBasis === 'FIXED_30_DAYS'
                 ? D(30)
                 : D(settings.lopDayBasis === 'WORKING_DAYS' ? settings.standardWorkingDays || 26 : calendarDays || 30);
             const perDay = D(comp.monthlyGross).dividedBy(perDayDiv);
-            leaveEncashmentAmt = roundMoney(perDay.times(D(encashableDays)), (settings.roundingMode as any) || 'NEAREST_UNIT');
+            leaveEncashmentAmt = roundMoney(perDay.times(encashableDays), (settings.roundingMode as any) || 'NEAREST_UNIT');
           }
         }
 
@@ -1672,29 +1893,36 @@ export class HrmsPayrollRunsService {
       [PermissionKey.HRMS_PAYROLL_PREPARE],
       { write: true, feature: 'hrms_payroll' },
     );
-    const run = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
-    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
-    if (['LOCKED', 'FINALIZED', 'REVERSED', 'CANCELLED'].includes(run.status)) {
-      throw new ConflictException({ code: 'PAYROLL_RUN_IMMUTABLE', message: `Cannot add adjustments to a ${run.status} payroll run.` });
-    }
-    const item = await this.prisma.hrmsPayrollRunItem.findUnique({
-      where: { payrollRunId_employeeId: { payrollRunId: run.id, employeeId: dto.employeeId } },
-    });
-    if (!item) throw new NotFoundException({ code: 'PAYROLL_ITEM_NOT_FOUND', message: 'Employee is not part of this payroll run.' });
+    const { run, adj } = await this.runInTransaction(async (tx) => {
+      await this.acquireRunLock(tx, workspaceId, runId);
+      const lockedRun = await tx.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
+      if (!lockedRun) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+      if (['APPROVED', 'LOCKED', 'FINALIZED', 'REVERSED', 'CANCELLED'].includes(lockedRun.status)) {
+        throw new ConflictException({
+          code: 'PAYROLL_RUN_IMMUTABLE',
+          message: `Cannot add adjustments to a ${lockedRun.status} payroll run.`,
+        });
+      }
+      const item = await tx.hrmsPayrollRunItem.findUnique({
+        where: { payrollRunId_employeeId: { payrollRunId: lockedRun.id, employeeId: dto.employeeId } },
+      });
+      if (!item) throw new NotFoundException({ code: 'PAYROLL_ITEM_NOT_FOUND', message: 'Employee is not part of this payroll run.' });
 
-    const adj = await this.prisma.hrmsPayrollAdjustment.create({
-      data: {
-        workspaceId,
-        payrollRunId: run.id,
-        runItemId: item.id,
-        employeeId: dto.employeeId,
-        adjustmentType: dto.adjustmentType,
-        label: dto.label.trim(),
-        amount: roundMoney(D(dto.amount), 'TWO_DECIMALS'),
-        isTaxable: dto.isTaxable ?? true,
-        reason: dto.reason.trim(),
-        createdById: actorId,
-      },
+      const createdAdj = await tx.hrmsPayrollAdjustment.create({
+        data: {
+          workspaceId,
+          payrollRunId: lockedRun.id,
+          runItemId: item.id,
+          employeeId: dto.employeeId,
+          adjustmentType: dto.adjustmentType,
+          label: dto.label.trim(),
+          amount: roundMoney(D(dto.amount), 'TWO_DECIMALS'),
+          isTaxable: dto.isTaxable ?? true,
+          reason: dto.reason.trim(),
+          createdById: actorId,
+        },
+      });
+      return { run: lockedRun, adj: createdAdj };
     });
 
     await this.audit.log({
@@ -1718,26 +1946,32 @@ export class HrmsPayrollRunsService {
       [PermissionKey.HRMS_PAYROLL_PREPARE],
       { write: true, feature: 'hrms_payroll' },
     );
-    const item = await this.prisma.hrmsPayrollRunItem.findFirst({
-      where: { id: runItemId, payrollRunId: runId, workspaceId },
-      include: { payrollRun: true },
-    });
-    if (!item) throw new NotFoundException({ code: 'PAYROLL_ITEM_NOT_FOUND', message: 'Payroll item not found.' });
-    if (['LOCKED', 'FINALIZED'].includes(item.payrollRun.status)) {
-      throw new ConflictException({ code: 'PAYROLL_RUN_IMMUTABLE', message: 'Finalized or locked payroll run cannot be modified.' });
-    }
-    const exList = (item.exceptions as Array<{ severity: string; code: string; message: string }> | null) || [];
-    const hardErrors = exList.filter((e) => e.severity === 'ERROR');
-    if (hardErrors.length > 0) {
-      throw new BadRequestException({
-        code: 'HARD_EXCEPTION_MUST_BE_FIXED',
-        message: `Resolve hard payroll error(s) first: ${hardErrors.map((e) => e.code).join(', ')}`,
+    return this.runInTransaction(async (tx) => {
+      await this.acquireRunLock(tx, workspaceId, runId);
+      const item = await tx.hrmsPayrollRunItem.findFirst({
+        where: { id: runItemId, payrollRunId: runId, workspaceId },
+        include: { payrollRun: true },
       });
-    }
+      if (!item) throw new NotFoundException({ code: 'PAYROLL_ITEM_NOT_FOUND', message: 'Payroll item not found.' });
+      if (['APPROVED', 'LOCKED', 'FINALIZED', 'REVERSED', 'CANCELLED'].includes(item.payrollRun.status)) {
+        throw new ConflictException({
+          code: 'PAYROLL_RUN_IMMUTABLE',
+          message: `Cannot resolve exceptions on a ${item.payrollRun.status} payroll run.`,
+        });
+      }
+      const exList = (item.exceptions as Array<{ severity: string; code: string; message: string }> | null) || [];
+      const hardErrors = exList.filter((e) => e.severity === 'ERROR');
+      if (hardErrors.length > 0) {
+        throw new BadRequestException({
+          code: 'HARD_EXCEPTION_MUST_BE_FIXED',
+          message: `Resolve hard payroll error(s) first: ${hardErrors.map((e) => e.code).join(', ')}`,
+        });
+      }
 
-    return this.prisma.hrmsPayrollRunItem.update({
-      where: { id: item.id },
-      data: { exceptionResolved: true, exceptionResolutionNote: dto.note.trim() },
+      return tx.hrmsPayrollRunItem.update({
+        where: { id: item.id },
+        data: { exceptionResolved: true, exceptionResolutionNote: dto.note.trim() },
+      });
     });
   }
 
@@ -1802,13 +2036,24 @@ export class HrmsPayrollRunsService {
       }
     }
 
-    const updated = await this.prisma.hrmsPayrollRun.update({
-      where: { id: run.id },
-      data: {
-        status: 'PENDING_APPROVAL',
-        submittedAt: new Date(),
-        approvalRequestId,
-      },
+    const updated = await this.runInTransaction(async (tx) => {
+      await this.acquireRunLock(tx, workspaceId, run.id);
+      const current = await tx.hrmsPayrollRun.findFirst({ where: { id: run.id, workspaceId } });
+      if (!current) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+      if (!['DRAFT', 'CALCULATED'].includes(current.status)) {
+        throw new ConflictException({
+          code: 'INVALID_RUN_TRANSITION',
+          message: `Cannot submit payroll run in status ${current.status}.`,
+        });
+      }
+      return tx.hrmsPayrollRun.update({
+        where: { id: run.id },
+        data: {
+          status: 'PENDING_APPROVAL',
+          submittedAt: new Date(),
+          approvalRequestId,
+        },
+      });
     });
 
     await this.audit.log({
@@ -1826,51 +2071,98 @@ export class HrmsPayrollRunsService {
 
   /**
    * Authorized approval step enforcing separate HRMS_PAYROLL_APPROVE permission and maker-checker SoD.
+   * For REVERSAL runs, routes strictly through decideRunReversal so independent approval and atomic
+   * compensating posting cannot be bypassed.
    */
   async approveRun(actorId: string, workspaceId: string, runId: string, dto?: PayrollRunActionDto) {
-    const auth = await this.access.assertPayrollAccess(
+    await this.access.assertPayrollAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_PAYROLL_APPROVE],
       { write: true, feature: 'hrms_payroll' },
     );
-    const [run, settings] = await Promise.all([
-      this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } }),
-      this.statutory.ensureSettings(workspaceId),
-    ]);
-    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
-    if (run.status === 'APPROVED') return this.serializeRunSummary(run);
-    if (!['CALCULATED', 'PENDING_APPROVAL'].includes(run.status)) {
-      throw new ConflictException({ code: 'INVALID_RUN_TRANSITION', message: `Cannot approve payroll run in status ${run.status}.` });
+    const settings = await this.statutory.ensureSettings(workspaceId);
+    const preRun = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
+    if (!preRun) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+    if (preRun.runType === 'REVERSAL') {
+      return this.decideRunReversal(actorId, workspaceId, runId, {
+        decision: 'APPROVE',
+        note: dto?.comment,
+        idempotencyKey: dto?.idempotencyKey,
+      });
     }
-    if (settings.requireSeparateApprover && run.preparedById === actorId && !auth.isOwner) {
-      throw new ForbiddenException({
-        code: 'PAYROLL_MAKER_CHECKER_VIOLATION',
-        message: 'Separation of duties requires a different authorized approver than the payroll preparer.',
+    if (preRun.status === 'APPROVED') return this.serializeRunSummary(preRun);
+    if (!['CALCULATED', 'PENDING_APPROVAL'].includes(preRun.status)) {
+      throw new ConflictException({ code: 'INVALID_RUN_TRANSITION', message: `Cannot approve payroll run in status ${preRun.status}.` });
+    }
+    if (settings.requireSeparateApprover) {
+      assertPayrollMakerCheckerIndependence({
+        actorId,
+        initiatorIds: [preRun.preparedById],
+        operation: 'approveRun',
       });
     }
 
-    await this.statutory.resolveEffectiveStatutoryRules(workspaceId, run.periodEnd, true);
+    await this.statutory.resolveEffectiveStatutoryRules(workspaceId, preRun.periodEnd, true);
 
-    const updated = await this.prisma.hrmsPayrollRun.update({
-      where: { id: run.id },
-      data: {
-        status: 'APPROVED',
-        approvedById: actorId,
-        approvedAt: new Date(),
-        notes: dto?.comment ? `${run.notes ? `${run.notes}\n` : ''}Approval note: ${dto.comment}` : run.notes,
-      },
+    const { updated, alreadyApproved, auditedInTx } = await this.runInTransaction(async (tx) => {
+      await this.acquireRunLock(tx, workspaceId, runId);
+      await this.lockAndReassertPayrollPermissionInTx(tx, actorId, workspaceId, [PermissionKey.HRMS_PAYROLL_APPROVE], {
+        write: true,
+        feature: 'hrms_payroll',
+      });
+      const run = await tx.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
+      if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+      if (run.status === 'APPROVED') return { updated: run, alreadyApproved: true, auditedInTx: true };
+      if (!['CALCULATED', 'PENDING_APPROVAL'].includes(run.status)) {
+        throw new ConflictException({
+          code: 'INVALID_RUN_TRANSITION',
+          message: `Cannot approve payroll run in status ${run.status}.`,
+        });
+      }
+      if (settings.requireSeparateApprover) {
+        assertPayrollMakerCheckerIndependence({
+          actorId,
+          initiatorIds: [run.preparedById],
+          operation: 'approveRun',
+        });
+      }
+      const next = await tx.hrmsPayrollRun.update({
+        where: { id: run.id },
+        data: {
+          status: 'APPROVED',
+          approvedById: actorId,
+          approvedAt: new Date(),
+          notes: dto?.comment ? `${run.notes ? `${run.notes}\n` : ''}Approval note: ${dto.comment}` : run.notes,
+        },
+      });
+      let wroteAudit = false;
+      if (typeof (this.audit as any).logInTx === 'function') {
+        await this.audit.logInTx(tx, {
+          workspaceId,
+          actorId,
+          category: 'PAYROLL',
+          action: 'PAYROLL_RUN_APPROVED',
+          resourceType: 'HrmsPayrollRun',
+          resourceId: next.id,
+          summary: `Approved payroll run ${next.runNumber} (${next.periodKey})`,
+        });
+        wroteAudit = true;
+      }
+      return { updated: next, alreadyApproved: false, auditedInTx: wroteAudit };
     });
 
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      category: 'PAYROLL',
-      action: 'PAYROLL_RUN_APPROVED',
-      resourceType: 'HrmsPayrollRun',
-      resourceId: run.id,
-      summary: `Approved payroll run ${run.runNumber} (${run.periodKey})`,
-    });
+    if (!alreadyApproved && !auditedInTx) {
+      await this.audit.log({
+        workspaceId,
+        actorId,
+        category: 'PAYROLL',
+        action: 'PAYROLL_RUN_APPROVED',
+        resourceType: 'HrmsPayrollRun',
+        resourceId: updated.id,
+        summary: `Approved payroll run ${updated.runNumber} (${updated.periodKey})`,
+      });
+    }
 
     return this.serializeRunSummary(updated);
   }
@@ -1884,17 +2176,33 @@ export class HrmsPayrollRunsService {
     const run = await this.prisma.hrmsPayrollRun.findUnique({ where: { id: runId } });
     if (!run || run.status !== 'PENDING_APPROVAL') return run;
 
+    if (run.runType === 'REVERSAL') {
+      if (!actorId) {
+        throw new ForbiddenException({
+          code: 'PAYROLL_ACTOR_REQUIRED',
+          message: 'Independent authenticated reviewer is required to decide a payroll reversal.',
+        });
+      }
+      return this.decideRunReversal(actorId, run.workspaceId, run.id, {
+        decision: outcome === 'APPROVED' ? 'APPROVE' : 'REJECT',
+        note: comment || undefined,
+      });
+    }
+
     if (outcome === 'APPROVED') {
       const settings = await this.statutory.ensureSettings(run.workspaceId);
-      if (settings.requireSeparateApprover && actorId && run.preparedById === actorId) {
-        // Check if workspace owner
-        const ws = await this.prisma.workspace.findUnique({ where: { id: run.workspaceId }, select: { ownerId: true } });
-        if (ws?.ownerId !== actorId) {
+      if (settings.requireSeparateApprover) {
+        if (!actorId) {
           throw new ForbiddenException({
-            code: 'PAYROLL_MAKER_CHECKER_VIOLATION',
-            message: 'Payroll preparer cannot self-approve payroll run.',
+            code: 'PAYROLL_ACTOR_REQUIRED',
+            message: 'Independent authenticated reviewer is required to approve a payroll run.',
           });
         }
+        assertPayrollMakerCheckerIndependence({
+          actorId,
+          initiatorIds: [run.preparedById],
+          operation: 'reconcileApprovalOutcome',
+        });
       }
       return this.prisma.hrmsPayrollRun.update({
         where: { id: run.id },
@@ -1918,31 +2226,257 @@ export class HrmsPayrollRunsService {
       [PermissionKey.HRMS_PAYROLL_APPROVE],
       { write: true, feature: 'hrms_payroll' },
     );
-    const run = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
-    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
-    if (run.status === 'LOCKED') return this.serializeRunSummary(run);
-    if (run.status !== 'APPROVED') {
-      throw new ConflictException({ code: 'RUN_NOT_APPROVED', message: 'Payroll run must be APPROVED before locking.' });
+    const { updated, alreadyLocked } = await this.runInTransaction(async (tx) => {
+      await this.acquireRunLock(tx, workspaceId, runId);
+      const run = await tx.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
+      if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+      if (run.status === 'LOCKED') return { updated: run, alreadyLocked: true };
+      if (run.status !== 'APPROVED') {
+        throw new ConflictException({ code: 'RUN_NOT_APPROVED', message: 'Payroll run must be APPROVED before locking.' });
+      }
+      const locked = await tx.hrmsPayrollRun.update({
+        where: { id: run.id },
+        data: { status: 'LOCKED', lockedById: actorId, lockedAt: new Date() },
+      });
+      return { updated: locked, alreadyLocked: false };
+    });
+    if (!alreadyLocked) {
+      await this.audit.log({
+        workspaceId,
+        actorId,
+        category: 'PAYROLL',
+        action: 'PAYROLL_RUN_LOCKED',
+        resourceType: 'HrmsPayrollRun',
+        resourceId: updated.id,
+        summary: `Locked payroll run ${updated.runNumber} for finalization`,
+      });
     }
-    const updated = await this.prisma.hrmsPayrollRun.update({
-      where: { id: run.id },
-      data: { status: 'LOCKED', lockedById: actorId, lockedAt: new Date() },
-    });
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      category: 'PAYROLL',
-      action: 'PAYROLL_RUN_LOCKED',
-      resourceType: 'HrmsPayrollRun',
-      resourceId: run.id,
-      summary: `Locked payroll run ${run.runNumber} for finalization`,
-    });
     return this.serializeRunSummary(updated);
   }
 
   /**
+   * Resolves an existing payslip for the exact `(workspaceId, payrollRunId, employeeId)` issuance or
+   * allocates a deterministic, collision-free visible `payslipNumber` without ever reusing an
+   * unrelated run's payslip. Uses PostgreSQL SAVEPOINTs so P2002 races remain recoverable inside tx.
+   */
+  private async allocateAndCreatePayslipInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      workspaceId: string;
+      actorId: string;
+      run: {
+        id: string;
+        runNumber: string;
+        runType: string;
+        periodKey: string;
+        periodStart: Date;
+        periodEnd: Date;
+        payDate: Date | null;
+        currency: string;
+      };
+      item: any;
+      breakdown: Record<string, any>;
+      maskedAccount: string | null;
+      bankName: string | null;
+      workspace: { name: string | null; logoUrl: string | null } | null;
+      customBranding: Record<string, any>;
+      autoPublish: boolean;
+      finalizedAt: Date;
+      savepointIndex: number;
+    },
+  ): Promise<{ id: string; payslipNumber: string; snapshotHash: string; created: boolean }> {
+    const { workspaceId, actorId, run, item, breakdown, maskedAccount, bankName, workspace, customBranding, autoPublish, finalizedAt, savepointIndex } =
+      params;
+
+    const assertIssuanceMatches = (row: { payrollRunId: string; employeeId: string; runItemId: string }) => {
+      if (row.payrollRunId !== run.id || row.employeeId !== item.employeeId || row.runItemId !== item.id) {
+        throw new ConflictException({
+          code: 'PAYSLIP_ISSUANCE_INCONSISTENCY',
+          message: 'Existing payslip issuance conflicts with payroll run item identity. Manual reconciliation is required.',
+        });
+      }
+    };
+
+    const existing = await tx.hrmsPayslip.findFirst({
+      where: {
+        workspaceId,
+        OR: [
+          { runItemId: item.id },
+          { payrollRunId: run.id, employeeId: item.employeeId },
+        ],
+      },
+      select: { id: true, payslipNumber: true, snapshotHash: true, payrollRunId: true, employeeId: true, runItemId: true },
+    });
+    if (existing) {
+      assertIssuanceMatches(existing);
+      return { id: existing.id, payslipNumber: existing.payslipNumber, snapshotHash: existing.snapshotHash, created: false };
+    }
+
+    const canSavepoint = typeof (tx as any).$executeRawUnsafe === 'function';
+
+    for (let attempt = 0; attempt < MAX_PAYSLIP_NUMBER_ATTEMPTS; attempt++) {
+      const candidateNumber = buildCandidatePayslipNumber({
+        runNumber: run.runNumber,
+        employeeCode: item.employee.employeeCode,
+        runId: run.id,
+        attempt,
+      });
+
+      const occupied = await tx.hrmsPayslip.findUnique({
+        where: { workspaceId_payslipNumber: { workspaceId, payslipNumber: candidateNumber } },
+        select: { id: true, payslipNumber: true, snapshotHash: true, payrollRunId: true, employeeId: true, runItemId: true },
+      });
+      if (occupied) {
+        if (occupied.payrollRunId === run.id && occupied.employeeId === item.employeeId && occupied.runItemId === item.id) {
+          return { id: occupied.id, payslipNumber: occupied.payslipNumber, snapshotHash: occupied.snapshotHash, created: false };
+        }
+        // Visible payslipNumber belongs to a different legitimate issuance: NEVER reuse it.
+        continue;
+      }
+
+      const payslipId = crypto.randomUUID();
+      const snapshotPayload = {
+        payslipNumber: candidateNumber,
+        payrollRunId: run.id,
+        runNumber: run.runNumber,
+        runType: run.runType,
+        periodKey: run.periodKey,
+        periodStart: run.periodStart.toISOString(),
+        periodEnd: run.periodEnd.toISOString(),
+        payDate: run.payDate?.toISOString() || finalizedAt.toISOString(),
+        currency: run.currency,
+        branding: {
+          workspaceName: workspace?.name || 'Workspace',
+          logoUrl: workspace?.logoUrl || customBranding.logoUrl || null,
+          accentColor: customBranding.accentColor || '#18181b',
+          footerText: customBranding.footerText || 'System-generated confidential payslip.',
+          legalEntityName: item.employee.legalEntity?.name || workspace?.name || 'Workspace',
+          legalEntityAddress: item.employee.legalEntity?.address || null,
+          legalEntityTaxId: item.employee.legalEntity?.taxId || null,
+        },
+        employee: {
+          id: item.employee.id,
+          employeeCode: item.employee.employeeCode,
+          fullName: item.employee.fullName,
+          designation: item.employee.designationRef?.name || item.employee.designation || null,
+          department: item.employee.department?.name || null,
+          branch: item.employee.branch?.name || null,
+          joiningDate: item.employee.joiningDate?.toISOString() || null,
+          bankName,
+          maskedAccountNumber: maskedAccount,
+        },
+        attendance: {
+          calendarDays: item.calendarDays.toString(),
+          payableDays: item.payableDays.toString(),
+          lopDays: item.lopDays.toString(),
+          paidLeaveDays: item.paidLeaveDays.toString(),
+          overtimeHours: item.overtimeHours.toString(),
+        },
+        totals: {
+          basicPay: toMoneyString(item.basicPay),
+          grossPay: toMoneyString(item.grossPay),
+          totalEarnings: toMoneyString(item.totalEarnings),
+          pfEmployee: toMoneyString(item.pfEmployee),
+          pfEmployer: toMoneyString(item.pfEmployer),
+          esiEmployee: toMoneyString(item.esiEmployee),
+          esiEmployer: toMoneyString(item.esiEmployer),
+          ptDeduction: toMoneyString(item.ptDeduction),
+          tdsDeduction: toMoneyString(item.tdsDeduction),
+          otherDeductions: toMoneyString(item.otherDeductions),
+          loanRecovery: toMoneyString(item.loanRecovery),
+          reimbursements: toMoneyString(item.reimbursements),
+          arrearsAmount: toMoneyString(item.arrearsAmount),
+          leaveEncashmentAmount: toMoneyString(item.leaveEncashmentAmount),
+          totalDeductions: toMoneyString(item.totalDeductions),
+          employerContributions: toMoneyString(item.employerContributions),
+          netPay: toMoneyString(item.netPay),
+          ctcForPeriod: toMoneyString(item.ctcForPeriod),
+        },
+        earnings: breakdown.earnings || [],
+        deductions: breakdown.deductions || [],
+        employerContributions: breakdown.employerContributions || [],
+        reimbursements: breakdown.reimbursements || [],
+        taxSummary: breakdown.taxSummary || null,
+      };
+
+      const pHash = computeSnapshotHash(snapshotPayload);
+      const sealedSnap = this.sealPayroll(workspaceId, 'payslip', payslipId, snapshotPayload);
+
+      const spName = `sp_payslip_${savepointIndex}_${attempt}`;
+      if (canSavepoint) {
+        await (tx as any).$executeRawUnsafe(`SAVEPOINT ${spName}`);
+      }
+      try {
+        const created = await tx.hrmsPayslip.create({
+          data: {
+            id: payslipId,
+            workspaceId,
+            payrollRunId: run.id,
+            runItemId: item.id,
+            employeeId: item.employeeId,
+            payslipNumber: candidateNumber,
+            periodKey: run.periodKey,
+            periodStart: run.periodStart,
+            periodEnd: run.periodEnd,
+            payDate: run.payDate,
+            currency: run.currency,
+            grossPay: item.grossPay,
+            totalDeductions: item.totalDeductions,
+            netPay: item.netPay,
+            snapshotEncrypted: sealedSnap,
+            snapshotHash: pHash,
+            isPublished: autoPublish,
+            publishedAt: autoPublish ? finalizedAt : null,
+            publishedById: autoPublish ? actorId : null,
+          },
+          select: { id: true, payslipNumber: true, snapshotHash: true },
+        });
+        if (canSavepoint) {
+          await (tx as any).$executeRawUnsafe(`RELEASE SAVEPOINT ${spName}`);
+        }
+        return { id: created.id, payslipNumber: created.payslipNumber, snapshotHash: created.snapshotHash, created: true };
+      } catch (err) {
+        if (canSavepoint) {
+          await (tx as any).$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${spName}`);
+        }
+        const kind = classifyPayslipUniqueConstraintError(err);
+        if (kind === 'SAME_ISSUANCE') {
+          const recovered = await tx.hrmsPayslip.findFirst({
+            where: {
+              workspaceId,
+              OR: [
+                { runItemId: item.id },
+                { payrollRunId: run.id, employeeId: item.employeeId },
+              ],
+            },
+            select: { id: true, payslipNumber: true, snapshotHash: true, payrollRunId: true, employeeId: true, runItemId: true },
+          });
+          if (recovered) {
+            assertIssuanceMatches(recovered);
+            return { id: recovered.id, payslipNumber: recovered.payslipNumber, snapshotHash: recovered.snapshotHash, created: false };
+          }
+          throw new ConflictException({
+            code: 'PAYSLIP_ISSUANCE_CONFLICT',
+            message: 'Payslip issuance conflicted with an existing record for this payroll run.',
+          });
+        }
+        if (kind === 'VISIBLE_NUMBER_COLLISION') {
+          // Concurrent run claimed this visible number; retry with next deterministic candidate.
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw new ConflictException({
+      code: 'PAYSLIP_NUMBER_ALLOCATION_EXHAUSTED',
+      message: 'Unable to allocate a unique payslip number for this employee in this payroll run.',
+    });
+  }
+
+  /**
    * Idempotent finalization: locks all items as immutable, generates AES-256-GCM encrypted & SHA-256 signed payslip snapshots,
-   * marks consumed loan repayments DEDUCTED, expense claims REIMBURSED, and arrears APPLIED atomically in one transaction.
+   * marks consumed loan repayments DEDUCTED, expense claims REIMBURSED, and arrears/retro adjustments APPLIED atomically in one transaction.
    */
   async finalizeRun(actorId: string, workspaceId: string, runId: string) {
     await this.access.assertPayrollAccess(
@@ -1952,8 +2486,8 @@ export class HrmsPayrollRunsService {
       { write: true, feature: 'hrms_payroll' },
     );
 
-    const finalized = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_payroll_finalize:${runId}`}))`;
+    const outcome = await this.runInTransaction(async (tx) => {
+      await this.acquireRunLock(tx, workspaceId, runId);
 
       const run = await tx.hrmsPayrollRun.findFirst({
         where: { id: runId, workspaceId },
@@ -1969,15 +2503,41 @@ export class HrmsPayrollRunsService {
                 },
               },
             },
+            orderBy: { employeeId: 'asc' },
           },
         },
       });
       if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
-      if (run.status === 'FINALIZED') return run; // Idempotent replay
+      if (run.runType === 'REVERSAL') {
+        throw new ConflictException({
+          code: 'REVERSAL_RUN_CANNOT_FINALIZE',
+          message: 'Reversal runs cannot be finalized directly.',
+        });
+      }
+      if (run.status === 'FINALIZED') {
+        return { run, alreadyFinalized: true, auditedInTx: true }; // Strict idempotent replay: zero duplicate writes/events
+      }
       if (!['APPROVED', 'LOCKED'].includes(run.status)) {
         throw new ConflictException({
           code: 'INVALID_RUN_TRANSITION',
           message: `Payroll run must be APPROVED or LOCKED before finalization (current: ${run.status}).`,
+        });
+      }
+      if (run.items.length === 0) {
+        throw new BadRequestException({
+          code: 'EMPTY_PAYROLL_RUN',
+          message: 'Cannot finalize an empty payroll run.',
+        });
+      }
+
+      const hardErrors = run.items.flatMap((it) =>
+        (((it.exceptions as Array<{ severity: string; code: string }> | null) || []).filter((e) => e.severity === 'ERROR')),
+      );
+      if (hardErrors.length > 0) {
+        throw new BadRequestException({
+          code: 'UNRESOLVED_PAYROLL_ERRORS',
+          message: `${hardErrors.length} blocking payroll error(s) must be fixed before finalizing.`,
+          errors: hardErrors,
         });
       }
 
@@ -2025,160 +2585,145 @@ export class HrmsPayrollRunsService {
         customBranding = {};
       }
 
+      const finalizedAt = new Date();
       const itemHashes: Array<{ itemId: string; employeeId: string; netPay: string; hash: string }> = [];
 
-      for (const item of run.items) {
+      for (let idx = 0; idx < run.items.length; idx++) {
+        const item = run.items[idx];
         const breakdown = this.openPayrollJson<any>(workspaceId, 'run_item', item.id, item.breakdownEncrypted) || {};
         const bank = this.openBankDetails(workspaceId, item.employeeId, item.employee.bankDetailsEncrypted);
         const maskedAccount = bank?.accountNumber
           ? `••••${String(bank.accountNumber).slice(-4)}`
           : null;
 
-        const payslipId = crypto.randomUUID();
-        const payslipNumber = `PS-${run.periodKey.replace('-', '')}-${item.employee.employeeCode}`;
-
-        const snapshotPayload = {
-          payslipNumber,
-          runNumber: run.runNumber,
-          runType: run.runType,
-          periodKey: run.periodKey,
-          periodStart: run.periodStart.toISOString(),
-          periodEnd: run.periodEnd.toISOString(),
-          payDate: run.payDate?.toISOString() || new Date().toISOString(),
-          currency: run.currency,
-          branding: {
-            workspaceName: workspace?.name || 'Workspace',
-            logoUrl: workspace?.logoUrl || customBranding.logoUrl || null,
-            accentColor: customBranding.accentColor || '#18181b',
-            footerText: customBranding.footerText || 'System-generated confidential payslip.',
-            legalEntityName: item.employee.legalEntity?.name || workspace?.name || 'Workspace',
-            legalEntityAddress: item.employee.legalEntity?.address || null,
-            legalEntityTaxId: item.employee.legalEntity?.taxId || null,
-          },
-          employee: {
-            id: item.employee.id,
-            employeeCode: item.employee.employeeCode,
-            fullName: item.employee.fullName,
-            designation: item.employee.designationRef?.name || item.employee.designation || null,
-            department: item.employee.department?.name || null,
-            branch: item.employee.branch?.name || null,
-            joiningDate: item.employee.joiningDate?.toISOString() || null,
-            bankName: bank?.bankName || null,
-            maskedAccountNumber: maskedAccount,
-          },
-          attendance: {
-            calendarDays: item.calendarDays.toString(),
-            payableDays: item.payableDays.toString(),
-            lopDays: item.lopDays.toString(),
-            paidLeaveDays: item.paidLeaveDays.toString(),
-            overtimeHours: item.overtimeHours.toString(),
-          },
-          totals: {
-            basicPay: toMoneyString(item.basicPay),
-            grossPay: toMoneyString(item.grossPay),
-            totalEarnings: toMoneyString(item.totalEarnings),
-            pfEmployee: toMoneyString(item.pfEmployee),
-            pfEmployer: toMoneyString(item.pfEmployer),
-            esiEmployee: toMoneyString(item.esiEmployee),
-            esiEmployer: toMoneyString(item.esiEmployer),
-            ptDeduction: toMoneyString(item.ptDeduction),
-            tdsDeduction: toMoneyString(item.tdsDeduction),
-            otherDeductions: toMoneyString(item.otherDeductions),
-            loanRecovery: toMoneyString(item.loanRecovery),
-            reimbursements: toMoneyString(item.reimbursements),
-            arrearsAmount: toMoneyString(item.arrearsAmount),
-            leaveEncashmentAmount: toMoneyString(item.leaveEncashmentAmount),
-            totalDeductions: toMoneyString(item.totalDeductions),
-            employerContributions: toMoneyString(item.employerContributions),
-            netPay: toMoneyString(item.netPay),
-            ctcForPeriod: toMoneyString(item.ctcForPeriod),
-          },
-          earnings: breakdown.earnings || [],
-          deductions: breakdown.deductions || [],
-          employerContributions: breakdown.employerContributions || [],
-          reimbursements: breakdown.reimbursements || [],
-          taxSummary: breakdown.taxSummary || null,
-        };
-
-        const pHash = computeSnapshotHash(snapshotPayload);
-        const sealedSnap = this.sealPayroll(workspaceId, 'payslip', payslipId, snapshotPayload);
-
         await tx.hrmsPayrollRunItem.update({
           where: { id: item.id },
           data: { isImmutable: true },
         });
 
-        await tx.hrmsPayslip.upsert({
-          where: { runItemId: item.id },
-          create: {
-            id: payslipId,
-            workspaceId,
-            payrollRunId: run.id,
-            runItemId: item.id,
-            employeeId: item.employeeId,
-            payslipNumber,
-            periodKey: run.periodKey,
-            periodStart: run.periodStart,
-            periodEnd: run.periodEnd,
-            payDate: run.payDate,
-            currency: run.currency,
-            grossPay: item.grossPay,
-            totalDeductions: item.totalDeductions,
-            netPay: item.netPay,
-            snapshotEncrypted: sealedSnap,
-            snapshotHash: pHash,
-            isPublished: settings.autoPublishPayslipsOnFinalize,
-            publishedAt: settings.autoPublishPayslipsOnFinalize ? new Date() : null,
-            publishedById: settings.autoPublishPayslipsOnFinalize ? actorId : null,
-          },
-          update: {},
+        const issued = await this.allocateAndCreatePayslipInTx(tx, {
+          workspaceId,
+          actorId,
+          run,
+          item,
+          breakdown,
+          maskedAccount,
+          bankName: bank?.bankName || null,
+          workspace,
+          customBranding,
+          autoPublish: settings.autoPublishPayslipsOnFinalize,
+          finalizedAt,
+          savepointIndex: idx,
         });
 
-        // Mark consumed expense claims as REIMBURSED
-        const expIds: string[] = Array.isArray(breakdown.consumedExpenseClaimIds) ? breakdown.consumedExpenseClaimIds : [];
+        // Atomically mark consumed expense claims as REIMBURSED and verify ownership by this run
+        const expIds: string[] = Array.from(
+          new Set<string>(Array.isArray(breakdown.consumedExpenseClaimIds) ? breakdown.consumedExpenseClaimIds : []),
+        );
         if (expIds.length > 0) {
           await tx.hrmsExpenseClaim.updateMany({
             where: { id: { in: expIds }, workspaceId, status: 'APPROVED', payrollRunId: null },
-            data: { status: 'REIMBURSED', payrollRunId: run.id, reimbursedAt: new Date() },
+            data: { status: 'REIMBURSED', payrollRunId: run.id, reimbursedAt: finalizedAt },
           });
+          if (typeof tx.hrmsExpenseClaim?.count === 'function') {
+            const ownedCount = await tx.hrmsExpenseClaim.count({
+              where: { id: { in: expIds }, workspaceId, status: 'REIMBURSED', payrollRunId: run.id },
+            });
+            if (ownedCount !== expIds.length) {
+              throw new ConflictException({
+                code: 'PAYROLL_FINANCIAL_ITEMS_ALREADY_CONSUMED',
+                message:
+                  'One or more expense claims in this payroll run were already settled by another run. Recalculate this run before finalizing.',
+              });
+            }
+          }
         }
 
-        // Mark consumed arrears as APPLIED
-        const arrIds: string[] = Array.isArray(breakdown.consumedArrearIds) ? breakdown.consumedArrearIds : [];
+        // Atomically mark consumed arrears as APPLIED and verify ownership by this run
+        const arrIds: string[] = Array.from(
+          new Set<string>(Array.isArray(breakdown.consumedArrearIds) ? breakdown.consumedArrearIds : []),
+        );
         if (arrIds.length > 0) {
           await tx.hrmsPayrollArrear.updateMany({
-            where: { id: { in: arrIds }, workspaceId, status: 'PENDING_PAYOUT' },
+            where: { id: { in: arrIds }, workspaceId, status: 'PENDING_PAYOUT', appliedPayrollRunId: null },
             data: { status: 'APPLIED', appliedPayrollRunId: run.id },
           });
+          if (typeof tx.hrmsPayrollArrear?.count === 'function') {
+            const ownedCount = await tx.hrmsPayrollArrear.count({
+              where: { id: { in: arrIds }, workspaceId, status: 'APPLIED', appliedPayrollRunId: run.id },
+            });
+            if (ownedCount !== arrIds.length) {
+              throw new ConflictException({
+                code: 'PAYROLL_FINANCIAL_ITEMS_ALREADY_CONSUMED',
+                message:
+                  'One or more salary arrears in this payroll run were already applied by another run. Recalculate this run before finalizing.',
+              });
+            }
+          }
         }
 
-        // Mark consumed retro payroll adjustments as APPLIED
-        const retroIds: string[] = Array.isArray(breakdown.consumedRetroAdjustmentIds)
-          ? breakdown.consumedRetroAdjustmentIds
-          : [];
+        // Atomically mark consumed retro payroll adjustments as APPLIED and verify ownership by this run
+        const retroIds: string[] = Array.from(
+          new Set<string>(Array.isArray(breakdown.consumedRetroAdjustmentIds) ? breakdown.consumedRetroAdjustmentIds : []),
+        );
         if (retroIds.length > 0) {
           await tx.hrmsPayrollRetroAdjustment.updateMany({
             where: { id: { in: retroIds }, workspaceId, status: 'APPROVED', appliedRunId: null },
             data: { status: 'APPLIED', appliedRunId: run.id },
           });
+          if (typeof tx.hrmsPayrollRetroAdjustment?.count === 'function') {
+            const ownedCount = await tx.hrmsPayrollRetroAdjustment.count({
+              where: { id: { in: retroIds }, workspaceId, status: 'APPLIED', appliedRunId: run.id },
+            });
+            if (ownedCount !== retroIds.length) {
+              throw new ConflictException({
+                code: 'PAYROLL_FINANCIAL_ITEMS_ALREADY_CONSUMED',
+                message:
+                  'One or more retro adjustments in this payroll run were already applied by another run. Recalculate this run before finalizing.',
+              });
+            }
+          }
         }
 
-        // Settle consumed loan repayments & decrement outstanding loan balance
-        const repIds: string[] = Array.isArray(breakdown.consumedLoanRepaymentIds) ? breakdown.consumedLoanRepaymentIds : [];
+        // Atomically claim consumed loan repayments & decrement locked loan balances without double-deduction
+        const repIds: string[] = Array.from(
+          new Set<string>(Array.isArray(breakdown.consumedLoanRepaymentIds) ? breakdown.consumedLoanRepaymentIds : []),
+        ).sort();
         if (repIds.length > 0) {
           const reps = await tx.hrmsLoanRepayment.findMany({
-            where: { id: { in: repIds }, workspaceId, status: 'SCHEDULED' },
+            where: { id: { in: repIds }, workspaceId },
+            orderBy: { id: 'asc' },
           });
-          for (const rep of reps) {
-            await tx.hrmsLoanRepayment.update({
-              where: { id: rep.id },
+          const repById = new Map(reps.map((r) => [r.id, r]));
+          for (const repId of repIds) {
+            const rep = repById.get(repId);
+            if (!rep) {
+              throw new ConflictException({
+                code: 'PAYROLL_FINANCIAL_ITEMS_ALREADY_CONSUMED',
+                message: 'A scheduled loan repayment referenced by this run no longer exists. Recalculate before finalizing.',
+              });
+            }
+            // Already claimed by this exact run (idempotent recovery)
+            if (rep.status === 'DEDUCTED' && rep.payrollRunId === run.id) {
+              continue;
+            }
+            const claimed = await tx.hrmsLoanRepayment.updateMany({
+              where: { id: rep.id, workspaceId, status: 'SCHEDULED', payrollRunId: null },
               data: {
                 status: 'DEDUCTED',
                 deductedAmount: rep.scheduledAmount,
                 payrollRunId: run.id,
-                deductedAt: new Date(),
+                deductedAt: finalizedAt,
               },
             });
+            if (claimed.count !== 1) {
+              throw new ConflictException({
+                code: 'PAYROLL_FINANCIAL_ITEMS_ALREADY_CONSUMED',
+                message:
+                  'One or more loan repayments in this payroll run were already settled by another run. Recalculate this run before finalizing.',
+              });
+            }
+            await this.acquireLoanLock(tx, workspaceId, rep.loanId);
             const loan = await tx.hrmsLoanAdvance.findUnique({ where: { id: rep.loanId } });
             if (loan) {
               const newRecovered = D(loan.recoveredAmount).plus(D(rep.scheduledAmount)).toDecimalPlaces(2);
@@ -2195,7 +2740,7 @@ export class HrmsPayrollRunsService {
           }
         }
 
-        itemHashes.push({ itemId: item.id, employeeId: item.employeeId, netPay: toMoneyString(item.netPay), hash: pHash });
+        itemHashes.push({ itemId: item.id, employeeId: item.employeeId, netPay: toMoneyString(item.netPay), hash: issued.snapshotHash });
       }
 
       // Lock attendance records covered by this finalized payroll run so post-finalization edits emit retro adjustments instead of silently rewriting history
@@ -2210,56 +2755,85 @@ export class HrmsPayrollRunsService {
           },
           data: {
             payrollRunId: run.id,
-            payrollLockedAt: new Date(),
+            payrollLockedAt: finalizedAt,
           },
         });
       }
 
       const runHash = computeSnapshotHash({ runId: run.id, runNumber: run.runNumber, periodKey: run.periodKey, itemHashes });
 
-      return tx.hrmsPayrollRun.update({
+      const updatedRun = await tx.hrmsPayrollRun.update({
         where: { id: run.id },
         data: {
           status: 'FINALIZED',
           lockedById: run.lockedById || actorId,
-          lockedAt: run.lockedAt || new Date(),
+          lockedAt: run.lockedAt || finalizedAt,
           finalizedById: actorId,
-          finalizedAt: new Date(),
+          finalizedAt,
           snapshotHash: runHash,
         },
       });
-    });
 
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      category: 'PAYROLL',
-      action: 'PAYROLL_RUN_FINALIZED',
-      resourceType: 'HrmsPayrollRun',
-      resourceId: finalized.id,
-      summary: `Finalized immutable payroll run ${finalized.runNumber} (${finalized.employeeCount} employees, hash=${finalized.snapshotHash?.slice(0, 12)})`,
-    });
-
-    await this.outbox
-      ?.recordEvent({
-        eventType: 'hrms.payroll.finalized',
+      const auditInput = {
         workspaceId,
         actorId,
-        resourceType: 'hrms_payroll_run',
-        resourceId: finalized.id,
-        data: {
-          runId: finalized.id,
-          runNumber: finalized.runNumber,
-          periodKey: finalized.periodKey,
-          runType: finalized.runType,
-          employeeCount: finalized.employeeCount,
-          totalNetPay: toMoneyString(finalized.totalNetPay),
-          snapshotHash: finalized.snapshotHash,
-        },
-      })
-      ?.catch(() => null);
+        category: 'PAYROLL' as const,
+        action: 'PAYROLL_RUN_FINALIZED',
+        resourceType: 'HrmsPayrollRun',
+        resourceId: updatedRun.id,
+        summary: `Finalized immutable payroll run ${updatedRun.runNumber} (${updatedRun.employeeCount} employees, hash=${updatedRun.snapshotHash?.slice(0, 12)})`,
+      };
 
-    return this.serializeRunSummary(finalized);
+      let auditedInTx = false;
+      if (typeof (this.audit as any)?.logInTx === 'function' && typeof (tx as any).hrmsAuditLog?.create === 'function') {
+        await this.audit.logInTx(tx, auditInput);
+        auditedInTx = true;
+      }
+
+      if (this.outbox && typeof (tx as any).outboxEvent?.create === 'function') {
+        await this.outbox.recordEvent(
+          {
+            eventId: this.deterministicFinalizedEventId(workspaceId, updatedRun.id),
+            eventType: 'hrms.payroll.finalized',
+            workspaceId,
+            actorId,
+            resourceType: 'hrms_payroll_run',
+            resourceId: updatedRun.id,
+            data: {
+              runId: updatedRun.id,
+              runNumber: updatedRun.runNumber,
+              periodKey: updatedRun.periodKey,
+              runType: updatedRun.runType,
+              employeeCount: updatedRun.employeeCount,
+              totalNetPay: toMoneyString(updatedRun.totalNetPay),
+              snapshotHash: updatedRun.snapshotHash,
+            },
+          },
+          tx,
+        );
+      }
+
+      return { run: updatedRun, alreadyFinalized: false, auditedInTx };
+    });
+
+    if (!outcome.alreadyFinalized) {
+      const auditInput = {
+        workspaceId,
+        actorId,
+        category: 'PAYROLL' as const,
+        action: 'PAYROLL_RUN_FINALIZED',
+        resourceType: 'HrmsPayrollRun',
+        resourceId: outcome.run.id,
+        summary: `Finalized immutable payroll run ${outcome.run.runNumber} (${outcome.run.employeeCount} employees, hash=${outcome.run.snapshotHash?.slice(0, 12)})`,
+      };
+      if (outcome.auditedInTx && typeof (this.audit as any)?.logSecondary === 'function') {
+        await this.audit.logSecondary(auditInput);
+      } else if (!outcome.auditedInTx) {
+        await this.audit.log(auditInput);
+      }
+    }
+
+    return this.serializeRunSummary(outcome.run);
   }
 
   /**
@@ -2406,73 +2980,636 @@ export class HrmsPayrollRunsService {
   }
 
   async listRetroAdjustments(actorId: string, workspaceId: string, status?: string) {
-    await this.access.assertPayrollAccess(
+    const auth = await this.access.assertPayrollAccess(
       actorId,
       workspaceId,
-      [PermissionKey.HRMS_PAYROLL_VIEW, PermissionKey.HRMS_PAYROLL_PREPARE],
+      [PermissionKey.HRMS_PAYROLL_VIEW, PermissionKey.HRMS_PAYROLL_PREPARE, PermissionKey.HRMS_PAYROLL_APPROVE],
       { feature: 'hrms_payroll' },
     );
-    return this.prisma.hrmsPayrollRetroAdjustment.findMany({
+    const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, auth.scope);
+    if (visibleSet && visibleSet.size === 0) return [];
+    const rows = await this.prisma.hrmsPayrollRetroAdjustment.findMany({
       where: {
         workspaceId,
+        ...(visibleSet ? { employeeId: { in: Array.from(visibleSet) } } : {}),
         ...(status && status !== 'ALL' ? { status: status.toUpperCase() } : {}),
       },
       include: {
-        employee: { select: { id: true, employeeCode: true, fullName: true, department: { select: { name: true } } } },
+        employee: {
+          select: { id: true, userId: true, employeeCode: true, fullName: true, department: { select: { name: true } } },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
+    return rows.map((row) => ({
+      ...row,
+      reviewPayloadHash: computeRetroReviewPayloadHash(row),
+    }));
   }
 
+  /**
+   * Submits a new retro payroll adjustment strictly in PENDING_REVIEW state without posting
+   * any financial effect until an independent authorized checker approves it (PHX-025).
+   */
+  async createRetroAdjustment(actorId: string, workspaceId: string, dto: CreateRetroAdjustmentDto) {
+    const auth = await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_PREPARE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+
+    const cleanReason = (dto.reason || '').trim();
+    if (cleanReason.length < 3) {
+      throw new BadRequestException({ code: 'RETRO_REASON_REQUIRED', message: 'A clear reason (at least 3 characters) is required.' });
+    }
+    this.parsePeriodRange(dto.sourcePeriodKey);
+    this.parsePeriodRange(dto.targetPeriodKey);
+
+    const deltaPayableDays = D(dto.deltaPayableDays ?? 0).toDecimalPlaces(4);
+    const deltaLopDays = D(dto.deltaLopDays ?? 0).toDecimalPlaces(4);
+    const deltaOvertimeHours = D(dto.deltaOvertimeHours ?? 0).toDecimalPlaces(2);
+    const deltaAmount = D(dto.deltaAmount ?? 0).toDecimalPlaces(2);
+
+    if (
+      deltaPayableDays.isZero() &&
+      deltaLopDays.isZero() &&
+      deltaOvertimeHours.isZero() &&
+      deltaAmount.isZero()
+    ) {
+      throw new BadRequestException({
+        code: 'RETRO_ZERO_DELTA',
+        message: 'A retro adjustment must specify a non-zero monetary, payable-day, LOP, or overtime delta.',
+      });
+    }
+
+    const employee = await this.prisma.employee.findFirst({
+      where: { id: dto.employeeId, workspaceId, deletedAt: null },
+      select: { id: true, userId: true, employeeCode: true, fullName: true },
+    });
+    if (!employee) {
+      throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found in this workspace.' });
+    }
+    const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, auth.scope);
+    if (visibleSet && !visibleSet.has(employee.id)) {
+      throw new ForbiddenException({
+        code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+        message: 'This employee is outside your authorized payroll scope.',
+      });
+    }
+
+    if (dto.sourceRunId) {
+      const sourceRun = await this.prisma.hrmsPayrollRun.findFirst({
+        where: { id: dto.sourceRunId, workspaceId },
+        select: { id: true, status: true, runType: true },
+      });
+      if (!sourceRun) {
+        throw new NotFoundException({ code: 'SOURCE_PAYROLL_RUN_NOT_FOUND', message: 'Source payroll run not found.' });
+      }
+      if (sourceRun.runType === 'REVERSAL') {
+        throw new ConflictException({
+          code: 'INVALID_SOURCE_PAYROLL_RUN',
+          message: 'Cannot create a retro adjustment referencing a reversal run.',
+        });
+      }
+      if (!['FINALIZED', 'REVERSED'].includes(sourceRun.status)) {
+        throw new ConflictException({
+          code: 'SOURCE_RUN_NOT_FINALIZED',
+          message: 'Retro adjustments can only reference a finalized payroll run.',
+        });
+      }
+    }
+
+    const created = await this.runInTransaction(async (tx) => {
+      if (dto.idempotencyKey) {
+        const existing = await tx.hrmsPayrollRetroAdjustment.findUnique({
+          where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey: dto.idempotencyKey } },
+        });
+        if (existing) {
+          const samePayload =
+            existing.employeeId === employee.id &&
+            existing.targetPeriodKey === dto.targetPeriodKey &&
+            (existing.sourcePeriodKey || null) === dto.sourcePeriodKey &&
+            D(existing.deltaAmount).toDecimalPlaces(2).equals(deltaAmount) &&
+            D(existing.deltaPayableDays).toDecimalPlaces(4).equals(deltaPayableDays) &&
+            D(existing.deltaOvertimeHours).toDecimalPlaces(2).equals(deltaOvertimeHours);
+          if (!samePayload) {
+            throw new ConflictException({
+              code: 'IDEMPOTENCY_KEY_CONFLICT',
+              message: 'This idempotencyKey was already used for a different retro adjustment payload.',
+            });
+          }
+          return existing;
+        }
+      }
+
+      const row = await tx.hrmsPayrollRetroAdjustment.create({
+        data: {
+          workspaceId,
+          employeeId: employee.id,
+          sourceRunId: dto.sourceRunId || null,
+          sourcePeriodKey: dto.sourcePeriodKey,
+          targetPeriodKey: dto.targetPeriodKey,
+          idempotencyKey: dto.idempotencyKey || null,
+          deltaCategory: dto.deltaCategory || 'MANUAL_CORRECTION',
+          deltaPayableDays,
+          deltaLopDays,
+          deltaOvertimeHours,
+          deltaAmount,
+          reason: cleanReason,
+          status: 'PENDING_REVIEW',
+          createdById: actorId,
+          approvedById: null,
+          approvedAt: null,
+        },
+        include: {
+          employee: { select: { id: true, userId: true, employeeCode: true, fullName: true } },
+        },
+      });
+
+      await this.audit.logInTx(tx, {
+        workspaceId,
+        actorId,
+        category: 'PAYROLL',
+        action: 'RETRO_ADJUSTMENT_SUBMITTED',
+        resourceType: 'HrmsPayrollRetroAdjustment',
+        resourceId: row.id,
+        summary: `Submitted pending retro adjustment (${toMoneyString(deltaAmount)} amt, ${deltaPayableDays.toString()}d, ${deltaOvertimeHours.toString()}h OT) for ${employee.employeeCode} -> ${dto.targetPeriodKey}`,
+      });
+      await this.recordOutboxInTx(tx, {
+        eventId: deterministicPayrollEventId('hrms.payroll.retro_submitted', workspaceId, row.id),
+        workspaceId,
+        eventType: 'hrms.payroll.retro_submitted',
+        aggregateType: 'hrms_payroll_retro_adjustment',
+        aggregateId: row.id,
+        actorId,
+        data: {
+          status: row.status,
+          employeeId: row.employeeId,
+          targetPeriodKey: row.targetPeriodKey,
+          deltaAmount: toMoneyString(row.deltaAmount),
+        },
+      });
+
+      return row;
+    });
+
+    return {
+      ...created,
+      reviewPayloadHash: computeRetroReviewPayloadHash(created),
+    };
+  }
+
+  /**
+   * Edits a pending retro adjustment strictly before any terminal decision.
+   * Refuses modifications once approved, rejected, applied, cancelled, or reversed (RETRO-08 / CT-06).
+   */
+  async updatePendingRetroAdjustment(
+    actorId: string,
+    workspaceId: string,
+    adjustmentId: string,
+    dto: UpdatePendingRetroAdjustmentDto,
+  ) {
+    const auth = await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_PREPARE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+
+    const updated = await this.runInTransaction(async (tx) => {
+      await this.acquireRetroLock(tx, workspaceId, adjustmentId);
+      const current = await tx.hrmsPayrollRetroAdjustment.findFirst({
+        where: { id: adjustmentId, workspaceId },
+      });
+      if (!current) {
+        throw new NotFoundException({ code: 'RETRO_ADJUSTMENT_NOT_FOUND', message: 'Retro adjustment not found.' });
+      }
+      if (current.status !== 'PENDING_REVIEW') {
+        throw new ConflictException({
+          code: 'RETRO_ADJUSTMENT_IMMUTABLE',
+          message: `Cannot modify retro adjustment in status ${current.status}.`,
+        });
+      }
+      if (current.reversalOfId) {
+        throw new ConflictException({
+          code: 'RETRO_REVERSAL_IMMUTABLE',
+          message: 'Reversal request amounts are derived from the source adjustment and cannot be edited.',
+        });
+      }
+      const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, auth.scope);
+      if (visibleSet && !visibleSet.has(current.employeeId)) {
+        throw new ForbiddenException({
+          code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+          message: 'This employee is outside your authorized payroll scope.',
+        });
+      }
+
+      const nextPayable =
+        dto.deltaPayableDays !== undefined ? D(dto.deltaPayableDays).toDecimalPlaces(4) : D(current.deltaPayableDays);
+      const nextLop = dto.deltaLopDays !== undefined ? D(dto.deltaLopDays).toDecimalPlaces(4) : D(current.deltaLopDays);
+      const nextOt =
+        dto.deltaOvertimeHours !== undefined ? D(dto.deltaOvertimeHours).toDecimalPlaces(2) : D(current.deltaOvertimeHours);
+      const nextAmt = dto.deltaAmount !== undefined ? D(dto.deltaAmount).toDecimalPlaces(2) : D(current.deltaAmount);
+      const nextReason = dto.reason !== undefined ? dto.reason.trim() : current.reason;
+      if (nextReason.length < 3) {
+        throw new BadRequestException({ code: 'RETRO_REASON_REQUIRED', message: 'Reason must be at least 3 characters.' });
+      }
+      if (nextPayable.isZero() && nextLop.isZero() && nextOt.isZero() && nextAmt.isZero()) {
+        throw new BadRequestException({ code: 'RETRO_ZERO_DELTA', message: 'Retro adjustment delta cannot be all zero.' });
+      }
+
+      const saved = await tx.hrmsPayrollRetroAdjustment.update({
+        where: { id: current.id },
+        data: {
+          deltaPayableDays: nextPayable,
+          deltaLopDays: nextLop,
+          deltaOvertimeHours: nextOt,
+          deltaAmount: nextAmt,
+          reason: nextReason,
+          createdById: actorId,
+        },
+      });
+
+      await this.audit.logInTx(tx, {
+        workspaceId,
+        actorId,
+        category: 'PAYROLL',
+        action: 'RETRO_ADJUSTMENT_UPDATED',
+        resourceType: 'HrmsPayrollRetroAdjustment',
+        resourceId: saved.id,
+        summary: `Updated pending retro adjustment ${saved.id} (amount=${toMoneyString(nextAmt)}, days=${nextPayable.toString()})`,
+      });
+      return saved;
+    });
+
+    return {
+      ...updated,
+      reviewPayloadHash: computeRetroReviewPayloadHash(updated),
+    };
+  }
+
+  /**
+   * Cancels/withdraws a pending retro adjustment or pending retro reversal request before decision (CT-07).
+   */
+  async cancelPendingRetroAdjustment(actorId: string, workspaceId: string, adjustmentId: string, reason?: string) {
+    const auth = await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_PREPARE, PermissionKey.HRMS_PAYROLL_APPROVE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+
+    return this.runInTransaction(async (tx) => {
+      await this.acquireRetroLock(tx, workspaceId, adjustmentId);
+      const current = await tx.hrmsPayrollRetroAdjustment.findFirst({
+        where: { id: adjustmentId, workspaceId },
+      });
+      if (!current) {
+        throw new NotFoundException({ code: 'RETRO_ADJUSTMENT_NOT_FOUND', message: 'Retro adjustment not found.' });
+      }
+      const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, auth.scope);
+      if (visibleSet && !visibleSet.has(current.employeeId)) {
+        throw new ForbiddenException({
+          code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+          message: 'This employee is outside your authorized payroll scope.',
+        });
+      }
+      if (current.status === 'CANCELLED') return current;
+      if (current.status !== 'PENDING_REVIEW') {
+        throw new ConflictException({
+          code: 'RETRO_ALREADY_DECIDED',
+          message: `Cannot cancel retro adjustment because it is already ${current.status}.`,
+        });
+      }
+      const claim = await tx.hrmsPayrollRetroAdjustment.updateMany({
+        where: { id: current.id, workspaceId, status: 'PENDING_REVIEW' },
+        data: {
+          status: 'CANCELLED',
+          reason: reason?.trim() ? `${current.reason} | Cancelled: ${reason.trim()}` : current.reason,
+        },
+      });
+      if (claim.count !== 1) {
+        throw new ConflictException({
+          code: 'RETRO_ALREADY_DECIDED',
+          message: 'Retro adjustment state changed concurrently.',
+        });
+      }
+      const cancelled = await tx.hrmsPayrollRetroAdjustment.findUniqueOrThrow({ where: { id: current.id } });
+      await this.audit.logInTx(tx, {
+        workspaceId,
+        actorId,
+        category: 'PAYROLL',
+        action: 'RETRO_ADJUSTMENT_CANCELLED',
+        resourceType: 'HrmsPayrollRetroAdjustment',
+        resourceId: cancelled.id,
+        summary: `Cancelled pending retro adjustment ${cancelled.id}${reason?.trim() ? `: ${reason.trim()}` : ''}`,
+      });
+      return cancelled;
+    });
+  }
+
+  /**
+   * Independently approves or rejects a pending retro payroll adjustment OR pending retro reversal request.
+   * Enforces dedicated HRMS_PAYROLL_APPROVE permission, person-level maker-checker SoD (no role-switch or
+   * implicit owner bypass), affected-employee conflict-of-interest prohibition, employee scope, live
+   * authority locking, reviewed-payload binding, and atomic transactional state + audit + outbox writes (PHX-025).
+   */
   async decideRetroAdjustment(
     actorId: string,
     workspaceId: string,
     adjustmentId: string,
     decision: 'APPROVE' | 'REJECT',
     note?: string,
+    options?: Pick<
+      DecideRetroAdjustmentDto,
+      'expectedDeltaAmount' | 'expectedDeltaPayableDays' | 'expectedReviewHash' | 'idempotencyKey'
+    >,
   ) {
+    if (decision !== 'APPROVE' && decision !== 'REJECT') {
+      throw new BadRequestException({
+        code: 'INVALID_DECISION',
+        message: 'Decision must be either APPROVE or REJECT.',
+      });
+    }
+
     await this.access.assertPayrollAccess(
       actorId,
       workspaceId,
-      [PermissionKey.HRMS_PAYROLL_APPROVE, PermissionKey.HRMS_PAYROLL_PREPARE],
+      [PermissionKey.HRMS_PAYROLL_APPROVE],
       { write: true, feature: 'hrms_payroll' },
     );
-    const adj = await this.prisma.hrmsPayrollRetroAdjustment.findFirst({ where: { id: adjustmentId, workspaceId } });
-    if (!adj) throw new NotFoundException({ code: 'RETRO_ADJUSTMENT_NOT_FOUND', message: 'Retro adjustment not found.' });
-    if (adj.status !== 'PENDING_REVIEW') return adj;
-    const updated = await this.prisma.hrmsPayrollRetroAdjustment.update({
-      where: { id: adj.id },
-      data: {
-        status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
-        approvedById: actorId,
-        approvedAt: new Date(),
-        reason: note ? `${adj.reason} | Review: ${note}` : adj.reason,
-      },
+
+    const preAdj = await this.prisma.hrmsPayrollRetroAdjustment.findFirst({
+      where: { id: adjustmentId, workspaceId },
+      select: { id: true, reversalOfId: true },
     });
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      category: 'PAYROLL',
-      action: decision === 'APPROVE' ? 'RETRO_ADJUSTMENT_APPROVED' : 'RETRO_ADJUSTMENT_REJECTED',
-      resourceType: 'HrmsPayrollRetroAdjustment',
-      resourceId: adj.id,
-      summary: `${decision === 'APPROVE' ? 'Approved' : 'Rejected'} retro adjustment (${adj.deltaPayableDays} days, ${adj.deltaOvertimeHours} OT hrs) for ${adj.targetPeriodKey}`,
-    });
-    await this.outbox
-      ?.recordEvent({
-        eventType: 'hrms.payroll.retro_decided',
+    if (!preAdj) {
+      throw new NotFoundException({ code: 'RETRO_ADJUSTMENT_NOT_FOUND', message: 'Retro adjustment not found.' });
+    }
+
+    const result = await this.runInTransaction(async (tx) => {
+      await this.acquireSortedRetroLocks(
+        tx,
+        workspaceId,
+        preAdj.reversalOfId ? [preAdj.id, preAdj.reversalOfId] : [preAdj.id],
+      );
+
+      // Re-verify live membership, active status, and HRMS_PAYROLL_APPROVE permission under DB locks (CT-09)
+      const liveAuth = await this.lockAndReassertPayrollPermissionInTx(
+        tx,
+        actorId,
+        workspaceId,
+        [PermissionKey.HRMS_PAYROLL_APPROVE],
+        { write: true, feature: 'hrms_payroll' },
+      );
+
+      const adj = await tx.hrmsPayrollRetroAdjustment.findFirst({
+        where: { id: adjustmentId, workspaceId },
+        include: {
+          employee: { select: { id: true, userId: true, employeeCode: true, fullName: true } },
+        },
+      });
+      if (!adj) {
+        throw new NotFoundException({ code: 'RETRO_ADJUSTMENT_NOT_FOUND', message: 'Retro adjustment not found.' });
+      }
+
+      // Enforce reviewer employee scope strictly (SEC-03)
+      const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, liveAuth.scope);
+      if (visibleSet && !visibleSet.has(adj.employeeId)) {
+        throw new ForbiddenException({
+          code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+          message: 'This employee is outside your authorized payroll approval scope.',
+        });
+      }
+
+      // Enforce person-level separation of duties & affected-employee conflict of interest (PHX-025)
+      assertPayrollMakerCheckerIndependence({
+        actorId,
+        initiatorIds: [adj.createdById],
+        affectedEmployeeUserIds: [adj.employee?.userId],
+        operation: adj.reversalOfId ? 'decideRetroReversal' : 'decideRetroAdjustment',
+      });
+
+      // Terminal state protection & safe idempotent replay (RETRO-04, RETRO-05, CT-01, CT-02, CT-08)
+      const isAlreadyApproved = adj.status === 'APPROVED' || (Boolean(adj.reversalOfId) && adj.status === 'APPLIED');
+      if (isAlreadyApproved) {
+        if (decision === 'APPROVE') {
+          return adj;
+        }
+        throw new ConflictException({
+          code: 'RETRO_ALREADY_DECIDED',
+          message: 'This retro adjustment has already been approved and cannot be rejected.',
+        });
+      }
+      if (adj.status === 'REJECTED') {
+        if (decision === 'REJECT') {
+          return adj;
+        }
+        throw new ConflictException({
+          code: 'RETRO_ALREADY_DECIDED',
+          message: 'This retro adjustment has already been rejected and cannot be approved. Submit a new request instead.',
+        });
+      }
+      if (adj.status !== 'PENDING_REVIEW') {
+        throw new ConflictException({
+          code: 'RETRO_INVALID_STATE',
+          message: `Cannot decide retro adjustment in status ${adj.status}.`,
+        });
+      }
+
+      // Bind checker decision to reviewed financial payload (RETRO-08, CT-06)
+      assertRetroReviewPayloadMatches(adj, options);
+
+      const now = new Date();
+      const nextReason = note?.trim() ? `${adj.reason} | Review: ${note.trim()}` : adj.reason;
+
+      // Branch 1: Pending retro reversal request (linked to an APPROVED or APPLIED original adjustment)
+      if (adj.reversalOfId) {
+        if (decision === 'REJECT') {
+          const claim = await tx.hrmsPayrollRetroAdjustment.updateMany({
+            where: { id: adj.id, workspaceId, status: 'PENDING_REVIEW' },
+            data: {
+              status: 'REJECTED',
+              approvedById: actorId,
+              approvedAt: now,
+              reason: nextReason,
+            },
+          });
+          if (claim.count !== 1) {
+            throw new ConflictException({ code: 'RETRO_ALREADY_DECIDED', message: 'Retro reversal was decided concurrently.' });
+          }
+          const rejectedRev = await tx.hrmsPayrollRetroAdjustment.findUniqueOrThrow({ where: { id: adj.id } });
+          await this.audit.logInTx(tx, {
+            workspaceId,
+            actorId,
+            category: 'PAYROLL',
+            action: 'RETRO_ADJUSTMENT_REVERSAL_REJECTED',
+            resourceType: 'HrmsPayrollRetroAdjustment',
+            resourceId: adj.id,
+            summary: `Rejected retro reversal request ${adj.id} targeting ${adj.reversalOfId}${note?.trim() ? `: ${note.trim()}` : ''}`,
+          });
+          await this.recordOutboxInTx(tx, {
+            eventId: deterministicPayrollEventId('hrms.payroll.retro_decided', workspaceId, adj.id),
+            workspaceId,
+            eventType: 'hrms.payroll.retro_decided',
+            aggregateType: 'hrms_payroll_retro_adjustment',
+            aggregateId: adj.id,
+            actorId,
+            data: {
+              decision: 'REJECT',
+              status: rejectedRev.status,
+              reversalOfId: adj.reversalOfId,
+              employeeId: adj.employeeId,
+              targetPeriodKey: adj.targetPeriodKey,
+            },
+          });
+          return rejectedRev;
+        }
+
+        // Approve retro reversal atomically: prevent duplicate source reversal (REV-08 / CT-04)
+        const origAdj = await tx.hrmsPayrollRetroAdjustment.findFirst({
+          where: { id: adj.reversalOfId, workspaceId },
+        });
+        if (!origAdj) {
+          throw new NotFoundException({
+            code: 'SOURCE_RETRO_ADJUSTMENT_NOT_FOUND',
+            message: 'Original retro adjustment targeted by this reversal was not found.',
+          });
+        }
+        if (!['APPROVED', 'APPLIED'].includes(origAdj.status) || origAdj.reversedAt) {
+          throw new ConflictException({
+            code: 'RETRO_ALREADY_REVERSED',
+            message: 'Original retro adjustment has already been reversed or is no longer eligible for reversal.',
+          });
+        }
+
+        const origClaim = await tx.hrmsPayrollRetroAdjustment.updateMany({
+          where: {
+            id: origAdj.id,
+            workspaceId,
+            status: origAdj.status,
+            reversedAt: null,
+          },
+          data: {
+            status: 'REVERSED',
+            reversedAt: now,
+            reversedById: actorId,
+            reversalReason: adj.reason,
+          },
+        });
+        if (origClaim.count !== 1) {
+          throw new ConflictException({
+            code: 'RETRO_ALREADY_REVERSED',
+            message: 'Original retro adjustment was reversed concurrently by another approved request.',
+          });
+        }
+
+        // If original was APPLIED in a finalized run, the negative counter-entry becomes APPROVED
+        // for compensating recovery in the target period. If original was only APPROVED (never applied),
+        // marking original REVERSED cancels it directly and marks the reversal request APPLIED (settled)
+        // so future payroll calculation does not double-subtract an amount that was never paid.
+        const counterTargetStatus = origAdj.status === 'APPLIED' ? 'APPROVED' : 'APPLIED';
+        const revClaim = await tx.hrmsPayrollRetroAdjustment.updateMany({
+          where: { id: adj.id, workspaceId, status: 'PENDING_REVIEW' },
+          data: {
+            status: counterTargetStatus,
+            approvedById: actorId,
+            approvedAt: now,
+            reason: nextReason,
+          },
+        });
+        if (revClaim.count !== 1) {
+          throw new ConflictException({
+            code: 'RETRO_ALREADY_DECIDED',
+            message: 'Retro reversal request was decided concurrently.',
+          });
+        }
+
+        const approvedRev = await tx.hrmsPayrollRetroAdjustment.findUniqueOrThrow({ where: { id: adj.id } });
+        await this.audit.logInTx(tx, {
+          workspaceId,
+          actorId,
+          category: 'PAYROLL',
+          action: 'RETRO_ADJUSTMENT_REVERSAL_APPROVED',
+          resourceType: 'HrmsPayrollRetroAdjustment',
+          resourceId: adj.id,
+          summary: `Approved retro reversal ${adj.id} for original ${origAdj.id} (source was ${origAdj.status}; counter status=${counterTargetStatus})`,
+        });
+        await this.recordOutboxInTx(tx, {
+          eventId: deterministicPayrollEventId('hrms.payroll.retro_decided', workspaceId, adj.id),
+          workspaceId,
+          eventType: 'hrms.payroll.retro_decided',
+          aggregateType: 'hrms_payroll_retro_adjustment',
+          aggregateId: adj.id,
+          actorId,
+          data: {
+            decision: 'APPROVE',
+            status: approvedRev.status,
+            reversalOfId: origAdj.id,
+            originalPreviousStatus: origAdj.status,
+            employeeId: adj.employeeId,
+            targetPeriodKey: adj.targetPeriodKey,
+            deltaAmount: toMoneyString(adj.deltaAmount),
+          },
+        });
+        return approvedRev;
+      }
+
+      // Branch 2: Standard pending retro adjustment decision
+      const targetStatus = decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+      const claim = await tx.hrmsPayrollRetroAdjustment.updateMany({
+        where: { id: adj.id, workspaceId, status: 'PENDING_REVIEW' },
+        data: {
+          status: targetStatus,
+          approvedById: actorId,
+          approvedAt: now,
+          reason: nextReason,
+        },
+      });
+      if (claim.count !== 1) {
+        throw new ConflictException({
+          code: 'RETRO_ALREADY_DECIDED',
+          message: 'Retro adjustment was decided concurrently.',
+        });
+      }
+
+      const updated = await tx.hrmsPayrollRetroAdjustment.findUniqueOrThrow({ where: { id: adj.id } });
+      await this.audit.logInTx(tx, {
         workspaceId,
         actorId,
-        resourceType: 'hrms_payroll_retro_adjustment',
+        category: 'PAYROLL',
+        action: decision === 'APPROVE' ? 'RETRO_ADJUSTMENT_APPROVED' : 'RETRO_ADJUSTMENT_REJECTED',
+        resourceType: 'HrmsPayrollRetroAdjustment',
         resourceId: adj.id,
-        data: { decision, status: updated.status, employeeId: adj.employeeId, targetPeriodKey: adj.targetPeriodKey },
-      })
-      ?.catch(() => null);
-    return updated;
+        summary: `${decision === 'APPROVE' ? 'Approved' : 'Rejected'} retro adjustment (${toMoneyString(adj.deltaAmount)} amt, ${adj.deltaPayableDays} days, ${adj.deltaOvertimeHours} OT hrs) for ${adj.targetPeriodKey}`,
+      });
+      await this.recordOutboxInTx(tx, {
+        eventId: deterministicPayrollEventId('hrms.payroll.retro_decided', workspaceId, adj.id),
+        workspaceId,
+        eventType: 'hrms.payroll.retro_decided',
+        aggregateType: 'hrms_payroll_retro_adjustment',
+        aggregateId: adj.id,
+        actorId,
+        data: {
+          decision,
+          status: updated.status,
+          employeeId: adj.employeeId,
+          targetPeriodKey: adj.targetPeriodKey,
+          deltaAmount: toMoneyString(adj.deltaAmount),
+        },
+      });
+      return updated;
+    });
+
+    return {
+      ...result,
+      reviewPayloadHash: computeRetroReviewPayloadHash(result),
+    };
   }
 
   async previewRetroAdjustmentValuation(actorId: string, workspaceId: string, adjustmentId: string) {
-    await this.access.assertPayrollAccess(
+    const auth = await this.access.assertPayrollAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_PAYROLL_VIEW, PermissionKey.HRMS_PAYROLL_PREPARE, PermissionKey.HRMS_PAYROLL_APPROVE],
@@ -2481,11 +3618,18 @@ export class HrmsPayrollRunsService {
     const [adj, settings] = await Promise.all([
       this.prisma.hrmsPayrollRetroAdjustment.findFirst({
         where: { id: adjustmentId, workspaceId },
-        include: { employee: { select: { id: true, employeeCode: true, fullName: true } } },
+        include: { employee: { select: { id: true, userId: true, employeeCode: true, fullName: true } } },
       }),
       this.statutory.ensureSettings(workspaceId),
     ]);
     if (!adj) throw new NotFoundException({ code: 'RETRO_ADJUSTMENT_NOT_FOUND', message: 'Retro adjustment not found.' });
+    const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, auth.scope);
+    if (visibleSet && !visibleSet.has(adj.employeeId)) {
+      throw new ForbiddenException({
+        code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+        message: 'This retro adjustment is outside your authorized payroll scope.',
+      });
+    }
     const comp = await this.prisma.hrmsEmployeeCompensation.findFirst({
       where: { workspaceId, employeeId: adj.employeeId, status: 'ACTIVE' },
       orderBy: { effectiveFrom: 'desc' },
@@ -2512,7 +3656,7 @@ export class HrmsPayrollRunsService {
       : perDay.dividedBy(D(settings.standardDailyHours || 8)).times(D(comp.overtimeHourlyMultiplier || 1.5));
     const dayVal = perDay.times(D(adj.deltaPayableDays || 0));
     const otVal = otRate.times(D(adj.deltaOvertimeHours || 0));
-    const explicit = Number(adj.deltaAmount || 0) !== 0 ? D(adj.deltaAmount) : dayVal.plus(otVal);
+    const explicit = !D(adj.deltaAmount || 0).isZero() ? D(adj.deltaAmount) : dayVal.plus(otVal);
     return {
       adjustmentId: adj.id,
       employee: adj.employee,
@@ -2524,11 +3668,23 @@ export class HrmsPayrollRunsService {
       dayDeltaAmount: toMoneyString(roundMoney(dayVal, 'TWO_DECIMALS')),
       overtimeDeltaAmount: toMoneyString(roundMoney(otVal, 'TWO_DECIMALS')),
       estimatedTotalAmount: toMoneyString(roundMoney(explicit, (settings.roundingMode as any) || 'NEAREST_UNIT')),
+      reviewPayloadHash: computeRetroReviewPayloadHash(adj),
     };
   }
 
-  async reverseRetroAdjustment(actorId: string, workspaceId: string, adjustmentId: string, reason: string) {
-    await this.access.assertPayrollAccess(
+  /**
+   * Initiates a PENDING_REVIEW reversal request for an APPROVED or APPLIED retro adjustment.
+   * Does NOT mutate the original adjustment or auto-approve the compensating counter-entry;
+   * an independent checker with HRMS_PAYROLL_APPROVE must approve via decideRetroAdjustment (PHX-025).
+   */
+  async reverseRetroAdjustment(
+    actorId: string,
+    workspaceId: string,
+    adjustmentId: string,
+    reason: string,
+    idempotencyKey?: string,
+  ) {
+    const auth = await this.access.assertPayrollAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_PAYROLL_APPROVE, PermissionKey.HRMS_PAYROLL_PREPARE],
@@ -2538,59 +3694,142 @@ export class HrmsPayrollRunsService {
     if (cleanReason.length < 3) {
       throw new BadRequestException({ code: 'REVERSAL_REASON_REQUIRED', message: 'Reversal reason is required.' });
     }
-    const adj = await this.prisma.hrmsPayrollRetroAdjustment.findFirst({
-      where: { id: adjustmentId, workspaceId },
-    });
-    if (!adj) throw new NotFoundException({ code: 'RETRO_ADJUSTMENT_NOT_FOUND', message: 'Retro adjustment not found.' });
-    if (adj.status === 'REVERSED' || (adj as any).reversedAt) {
-      throw new ConflictException({ code: 'RETRO_ALREADY_REVERSED', message: 'Retro adjustment is already reversed.' });
-    }
 
-    const now = new Date();
-    const res = await this.prisma.$transaction(async (tx) => {
-      const updated = await (tx.hrmsPayrollRetroAdjustment as any).update({
-        where: { id: adj.id },
-        data: {
-          status: 'REVERSED',
-          reversedAt: now,
-          reversedById: actorId,
-          reversalReason: cleanReason,
-        },
+    const res = await this.runInTransaction(async (tx) => {
+      await this.acquireRetroLock(tx, workspaceId, adjustmentId);
+
+      const adj = await tx.hrmsPayrollRetroAdjustment.findFirst({
+        where: { id: adjustmentId, workspaceId },
       });
-      let counterEntry: any = null;
-      if (adj.status === 'APPLIED') {
-        counterEntry = await (tx.hrmsPayrollRetroAdjustment as any).create({
-          data: {
-            workspaceId,
-            employeeId: adj.employeeId,
-            sourceAttendanceRecordId: adj.sourceAttendanceRecordId,
-            sourcePeriodKey: adj.targetPeriodKey,
-            targetPeriodKey: this.nextPeriodKey(adj.targetPeriodKey),
-            deltaPayableDays: -Number(adj.deltaPayableDays || 0),
-            deltaOvertimeHours: -Number(adj.deltaOvertimeHours || 0),
-            deltaAmount: -Number(adj.deltaAmount || 0),
-            deltaCategory: 'REVERSAL',
-            reversalOfId: adj.id,
-            idempotencyKey: `retro_rev:${adj.id}`,
-            status: 'APPROVED',
-            reason: `Reversal of applied retro ${adj.id}: ${cleanReason}`,
-            createdById: actorId,
-            approvedById: actorId,
-            approvedAt: now,
-          },
+      if (!adj) {
+        throw new NotFoundException({ code: 'RETRO_ADJUSTMENT_NOT_FOUND', message: 'Retro adjustment not found.' });
+      }
+      const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, auth.scope);
+      if (visibleSet && !visibleSet.has(adj.employeeId)) {
+        throw new ForbiddenException({
+          code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+          message: 'This employee is outside your authorized payroll scope.',
         });
       }
-      return { reversed: updated, counterEntry };
-    });
+      if (adj.reversalOfId || adj.deltaCategory === 'REVERSAL') {
+        throw new ConflictException({
+          code: 'RETRO_REVERSAL_CANNOT_REVERSE',
+          message: 'A retro reversal entry cannot itself be reversed.',
+        });
+      }
+      if (adj.status === 'REVERSED' || adj.reversedAt) {
+        throw new ConflictException({ code: 'RETRO_ALREADY_REVERSED', message: 'Retro adjustment is already reversed.' });
+      }
+      if (!['APPROVED', 'APPLIED'].includes(adj.status)) {
+        throw new ConflictException({
+          code: 'ONLY_POSTED_OR_APPROVED_RETRO_CAN_REVERSE',
+          message: `Only APPROVED or APPLIED retro adjustments can be reversed (current status: ${adj.status}).`,
+        });
+      }
 
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      category: 'PAYROLL',
-      action: 'RETRO_ADJUSTMENT_REVERSED',
-      resourceType: 'HrmsPayrollRetroAdjustment',
-      resourceId: adj.id,
-      summary: `Reversed retro adjustment ${adj.id} (${adj.status}): ${cleanReason}`,
+      if (idempotencyKey) {
+        const existingByKey = await tx.hrmsPayrollRetroAdjustment.findUnique({
+          where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey } },
+        });
+        if (existingByKey) {
+          if (existingByKey.reversalOfId !== adj.id) {
+            throw new ConflictException({
+              code: 'IDEMPOTENCY_KEY_CONFLICT',
+              message: 'This idempotencyKey was already used for a different retro reversal.',
+            });
+          }
+          return {
+            status: existingByKey.status,
+            originalAdjustment: adj,
+            reversalRequest: existingByKey,
+            reversed: null,
+            counterEntry: existingByKey,
+          };
+        }
+      }
+
+      const activeReversal = await tx.hrmsPayrollRetroAdjustment.findFirst({
+        where: {
+          workspaceId,
+          reversalOfId: adj.id,
+          status: { in: ['PENDING_REVIEW', 'APPROVED', 'APPLIED'] },
+        },
+      });
+      if (activeReversal) {
+        if (activeReversal.status === 'PENDING_REVIEW') {
+          throw new ConflictException({
+            code: 'RETRO_REVERSAL_ALREADY_PENDING',
+            message: 'A reversal request for this retro adjustment is already pending independent approval.',
+            reversalRequestId: activeReversal.id,
+          });
+        }
+        throw new ConflictException({
+          code: 'RETRO_ALREADY_REVERSED',
+          message: 'This retro adjustment already has an approved reversal.',
+        });
+      }
+
+      const pendingRev = await tx.hrmsPayrollRetroAdjustment.create({
+        data: {
+          workspaceId,
+          employeeId: adj.employeeId,
+          sourceAttendanceRecordId: adj.sourceAttendanceRecordId,
+          sourceRunId: adj.appliedRunId || adj.sourceRunId,
+          sourcePeriodKey: adj.targetPeriodKey,
+          targetPeriodKey: adj.status === 'APPLIED' ? this.nextPeriodKey(adj.targetPeriodKey) : adj.targetPeriodKey,
+          deltaPayableDays: D(adj.deltaPayableDays || 0).negated(),
+          deltaLopDays: D(adj.deltaLopDays || 0).negated(),
+          deltaOvertimeHours: D(adj.deltaOvertimeHours || 0).negated(),
+          deltaAmount: D(adj.deltaAmount || 0).negated(),
+          deltaCategory: 'REVERSAL',
+          reversalOfId: adj.id,
+          idempotencyKey: idempotencyKey || `retro_rev:${adj.id}:${crypto.randomUUID()}`,
+          status: 'PENDING_REVIEW',
+          reason: `Reversal of ${adj.status.toLowerCase()} retro ${adj.id}: ${cleanReason}`,
+          createdById: actorId,
+          approvedById: null,
+          approvedAt: null,
+        },
+      });
+
+      await this.audit.logInTx(tx, {
+        workspaceId,
+        actorId,
+        category: 'PAYROLL',
+        action: 'RETRO_REVERSAL_REQUESTED',
+        resourceType: 'HrmsPayrollRetroAdjustment',
+        resourceId: pendingRev.id,
+        summary: `Requested independent approval to reverse retro adjustment ${adj.id} (${adj.status}): ${cleanReason}`,
+      });
+      await this.recordOutboxInTx(tx, {
+        eventId: deterministicPayrollEventId('hrms.payroll.retro_reversal_requested', workspaceId, pendingRev.id),
+        workspaceId,
+        eventType: 'hrms.payroll.retro_reversal_requested',
+        aggregateType: 'hrms_payroll_retro_adjustment',
+        aggregateId: pendingRev.id,
+        actorId,
+        data: {
+          status: 'PENDING_REVIEW',
+          reversalOfId: adj.id,
+          employeeId: adj.employeeId,
+          targetPeriodKey: pendingRev.targetPeriodKey,
+          deltaAmount: toMoneyString(pendingRev.deltaAmount),
+        },
+      });
+
+      return {
+        status: 'PENDING_REVIEW',
+        originalAdjustment: adj,
+        reversalRequest: {
+          ...pendingRev,
+          reviewPayloadHash: computeRetroReviewPayloadHash(pendingRev),
+        },
+        reversed: null,
+        counterEntry: {
+          ...pendingRev,
+          reviewPayloadHash: computeRetroReviewPayloadHash(pendingRev),
+        },
+      };
     });
 
     return res;
@@ -2612,25 +3851,36 @@ export class HrmsPayrollRunsService {
   }
 
   /**
-   * Reverses a FINALIZED payroll run by creating a negating REVERSAL run without altering the original immutable snapshot.
-   * Restores deducted loan balances, re-opens linked expense claims, and re-opens arrears.
+   * Initiates a PENDING_APPROVAL full payroll-run reversal request for a FINALIZED run.
+   * Does NOT alter the original run status, payslips, loans, expenses, arrears, retro adjustments,
+   * or attendance locks until an independent authorized checker approves via decideRunReversal (PHX-025).
    */
   async reverseRun(actorId: string, workspaceId: string, runId: string, dto: ReversePayrollRunDto) {
-    await this.access.assertPayrollAccess(
+    const auth = await this.access.assertPayrollAccess(
       actorId,
       workspaceId,
-      [PermissionKey.HRMS_PAYROLL_APPROVE],
+      [PermissionKey.HRMS_PAYROLL_PREPARE, PermissionKey.HRMS_PAYROLL_APPROVE],
       { write: true, feature: 'hrms_payroll' },
     );
+    const cleanReason = (dto.reason || '').trim();
+    if (cleanReason.length < 5) {
+      throw new BadRequestException({
+        code: 'REVERSAL_REASON_REQUIRED',
+        message: 'Reversal reason (at least 5 characters) is required.',
+      });
+    }
 
-    const reversal = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_payroll_reverse:${runId}`}))`;
+    const pendingReversal = await this.runInTransaction(async (tx) => {
+      await this.acquireRunLock(tx, workspaceId, runId);
 
       const original = await tx.hrmsPayrollRun.findFirst({
         where: { id: runId, workspaceId },
-        include: { items: true },
+        include: { items: { select: { employeeId: true } } },
       });
       if (!original) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+      if (original.runType === 'REVERSAL') {
+        throw new ConflictException({ code: 'REVERSAL_RUN_CANNOT_REVERSE', message: 'A reversal run cannot be reversed.' });
+      }
       if (original.status !== 'FINALIZED') {
         throw new ConflictException({ code: 'ONLY_FINALIZED_CAN_REVERSE', message: 'Only FINALIZED payroll runs can be reversed.' });
       }
@@ -2638,7 +3888,70 @@ export class HrmsPayrollRunsService {
         throw new ConflictException({ code: 'ALREADY_REVERSED', message: 'This payroll run has already been reversed.' });
       }
 
-      const revNumber = `REV-${original.runNumber}`;
+      const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, auth.scope);
+      if (visibleSet && original.items.some((it) => !visibleSet.has(it.employeeId))) {
+        throw new ForbiddenException({
+          code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+          message: 'One or more employees in this payroll run are outside your authorized payroll scope.',
+        });
+      }
+
+      if (dto.idempotencyKey) {
+        const existingByKey = await tx.hrmsPayrollRun.findUnique({
+          where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey: dto.idempotencyKey } },
+        });
+        if (existingByKey) {
+          if (existingByKey.reversesRunId !== original.id || existingByKey.runType !== 'REVERSAL') {
+            throw new ConflictException({
+              code: 'IDEMPOTENCY_KEY_CONFLICT',
+              message: 'This idempotencyKey was already used for a different payroll run.',
+            });
+          }
+          return existingByKey;
+        }
+      }
+
+      const activeReversal = await tx.hrmsPayrollRun.findFirst({
+        where: {
+          workspaceId,
+          reversesRunId: original.id,
+          runType: 'REVERSAL',
+          status: { in: ['PENDING_APPROVAL', 'APPROVED', 'FINALIZED'] },
+        },
+      });
+      if (activeReversal) {
+        if (activeReversal.status === 'FINALIZED') {
+          throw new ConflictException({ code: 'ALREADY_REVERSED', message: 'This payroll run has already been reversed.' });
+        }
+        throw new ConflictException({
+          code: 'REVERSAL_ALREADY_PENDING',
+          message: `A reversal request (${activeReversal.runNumber}) for this payroll run is already pending independent approval.`,
+          reversalRunId: activeReversal.id,
+        });
+      }
+
+      // Allocate a collision-free runNumber even if an earlier reversal request was rejected/cancelled
+      const baseRevNumber = `REV-${original.runNumber}`;
+      const existingRevs = await tx.hrmsPayrollRun.findMany({
+        where: { workspaceId, runNumber: { startsWith: baseRevNumber } },
+        select: { runNumber: true },
+      });
+      const usedNumbers = new Set(existingRevs.map((r) => r.runNumber));
+      let revNumber = baseRevNumber;
+      let suffix = 2;
+      while (usedNumbers.has(revNumber)) {
+        revNumber = `${baseRevNumber}-${suffix}`;
+        suffix += 1;
+      }
+
+      const now = new Date();
+      const snapshotHash = computeSnapshotHash({
+        reversesRunId: original.id,
+        originalHash: original.snapshotHash,
+        totalNetPay: toMoneyString(original.totalNetPay),
+        reason: cleanReason,
+      });
+
       const revRun = await tx.hrmsPayrollRun.create({
         data: {
           workspaceId,
@@ -2651,7 +3964,7 @@ export class HrmsPayrollRunsService {
           branchId: original.branchId,
           departmentId: original.departmentId,
           currency: original.currency,
-          status: 'FINALIZED',
+          status: 'PENDING_APPROVAL',
           employeeCount: original.employeeCount,
           totalGross: D(original.totalGross).negated(),
           totalEarnings: D(original.totalEarnings).negated(),
@@ -2664,16 +3977,310 @@ export class HrmsPayrollRunsService {
           totalNetPay: D(original.totalNetPay).negated(),
           totalCtcCost: D(original.totalCtcCost).negated(),
           reversesRunId: original.id,
+          idempotencyKey: dto.idempotencyKey || null,
           preparedById: actorId,
-          approvedById: actorId,
-          approvedAt: new Date(),
-          finalizedById: actorId,
-          finalizedAt: new Date(),
-          snapshotHash: computeSnapshotHash({ reversesRunId: original.id, originalHash: original.snapshotHash, reason: dto.reason }),
-          notes: `Reversal of ${original.runNumber}: ${dto.reason.trim()}`,
+          submittedAt: now,
+          approvedById: null,
+          approvedAt: null,
+          finalizedById: null,
+          finalizedAt: null,
+          snapshotHash,
+          notes: `Reversal request for ${original.runNumber}: ${cleanReason}`,
         },
       });
 
+      await this.audit.logInTx(tx, {
+        workspaceId,
+        actorId,
+        category: 'PAYROLL',
+        action: 'PAYROLL_RUN_REVERSAL_REQUESTED',
+        resourceType: 'HrmsPayrollRun',
+        resourceId: revRun.id,
+        summary: `Requested independent approval for reversal ${revRun.runNumber} of original run ${original.runNumber}: ${cleanReason}`,
+      });
+      await this.recordOutboxInTx(tx, {
+        eventId: deterministicPayrollEventId('hrms.payroll.reversal_requested', workspaceId, revRun.id),
+        workspaceId,
+        eventType: 'hrms.payroll.reversal_requested',
+        aggregateType: 'hrms_payroll_run',
+        aggregateId: revRun.id,
+        actorId,
+        data: {
+          reversalRunId: revRun.id,
+          reversesRunId: original.id,
+          runNumber: revRun.runNumber,
+          status: 'PENDING_APPROVAL',
+          totalNetPay: toMoneyString(revRun.totalNetPay),
+        },
+      });
+
+      return revRun;
+    });
+
+    return this.serializeRunSummary(pendingReversal);
+  }
+
+  /**
+   * Cancels a PENDING_APPROVAL payroll-run reversal request prior to decision (CT-07).
+   */
+  async cancelPendingRunReversal(actorId: string, workspaceId: string, reversalRunId: string, reason?: string) {
+    const auth = await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_PREPARE, PermissionKey.HRMS_PAYROLL_APPROVE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+
+    const pre = await this.prisma.hrmsPayrollRun.findFirst({
+      where: { id: reversalRunId, workspaceId },
+      select: { id: true, runType: true, reversesRunId: true },
+    });
+    if (!pre || pre.runType !== 'REVERSAL') {
+      throw new NotFoundException({ code: 'REVERSAL_RUN_NOT_FOUND', message: 'Payroll reversal request not found.' });
+    }
+
+    const cancelled = await this.runInTransaction(async (tx) => {
+      await this.acquireSortedRunLocks(tx, workspaceId, [pre.id, ...(pre.reversesRunId ? [pre.reversesRunId] : [])]);
+      const revRun = await tx.hrmsPayrollRun.findFirst({ where: { id: reversalRunId, workspaceId } });
+      if (!revRun || revRun.runType !== 'REVERSAL') {
+        throw new NotFoundException({ code: 'REVERSAL_RUN_NOT_FOUND', message: 'Payroll reversal request not found.' });
+      }
+      if (revRun.reversesRunId) {
+        const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, auth.scope);
+        if (visibleSet) {
+          const origItems = await tx.hrmsPayrollRunItem.findMany({
+            where: { payrollRunId: revRun.reversesRunId, workspaceId },
+            select: { employeeId: true },
+          });
+          if (origItems.some((it) => !visibleSet.has(it.employeeId))) {
+            throw new ForbiddenException({
+              code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+              message: 'One or more employees in this payroll run are outside your authorized scope.',
+            });
+          }
+        }
+      }
+      if (revRun.status === 'CANCELLED') return revRun;
+      if (revRun.status !== 'PENDING_APPROVAL') {
+        throw new ConflictException({
+          code: 'PAYROLL_REVERSAL_ALREADY_DECIDED',
+          message: `Cannot cancel reversal request in status ${revRun.status}.`,
+        });
+      }
+      const next = await tx.hrmsPayrollRun.update({
+        where: { id: revRun.id },
+        data: {
+          status: 'CANCELLED',
+          notes: reason?.trim() ? `${revRun.notes ? `${revRun.notes}\n` : ''}Cancelled: ${reason.trim()}` : revRun.notes,
+        },
+      });
+      await this.audit.logInTx(tx, {
+        workspaceId,
+        actorId,
+        category: 'PAYROLL',
+        action: 'PAYROLL_RUN_REVERSAL_CANCELLED',
+        resourceType: 'HrmsPayrollRun',
+        resourceId: next.id,
+        summary: `Cancelled pending reversal request ${next.runNumber}${reason?.trim() ? `: ${reason.trim()}` : ''}`,
+      });
+      return next;
+    });
+
+    return this.serializeRunSummary(cancelled);
+  }
+
+  /**
+   * Independently approves or rejects a PENDING_APPROVAL payroll-run reversal request.
+   * On APPROVE, atomically creates compensating negative run items, restores deducted loans,
+   * expenses, arrears, retro adjustments, and attendance locks, links original.reversedByRunId,
+   * finalizes the reversal run, and records in-TX audit + outbox — without mutating original
+   * finalized snapshots, payslips, or disbursement/payment statuses (PHX-025).
+   */
+  async decideRunReversal(
+    actorId: string,
+    workspaceId: string,
+    reversalRunId: string,
+    dto: DecidePayrollReversalDto,
+  ) {
+    if (dto.decision !== 'APPROVE' && dto.decision !== 'REJECT') {
+      throw new BadRequestException({
+        code: 'INVALID_DECISION',
+        message: 'Decision must be either APPROVE or REJECT.',
+      });
+    }
+
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_APPROVE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+
+    const pre = await this.prisma.hrmsPayrollRun.findFirst({
+      where: { id: reversalRunId, workspaceId },
+      select: { id: true, runType: true, reversesRunId: true },
+    });
+    if (!pre || pre.runType !== 'REVERSAL' || !pre.reversesRunId) {
+      throw new NotFoundException({ code: 'REVERSAL_RUN_NOT_FOUND', message: 'Payroll reversal request not found.' });
+    }
+
+    const decided = await this.runInTransaction(async (tx) => {
+      // Lock BOTH original and reversal runs in deterministic sorted order to prevent deadlocks
+      await this.acquireSortedRunLocks(tx, workspaceId, [pre.reversesRunId!, pre.id]);
+
+      // Re-verify live membership & HRMS_PAYROLL_APPROVE permission under DB locks (CT-09)
+      const liveAuth = await this.lockAndReassertPayrollPermissionInTx(
+        tx,
+        actorId,
+        workspaceId,
+        [PermissionKey.HRMS_PAYROLL_APPROVE],
+        { write: true, feature: 'hrms_payroll' },
+      );
+
+      const revRun = await tx.hrmsPayrollRun.findFirst({
+        where: { id: reversalRunId, workspaceId },
+      });
+      if (!revRun || revRun.runType !== 'REVERSAL' || !revRun.reversesRunId) {
+        throw new NotFoundException({ code: 'REVERSAL_RUN_NOT_FOUND', message: 'Payroll reversal request not found.' });
+      }
+
+      const original = await tx.hrmsPayrollRun.findFirst({
+        where: { id: revRun.reversesRunId, workspaceId },
+        include: {
+          items: {
+            include: {
+              employee: { select: { id: true, userId: true } },
+            },
+          },
+        },
+      });
+      if (!original) {
+        throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Original payroll run not found.' });
+      }
+
+      // Scope check across every affected employee (SEC-03)
+      const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, liveAuth.scope);
+      if (visibleSet && original.items.some((it) => !visibleSet.has(it.employeeId))) {
+        throw new ForbiddenException({
+          code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+          message: 'One or more employees in this payroll run are outside your authorized payroll approval scope.',
+        });
+      }
+
+      // Person-level maker-checker SoD & affected-employee conflict-of-interest (PHX-025)
+      assertPayrollMakerCheckerIndependence({
+        actorId,
+        initiatorIds: [revRun.preparedById],
+        affectedEmployeeUserIds: original.items.map((it) => it.employee?.userId),
+        operation: 'decideRunReversal',
+      });
+
+      // Terminal decision & idempotency checks (REV-07, CT-01, CT-02, CT-08)
+      if (revRun.status === 'FINALIZED') {
+        if (dto.decision === 'APPROVE') {
+          return revRun;
+        }
+        throw new ConflictException({
+          code: 'PAYROLL_REVERSAL_ALREADY_DECIDED',
+          message: 'This payroll reversal has already been approved and posted.',
+        });
+      }
+      if (revRun.status === 'CANCELLED') {
+        if (dto.decision === 'REJECT') {
+          return revRun;
+        }
+        throw new ConflictException({
+          code: 'PAYROLL_REVERSAL_ALREADY_DECIDED',
+          message: 'This payroll reversal request was already rejected or cancelled. Submit a new request instead.',
+        });
+      }
+      if (revRun.status !== 'PENDING_APPROVAL') {
+        throw new ConflictException({
+          code: 'INVALID_REVERSAL_STATE',
+          message: `Cannot decide reversal request in status ${revRun.status}.`,
+        });
+      }
+
+      if (dto.expectedSnapshotHash && revRun.snapshotHash && dto.expectedSnapshotHash.trim() !== revRun.snapshotHash) {
+        throw new ConflictException({
+          code: 'REVIEWED_PAYLOAD_MISMATCH',
+          message: 'Reversal request payload hash does not match the reviewed snapshot.',
+        });
+      }
+
+      const now = new Date();
+      const noteText = dto.note?.trim() || null;
+
+      if (dto.decision === 'REJECT') {
+        const claim = await tx.hrmsPayrollRun.updateMany({
+          where: { id: revRun.id, workspaceId, status: 'PENDING_APPROVAL' },
+          data: {
+            status: 'CANCELLED',
+            approvedById: actorId,
+            approvedAt: now,
+            notes: noteText ? `${revRun.notes ? `${revRun.notes}\n` : ''}Rejected: ${noteText}` : revRun.notes,
+          },
+        });
+        if (claim.count !== 1) {
+          throw new ConflictException({
+            code: 'PAYROLL_REVERSAL_ALREADY_DECIDED',
+            message: 'Reversal request was decided concurrently.',
+          });
+        }
+        const rejectedRun = await tx.hrmsPayrollRun.findUniqueOrThrow({ where: { id: revRun.id } });
+        await this.audit.logInTx(tx, {
+          workspaceId,
+          actorId,
+          category: 'PAYROLL',
+          action: 'PAYROLL_RUN_REVERSAL_REJECTED',
+          resourceType: 'HrmsPayrollRun',
+          resourceId: revRun.id,
+          summary: `Rejected reversal request ${revRun.runNumber} for original run ${original.runNumber}${noteText ? `: ${noteText}` : ''}`,
+        });
+        await this.recordOutboxInTx(tx, {
+          eventId: deterministicPayrollEventId('hrms.payroll.reversal_rejected', workspaceId, revRun.id),
+          workspaceId,
+          eventType: 'hrms.payroll.reversal_rejected',
+          aggregateType: 'hrms_payroll_run',
+          aggregateId: revRun.id,
+          actorId,
+          data: {
+            reversalRunId: revRun.id,
+            reversesRunId: original.id,
+            status: 'CANCELLED',
+          },
+        });
+        return rejectedRun;
+      }
+
+      // APPROVE: atomically claim original run so two separate reversal requests can NEVER both succeed (REV-08 / CT-05)
+      if (original.status !== 'FINALIZED' || original.reversedByRunId) {
+        throw new ConflictException({
+          code: 'ALREADY_REVERSED',
+          message: 'This payroll run has already been reversed or is no longer eligible for reversal.',
+        });
+      }
+
+      const originalClaim = await tx.hrmsPayrollRun.updateMany({
+        where: {
+          id: original.id,
+          workspaceId,
+          status: 'FINALIZED',
+          reversedByRunId: null,
+        },
+        data: {
+          status: 'REVERSED',
+          reversedByRunId: revRun.id,
+        },
+      });
+      if (originalClaim.count !== 1) {
+        throw new ConflictException({
+          code: 'ALREADY_REVERSED',
+          message: 'Original payroll run was reversed concurrently by another approved reversal.',
+        });
+      }
+
+      // Create compensating negative run items (preserving original run items & published payslips untouched)
       for (const item of original.items) {
         const revItemId = crypto.randomUUID();
         await tx.hrmsPayrollRunItem.create({
@@ -2710,13 +4317,17 @@ export class HrmsPayrollRunsService {
             employerContributions: D(item.employerContributions).negated(),
             netPay: D(item.netPay).negated(),
             ctcForPeriod: D(item.ctcForPeriod).negated(),
-            breakdownEncrypted: this.sealPayroll(workspaceId, 'run_item', revItemId, { reversedItemId: item.id, reason: dto.reason }),
+            breakdownEncrypted: this.sealPayroll(workspaceId, 'run_item', revItemId, {
+              reversedItemId: item.id,
+              reason: revRun.notes,
+              approvedById: actorId,
+            }),
             isImmutable: true,
           },
         });
       }
 
-      // Restore linked expense claims, arrears, and loan repayments
+      // Restore linked expense claims, arrears, retro adjustments, attendance locks, and loan repayments
       await tx.hrmsExpenseClaim.updateMany({
         where: { workspaceId, payrollRunId: original.id, status: 'REIMBURSED' },
         data: { status: 'APPROVED', payrollRunId: null, reimbursedAt: null },
@@ -2739,45 +4350,79 @@ export class HrmsPayrollRunsService {
 
       const deductedReps = await tx.hrmsLoanRepayment.findMany({
         where: { workspaceId, payrollRunId: original.id, status: 'DEDUCTED' },
+        orderBy: { id: 'asc' },
       });
       for (const rep of deductedReps) {
-        await tx.hrmsLoanRepayment.update({
-          where: { id: rep.id },
+        const repClaim = await tx.hrmsLoanRepayment.updateMany({
+          where: { id: rep.id, workspaceId, payrollRunId: original.id, status: 'DEDUCTED' },
           data: { status: 'SCHEDULED', deductedAmount: D(0), payrollRunId: null, deductedAt: null },
         });
-        const loan = await tx.hrmsLoanAdvance.findUnique({ where: { id: rep.loanId } });
-        if (loan) {
-          await tx.hrmsLoanAdvance.update({
-            where: { id: loan.id },
-            data: {
-              recoveredAmount: Decimal.max(D(loan.recoveredAmount).minus(D(rep.deductedAmount)), D(0)),
-              outstandingBalance: D(loan.outstandingBalance).plus(D(rep.deductedAmount)),
-              status: 'ACTIVE',
-            },
-          });
+        if (repClaim.count === 1) {
+          await this.acquireLoanLock(tx, workspaceId, rep.loanId);
+          const loan = await tx.hrmsLoanAdvance.findUnique({ where: { id: rep.loanId } });
+          if (loan) {
+            await tx.hrmsLoanAdvance.update({
+              where: { id: loan.id },
+              data: {
+                recoveredAmount: Decimal.max(D(loan.recoveredAmount).minus(D(rep.deductedAmount)), D(0)),
+                outstandingBalance: D(loan.outstandingBalance).plus(D(rep.deductedAmount)),
+                status: 'ACTIVE',
+              },
+            });
+          }
         }
       }
 
-      // Link original run to reversal without modifying original's items/payslips/totals
-      await tx.hrmsPayrollRun.update({
-        where: { id: original.id },
-        data: { status: 'REVERSED', reversedByRunId: revRun.id },
+      const revClaim = await tx.hrmsPayrollRun.updateMany({
+        where: { id: revRun.id, workspaceId, status: 'PENDING_APPROVAL' },
+        data: {
+          status: 'FINALIZED',
+          approvedById: actorId,
+          approvedAt: now,
+          finalizedById: actorId,
+          finalizedAt: now,
+          notes: noteText ? `${revRun.notes ? `${revRun.notes}\n` : ''}Approved: ${noteText}` : revRun.notes,
+        },
+      });
+      if (revClaim.count !== 1) {
+        throw new ConflictException({
+          code: 'PAYROLL_REVERSAL_ALREADY_DECIDED',
+          message: 'Reversal request was decided concurrently.',
+        });
+      }
+
+      const finalizedRev = await tx.hrmsPayrollRun.findUniqueOrThrow({ where: { id: revRun.id } });
+
+      await this.audit.logInTx(tx, {
+        workspaceId,
+        actorId,
+        category: 'PAYROLL',
+        action: 'PAYROLL_RUN_REVERSED',
+        resourceType: 'HrmsPayrollRun',
+        resourceId: finalizedRev.id,
+        summary: `Independently approved and posted reversal run ${finalizedRev.runNumber} for original run ${original.runNumber} (initiated by ${revRun.preparedById})`,
+      });
+      await this.recordOutboxInTx(tx, {
+        eventId: deterministicPayrollEventId('hrms.payroll.reversed', workspaceId, finalizedRev.id),
+        workspaceId,
+        eventType: 'hrms.payroll.reversed',
+        aggregateType: 'hrms_payroll_run',
+        aggregateId: finalizedRev.id,
+        actorId,
+        data: {
+          reversalRunId: finalizedRev.id,
+          reversesRunId: original.id,
+          runNumber: finalizedRev.runNumber,
+          initiatedById: revRun.preparedById,
+          approvedById: actorId,
+          totalNetPay: toMoneyString(finalizedRev.totalNetPay),
+        },
       });
 
-      return revRun;
+      return finalizedRev;
     });
 
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      category: 'PAYROLL',
-      action: 'PAYROLL_RUN_REVERSED',
-      resourceType: 'HrmsPayrollRun',
-      resourceId: reversal.id,
-      summary: `Created reversal run ${reversal.runNumber} for original run ${runId}: ${dto.reason}`,
-    });
-
-    return this.serializeRunSummary(reversal);
+    return this.serializeRunSummary(decided);
   }
 
   async publishRunPayslips(actorId: string, workspaceId: string, runId: string) {
@@ -2787,51 +4432,92 @@ export class HrmsPayrollRunsService {
       [PermissionKey.HRMS_PAYROLL_PREPARE, PermissionKey.HRMS_PAYROLL_APPROVE],
       { write: true, feature: 'hrms_payroll' },
     );
-    const run = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
-    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
-    if (run.status !== 'FINALIZED') {
-      throw new ConflictException({ code: 'RUN_NOT_FINALIZED', message: 'Payslips can only be published for FINALIZED runs.' });
-    }
 
-    const updated = await this.prisma.hrmsPayslip.updateMany({
-      where: { workspaceId, payrollRunId: run.id, isPublished: false },
-      data: { isPublished: true, publishedAt: new Date(), publishedById: actorId },
+    const { run, newlyPublished, auditedInTx } = await this.runInTransaction(async (tx) => {
+      await this.acquireRunLock(tx, workspaceId, runId);
+
+      const lockedRun = await tx.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
+      if (!lockedRun) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+      if (lockedRun.runType === 'REVERSAL') {
+        throw new ConflictException({
+          code: 'REVERSAL_RUN_CANNOT_PUBLISH',
+          message: 'Reversal runs do not issue publishable employee payslips.',
+        });
+      }
+      if (lockedRun.status !== 'FINALIZED') {
+        throw new ConflictException({ code: 'RUN_NOT_FINALIZED', message: 'Payslips can only be published for FINALIZED runs.' });
+      }
+
+      const unpublished = await tx.hrmsPayslip.findMany({
+        where: { workspaceId, payrollRunId: lockedRun.id, isPublished: false },
+        include: { employee: { select: { userId: true, fullName: true } } },
+        orderBy: { employeeId: 'asc' },
+      });
+
+      if (unpublished.length === 0) {
+        return { run: lockedRun, newlyPublished: [], auditedInTx: true };
+      }
+
+      const publishedAt = new Date();
+      await tx.hrmsPayslip.updateMany({
+        where: { workspaceId, id: { in: unpublished.map((p) => p.id) }, isPublished: false },
+        data: { isPublished: true, publishedAt, publishedById: actorId },
+      });
+
+      let wroteAudit = false;
+      if (typeof (this.audit as any)?.logInTx === 'function' && typeof (tx as any).hrmsAuditLog?.create === 'function') {
+        await this.audit.logInTx(tx, {
+          workspaceId,
+          actorId,
+          category: 'PAYROLL',
+          action: 'PAYSLIPS_PUBLISHED',
+          resourceType: 'HrmsPayrollRun',
+          resourceId: lockedRun.id,
+          summary: `Published ${unpublished.length} payslips for payroll run ${lockedRun.runNumber}`,
+        });
+        wroteAudit = true;
+      }
+
+      return { run: lockedRun, newlyPublished: unpublished, auditedInTx: wroteAudit };
     });
 
-    const payslips = await this.prisma.hrmsPayslip.findMany({
-      where: { workspaceId, payrollRunId: run.id },
-      include: { employee: { select: { userId: true, fullName: true } } },
-    });
-    if (this.notifications) {
-      for (const p of payslips) {
-        if (!p.employee.userId) continue;
-        await this.notifications
-          .dispatch({
-            eventKey: 'hrms.payslip.published',
-            workspaceId,
-            actorId,
-            targetUserId: p.employee.userId,
-            variables: {
-              user_name: p.employee.fullName,
-              period_key: p.periodKey,
-              payslip_number: p.payslipNumber,
-            },
-          } as any)
-          .catch(() => undefined);
+    if (newlyPublished.length > 0) {
+      if (this.notifications) {
+        for (const p of newlyPublished) {
+          if (!p.employee.userId) continue;
+          await this.notifications
+            .dispatch({
+              eventKey: 'hrms.payslip.published',
+              workspaceId,
+              actorId,
+              targetUserId: p.employee.userId,
+              variables: {
+                user_name: p.employee.fullName,
+                period_key: p.periodKey,
+                payslip_number: p.payslipNumber,
+              },
+            } as any)
+            .catch(() => undefined);
+        }
+      }
+
+      const auditInput = {
+        workspaceId,
+        actorId,
+        category: 'PAYROLL' as const,
+        action: 'PAYSLIPS_PUBLISHED',
+        resourceType: 'HrmsPayrollRun',
+        resourceId: run.id,
+        summary: `Published ${newlyPublished.length} payslips for payroll run ${run.runNumber}`,
+      };
+      if (auditedInTx && typeof (this.audit as any)?.logSecondary === 'function') {
+        await this.audit.logSecondary(auditInput);
+      } else if (!auditedInTx) {
+        await this.audit.log(auditInput);
       }
     }
 
-    await this.audit.log({
-      workspaceId,
-      actorId,
-      category: 'PAYROLL',
-      action: 'PAYSLIPS_PUBLISHED',
-      resourceType: 'HrmsPayrollRun',
-      resourceId: run.id,
-      summary: `Published ${updated.count} payslips for payroll run ${run.runNumber}`,
-    });
-
-    return { publishedCount: updated.count, runId: run.id };
+    return { publishedCount: newlyPublished.length, runId: run.id };
   }
 
   // ============================================================================
@@ -2841,7 +4527,7 @@ export class HrmsPayrollRunsService {
   async listPayslips(
     actorId: string,
     workspaceId: string,
-    filters?: { employeeId?: string; periodKey?: string; mineOnly?: string },
+    filters?: { employeeId?: string; periodKey?: string; payrollRunId?: string; mineOnly?: string },
   ) {
     const auth = await this.access.assertPayrollAccess(
       actorId,
@@ -2864,13 +4550,14 @@ export class HrmsPayrollRunsService {
           ? { employeeId: visibleIds !== null && !visibleIds.includes(filters.employeeId) ? '__none__' : filters.employeeId }
           : {}),
         ...(filters?.periodKey ? { periodKey: filters.periodKey } : {}),
+        ...(filters?.payrollRunId ? { payrollRunId: filters.payrollRunId } : {}),
       },
       include: {
         employee: { select: { id: true, employeeCode: true, fullName: true, department: { select: { name: true } } } },
         payrollRun: { select: { runNumber: true, runType: true, status: true } },
         _count: { select: { accessLogs: true } },
       },
-      orderBy: [{ periodKey: 'desc' }, { createdAt: 'desc' }],
+      orderBy: [{ periodKey: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       take: 200,
     });
 
@@ -2882,6 +4569,8 @@ export class HrmsPayrollRunsService {
         payrollRunId: p.payrollRunId,
         runNumber: p.payrollRun.runNumber,
         runType: p.payrollRun.runType,
+        runStatus: p.payrollRun.status,
+        isReversed: p.payrollRun.status === 'REVERSED',
         periodKey: p.periodKey,
         periodStart: p.periodStart,
         periodEnd: p.periodEnd,
@@ -2914,7 +4603,10 @@ export class HrmsPayrollRunsService {
 
     const payslip = await this.prisma.hrmsPayslip.findFirst({
       where: { id: payslipId, workspaceId },
-      include: { employee: { select: { id: true, userId: true, employeeCode: true, fullName: true } } },
+      include: {
+        employee: { select: { id: true, userId: true, employeeCode: true, fullName: true } },
+        payrollRun: { select: { id: true, runNumber: true, runType: true, status: true } },
+      },
     });
     if (!payslip) throw new NotFoundException({ code: 'PAYSLIP_NOT_FOUND', message: 'Payslip not found.' });
 
@@ -2952,6 +4644,11 @@ export class HrmsPayrollRunsService {
     return {
       id: payslip.id,
       payslipNumber: payslip.payslipNumber,
+      payrollRunId: payslip.payrollRunId,
+      runNumber: payslip.payrollRun?.runNumber || snapshot?.runNumber || null,
+      runType: payslip.payrollRun?.runType || snapshot?.runType || null,
+      runStatus: payslip.payrollRun?.status || null,
+      isReversed: payslip.payrollRun?.status === 'REVERSED',
       periodKey: payslip.periodKey,
       isPublished: payslip.isPublished,
       publishedAt: payslip.publishedAt,
@@ -2973,7 +4670,7 @@ export class HrmsPayrollRunsService {
     reportType: 'register' | 'department-costs' | 'deductions' | 'reimbursements' | 'variance',
     format: 'json' | 'csv' | 'xlsx' = 'json',
   ) {
-    await this.access.assertPayrollAccess(
+    const auth = await this.access.assertPayrollAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_PAYROLL_VIEW, PermissionKey.HRMS_PAYROLL_APPROVE, PermissionKey.HRMS_PAYROLL_DISBURSE],
@@ -3002,6 +4699,9 @@ export class HrmsPayrollRunsService {
     });
     if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
 
+    const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, auth.scope);
+    const scopedItems = visibleSet ? run.items.filter((it) => visibleSet.has(it.employeeId)) : run.items;
+
     let headers: Array<{ key: string; label: string }> = [];
     let rows: Record<string, any>[] = [];
 
@@ -3025,7 +4725,7 @@ export class HrmsPayrollRunsService {
         { key: 'netPay', label: 'Net Pay' },
         { key: 'employerCtc', label: 'Employer Cost (CTC)' },
       ];
-      rows = run.items.map((it) => ({
+      rows = scopedItems.map((it) => ({
         employeeCode: it.employee.employeeCode,
         fullName: it.employee.fullName,
         department: it.employee.department?.name || 'Unassigned',
@@ -3055,7 +4755,7 @@ export class HrmsPayrollRunsService {
         { key: 'totalCtc', label: 'Total Salary Cost' },
       ];
       const map = new Map<string, { dept: string; count: number; gross: Prisma.Decimal; er: Prisma.Decimal; reimb: Prisma.Decimal; net: Prisma.Decimal; ctc: Prisma.Decimal }>();
-      for (const it of run.items) {
+      for (const it of scopedItems) {
         const dept = it.employee.department?.name || 'Unassigned';
         const cur = map.get(dept) || { dept, count: 0, gross: D(0), er: D(0), reimb: D(0), net: D(0), ctc: D(0) };
         cur.count++;
@@ -3088,7 +4788,7 @@ export class HrmsPayrollRunsService {
         { key: 'loanRecovery', label: 'Loan Recovery' },
         { key: 'otherDeductions', label: 'Other Deductions' },
       ];
-      rows = run.items.map((it) => ({
+      rows = scopedItems.map((it) => ({
         employeeCode: it.employee.employeeCode,
         fullName: it.employee.fullName,
         pfEmployee: toMoneyString(it.pfEmployee),
@@ -3108,7 +4808,7 @@ export class HrmsPayrollRunsService {
         { key: 'arrears', label: 'Arrears' },
         { key: 'leaveEncashment', label: 'Leave Encashment' },
       ];
-      rows = run.items
+      rows = scopedItems
         .filter((it) => D(it.reimbursements).greaterThan(0) || D(it.arrearsAmount).greaterThan(0) || D(it.leaveEncashmentAmount).greaterThan(0))
         .map((it) => ({
           employeeCode: it.employee.employeeCode,
@@ -3166,7 +4866,7 @@ export class HrmsPayrollRunsService {
    * Does NOT initiate live bank transfers — strictly exports payment advice for authorized manual bank upload & UTR reconciliation.
    */
   async exportBankTransferAdvice(actorId: string, workspaceId: string, runId: string) {
-    await this.access.assertPayrollAccess(
+    const auth = await this.access.assertPayrollAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_PAYROLL_DISBURSE],
@@ -3188,9 +4888,18 @@ export class HrmsPayrollRunsService {
       this.statutory.ensureSettings(workspaceId),
     ]);
     if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+    if (run.runType === 'REVERSAL') {
+      throw new ConflictException({
+        code: 'REVERSAL_RUN_CANNOT_EXPORT_BANK',
+        message: 'Bank transfer advice cannot be exported for a REVERSAL payroll run.',
+      });
+    }
     if (run.status !== 'FINALIZED') {
       throw new ConflictException({ code: 'RUN_NOT_FINALIZED', message: 'Bank transfer advice can only be exported for FINALIZED payroll runs.' });
     }
+
+    const visibleSet = await this.resolveScopedEmployeeSet(actorId, workspaceId, auth.scope);
+    const scopedItems = visibleSet ? run.items.filter((it) => visibleSet.has(it.employeeId)) : run.items;
 
     const headers = [
       { key: 'employeeCode', label: 'Employee Code' },
@@ -3207,7 +4916,7 @@ export class HrmsPayrollRunsService {
     let totalAmount = D(0);
     const exportedItemIds: string[] = [];
 
-    for (const item of run.items) {
+    for (const item of scopedItems) {
       if (D(item.netPay).lessThanOrEqualTo(0)) continue;
       const bank = this.openBankDetails(workspaceId, item.employeeId, item.employee.bankDetailsEncrypted);
       if (!bank?.accountNumber) continue;

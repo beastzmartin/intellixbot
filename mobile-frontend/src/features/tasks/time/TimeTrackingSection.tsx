@@ -171,6 +171,8 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
             entriesQuery.refresh();
           } else {
             setError(result.problem.detail ?? 'Could not delete entry.');
+            invalidateScoped(['task-time-entries', taskId], scope);
+            entriesQuery.refresh();
           }
         }
       } finally {
@@ -265,7 +267,8 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
             <Text variant="codeRegular" style={styles.entryDuration}>
               {entry.durationSeconds != null ? formatDuration(entry.durationSeconds) : '—'}
             </Text>
-            {(canManageOthers === 'allowed' || (canTrack === 'allowed' && scope.accountId !== '' && entry.userId === scope.accountId)) && (
+            {(canManageOthers === 'allowed' || (canTrack === 'allowed' && scope.accountId !== '' && entry.userId === scope.accountId)) &&
+              !(entry.approvalStatus === 'APPROVED' && entry.approvedAt != null) && (
               <Pressable
                 onPress={() => setConfirmDeleteId(entry.id)}
                 disabled={acting != null}

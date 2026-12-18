@@ -13,6 +13,7 @@ import { GeofenceService } from './services/geofence.service';
 import { LocationAccessService } from './services/location-access.service';
 import { LocationAdminService } from './services/location-admin.service';
 import { LocationGeocodingService } from './services/location-geocoding.service';
+import { LocationQuotaService } from './services/location-quota.service';
 import { LocationGoogleService } from './services/location-google.service';
 import { LocationIngestService } from './services/location-ingest.service';
 import { LocationInsightsService } from './services/location-insights.service';
@@ -38,6 +39,7 @@ import { TrackingPolicyService } from './services/tracking-policy.service';
     LocationInsightsService,
     LocationOperationsService,
     LocationGeocodingService,
+    LocationQuotaService,
     LocationGoogleService,
     LocationPlatformService,
     LocationRetentionService,

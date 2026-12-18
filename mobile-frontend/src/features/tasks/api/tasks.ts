@@ -199,6 +199,8 @@ export async function createUnifiedTask(
     requiresCompletionProof?: boolean;
     completionProofType?: string;
     completionProofPrompt?: string;
+    /** Answer to WORKLOAD_CONFIRMATION_REQUIRED after the person confirms (CreateTaskDto). */
+    overrideOverloadWarning?: boolean;
   } & Omit<AdvancedPayload, 'checklists' | 'subtasks' | 'estimatedMinutes' | 'requiresCompletionProof' | 'completionProofType' | 'completionProofPrompt'>,
 ): Promise<{result: ApiResult<CreateUnifiedResponse>; stillCurrent: boolean}> {
   return scopedWrite(scope, `${BASE}/workspaces/${scope.workspaceId}/tasks/unified`, CreateUnifiedResponseSchema, {

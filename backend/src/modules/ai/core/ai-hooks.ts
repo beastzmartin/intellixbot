@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import type { AiErrorCode } from './ai-errors';
 import type { AiModelKind } from './ai.constants';
+import type { AiRoutingStrategy } from './ai-provider';
 
 /**
  * Extension points the AI Management & Control Center plugs into the engine and ledger. The engine works without
@@ -26,6 +27,14 @@ export interface AiRouteHint {
   reasoningEffort: 'NONE' | 'LOW' | 'MEDIUM' | 'HIGH' | null;
   timeoutMs: number | null;
   maxRetries: number | null;
+  /** Provider routing for this feature; null follows the platform strategy. */
+  routingStrategy?: AiRoutingStrategy | null;
+  /** Candidate ordering strategy for eligible models. */
+  selectionStrategy?: 'PRIMARY_WITH_FALLBACK' | 'COST_FIRST' | 'LATENCY_FIRST';
+  /** Measured recent latency stats per model (sampleCount >= 5 required for LATENCY_FIRST ranking). */
+  latencyByModel?: Record<string, { sampleCount: number; medianMs: number; p95Ms: number }>;
+  /** May a failure move to another provider's model? null follows the platform setting. */
+  crossProviderFallback?: boolean | null;
 }
 
 export interface AiReserveHookInput {
@@ -35,6 +44,7 @@ export interface AiReserveHookInput {
   keySource: 'PLATFORM' | 'WORKSPACE';
   estimatedCostNanos: bigint;
   estimatedAudioSeconds: number;
+  estimatedSpeechChars?: number;
 }
 
 export interface AiControlHooks {

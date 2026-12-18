@@ -1,5 +1,5 @@
 import { isLocalRuntime } from '../../../config/runtime-mode';
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { NotificationRegistryService } from '../../notifications/services/notification-registry.service';
 import { NotificationTemplateService } from '../../notifications/services/notification-template.service';
 import { hmacSha256Matches, secretsMatch } from '../../../common/utils/constant-time.util';
@@ -12,6 +12,7 @@ import { HubJobsService } from '../core/hub-jobs.service';
 import { API_PUBLIC_URL, HubActor, maskPhone, parseJson, randomToken, sanitizeIntegrationError } from '../core/hub-util';
 import { fieldIssues } from '../core/hub-util';
 import { WhatsAppInboundService } from './whatsapp-inbound.service';
+import { normalizeCanonicalWhatsAppPhone, WhatsAppIdentityService } from './whatsapp-identity.service';
 
 export interface WhatsAppSettingsInput {
   name?: string;
@@ -49,7 +50,9 @@ const DIRECT_SEND_PARAM_COUNTS: Record<string, number> = {
 const PERMANENT_META_CODES = new Set([100, 131008, 131009, 131026, 131047, 131051, 132000, 132001, 132005, 132007, 132012, 132015, 132016, 133010, 470]);
 
 @Injectable()
+@Injectable()
 export class WhatsAppCloudService implements OnModuleInit {
+  private readonly logger = new Logger(WhatsAppCloudService.name);
   constructor(
     private readonly core: HubCoreService,
     private readonly connections: ConnectionsService,
@@ -57,6 +60,7 @@ export class WhatsAppCloudService implements OnModuleInit {
     @Optional() private readonly registry?: NotificationRegistryService,
     @Optional() private readonly templates?: NotificationTemplateService,
     @Optional() private readonly inbound?: WhatsAppInboundService,
+    @Optional() private readonly waIdentity?: WhatsAppIdentityService,
   ) {}
 
   onModuleInit() {
@@ -498,16 +502,22 @@ export class WhatsAppCloudService implements OnModuleInit {
   /** Sends a template message from the workspace number and records it. */
   async send(c: IntegrationConnection, msg: RoutedWhatsApp, meta: { workspaceId: string; source: string; deliveryId?: string | null }): Promise<RoutedResult> {
     const providerKey = `WORKSPACE_WHATSAPP:${c.id}`;
-    const digits = msg.toPhone.replace(/\D/g, '');
+    const canon = normalizeCanonicalWhatsAppPhone(msg.toPhone);
+    const digits = canon?.digits ?? '';
     const fail = async (status: RoutedResult['status'], errorCategory: RoutedResult['errorCategory'], errorCode: string, errorMessage: string, template?: string): Promise<RoutedResult> => {
       await this.logMessage(c, meta, msg.toPhone, template || msg.platformTemplateName, 'FAILED', null, errorCode, errorMessage);
       await this.core.countUsage(c, 'MESSAGE_FAILED', false);
       return { success: false, status, providerKey, providerId: c.id, errorCategory, errorCode, errorMessage };
     };
-    if (digits.length < 8) return fail('FAILED', 'PROVIDER_REJECTED', 'INVALID_PHONE', 'The recipient has no valid WhatsApp number.');
-    // Workspace-level opt-outs (STOP replies to this number)
+    if (!canon) return fail('FAILED', 'PROVIDER_REJECTED', 'INVALID_PHONE', 'The recipient has no valid WhatsApp number.');
+    // Workspace-level and global opt-outs matched strictly on full canonical E.164/digits (never suffix matching)
     const optedOut = await this.prisma.notificationConsent.findFirst({
-      where: { channel: 'WHATSAPP', status: 'OPTED_OUT', scopeKey: { in: ['GLOBAL', meta.workspaceId] }, user: { phoneNumber: { endsWith: digits.slice(-10) } } },
+      where: {
+        channel: 'WHATSAPP',
+        status: 'OPTED_OUT',
+        scopeKey: { in: ['GLOBAL', meta.workspaceId] },
+        user: { deletedAt: null, phoneNumber: { in: [canon.e164, canon.digits] } },
+      },
       select: { id: true },
     });
     if (optedOut) return fail('CONFIGURATION_ERROR', 'CONFIG', 'RECIPIENT_OPTED_OUT', 'The recipient opted out of WhatsApp messages.');
@@ -767,35 +777,61 @@ export class WhatsAppCloudService implements OnModuleInit {
     return logs.length ? 1 : 0;
   }
 
-  /** STOP / START replies change WhatsApp consent for this workspace for members with that number. */
+  /** STOP / START replies change WhatsApp consent for this workspace strictly for the resolved canonical member. */
   private async applyInbound(c: IntegrationConnection, m: any): Promise<number> {
+    if (!c.workspaceId) return 0;
     const text = String(m?.text?.body || m?.button?.text || '').trim().toUpperCase();
-    const from = String(m?.from || '').replace(/\D/g, '');
     const optOut = ['STOP', 'UNSUBSCRIBE', 'OPTOUT', 'OPT-OUT'].includes(text);
     const optIn = ['START', 'RESUME', 'OPTIN', 'OPT-IN'].includes(text);
-    if ((!optOut && !optIn) || from.length < 8) return 0;
-    const members = await this.prisma.workspaceMembership.findMany({
-      where: { workspaceId: c.workspaceId!, user: { phoneNumber: { endsWith: from.slice(-10) } } },
-      select: { userId: true },
-    });
-    for (const mbr of members) {
-      await this.prisma.notificationConsent.upsert({
-        where: { userId_scopeKey_channel_category: { userId: mbr.userId, scopeKey: c.workspaceId!, channel: 'WHATSAPP', category: 'ALL' } },
-        update: { status: optOut ? 'OPTED_OUT' : 'OPTED_IN', source: 'WEBHOOK_STOP', revokedAt: optOut ? new Date() : null, consentedAt: optIn ? new Date() : undefined },
-        create: {
-          userId: mbr.userId,
-          scopeKey: c.workspaceId!,
+    if (!optOut && !optIn) return 0;
+
+    const resolved = this.waIdentity
+      ? await this.waIdentity.resolveConsentTarget(m?.from, {
           workspaceId: c.workspaceId,
+          requireVerified: true,
+        })
+      : await WhatsAppIdentityService.resolveCanonicalUsersForConsent(this.prisma, m?.from, {
+          workspaceId: c.workspaceId,
+          requireVerified: true,
+        });
+
+    if (!resolved.ok) {
+      if (resolved.reason === 'AMBIGUOUS_SENDER') {
+        this.logger.warn(
+          `WhatsApp consent change skipped on workspace ${c.workspaceId}: ambiguous phone association`,
+        );
+      }
+      return 0;
+    }
+
+    await this.prisma.notificationConsent.upsert({
+      where: {
+        userId_scopeKey_channel_category: {
+          userId: resolved.userId,
+          scopeKey: c.workspaceId,
           channel: 'WHATSAPP',
           category: 'ALL',
-          status: optOut ? 'OPTED_OUT' : 'OPTED_IN',
-          source: 'WEBHOOK_STOP',
-          consentedAt: optIn ? new Date() : null,
-          revokedAt: optOut ? new Date() : null,
         },
-      });
-    }
-    return members.length;
+      },
+      update: {
+        status: optOut ? 'OPTED_OUT' : 'OPTED_IN',
+        source: 'WEBHOOK_STOP',
+        revokedAt: optOut ? new Date() : null,
+        consentedAt: optIn ? new Date() : undefined,
+      },
+      create: {
+        userId: resolved.userId,
+        scopeKey: c.workspaceId,
+        workspaceId: c.workspaceId,
+        channel: 'WHATSAPP',
+        category: 'ALL',
+        status: optOut ? 'OPTED_OUT' : 'OPTED_IN',
+        source: 'WEBHOOK_STOP',
+        consentedAt: optIn ? new Date() : null,
+        revokedAt: optOut ? new Date() : null,
+      },
+    });
+    return 1;
   }
 }
 

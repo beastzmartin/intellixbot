@@ -14,6 +14,7 @@ import {ConfirmActionSheet} from '../../../design/components/ActionMenuSheet';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
 import {spacing} from '../../../design/theme';
+import {outboxQueue} from '../../../infrastructure/offline/outboxQueue';
 import type {AccountStackParamList} from '../../../navigation/types';
 import {sessionEntryPoints} from '../../../session';
 import {useOptionalScope} from '../../workspaces';
@@ -33,12 +34,18 @@ export function AccountHomeScreen({navigation}: Props): React.JSX.Element {
   const profile = useResource(loadProfile);
   const security = useResource(() => loadAccountSecurity());
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const pendingOutboxCount =
+    profile.data?.id != null ? outboxQueue.getPendingForAccountCount(profile.data.id) : 0;
 
   const confirmSheet = (
     <ConfirmActionSheet
       visible={signOutConfirmOpen}
       title="Sign out of this device?"
-      summary="This device’s session ends and its local data is cleared. Other devices stay signed in."
+      summary={
+        pendingOutboxCount > 0
+          ? `Warning: You have ${pendingOutboxCount} unsynchronized offline action(s) saved locally. Connect and sync before signing out, or this device's pending local data will be cleared.`
+          : 'This device’s session ends and its local data is cleared. Other devices stay signed in.'
+      }
       confirmLabel="Sign out"
       destructive
       onClose={() => setSignOutConfirmOpen(false)}

@@ -1,5 +1,12 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { randomUUID } from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
+import {
+  createWorkerInstanceId,
+  recordWorkerTelemetry,
+  sanitizeWorkerError,
+} from '../../../core/database/worker-lease.util';
 import { NotificationChannelType, NotificationPriority } from '../constants/notification.types';
 import { NotificationAuditService } from './notification-audit.service';
 import {
@@ -26,9 +33,14 @@ export interface EscalationActor {
   ipAddress?: string | null;
 }
 
+const ESCALATION_LEASE_MS = 120_000;
+const ESCALATION_BATCH_SIZE = 50;
+const ESCALATION_MAX_DELIVERY_FAILURES = 5;
+
 @Injectable()
 export class NotificationEscalationService {
   private readonly logger = new Logger(NotificationEscalationService.name);
+  private readonly instanceId = createWorkerInstanceId('escalation');
 
   constructor(
     private readonly prisma: PrismaService,
@@ -262,7 +274,7 @@ export class NotificationEscalationService {
         workspaceId,
         resourceType,
         resourceId,
-        status: 'ACTIVE',
+        status: { in: ['ACTIVE', 'PROCESSING'] },
       },
       data: {
         status: 'RESOLVED',
@@ -295,6 +307,12 @@ export class NotificationEscalationService {
     return null;
   }
 
+  private parseDeliveryFailureCount(prevReason: string | null | undefined): number {
+    if (!prevReason) return 0;
+    const match = /^DELIVERY_ERR:(\d+):/.exec(prevReason);
+    return match ? Number(match[1]) || 0 : 0;
+  }
+
   async processDueEscalations(
     onTriggerStep: (params: {
       state: any;
@@ -304,91 +322,239 @@ export class NotificationEscalationService {
       attempt: number;
     }) => Promise<void>,
   ): Promise<number> {
-    const now = new Date();
-    const dueStates = await this.prisma.notificationEscalationState.findMany({
-      where: {
-        status: 'ACTIVE',
-        nextTriggerAt: { lte: now },
-      },
-      include: { policy: true },
-      take: 50,
-    });
+    const startedMs = Date.now();
+    const executionId = randomUUID();
+    const hasSqlSupport =
+      typeof this.prisma.$queryRaw === 'function' &&
+      typeof this.prisma.notificationEscalationState?.updateMany === 'function';
 
     let processed = 0;
-    for (const state of dueStates) {
-      if (!state.policy?.isEnabled) {
-        await this.prisma.notificationEscalationState.update({
-          where: { id: state.id },
-          data: { status: 'CANCELLED', resolvedReason: 'POLICY_DISABLED', nextTriggerAt: null },
-        });
-        continue;
+    let claimedCount = 0;
+    let failedCount = 0;
+    let recoveredStale = 0;
+    let lastError: string | null = null;
+
+    try {
+      const now = new Date();
+      if (hasSqlSupport) {
+        const nowIso = now.toISOString();
+        const recRows = await this.prisma.$queryRaw<Array<{ recovered: number }>>`
+          WITH expired AS (
+            SELECT "id"
+            FROM "notification_escalation_states"
+            WHERE "status" = 'PROCESSING'
+              AND ("next_trigger_at" IS NULL OR "next_trigger_at" <= (${nowIso})::timestamp)
+            FOR UPDATE SKIP LOCKED
+          ),
+          upd AS (
+            UPDATE "notification_escalation_states" s
+            SET "status" = 'ACTIVE',
+                "next_trigger_at" = (${nowIso})::timestamp,
+                "resolved_reason" = 'STALE_WORKER_LOCK',
+                "updated_at" = (${nowIso})::timestamp
+            FROM expired e
+            WHERE s."id" = e."id"
+            RETURNING s."id"
+          )
+          SELECT count(*)::int AS "recovered" FROM upd
+        `;
+        recoveredStale = Number(recRows?.[0]?.recovered || 0);
       }
 
-      const policy = this.hydratePolicy(state.policy);
-      const stopReason = await this.isStopConditionMet(state, policy.stopConditions);
-      if (stopReason) {
-        await this.prisma.notificationEscalationState.update({
-          where: { id: state.id },
-          data: { status: 'RESOLVED', resolvedReason: stopReason, nextTriggerAt: null },
-        });
-        continue;
-      }
+      const maxPasses = 4;
+      for (let pass = 0; pass < maxPasses; pass++) {
+        const batchNow = new Date();
+        const leaseUntil = new Date(batchNow.getTime() + ESCALATION_LEASE_MS);
+        const batchNowIso = batchNow.toISOString();
+        const leaseUntilIso = leaseUntil.toISOString();
+        const claimTag = `CLAIM:${this.instanceId}:${executionId}:${pass}`;
+        let dueStates: any[] = [];
+        const prevReasonById = new Map<string, string | null>();
 
-      const levelIdx = state.currentLevel;
-      const step = policy.levels[levelIdx];
-      if (!step) {
-        await this.prisma.notificationEscalationState.update({
-          where: { id: state.id },
-          data: { status: 'COMPLETED', resolvedReason: 'ALL_LEVELS_EXHAUSTED', nextTriggerAt: null },
-        });
-        continue;
-      }
-
-      const attempt = state.attemptsAtLevel + 1;
-      try {
-        await onTriggerStep({ state, policy, step, levelIndex: levelIdx, attempt });
-        processed++;
-      } catch (err: any) {
-        this.logger.warn(`Escalation step failed for ${state.id}: ${err?.message}`);
-      }
-
-      const maxAttempts = Math.max(1, Number(step.maxAttempts || 1));
-      if (attempt < maxAttempts) {
-        const repeatMin = Math.max(5, Number(step.repeatIntervalMinutes || step.delayMinutes || 60));
-        await this.prisma.notificationEscalationState.update({
-          where: { id: state.id },
-          data: {
-            attemptsAtLevel: attempt,
-            nextTriggerAt: new Date(now.getTime() + repeatMin * 60_000),
-          },
-        });
-      } else {
-        const nextLevelIdx = levelIdx + 1;
-        const nextStep = policy.levels[nextLevelIdx];
-        if (!nextStep) {
-          await this.prisma.notificationEscalationState.update({
-            where: { id: state.id },
-            data: {
-              attemptsAtLevel: attempt,
-              status: 'COMPLETED',
-              resolvedReason: 'ALL_LEVELS_COMPLETED',
-              nextTriggerAt: null,
+        if (hasSqlSupport) {
+          const claimed = await this.prisma.$queryRaw<Array<{ id: string; prevReason: string | null }>>`
+            WITH picked AS (
+              SELECT s."id", s."resolved_reason" AS "prevReason"
+              FROM "notification_escalation_states" s
+              WHERE s."status" = 'ACTIVE'
+                AND s."next_trigger_at" <= (${batchNowIso})::timestamp
+              ORDER BY s."next_trigger_at" ASC, s."created_at" ASC, s."id" ASC
+              LIMIT ${ESCALATION_BATCH_SIZE}
+              FOR UPDATE SKIP LOCKED
+            )
+            UPDATE "notification_escalation_states" tgt
+            SET "status" = 'PROCESSING',
+                "next_trigger_at" = (${leaseUntilIso})::timestamp,
+                "resolved_reason" = ${claimTag},
+                "updated_at" = (${batchNowIso})::timestamp
+            FROM picked p
+            WHERE tgt."id" = p."id"
+            RETURNING tgt."id" AS "id", p."prevReason" AS "prevReason"
+          `;
+          if (!claimed || claimed.length === 0) break;
+          for (const c of claimed) prevReasonById.set(c.id, c.prevReason);
+          dueStates = await this.prisma.notificationEscalationState.findMany({
+            where: {
+              id: { in: claimed.map((c) => c.id) },
+              status: 'PROCESSING',
+              resolvedReason: claimTag,
             },
+            include: { policy: true },
+            orderBy: { createdAt: 'asc' },
           });
         } else {
-          const delayMin = Math.max(1, Number(nextStep.delayMinutes || 60));
-          await this.prisma.notificationEscalationState.update({
-            where: { id: state.id },
-            data: {
+          dueStates = await this.prisma.notificationEscalationState.findMany({
+            where: {
+              status: 'ACTIVE',
+              nextTriggerAt: { lte: batchNow },
+            },
+            include: { policy: true },
+            orderBy: { nextTriggerAt: 'asc' },
+            take: ESCALATION_BATCH_SIZE,
+          });
+          if (dueStates.length === 0) break;
+        }
+
+        claimedCount += dueStates.length;
+
+        const commitClaimedUpdate = async (
+          stateId: string,
+          data: Prisma.NotificationEscalationStateUpdateManyMutationInput,
+        ): Promise<boolean> => {
+          if (hasSqlSupport) {
+            const res = await this.prisma.notificationEscalationState.updateMany({
+              where: {
+                id: stateId,
+                status: 'PROCESSING',
+                resolvedReason: claimTag,
+                nextTriggerAt: leaseUntil,
+              },
+              data,
+            });
+            return Boolean(res && res.count > 0);
+          }
+          await this.prisma.notificationEscalationState.update({ where: { id: stateId }, data: data as any });
+          return true;
+        };
+
+        for (const state of dueStates) {
+          if (!state.policy?.isEnabled) {
+            await commitClaimedUpdate(state.id, {
+              status: 'CANCELLED',
+              resolvedReason: 'POLICY_DISABLED',
+              nextTriggerAt: null,
+            });
+            continue;
+          }
+
+          const policy = this.hydratePolicy(state.policy);
+          const stopReason = await this.isStopConditionMet(state, policy.stopConditions);
+          if (stopReason) {
+            await commitClaimedUpdate(state.id, {
+              status: 'RESOLVED',
+              resolvedReason: stopReason,
+              nextTriggerAt: null,
+            });
+            continue;
+          }
+
+          const levelIdx = state.currentLevel;
+          const step = policy.levels[levelIdx];
+          if (!step) {
+            await commitClaimedUpdate(state.id, {
+              status: 'COMPLETED',
+              resolvedReason: 'ALL_LEVELS_EXHAUSTED',
+              nextTriggerAt: null,
+            });
+            continue;
+          }
+
+          const attempt = state.attemptsAtLevel + 1;
+          try {
+            await onTriggerStep({ state, policy, step, levelIndex: levelIdx, attempt });
+          } catch (err: any) {
+            failedCount++;
+            const errMsg = sanitizeWorkerError(err) || 'ESCALATION_STEP_ERROR';
+            const prevFailureCount = this.parseDeliveryFailureCount(
+              prevReasonById.get(state.id) ?? (hasSqlSupport ? null : state.resolvedReason),
+            );
+            const nextErrCount = prevFailureCount + 1;
+            this.logger.warn(`Escalation step failed for ${state.id} (failure #${nextErrCount}): ${errMsg}`);
+
+            if (nextErrCount >= ESCALATION_MAX_DELIVERY_FAILURES) {
+              await commitClaimedUpdate(state.id, {
+                status: 'FAILED',
+                nextTriggerAt: null,
+                resolvedReason: `STEP_DELIVERY_FAILED:${nextErrCount}:${errMsg}`.slice(0, 240),
+              });
+            } else {
+              const backoffMs = Math.min(300_000, Math.pow(2, nextErrCount) * 15_000);
+              await commitClaimedUpdate(state.id, {
+                status: 'ACTIVE',
+                nextTriggerAt: new Date(Date.now() + backoffMs),
+                resolvedReason: `DELIVERY_ERR:${nextErrCount}:${errMsg}`.slice(0, 240),
+              });
+            }
+            continue;
+          }
+
+          const maxAttempts = Math.max(1, Number(step.maxAttempts || 1));
+          const committed = await (async () => {
+            if (attempt < maxAttempts) {
+              const repeatMin = Math.max(5, Number(step.repeatIntervalMinutes || step.delayMinutes || 60));
+              return commitClaimedUpdate(state.id, {
+                status: 'ACTIVE',
+                attemptsAtLevel: attempt,
+                nextTriggerAt: new Date(Date.now() + repeatMin * 60_000),
+                resolvedReason: null,
+              });
+            }
+            const nextLevelIdx = levelIdx + 1;
+            const nextStep = policy.levels[nextLevelIdx];
+            if (!nextStep) {
+              return commitClaimedUpdate(state.id, {
+                attemptsAtLevel: attempt,
+                status: 'COMPLETED',
+                resolvedReason: 'ALL_LEVELS_COMPLETED',
+                nextTriggerAt: null,
+              });
+            }
+            const delayMin = Math.max(1, Number(nextStep.delayMinutes || 60));
+            return commitClaimedUpdate(state.id, {
+              status: 'ACTIVE',
               currentLevel: nextLevelIdx,
               attemptsAtLevel: 0,
-              nextTriggerAt: new Date(now.getTime() + delayMin * 60_000),
-            },
-          });
+              nextTriggerAt: new Date(Date.now() + delayMin * 60_000),
+              resolvedReason: null,
+            });
+          })();
+
+          if (committed) processed++;
         }
+
+        if (!hasSqlSupport || dueStates.length < ESCALATION_BATCH_SIZE) break;
+      }
+
+      return processed;
+    } catch (err: any) {
+      lastError = sanitizeWorkerError(err);
+      throw err;
+    } finally {
+      if (claimedCount > 0 || recoveredStale > 0 || lastError) {
+        await recordWorkerTelemetry(this.prisma, {
+          workerKey: 'notification_escalations',
+          instanceId: this.instanceId,
+          executionId,
+          lastRunAt: new Date().toISOString(),
+          lastDurationMs: Date.now() - startedMs,
+          lastSuccessAt: lastError ? undefined : new Date().toISOString(),
+          lastError,
+          claimedCount,
+          processedCount: processed,
+          failedCount,
+          recoveredStaleCount: recoveredStale,
+        });
       }
     }
-
-    return processed;
   }
 }

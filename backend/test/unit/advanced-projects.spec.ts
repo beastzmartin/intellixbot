@@ -271,7 +271,9 @@ describe('Advanced Project Management Module', () => {
         task: { updateMany: jest.fn(), count: jest.fn() },
         milestone: { findUnique: jest.fn(), update: jest.fn() },
         projectActivity: { create: jest.fn() },
-        $transaction: jest.fn((ops: any) => Promise.all(ops)),
+        $queryRaw: jest.fn().mockResolvedValue([]),
+        // Array form for batched writes; callback form for the locked milestone completion
+        $transaction: jest.fn((ops: any) => (typeof ops === 'function' ? ops(prisma) : Promise.all(ops))),
       };
       access = {
         assertProjectAction: jest.fn().mockResolvedValue({
@@ -314,6 +316,7 @@ describe('Advanced Project Management Module', () => {
         startDate: null,
         targetDate: new Date('2026-12-31'),
       });
+      prisma.milestone.findUniqueOrThrow = prisma.milestone.findUnique;
       prisma.task.count.mockResolvedValue(3);
 
       await expect(

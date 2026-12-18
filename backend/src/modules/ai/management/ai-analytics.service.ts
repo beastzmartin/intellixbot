@@ -13,6 +13,8 @@ export const USAGE_DIMENSIONS = [
   'model',
   'feature',
   'provider',
+  'transport_provider',
+  'key_source',
   'status',
   'operation',
 ] as const;
@@ -26,6 +28,8 @@ export interface UsageFilter {
   feature?: string;
   model?: string;
   status?: string;
+  transportProvider?: 'OPENROUTER' | 'GROQ';
+  keySource?: 'PLATFORM' | 'WORKSPACE';
 }
 
 const MAX_RANGE_DAYS = 400;
@@ -72,6 +76,9 @@ export class AiAnalyticsService {
       parts.push(Prisma.sql`(r.feature = ${f.feature} OR r.feature LIKE ${`${f.feature}.%`})`);
     if (f.model) parts.push(Prisma.sql`COALESCE(r.model, r.requested_model) = ${f.model}`);
     if (f.status) parts.push(Prisma.sql`r.status = ${f.status}`);
+    if (f.transportProvider)
+      parts.push(Prisma.sql`r.transport_provider = ${f.transportProvider}`);
+    if (f.keySource) parts.push(Prisma.sql`r.key_source = ${f.keySource}`);
     return { sql: Prisma.join(parts, ' AND '), from, to };
   }
 
@@ -92,13 +99,16 @@ export class AiAnalyticsService {
       COUNT(*) FILTER (WHERE r.cost_nanos > 0)::int AS paid_requests,
       COUNT(*) FILTER (WHERE r.cost_source = 'ESTIMATED')::int AS unconfirmed_cost_requests,
       COUNT(*) FILTER (WHERE r.operation = 'TRANSCRIBE')::int AS transcription_requests,
+      COUNT(*) FILTER (WHERE r.operation = 'SYNTHESIZE')::int AS speech_requests,
       COALESCE(SUM(r.cost_nanos) FILTER (WHERE r.operation = 'TRANSCRIBE'), 0)::text AS transcription_cost_nanos,
+      COALESCE(SUM(GREATEST(r.attempts, CASE WHEN r.status IN ('SUCCESS','FAILED') THEN 1 ELSE 0 END)), 0)::int AS provider_invocations,
       COUNT(DISTINCT r.workspace_id)::int AS active_workspaces,
       COUNT(DISTINCT r.user_id)::int AS active_members,
       COALESCE(SUM(r.cost_nanos) FILTER (WHERE r.key_source = 'PLATFORM'), 0)::text AS platform_cost_nanos,
       COALESCE(SUM(r.charged_nanos), 0)::text AS charged_nanos,
       COALESCE(SUM(r.charged_nanos * fx.rate), 0)::float8 AS charged_inr_nanos,
       COALESCE(SUM(r.cost_nanos), 0)::text AS cost_nanos,
+      COALESCE(SUM(r.uncertain_cost_nanos), 0)::text AS uncertain_cost_nanos,
       COALESCE(SUM(r.estimated_cost_nanos) FILTER (WHERE r.status IN ('SUCCESS','FAILED')), 0)::text AS estimated_nanos,
       COALESCE(SUM(r.cost_nanos) FILTER (WHERE r.cost_source = 'ESTIMATED'), 0)::text AS cost_estimated_source_nanos,
       COALESCE(SUM(r.cost_nanos * fx.rate), 0)::float8 AS cost_inr_nanos,
@@ -108,8 +118,16 @@ export class AiAnalyticsService {
       COALESCE(SUM(r.reasoning_tokens), 0)::text AS reasoning_tokens,
       COALESCE(SUM(r.cached_tokens), 0)::text AS cached_tokens,
       COALESCE(SUM(r.audio_seconds), 0)::float8 AS audio_seconds,
-      COALESCE(AVG(r.latency_ms) FILTER (WHERE r.status IN ('SUCCESS','FAILED')), 0)::float8 AS avg_latency_ms,
-      COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY r.latency_ms) FILTER (WHERE r.status IN ('SUCCESS','FAILED')), 0)::float8 AS p95_latency_ms`;
+      COALESCE(SUM(r.speech_chars), 0)::text AS speech_chars,
+      COUNT(r.latency_ms) FILTER (WHERE r.status IN ('SUCCESS','FAILED'))::int AS latency_samples,
+      AVG(r.latency_ms) FILTER (WHERE r.status IN ('SUCCESS','FAILED'))::float8 AS avg_latency_ms,
+      percentile_cont(0.50) WITHIN GROUP (ORDER BY r.latency_ms) FILTER (WHERE r.status IN ('SUCCESS','FAILED'))::float8 AS p50_latency_ms,
+      percentile_cont(0.95) WITHIN GROUP (ORDER BY r.latency_ms) FILTER (WHERE r.status IN ('SUCCESS','FAILED'))::float8 AS p95_latency_ms,
+      COUNT(r.provider_total_ms)::int AS timing_samples,
+      AVG(r.queue_ms)::float8 AS avg_queue_ms,
+      AVG(r.prompt_ms)::float8 AS avg_prompt_ms,
+      AVG(r.completion_ms)::float8 AS avg_completion_ms,
+      AVG(r.provider_total_ms)::float8 AS avg_provider_total_ms`;
 
   private shape(row: Record<string, unknown>) {
     const n = (k: string) => Number(row[k] ?? 0);
@@ -134,7 +152,9 @@ export class AiAnalyticsService {
       /** Requests whose cost is still our estimate: OpenRouter has not confirmed it. */
       unconfirmedCostRequests: n('unconfirmed_cost_requests'),
       transcriptionRequests: n('transcription_requests'),
-      textRequests: n('requests') - n('transcription_requests'),
+      speechRequests: n('speech_requests'),
+      textRequests: Math.max(0, n('requests') - n('transcription_requests') - n('speech_requests')),
+      providerInvocations: n('provider_invocations'),
       transcriptionCostUsd: big('transcription_cost_nanos'),
       activeWorkspaces: n('active_workspaces'),
       activeMembers: n('active_members'),
@@ -157,6 +177,13 @@ export class AiAnalyticsService {
       /** Part of costUsd that is still our estimate (OpenRouter had not reported it yet). */
       costStillEstimatedUsd:
         Number(BigInt(String(row.cost_estimated_source_nanos ?? '0'))) / NANOS_PER_USD,
+      /** Confirmed/finalized portion of provider cost. */
+      finalizedCostUsd: Math.max(
+        0,
+        costUsd - Number(BigInt(String(row.cost_estimated_source_nanos ?? '0'))) / NANOS_PER_USD,
+      ),
+      /** Upper-bound exposure of ambiguous timeouts/cancellations (never billed to customer credits). */
+      uncertainCostUsd: big('uncertain_cost_nanos'),
       costInr: n('unrated')
         ? null
         : Math.round((n('cost_inr_nanos') / NANOS_PER_USD) * 10_000) / 10_000,
@@ -170,9 +197,27 @@ export class AiAnalyticsService {
       completionTokens: n('completion_tokens'),
       reasoningTokens: n('reasoning_tokens'),
       cachedTokens: n('cached_tokens'),
+      audioSeconds: Math.round(n('audio_seconds') * 100) / 100,
       audioMinutes: Math.round((n('audio_seconds') / 60) * 100) / 100,
-      avgLatencyMs: Math.round(n('avg_latency_ms')),
-      p95LatencyMs: Math.round(n('p95_latency_ms')),
+      speechChars: n('speech_chars'),
+      latencySampleCount: n('latency_samples'),
+      avgLatencyMs: row.avg_latency_ms == null ? null : Math.round(Number(row.avg_latency_ms)),
+      /** Percentiles are reported only from meaningful sample sets (>= 5 finished requests). */
+      p50LatencyMs:
+        n('latency_samples') >= 5 && row.p50_latency_ms != null
+          ? Math.round(Number(row.p50_latency_ms))
+          : null,
+      p95LatencyMs:
+        n('latency_samples') >= 5 && row.p95_latency_ms != null
+          ? Math.round(Number(row.p95_latency_ms))
+          : null,
+      timingSampleCount: n('timing_samples'),
+      avgQueueMs: row.avg_queue_ms == null ? null : Math.round(Number(row.avg_queue_ms)),
+      avgPromptMs: row.avg_prompt_ms == null ? null : Math.round(Number(row.avg_prompt_ms)),
+      avgCompletionMs:
+        row.avg_completion_ms == null ? null : Math.round(Number(row.avg_completion_ms)),
+      avgProviderTotalMs:
+        row.avg_provider_total_ms == null ? null : Math.round(Number(row.avg_provider_total_ms)),
     };
   }
 
@@ -203,9 +248,13 @@ export class AiAnalyticsService {
                 ? Prisma.sql`r.feature`
                 : by === 'provider'
                   ? Prisma.sql`COALESCE(r.provider, 'unknown')`
-                  : by === 'status'
-                    ? Prisma.sql`r.status`
-                    : Prisma.sql`r.operation`;
+                  : by === 'transport_provider'
+                    ? Prisma.sql`r.transport_provider`
+                    : by === 'key_source'
+                      ? Prisma.sql`r.key_source`
+                      : by === 'status'
+                        ? Prisma.sql`r.status`
+                        : Prisma.sql`r.operation`;
     const order =
       by === 'day' ? Prisma.sql`key ASC` : Prisma.sql`SUM(r.cost_nanos) DESC, COUNT(*) DESC`;
     const rows = await this.prisma.$queryRaw<Array<Record<string, unknown>>>`
@@ -241,6 +290,18 @@ export class AiAnalyticsService {
       });
       return new Map(users.map((u) => [u.id, u.displayName || 'Member']));
     }
+    if (by === 'transport_provider') {
+      return new Map([
+        ['OPENROUTER', 'OpenRouter'],
+        ['GROQ', 'Groq'],
+      ]);
+    }
+    if (by === 'key_source') {
+      return new Map([
+        ['PLATFORM', 'Platform-managed'],
+        ['WORKSPACE', 'Workspace-managed (BYOK)'],
+      ]);
+    }
     return new Map();
   }
 
@@ -256,10 +317,14 @@ export class AiAnalyticsService {
       >`SELECT COUNT(*)::int AS n FROM ai_requests r WHERE ${w.sql} ${extra}`,
       this.prisma.$queryRaw<Array<Record<string, unknown>>>`
         SELECT r.id, r.workspace_id, r.user_id, r.feature, r.operation, r.template_key, r.template_version,
-               r.requested_model, r.model, r.provider, r.key_source, r.status, r.error_code, r.error_message,
-               r.attempts, r.fallback_used, r.cache_hit, r.prompt_tokens, r.completion_tokens, r.reasoning_tokens,
-               r.audio_seconds, r.cost_nanos::text AS cost_nanos, r.estimated_cost_nanos::text AS estimated_nanos,
-               r.cost_source, r.latency_ms, r.input_chars, r.input_bytes, r.language, r.created_at,
+               r.requested_model, r.model, r.provider, r.transport_provider, r.provider_request_id,
+               r.key_source, r.status, r.error_code, r.error_message,
+               r.attempts, r.fallback_used, r.cache_hit, r.prompt_tokens, r.completion_tokens,
+               r.reasoning_tokens, r.cached_tokens, r.audio_seconds, r.speech_chars,
+               r.cost_nanos::text AS cost_nanos, r.estimated_cost_nanos::text AS estimated_nanos,
+               r.uncertain_cost_nanos::text AS uncertain_cost_nanos, r.usage_uncertain,
+               r.cost_source, r.latency_ms, r.queue_ms, r.prompt_ms, r.completion_ms, r.provider_total_ms,
+               r.input_chars, r.input_bytes, r.language, r.created_at,
                r.charged_nanos::text AS charged_nanos, r.billing_mode,
                fx.rate::float8 AS rate, p.input_preview, p.output_preview,
                w.name AS workspace_name, u.display_name AS user_name, ce.amount_nanos::text AS billed_nanos
@@ -273,6 +338,43 @@ export class AiAnalyticsService {
         LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
     ]);
     const total = count[0]?.n ?? 0;
+    const reqIds = rows.map((r) => String(r.id));
+    const attemptRows = reqIds.length
+      ? await this.prisma.aiRequestAttempt.findMany({
+          where: { requestId: { in: reqIds } },
+          orderBy: [{ requestId: 'asc' }, { attemptNo: 'asc' }],
+        })
+      : [];
+    const attemptsByReq = new Map<string, Array<Record<string, unknown>>>();
+    for (const a of attemptRows) {
+      const list = attemptsByReq.get(a.requestId) || [];
+      list.push({
+        attemptNo: a.attemptNo,
+        transportProvider: a.transportProvider,
+        model: a.model,
+        keySource: a.keySource,
+        status: a.status,
+        errorCode: a.errorCode,
+        providerRequestId: a.providerRequestId,
+        usageKnown: a.usageKnown,
+        promptTokens: a.promptTokens,
+        completionTokens: a.completionTokens,
+        reasoningTokens: a.reasoningTokens,
+        cachedTokens: a.cachedTokens,
+        audioSeconds: a.audioSeconds,
+        speechChars: a.speechChars,
+        costUsd: Number(a.costNanos) / NANOS_PER_USD,
+        uncertainCostUsd: Number(a.uncertainCostNanos) / NANOS_PER_USD,
+        costSource: a.costSource,
+        priceSnapshotId: a.priceSnapshotId,
+        latencyMs: a.latencyMs,
+        queueMs: a.queueMs,
+        promptMs: a.promptMs,
+        completionMs: a.completionMs,
+        providerTotalMs: a.providerTotalMs,
+      });
+      attemptsByReq.set(a.requestId, list);
+    }
     return {
       items: rows.map((r) => {
         const cost = Number(BigInt(String(r.cost_nanos))) / NANOS_PER_USD;
@@ -289,19 +391,27 @@ export class AiAnalyticsService {
           requestedModel: r.requested_model,
           model: r.model,
           provider: r.provider,
+          transportProvider: r.transport_provider ?? 'OPENROUTER',
+          providerRequestId: r.provider_request_id ?? null,
           keySource: r.key_source,
           status: r.status,
           errorCode: r.error_code,
           errorMessage: r.error_message,
           attempts: r.attempts,
+          attemptDetails: attemptsByReq.get(String(r.id)) || [],
           fallbackUsed: r.fallback_used,
           cacheHit: r.cache_hit,
           promptTokens: r.prompt_tokens,
           completionTokens: r.completion_tokens,
           reasoningTokens: r.reasoning_tokens,
+          cachedTokens: r.cached_tokens ?? 0,
           audioSeconds: r.audio_seconds,
+          speechChars: r.speech_chars ?? 0,
           costUsd: cost,
           estimatedUsd: Number(BigInt(String(r.estimated_nanos))) / NANOS_PER_USD,
+          uncertainCostUsd:
+            Number(BigInt(String(r.uncertain_cost_nanos ?? '0'))) / NANOS_PER_USD,
+          usageUncertain: Boolean(r.usage_uncertain),
           costInr: rate === null ? null : Math.round(cost * rate * 10_000) / 10_000,
           costSource: r.cost_source,
           chargedUsd:
@@ -313,6 +423,10 @@ export class AiAnalyticsService {
             ? -Number(BigInt(String(r.billed_nanos))) / NANOS_PER_USD
             : null,
           latencyMs: r.latency_ms,
+          queueMs: r.queue_ms ?? null,
+          promptMs: r.prompt_ms ?? null,
+          completionMs: r.completion_ms ?? null,
+          providerTotalMs: r.provider_total_ms ?? null,
           inputChars: r.input_chars,
           inputBytes: r.input_bytes,
           language: r.language,

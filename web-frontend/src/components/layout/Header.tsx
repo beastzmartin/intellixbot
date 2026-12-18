@@ -12,6 +12,7 @@ import {
   PanelLeft,
   Plus,
   Search,
+  Sparkles,
   Sun,
 } from 'lucide-react';
 import { AssetImage } from '@/components/ui/AssetImage';
@@ -34,6 +35,7 @@ interface HeaderProps {
   onOpenMobileNav?: () => void;
   onOpenCommandPalette: () => void;
   onOpenQuickCreate: () => void;
+  onOpenAiAssistant?: () => void;
 }
 
 const DEFAULT_APP_NAME = 'IntellixBot';
@@ -44,6 +46,9 @@ const ROUTE_TITLES: Array<{ prefix: string; label: string }> = [
   { prefix: '/reports/analytics', label: 'Live analytics' },
   { prefix: '/settings/tasks', label: 'Tasks settings' },
   { prefix: '/settings/notifications', label: 'Notifications settings' },
+  { prefix: '/settings/data-retention', label: 'Data & retention' },
+  { prefix: '/organizations', label: 'Organizations' },
+  { prefix: '/teams', label: 'Teams' },
   { prefix: '/account', label: 'Account' },
   { prefix: '/billing', label: 'Billing' },
   { prefix: '/support', label: 'Support' },
@@ -59,6 +64,7 @@ export function Header({
   onOpenMobileNav,
   onOpenCommandPalette,
   onOpenQuickCreate,
+  onOpenAiAssistant,
 }: HeaderProps) {
   const pathname = usePathname() || '';
   const { user } = useAuth();
@@ -82,15 +88,36 @@ export function Header({
     !isLoading &&
     !isSwitching &&
     (Boolean(activeWorkspace) || isExternalClientOnly);
-  const isGuestMember =
-    (activePermissionMatrix?.memberType || activePermissionMatrix?.role?.key || '').toUpperCase() ===
-    'GUEST';
-  const canQuickCreateTask =
+  const memberTypeOrRole = (
+    activePermissionMatrix?.memberType ||
+    activePermissionMatrix?.role?.key ||
+    ''
+  ).toUpperCase();
+  const isGuestMember = ['GUEST', 'PROJECT_COLLABORATOR', 'CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(
+    memberTypeOrRole,
+  );
+  const canPollNotifications =
     contextSettled &&
     !isExternalClientOnly &&
     Boolean(activeWorkspaceId) &&
+    memberTypeOrRole !== 'GUEST' &&
+    !['CLIENT', 'EXTERNAL_CLIENT', 'CLIENT_EXTERNAL'].includes(memberTypeOrRole) &&
+    (Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner) ||
+      hasPermission('notifications.view') ||
+      hasPermission('notifications.manage'));
+  const canQuickCreateTask =
+    contextSettled &&
+    !isExternalClientOnly &&
+    !isGuestMember &&
+    Boolean(activeWorkspaceId) &&
     isModuleEnabled('tasks') &&
     hasPermission('task.create');
+  const canUseAiAssistant =
+    contextSettled &&
+    !isExternalClientOnly &&
+    !isGuestMember &&
+    Boolean(activeWorkspaceId) &&
+    hasPermission('ai.use');
   const { resolvedTheme, setTheme } = useTheme();
 
   const [appName, setAppName] = useState(DEFAULT_APP_NAME);
@@ -125,7 +152,7 @@ export function Header({
   }, []);
 
   useEffect(() => {
-    if (!activeWorkspaceId) {
+    if (!canPollNotifications || !activeWorkspaceId) {
       setUnreadCount(0);
       return;
     }
@@ -147,7 +174,7 @@ export function Header({
     };
     window.addEventListener('atmp:notifications-updated', onNotifUpdated);
     return () => window.removeEventListener('atmp:notifications-updated', onNotifUpdated);
-  }, [activeWorkspaceId]);
+  }, [canPollNotifications, activeWorkspaceId]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -326,6 +353,23 @@ export function Header({
               >
                 <Layers className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden />
                 <span className="hidden whitespace-nowrap xl:inline">My work</span>
+              </button>
+            </Tooltip>
+          )}
+
+          {canUseAiAssistant && onOpenAiAssistant && (
+            <Tooltip label="Ask AI assistant" side="bottom">
+              <button
+                type="button"
+                onClick={onOpenAiAssistant}
+                aria-label="Ask AI assistant"
+                className={cn(
+                  ICON_BUTTON,
+                  'hidden border border-border/80 bg-surface text-foreground hover:border-border-strong hover:bg-surface-hover sm:inline-flex xl:w-auto xl:gap-1.5 xl:px-3 xl:text-xs xl:font-medium',
+                )}
+              >
+                <Sparkles className="h-4 w-4 shrink-0 text-primary-ink" strokeWidth={1.5} aria-hidden />
+                <span className="hidden whitespace-nowrap xl:inline">Ask AI</span>
               </button>
             </Tooltip>
           )}

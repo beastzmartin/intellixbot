@@ -1,4 +1,4 @@
-import { apiClient, API_CONFIG, getAccessToken } from './client';
+import { apiClient, apiDownloadBlob, triggerBrowserBlobDownload } from './client';
 
 export type ClientPermissionKey =
   | 'viewOverview'
@@ -458,26 +458,15 @@ export const clientsApi = {
     });
   },
 
-  downloadPortalFile: async (projectId: string, fileId: string, fileName: string) => {
-    const token = getAccessToken();
-    const res = await fetch(
-      `${API_CONFIG.baseUrl}/client-portal/projects/${projectId}/files/${fileId}/download`,
-      {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      },
+  downloadPortalFileBlob: async (projectId: string, fileId: string, inline = false) => {
+    return apiDownloadBlob(
+      `/client-portal/projects/${projectId}/files/${fileId}/download${inline ? '?inline=1' : ''}`,
     );
-    if (!res.ok) throw new Error('Download failed or unauthorized');
-    const contentType = res.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
-      return res.json();
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    URL.revokeObjectURL(url);
+  },
+
+  downloadPortalFile: async (projectId: string, fileId: string, fileName: string) => {
+    const { blob, filename: serverName } = await clientsApi.downloadPortalFileBlob(projectId, fileId, false);
+    triggerBrowserBlobDownload(blob, serverName || fileName || 'portal-file');
     return null;
   },
 

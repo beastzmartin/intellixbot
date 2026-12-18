@@ -143,8 +143,15 @@ export class ApprovalActionsService {
         return { taskId: (t as any)?.id };
       }
       case 'ASSIGN_TASK': {
-        // The next task: the first open successor, or the next open task of the same parent
-        const dep = await this.prisma.taskDependency.findFirst({ where: { predecessorTaskId: taskId!, successor: { deletedAt: null, status: { category: { notIn: ['DONE', 'CANCELLED'] } } } }, orderBy: { createdAt: 'asc' } });
+        // The next task: the first open blocking successor, or the next open task of the same parent
+        const dep = await this.prisma.taskDependency.findFirst({
+          where: {
+            predecessorTaskId: taskId!,
+            dependencyType: { notIn: ['RELATED_TO', 'RELATES_TO'] },
+            successor: { deletedAt: null, status: { category: { notIn: ['DONE', 'CANCELLED'] } } },
+          },
+          orderBy: { createdAt: 'asc' },
+        });
         const next = dep?.successorTaskId || (task!.parentTaskId ? (await this.prisma.task.findFirst({ where: { parentTaskId: task!.parentTaskId, id: { not: taskId! }, deletedAt: null, status: { category: 'NOT_STARTED' } }, orderBy: { sortOrder: 'asc' } }))?.id : null);
         if (!next) return { skipped: 'There is no next task.' };
         await this.tasks.assignUsers(actor, next, { userIds: [String(c.userId)] });
@@ -152,11 +159,38 @@ export class ApprovalActionsService {
       }
       case 'ACTIVATE_DEPENDENTS': {
         const active = await this.prisma.taskStatus.findFirst({ where: { workspaceId: request.workspaceId, category: 'ACTIVE' }, orderBy: { sortOrder: 'asc' } });
-        const deps = await this.prisma.taskDependency.findMany({ where: { predecessorTaskId: taskId!, successor: { deletedAt: null, status: { category: 'NOT_STARTED' } } }, take: 50 });
+        const deps = await this.prisma.taskDependency.findMany({
+          where: {
+            predecessorTaskId: taskId!,
+            dependencyType: { notIn: ['RELATED_TO', 'RELATES_TO'] },
+            successor: { deletedAt: null, status: { category: 'NOT_STARTED' } },
+          },
+          take: 50,
+        });
         const started: string[] = [];
+        const nowMs = Date.now();
         for (const d of deps) {
-          const waiting = await this.prisma.taskDependency.count({ where: { successorTaskId: d.successorTaskId, predecessor: { deletedAt: null, status: { category: { not: 'DONE' } } } } });
-          if (waiting || !active) continue;
+          const blockingPreds = await this.prisma.taskDependency.findMany({
+            where: {
+              successorTaskId: d.successorTaskId,
+              dependencyType: { notIn: ['RELATED_TO', 'RELATES_TO'] },
+              predecessor: { deletedAt: null },
+            },
+            include: { predecessor: { select: { completedAt: true, status: { select: { category: true } } } } },
+          });
+          const stillBlocked = blockingPreds.some((p) => {
+            const cat = p.predecessor?.status?.category || 'NOT_STARTED';
+            const dtype = (p.dependencyType || 'FINISH_TO_START').toUpperCase();
+            if (dtype === 'START_TO_START' || dtype === 'START_TO_FINISH') {
+              return cat === 'NOT_STARTED';
+            }
+            if (cat !== 'DONE' && cat !== 'CANCELLED') return true;
+            if (cat === 'DONE' && p.lagMinutes > 0 && p.predecessor?.completedAt) {
+              return nowMs < new Date(p.predecessor.completedAt).getTime() + p.lagMinutes * 60_000;
+            }
+            return false;
+          });
+          if (stillBlocked || !active) continue;
           try {
             await this.tasks.updateTask(actor, d.successorTaskId, { statusId: active.id } as any);
             started.push(d.successorTaskId);
@@ -222,11 +256,12 @@ export class ApprovalActionsService {
         await this.projects.updateMilestone(actor, request.projectId, c.milestoneId, { status: c.status, forceCompleteWithPendingTasks: true } as any);
         await this.prisma.milestone.update({ where: { id: c.milestoneId }, data: { approvalStatus: 'APPROVED' } });
         return { milestoneId: c.milestoneId };
-      case 'HRMS_WORKFORCE':
+      case 'HRMS_WORKFORCE': {
+        const approverActorId = request.resolvedById || actor;
         await this.outbox.recordEvent({
           eventType: 'hrms.approval.apply',
           workspaceId: request.workspaceId,
-          actorId: actor,
+          actorId: approverActorId,
           resourceType: request.entityType || 'HRMS_WORKFORCE',
           resourceId: request.entityId || request.id,
           resourceVersion: request.lockVersion + 1,
@@ -234,11 +269,13 @@ export class ApprovalActionsService {
             approvalRequestId: request.id,
             entityType: request.entityType,
             entityId: request.entityId,
+            actorId: approverActorId,
             decision: 'APPROVED',
             ...(c || {}),
           },
         });
         return { applied: true, entityType: request.entityType, entityId: request.entityId };
+      }
       case 'RELEASE':
         return { released: true };
     }

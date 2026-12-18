@@ -204,7 +204,13 @@ function sameStringArray(
   return a.every((v, i) => v === b[i]);
 }
 
-function sameModuleAccess(
+/**
+ * Same keys with the same values. (Before 2026-12-17 the value was looked up by position, so any
+ * non-empty map compared as changed: every revalidation recommitted a new epoch, remounting screens,
+ * and an offline queue with pending entries re-triggered revalidation in a loop.)
+ * @internal exported for tests
+ */
+export function sameModuleAccess(
   a: Readonly<Record<string, boolean>> | null | undefined,
   b: Readonly<Record<string, boolean>> | null | undefined,
 ): boolean {
@@ -215,7 +221,7 @@ function sameModuleAccess(
   if (keysA.length !== keysB.length) {
     return false;
   }
-  return keysA.every((k, i) => k === keysB[i] && recA[k] === recB[i]);
+  return keysA.every((k, i) => k === keysB[i] && recA[k] === recB[k]);
 }
 
 export class WorkspaceContextStore {

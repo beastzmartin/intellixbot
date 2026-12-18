@@ -51,15 +51,18 @@ export class NotificationUsageService {
     const redisKey = `notif:rl:${scopeKey}:${Math.floor(Date.now() / 60_000)}`;
     if (this.redis) {
       try {
-        const health = await this.redis.checkHealth().catch(() => ({ isHealthy: false }));
-        if (health.isHealthy) {
+        if (typeof (this.redis as any).incrementWindow === 'function' && this.redis.isReady?.()) {
+          const hit = await (this.redis as any).incrementWindow(redisKey, 90_000);
+          if (hit) return hit.totalHits <= limitPerMinute;
+        }
+        if (this.redis.isReady?.()) {
           const client = this.redis.getClient();
           const current = await client.incr(redisKey);
           if (current === 1) await client.expire(redisKey, 90);
           return current <= limitPerMinute;
         }
       } catch {
-        // Fall through to in-memory sliding window
+        // Fall through to bounded in-memory sliding window when Redis is degraded
       }
     }
 

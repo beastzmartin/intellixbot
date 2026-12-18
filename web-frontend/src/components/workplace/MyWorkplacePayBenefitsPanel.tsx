@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Download, Eye, FileSpreadsheet, Plus, Receipt } from 'lucide-react';
 import { myWorkplaceApi } from '@/lib/api/my-workplace.api';
+import { ExpenseReceiptAiPanel } from '@/components/hrms/ExpenseReceiptAiPanel';
+import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { Button } from '@/components/ui/Button';
 
 export function MyWorkplacePayBenefitsPanel({
@@ -28,12 +30,16 @@ export function MyWorkplacePayBenefitsPanel({
   const [sec80C, setSec80C] = useState('0');
 
   // Expenses state
+  const { hasPermission } = useWorkspace();
   const [expensesData, setExpensesData] = useState<any>(null);
   const [catId, setCatId] = useState('');
   const [expTitle, setExpTitle] = useState('');
   const [expAmount, setExpAmount] = useState('');
   const [expDate, setExpDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [expMerchant, setExpMerchant] = useState('');
+  const [mwReceiptFile, setMwReceiptFile] = useState<File | null>(null);
+  const [mwAiExtracted, setMwAiExtracted] = useState(false);
+  const [mwAiVerified, setMwAiVerified] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -105,6 +111,10 @@ export function MyWorkplacePayBenefitsPanel({
   const handleCreateExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!catId || !expTitle.trim() || !expAmount) return;
+    if (mwAiExtracted && !mwAiVerified) {
+      setError('Review and confirm the AI-extracted receipt fields before submitting.');
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -119,6 +129,9 @@ export function MyWorkplacePayBenefitsPanel({
       setExpTitle('');
       setExpAmount('');
       setExpMerchant('');
+      setMwReceiptFile(null);
+      setMwAiExtracted(false);
+      setMwAiVerified(false);
       setNotice('Expense claim submitted for approval.');
       await load();
     } catch (e: any) {
@@ -159,8 +172,21 @@ export function MyWorkplacePayBenefitsPanel({
                 {payslips.map((p) => (
                   <div key={p.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                      <div className="font-semibold text-foreground">
-                        {p.payslipNumber} · Period {p.periodKey}
+                      <div className="flex flex-wrap items-center gap-1.5 font-semibold text-foreground">
+                        <span>{p.payslipNumber} · Period {p.periodKey}</span>
+                        {p.runType && (
+                          <span className="rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            {String(p.runType).replace(/_/g, ' ')}
+                          </span>
+                        )}
+                        {p.runNumber && (
+                          <span className="font-mono text-[10px] text-muted-foreground">{p.runNumber}</span>
+                        )}
+                        {(p.isReversed || p.runStatus === 'REVERSED') && (
+                          <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+                            Reversed
+                          </span>
+                        )}
                       </div>
                       <div className="text-muted-foreground">
                         Gross: {p.currency} {p.grossPay} · Deductions: {p.currency} {p.totalDeductions} · Net Pay:{' '}
@@ -323,8 +349,36 @@ export function MyWorkplacePayBenefitsPanel({
                   />
                 </div>
               </div>
+              {hasPermission('ai.use') && (hasPermission('hrms.expenses.apply') || hasPermission('hrms.payroll.prepare')) && (
+                <ExpenseReceiptAiPanel
+                  workspaceId={workspaceId}
+                  inputId="mw-exp-receipt"
+                  receiptFile={mwReceiptFile}
+                  allowAttachmentNotice="Extract editable claim fields from a receipt photo (JPEG, PNG, WebP). Self-service workplace submits field values only; upload receipt files to store on Payroll or My HR Portal."
+                  onSelectReceiptFile={(f) => {
+                    setMwReceiptFile(f);
+                    if (!f) {
+                      setMwAiExtracted(false);
+                      setMwAiVerified(false);
+                    }
+                  }}
+                  hasExtractedDraft={mwAiExtracted}
+                  verifiedChecked={mwAiVerified}
+                  onVerifiedChange={setMwAiVerified}
+                  onDraftExtracted={() => setMwAiExtracted(true)}
+                  onApplyDraft={(draft) => {
+                    if (draft.title) setExpTitle(draft.title);
+                    if (draft.expenseDate) setExpDate(draft.expenseDate);
+                    if (draft.amount) setExpAmount(draft.amount);
+                    if (draft.categoryId) setCatId(draft.categoryId);
+                    if (draft.description) setExpMerchant(draft.description);
+                  }}
+                />
+              )}
               <div className="flex justify-end">
-                <Button type="submit" size="sm" loading={busy}>Submit Expense</Button>
+                <Button type="submit" size="sm" loading={busy} disabled={mwAiExtracted && !mwAiVerified}>
+                  Submit Expense
+                </Button>
               </div>
             </form>
           )}
