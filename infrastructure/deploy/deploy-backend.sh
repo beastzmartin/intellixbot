@@ -43,7 +43,7 @@ git archive --format=tar "$COMMIT" backend | ssh "$HOST" "set -euo pipefail; cd 
 git archive --format=tar "$COMMIT" infrastructure/backup | ssh "$HOST" "set -euo pipefail; mkdir -p '$DIR'; tar -x -C '$DIR'; chmod 700 '$DIR/infrastructure/backup'/*.sh"
 
 echo "==> Running preflight checks, build, migration, readiness verification & rollback safety on $HOST"
-ssh "$HOST" bash -s -- "$DIR" "$BRANCH" "$COMMIT" "$HEALTH_RETRIES" "$HEALTH_INTERVAL_SEC" "$BUILD_TIME" "$DEPLOY_RUN_ID" "$MIN_FREE_DISK_MB" <<'REMOTE_EOF'
+ssh -o ServerAliveInterval=20 -o ServerAliveCountMax=30 "$HOST" bash -s -- "$DIR" "$BRANCH" "$COMMIT" "$HEALTH_RETRIES" "$HEALTH_INTERVAL_SEC" "$BUILD_TIME" "$DEPLOY_RUN_ID" "$MIN_FREE_DISK_MB" <<'REMOTE_EOF'
 set -euo pipefail
 
 DIR="$1"
@@ -347,7 +347,9 @@ fi
 
 BEFORE_MIGRATIONS="$(list_applied_migrations)"
 
-if ! $C --profile tools run --rm migrate; then
+# -T and </dev/null: this script reaches the server as ssh stdin; `compose run` would otherwise read (swallow)
+# the rest of it, so the new container was never started (seen on 2026-12-18).
+if ! $C --profile tools run --rm -T migrate </dev/null; then
   rollback_application 'Prisma migrate deploy failed' "$BEFORE_MIGRATIONS" "$PREV_IMAGE_REF" "$PREV_IMAGE_ID" "$B.gz"
 fi
 
@@ -364,6 +366,13 @@ log_deploy_event 'SUCCEEDED' "version=$APP_VERSION backup=$B.gz"
 docker rmi intellix-backend:rollback >/dev/null 2>&1 || true
 docker image prune -f >/dev/null
 REMOTE_EOF
+
+# The remote part must have finished: it writes DEPLOYED_COMMIT only after the new container is healthy.
+LIVE_MARKER="$(ssh -o ServerAliveInterval=20 "$HOST" "cat '$DIR/DEPLOYED_COMMIT' 2>/dev/null" || true)"
+if [ "${LIVE_MARKER##* }" != "$COMMIT" ]; then
+  echo "ERROR: the server reports '$LIVE_MARKER', not $COMMIT. The release did not complete; check the backend container." >&2
+  exit 1
+fi
 
 URL="${API_PUBLIC_ORIGIN:-https://backend.intellix.bot}"
 READY_BODY_AND_CODE="$(curl -sS -w '\n%{http_code}' --max-time 20 "$URL/api/v1/health/ready" || printf '\n000')"
