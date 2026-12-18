@@ -23,8 +23,11 @@ COPY assets ./assets/
 
 # Generate Prisma Client & compile TypeScript
 RUN npx prisma generate
-# The TypeScript build needs more than the default Node heap; without this it runs out of memory
-RUN NODE_OPTIONS=--max-old-space-size=3072 npm run build
+# Compile to JavaScript only. Declaration files are not needed at runtime and emitting them pushed the
+# type-checked `nest build` past 3 GB of heap on the 5 GB production server (out of memory on 2026-12-18).
+# Type-checking still gates every release: `tsc -p tsconfig.build.json --noEmit` in CI and before deploys.
+# The source uses no tsconfig path aliases, so plain tsc output matches `nest build`.
+RUN NODE_OPTIONS=--max-old-space-size=3072 npx tsc -p tsconfig.build.json --declaration false --incremental false
 
 # Prune dev dependencies for lean production container
 RUN npm prune --production
