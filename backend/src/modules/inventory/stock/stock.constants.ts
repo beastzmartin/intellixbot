@@ -102,5 +102,6 @@ export const STOCK_FEATURE = 'inventory_stock_ledger';
 export const RESERVATIONS_FEATURE = 'inventory_reservations';
 export const TRANSFERS_FEATURE = 'inventory_transfers';
 export const TASK_MATERIALS_FEATURE = 'inventory_task_materials';
+export const TASK_REQUIREMENTS_FEATURE = 'inventory_task_requirements';
 /** Location type of an employee custody location (never usable by ordinary stock commands). */
 export const CUSTODY_LOCATION_TYPE = 'CUSTODY';

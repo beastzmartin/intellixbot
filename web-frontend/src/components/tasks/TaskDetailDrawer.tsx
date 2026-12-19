@@ -104,6 +104,7 @@ interface TaskDetailDrawerProps {
 
 // Parts most people never open on a given task load only when used (map, recorder, task form, modals)
 const TaskLocationPanel = dynamic(() => import('./TaskLocationPanel').then((m) => m.TaskLocationPanel), { ssr: false });
+const TaskResourcesPanel = dynamic(() => import('./TaskResourcesPanel').then((m) => m.TaskResourcesPanel), { ssr: false });
 const VoiceNoteRecorder = dynamic(() => import('./VoiceNoteRecorder').then((m) => m.VoiceNoteRecorder), { ssr: false });
 const LogTimeModal = dynamic(() => import('./LogTimeModal').then((m) => m.LogTimeModal), { ssr: false });
 const TaskMoveModal = dynamic(() => import('./TaskMoveModal').then((m) => m.TaskMoveModal), { ssr: false });
@@ -3413,6 +3414,9 @@ export function TaskDetailDrawer({
                     {task.locationVerificationConfig && (
                       <TaskLocationPanel taskId={task.id} onChanged={() => void loadTask(task.id)} />
                     )}
+
+                    {/* Linked records and planned materials (only when the workspace switched them on) */}
+                    <TaskResourcesPanel taskId={task.id} />
 
                     {/* Task Completion Proof Card (if required) */}
                     {task.requiresCompletionProof && (

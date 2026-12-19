@@ -33,7 +33,9 @@ export type InventoryErrorCode =
   | 'INVALID_STOCK_STATE'
   | 'ZERO_COST_NOT_CONFIRMED'
   | 'BASE_UNIT_LOCKED'
-  | 'COMMAND_IN_PROGRESS';
+  | 'COMMAND_IN_PROGRESS'
+  | 'REQUIREMENT_BELOW_FULFILLED'
+  | 'RECIPE_NOT_ACTIVE';
 
 export class InventoryError extends HttpException {
   constructor(

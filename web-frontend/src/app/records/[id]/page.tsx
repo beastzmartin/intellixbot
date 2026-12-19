@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { PageHero, PremiumPage, StatusPill, premiumCard } from '@/components/premium/kit';
 import { resourcesApi, type ResourceRecord } from '@/lib/api/resources.api';
+import { RecordTasksCard } from '@/components/records/RecordTasksCard';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
 export default function RecordDetailPage() {
@@ -287,6 +288,7 @@ export default function RecordDetailPage() {
                 )}
               </div>
             </div>
+            {activeWorkspaceId && <RecordTasksCard workspaceId={activeWorkspaceId} recordId={record.id} />}
           </>
         )}
       </PremiumPage>

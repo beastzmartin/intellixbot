@@ -38,7 +38,7 @@ export interface CommandContext {
 }
 
 export interface CommandOutcome {
-  resultType: 'TRANSACTION' | 'RESERVATION' | 'TRANSFER' | 'MATERIAL_REQUEST';
+  resultType: 'TRANSACTION' | 'RESERVATION' | 'TRANSFER' | 'MATERIAL_REQUEST' | 'SERVICE_RECIPE' | 'TASK_REQUIREMENTS';
   resultId: string;
   replay: boolean;
 }

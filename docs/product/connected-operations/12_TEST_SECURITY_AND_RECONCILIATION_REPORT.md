@@ -79,3 +79,7 @@ Every material test ends with a clean reconciliation run.
 2. Reconciliation flagged legitimate material handovers as transit mismatches → transit check extended.
 3. Revising a request with reservation history could not replace lines (history rows reference them) → lines are now superseded, not deleted.
 4. Local dev PostgreSQL had stopped between sessions (stale `postmaster.pid`); restarted with `~/.atmp-postgres/start.sh`.
+
+## Stage 03 (2026-12-19)
+
+`test/e2e/task-resources-postgres.e2e-spec.ts` — 11/11 passed on PostgreSQL (`task_management_resources_test`). Scenarios, security rules and commands: `03_STAGE03_TASK_RESOURCES.md`.

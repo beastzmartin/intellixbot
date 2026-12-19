@@ -11821,6 +11821,7 @@ model InventoryCategory {
   parent     InventoryCategory?  @relation("InventoryCategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
   children   InventoryCategory[] @relation("InventoryCategoryTree")
   defaultUom UnitOfMeasure?      @relation("CategoryDefaultUom", fields: [defaultUomId], references: [id], onDelete: SetNull)
+  @@unique([workspaceId, id], map: "resource_records_workspace_id_id_key")
   items      InventoryItem[]
 
   @@index([workspaceId, parentId, status])
@@ -12532,3 +12533,141 @@ model SyncOperation {
   @@index([workspaceId, state, lastReceivedAt], map: "sync_operations_workspace_state_idx")
   @@map("sync_operations")
 }
+// ============================================================================
+// CONNECTED OPERATIONS — TASK RESOURCES (Master Prompt 03, Stage 03)
+// Planning documents only. Partial unique indexes, CHECKs and the kit
+// immutability trigger live in migration 20270207000000_task_resources.
+// ============================================================================
+
+/// Task ↔ universal record association with an execution-time snapshot. Removal is soft.
+model TaskRecordLink {
+  id               String    @id @default(uuid())
+  workspaceId      String    @map("workspace_id")
+  taskId           String    @map("task_id")
+  recordId         String    @map("record_id")
+  isPrimary        Boolean   @default(false) @map("is_primary")
+  relationshipRole String?   @map("relationship_role")
+  snapshotJson     String    @default("{}") @map("snapshot_json")
+  createdBy        String    @map("created_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  removedAt        DateTime? @map("removed_at")
+  removedBy        String?   @map("removed_by")
+
+  @@index([workspaceId, taskId])
+  @@index([workspaceId, recordId])
+  @@map("task_record_links")
+}
+
+/// Reusable service material kit (not a manufacturing recipe). Content lives in immutable versions.
+model ServiceRecipe {
+  id             String    @id @default(uuid())
+  workspaceId    String    @map("workspace_id")
+  code           String
+  name           String
+  description    String?
+  appliesTo      String?   @map("applies_to")
+  status         String    @default("ACTIVE") // ACTIVE, ARCHIVED
+  currentVersion Int       @default(1) @map("current_version")
+  createdBy      String    @map("created_by")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @default(now()) @map("updated_at")
+  archivedAt     DateTime? @map("archived_at")
+
+  versions ServiceRecipeVersion[]
+
+  @@unique([workspaceId, code])
+  @@unique([workspaceId, id], map: "service_recipes_workspace_id_id_key")
+  @@index([workspaceId, status])
+  @@map("service_recipes")
+}
+
+model ServiceRecipeVersion {
+  id                      String   @id @default(uuid())
+  workspaceId             String   @map("workspace_id")
+  recipeId                String   @map("recipe_id")
+  version                 Int
+  expectedDurationMinutes Int?     @map("expected_duration_minutes")
+  changeNote              String?  @map("change_note")
+  createdBy               String   @map("created_by")
+  createdAt               DateTime @default(now()) @map("created_at")
+
+  recipe ServiceRecipe       @relation(fields: [workspaceId, recipeId], references: [workspaceId, id], onDelete: Cascade)
+  lines  ServiceRecipeLine[]
+
+  @@unique([recipeId, version])
+  @@unique([workspaceId, id], map: "service_recipe_versions_workspace_id_id_key")
+  @@map("service_recipe_versions")
+}
+
+model ServiceRecipeLine {
+  id               String  @id @default(uuid())
+  workspaceId      String  @map("workspace_id")
+  recipeVersionId  String  @map("recipe_version_id")
+  lineNo           Int     @map("line_no")
+  lineKind         String  @default("MATERIAL") @map("line_kind") // MATERIAL, TOOL
+  itemId           String  @map("item_id")
+  variantId        String? @map("variant_id")
+  variantKey       String  @default("") @map("variant_key")
+  quantity         Decimal @db.Decimal(30, 10) // base unit
+  enteredQuantity  Decimal @map("entered_quantity") @db.Decimal(30, 10)
+  enteredUomId     String  @map("entered_uom_id")
+  conversionFactor Decimal @map("conversion_factor") @db.Decimal(30, 10)
+  isOptional       Boolean @default(false) @map("is_optional")
+  notes            String?
+
+  version ServiceRecipeVersion @relation(fields: [workspaceId, recipeVersionId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([recipeVersionId, lineNo])
+  @@map("service_recipe_lines")
+}
+
+/// One revision of a task's material requirements (header for audit and provenance).
+model TaskMaterialRequirementRevision {
+  id            String   @id @default(uuid())
+  workspaceId   String   @map("workspace_id")
+  taskId        String   @map("task_id")
+  revision      Int
+  reason        String?
+  source        String   @default("MANUAL") // MANUAL, RECIPE
+  recipeId      String?  @map("recipe_id")
+  recipeVersion Int?     @map("recipe_version")
+  actorId       String   @map("actor_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@unique([taskId, revision])
+  @@index([workspaceId, taskId])
+  @@map("task_material_requirement_revisions")
+}
+
+/// Planned material/tool line of a task (base-unit quantity). Never reserves or moves stock.
+model TaskMaterialRequirement {
+  id                  String    @id @default(uuid())
+  workspaceId         String    @map("workspace_id")
+  taskId              String    @map("task_id")
+  revision            Int
+  lineNo              Int       @map("line_no")
+  lineKind            String    @default("MATERIAL") @map("line_kind") // MATERIAL, TOOL
+  itemId              String    @map("item_id")
+  variantId           String?   @map("variant_id")
+  variantKey          String    @default("") @map("variant_key")
+  quantity            Decimal   @db.Decimal(30, 10)
+  enteredQuantity     Decimal   @map("entered_quantity") @db.Decimal(30, 10)
+  enteredUomId        String    @map("entered_uom_id")
+  conversionFactor    Decimal   @map("conversion_factor") @db.Decimal(30, 10)
+  preferredLocationId String?   @map("preferred_location_id")
+  requiredDate        DateTime? @map("required_date") @db.Date
+  isOptional          Boolean   @default(false) @map("is_optional")
+  estimatedUnitCost   Decimal?  @map("estimated_unit_cost") @db.Decimal(30, 10)
+  substituteItemId    String?   @map("substitute_item_id")
+  recipeId            String?   @map("recipe_id")
+  recipeVersion       Int?      @map("recipe_version")
+  notes               String?
+  createdAt           DateTime  @default(now()) @map("created_at")
+  supersededAt        DateTime? @map("superseded_at")
+
+  @@unique([taskId, revision, lineNo], map: "task_material_requirements_task_rev_line_key")
+  @@index([workspaceId, taskId])
+  @@index([workspaceId, itemId])
+  @@map("task_material_requirements")
+}
+

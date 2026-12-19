@@ -453,6 +453,7 @@ export enum PermissionKey {
   RECORDS_MERGE = 'records.merge',
   RECORDS_IMPORT = 'records.import',
   RECORDS_EXPORT = 'records.export',
+  RECORDS_TASK_LINKS_MANAGE = 'records.task_links.manage',
   INVENTORY_READ = 'inventory.read',
   INVENTORY_ITEMS_CREATE = 'inventory.items.create',
   INVENTORY_ITEMS_UPDATE = 'inventory.items.update',
@@ -486,6 +487,9 @@ export enum PermissionKey {
   INVENTORY_MATERIALS_USE = 'inventory.materials.use',
   INVENTORY_MATERIALS_RETURN_ACCEPT = 'inventory.materials.return_accept',
   INVENTORY_MATERIALS_RECONCILE = 'inventory.materials.reconcile',
+  INVENTORY_REQUIREMENTS_READ = 'inventory.requirements.read',
+  INVENTORY_REQUIREMENTS_MANAGE = 'inventory.requirements.manage',
+  INVENTORY_RECIPES_MANAGE = 'inventory.recipes.manage',
 }
 
 export type PermissionCategory =
@@ -948,6 +952,7 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   def(PermissionKey.RECORDS_MERGE, 'Merge Duplicate Records', 'Detect duplicate records and execute auditable record merges', 'RECORDS', 'Records', 'Merge'),
   def(PermissionKey.RECORDS_IMPORT, 'Bulk Import Records', 'Upload and import CSV/XLSX files into Universal Records', 'RECORDS', 'Records', 'Import'),
   def(PermissionKey.RECORDS_EXPORT, 'Export Records', 'Export authorized record directories and permitted custom fields to CSV/XLSX', 'RECORDS', 'Records', 'Export'),
+  def(PermissionKey.RECORDS_TASK_LINKS_MANAGE, 'Link Records to Tasks', 'Link and unlink customers, sites, equipment and other records on tasks you can edit', 'RECORDS', 'Records', 'Task Links'),
   def(PermissionKey.INVENTORY_READ, 'View Inventory Catalog', 'View inventory items, variants, categories, units of measure, and identifiers', 'INVENTORY', 'Inventory', 'View'),
   def(PermissionKey.INVENTORY_ITEMS_CREATE, 'Create Inventory Items', 'Create catalog items with SKU/barcode identifiers and unit assignments', 'INVENTORY', 'Inventory', 'Create Item'),
   def(PermissionKey.INVENTORY_ITEMS_UPDATE, 'Update Inventory Items', 'Update item specifications, classifications, pricing defaults, and identifiers', 'INVENTORY', 'Inventory', 'Update Item'),
@@ -981,6 +986,9 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   def(PermissionKey.INVENTORY_MATERIALS_USE, 'Use Materials in Custody', 'Acknowledge handover, record consumption and wastage of own custody materials', 'INVENTORY', 'Inventory', 'Materials Use'),
   def(PermissionKey.INVENTORY_MATERIALS_RETURN_ACCEPT, 'Accept Material Returns', 'Receive unused materials back from employee custody into a warehouse', 'INVENTORY', 'Inventory', 'Materials Return Accept'),
   def(PermissionKey.INVENTORY_MATERIALS_RECONCILE, 'Supervise Material Reconciliation', 'View all material requests and custody, record on behalf of others, close requests', 'INVENTORY', 'Inventory', 'Materials Reconcile'),
+  def(PermissionKey.INVENTORY_REQUIREMENTS_READ, 'View Task Material Requirements', 'View planned materials, kits and availability on tasks you can open', 'INVENTORY', 'Inventory', 'Requirements View'),
+  def(PermissionKey.INVENTORY_REQUIREMENTS_MANAGE, 'Plan Task Materials', 'Add, revise and apply service kits to material requirements on tasks you can edit', 'INVENTORY', 'Inventory', 'Requirements Manage'),
+  def(PermissionKey.INVENTORY_RECIPES_MANAGE, 'Manage Service Kits', 'Create, version and archive reusable service material kits', 'INVENTORY', 'Inventory', 'Service Kits Manage'),
 ];
 
 /**
@@ -1434,6 +1442,7 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.RECORDS_READ,
     PermissionKey.RECORDS_CREATE,
     PermissionKey.RECORDS_UPDATE,
+    PermissionKey.RECORDS_TASK_LINKS_MANAGE,
     PermissionKey.RECORDS_DELETE,
     PermissionKey.RECORDS_TYPES_READ,
     PermissionKey.RECORDS_TYPES_MANAGE,
@@ -1475,6 +1484,9 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.INVENTORY_MATERIALS_USE,
     PermissionKey.INVENTORY_MATERIALS_RETURN_ACCEPT,
     PermissionKey.INVENTORY_MATERIALS_RECONCILE,
+    PermissionKey.INVENTORY_REQUIREMENTS_READ,
+    PermissionKey.INVENTORY_REQUIREMENTS_MANAGE,
+    PermissionKey.INVENTORY_RECIPES_MANAGE,
   ],
   [SystemRoleKey.MANAGER]: [
     PermissionKey.HRMS_VIEW,
@@ -1619,6 +1631,7 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.RECORDS_READ,
     PermissionKey.RECORDS_CREATE,
     PermissionKey.RECORDS_UPDATE,
+    PermissionKey.RECORDS_TASK_LINKS_MANAGE,
     PermissionKey.RECORDS_DELETE,
     PermissionKey.RECORDS_TYPES_READ,
     PermissionKey.RECORDS_RELATIONSHIPS_MANAGE,
@@ -1651,6 +1664,9 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.INVENTORY_MATERIALS_REQUEST,
     PermissionKey.INVENTORY_MATERIALS_APPROVE,
     PermissionKey.INVENTORY_MATERIALS_ISSUE,
+    PermissionKey.INVENTORY_REQUIREMENTS_READ,
+    PermissionKey.INVENTORY_REQUIREMENTS_MANAGE,
+    PermissionKey.INVENTORY_RECIPES_MANAGE,
     PermissionKey.INVENTORY_MATERIALS_USE,
     PermissionKey.INVENTORY_MATERIALS_RETURN_ACCEPT,
   ],
@@ -2238,6 +2254,7 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.RECORDS_READ,
     PermissionKey.RECORDS_CREATE,
     PermissionKey.RECORDS_UPDATE,
+    PermissionKey.RECORDS_TASK_LINKS_MANAGE,
     PermissionKey.RECORDS_TYPES_READ,
     PermissionKey.RECORDS_RELATIONSHIPS_MANAGE,
     PermissionKey.INVENTORY_READ,
@@ -2246,6 +2263,8 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.INVENTORY_STOCK_READ,
     PermissionKey.INVENTORY_MATERIALS_READ,
     PermissionKey.INVENTORY_MATERIALS_REQUEST,
+    PermissionKey.INVENTORY_REQUIREMENTS_READ,
+    PermissionKey.INVENTORY_REQUIREMENTS_MANAGE,
     PermissionKey.INVENTORY_MATERIALS_USE,
     PermissionKey.IDEA_READ,
     PermissionKey.AI_USE,

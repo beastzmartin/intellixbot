@@ -25,3 +25,7 @@ Read scope: requester, or any of `inventory.materials.reconcile|issue|approve|re
 Errors use the Prompt 02 codes (`INVALID_TRANSFER_STATE` for wrong document state, `INSUFFICIENT_AVAILABLE_STOCK` with `stock` details for over-issue/over-use, `LOCATION_ACCESS_DENIED` for ownership violations, `DUPLICATE_IDEMPOTENCY_KEY`, `INVENTORY_CONCURRENCY_CONFLICT`), plus the engine's approval errors (`PERMISSION_DENIED`, `APPROVAL_*`). Disabling `inventory_task_materials` with open requests or custody returns `409 FEATURE_DISABLE_UNSAFE`.
 
 Outbox events: the Prompt 02 events for every posted transaction and sourced reservation; approval events from the engine. Dedicated `material.*` events are **not** emitted yet (outstanding).
+
+## Stage 03 endpoints
+
+Records on tasks, task material requirements and service kits are documented in `03_STAGE03_TASK_RESOURCES.md` (section "API").

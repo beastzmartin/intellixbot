@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Boxes, ClipboardList, LayoutTemplate, Package, QrCode, ScanLine, Tags, TrendingDown, Warehouse } from 'lucide-react';
+import { Boxes, ClipboardList, Layers, LayoutTemplate, Package, QrCode, ScanLine, Tags, TrendingDown, Warehouse } from 'lucide-react';
 import { resourcesApi } from '@/lib/api/resources.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
@@ -54,6 +54,7 @@ const TABS: Tab[] = [
   { href: '/inventory', label: 'Items', icon: Package, anyOf: ['inventory.read'] },
   { href: '/inventory/stock', label: 'Stock', icon: Boxes, feature: 'inventory_stock_ledger', anyOf: ['inventory.stock.read'] },
   { href: '/inventory/requests', label: 'Requests', icon: ClipboardList, feature: 'inventory_task_materials', anyOf: ['inventory.materials.read', 'inventory.materials.request', 'inventory.materials.use'] },
+  { href: '/inventory/kits', label: 'Service kits', icon: Layers, feature: 'inventory_task_requirements', anyOf: ['inventory.requirements.read', 'inventory.recipes.manage'] },
   { href: '/inventory/replenishment', label: 'Replenishment', icon: TrendingDown, feature: 'inventory_stock_ledger', anyOf: ['inventory.stock.read'] },
   { href: '/inventory/scan', label: 'Scan', icon: ScanLine, anyOf: ['inventory.read'] },
   { href: '/inventory/labels', label: 'Labels', icon: QrCode, anyOf: ['inventory.read'] },

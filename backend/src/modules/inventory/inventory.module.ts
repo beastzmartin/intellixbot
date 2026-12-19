@@ -9,6 +9,10 @@ import { SaasCoreModule } from '../saas/core/saas-core.module';
 import { InventoryController } from './controllers/inventory.controller';
 import { InventoryStockController } from './controllers/inventory-stock.controller';
 import { MaterialRequestsController } from './controllers/material-requests.controller';
+import { TaskRequirementsController } from './controllers/task-requirements.controller';
+import { ServiceRecipesService } from './requirements/service-recipes.service';
+import { TaskRequirementsService } from './requirements/task-requirements.service';
+import { ProjectsModule } from '../projects/projects.module';
 import { MaterialRequestsService } from './materials/material-requests.service';
 import { ReplenishmentService } from './stock/replenishment.service';
 import { InventoryReservationsService } from './stock/inventory-reservations.service';
@@ -22,8 +26,8 @@ import { InventoryUomsService } from './services/inventory-uoms.service';
 import { ResourceLocationsService } from './services/resource-locations.service';
 
 @Module({
-  imports: [AuditModule, EventsModule, SaasCoreModule, ResourcesModule],
-  controllers: [InventoryController, InventoryStockController, MaterialRequestsController, SyncController],
+  imports: [AuditModule, EventsModule, SaasCoreModule, ResourcesModule, ProjectsModule],
+  controllers: [InventoryController, InventoryStockController, MaterialRequestsController, TaskRequirementsController, SyncController],
   providers: [
     InventoryCatalogService,
     InventoryCategoriesService,
@@ -38,6 +42,8 @@ import { ResourceLocationsService } from './services/resource-locations.service'
     InventoryTransfersService,
     MaterialRequestsService,
     ReplenishmentService,
+    ServiceRecipesService,
+    TaskRequirementsService,
   ],
   exports: [
     InventoryCatalogService,
@@ -50,6 +56,8 @@ import { ResourceLocationsService } from './services/resource-locations.service'
     InventoryTransfersService,
     InventoryStockReadService,
     MaterialRequestsService,
+    ServiceRecipesService,
+    TaskRequirementsService,
   ],
 })
 export class InventoryModule {}

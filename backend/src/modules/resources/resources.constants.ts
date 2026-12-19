@@ -103,6 +103,15 @@ export const RESOURCE_MODULE_REGISTRY: ResourceModuleDefinition[] = [
         entitlementKey: 'records_deduplication',
       },
       {
+        key: 'records_task_links',
+        name: 'Records on Tasks',
+        description: 'Link customers, sites, equipment and other records to tasks, with a visit history on each record.',
+        activatable: true,
+        dependsOn: ['records'],
+        defaultEnabled: false,
+        entitlementKey: 'records_task_links',
+      },
+      {
         key: 'resource_bulk_import',
         name: 'Bulk CSV/XLSX Import',
         description: 'Guided multi-step import with column mapping, validation and safe rollback.',
@@ -224,6 +233,15 @@ export const RESOURCE_MODULE_REGISTRY: ResourceModuleDefinition[] = [
         entitlementKey: 'inventory_task_materials',
       },
       {
+        key: 'inventory_task_requirements',
+        name: 'Task Material Planning & Service Kits',
+        description: 'Planned materials on tasks, reusable versioned service kits and availability checks. Planning only: nothing is reserved or issued.',
+        activatable: true,
+        dependsOn: ['inventory_catalog'],
+        defaultEnabled: false,
+        entitlementKey: 'inventory_task_requirements',
+      },
+      {
         key: 'inventory_batches',
         name: 'Batch, Lot & Expiry Tracking (FEFO)',
         description: 'Not yet available. Batch-tracked items cannot be posted until this ships.',
@@ -330,6 +348,7 @@ export const RESOURCE_PRESETS: Record<
       'records_custom_fields',
       'records_relationships',
       'records_deduplication',
+      'records_task_links',
       'resource_bulk_import',
       'resource_bulk_export',
       'inventory_catalog',
@@ -342,6 +361,7 @@ export const RESOURCE_PRESETS: Record<
       'inventory_reservations',
       'inventory_transfers',
       'inventory_task_materials',
+      'inventory_task_requirements',
     ],
     settings: {
       uiComplexity: 'STANDARD',
@@ -361,6 +381,7 @@ export const RESOURCE_PRESETS: Record<
       'records_custom_fields',
       'records_relationships',
       'records_deduplication',
+      'records_task_links',
       'resource_bulk_import',
       'resource_bulk_export',
       'inventory_catalog',
@@ -373,6 +394,7 @@ export const RESOURCE_PRESETS: Record<
       'inventory_reservations',
       'inventory_transfers',
       'inventory_task_materials',
+      'inventory_task_requirements',
     ],
     settings: {
       uiComplexity: 'ENTERPRISE',
