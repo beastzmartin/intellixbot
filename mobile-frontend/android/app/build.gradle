@@ -130,9 +130,16 @@ android {
                 (findProperty('MYAPP_UPLOAD_STORE_PASSWORD') ?: System.getenv('ANDROID_KEYSTORE_PASSWORD')) &&
                 (findProperty('MYAPP_UPLOAD_KEY_ALIAS') ?: System.getenv('ANDROID_KEY_ALIAS')) &&
                 (findProperty('MYAPP_UPLOAD_KEY_PASSWORD') ?: System.getenv('ANDROID_KEY_PASSWORD'))
+            def easWorkingDir = System.getenv('EAS_BUILD_WORKINGDIR')
+            def hasEasSigning =
+                file('eas-build-inject-android-credentials.gradle').exists() &&
+                (
+                    (easWorkingDir && new File(easWorkingDir, 'credentials.json').exists()) ||
+                    rootProject.file('../credentials.json').exists()
+                )
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
-            } else {
+            } else if (!hasEasSigning) {
                 def isReleaseTask = gradle.startParameter.taskNames.any {
                     it.toLowerCase().contains('release')
                 }
