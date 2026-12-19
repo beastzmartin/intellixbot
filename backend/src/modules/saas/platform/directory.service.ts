@@ -127,20 +127,60 @@ export class PlatformDirectoryService {
       },
     });
     if (!u) throw new NotFoundException('User not found.');
+    const businessWsIds = u.workspaceMemberships
+      .filter((m) => m.workspace.type !== 'PERSONAL')
+      .map((m) => m.workspace.id);
+    const [subs, wallets] = businessWsIds.length
+      ? await Promise.all([
+          this.prisma.workspaceSubscription.findMany({
+            where: { workspaceId: { in: businessWsIds } },
+            select: {
+              workspaceId: true,
+              planId: true,
+              planCode: true,
+              planName: true,
+              billingMode: true,
+              status: true,
+              billingCycle: true,
+              currentPeriodEnd: true,
+              trialEndsAt: true,
+            },
+          }),
+          this.prisma.wallet.findMany({
+            where: { workspaceId: { in: businessWsIds } },
+            select: { workspaceId: true, kind: true, currency: true, balanceMinor: true },
+          }),
+        ])
+      : [[], []];
+    const subByWs = new Map(subs.map((s) => [s.workspaceId, s]));
+    const walletsByWs = new Map<string, Array<{ kind: string; currency: string; balanceMinor: number }>>();
+    for (const w of wallets) {
+      const list = walletsByWs.get(w.workspaceId) || [];
+      list.push({ kind: w.kind, currency: w.currency, balanceMinor: w.balanceMinor });
+      walletsByWs.set(w.workspaceId, list);
+    }
     return {
       ...this.userRow(u),
       memberships: u.workspaceMemberships
         // The existence of a private workspace is shown; its content and name are not
-        .map((m) => ({
-          workspaceId: m.workspace.id,
-          workspace: m.workspace.type === 'PERSONAL' ? 'Personal workspace' : m.workspace.name,
-          type: m.workspace.type,
-          workspaceStatus: m.workspace.status,
-          isOwner: m.workspace.ownerId === u.id,
-          role: m.role.name,
-          status: m.status,
-          joinedAt: m.joinedAt,
-        })),
+        .map((m) => {
+          const isPersonal = m.workspace.type === 'PERSONAL';
+          const wsWallets = isPersonal ? [] : walletsByWs.get(m.workspace.id) || [];
+          return {
+            workspaceId: m.workspace.id,
+            workspace: isPersonal ? 'Personal workspace' : m.workspace.name,
+            type: m.workspace.type,
+            workspaceStatus: m.workspace.status,
+            isOwner: m.workspace.ownerId === u.id,
+            role: m.role.name,
+            status: m.status,
+            joinedAt: m.joinedAt,
+            subscription: isPersonal ? null : subByWs.get(m.workspace.id) || null,
+            walletBalanceMinor: wsWallets.reduce((sum, x) => sum + x.balanceMinor, 0),
+            walletCurrency: wsWallets[0]?.currency || 'INR',
+            wallets: wsWallets,
+          };
+        }),
       customers: u.billingCustomers,
       tickets: u.supportTickets,
     };

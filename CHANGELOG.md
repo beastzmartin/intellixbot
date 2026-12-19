@@ -1,5 +1,90 @@
 # Project Changelog & Architectural Mutation Record
 
+## [Unreleased] — Super Admin Billing Console (2026-12-19)
+
+Uncommitted. DEC-498. Doc `docs/billing/unified-commerce/11_BILLING_CONSOLE.md`.
+
+### Added
+- One "Billing Console" admin menu group with a section bar; all existing billing URLs unchanged.
+- Billing overview with defined metrics (`GET /platform/billing/overview`); Reconciliation & audit page (shortfall queue + retry, wallet ledger check, migration/validation runs, run validation).
+- Workspace drawer tab "Plan, modules & wallet" (`GET /platform/billing/workspaces/:id/commerce`) with step-up, reason-required, idempotent quick actions (`POST …/intents`, `POST …/engine`).
+- Tests: `billing-console-postgres.e2e-spec.ts` (5), web `billing-console.test.ts` (4), resolver unit case.
+
+### Fixed
+- Revenue analytics counted wallet top-ups as revenue and missed wallet-paid purchases.
+- An unpaid module trial that ended lifted its member cap under the unified resolver.
+
+## [Unreleased] — Unified Checkout: wallet and split payments, coupon reservation, three-tab billing (2026-12-19)
+
+Uncommitted. Migration `20270209000000_unified_checkout` (additive). DEC-497. Docs 09 and 10 in `docs/billing/unified-commerce/`.
+
+### Added
+- `CheckoutService` (server wallet contribution, quote expiry/versions, `QUOTE_CHANGED`); `provider: WALLET`, `useWallet`, `expectedTotalMinor`, `expectedSubscriptionVersion` on plan, seat, module, allowance and renewal checkout.
+- Wallet-only orders in one transaction; split orders with order reservations, release on fail/cancel/expire, `RECONCILIATION_REQUIRED` on late success without funds; `GET /platform/billing/reconciliation`, `POST /platform/billing/orders/:id/retry-fulfilment`.
+- `test/e2e/unified-checkout-postgres.e2e-spec.ts` (20 PostgreSQL tests, synthetic gateway).
+- Web: three primary billing tabs, wallet option in checkout, wallet summary (total, reserved, available for usage/purchases), wallet part and reconciliation state on orders.
+
+### Fixed
+- Coupons could be used past their limit by concurrent checkouts (exhausted coupons were honoured); now reserved at order creation.
+- Usage holds could take cash reserved for an order; bucket-aware reservation accounting.
+- Wallet tab claimed promotional credit is spent first for everything and showed a removed Automation Studio scope.
+
+### Changed
+- Part 6 suspended-workspace unit test now asserts DEC-496 (owner keeps billing access only).
+
+## [Unreleased] — Unified Commerce Phase 01: composition, entitlement resolver, wallet ledger engine, exact AI settlement (2026-12-19)
+
+Uncommitted, not deployed. New migration `20270208000000_unified_commerce_foundation` (additive). Docs: `docs/billing/unified-commerce/`. DEC-491..496.
+
+### Added
+- Per-workspace `entitlement_engine` (LEGACY/UNIFIED), `base_plan_terms`, item provenance and own validity (`source`, `anchor`, `starts_at`, `ends_at`, `removal_at`), `commerce_mutations`, append-only `entitlement_grant_events`, `commerce_migration_runs`/`_exceptions`, `wallet_spend_delegations`, wallet ledger metadata columns, `billing_modules.price_configured`.
+- `saas/commerce/`: entitlement resolver, delta-intent `SubscriptionCompositionService`, `CommerceMigrationService` (backfill/validate/switch/rollback), money, wallet bucket policy and catalog contract; `core/unified-entitlements.service.ts`, `core/wallet-ledger.engine.ts`; `npm run commerce:migrate`.
+- Tests: `test/unit/unified-commerce.spec.ts` (23), `test/e2e/unified-commerce-postgres.e2e-spec.ts` (29, real PostgreSQL incl. 13 concurrency races).
+
+### Changed
+- UNIFIED workspaces: plan changes keep modules; module purchases keep the base plan; admin complimentary module grants become per-module grants.
+- Module catalog for purchase requires a deliberately configured price; publishing at 0 allowed only when configured.
+
+### Fixed
+- AI usage invoices: exact BigInt settlement replaces float8 + `Math.ceil` (could add one paisa/cent).
+- Owner of a platform-suspended workspace can again view and pay billing (only those permissions); `saas-platform` E2E 57/57 (was 48/57).
+
+## [Unreleased] — Modular Billing Preservation, Coupon Modules & Super Admin User Controls (2026-12-19)
+
+Uncommitted backend + Web frontend fixes (no DB migration).
+
+### Fixed
+- **Modular Subscription Overwrite Bug (`modular-billing.service.ts`, `modular-subscription.service.ts`, `ModularBilling.tsx`)**: Included `COMPLIMENTARY` + valid `currentPeriodEnd` in `running()` (`CHANGE` mode), preserved live items on open-ended `ACTIVE`/`COMPLIMENTARY` `NEW` checkouts, transitioned paid `COMPLIMENTARY` `CHANGE` fulfillments to `ACTIVE` without losing `currentPeriodEnd`, deferred `SCHEDULED_REMOVAL` blocks when quoting additional modules, and synced `picked`/`cycle` state in Web `Marketplace` with explicit warnings for unchecked items in non-locked states.
+- **Zero-Total Checkout (`billing.service.ts`)**: Allowed `MODULAR` and `ALLOWANCE` checkouts alongside `SUBSCRIPTION` when `intent.totalMinor === 0`.
+- **Coupon `moduleCodes` Persistence (`platform.dto.ts`, `commerce.service.ts`, `commerce.tsx`)**: Added `moduleCodes` validation, storage, listing, and Web `CouponEditor` module checkboxes.
+- **Active Paid Plan Assignment & `periodEnd` (`commerce.service.ts`, `workspace-drawer.tsx`)**: Fixed `periodEnd` calculation on `ACTIVE` plan assignments and added `AssignPlanDto.bypassPayment` so Super Admin can assign any plan directly as `ACTIVE` while preserving the `400 PAYMENT_REQUIRED` default when `bypassPayment` is omitted.
+
+### Added
+- **Super Admin User Wallet Credit & Plan Assignment (`directory.service.ts`, `commerce.service.ts`, `platform.controller.ts`, `accounts.tsx`, `commerce.tsx`, `workspace-drawer.tsx`)**: Added `POST /platform/users/:id/wallet/adjust` and `POST /platform/users/:id/subscription/assign`, enriched `GET /platform/users/:id` memberships with `subscription` + `walletBalanceMinor` + `wallets`, added header `Credit / Adjust wallet` workspace lookup button in `WalletsPage`, and wired shared `WalletAdjust` / `AssignPlan` controls directly into `UserDrawer` (with workspace creation fallback).
+- **Tests**: Added `backend/test/unit/billing-preservation.spec.ts` (`6` unit tests) and `module preservation, zero-total checkout and user billing controls` E2E specs (`3` PG16 tests) plus 5-module seed alignment in `backend/test/e2e/modular-billing.e2e-spec.ts`.
+
+## [Unreleased] — Android EAS APK Build (Production Backend) (2026-12-19)
+
+Uncommitted mobile Android Gradle/config updates for EAS Build (`85b656c3-a61d-42d3-9125-7ff73991f73f`).
+
+### Fixed & Changed
+- **EAS Release Signing Compatibility (`mobile-frontend/android/app/build.gradle`)**: Recognized EAS Build's injected `eas-build-inject-android-credentials.gradle` and `credentials.json` alongside `MYAPP_UPLOAD_*` / `ANDROID_KEYSTORE_*` in `buildTypes.release`, preserving fail-closed local release validation and zero debug-keystore fallback.
+- **Android SQLCipher Build Flag (`mobile-frontend/android/gradle.properties`)**: Enabled `expo.sqlite.useSQLCipher=true` directly in committed Gradle properties so `expo-sqlite` compiles with SQLCipher under EAS `Workflow.GENERIC`.
+
+## [Unreleased] — Master Prompt 03 Stage 03: Records on Tasks, Task Material Requirements, Service Kits (2026-12-19)
+
+Uncommitted. Migration `20270207000000_task_resources` (additive). Spec and tests: `docs/product/connected-operations/03_STAGE03_TASK_RESOURCES.md`.
+
+### Added
+- **Records on tasks** (`resources/task-links/*`, `TaskRecordLinksController`): link customers, sites, equipment and other records to tasks (primary + related, role), execution snapshot, soft unlink, record timeline of tasks the reader may open. Feature `records_task_links`, permission `records.task_links.manage`.
+- **Task material requirements** (`inventory/requirements/task-requirements.service.ts`): revisioned planning lines with fulfilled floor, progress from material requests, availability, readiness, cost estimates for cost readers, draft request for the unrequested remainder. Feature `inventory_task_requirements`, permissions `inventory.requirements.read/manage`.
+- **Service kits** (`inventory/requirements/service-recipes.service.ts`): versioned, immutable (DB trigger) kits of materials/tools; apply to a task with merge-by-item and multiplier. Permission `inventory.recipes.manage`.
+- **Web**: task drawer Resources panel, record "Work on this record" card, `/inventory/kits` page; route guard and nav tab.
+- **Tests**: `backend/test/e2e/task-resources-postgres.e2e-spec.ts` (11 tests, real PostgreSQL, races included).
+
+### Changed
+- Mobile `permissionKeys.generated.ts` regenerated (372 keys).
+
 ## [Unreleased] — Part 10: Missing & Disconnected Web Features (2026-12-18)
 
 Uncommitted; preserves Parts 1–8, Mobile Parts 1–16, Master Prompts 01–05, and `AGENTS.md` §1.4 OTP vendor block.

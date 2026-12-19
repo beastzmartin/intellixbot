@@ -1,9 +1,11 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { Coupon, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { parseJson } from '../core/catalog';
 
 type Tx = Prisma.TransactionClient;
+/** How long an online order without its own expiry keeps its coupon reserved. */
+export const RESERVATION_MS = 48 * 3600_000;
 
 @Injectable()
 export class CouponsService {
@@ -61,6 +63,33 @@ export class CouponsService {
   }
 
   /** Claims one use atomically. Two buyers can never share the last redemption. */
+  /**
+   * Reserves a coupon for a new order (DEC-497), under the coupon's row lock: redemptions plus open, unexpired
+   * orders that use it may not pass the global or per-customer limit. Abandoned orders stop counting when they
+   * expire (manual orders) or after RESERVATION_MS (online orders), so they never consume a coupon for good.
+   */
+  async reserve(tx: Tx, couponId: string, customerId: string, now = new Date()): Promise<void> {
+    await tx.$queryRaw`SELECT 1 FROM "coupons" WHERE "id" = ${couponId} FOR UPDATE`;
+    const c = await tx.coupon.findUniqueOrThrow({ where: { id: couponId } });
+    const open = (extra: Prisma.PaymentWhereInput) =>
+      tx.payment.count({
+        where: {
+          couponId,
+          fulfilledAt: null,
+          status: { in: ['CREATED', 'PENDING', 'UNDER_REVIEW'] },
+          OR: [{ expiresAt: { gt: now } }, { expiresAt: null, createdAt: { gt: new Date(now.getTime() - RESERVATION_MS) } }],
+          ...extra,
+        },
+      });
+    if (c.maxRedemptions !== null && c.redeemedCount + (await open({})) >= c.maxRedemptions) {
+      throw new ConflictException({ code: 'COUPON_EXHAUSTED', message: 'This coupon has been used up.' });
+    }
+    const mine = await tx.couponRedemption.count({ where: { couponId, customerId } });
+    if (mine + (await open({ customerId })) >= c.perCustomerLimit) {
+      throw new ConflictException({ code: 'COUPON_LIMIT_REACHED', message: 'You have already used this coupon.' });
+    }
+  }
+
   async redeem(
     coupon: Coupon,
     r: { customerId: string; workspaceId: string; paymentId: string | null; discountMinor: number },

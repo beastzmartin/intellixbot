@@ -27,8 +27,26 @@ export interface ModularIntent {
  * The single writer of modular subscription items and seat assignments. Rebuilds the subscription's
  * terms snapshot from its items so the entitlement engine and older readers keep working unchanged.
  */
+export interface UnifiedModularHandler {
+  apply(tx: Tx, p: Payment, intent: ModularIntent, sub: WorkspaceSubscription, by: ChangeSource): Promise<void>;
+  sync(tx: Tx, sub: WorkspaceSubscription, type: string, data: Prisma.WorkspaceSubscriptionUncheckedUpdateManyInput, by: ChangeSource): Promise<WorkspaceSubscription>;
+}
+
 @Injectable()
 export class ModularSubscriptionService {
+  private unified: UnifiedModularHandler | null = null;
+
+  /** Registered by SubscriptionCompositionService: UNIFIED workspaces never lose a base plan or other modules. */
+  setUnifiedHandler(h: UnifiedModularHandler): void {
+    this.unified = h;
+  }
+
+  private unifiedFor(sub: WorkspaceSubscription): UnifiedModularHandler | null {
+    if (sub.entitlementEngine !== 'UNIFIED') return null;
+    if (!this.unified) throw new ConflictException({ code: 'UNIFIED_ENGINE_UNAVAILABLE', message: 'Unified billing is not available right now.' });
+    return this.unified;
+  }
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly subscriptions: SubscriptionsService,
@@ -105,6 +123,8 @@ export class ModularSubscriptionService {
     data: Prisma.WorkspaceSubscriptionUncheckedUpdateManyInput,
     by: ChangeSource,
   ): Promise<WorkspaceSubscription> {
+    const unified = this.unifiedFor(sub);
+    if (unified) return unified.sync(tx, sub, type, data, by);
     const items = await this.liveItems(sub.id, tx);
     const status = (data.status as string | undefined) ?? sub.status;
     const terms = await this.buildTerms(items, status === 'TRIAL');
@@ -162,15 +182,22 @@ export class ModularSubscriptionService {
 
   /** Applies a verified modular payment inside the fulfilment transaction. */
   async apply(tx: Tx, p: Payment, intent: ModularIntent, sub: WorkspaceSubscription, by: ChangeSource): Promise<void> {
+    const unified = this.unifiedFor(sub);
+    if (unified) return unified.apply(tx, p, intent, sub, by);
     const now = new Date();
     if (intent.mode === 'NEW') {
+      const preserveExisting = sub.billingMode === 'MODULAR' && ['ACTIVE', 'COMPLIMENTARY'].includes(sub.status);
+      const existingLive = preserveExisting ? await this.liveItems(sub.id, tx) : [];
       const wanted = new Set(intent.items.map((i) => i.code));
+      const keep = new Set([...existingLive.map((i) => i.moduleCode), ...wanted]);
       for (const i of intent.items) await this.upsertItem(tx, sub, i.code, i.seats, i.terms);
-      await tx.subscriptionItem.updateMany({
-        where: { subscriptionId: sub.id, status: { in: LIVE_ITEM }, moduleCode: { notIn: [...wanted] } },
-        data: { status: 'REMOVED', removedAt: now, pendingSeats: null },
-      });
-      await this.trimSeats(tx, sub.workspaceId, intent.items, [...wanted]);
+      if (!preserveExisting) {
+        await tx.subscriptionItem.updateMany({
+          where: { subscriptionId: sub.id, status: { in: LIVE_ITEM }, moduleCode: { notIn: [...wanted] } },
+          data: { status: 'REMOVED', removedAt: now, pendingSeats: null },
+        });
+      }
+      await this.trimSeats(tx, sub.workspaceId, intent.items, [...keep]);
       // The paid period starts when the payment is confirmed, never earlier than quoted
       const start = now;
       await this.sync(
@@ -178,7 +205,7 @@ export class ModularSubscriptionService {
         sub,
         sub.status === 'TRIAL' ? 'TRIAL_CONVERTED' : ['EXPIRED', 'CANCELLED', 'PENDING_PAYMENT', 'GRACE_PERIOD', 'PAST_DUE'].includes(sub.status) ? 'REACTIVATED' : 'MODULES_PURCHASED',
         {
-          status: 'ACTIVE',
+          status: p.amountMinor === 0 && sub.status === 'COMPLIMENTARY' ? 'COMPLIMENTARY' : 'ACTIVE',
           billingCycle: intent.cycle,
           currentPeriodStart: start,
           currentPeriodEnd: addCycle(start, intent.cycle),
@@ -187,7 +214,7 @@ export class ModularSubscriptionService {
           cancelAtPeriodEnd: false,
           cancelledAt: null,
           pendingChange: null,
-          complimentaryReason: null,
+          ...(p.amountMinor === 0 && sub.status === 'COMPLIMENTARY' ? {} : { complimentaryReason: null }),
         },
         by,
       );
@@ -201,7 +228,13 @@ export class ModularSubscriptionService {
         const seats = cur && LIVE_ITEM.includes(cur.status) ? Math.max(cur.seats, i.seats) : i.seats;
         await this.upsertItem(tx, sub, i.code, seats, cur && LIVE_ITEM.includes(cur.status) ? null : i.terms);
       }
-      await this.sync(tx, sub, 'MODULES_CHANGED', {}, by);
+      await this.sync(
+        tx,
+        sub,
+        'MODULES_CHANGED',
+        sub.status === 'COMPLIMENTARY' && p.amountMinor > 0 ? { status: 'ACTIVE', complimentaryReason: null } : {},
+        by,
+      );
       await this.seatOwner(tx, sub.workspaceId, intent.items.map((i) => i.code));
       return;
     }

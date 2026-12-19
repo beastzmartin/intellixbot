@@ -1,9 +1,11 @@
+import { CheckoutService, PaymentChoice } from '../billing/checkout.service';
+import { WalletLedgerEngine } from '../core/wallet-ledger.engine';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { generateStructuredPdfUnicode } from '../../reports/services/report-export.helper';
-import { BillingService, QuoteLine } from '../billing/billing.service';
+import { BillingService, Intent, QuoteLine, payableOf } from '../billing/billing.service';
 import { AllowancesService } from '../core/allowances.service';
 import { BillingCycle, ENTITLEMENT_CATALOG, PlanTerms, parseJson } from '../core/catalog';
 import { CentralWalletService, SPEND_SCOPES, SpendScope } from '../core/central-wallet.service';
@@ -32,7 +34,40 @@ export class PortalService {
     private readonly settings: PlatformSettingsService,
     @Optional() private readonly centralWallet?: CentralWalletService,
     @Optional() private readonly allowances?: AllowancesService,
+    @Optional() private readonly checkoutSvc?: CheckoutService,
+    @Optional() private readonly walletEngine?: WalletLedgerEngine,
   ) {}
+
+  /**
+   * Wallet figures for the customer, all derived on the server (DEC-497): total, what holds reserve, and what is
+   * actually spendable for usage and for purchases (bucket eligibility differs, so they are not the same number).
+   */
+  private async walletSummary(workspaceId: string, wallets: Array<{ kind: string; balanceMinor: number; currency: string }>) {
+    const now = new Date();
+    const holds = await this.prisma.walletHold.groupBy({ by: ['scope'], where: { workspaceId, status: 'HELD', expiresAt: { gt: now } }, _sum: { amountMinor: true } });
+    const reservedForOrders = holds.filter((h) => h.scope === 'ORDER').reduce((n, h) => n + (h._sum.amountMinor || 0), 0);
+    const reservedForUsage = holds.filter((h) => h.scope !== 'ORDER').reduce((n, h) => n + (h._sum.amountMinor || 0), 0);
+    return {
+      currency: wallets[0]?.currency || (await this.settings.get('branding.defaultCurrency')),
+      totalMinor: wallets.reduce((n, w) => n + w.balanceMinor, 0),
+      reservedMinor: reservedForOrders + reservedForUsage,
+      reservedForOrdersMinor: reservedForOrders,
+      reservedForUsageMinor: reservedForUsage,
+      availableForUsageMinor: this.walletEngine ? await this.walletEngine.available(workspaceId, 'NOTIFICATION_USAGE', now) : null,
+      availableForPurchasesMinor: this.walletEngine ? await this.walletEngine.available(workspaceId, 'MODULE', now) : null,
+    };
+  }
+
+  /** One checkout pipeline for plans and seats too (DEC-497): wallet part, stale-quote refusal. */
+  private async place(userId: string, workspaceId: string, intent: Intent, d: PaymentChoice & { provider?: string }, key?: string) {
+    const useWallet = Boolean(d.useWallet) || d.provider === 'WALLET';
+    if (useWallet) await assertBillingAction(this.authz, userId, workspaceId, 'payments');
+    const prepared = this.checkoutSvc ? await this.checkoutSvc.prepare(workspaceId, intent, { ...d, useWallet }) : intent;
+    if (d.provider === 'WALLET' && payableOf(prepared) > 0) {
+      throw new BadRequestException({ code: 'WALLET_INSUFFICIENT', message: 'Your wallet does not cover the whole amount. Choose a way to pay the rest.' });
+    }
+    return this.billing.checkout(userId, workspaceId, prepared, key);
+  }
 
   private view = (u: string, w: string) => this.authz.assertPermission(u, PermissionKey.BILLING_VIEW, { workspaceId: w });
   private manage = (u: string, w: string) => this.authz.assertPermission(u, PermissionKey.BILLING_MANAGE, { workspaceId: w });
@@ -178,7 +213,7 @@ export class PortalService {
     }
     const [wallets, payments, invoices, customer, gateway] = await Promise.all([
       this.prisma.wallet.findMany({ where: { workspaceId }, select: { kind: true, currency: true, balanceMinor: true, alertMinor: true } }),
-      this.prisma.payment.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, purpose: true, provider: true, status: true, amountMinor: true, refundedMinor: true, currency: true, checkoutUrl: true, failureMessage: true, createdAt: true } }),
+      this.prisma.payment.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, purpose: true, provider: true, status: true, amountMinor: true, walletMinor: true, fulfillmentStatus: true, refundedMinor: true, currency: true, checkoutUrl: true, failureMessage: true, createdAt: true } }),
       this.prisma.workspaceInvoice.findMany({ where: { workspaceId }, orderBy: { issuedAt: 'desc' }, take: 50, select: { id: true, invoiceNumber: true, amountCents: true, currency: true, status: true, issuedAt: true, periodStart: true, periodEnd: true } }),
       sub?.customerId ? this.prisma.billingCustomer.findUnique({ where: { id: sub.customerId } }) : null,
       this.billing.activeGateway(),
@@ -210,6 +245,7 @@ export class PortalService {
       modules: e ? ENTITLEMENT_CATALOG.filter((d) => d.kind !== 'LIMIT' && d.available).map((d) => ({ key: d.key, name: d.name, group: d.group, included: e.modules.has(d.key), reason: e.denied[d.key] || null })) : [],
       usage,
       wallets,
+      walletSummary: await this.walletSummary(workspaceId, wallets),
       payments,
       invoices,
       details: customer && { name: customer.name, companyName: customer.companyName, billingEmail: customer.billingEmail, billingPhone: customer.billingPhone, taxId: customer.taxId, address: parseJson(customer.address, null) },
@@ -220,22 +256,23 @@ export class PortalService {
   async quote(userId: string, workspaceId: string, d: Choice) {
     await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
-    return this.billing.quote(workspaceId, d);
+    const intent = await this.billing.quote(workspaceId, d);
+    return this.checkoutSvc ? this.checkoutSvc.quote(workspaceId, intent, { useWallet: Boolean((d as PaymentChoice).useWallet) }) : intent;
   }
-  async checkout(userId: string, workspaceId: string, d: Choice, key?: string) {
+  async checkout(userId: string, workspaceId: string, d: Choice & PaymentChoice & { provider?: string }, key?: string) {
     await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
-    return this.billing.checkout(userId, workspaceId, await this.billing.quote(workspaceId, d), key);
+    return this.place(userId, workspaceId, await this.billing.quote(workspaceId, d), d, key);
   }
   async seatQuote(userId: string, workspaceId: string, seats: number) {
     await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'seats');
     return this.billing.quoteSeats(workspaceId, seats);
   }
-  async seatCheckout(userId: string, workspaceId: string, seats: number, key?: string) {
+  async seatCheckout(userId: string, workspaceId: string, seats: number, key?: string, choice: PaymentChoice & { provider?: string } = {}) {
     await this.assertOrgBillingScope(workspaceId);
     await assertBillingAction(this.authz, userId, workspaceId, 'seats');
-    return this.billing.checkout(userId, workspaceId, await this.billing.quoteSeats(workspaceId, seats), key);
+    return this.place(userId, workspaceId, await this.billing.quoteSeats(workspaceId, seats), choice, key);
   }
   async reduceSeats(userId: string, workspaceId: string, seats: number) {
     await this.assertOrgBillingScope(workspaceId);

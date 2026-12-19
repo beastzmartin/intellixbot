@@ -16,6 +16,8 @@ import {
 import { AllowancesService } from './allowances.service';
 import { PlatformSettingsService } from './platform-settings.service';
 import { PERSONAL_PLAN, SubscriptionsService } from './subscriptions.service';
+import { UnifiedEntitlementsService } from './unified-entitlements.service';
+import { mirrorTerms } from '../commerce/entitlement-resolver';
 
 export interface FlagRules {
   workspaceIds?: string[];
@@ -248,6 +250,7 @@ export class EntitlementsService {
     private readonly subscriptions: SubscriptionsService,
     private readonly settings: PlatformSettingsService,
     @Optional() private readonly allowances?: AllowancesService,
+    @Optional() private readonly unified?: UnifiedEntitlementsService,
   ) {
     this.subscriptions.onChange((id) => this.invalidate(id));
   }
@@ -310,11 +313,23 @@ export class EntitlementsService {
     } else {
       const sub = await this.subscriptions.ensure(workspaceId);
       if (!sub) return null;
-      terms = parseJson<PlanTerms | null>(sub.terms, null) || this.subscriptions.legacyTerms(sub.memberLimit);
       status = this.subscriptions.effectiveStatus(sub);
       overrides = parseJson<PlanOverrides>(sub.overrides, {});
-      extraSeats = sub.seats;
-      if (sub.billingMode === 'MODULAR') modular = await this.loadSeats(workspaceId);
+      if (sub.entitlementEngine === 'UNIFIED' && this.unified) {
+        // DEC-491: base plan + module sources resolved together; extra plan seats are already in the limits
+        const { resolved, base } = await this.unified.resolve(sub);
+        terms = mirrorTerms(resolved, base, sub.walletCurrency);
+        terms.limits = resolved.limits;
+        modular = {
+          seatModules: resolved.seatModules,
+          seatNames: resolved.seatNames,
+          seatHolders: await this.loadSeatHolders(workspaceId, [...resolved.seatNames.keys()]),
+        };
+      } else {
+        terms = parseJson<PlanTerms | null>(sub.terms, null) || this.subscriptions.legacyTerms(sub.memberLimit);
+        extraSeats = sub.seats;
+        if (sub.billingMode === 'MODULAR') modular = await this.loadSeats(workspaceId);
+      }
     }
 
     const granted = new Set(terms.modules);
@@ -438,6 +453,19 @@ export class EntitlementsService {
     }
     for (const s of seats) if (members.has(s.userId)) seatHolders.get(s.moduleCode)?.add(s.userId);
     return { seatModules, seatHolders, seatNames };
+  }
+
+  /** Active members holding a seat in each of these modules (a removed member's seat grants nothing). */
+  private async loadSeatHolders(workspaceId: string, codes: string[]): Promise<Map<string, Set<string>>> {
+    const holders = new Map<string, Set<string>>(codes.map((c) => [c, new Set<string>()]));
+    if (!codes.length) return holders;
+    const [seats, active] = await Promise.all([
+      this.prisma.moduleSeatAssignment.findMany({ where: { workspaceId, moduleCode: { in: codes } }, select: { moduleCode: true, userId: true } }),
+      this.prisma.workspaceMembership.findMany({ where: { workspaceId, status: 'ACTIVE' }, select: { userId: true } }),
+    ]);
+    const members = new Set(active.map((m) => m.userId));
+    for (const s of seats) if (members.has(s.userId)) holders.get(s.moduleCode)?.add(s.userId);
+    return holders;
   }
 
   /** Modular billing: the module codes a person would need a seat in to use this permission, or null if none is needed. */

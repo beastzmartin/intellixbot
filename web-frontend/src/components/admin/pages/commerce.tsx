@@ -280,9 +280,11 @@ export function CouponsPage() {
 
 function CouponEditor({ c, onClose, onSaved }: { c: Row; onClose: () => void; onSaved: () => void }) {
   const { data: plans } = useAdmin<any[]>('/plans');
+  const { data: modules } = useAdmin<any[]>('/modules');
   const cash = (t: string) => t === 'FIXED' || t === 'PROMO_CREDIT';
   const [f, setF] = useState<Record<string, string>>({ code: c.code || '', description: c.description || '', type: c.type || 'PERCENT', value: c.value ? (cash(c.type) ? fromMinor(c.value) : String(c.value)) : '', currency: c.currency || 'INR', startsAt: c.startsAt?.slice(0, 10) || '', endsAt: c.endsAt?.slice(0, 10) || '', maxRedemptions: c.maxRedemptions ? String(c.maxRedemptions) : '', perCustomerLimit: String(c.perCustomerLimit || 1), minimum: fromMinor(c.minimumMinor || 0), durationCycles: String(c.durationCycles || 1) });
   const [planIds, setPlanIds] = useState<string[]>(c.planIds || []);
+  const [moduleCodes, setModuleCodes] = useState<string[]>(c.moduleCodes || []);
   const [first, setFirst] = useState(Boolean(c.firstPurchaseOnly));
   const [active, setActive] = useState(c.isActive ?? true);
   const set = (k: string) => (v: string) => setF({ ...f, [k]: v });
@@ -290,7 +292,7 @@ function CouponEditor({ c, onClose, onSaved }: { c: Row; onClose: () => void; on
   const min = toMinor(f.minimum);
   return (
     <ActionDialog title={c.id ? `Edit ${c.code}` : 'Create coupon'} reason={false} confirm="Save coupon" disabled={!/^[A-Za-z0-9_-]{3,30}$/.test(f.code) || !v || Number.isNaN(v) || Number.isNaN(min)} onClose={onClose} onConfirm={async () => {
-      const body = { code: f.code, description: f.description, type: f.type, value: v, ...(cash(f.type) ? { currency: f.currency } : {}), ...(f.startsAt ? { startsAt: new Date(f.startsAt).toISOString() } : {}), ...(f.endsAt ? { endsAt: new Date(`${f.endsAt}T23:59:59`).toISOString() } : {}), maxRedemptions: f.maxRedemptions ? Number(f.maxRedemptions) : null, perCustomerLimit: Number(f.perCustomerLimit) || 1, planIds, customerIds: c.customerIds || [], firstPurchaseOnly: first, minimumMinor: min || 0, durationCycles: Number(f.durationCycles) || 1, isActive: active };
+      const body = { code: f.code, description: f.description, type: f.type, value: v, ...(cash(f.type) ? { currency: f.currency } : {}), ...(f.startsAt ? { startsAt: new Date(f.startsAt).toISOString() } : {}), ...(f.endsAt ? { endsAt: new Date(`${f.endsAt}T23:59:59`).toISOString() } : {}), maxRedemptions: f.maxRedemptions ? Number(f.maxRedemptions) : null, perCustomerLimit: Number(f.perCustomerLimit) || 1, planIds, moduleCodes, customerIds: c.customerIds || [], firstPurchaseOnly: first, minimumMinor: min || 0, durationCycles: Number(f.durationCycles) || 1, isActive: active };
       await adminSend(c.id ? 'PUT' : 'POST', c.id ? `/coupons/${c.id}` : '/coupons', body);
       onSaved();
     }}>
@@ -308,6 +310,7 @@ function CouponEditor({ c, onClose, onSaved }: { c: Row; onClose: () => void; on
         <Field name="Billing cycles discounted" type="number" value={f.durationCycles} onChange={set('durationCycles')} />
       </div>
       <fieldset><legend className="mb-2 text-sm font-medium">Plans (none selected = all)</legend><div className="grid grid-cols-2 gap-2">{(plans || []).filter((p) => !p.isSystem).map((p) => <Check key={p.id} name={p.name} checked={planIds.includes(p.id)} onChange={(x) => setPlanIds(x ? [...planIds, p.id] : planIds.filter((i) => i !== p.id))} />)}</div></fieldset>
+      <fieldset><legend className="mb-2 text-sm font-medium">Modules (none selected = all)</legend><div className="grid grid-cols-2 gap-2">{(modules || []).filter((m) => m.status !== 'ARCHIVED').map((m) => <Check key={m.code} name={m.name} checked={moduleCodes.includes(m.code)} onChange={(x) => setModuleCodes(x ? [...moduleCodes, m.code] : moduleCodes.filter((c) => c !== m.code))} />)}</div></fieldset>
       <Check name="First purchase only" checked={first} onChange={setFirst} />
       <Check name="Active" checked={active} onChange={setActive} />
     </ActionDialog>
@@ -320,21 +323,38 @@ export function WalletsPage() {
   const me = useAdminAccess();
   const [tab, setTab] = useState<'balances' | 'ledger' | 'rates'>('balances');
   const [adjust, setAdjust] = useState<string | null>(null);
+  const [creditNew, setCreditNew] = useState(false);
   const [alert, setAlert] = useState<Row | null>(null);
   const [rate, setRate] = useState<Row | null>(null);
   const [key, setKey] = useState(0);
   const { data: rates, reload } = useAdmin<any[]>('/usage-rates');
   return (
     <>
-      <PageHeader title="Wallets & Credits" hint="Money, prepaid credits, and promotional credits are separate balances. Every change is a permanent ledger entry." />
+      <PageHeader
+        title="Wallets & Credits"
+        hint="Money, prepaid credits, and promotional credits are separate balances. Every change is a permanent ledger entry."
+        actions={me.can('wallets.adjust') && <Button onClick={() => setCreditNew(true)}>Credit / Adjust wallet</Button>}
+      />
       <div className="mb-4"><Tabs tabs={[['balances', 'Balances'], ['ledger', 'Ledger'], ['rates', 'Usage rates']]} value={tab} onChange={setTab} /></div>
-      {tab === 'balances' && <DataTable path="/wallets" reloadKey={key} empty="No wallets yet. They appear with the first credit." filters={[{ key: 'type', name: 'Any balance', options: [['CASH', 'Money'], ['PREPAID', 'Prepaid'], ['PROMO', 'Promotional']] }]} columns={[{ key: 'w', name: 'Workspace', render: (w) => w.workspace.name }, { key: 'kind', name: 'Balance', render: (w) => label(w.kind) }, { key: 'balanceMinor', name: 'Amount', sort: true, right: true, render: (w) => money(w.balanceMinor, w.currency) }, { key: 'alert', name: 'Alert below', right: true, render: (w) => (w.alertMinor === null ? '—' : money(w.alertMinor, w.currency)) }, { key: 'updatedAt', name: 'Changed', sort: true, render: (w) => when(w.updatedAt) }, { key: 'a', name: 'Actions', render: (w) => me.can('wallets.adjust') && <div className="flex gap-1"><Button size="sm" variant="ghost" onClick={() => setAdjust(w.workspaceId)}>Adjust</Button><Button size="sm" variant="ghost" onClick={() => setAlert(w)}>Alert</Button></div> }]} />}
-      {tab === 'ledger' && <DataTable path="/wallet-transactions" searchable={false} filters={[{ key: 'category', name: 'Any category', options: opts(['RECHARGE', 'USAGE', 'ADJUSTMENT', 'PROMOTION', 'REFUND', 'REVERSAL']) }]} columns={[{ key: 'w', name: 'Workspace', render: (t) => t.wallet.workspace.name }, { key: 'k', name: 'Balance', render: (t) => label(t.wallet.kind) }, { key: 'category', name: 'Category', render: (t) => label(t.category) }, { key: 'amt', name: 'Amount', right: true, render: (t) => `${t.direction === 'DEBIT' ? '−' : '+'}${money(t.amountMinor, t.wallet.currency)}` }, { key: 'after', name: 'After', right: true, render: (t) => money(t.balanceAfterMinor, t.wallet.currency) }, { key: 'reason', name: 'Reason' }, { key: 'reference', name: 'Reference', render: (t) => <code className="block max-w-40 truncate text-xs" title={t.reference}>{t.reference}</code> }, { key: 'createdAt', name: 'When', render: (t) => when(t.createdAt) }]} />}
+      {tab === 'balances' && <DataTable path="/wallets" reloadKey={key} empty="No wallets yet. Use Credit / Adjust wallet to add balance to any workspace." filters={[{ key: 'type', name: 'Any balance', options: [['CASH', 'Money'], ['PREPAID', 'Prepaid'], ['PROMO', 'Promotional']] }]} columns={[{ key: 'w', name: 'Workspace', render: (w) => w.workspace.name }, { key: 'kind', name: 'Balance', render: (w) => label(w.kind) }, { key: 'balanceMinor', name: 'Amount', sort: true, right: true, render: (w) => money(w.balanceMinor, w.currency) }, { key: 'alert', name: 'Alert below', right: true, render: (w) => (w.alertMinor === null ? '—' : money(w.alertMinor, w.currency)) }, { key: 'updatedAt', name: 'Changed', sort: true, render: (w) => when(w.updatedAt) }, { key: 'a', name: 'Actions', render: (w) => me.can('wallets.adjust') && <div className="flex gap-1"><Button size="sm" variant="ghost" onClick={() => setAdjust(w.workspaceId)}>Adjust</Button><Button size="sm" variant="ghost" onClick={() => setAlert(w)}>Alert</Button></div> }]} />}
+      {tab === 'ledger' && <DataTable path="/wallet-transactions" reloadKey={key} searchable={false} filters={[{ key: 'category', name: 'Any category', options: opts(['RECHARGE', 'USAGE', 'ADJUSTMENT', 'PROMOTION', 'REFUND', 'REVERSAL']) }]} columns={[{ key: 'w', name: 'Workspace', render: (t) => t.wallet.workspace.name }, { key: 'k', name: 'Balance', render: (t) => label(t.wallet.kind) }, { key: 'category', name: 'Category', render: (t) => label(t.category) }, { key: 'amt', name: 'Amount', right: true, render: (t) => `${t.direction === 'DEBIT' ? '−' : '+'}${money(t.amountMinor, t.wallet.currency)}` }, { key: 'after', name: 'After', right: true, render: (t) => money(t.balanceAfterMinor, t.wallet.currency) }, { key: 'reason', name: 'Reason' }, { key: 'reference', name: 'Reference', render: (t) => <code className="block max-w-40 truncate text-xs" title={t.reference}>{t.reference}</code> }, { key: 'createdAt', name: 'When', render: (t) => when(t.createdAt) }]} />}
       {tab === 'rates' && <Panel hint="Charged only while active."><PlainTable rows={rates || []} empty="No metered services." columns={[{ key: 'metric', name: 'Service', render: (r) => label(r.metric) }, { key: 'amt', name: 'Charge', render: (r) => `${money(r.amountMinor, r.currency)} per ${num(r.unitSize)}` }, { key: 'r', name: 'When credits run out', render: (r) => (r.restrictWhenEmpty ? 'Stop sending' : 'Continue') }, { key: 's', name: 'Status', render: (r) => <Status value={r.isActive ? 'ACTIVE' : 'OFF'} /> }, { key: 'a', name: 'Actions', render: (r) => me.can('wallets.adjust') && <Button size="sm" variant="ghost" onClick={() => setRate(r)}>Edit</Button> }]} /></Panel>}
       {adjust && <WalletAdjust id={adjust} onClose={() => setAdjust(null)} onDone={async () => setKey(key + 1)} />}
+      {creditNew && <WorkspaceWalletPicker onClose={() => setCreditNew(false)} onDone={async () => setKey(key + 1)} />}
       {alert && <AlertDialog w={alert} onClose={() => setAlert(null)} onDone={() => setKey(key + 1)} />}
       {rate && <RateDialog r={rate} onClose={() => setRate(null)} onDone={reload} />}
     </>
+  );
+}
+
+function WorkspaceWalletPicker({ onClose, onDone }: { onClose: () => void; onDone: () => Promise<void> }) {
+  const [search, setSearch] = useState('');
+  const { data } = useAdmin<any>(`/workspaces?limit=25${search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''}`);
+  const workspaces = (data?.items || []).map((w: any) => ({ id: w.id, name: `${w.name} (${w.owner?.name || w.owner?.email || w.owner?.phoneNumber || w.id.slice(0, 8)})` }));
+  return (
+    <WalletAdjust workspaces={workspaces} onClose={onClose} onDone={onDone}>
+      <Field name="Filter workspaces" value={search} onChange={setSearch} placeholder="Search workspace or owner…" />
+    </WalletAdjust>
   );
 }
 

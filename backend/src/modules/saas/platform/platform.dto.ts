@@ -49,6 +49,10 @@ export class AssignPlanDto extends ReasonDto {
   @IsOptional() @IsInt() @Min(0) @Max(100000) seats?: number;
   @IsIn(['COMPLIMENTARY', 'PENDING_PAYMENT', 'TRIAL', 'ACTIVE']) status!: 'COMPLIMENTARY' | 'PENDING_PAYMENT' | 'TRIAL' | 'ACTIVE';
   @IsOptional() @IsISO8601() endsAt?: string;
+  @IsOptional() @IsBoolean() @bool() bypassPayment?: boolean;
+}
+export class AssignUserPlanDto extends AssignPlanDto {
+  @IsOptional() @IsUUID() workspaceId?: string;
 }
 export class ExtendTrialDto extends ReasonDto {
   @IsInt() @Min(1) @Max(365) days!: number;
@@ -115,6 +119,7 @@ export class CouponDto {
   @IsOptional() @IsInt() @Min(1) maxRedemptions?: number | null;
   @IsOptional() @IsInt() @Min(1) perCustomerLimit?: number;
   @IsOptional() @IsArray() @IsString({ each: true }) planIds?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) moduleCodes?: string[];
   @IsOptional() @IsArray() @IsString({ each: true }) customerIds?: string[];
   @IsOptional() @IsBoolean() @bool() firstPurchaseOnly?: boolean;
   @IsOptional() @IsInt() @Min(0) minimumMinor?: number;
@@ -126,6 +131,9 @@ export class WalletAdjustDto extends ReasonDto {
   @IsIn(['CREDIT', 'DEBIT']) direction!: 'CREDIT' | 'DEBIT';
   @IsInt() @Min(1) @Max(1_000_000_000) amountMinor!: number;
   @IsString() @Length(8, 80) idempotencyKey!: string;
+}
+export class AdjustUserWalletDto extends WalletAdjustDto {
+  @IsOptional() @IsUUID() workspaceId?: string;
 }
 export class WalletAlertDto extends ReasonDto {
   @IsIn(['CASH', 'PREPAID', 'PROMO']) kind!: 'CASH' | 'PREPAID' | 'PROMO';

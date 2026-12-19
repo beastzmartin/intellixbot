@@ -1,3 +1,5 @@
+import { CheckoutService, PaymentChoice } from '../billing/checkout.service';
+import { payableOf, Intent } from '../billing/billing.service';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { generateStructuredPdfUnicode } from '../../reports/services/report-export.helper';
@@ -29,7 +31,24 @@ export class ModularPortalService {
     private readonly entitlements: EntitlementsService,
     private readonly settings: PlatformSettingsService,
     private readonly allowanceService: AllowancesService,
+    private readonly checkoutSvc: CheckoutService,
   ) {}
+
+  /** Paying with the wallet spends money: it needs the payments right as well (DEC-497). */
+  private async walletChoice(userId: string, workspaceId: string, d: PaymentChoice & { provider?: string }): Promise<PaymentChoice> {
+    const useWallet = Boolean(d.useWallet) || d.provider === 'WALLET';
+    if (useWallet) await this.assertOrgAction(userId, workspaceId, 'payments');
+    return { useWallet, expectedTotalMinor: d.expectedTotalMinor, expectedSubscriptionVersion: d.expectedSubscriptionVersion };
+  }
+
+  /** Re-prices, checks the quote is still current, and places the order through the one checkout pipeline. */
+  private async place(userId: string, workspaceId: string, intent: Intent, d: PaymentChoice & { provider: 'MANUAL' | 'ONLINE' | 'WALLET' }, key?: string) {
+    const prepared = await this.checkoutSvc.prepare(workspaceId, intent, await this.walletChoice(userId, workspaceId, d));
+    if (d.provider === 'WALLET' && payableOf(prepared) > 0) {
+      throw new BadRequestException({ code: 'WALLET_INSUFFICIENT', message: 'Your wallet does not cover the whole amount. Choose a way to pay the rest.' });
+    }
+    return this.modularBilling.checkout(userId, workspaceId, prepared, { provider: d.provider === 'WALLET' ? 'ONLINE' : d.provider, idempotencyKey: key });
+  }
 
   private async assertOrgBillingScope(workspaceId: string): Promise<void> {
     if (typeof (this.prisma as any).workspace?.findUnique !== 'function') return;
@@ -70,7 +89,7 @@ export class ModularPortalService {
       this.prisma.subscriptionItem.findMany({ where: { subscriptionId: sub.id, status: { in: LIVE_ITEM } }, orderBy: [{ module: { sortOrder: 'asc' } }, { addedAt: 'asc' }] }),
       this.prisma.moduleSeatAssignment.groupBy({ by: ['moduleCode'], where: { workspaceId, user: { workspaceMemberships: { some: { workspaceId, status: 'ACTIVE' } } } }, _count: { _all: true } }),
       this.manual.listMethods(true),
-      this.prisma.payment.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, purpose: true, provider: true, status: true, amountMinor: true, refundedMinor: true, currency: true, checkoutUrl: true, failureMessage: true, expiresAt: true, createdAt: true, succeededAt: true, offlineReference: true, intent: true } }),
+      this.prisma.payment.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, purpose: true, provider: true, status: true, amountMinor: true, walletMinor: true, fulfillmentStatus: true, refundedMinor: true, currency: true, checkoutUrl: true, failureMessage: true, expiresAt: true, createdAt: true, succeededAt: true, offlineReference: true, intent: true } }),
       this.prisma.workspaceInvoice.findMany({ where: { workspaceId }, orderBy: { issuedAt: 'desc' }, take: 50, select: { id: true, invoiceNumber: true, amountCents: true, currency: true, status: true, issuedAt: true, dueAt: true, paidAt: true, periodStart: true, periodEnd: true, paymentId: true } }),
       this.prisma.paymentReceipt.findMany({ where: { workspaceId }, orderBy: { issuedAt: 'desc' }, take: 50 }),
       this.manual.forWorkspace(workspaceId),
@@ -178,15 +197,14 @@ export class ModularPortalService {
     };
   }
 
-  async quote(userId: string, workspaceId: string, d: ModularRequest) {
+  async quote(userId: string, workspaceId: string, d: ModularRequest & PaymentChoice) {
     await this.assertOrgAction(userId, workspaceId, 'subscription');
-    return this.modularBilling.quote(workspaceId, d);
+    return this.checkoutSvc.quote(workspaceId, await this.modularBilling.quote(workspaceId, d), { useWallet: Boolean(d.useWallet) });
   }
 
-  async checkout(userId: string, workspaceId: string, d: ModularRequest & { provider: 'MANUAL' | 'ONLINE' }, key?: string) {
+  async checkout(userId: string, workspaceId: string, d: ModularRequest & PaymentChoice & { provider: 'MANUAL' | 'ONLINE' | 'WALLET' }, key?: string) {
     await this.assertOrgAction(userId, workspaceId, 'subscription');
-    const intent = await this.modularBilling.quote(workspaceId, d);
-    return this.modularBilling.checkout(userId, workspaceId, intent, { provider: d.provider, idempotencyKey: key });
+    return this.place(userId, workspaceId, await this.modularBilling.quote(workspaceId, d), d, key);
   }
 
   // ------------------------------------------------------------- Allowances
@@ -204,13 +222,14 @@ export class ModularPortalService {
 
   async allowanceQuote(userId: string, workspaceId: string, d: { kind: AllowanceKind; quantity: number; mode?: 'ADD' | 'RENEW' }) {
     await this.assertOrgAction(userId, workspaceId, 'subscription');
-    return this.modularBilling.allowanceQuote(workspaceId, { ...d, mode: d.mode || 'ADD', ownerId: userId });
+    const intent = await this.modularBilling.allowanceQuote(workspaceId, { ...d, mode: d.mode || 'ADD', ownerId: userId });
+    return this.checkoutSvc.quote(workspaceId, intent, { useWallet: Boolean((d as PaymentChoice).useWallet) });
   }
 
-  async allowanceCheckout(userId: string, workspaceId: string, d: { kind: AllowanceKind; quantity: number; mode?: 'ADD' | 'RENEW'; provider: 'MANUAL' | 'ONLINE' }, key?: string) {
+  async allowanceCheckout(userId: string, workspaceId: string, d: { kind: AllowanceKind; quantity: number; mode?: 'ADD' | 'RENEW'; provider: 'MANUAL' | 'ONLINE' | 'WALLET' } & PaymentChoice, key?: string) {
     await this.assertOrgAction(userId, workspaceId, 'subscription');
     const intent = await this.modularBilling.allowanceQuote(workspaceId, { kind: d.kind, quantity: d.quantity, mode: d.mode || 'ADD', ownerId: userId });
-    return this.modularBilling.checkout(userId, workspaceId, intent, { provider: d.provider, idempotencyKey: key });
+    return this.place(userId, workspaceId, intent, d, key);
   }
 
   async renewalQuote(userId: string, workspaceId: string) {
@@ -218,10 +237,10 @@ export class ModularPortalService {
     return this.modularBilling.renewalQuote(workspaceId);
   }
 
-  async renew(userId: string, workspaceId: string, provider: 'MANUAL' | 'ONLINE', key?: string) {
+  async renew(userId: string, workspaceId: string, provider: 'MANUAL' | 'ONLINE' | 'WALLET', key?: string, choice: PaymentChoice = {}) {
     await this.assertOrgAction(userId, workspaceId, 'subscription');
     const intent = await this.modularBilling.renewalQuote(workspaceId);
-    return this.modularBilling.checkout(userId, workspaceId, intent, { provider, idempotencyKey: key });
+    return this.place(userId, workspaceId, intent, { ...choice, provider }, key);
   }
 
   async trial(userId: string, workspaceId: string, codes?: string[]) {

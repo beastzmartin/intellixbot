@@ -1,5 +1,39 @@
 # Prioritized Next Steps Queue
 
+## After Unified Checkout Phase 02 (2026-12-19)
+
+1. Owner review of `docs/billing/unified-commerce/09_CHECKOUT_AND_PAYMENTS.md` and `10_PHASE_02_REPORT.md`; commit Phase 01 + 02 separately from Stage 03/Android work; run `npm run openapi:export`.
+2. Decide: AI usage on the wallet (yes/no), revenue-recognition definitions for the admin overview, wallet auto-renew consent.
+3. Owner review of the Billing Console (doc 11) metric definitions before relying on them for reporting.
+4. With approval: live-copy rehearsal, sandbox gateway checks, staged rollout (doc 10).
+
+
+## After Unified Commerce Phase 01 (2026-12-19)
+
+1. Owner review of `docs/billing/unified-commerce/` (start with README and 08_PHASE_02_HANDOFF.md); commit Phase 01 files separately from the Stage 03 and Android uncommitted work.
+2. With the owner's go-ahead: rehearse `npm run commerce:migrate -- backfill|validate|switch --all --dry-run` on a copy of the live DB; then deploy backend (migration 20270208000000 after 20270207000000) and switch internal workspaces first.
+3. Master Prompt 02: composed renewal quote, plan checkout alongside modules, CASH-paid purchases via `WalletLedgerEngine.spend`, HTTP/admin UI for intents/delegations/migration runs (with `contracts/api/` updates).
+
+
+## After Billing Audit & Preservation Fixes (2026-12-19)
+
+1. Use the Billing System Audit & All-in-One Architecture Blueprint delivered in chat to author and review the Master Prompt for unifying `PLAN` + `MODULAR` + `Allowances` + `Unified Wallet` (INR minor / AI credits) + `Single Checkout/Invoice` + simplified Super Admin UI.
+2. When consolidating uncommitted monorepo changes (`backend/`, `web-frontend/`, `mobile-frontend/`) for release, follow `AGENTS.md` §4 deployment order strictly (`origin` + `deploy-backend.sh` with PG backup and `prisma migrate deploy` before `beastzmartin/web-frontend` `main`).
+3. Keep `AGENTS.md` §1.4 OTP provider documentation `STATUS: BLOCKED` until vendor docs are supplied, and never reset live Docker DB volumes.
+
+## After Android EAS APK Build (2026-12-19)
+
+1. Install and test APK `https://expo.dev/artifacts/eas/V-31MWlP_WUB4LhtiypiHeeRovPDeHmaT_vk8kjRrWw.apk` (build `85b656c3-a61d-42d3-9125-7ff73991f73f`) on an Android device against `https://backend.intellix.bot`.
+2. Commit `mobile-frontend/android/app/build.gradle` and `mobile-frontend/android/gradle.properties` alongside pending `mobile-frontend/` changes when consolidating for release.
+3. Supply Firebase (`google-services.json`, `GoogleService-Info.plist`, FCM service account), Google OAuth client IDs/SHA-1, and App Links domain before Play Store `production` AAB submission.
+
+## After Master Prompt 03 Stage 03 (2026-12-19)
+
+1. Review and commit Stage 03 (migration `20270207000000_task_resources`); rehearse the migration on a copy of the live DB, deploy backend first, then the web mirror.
+2. Stage 06: project material plans (allocation without double counting), budgets and hard-limit commitments with concurrency tests.
+3. Procurement Stages 10–12: suppliers → requisitions → RFQ/quotations → purchase orders → goods receipt via the canonical receipt command → purchase returns.
+4. Prompt 02 continuation: serial tracking (unblocks assets, custody, tool lending, maintenance, task asset links).
+
 ## After Part 10 Web Feature Completion (2026-12-18)
 
 1. Run interactive browser QA in Chrome/Safari against a staging backend for `/inventory/stock` operations, `/projects/:id` folder drag-and-drop & move dialogs, `WorkspaceAiAssistantDrawer`, proof summary & expense receipt AI extract (with live OpenRouter/Groq key + wallet balance), `/organizations`, `/teams`, Web Push permission + `/notification-sw.js`, and `/settings/data-retention`.

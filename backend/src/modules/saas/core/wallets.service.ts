@@ -20,6 +20,18 @@ export interface WalletEntry {
   /** The same reference is applied at most once, however often it is retried. */
   reference: string;
   actorId?: string | null;
+  /** Unified ledger metadata (DEC-493); optional so existing callers are unchanged. */
+  meta?: LedgerMeta;
+}
+
+export interface LedgerMeta {
+  operationType?: string;
+  spendCategory?: string;
+  correlationId?: string | null;
+  relatedType?: string | null;
+  relatedId?: string | null;
+  billingOwnerId?: string | null;
+  attributedWorkspaceId?: string | null;
 }
 
 export interface DebitOptions {
@@ -151,6 +163,14 @@ export class WalletsService {
           reason: e.reason,
           reference: e.reference,
           actorId: e.actorId,
+          currency: wallet.currency,
+          operationType: e.meta?.operationType ?? null,
+          spendCategory: e.meta?.spendCategory ?? null,
+          correlationId: e.meta?.correlationId ?? null,
+          relatedType: e.meta?.relatedType ?? null,
+          relatedId: e.meta?.relatedId ?? null,
+          billingOwnerId: e.meta?.billingOwnerId ?? null,
+          attributedWorkspaceId: e.meta?.attributedWorkspaceId ?? null,
         },
       });
       if (e.kind === 'CASH') {

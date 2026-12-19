@@ -1044,6 +1044,19 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
     );
 
     if (workspace.status === 'SUSPENDED') {
+      // The owner keeps exactly what EntitlementsService BLOCKED_ALLOWED permits (see billing, pay, read, security),
+      // so a platform-suspended workspace can still settle its bill. Everyone else gets nothing.
+      const suspendedOwnerKeys = [
+        PermissionKey.BILLING_VIEW,
+        PermissionKey.BILLING_MANAGE,
+        PermissionKey.WORKSPACE_READ,
+        PermissionKey.SETTINGS_SECURITY,
+      ];
+      if (workspace.ownerId === actorId) {
+        for (const key of suspendedOwnerKeys) {
+          permissions[key] = { granted: true, scope: PermissionScope.ALL, source: 'OWNER' };
+        }
+      }
       return {
         isOwner: false,
         workspaceStatus: 'SUSPENDED',
@@ -1053,7 +1066,7 @@ export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
         memberModuleAccess: {},
         permissionRevision: computedRevision,
         role: null,
-        permissions: {},
+        permissions,
       };
     }
 

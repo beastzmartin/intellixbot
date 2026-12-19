@@ -1,8 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { BillingModule, ModuleBundle, Payment, Prisma, SubscriptionItem, WorkspaceSubscription } from '@prisma/client';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
-import { BillingService, Intent } from '../billing/billing.service';
+import { BillingService, Intent, payableOf } from '../billing/billing.service';
+import { WalletLedgerEngine } from '../core/wallet-ledger.engine';
 import { CouponsService } from '../billing/coupons.service';
 import { AllowanceKind, AllowancesService } from '../core/allowances.service';
 import { parseJson } from '../core/catalog';
@@ -68,12 +69,14 @@ export class ModularBillingService {
     private readonly settings: PlatformSettingsService,
     private readonly metering: MeteringService,
     private readonly allowances: AllowancesService,
+    @Optional() private readonly ledger?: WalletLedgerEngine,
   ) {}
 
   // ---------------------------------------------------------------- Catalog
 
   publishedModules(): Promise<BillingModule[]> {
-    return this.prisma.billingModule.findMany({ where: { status: 'PUBLISHED' }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
+    // Purchasable = published AND priced on purpose (catalog contract, DEC-494)
+    return this.prisma.billingModule.findMany({ where: { status: 'PUBLISHED', priceConfigured: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
   }
 
   async publishedBundles(): Promise<ModuleBundle[]> {
@@ -93,7 +96,11 @@ export class ModularBillingService {
   }
 
   private running(sub: WorkspaceSubscription, now: Date): boolean {
-    return sub.billingMode === 'MODULAR' && sub.status === 'ACTIVE' && Boolean(sub.currentPeriodEnd && sub.currentPeriodEnd > now);
+    return (
+      sub.billingMode === 'MODULAR' &&
+      ['ACTIVE', 'COMPLIMENTARY'].includes(sub.status) &&
+      Boolean(sub.currentPeriodEnd && sub.currentPeriodEnd > now)
+    );
   }
 
   async taxRule(customerId: string | null): Promise<TaxRule> {
@@ -150,6 +157,11 @@ export class ModularBillingService {
       sub.billingMode === 'MODULAR' ? this.modular.liveItems(sub.id) : Promise.resolve([] as SubscriptionItem[]),
     ]);
     const running = this.running(sub, now);
+    const openEndedOwned =
+      !running &&
+      sub.billingMode === 'MODULAR' &&
+      ['ACTIVE', 'COMPLIMENTARY'].includes(sub.status) &&
+      !sub.currentPeriodEnd;
     if (running && req.cycle !== sub.billingCycle) {
       throw new BadRequestException({
         code: 'CYCLE_CHANGE_AT_RENEWAL',
@@ -160,6 +172,7 @@ export class ModularBillingService {
     const lines: PriceLine[] = [];
     const net: Record<string, number> = {};
     let currency: string | null = null;
+    let scheduledRemovalOnly: string | null = null;
     const share = running ? cycleShare(sub.currentPeriodEnd as Date, req.cycle, now) : 1;
     const days = running ? Math.ceil(((sub.currentPeriodEnd as Date).getTime() - now.getTime()) / 86_400_000) : 0;
 
@@ -171,24 +184,24 @@ export class ModularBillingService {
       }
       currency = terms.currency;
       const owned = items.find((i) => i.moduleCode === c.code);
-      if (running && owned) {
+      if ((running || openEndedOwned) && owned) {
         if (c.seats < owned.seats) {
           throw new BadRequestException({ code: 'USE_SCHEDULE', message: `Reducing ${terms.name} seats takes effect at renewal. Use “Change at renewal”.` });
         }
         if (c.seats === owned.seats) {
-          if (owned.status === 'SCHEDULED_REMOVAL') {
-            throw new BadRequestException({ code: 'USE_SCHEDULE', message: `${terms.name} is scheduled to end at renewal. Keep it from the renewal settings.` });
-          }
+          if (owned.status === 'SCHEDULED_REMOVAL') scheduledRemovalOnly = scheduledRemovalOnly || terms.name;
           net[c.code] = 0;
           continue;
         }
         // Only the extra seats are charged, for the rest of the period
         const full = sum(moduleCycleLines(terms, req.cycle, c.seats)) - sum(moduleCycleLines(terms, req.cycle, owned.seats));
-        const add = prorate(
-          [{ kind: 'SEATS', moduleCode: c.code, description: `${terms.name}: ${c.seats - owned.seats} more seat${c.seats - owned.seats === 1 ? '' : 's'}`, quantity: c.seats - owned.seats, unitMinor: Math.round(full / (c.seats - owned.seats)), amountMinor: full }],
-          share,
-          `${days} day${days === 1 ? '' : 's'} left in this period`,
-        );
+        const add = running
+          ? prorate(
+              [{ kind: 'SEATS', moduleCode: c.code, description: `${terms.name}: ${c.seats - owned.seats} more seat${c.seats - owned.seats === 1 ? '' : 's'}`, quantity: c.seats - owned.seats, unitMinor: Math.round(full / (c.seats - owned.seats)), amountMinor: full }],
+              share,
+              `${days} day${days === 1 ? '' : 's'} left in this period`,
+            )
+          : [{ kind: 'SEATS' as const, moduleCode: c.code, description: `${terms.name}: ${c.seats - owned.seats} more seat${c.seats - owned.seats === 1 ? '' : 's'}`, quantity: c.seats - owned.seats, unitMinor: Math.round(full / (c.seats - owned.seats)), amountMinor: full }];
         lines.push(...add);
         net[c.code] = sum(add);
         priced.push({ code: c.code, seats: c.seats, terms });
@@ -200,11 +213,16 @@ export class ModularBillingService {
       net[c.code] = sum(add);
       priced.push({ code: c.code, seats: c.seats, terms });
     }
-    if (running) {
+    if (running || openEndedOwned) {
       // Existing modules count toward completing a bundle
       for (const i of items) if (!(i.moduleCode in net)) net[i.moduleCode] = 0;
     }
-    if (!priced.length) throw new BadRequestException({ code: 'NOTHING_TO_PAY', message: 'You already have these modules and seats.' });
+    if (!priced.length) {
+      if (scheduledRemovalOnly) {
+        throw new BadRequestException({ code: 'USE_SCHEDULE', message: `${scheduledRemovalOnly} is scheduled to end at renewal. Keep it from the renewal settings.` });
+      }
+      throw new BadRequestException({ code: 'NOTHING_TO_PAY', message: 'You already have these modules and seats.' });
+    }
     const bundle = bestBundle(this.bundleRules(bundles), net);
     if (bundle) lines.push(bundle.line);
 
@@ -387,7 +405,7 @@ export class ModularBillingService {
     opts: { provider: 'MANUAL' | 'ONLINE'; idempotencyKey?: string },
   ) {
     const sub = await this.sub(workspaceId);
-    if (opts.provider === 'ONLINE' || intent.totalMinor === 0) {
+    if (opts.provider === 'ONLINE' || intent.totalMinor === 0 || payableOf(intent) === 0) {
       return this.billing.checkout(userId as string, workspaceId, intent, opts.idempotencyKey);
     }
     const s = await this.settings.all();
@@ -412,22 +430,9 @@ export class ModularBillingService {
           await this.closeOpen(tx, workspaceId, 'CANCELLED', 'Replaced by a newer order', undefined, 'MODULAR');
         }
         const expiresAt = new Date(Date.now() + s['billing.manual.orderValidityDays'] * 86_400_000);
-        const p = await tx.payment.create({
-          data: {
-            workspaceId,
-            customerId: sub.customerId,
-            purpose: intent.purpose,
-            provider: 'MANUAL',
-            status: 'PENDING',
-            amountMinor: intent.totalMinor,
-            currency: intent.currency,
-            intent: JSON.stringify(intent),
-            couponId: intent.couponId,
-            createdBy: userId,
-            idempotencyKey: key,
-            expiresAt,
-          },
-        });
+        // Same order contract as online checkout: wallet part, coupon reservation (DEC-497)
+        const p = await this.billing.createPayment(userId, workspaceId, sub, intent, 'MANUAL', key, { status: 'PENDING', expiresAt }, tx);
+        if (p.walletMinor > 0) await this.ledger!.reserveOrder(tx, p);
         const invoice = await this.billing.issueInvoice(tx, p, intent, sub, 'OPEN');
         if (['EXPIRED', 'CANCELLED'].includes(this.subscriptions.effectiveStatus(sub)) && intent.modular?.mode === 'NEW') {
           await this.subscriptions.change(sub, 'PAYMENT_PENDING', { status: 'PENDING_PAYMENT' }, { source: 'CUSTOMER', actorId: userId }, tx);
@@ -458,7 +463,11 @@ export class ModularBillingService {
     });
     for (const p of open) {
       const r = await tx.payment.updateMany({ where: { id: p.id, status: 'PENDING' }, data: { status, failureMessage: reason, idempotencyKey: null } });
-      if (r.count) await tx.workspaceInvoice.updateMany({ where: { paymentId: p.id, status: 'OPEN' }, data: { status: 'VOID' } });
+      if (r.count) {
+        await tx.workspaceInvoice.updateMany({ where: { paymentId: p.id, status: 'OPEN' }, data: { status: 'VOID' } });
+        // An unpaid order gives its wallet reservation back (DEC-497)
+        await this.ledger?.releaseOrder(tx, p.id);
+      }
     }
     return open;
   }

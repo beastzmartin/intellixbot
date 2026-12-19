@@ -11,8 +11,8 @@ import { PlatformDirectoryService } from './directory.service';
 import { OperationsService } from './operations.service';
 import { Admin, AdminContext, Can, PlatformController, Sensitive } from './platform-admin.guard';
 import {
-  AdminCustomerDto, AdminDto, AdminUpdateDto, AffiliateUpdateDto, AnnouncementDto, AssignPlanDto, AttendanceAuditQueryDto,
-  AttendanceWorkspaceMaintenanceDto, AttendanceWorkspacesQueryDto, AuthLogQueryDto, CouponDto,
+  AdjustUserWalletDto, AdminCustomerDto, AdminDto, AdminUpdateDto, AffiliateUpdateDto, AnnouncementDto, AssignPlanDto, AssignUserPlanDto,
+  AttendanceAuditQueryDto, AttendanceWorkspaceMaintenanceDto, AttendanceWorkspacesQueryDto, AuthLogQueryDto, CouponDto,
   CreateCustomerWorkspaceDto, CreateUserDto, ExtendTrialDto, FlagDto, ListQuery, NoteDto, OfflinePaymentDto,
   OverridesDto, PayoutUpdateDto, PlanDto, PlanStatusDto, PlatformRoleDto, ReasonDto, ImpersonateDto, RefundDto, RollbackDto,
   SettingsDto, SupportAccessDto, TicketReplyDto, TicketUpdateDto, TogglePlatformIntegrationDto,
@@ -73,6 +73,8 @@ export class PlatformAdminController {
   }
   @Post('users/:id/suspend') @Can('users.manage') @Sensitive() suspendUser(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: ReasonDto) { return this.directory.suspendUser(a, id, d.reason); }
   @Post('users/:id/reactivate') @Can('users.manage') @Sensitive() reactivateUser(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: ReasonDto) { return this.directory.reactivateUser(a, id, d.reason); }
+  @Post('users/:id/subscription/assign') @Can('subscriptions.manage') @Sensitive() assignUserPlan(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: AssignUserPlanDto) { return this.commerce.assignUserPlan(a, id, d); }
+  @Post('users/:id/wallet/adjust') @Can('wallets.adjust') @Sensitive() adjustUserWallet(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: AdjustUserWalletDto) { return this.commerce.adjustUserWallet(a, id, d); }
 
   // Workspaces
   @Get('workspaces') @Can('workspaces.read') workspaces(@Query() q: ListQuery) { return this.directory.listWorkspaces(q); }

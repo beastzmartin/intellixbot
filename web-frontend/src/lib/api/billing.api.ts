@@ -1,7 +1,24 @@
 import { apiClient, apiFetch } from './client';
 
 export type ModularCycle = 'MONTHLY' | 'YEARLY';
-export type PayProvider = 'MANUAL' | 'ONLINE';
+export type PayProvider = 'MANUAL' | 'ONLINE' | 'WALLET';
+
+/** Server-decided checkout facts on every quote (unified checkout): the wallet part, what is still due, expiry and versions. */
+export interface CheckoutFacts {
+  wallet: { useWallet: boolean; eligibleMinor: number; contributionMinor: number; payableMinor: number; category: string | null };
+  totalMinor: number;
+  payableMinor: number;
+  currency: string;
+  pricingVersion: string;
+  subscriptionVersion: number;
+  expiresAt: string;
+}
+/** What a checkout may send besides the products. None of it sets a price; the server compares and refuses stale quotes. */
+export interface PaymentChoice {
+  useWallet?: boolean;
+  expectedTotalMinor?: number;
+  expectedSubscriptionVersion?: number;
+}
 
 export interface QuoteLine {
   description: string;
@@ -19,6 +36,7 @@ export interface ModularQuote {
   currency: string;
   taxDetails: Array<{ name: string; rateBps: number; amountMinor: number }>;
   modular: { mode: 'NEW' | 'CHANGE' | 'RENEW'; cycle: ModularCycle; periodStart: string; periodEnd: string; bundleCode: string | null; items: Array<{ code: string; seats: number }> };
+  checkout?: CheckoutFacts;
 }
 export interface MarketModule {
   code: string;
@@ -86,6 +104,10 @@ export interface Order {
   provider: string;
   status: string;
   amountMinor: number;
+  /** Part paid (or reserved) from the wallet; amountMinor is what is due externally. */
+  walletMinor?: number;
+  /** PENDING, FULFILLED or RECONCILIATION_REQUIRED */
+  fulfillmentStatus?: string;
   refundedMinor: number;
   currency: string;
   checkoutUrl: string | null;
@@ -169,6 +191,9 @@ export interface OrderResult {
   status: string;
   provider: string;
   amountMinor: number;
+  walletMinor?: number;
+  totalMinor?: number;
+  fulfillmentStatus?: string;
   currency: string;
   checkoutUrl: string | null;
   expiresAt: string | null;
@@ -211,16 +236,16 @@ const post = <T>(path: string, body: object = {}, key?: string): Promise<T> =>
 
 export const billingApi = {
   overview: (w: string) => apiClient<ModularOverview>(base(w), { method: 'GET' }),
-  quote: (w: string, d: { cycle: ModularCycle; modules: ModuleChoice[]; coupon?: string }) => post<ModularQuote>(`${base(w)}/quote`, d),
-  checkout: (w: string, d: { cycle: ModularCycle; modules: ModuleChoice[]; coupon?: string; provider: PayProvider }, key: string) => post<OrderResult>(`${base(w)}/checkout`, d, key),
+  quote: (w: string, d: { cycle: ModularCycle; modules: ModuleChoice[]; coupon?: string; useWallet?: boolean }) => post<ModularQuote>(`${base(w)}/quote`, d),
+  checkout: (w: string, d: { cycle: ModularCycle; modules: ModuleChoice[]; coupon?: string; provider: PayProvider } & PaymentChoice, key: string) => post<OrderResult>(`${base(w)}/checkout`, d, key),
   renewalQuote: (w: string) => post<ModularQuote>(`${base(w)}/renewal/quote`),
-  renew: (w: string, provider: PayProvider, key: string) => post<OrderResult>(`${base(w)}/renewal`, { provider }, key),
+  renew: (w: string, provider: PayProvider, key: string, choice: PaymentChoice = {}) => post<OrderResult>(`${base(w)}/renewal`, { provider, ...choice }, key),
   trial: (w: string, modules?: string[]) => post<ModularOverview>(`${base(w)}/trial`, modules?.length ? { modules } : {}),
   schedule: (w: string, d: { cycle?: ModularCycle; modules?: ModuleChoice[]; remove?: string[]; keep?: string[] }) => post<ModularOverview>(`${base(w)}/schedule`, d),
   seats: (w: string) => apiClient<SeatsView>(`${base(w)}/seats`, { method: 'GET' }),
   allowances: (w: string) => apiClient<AllowanceView>(`${base(w)}/allowances`, { method: 'GET' }),
   allowanceQuote: (w: string, d: { kind: AllowanceKind; quantity: number; mode?: AllowanceMode }) => post<AllowanceQuote>(`${base(w)}/allowances/quote`, d),
-  allowanceCheckout: (w: string, d: { kind: AllowanceKind; quantity: number; mode?: AllowanceMode; provider: PayProvider }, key: string) => post<OrderResult>(`${base(w)}/allowances/checkout`, d, key),
+  allowanceCheckout: (w: string, d: { kind: AllowanceKind; quantity: number; mode?: AllowanceMode; provider: PayProvider } & PaymentChoice, key: string) => post<OrderResult>(`${base(w)}/allowances/checkout`, d, key),
   assign: (w: string, module: string, userIds: string[], assign: boolean) => post<SeatsView>(`${base(w)}/seats`, { module, userIds, assign }),
   cancelOrder: (w: string, paymentId: string) => post<ModularOverview>(`${base(w)}/orders/${paymentId}/cancel`),
   submit: (w: string, paymentId: string, d: { methodId: string; reference: string; amountMinor: number; paidAt: string; note?: string }, proof?: File | null) => {

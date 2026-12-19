@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { BillingModule, ModuleBundle, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AllowanceKind, AllowancesService } from '../core/allowances.service';
@@ -10,6 +10,7 @@ import { PlatformSettingsService, SettingKey } from '../core/platform-settings.s
 import { SubscriptionsService } from '../core/subscriptions.service';
 import { LIVE_ITEM, ModularSubscriptionService } from './modular-subscription.service';
 import { ModuleTerms, assertSeats, moduleCycleLines, sum } from './pricing';
+import { SubscriptionCompositionService } from '../commerce/subscription-composition.service';
 
 type Tx = Prisma.TransactionClient;
 
@@ -108,6 +109,7 @@ export class ModularAdminService {
     private readonly audit: PlatformAuditService,
     private readonly metering: MeteringService,
     private readonly allowanceService: AllowancesService,
+    @Optional() private readonly composition?: SubscriptionCompositionService,
   ) {}
 
   // ---------------------------------------------------------------- Modules
@@ -175,14 +177,15 @@ export class ModularAdminService {
         const code = (d.code || '').toUpperCase();
         if (!/^[A-Z][A-Z0-9_]{1,39}$/.test(code)) throw new BadRequestException({ code: 'INVALID_CODE', message: 'Use 2–40 capital letters, digits or underscores for the code.' });
         if (await tx.billingModule.findUnique({ where: { code } })) throw new ConflictException({ code: 'CODE_TAKEN', message: 'A module with this code already exists.' });
-        const row = await tx.billingModule.create({ data: { ...data, code } });
+        // Saving prices is the deliberate act: from now on 0 means "free on purpose" (DEC-494)
+        const row = await tx.billingModule.create({ data: { ...data, code, priceConfigured: true } });
         await this.audit.log(actor, { action: 'billing.module.created', targetType: 'billing_module', targetId: row.id, updated: data, reason }, tx);
         return this.moduleView(row);
       }
       const before = await tx.billingModule.findUnique({ where: { id } });
       if (!before) throw new NotFoundException({ code: 'MODULE_NOT_FOUND', message: 'Module not found.' });
       // Existing subscribers keep the terms they agreed to; only new purchases see these prices
-      const row = await tx.billingModule.update({ where: { id }, data: { ...data, revision: { increment: 1 } } });
+      const row = await tx.billingModule.update({ where: { id }, data: { ...data, priceConfigured: true, revision: { increment: 1 } } });
       await this.audit.log(actor, { action: 'billing.module.updated', targetType: 'billing_module', targetId: id, previous: this.moduleView(before), updated: data, reason }, tx);
       return this.moduleView(row);
     });
@@ -193,8 +196,10 @@ export class ModularAdminService {
     if (!m) throw new NotFoundException({ code: 'MODULE_NOT_FOUND', message: 'Module not found.' });
     if (status === 'PUBLISHED') {
       const t = this.modular.moduleTerms(m);
-      if (sum(moduleCycleLines(t, 'MONTHLY', Math.max(1, t.minSeats))) <= 0 && sum(moduleCycleLines(t, 'YEARLY', Math.max(1, t.minSeats))) <= 0) {
-        throw new BadRequestException({ code: 'PRICE_REQUIRED', message: 'Set a monthly or yearly price before publishing.' });
+      const priced = sum(moduleCycleLines(t, 'MONTHLY', Math.max(1, t.minSeats))) > 0 || sum(moduleCycleLines(t, 'YEARLY', Math.max(1, t.minSeats))) > 0;
+      // A missing price blocks publishing; a price an administrator deliberately saved as 0 does not
+      if (!priced && !m.priceConfigured) {
+        throw new BadRequestException({ code: 'PRICE_REQUIRED', message: 'Set a monthly or yearly price (or save 0 on purpose) before publishing.' });
       }
     }
     await this.prisma.$transaction(async (tx) => {
@@ -358,6 +363,24 @@ export class ModularAdminService {
     const codes = d.modules.map((m) => m.code.toUpperCase());
     const found = await this.prisma.billingModule.findMany({ where: { code: { in: codes }, status: { not: 'ARCHIVED' } } });
     if (found.length !== new Set(codes).size) throw new BadRequestException({ code: 'MODULE_NOT_FOUND', message: 'Choose existing modules.' });
+    const head = await this.prisma.workspaceSubscription.findUnique({ where: { workspaceId }, select: { entitlementEngine: true } });
+    if (head?.entitlementEngine === 'UNIFIED' && this.composition) {
+      // DEC-492: each module becomes its own complimentary source until the date; the plan and other modules stay
+      const by = { source: 'PLATFORM_ADMIN' as const, actorId: actor.userId, reason: d.reason };
+      await this.prisma.$transaction(async (tx) => {
+        for (const m of d.modules) {
+          if (!Number.isInteger(m.seats) || m.seats < 1) throw new BadRequestException({ code: 'INVALID_SEATS', message: 'Give at least one seat.' });
+          await this.composition!.applyInTx(
+            tx,
+            { workspaceId, idempotencyKey: `admin-grant:${workspaceId}:${m.code.toUpperCase()}:${ends.toISOString()}:${actor.userId}`, by },
+            { intent: 'GRANT_MODULE', moduleCode: m.code.toUpperCase(), seats: m.seats, endsAt: ends },
+          );
+        }
+        await this.audit.log(actor, { action: 'billing.complimentary.granted', targetType: 'subscription', targetId: workspaceId, workspaceId, updated: { modules: d.modules, endsAt: ends }, reason: d.reason }, tx);
+      }, { timeout: 20_000 });
+      this.entitlements.invalidate(workspaceId);
+      return this.workspace(workspaceId);
+    }
     await this.prisma.$transaction(async (tx) => {
       const sub = await this.locked(tx, workspaceId);
       for (const m of d.modules) {

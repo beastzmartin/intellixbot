@@ -181,9 +181,15 @@ describe('Modular billing (PostgreSQL)', () => {
   });
 
   describe('platform configuration', () => {
-    it('seeds the three modules as unpriced drafts that nobody can buy yet', async () => {
+    it('seeds the catalog modules as unpriced drafts that nobody can buy yet', async () => {
       const mods = await ok(call('get', '/platform/billing/modules', owner.token));
-      expect(mods.map((m: any) => [m.code, m.status])).toEqual([['TASK_MANAGEMENT', 'DRAFT'], ['ATTENDANCE_MANAGEMENT', 'DRAFT'], ['HRMS', 'DRAFT']]);
+      expect(mods.map((m: any) => [m.code, m.status])).toEqual([
+        ['TASK_MANAGEMENT', 'DRAFT'],
+        ['ATTENDANCE_MANAGEMENT', 'DRAFT'],
+        ['HRMS', 'DRAFT'],
+        ['RECORDS_CORE', 'DRAFT'],
+        ['INVENTORY_MASTER', 'DRAFT'],
+      ]);
       tasksId = mods[0].id;
       attId = mods[1].id;
       expect(await err(call('post', `/platform/billing/modules/${tasksId}/status`, owner.token, { status: 'PUBLISHED', reason: REASON }))).toEqual([400, 'PRICE_REQUIRED']);
@@ -556,6 +562,138 @@ describe('Modular billing (PostgreSQL)', () => {
       const types = await prisma.notification.findMany({ where: { workspaceId: a.ws }, select: { type: true, eventKey: true } });
       const keys = new Set(types.map((t) => t.eventKey || t.type));
       for (const k of ['billing.invoice_issued', 'billing.payment_submitted', 'billing.payment_confirmed', 'billing.payment_correction']) expect(keys).toContain(k);
+    });
+  });
+
+  describe('module preservation, zero-total checkout and user billing controls', () => {
+    it('keeps previously subscribed COMPLIMENTARY modules when subscribing another module with a moduleCodes zero-total coupon', async () => {
+      const mods = await ok(call('get', '/platform/billing/modules', owner.token));
+      const hrms = mods.find((m: any) => m.code === 'HRMS');
+      expect(hrms).toBeTruthy();
+      await ok(call('put', `/platform/billing/modules/${hrms.id}`, owner.token, {
+        currency: 'INR',
+        name: 'HRMS',
+        entitlementKeys: ['hrms'],
+        baseMonthlyMinor: 40_000,
+        baseYearlyMinor: 400_000,
+        seatMonthlyMinor: 5_000,
+        seatYearlyMinor: 50_000,
+        discountBps: 0,
+        minSeats: 1,
+        includedSeats: 0,
+        trialEligible: true,
+        reason: REASON,
+      }));
+      await ok(call('post', `/platform/billing/modules/${hrms.id}/status`, owner.token, { status: 'PUBLISHED', reason: REASON }));
+
+      await ok(call('post', '/platform/coupons', owner.token, {
+        code: 'FREEHRMS',
+        type: 'PERCENT',
+        value: 100,
+        moduleCodes: ['HRMS'],
+        perCustomerLimit: 5,
+      }));
+      const couponPage = await ok(call('get', '/platform/coupons?search=FREEHRMS', owner.token));
+      expect(couponPage.items[0].moduleCodes).toEqual(['HRMS']);
+
+      const beforeB = await ok(call('get', mb(b.ws), b.token));
+      expect(beforeB.subscription.status).toBe('COMPLIMENTARY');
+      expect(beforeB.items.map((i: any) => i.code).sort()).toEqual(['ATTENDANCE_MANAGEMENT', 'TASK_MANAGEMENT']);
+
+      const q = await ok(call('post', `${mb(b.ws)}/quote`, b.token, {
+        cycle: beforeB.subscription.billingCycle,
+        modules: [{ code: 'HRMS', seats: 2 }],
+        coupon: 'FREEHRMS',
+      }));
+      expect(q.modular.mode).toBe('CHANGE');
+      expect(q.totalMinor).toBe(0);
+
+      const order = await ok(call('post', `${mb(b.ws)}/checkout`, b.token, {
+        cycle: beforeB.subscription.billingCycle,
+        modules: [{ code: 'HRMS', seats: 2 }],
+        coupon: 'FREEHRMS',
+        provider: 'MANUAL',
+      }));
+      expect(order.status).toBe('SUCCEEDED');
+
+      const afterB = await ok(call('get', mb(b.ws), b.token));
+      expect(afterB.items.filter((i: any) => i.status === 'ACTIVE').map((i: any) => i.code).sort()).toEqual([
+        'ATTENDANCE_MANAGEMENT',
+        'HRMS',
+        'TASK_MANAGEMENT',
+      ]);
+    });
+
+    it('keeps existing ACTIVE modules when adding a new module via paid checkout', async () => {
+      const beforeA = await ok(call('get', mb(a.ws), a.token));
+      expect(beforeA.subscription.status).toBe('ACTIVE');
+      expect(beforeA.items.map((i: any) => i.code).sort()).toEqual(['ATTENDANCE_MANAGEMENT', 'TASK_MANAGEMENT']);
+
+      const order = await ok(call('post', `${mb(a.ws)}/checkout`, a.token, {
+        cycle: beforeA.subscription.billingCycle,
+        modules: [{ code: 'HRMS', seats: 2 }],
+        provider: 'MANUAL',
+      }));
+      const sub = await ok(upload(`${mb(a.ws)}/orders/${order.paymentId}/submissions`, a.token, {
+        methodId: upiId,
+        reference: 'UTRADDHRMS001',
+        amountMinor: order.amountMinor,
+        paidAt: new Date().toISOString(),
+      }));
+      await ok(call('post', `/platform/billing/verifications/${sub.id}/decide`, billingAdmin.token, { decision: 'APPROVE', reason: REASON }));
+
+      const afterA = await ok(call('get', mb(a.ws), a.token));
+      expect(afterA.items.filter((i: any) => i.status === 'ACTIVE').map((i: any) => i.code).sort()).toEqual([
+        'ATTENDANCE_MANAGEMENT',
+        'HRMS',
+        'TASK_MANAGEMENT',
+      ]);
+    });
+
+    it('lets Super Admin credit a user wallet and directly assign any paid plan to a user', async () => {
+      const plan = await ok(call('post', '/platform/plans', owner.token, {
+        name: 'VIP Enterprise Plan',
+        code: 'VIP_ENTERPRISE_E2E',
+        currency: 'INR',
+        pricingModel: 'FIXED',
+        monthlyMinor: 49_900,
+        entitlements: [{ key: 'tasks', enabled: true }, { key: 'projects', enabled: true }],
+      }));
+      await ok(call('post', `/platform/plans/${plan.id}/status`, owner.token, { status: 'PUBLISHED', reason: REASON }));
+
+      // Contract preserved: plain ACTIVE on a paid plan without bypassPayment still requires payment
+      expect(
+        await err(call('post', `/platform/workspaces/${b.ws}/subscription/assign`, owner.token, {
+          planId: plan.id,
+          cycle: 'MONTHLY',
+          status: 'ACTIVE',
+          reason: REASON,
+        })),
+      ).toEqual([400, 'PAYMENT_REQUIRED']);
+
+      const wRes = await ok(call('post', `/platform/users/${b.userId}/wallet/adjust`, owner.token, {
+        kind: 'PROMO',
+        direction: 'CREDIT',
+        amountMinor: 25_000,
+        idempotencyKey: 'e2e-user-wallet-01',
+        reason: REASON,
+      }));
+      expect(wRes).toMatchObject({ workspaceId: b.ws, applied: true });
+
+      const pRes = await ok(call('post', `/platform/users/${b.userId}/subscription/assign`, owner.token, {
+        planId: plan.id,
+        cycle: 'MONTHLY',
+        status: 'ACTIVE',
+        bypassPayment: true,
+        reason: REASON,
+      }));
+      expect(pRes.subscription).toMatchObject({ workspaceId: b.ws, planId: plan.id, planCode: 'VIP_ENTERPRISE_E2E', status: 'ACTIVE' });
+      expect(pRes.subscription.currentPeriodEnd).toBeTruthy();
+
+      const u = await ok(call('get', `/platform/users/${b.userId}`, owner.token));
+      const m = u.memberships.find((x: any) => x.workspaceId === b.ws);
+      expect(m.walletBalanceMinor).toBe(25_000);
+      expect(m.subscription).toMatchObject({ planCode: 'VIP_ENTERPRISE_E2E', status: 'ACTIVE' });
     });
   });
 });

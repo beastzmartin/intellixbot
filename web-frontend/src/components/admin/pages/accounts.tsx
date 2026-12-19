@@ -6,7 +6,7 @@ import { Notice } from '@/components/auth/AuthShell';
 import { bytes, day, label, limitText, money, moneyMap, num, when } from '@/lib/admin/format';
 import { useAdminAccess, useOpenParam } from '../AdminShell';
 import { ActionDialog, Check, Choice, Column, DataTable, Drawer, Facts, Field, LoadState, PageHeader, Panel, PlainTable, Row, Status, Tabs, adminSend, useAdmin } from '../kit';
-import { WorkspaceDrawer } from './workspace-drawer';
+import { AssignPlan, WalletAdjust, WorkspaceDrawer } from './workspace-drawer';
 import { impersonationApi } from '@/lib/api/impersonation.api';
 
 const delivery = (d: Array<{ channel: string; status: string }>): string =>
@@ -114,6 +114,19 @@ function UserDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const [note, setNote] = useState<string | null>(null);
   const [loginAs, setLoginAs] = useState(false);
   const [minutes, setMinutes] = useState('30');
+  const [walletWs, setWalletWs] = useState<string | undefined>(undefined);
+  const [assignWs, setAssignWs] = useState<string | undefined>(undefined);
+  const [showWallet, setShowWallet] = useState(false);
+  const [showAssign, setShowAssign] = useState(false);
+  const [openWs, setOpenWs] = useState<string | null>(null);
+  const [creatingWs, setCreatingWs] = useState(false);
+  const [newWsName, setNewWsName] = useState('');
+
+  const businessWs = (u?.memberships || [])
+    .filter((m: any) => m.type !== 'PERSONAL' && m.workspaceStatus !== 'DELETED')
+    .sort((a: any, b: any) => Number(Boolean(b.isOwner)) - Number(Boolean(a.isOwner)));
+  const workspaceOptions = businessWs.map((m: any) => ({ id: m.workspaceId, name: `${m.workspace}${m.isOwner ? ' (Owner)' : ''}` }));
+
   return (
     <Drawer title={u?.name || 'Account'} subtitle={u && <><Status value={u.status} />{u.isPlatformAdmin && <span>Platform administrator</span>}</>} onClose={onClose}>
       <LoadState error={error} loading={loading} has={Boolean(u)} onRetry={reload}>
@@ -138,6 +151,19 @@ function UserDrawer({ id, onClose }: { id: string; onClose: () => void }) {
                   ]}
                 />
                 <div className="flex flex-wrap gap-2">
+                  {me.can('wallets.adjust') && (
+                    <Button variant="secondary" onClick={() => { if (!businessWs.length) { setCreatingWs(true); return; } setWalletWs(businessWs[0]?.workspaceId); setShowWallet(true); }}>
+                      Give wallet balance
+                    </Button>
+                  )}
+                  {me.can('subscriptions.manage') && (
+                    <Button variant="secondary" onClick={() => { if (!businessWs.length) { setCreatingWs(true); return; } setAssignWs(businessWs[0]?.workspaceId); setShowAssign(true); }}>
+                      Assign plan
+                    </Button>
+                  )}
+                  {me.can('workspaces.manage') && !businessWs.length && (
+                    <Button variant="secondary" onClick={() => setCreatingWs(true)}>Create workspace</Button>
+                  )}
                   {me.can('users.impersonate') && u.status === 'ACTIVE' && !u.isPlatformAdmin && <Button onClick={() => setLoginAs(true)}>Log in as user</Button>}
                   {me.can('users.manage') && u.status === 'PENDING_ACTIVATION' && <Button variant="secondary" onClick={() => setAct({ title: 'Resend verification', path: 'resend-verification', confirm: 'Send', text: 'Sends the setup link to the contact again.' })}>Resend verification</Button>}
                   {me.can('users.security') && u.status === 'ACTIVE' && <Button variant="secondary" onClick={() => setAct({ title: 'Ask for a password reset', path: 'request-recovery', confirm: 'Send request', text: 'The owner verifies their own contact and chooses a new password. You never see or set it.' })}>Password recovery</Button>}
@@ -154,8 +180,20 @@ function UserDrawer({ id, onClose }: { id: string; onClose: () => void }) {
                 columns={[
                   { key: 'workspace', name: 'Workspace' },
                   { key: 'role', name: 'Role', render: (m) => (m.isOwner ? 'Owner' : m.role) },
+                  { key: 'plan', name: 'Plan', render: (m) => m.subscription ? <>{m.subscription.planName} <Status value={m.subscription.status} /></> : '—' },
+                  { key: 'wallet', name: 'Wallet', right: true, render: (m) => m.type === 'PERSONAL' ? '—' : money(m.walletBalanceMinor || 0, m.walletCurrency || 'INR') },
                   { key: 'status', name: 'Membership', render: (m) => <Status value={m.status} /> },
-                  { key: 'joinedAt', name: 'Joined', render: (m) => day(m.joinedAt) },
+                  {
+                    key: 'actions',
+                    name: 'Actions',
+                    render: (m) => m.type !== 'PERSONAL' && (
+                      <div className="flex flex-wrap gap-1">
+                        {me.can('wallets.adjust') && <Button size="sm" variant="ghost" onClick={() => { setWalletWs(m.workspaceId); setShowWallet(true); }}>Wallet</Button>}
+                        {me.can('subscriptions.manage') && <Button size="sm" variant="ghost" onClick={() => { setAssignWs(m.workspaceId); setShowAssign(true); }}>Plan</Button>}
+                        <Button size="sm" variant="ghost" onClick={() => setOpenWs(m.workspaceId)}>Manage</Button>
+                      </div>
+                    ),
+                  },
                 ]}
               />
             )}
@@ -165,6 +203,48 @@ function UserDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           </>
         )}
       </LoadState>
+      {showWallet && u && (
+        <WalletAdjust
+          id={walletWs}
+          workspaces={workspaceOptions.length > 1 ? workspaceOptions : undefined}
+          onClose={() => setShowWallet(false)}
+          onDone={async () => {
+            setShowWallet(false);
+            setNote('Wallet balance updated.');
+            await reload();
+          }}
+        />
+      )}
+      {showAssign && u && (
+        <AssignPlan
+          id={assignWs}
+          workspaces={workspaceOptions.length > 1 ? workspaceOptions : undefined}
+          onClose={() => setShowAssign(false)}
+          onDone={async () => {
+            setShowAssign(false);
+            setNote('Plan assigned to workspace.');
+            await reload();
+          }}
+        />
+      )}
+      {creatingWs && u && (
+        <ActionDialog
+          title="Create business workspace"
+          description="Plans and wallets belong to a business workspace. Create one for this user first."
+          confirm="Create workspace"
+          disabled={newWsName.trim().length < 2}
+          onClose={() => setCreatingWs(false)}
+          onConfirm={async (reason) => {
+            await adminSend('POST', '/workspaces', { name: newWsName.trim(), ownerUserId: u.id, reason });
+            setNewWsName('');
+            setNote('Business workspace created. You can now credit its wallet or assign a plan.');
+            await reload();
+          }}
+        >
+          <Field name="Workspace name" required value={newWsName} onChange={setNewWsName} placeholder={`${u.name || 'User'}'s Workspace`} />
+        </ActionDialog>
+      )}
+      {openWs && <WorkspaceDrawer id={openWs} onClose={() => { setOpenWs(null); void reload(); }} />}
       {loginAs && u && (
         <ActionDialog
           title={`Log in as ${u.name || 'this user'}`}

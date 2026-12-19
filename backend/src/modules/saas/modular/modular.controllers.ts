@@ -1,10 +1,12 @@
+import { BillingService } from '../billing/billing.service';
+import { ADMIN_INTENTS, AdminIntent, BillingConsoleService } from '../platform/billing-console.service';
 import { Body, Controller, Get, Headers, HttpCode, Param, Post, Put, Query, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, ValidateNested,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
 import type { Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -27,24 +29,30 @@ class ModuleChoiceDto {
   @IsString() @Matches(CODE) code!: string;
   @IsInt() @Min(0) @Max(100000) seats!: number;
 }
-class ModularChoiceDto {
+/** Unified checkout options (DEC-497). Amounts here are only compared with the server's; they never set a price. */
+export class PaymentChoiceDto {
+  @ApiPropertyOptional({ description: 'Pay what the eligible wallet balance covers; the server decides the amount.' }) @IsOptional() @IsBoolean() useWallet?: boolean;
+  @ApiPropertyOptional({ description: 'Total shown to the customer; a different server total returns 409 QUOTE_CHANGED.' }) @IsOptional() @IsInt() @Min(0) expectedTotalMinor?: number;
+  @ApiPropertyOptional({ description: 'Subscription version of the quote; a change returns 409 QUOTE_CHANGED.' }) @IsOptional() @IsInt() @Min(0) expectedSubscriptionVersion?: number;
+}
+class ModularChoiceDto extends PaymentChoiceDto {
   @IsIn(CYCLES) cycle!: ModularCycle;
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => ModuleChoiceDto) modules!: ModuleChoiceDto[];
   @IsOptional() @IsString() @MaxLength(30) coupon?: string;
 }
 class ModularCheckoutDto extends ModularChoiceDto {
-  @IsIn(['MANUAL', 'ONLINE']) provider!: 'MANUAL' | 'ONLINE';
+  @IsIn(['MANUAL', 'ONLINE', 'WALLET']) provider!: 'MANUAL' | 'ONLINE' | 'WALLET';
 }
-class RenewDto {
-  @IsIn(['MANUAL', 'ONLINE']) provider!: 'MANUAL' | 'ONLINE';
+class RenewDto extends PaymentChoiceDto {
+  @IsIn(['MANUAL', 'ONLINE', 'WALLET']) provider!: 'MANUAL' | 'ONLINE' | 'WALLET';
 }
-class AllowanceQuoteDto {
+class AllowanceQuoteDto extends PaymentChoiceDto {
   @IsIn(['WORKSPACE', 'MEMBER']) kind!: 'WORKSPACE' | 'MEMBER';
   @IsInt() @Min(1) @Max(1000) quantity!: number;
   @ApiPropertyOptional({ enum: ['ADD', 'RENEW'], description: 'ADD (default): more slots until the period ends. RENEW: the next month.' }) @IsOptional() @IsIn(['ADD', 'RENEW']) mode?: 'ADD' | 'RENEW';
 }
 class AllowanceCheckoutDto extends AllowanceQuoteDto {
-  @IsIn(['MANUAL', 'ONLINE']) provider!: 'MANUAL' | 'ONLINE';
+  @IsIn(['MANUAL', 'ONLINE', 'WALLET']) provider!: 'MANUAL' | 'ONLINE' | 'WALLET';
 }
 class TrialModulesDto {
   @IsOptional() @IsArray() @ArrayMaxSize(50) @IsString({ each: true }) modules?: string[];
@@ -97,7 +105,7 @@ export class ModularBillingController {
   checkout(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: ModularCheckoutDto, @Headers('idempotency-key') k?: string) { return this.portal.checkout(u, w, d, k); }
 
   @Post('renewal/quote') @HttpCode(200) renewalQuote(@CurrentUser('id') u: string, @Param('workspaceId') w: string) { return this.portal.renewalQuote(u, w); }
-  @Post('renewal') @Throttle({ default: { ttl: 60000, limit: 10 } }) renew(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: RenewDto, @Headers('idempotency-key') k?: string) { return this.portal.renew(u, w, d.provider, k); }
+  @Post('renewal') @Throttle({ default: { ttl: 60000, limit: 10 } }) renew(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: RenewDto, @Headers('idempotency-key') k?: string) { return this.portal.renew(u, w, d.provider, k, d); }
   @Post('trial') trial(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: TrialModulesDto) { return this.portal.trial(u, w, d.modules); }
   @Post('schedule') schedule(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: ScheduleDto) { return this.portal.schedule(u, w, d); }
 
@@ -139,6 +147,18 @@ export class ModularBillingController {
 
 class ReasonOnly {
   @IsString() @trim() @Length(3, 500) reason!: string;
+}
+class AdminIntentDto extends ReasonOnly {
+  @IsIn([...ADMIN_INTENTS]) intent!: AdminIntent;
+  @IsOptional() @IsString() @Matches(CODE) moduleCode?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(100000) seats?: number;
+  @ApiPropertyOptional({ description: 'ISO date; null = open-ended. For removals: when it takes effect.' }) @IsOptional() @ValidateIf((_o: unknown, v: unknown) => v !== null) @IsString() endsAt?: string | null;
+  @IsOptional() @IsString() @MaxLength(60) planCode?: string;
+  @IsOptional() @IsIn(['MONTHLY', 'QUARTERLY', 'YEARLY']) cycle?: 'MONTHLY' | 'QUARTERLY' | 'YEARLY';
+  @IsOptional() @IsIn(['COMPLIMENTARY', 'TRIAL', 'PENDING_PAYMENT', 'ACTIVE']) status?: 'COMPLIMENTARY' | 'TRIAL' | 'PENDING_PAYMENT' | 'ACTIVE';
+}
+class EngineDto extends ReasonOnly {
+  @IsIn(['UNIFIED', 'LEGACY']) engine!: 'UNIFIED' | 'LEGACY';
 }
 class ModuleDto extends ReasonOnly {
   @IsOptional() @IsString() @Matches(CODE) code?: string;
@@ -252,7 +272,34 @@ export class PlatformBillingController {
     private readonly admin: ModularAdminService,
     private readonly manual: ManualPaymentsService,
     private readonly analytics: BillingAnalyticsService,
+    private readonly billing: BillingService,
+    private readonly console: BillingConsoleService,
   ) {}
+
+  // ---- Billing Console (Master Prompt 02 §18–21)
+  @Get('overview') @Can('analytics.read') @ApiOperation({ summary: 'Billing overview: each metric with its definition, from authoritative records' })
+  overview() { return this.console.overview(); }
+
+  @Get('workspaces/:id/commerce') @Can('subscriptions.read') @ApiOperation({ summary: 'Base plan, module sources, wallet buckets and holds, pending orders, AI balance, invoices and entitlement history of one workspace' })
+  commerce(@Param('id') id: string) { return this.console.workspaceCommerce(id); }
+
+  @Post('workspaces/:id/intents') @HttpCode(200) @Can('subscriptions.manage') @Sensitive() @ApiOperation({ summary: 'Grant/remove modules, seats or a base plan through the composition engine (no payment, no revenue)' })
+  intent(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: AdminIntentDto, @Headers('idempotency-key') key: string) { return this.console.applyIntent(a, id, d, key); }
+
+  @Post('workspaces/:id/engine') @HttpCode(200) @Can('subscriptions.manage') @Sensitive() @ApiOperation({ summary: 'Switch one workspace to the unified engine (after parity) or roll it back' })
+  engine(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: EngineDto) { return this.console.setEngine(a, id, d.engine, d.reason); }
+
+  @Get('migration-runs') @Can('payments.read') runs() { return this.console.migrationRuns(); }
+  @Get('migration-runs/:id') @Can('payments.read') run(@Param('id') id: string) { return this.console.runExceptions(id); }
+  @Post('validate') @HttpCode(200) @Can('payments.manage') @Sensitive() @ApiOperation({ summary: 'Run the read-only reconciliation (entitlements, wallets, holds, AI, orders)' })
+  validate(@Admin() a: AdminContext, @Body() d: ReasonOnly) { return this.console.validate(a, d.reason); }
+  @Get('wallet-reconciliation') @Can('wallets.read') walletRecon() { return this.console.walletReconciliation(); }
+
+  @Get('reconciliation') @Can('payments.read') @ApiOperation({ summary: 'Orders paid externally whose wallet part could not be settled (nothing was granted)' })
+  reconciliation() { return this.billing.reconciliationQueue(); }
+
+  @Post('orders/:id/retry-fulfilment') @HttpCode(200) @Can('payments.manage') @Sensitive() @ApiOperation({ summary: 'Retry fulfilling a paid order after the wallet shortfall was resolved; never charges twice' })
+  retryFulfilment(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: ReasonOnly) { return this.billing.retryFulfilment(a, id, d.reason); }
 
   @Get('analytics') @Can('analytics.read') @ApiOperation({ summary: 'MRR, ARR, seats, outstanding, trial conversion, churn, revenue' })
   stats() { return this.analytics.overview(); }

@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { WorkspaceCommerce } from './billing-console';
 import { Button } from '@/components/ui/Button';
 import { Notice } from '@/components/auth/AuthShell';
 import { day, fromMinor, label, limitText, money, num, toMinor, when } from '@/lib/admin/format';
@@ -14,7 +15,7 @@ type Dialog = null | 'assign' | 'trial' | 'overrides' | 'offline' | 'wallet' | '
 export function WorkspaceDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const me = useAdminAccess();
   const { data: w, error, loading, reload } = useAdmin<any>(`/workspaces/${id}`);
-  const [tab, setTab] = useState<'overview' | 'modules' | 'attendance' | 'usage' | 'features' | 'billing' | 'activity'>('overview');
+  const [tab, setTab] = useState<'overview' | 'commerce' | 'modules' | 'attendance' | 'usage' | 'features' | 'billing' | 'activity'>('overview');
   const [dialog, setDialog] = useState<Dialog>(null);
   const close = () => setDialog(null);
   const s = w?.subscription;
@@ -28,7 +29,7 @@ export function WorkspaceDrawer({ id, onClose }: { id: string; onClose: () => vo
         {w?.private && <Notice tone="info">Personal workspaces are private. Nothing inside them can be opened from here.</Notice>}
         {w && !w.private && (
           <>
-            <Tabs tabs={[['overview', 'Overview'], ['modules', 'Modules & seats'], ['attendance', 'Attendance'], ['usage', 'Usage'], ['features', 'Features'], ['billing', 'Billing'], ['activity', 'Activity']]} value={tab} onChange={setTab} />
+            <Tabs tabs={[['overview', 'Overview'], ...(me.can('subscriptions.read') ? ([['commerce', 'Plan, modules & wallet']] as Array<['commerce', string]>) : []), ['modules', 'Modules & seats'], ['attendance', 'Attendance'], ['usage', 'Usage'], ['features', 'Features'], ['billing', 'Billing'], ['activity', 'Activity']]} value={tab} onChange={setTab} />
             {tab === 'overview' && (
               <>
                 <Facts
@@ -116,6 +117,7 @@ export function WorkspaceDrawer({ id, onClose }: { id: string; onClose: () => vo
                 columns={[{ key: 'id', name: 'Feature', render: (r) => label(r.id) }, { key: 'state', name: 'Access' }]}
               />
             )}
+            {tab === 'commerce' && <WorkspaceCommerce id={w.id} />}
             {tab === 'billing' && (
               <>
                 <Panel title="Wallets"><PlainTable rows={w.wallets} empty="No wallet activity." columns={[{ key: 'kind', name: 'Kind', render: (x) => label(x.kind) }, { key: 'b', name: 'Balance', right: true, render: (x) => money(x.balanceMinor, x.currency) }]} /></Panel>
@@ -151,29 +153,49 @@ interface P {
 const usePlans = () => (useAdmin<any[]>('/plans').data || []).filter((p) => !p.isSystem && p.status !== 'ARCHIVED');
 const cycles: Array<[string, string]> = [['MONTHLY', 'Monthly'], ['QUARTERLY', 'Quarterly'], ['YEARLY', 'Yearly']];
 
-function AssignPlan({ id, onClose, onDone }: P) {
+export function AssignPlan({ id, workspaces, onClose, onDone }: { id?: string; workspaces?: Array<{ id: string; name: string }>; onClose: () => void; onDone: () => Promise<void> }) {
   const plans = usePlans();
-  const [f, setF] = useState({ planId: '', cycle: 'MONTHLY', seats: '0', status: 'COMPLIMENTARY', endsAt: '' });
+  const [wsId, setWsId] = useState(id || workspaces?.[0]?.id || '');
+  const [f, setF] = useState({ planId: '', cycle: 'MONTHLY', seats: '0', status: 'ACTIVE', endsAt: '' });
   const set = (k: string) => (v: string) => setF({ ...f, [k]: v });
+  const targetId = workspaces ? wsId : id || '';
   return (
     <ActionDialog
       title="Assign plan"
-      description="A paid plan becomes active only from a payment. Use complimentary access to grant it without one."
+      description="Assign any plan directly to this workspace (Active bypasses checkout when granted by Super Admin, or choose Complimentary / Trial)."
       confirm="Assign plan"
-      disabled={!f.planId || (f.status === 'TRIAL' && !f.endsAt)}
+      disabled={!targetId || !f.planId || (f.status === 'TRIAL' && !f.endsAt)}
       onClose={onClose}
       onConfirm={async (reason) => {
-        await adminSend('POST', `/workspaces/${id}/subscription/assign`, { planId: f.planId, cycle: f.cycle, seats: Number(f.seats) || 0, status: f.status, reason, ...(f.endsAt ? { endsAt: new Date(`${f.endsAt}T23:59:59`).toISOString() } : {}) });
+        await adminSend('POST', `/workspaces/${targetId}/subscription/assign`, {
+          planId: f.planId,
+          cycle: f.cycle,
+          seats: Number(f.seats) || 0,
+          status: f.status,
+          ...(f.status === 'ACTIVE' ? { bypassPayment: true } : {}),
+          reason,
+          ...(f.endsAt ? { endsAt: new Date(`${f.endsAt}T23:59:59`).toISOString() } : {}),
+        });
         await onDone();
       }}
     >
+      {workspaces && (
+        <Choice
+          name="Workspace"
+          value={wsId}
+          onChange={setWsId}
+          options={[['', 'Choose a workspace'], ...workspaces.map((w) => [w.id, w.name] as [string, string])]}
+        />
+      )}
       <Choice name="Plan" value={f.planId} onChange={set('planId')} options={[['', 'Choose a plan'], ...plans.map((p) => [p.id, `${p.name} (${label(p.status)})`] as [string, string])]} />
-      <Choice name="Access" value={f.status} onChange={set('status')} options={[['COMPLIMENTARY', 'Complimentary'], ['TRIAL', 'Trial'], ['PENDING_PAYMENT', 'Waiting for payment (read-only)'], ['ACTIVE', 'Active (free plans only)']]} />
+      <Choice name="Access" value={f.status} onChange={set('status')} options={[['ACTIVE', 'Active (direct grant — any plan)'], ['COMPLIMENTARY', 'Complimentary'], ['TRIAL', 'Trial'], ['PENDING_PAYMENT', 'Waiting for payment (read-only)']]} />
       <div className="grid grid-cols-2 gap-3">
         <Choice name="Billing cycle" value={f.cycle} onChange={set('cycle')} options={cycles} />
         <Field name="Extra seats" type="number" value={f.seats} onChange={set('seats')} />
       </div>
-      {(f.status === 'COMPLIMENTARY' || f.status === 'TRIAL') && <Field name={f.status === 'TRIAL' ? 'Trial ends' : 'Ends (optional)'} type="date" value={f.endsAt} onChange={set('endsAt')} />}
+      {(f.status === 'ACTIVE' || f.status === 'COMPLIMENTARY' || f.status === 'TRIAL') && (
+        <Field name={f.status === 'TRIAL' ? 'Trial ends' : 'Ends (optional)'} type="date" value={f.endsAt} onChange={set('endsAt')} />
+      )}
     </ActionDialog>
   );
 }
@@ -250,12 +272,23 @@ function OfflinePayment({ id, onClose, onDone }: P) {
   );
 }
 
-export function WalletAdjust({ id, onClose, onDone }: P) {
+export function WalletAdjust({ id, workspaces, children, onClose, onDone }: { id?: string; workspaces?: Array<{ id: string; name: string }>; children?: React.ReactNode; onClose: () => void; onDone: () => Promise<void> }) {
+  const [wsId, setWsId] = useState(id || workspaces?.[0]?.id || '');
   const [f, setF] = useState({ kind: 'PROMO', direction: 'CREDIT', amount: '' });
   const [key] = useState(() => crypto.randomUUID());
   const amount = toMinor(f.amount);
+  const targetId = workspaces ? wsId || workspaces[0]?.id || '' : id || '';
   return (
-    <ActionDialog title="Adjust credits" description="Written to the wallet ledger, which cannot be edited afterwards." confirm="Apply" disabled={!amount || Number.isNaN(amount)} onClose={onClose} onConfirm={async (reason) => { await adminSend('POST', `/workspaces/${id}/wallet/adjust`, { kind: f.kind, direction: f.direction, amountMinor: amount, idempotencyKey: key, reason }); await onDone(); }}>
+    <ActionDialog title="Adjust credits" description="Written to the wallet ledger, which cannot be edited afterwards." confirm="Apply" disabled={!targetId || !amount || Number.isNaN(amount)} onClose={onClose} onConfirm={async (reason) => { await adminSend('POST', `/workspaces/${targetId}/wallet/adjust`, { kind: f.kind, direction: f.direction, amountMinor: amount, idempotencyKey: key, reason }); await onDone(); }}>
+      {children}
+      {workspaces && (
+        <Choice
+          name="Workspace"
+          value={targetId}
+          onChange={setWsId}
+          options={[['', 'Choose a workspace'], ...workspaces.map((w) => [w.id, w.name] as [string, string])]}
+        />
+      )}
       <Choice name="Balance" value={f.kind} onChange={(v) => setF({ ...f, kind: v })} options={[['PROMO', 'Promotional credits'], ['PREPAID', 'Prepaid credits'], ['CASH', 'Money']]} />
       <Choice name="Change" value={f.direction} onChange={(v) => setF({ ...f, direction: v })} options={[['CREDIT', 'Add'], ['DEBIT', 'Remove']]} />
       <Field name="Amount" required value={f.amount} onChange={(v) => setF({ ...f, amount: v })} />

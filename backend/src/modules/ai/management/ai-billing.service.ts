@@ -11,6 +11,7 @@ import { AuthorizationService } from '../../rbac/services/authorization.service'
 import { PlatformActor, PlatformAuditService } from '../../saas/core/platform-audit.service';
 import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { featureMatches, NANOS_PER_USD } from '../core/ai.constants';
+import { rateScaledNanosToMinorCeil, usdNanosToCentsCeil } from '../../saas/commerce/money';
 import { redactInternals } from '../core/redact-internals.interceptor';
 import { AiAdminService } from '../services/ai-admin.service';
 import { AiSettingsService } from '../services/ai-settings.service';
@@ -877,10 +878,10 @@ export class AiBillingService {
         message: 'Choose a past month.',
       });
     const rows = await this.prisma.$queryRaw<
-      Array<{ usd: string; inr: number | null; unrated: number }>
+      Array<{ usd: string; inr: string | null; unrated: number }>
     >`
       SELECT COALESCE(SUM(-e.amount_nanos), 0)::text AS usd,
-             SUM(-e.amount_nanos * fx.rate)::float8 AS inr,
+             SUM(-e.amount_nanos::numeric * fx.rate)::text AS inr,
              COUNT(*) FILTER (WHERE fx.rate IS NULL)::int AS unrated
       FROM ai_credit_entries e
       LEFT JOIN LATERAL (
@@ -888,8 +889,9 @@ export class AiBillingService {
         ORDER BY x.effective_from DESC LIMIT 1) fx ON TRUE
       WHERE e.workspace_id = ${workspaceId} AND e.bucket = 'POSTPAID'
         AND e.created_at >= ${start} AND e.created_at < ${end}`;
-    const usd = Number(BigInt(rows[0]?.usd ?? '0')) / NANOS_PER_USD;
-    if (usd <= 0)
+    // Exact: the month's total is settled once, rounded up to the paisa/cent, with no floating point (DEC-495)
+    const usdNanos = BigInt(rows[0]?.usd ?? '0');
+    if (usdNanos <= 0n)
       throw new BadRequestException({
         code: 'AI_INVOICE_EMPTY',
         message: 'Nothing was charged to this workspace on usage billing in that month.',
@@ -899,8 +901,9 @@ export class AiBillingService {
         code: 'AI_FX_MISSING',
         message: 'Some charges have no USD → INR rate in force; add a rate or invoice in USD.',
       });
-    const amount = currency === 'INR' ? Number(rows[0]?.inr ?? 0) / NANOS_PER_USD : usd;
-    const minor = Math.ceil(amount * 100);
+    const minor = Number(
+      currency === 'INR' ? rateScaledNanosToMinorCeil(rows[0]?.inr ?? '0') : usdNanosToCentsCeil(usdNanos),
+    );
     const inv = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`ai-usage-invoice:${workspaceId}`}))`;
       const existing = await tx.workspaceInvoice.findFirst({

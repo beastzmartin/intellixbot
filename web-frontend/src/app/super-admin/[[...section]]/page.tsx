@@ -14,6 +14,7 @@ const CustomersPage = dynamic(() => import('@/components/admin/pages/accounts').
 const InvitationsPage = dynamic(() => import('@/components/admin/pages/accounts').then((m) => m.InvitationsPage), { loading: () => <PageLoader variant="page" /> });
 const UsersPage = dynamic(() => import('@/components/admin/pages/accounts').then((m) => m.UsersPage), { loading: () => <PageLoader variant="page" /> });
 const WorkspacesPage = dynamic(() => import('@/components/admin/pages/accounts').then((m) => m.WorkspacesPage), { loading: () => <PageLoader variant="page" /> });
+import { BILLING_CONSOLE_PATHS, BillingConsoleBar } from '@/components/admin/pages/billing-console';
 const AffiliatesPage = dynamic(() => import('@/components/admin/pages/commerce').then((m) => m.AffiliatesPage), { loading: () => <PageLoader variant="page" /> });
 const CouponsPage = dynamic(() => import('@/components/admin/pages/commerce').then((m) => m.CouponsPage), { loading: () => <PageLoader variant="page" /> });
 const InvoicesPage = dynamic(() => import('@/components/admin/pages/commerce').then((m) => m.InvoicesPage), { loading: () => <PageLoader variant="page" /> });
@@ -61,6 +62,8 @@ const BillingModulesPage = dynamic(() => import('@/components/admin/pages/billin
 const BillingSettingsPage = dynamic(() => import('@/components/admin/pages/billing').then((m) => m.BillingSettingsPage), { loading: () => <PageLoader variant="page" /> });
 const PaymentMethodsPage = dynamic(() => import('@/components/admin/pages/billing').then((m) => m.PaymentMethodsPage), { loading: () => <PageLoader variant="page" /> });
 const RevenuePage = dynamic(() => import('@/components/admin/pages/billing').then((m) => m.RevenuePage), { loading: () => <PageLoader variant="page" /> });
+const BillingOverviewPage = dynamic(() => import('@/components/admin/pages/billing-console').then((m) => m.BillingOverviewPage), { loading: () => <PageLoader variant="page" /> });
+const ReconciliationPage = dynamic(() => import('@/components/admin/pages/billing-console').then((m) => m.ReconciliationPage), { loading: () => <PageLoader variant="page" /> });
 const VerificationsPage = dynamic(() => import('@/components/admin/pages/billing').then((m) => m.VerificationsPage), { loading: () => <PageLoader variant="page" /> });
 
 const PAGES: Record<string, React.ReactNode> = {
@@ -73,6 +76,8 @@ const PAGES: Record<string, React.ReactNode> = {
   'personal-workspaces': <WorkspacesPage personal />,
   customers: <CustomersPage />,
   invitations: <InvitationsPage />,
+  billing: <BillingOverviewPage />,
+  'billing/reconciliation': <ReconciliationPage />,
   'billing/verifications': <VerificationsPage />,
   'billing/revenue': <RevenuePage />,
   'billing/modules': <BillingModulesPage />,
@@ -137,5 +142,10 @@ export default function SuperAdminPage() {
       </>
     );
   }
-  return <React.Fragment key={path}>{PAGES[path]}</React.Fragment>;
+  return (
+    <React.Fragment key={path}>
+      {BILLING_CONSOLE_PATHS.has(path) && <BillingConsoleBar path={path} />}
+      {PAGES[path]}
+    </React.Fragment>
+  );
 }

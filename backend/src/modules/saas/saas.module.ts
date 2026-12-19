@@ -5,6 +5,7 @@ import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { AffiliatesService } from './billing/affiliates.service';
 import { BillingService } from './billing/billing.service';
 import { CouponsService } from './billing/coupons.service';
+import { CheckoutService } from './billing/checkout.service';
 import { RazorpayGateway, StripeGateway } from './billing/gateways';
 import {
   AffiliateController, AnnouncementsController, BillingController, PaymentWebhookController, PublicController,
@@ -32,6 +33,9 @@ import { ModularPortalService } from './modular/modular-portal.service';
 import { ModularSubscriptionService } from './modular/modular-subscription.service';
 import { ModularBillingController, PlatformBillingController } from './modular/modular.controllers';
 import { PlatformTeamService } from './platform/team.service';
+import { BillingConsoleService } from './platform/billing-console.service';
+import { SubscriptionCompositionService } from './commerce/subscription-composition.service';
+import { CommerceMigrationService } from './commerce/commerce-migration.service';
 
 @Module({
   imports: [WorkspacesModule, DataRetentionModule, BackupsModule],
@@ -40,10 +44,11 @@ import { PlatformTeamService } from './platform/team.service';
     AnnouncementsController, ImpersonationSessionController, PublicController, PaymentWebhookController, ModularBillingController, PlatformBillingController,
   ],
   providers: [
-    AffiliatesService, AnnouncementsService, AttendanceGovernanceService, BillingService, CommerceService, CouponsService, OperationsService,
+    AffiliatesService, AnnouncementsService, CheckoutService, AttendanceGovernanceService, BillingService, CommerceService, CouponsService, OperationsService,
     ImpersonationService, PlatformAdminGuard, PlatformDirectoryService, PlatformTeamService, PortalService, WalletAlertService, RazorpayGateway,
     SaasSchedulerService, StripeGateway, SupportService, BillingAnalyticsService, ManualPaymentsService, ModularAdminService,
-    ModularBillingService, ModularPortalService, ModularSubscriptionService,
+    ModularBillingService, ModularPortalService, ModularSubscriptionService, SubscriptionCompositionService, CommerceMigrationService, BillingConsoleService,
   ],
+  exports: [SubscriptionCompositionService, CommerceMigrationService],
 })
 export class SaasModule {}

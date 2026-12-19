@@ -9,14 +9,18 @@ import { PlatformSettingsService } from './platform-settings.service';
 import { SaasSeedService } from './saas-seed.service';
 import { SubscriptionsService } from './subscriptions.service';
 import { WalletsService } from './wallets.service';
+import { UnifiedEntitlementsService } from './unified-entitlements.service';
+import { WalletLedgerEngine } from './wallet-ledger.engine';
 
 const services = [
   PlatformSettingsService,
   AllowancesService,
   SubscriptionsService,
+  UnifiedEntitlementsService,
   EntitlementsService,
   WalletsService,
   CentralWalletService,
+  WalletLedgerEngine,
   MeteringService,
   MessageLogService,
   PlatformAuditService,

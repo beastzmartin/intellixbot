@@ -2406,7 +2406,7 @@ export interface paths {
         };
         /**
          * General Health Status
-         * @description Provides top-level health summary and uptime of the backend process.
+         * @description Provides top-level liveness summary and build release metadata of the backend process.
          */
         get: operations["HealthController_getGeneralHealth"];
         put?: never;
@@ -2426,7 +2426,7 @@ export interface paths {
         };
         /**
          * Process Liveness Probe
-         * @description Kubernetes/Container orchestrator liveness check. Returns 200 when the event loop and HTTP server are responsive without gating on downstream stores.
+         * @description Orchestrator liveness check. Returns 200 when the event loop and HTTP server are responsive without gating on external stores (prevents restart loops on transient outages).
          */
         get: operations["HealthController_getLiveness"];
         put?: never;
@@ -2446,7 +2446,7 @@ export interface paths {
         };
         /**
          * System Readiness Probe
-         * @description Verifies active connectivity to PostgreSQL and Redis. Returns 503 if required dependencies are unreachable.
+         * @description Verifies active bounded connectivity to PostgreSQL and Redis according to criticality. Sanitizes internal errors on public endpoints; detailed telemetry is restricted to Super Admin /platform/health.
          */
         get: operations["HealthController_getReadiness"];
         put?: never;
@@ -19952,6 +19952,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/health/recover-stale-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release expired stale background worker locks safely with audit logging */
+        post: operations["PlatformAdminController_recoverStaleJobs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/health/check-backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Evaluate offsite backup freshness & restore-drill state now */
+        post: operations["PlatformAdminController_checkBackups"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/users": {
         parameters: {
             query?: never;
@@ -20107,6 +20141,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["PlatformAdminController_reactivateUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/users/{id}/subscription/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PlatformAdminController_assignUserPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/users/{id}/wallet/adjust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PlatformAdminController_adjustUserWallet"];
         delete?: never;
         options?: never;
         head?: never;
@@ -23064,6 +23130,173 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/billing/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Billing overview: each metric with its definition, from authoritative records */
+        get: operations["PlatformBillingController_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/billing/workspaces/{id}/commerce": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Base plan, module sources, wallet buckets and holds, pending orders, AI balance, invoices and entitlement history of one workspace */
+        get: operations["PlatformBillingController_commerce"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/billing/workspaces/{id}/intents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Grant/remove modules, seats or a base plan through the composition engine (no payment, no revenue) */
+        post: operations["PlatformBillingController_intent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/billing/workspaces/{id}/engine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch one workspace to the unified engine (after parity) or roll it back */
+        post: operations["PlatformBillingController_engine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/billing/migration-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PlatformBillingController_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/billing/migration-runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PlatformBillingController_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/billing/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run the read-only reconciliation (entitlements, wallets, holds, AI, orders) */
+        post: operations["PlatformBillingController_validate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/billing/wallet-reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PlatformBillingController_walletRecon"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/billing/reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Orders paid externally whose wallet part could not be settled (nothing was granted) */
+        get: operations["PlatformBillingController_reconciliation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/billing/orders/{id}/retry-fulfilment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry fulfilling a paid order after the wallet shortfall was resolved; never charges twice */
+        post: operations["PlatformBillingController_retryFulfilment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/billing/analytics": {
         parameters: {
             query?: never;
@@ -23463,7 +23696,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Export all workspace data now (CSV); e-mailed when ready; once per 24 hours */
+        /** Export attendance, task, comment, attachment-metadata, and task-activity CSVs; e-mailed when ready; once per 24 hours */
         post: operations["DataRetentionController_exportNow"];
         delete?: never;
         options?: never;
@@ -27447,6 +27680,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/tasks/{taskId}/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Records linked to a task (snapshot + live data where the reader may open the record) */
+        get: operations["TaskRecordLinksController_list"];
+        put?: never;
+        post: operations["TaskRecordLinksController_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/tasks/{taskId}/records/{linkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["TaskRecordLinksController_unlink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/records/{recordId}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Record activity: linked tasks the reader may also open */
+        get: operations["TaskRecordLinksController_recordTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/inventory/categories": {
         parameters: {
             query?: never;
@@ -28415,6 +28698,152 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["MaterialRequestsController_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/tasks/{taskId}/requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Planned materials of a task with request/issue progress, availability and readiness */
+        get: operations["TaskRequirementsController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/tasks/{taskId}/requirements/revisions/{revision}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["TaskRequirementsController_revision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/tasks/{taskId}/requirements/revise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["TaskRequirementsController_revise"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/tasks/{taskId}/requirements/apply-kit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["TaskRequirementsController_applyKit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/tasks/{taskId}/requirements/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Draft a material request for what is still unrequested (follows the normal approval workflow) */
+        post: operations["TaskRequirementsController_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/service-kits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["TaskRequirementsController_listKits"];
+        put?: never;
+        post: operations["TaskRequirementsController_createKit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/service-kits/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["TaskRequirementsController_getKit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/service-kits/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["TaskRequirementsController_publishKit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inventory/service-kits/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["TaskRequirementsController_kitStatus"];
         delete?: never;
         options?: never;
         head?: never;
@@ -33820,6 +34249,10 @@ export interface components {
             description?: string;
             /** @description Visibility */
             visibility?: string;
+            /** @description Scope type */
+            scopeType?: string;
+            /** @description Scope UUID if scoped to project or department */
+            scopeId?: Record<string, never>;
             /** @description Default status */
             isDefault?: boolean;
         };
@@ -35641,16 +36074,24 @@ export interface components {
             rememberMe?: boolean;
         };
         UpdateTeamAccessDto: Record<string, never>;
+        ReasonDto: Record<string, never>;
         CreateUserDto: {
             /** @description Recorded in the audit log */
             reason: string;
         };
-        ReasonDto: Record<string, never>;
         ImpersonateDto: {
             /** @description Recorded in the audit log */
             reason: string;
             /** @description How long the sign-in lasts, 5-120 minutes (default 30) */
             minutes?: number;
+        };
+        AssignUserPlanDto: {
+            /** @description Recorded in the audit log */
+            reason: string;
+        };
+        AdjustUserWalletDto: {
+            /** @description Recorded in the audit log */
+            reason: string;
         };
         CreateCustomerWorkspaceDto: {
             /** @description Recorded in the audit log */
@@ -35913,8 +36354,26 @@ export interface components {
             allowWhatsAppWorkspaceMapping?: boolean;
             defaultDigestTime?: string;
         };
-        PlanChoiceDto: Record<string, never>;
-        SeatsDto: Record<string, never>;
+        PlanChoiceDto: {
+            /** @description Pay what the eligible wallet balance covers; the server decides the amount. */
+            useWallet?: boolean;
+            /** @description Total shown to the customer; a different server total returns 409 QUOTE_CHANGED. */
+            expectedTotalMinor?: number;
+            /** @description Subscription version of the quote; a change returns 409 QUOTE_CHANGED. */
+            expectedSubscriptionVersion?: number;
+            /** @enum {string} */
+            provider?: "ONLINE" | "WALLET";
+        };
+        SeatsDto: {
+            /** @description Pay what the eligible wallet balance covers; the server decides the amount. */
+            useWallet?: boolean;
+            /** @description Total shown to the customer; a different server total returns 409 QUOTE_CHANGED. */
+            expectedTotalMinor?: number;
+            /** @description Subscription version of the quote; a change returns 409 QUOTE_CHANGED. */
+            expectedSubscriptionVersion?: number;
+            /** @enum {string} */
+            provider?: "ONLINE" | "WALLET";
+        };
         KeepSeatsDto: Record<string, never>;
         RechargeDto: Record<string, never>;
         TrialDto: Record<string, never>;
@@ -35925,12 +36384,39 @@ export interface components {
         DecisionDto: Record<string, never>;
         ReferralDto: Record<string, never>;
         RedeemImpersonationDto: Record<string, never>;
-        ModularChoiceDto: Record<string, never>;
-        ModularCheckoutDto: Record<string, never>;
-        RenewDto: Record<string, never>;
+        ModularChoiceDto: {
+            /** @description Pay what the eligible wallet balance covers; the server decides the amount. */
+            useWallet?: boolean;
+            /** @description Total shown to the customer; a different server total returns 409 QUOTE_CHANGED. */
+            expectedTotalMinor?: number;
+            /** @description Subscription version of the quote; a change returns 409 QUOTE_CHANGED. */
+            expectedSubscriptionVersion?: number;
+        };
+        ModularCheckoutDto: {
+            /** @description Pay what the eligible wallet balance covers; the server decides the amount. */
+            useWallet?: boolean;
+            /** @description Total shown to the customer; a different server total returns 409 QUOTE_CHANGED. */
+            expectedTotalMinor?: number;
+            /** @description Subscription version of the quote; a change returns 409 QUOTE_CHANGED. */
+            expectedSubscriptionVersion?: number;
+        };
+        RenewDto: {
+            /** @description Pay what the eligible wallet balance covers; the server decides the amount. */
+            useWallet?: boolean;
+            /** @description Total shown to the customer; a different server total returns 409 QUOTE_CHANGED. */
+            expectedTotalMinor?: number;
+            /** @description Subscription version of the quote; a change returns 409 QUOTE_CHANGED. */
+            expectedSubscriptionVersion?: number;
+        };
         TrialModulesDto: Record<string, never>;
         ScheduleDto: Record<string, never>;
         AllowanceQuoteDto: {
+            /** @description Pay what the eligible wallet balance covers; the server decides the amount. */
+            useWallet?: boolean;
+            /** @description Total shown to the customer; a different server total returns 409 QUOTE_CHANGED. */
+            expectedTotalMinor?: number;
+            /** @description Subscription version of the quote; a change returns 409 QUOTE_CHANGED. */
+            expectedSubscriptionVersion?: number;
             /**
              * @description ADD (default): more slots until the period ends. RENEW: the next month.
              * @enum {string}
@@ -35938,6 +36424,12 @@ export interface components {
             mode?: "ADD" | "RENEW";
         };
         AllowanceCheckoutDto: {
+            /** @description Pay what the eligible wallet balance covers; the server decides the amount. */
+            useWallet?: boolean;
+            /** @description Total shown to the customer; a different server total returns 409 QUOTE_CHANGED. */
+            expectedTotalMinor?: number;
+            /** @description Subscription version of the quote; a change returns 409 QUOTE_CHANGED. */
+            expectedSubscriptionVersion?: number;
             /**
              * @description ADD (default): more slots until the period ends. RENEW: the next month.
              * @enum {string}
@@ -35946,6 +36438,12 @@ export interface components {
         };
         SeatAssignDto: Record<string, never>;
         SubmissionDto: Record<string, never>;
+        AdminIntentDto: {
+            /** @description ISO date; null = open-ended. For removals: when it takes effect. */
+            endsAt?: Record<string, never>;
+        };
+        EngineDto: Record<string, never>;
+        ReasonOnly: Record<string, never>;
         ModuleDto: Record<string, never>;
         StatusDto: Record<string, never>;
         BundleDto: Record<string, never>;
@@ -36548,6 +37046,13 @@ export interface components {
             /** @description Execute immediately inline inside request when small (<= 500 rows) vs background queue */
             executeImmediately?: boolean;
         };
+        LinkTaskRecordDto: {
+            recordId: string;
+            /** @description Make this the primary record (replaces the current primary) */
+            isPrimary?: boolean;
+            /** @example Site contact */
+            relationshipRole?: string;
+        };
         CreateInventoryCategoryDto: {
             name: string;
             parentId?: string;
@@ -36981,6 +37486,92 @@ export interface components {
              */
             condition?: "AVAILABLE" | "DAMAGED" | "QUARANTINED";
             notes?: string;
+        };
+        RequirementLineInputDto: {
+            itemId: string;
+            variantId?: string;
+            /** @example 250 */
+            quantity: string;
+            uomId?: string;
+            /** @enum {string} */
+            lineKind?: "MATERIAL" | "TOOL";
+            isOptional?: boolean;
+            notes?: string;
+            preferredLocationId?: string;
+            requiredDate?: string;
+            /**
+             * @description Estimated unit cost per base unit (needs cost visibility)
+             * @example 120
+             */
+            estimatedUnitCost?: string;
+            /** @description Approved alternative item (planning note; never substituted automatically) */
+            substituteItemId?: string;
+        };
+        ReviseRequirementsDto: {
+            idempotencyKey: string;
+            /** @description Current requirement revision (0 when the task has none yet) */
+            expectedRevision: number;
+            reason?: string;
+            /** @description Replaces the current lines; an empty list clears them */
+            lines: components["schemas"]["RequirementLineInputDto"][];
+        };
+        ApplyRecipeDto: {
+            idempotencyKey: string;
+            recipeId: string;
+            /** @description Kit version (default: current) */
+            version?: number;
+            expectedRevision: number;
+            /** @description Copy optional kit lines too (default false) */
+            includeOptional?: boolean;
+            /**
+             * @description Multiply kit quantities (e.g. 2 rooms)
+             * @example 2
+             */
+            multiplier?: string;
+        };
+        RequestFromRequirementsDto: {
+            idempotencyKey: string;
+            sourceLocationId: string;
+            /** @description Requirement line ids (default: every required material line with something left to request) */
+            lineIds?: string[];
+            includeOptional?: boolean;
+            reason?: string;
+        };
+        RecipeLineInputDto: {
+            itemId: string;
+            variantId?: string;
+            /** @example 250 */
+            quantity: string;
+            uomId?: string;
+            /** @enum {string} */
+            lineKind?: "MATERIAL" | "TOOL";
+            isOptional?: boolean;
+            notes?: string;
+        };
+        CreateRecipeDto: {
+            idempotencyKey: string;
+            name: string;
+            description?: string;
+            /** @example AC servicing tasks */
+            appliesTo?: string;
+            expectedDurationMinutes?: number;
+            lines: components["schemas"]["RecipeLineInputDto"][];
+        };
+        PublishRecipeVersionDto: {
+            idempotencyKey: string;
+            /** @description Version you edited (optimistic concurrency) */
+            expectedVersion: number;
+            changeNote?: string;
+            name?: string;
+            description?: string;
+            appliesTo?: string;
+            expectedDurationMinutes?: number;
+            lines: components["schemas"]["RecipeLineInputDto"][];
+        };
+        RecipeStatusDto: {
+            idempotencyKey: string;
+            /** @enum {string} */
+            status: "ACTIVE" | "ARCHIVED";
         };
         SyncCommandDto: {
             /** @description Stable client-generated id (UUID). Reused unchanged on every retry. */
@@ -40560,7 +41151,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description All core infrastructure is connected and ready. */
+            /** @description Core infrastructure is ready (or operating in non-critical degraded mode). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -68252,6 +68843,45 @@ export interface operations {
             };
         };
     };
+    PlatformAdminController_recoverStaleJobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAdminController_checkBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     PlatformAdminController_users: {
         parameters: {
             query?: {
@@ -68504,6 +69134,54 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ReasonDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAdminController_assignUserPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignUserPlanDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAdminController_adjustUserWallet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustUserWalletDto"];
             };
         };
         responses: {
@@ -72949,6 +73627,208 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformBillingController_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformBillingController_commerce: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformBillingController_intent: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminIntentDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformBillingController_engine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EngineDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformBillingController_runs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformBillingController_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformBillingController_validate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonOnly"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformBillingController_walletRecon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformBillingController_reconciliation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformBillingController_retryFulfilment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonOnly"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -79191,6 +80071,95 @@ export interface operations {
             };
         };
     };
+    TaskRecordLinksController_list: {
+        parameters: {
+            query: {
+                includeRemoved: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRecordLinksController_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkTaskRecordDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRecordLinksController_unlink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                taskId: string;
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRecordLinksController_recordTasks: {
+        parameters: {
+            query: {
+                limit: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                recordId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     InventoryController_listCategories: {
         parameters: {
             query: {
@@ -80775,6 +81744,234 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SimpleMaterialCommandDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRequirementsController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRequirementsController_revision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                taskId: string;
+                revision: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRequirementsController_revise: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviseRequirementsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRequirementsController_applyKit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyRecipeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRequirementsController_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestFromRequirementsDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRequirementsController_listKits: {
+        parameters: {
+            query?: {
+                status?: "ACTIVE" | "ARCHIVED" | "ALL";
+                q?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRequirementsController_createKit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRecipeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRequirementsController_getKit: {
+        parameters: {
+            query: {
+                version: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRequirementsController_publishKit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishRecipeVersionDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskRequirementsController_kitStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecipeStatusDto"];
             };
         };
         responses: {

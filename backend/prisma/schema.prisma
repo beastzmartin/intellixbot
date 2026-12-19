@@ -653,6 +653,7 @@ model Workspace {
   aiCreditEntries               AiCreditEntry[]                    @relation("AiCreditEntryWorkspace")
   aiAddonOrders                 AiAddonOrder[]                     @relation("AiAddonOrderWorkspace")
   aiBillingRequests             AiBillingRequest[]                 @relation("AiBillingRequestWorkspace")
+  commerceMutations             CommerceMutation[]                 @relation("CommerceMutationWorkspace")
   aiResponseCache               AiResponseCache[]
   attendancePolicies            AttendancePolicy[]
   attendancePolicyVersions      AttendancePolicyVersion[]
@@ -3991,6 +3992,12 @@ model WorkspaceSubscription {
   complimentaryReason    String?   @map("complimentary_reason")
   billingMode            String    @default("PLAN") @map("billing_mode") // PLAN (legacy plans) or MODULAR (per-module pricing)
   version                Int       @default(1) // Optimistic concurrency for lifecycle changes
+  /// Unified commerce (DEC-491): LEGACY reads `terms`; UNIFIED composes base plan + module items + capacity.
+  entitlementEngine       String    @default("LEGACY") @map("entitlement_engine")
+  /// JSON PlanTerms snapshot of the base plan only (null = no base plan). `terms` stays the composed mirror.
+  basePlanTerms           String?   @map("base_plan_terms")
+  /// Version of the commerce backfill applied to this row (0 = not yet backfilled).
+  commerceBackfillVersion Int       @default(0) @map("commerce_backfill_version")
   createdAt              DateTime  @default(now()) @map("created_at")
   updatedAt              DateTime  @updatedAt @map("updated_at")
 
@@ -5601,6 +5608,12 @@ model Payment {
   fulfilledAt       DateTime? @map("fulfilled_at")
   succeededAt       DateTime? @map("succeeded_at")
   idempotencyKey    String?   @unique @map("idempotency_key")
+  /// Unified checkout (DEC-497): part of the order paid from the wallet. amount_minor is what is owed externally.
+  walletMinor         Int       @default(0) @map("wallet_minor")
+  walletCategory      String?   @map("wallet_category") // spend category of the wallet part (MODULE, SUBSCRIPTION, ...)
+  walletHoldReference String?   @map("wallet_hold_reference")
+  /// PENDING, FULFILLED, RECONCILIATION_REQUIRED (paid externally but the wallet part could not be settled)
+  fulfillmentStatus   String    @default("PENDING") @map("fulfillment_status")
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
@@ -5751,13 +5764,125 @@ model WalletTransaction {
   reason            String
   reference         String   @unique // Idempotency reference
   actorId           String?  @map("actor_id")
+  /// Unified ledger metadata (DEC-493). Null on rows written before it existed.
+  currency              String?
+  operationType         String?  @map("operation_type") // TOP_UP, SPEND, HOLD_COMMIT, REFUND, REVERSAL, ADJUSTMENT, PROMOTION
+  spendCategory         String?  @map("spend_category") // NOTIFICATION_USAGE, AI_USAGE, SUBSCRIPTION, MODULE, ALLOWANCE, AI_PACK
+  correlationId         String?  @map("correlation_id")
+  relatedType           String?  @map("related_type")
+  relatedId             String?  @map("related_id")
+  billingOwnerId        String?  @map("billing_owner_id") // BillingCustomer that owns the funds
+  /// The workspace the spend is attributed to when it differs from the wallet's (delegated spending).
+  attributedWorkspaceId String?  @map("attributed_workspace_id")
   createdAt         DateTime @default(now()) @map("created_at")
 
   wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Restrict)
 
   @@index([workspaceId, createdAt])
   @@index([walletId, createdAt])
+  @@index([attributedWorkspaceId, createdAt])
   @@map("wallet_transactions")
+}
+
+/// Unified commerce (DEC-491): one row per commercial intent. The unique key makes a retried intent apply once.
+model CommerceMutation {
+  id             String   @id @default(uuid())
+  workspaceId    String   @map("workspace_id")
+  intent         String // ADD_MODULE, INCREASE_SEATS, ASSIGN_BASE_PLAN, CHANGE_BASE_PLAN, GRANT_MODULE, SCHEDULE_MODULE_REMOVAL, CANCEL_SCHEDULED_REMOVAL, RENEW_ENTITLEMENT
+  idempotencyKey String   @unique @map("idempotency_key")
+  requestHash    String   @map("request_hash")
+  status         String   @default("APPLIED") // APPLIED, NO_CHANGE
+  result         Json     @default("{}")
+  actorId        String?  @map("actor_id")
+  source         String // CUSTOMER, PLATFORM_ADMIN, PAYMENT, SYSTEM
+  reason         String?
+  correlationId  String?  @map("correlation_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  workspace Workspace @relation("CommerceMutationWorkspace", fields: [workspaceId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, createdAt])
+  @@map("commerce_mutations")
+}
+
+/// Append-only history of every entitlement source change (enforced by a database trigger).
+model EntitlementGrantEvent {
+  id            String   @id @default(uuid())
+  workspaceId   String   @map("workspace_id")
+  mutationId    String?  @map("mutation_id")
+  sourceType    String   @map("source_type") // BASE_PLAN, PAID_ADDON, BUNDLE, COMPLIMENTARY_GRANT, TRIAL, ALLOWANCE_GRANT
+  sourceRef     String   @map("source_ref") // plan code or module code
+  action        String // ADDED, SEATS_CHANGED, REMOVAL_SCHEDULED, REMOVAL_CANCELLED, REMOVED, RENEWED, PLAN_ASSIGNED, PLAN_CHANGED, SOURCE_CHANGED, BACKFILLED
+  before        Json?
+  after         Json?
+  actorId       String?  @map("actor_id")
+  origin        String // CUSTOMER, PLATFORM_ADMIN, PAYMENT, SYSTEM
+  reason        String?
+  correlationId String?  @map("correlation_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([workspaceId, createdAt])
+  @@map("entitlement_grant_events")
+}
+
+/// One run of a versioned commerce migration job (BACKFILL, VALIDATE, SWITCH, ROLLBACK).
+model CommerceMigrationRun {
+  id             String    @id @default(uuid())
+  job            String
+  version        Int
+  dryRun         Boolean   @default(false) @map("dry_run")
+  status         String    @default("RUNNING") // RUNNING, COMPLETED, FAILED
+  cursor         String?
+  processed      Int       @default(0)
+  changed        Int       @default(0)
+  exceptionCount Int       @default(0) @map("exception_count")
+  summary        Json      @default("{}")
+  startedBy      String?   @map("started_by")
+  startedAt      DateTime  @default(now()) @map("started_at")
+  finishedAt     DateTime? @map("finished_at")
+
+  exceptions CommerceMigrationException[]
+
+  @@index([job, startedAt])
+  @@map("commerce_migration_runs")
+}
+
+model CommerceMigrationException {
+  id          String   @id @default(uuid())
+  runId       String   @map("run_id")
+  workspaceId String?  @map("workspace_id")
+  kind        String
+  severity    String   @default("ERROR") // ERROR blocks the switch, WARNING does not
+  detail      Json     @default("{}")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  run CommerceMigrationRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  @@index([runId, severity])
+  @@index([workspaceId])
+  @@map("commerce_migration_exceptions")
+}
+
+/// Explicit, audited permission for one workspace to spend another workspace's wallet (same billing customer).
+/// No row = no access: funds never pool because two workspaces share a member or an owner.
+model WalletSpendDelegation {
+  id                 String    @id @default(uuid())
+  ownerWorkspaceId   String    @map("owner_workspace_id")
+  spenderWorkspaceId String    @map("spender_workspace_id")
+  billingCustomerId  String    @map("billing_customer_id")
+  categories         Json      @default("[]") // spend categories allowed
+  monthlyLimitMinor  Int       @map("monthly_limit_minor")
+  status             String    @default("ACTIVE") // ACTIVE, REVOKED
+  reason             String
+  createdBy          String    @map("created_by")
+  revokedBy          String?   @map("revoked_by")
+  revokedAt          DateTime? @map("revoked_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  @@index([spenderWorkspaceId, status])
+  @@index([ownerWorkspaceId, status])
+  @@map("wallet_spend_delegations")
 }
 
 model UsageRate {
@@ -6758,6 +6883,8 @@ model BillingModule {
   includedSeats    Int      @default(0) @map("included_seats") // Seats covered by the base fee
   maxSeats         Int?     @map("max_seats")
   trialEligible    Boolean  @default(true) @map("trial_eligible")
+  /// True once an administrator saved the prices: 0 then means "free on purpose", not "not priced yet" (DEC-494).
+  priceConfigured  Boolean  @default(false) @map("price_configured")
   sortOrder        Int      @default(0) @map("sort_order")
   revision         Int      @default(1)
   createdAt        DateTime @default(now()) @map("created_at")
@@ -6797,6 +6924,17 @@ model SubscriptionItem {
   pendingSeats   Int?      @map("pending_seats") // Seat count that applies from the next renewal
   terms          String // JSON snapshot: prices, discount, seat rules, entitlement keys
   customTerms    String?   @map("custom_terms") // JSON negotiated price override set by the platform
+  /// Provenance (DEC-491): PAID_ADDON, BUNDLE, COMPLIMENTARY_GRANT or TRIAL.
+  source         String    @default("PAID_ADDON")
+  /// SUBSCRIPTION: valid with the subscription's lifecycle. OWN: valid from starts_at until ends_at (null = open-ended).
+  anchor         String    @default("SUBSCRIPTION")
+  startsAt       DateTime? @map("starts_at")
+  endsAt         DateTime? @map("ends_at")
+  /// When a SCHEDULED_REMOVAL takes effect (null = at the next renewal of the subscription).
+  removalAt      DateTime? @map("removal_at")
+  bundleCode     String?   @map("bundle_code")
+  grantedBy      String?   @map("granted_by")
+  grantReason    String?   @map("grant_reason")
   addedAt        DateTime  @default(now()) @map("added_at")
   removedAt      DateTime? @map("removed_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
@@ -11683,6 +11821,7 @@ model ResourceRecord {
   incomingRelations   ResourceRecordRelationship[] @relation("ResourceRelationTarget")
 
   @@unique([workspaceId, recordTypeId, recordNumber])
+  @@unique([workspaceId, id], map: "resource_records_workspace_id_id_key")
   @@index([workspaceId, recordTypeId, status])
   @@index([workspaceId, normalizedTitle])
   @@index([workspaceId, primaryEmail])
@@ -11821,7 +11960,6 @@ model InventoryCategory {
   parent     InventoryCategory?  @relation("InventoryCategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
   children   InventoryCategory[] @relation("InventoryCategoryTree")
   defaultUom UnitOfMeasure?      @relation("CategoryDefaultUom", fields: [defaultUomId], references: [id], onDelete: SetNull)
-  @@unique([workspaceId, id], map: "resource_records_workspace_id_id_key")
   items      InventoryItem[]
 
   @@index([workspaceId, parentId, status])
@@ -12466,74 +12604,6 @@ model MaterialEvent {
 }
 
 // ============================================================================
-// INDUSTRY TEMPLATE MARKETPLACE (Master Prompt 04)
-// Manifests are versioned in code (src/modules/resources/templates); the
-// database records installations and the provenance of every component.
-// ============================================================================
-
-model TemplateInstallation {
-  id                 String    @id @default(uuid())
-  workspaceId        String    @map("workspace_id")
-  templateKey        String    @map("template_key")
-  templateVersion    String    @map("template_version")
-  manifestHash       String    @map("manifest_hash")
-  idempotencyKey     String    @map("idempotency_key")
-  status             String    @default("RUNNING") // RUNNING, COMPLETED, PARTIAL, FAILED
-  selectedComponents String    @map("selected_components") // JSON array of component keys
-  decisions          String    @default("{}") // JSON { componentKey: REUSE | CREATE | SKIP }
-  results            String    @default("[]") // JSON per-component outcome
-  actorId            String    @map("actor_id")
-  error              String?
-  startedAt          DateTime  @default(now()) @map("started_at")
-  finishedAt         DateTime? @map("finished_at")
-
-  @@unique([workspaceId, idempotencyKey])
-  @@index([workspaceId, templateKey, startedAt])
-  @@map("template_installations")
-}
-
-model TemplateComponentMapping {
-  id              String   @id @default(uuid())
-  workspaceId     String   @map("workspace_id")
-  templateKey     String   @map("template_key")
-  componentKey    String   @map("component_key")
-  componentType   String   @map("component_type") // UOM, CONVERSION, CATEGORY, LOCATION, ITEM, RECORD_TYPE, RECORD_FIELD
-  resourceId      String   @map("resource_id")
-  action          String // CREATED, REUSED
-  sourceVersion   String   @map("source_version")
-  installationId  String   @map("installation_id")
-  createdAt       DateTime @default(now()) @map("created_at")
-
-  @@unique([workspaceId, templateKey, componentKey])
-  @@index([workspaceId, resourceId])
-  @@map("template_component_mappings")
-}
-
-/// Master Prompt 05 — server outcome of a queued offline command (sync gateway). Not a business record.
-model SyncOperation {
-  id              String    @id @default(uuid())
-  workspaceId     String    @map("workspace_id")
-  actorId         String    @map("actor_id")
-  clientCommandId String    @map("client_command_id")
-  commandType     String    @map("command_type")
-  schemaVersion   Int       @map("schema_version")
-  payloadHash     String    @map("payload_hash")
-  state           String // ACCEPTED, CONFLICT, REJECTED
-  outcomeCode     String?   @map("outcome_code")
-  message         String?
-  resultType      String?   @map("result_type")
-  resultId        String?   @map("result_id")
-  attempts        Int       @default(1)
-  capturedAt      DateTime? @map("captured_at")
-  firstReceivedAt DateTime  @default(now()) @map("first_received_at")
-  lastReceivedAt  DateTime  @default(now()) @map("last_received_at")
-  completedAt     DateTime? @map("completed_at")
-
-  @@unique([workspaceId, actorId, clientCommandId], map: "sync_operations_client_key")
-  @@index([workspaceId, state, lastReceivedAt], map: "sync_operations_workspace_state_idx")
-  @@map("sync_operations")
-}
-// ============================================================================
 // CONNECTED OPERATIONS — TASK RESOURCES (Master Prompt 03, Stage 03)
 // Planning documents only. Partial unique indexes, CHECKs and the kit
 // immutability trigger live in migration 20270207000000_task_resources.
@@ -12671,3 +12741,71 @@ model TaskMaterialRequirement {
   @@map("task_material_requirements")
 }
 
+// ============================================================================
+// INDUSTRY TEMPLATE MARKETPLACE (Master Prompt 04)
+// Manifests are versioned in code (src/modules/resources/templates); the
+// database records installations and the provenance of every component.
+// ============================================================================
+
+model TemplateInstallation {
+  id                 String    @id @default(uuid())
+  workspaceId        String    @map("workspace_id")
+  templateKey        String    @map("template_key")
+  templateVersion    String    @map("template_version")
+  manifestHash       String    @map("manifest_hash")
+  idempotencyKey     String    @map("idempotency_key")
+  status             String    @default("RUNNING") // RUNNING, COMPLETED, PARTIAL, FAILED
+  selectedComponents String    @map("selected_components") // JSON array of component keys
+  decisions          String    @default("{}") // JSON { componentKey: REUSE | CREATE | SKIP }
+  results            String    @default("[]") // JSON per-component outcome
+  actorId            String    @map("actor_id")
+  error              String?
+  startedAt          DateTime  @default(now()) @map("started_at")
+  finishedAt         DateTime? @map("finished_at")
+
+  @@unique([workspaceId, idempotencyKey])
+  @@index([workspaceId, templateKey, startedAt])
+  @@map("template_installations")
+}
+
+model TemplateComponentMapping {
+  id              String   @id @default(uuid())
+  workspaceId     String   @map("workspace_id")
+  templateKey     String   @map("template_key")
+  componentKey    String   @map("component_key")
+  componentType   String   @map("component_type") // UOM, CONVERSION, CATEGORY, LOCATION, ITEM, RECORD_TYPE, RECORD_FIELD
+  resourceId      String   @map("resource_id")
+  action          String // CREATED, REUSED
+  sourceVersion   String   @map("source_version")
+  installationId  String   @map("installation_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@unique([workspaceId, templateKey, componentKey])
+  @@index([workspaceId, resourceId])
+  @@map("template_component_mappings")
+}
+
+/// Master Prompt 05 — server outcome of a queued offline command (sync gateway). Not a business record.
+model SyncOperation {
+  id              String    @id @default(uuid())
+  workspaceId     String    @map("workspace_id")
+  actorId         String    @map("actor_id")
+  clientCommandId String    @map("client_command_id")
+  commandType     String    @map("command_type")
+  schemaVersion   Int       @map("schema_version")
+  payloadHash     String    @map("payload_hash")
+  state           String // ACCEPTED, CONFLICT, REJECTED
+  outcomeCode     String?   @map("outcome_code")
+  message         String?
+  resultType      String?   @map("result_type")
+  resultId        String?   @map("result_id")
+  attempts        Int       @default(1)
+  capturedAt      DateTime? @map("captured_at")
+  firstReceivedAt DateTime  @default(now()) @map("first_received_at")
+  lastReceivedAt  DateTime  @default(now()) @map("last_received_at")
+  completedAt     DateTime? @map("completed_at")
+
+  @@unique([workspaceId, actorId, clientCommandId], map: "sync_operations_client_key")
+  @@index([workspaceId, state, lastReceivedAt], map: "sync_operations_workspace_state_idx")
+  @@map("sync_operations")
+}

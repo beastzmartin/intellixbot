@@ -5354,7 +5354,7 @@
       "get": {
         "operationId": "HealthController_getGeneralHealth",
         "summary": "General Health Status",
-        "description": "Provides top-level health summary and uptime of the backend process.",
+        "description": "Provides top-level liveness summary and build release metadata of the backend process.",
         "parameters": [],
         "responses": {
           "200": {
@@ -5370,7 +5370,7 @@
       "get": {
         "operationId": "HealthController_getLiveness",
         "summary": "Process Liveness Probe",
-        "description": "Kubernetes/Container orchestrator liveness check. Returns 200 when the event loop and HTTP server are responsive without gating on downstream stores.",
+        "description": "Orchestrator liveness check. Returns 200 when the event loop and HTTP server are responsive without gating on external stores (prevents restart loops on transient outages).",
         "parameters": [],
         "responses": {
           "200": {
@@ -5386,11 +5386,11 @@
       "get": {
         "operationId": "HealthController_getReadiness",
         "summary": "System Readiness Probe",
-        "description": "Verifies active connectivity to PostgreSQL and Redis. Returns 503 if required dependencies are unreachable.",
+        "description": "Verifies active bounded connectivity to PostgreSQL and Redis according to criticality. Sanitizes internal errors on public endpoints; detailed telemetry is restricted to Super Admin /platform/health.",
         "parameters": [],
         "responses": {
           "200": {
-            "description": "All core infrastructure is connected and ready."
+            "description": "Core infrastructure is ready (or operating in non-critical degraded mode)."
           },
           "503": {
             "description": "One or more required infrastructure dependencies are unavailable."
@@ -58528,6 +58528,56 @@
         ]
       }
     },
+    "/api/v1/platform/health/recover-stale-jobs": {
+      "post": {
+        "operationId": "PlatformAdminController_recoverStaleJobs",
+        "summary": "Release expired stale background worker locks safely with audit logging",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/health/check-backups": {
+      "post": {
+        "operationId": "PlatformAdminController_checkBackups",
+        "summary": "Evaluate offsite backup freshness & restore-drill state now",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/platform/users": {
       "get": {
         "operationId": "PlatformAdminController_users",
@@ -59069,6 +59119,82 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/users/{id}/subscription/assign": {
+      "post": {
+        "operationId": "PlatformAdminController_assignUserPlan",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignUserPlanDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/users/{id}/wallet/adjust": {
+      "post": {
+        "operationId": "PlatformAdminController_adjustUserWallet",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdjustUserWalletDto"
               }
             }
           }
@@ -67670,6 +67796,296 @@
         ]
       }
     },
+    "/api/v1/platform/billing/overview": {
+      "get": {
+        "operationId": "PlatformBillingController_overview",
+        "summary": "Billing overview: each metric with its definition, from authoritative records",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/workspaces/{id}/commerce": {
+      "get": {
+        "operationId": "PlatformBillingController_commerce",
+        "summary": "Base plan, module sources, wallet buckets and holds, pending orders, AI balance, invoices and entitlement history of one workspace",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/workspaces/{id}/intents": {
+      "post": {
+        "operationId": "PlatformBillingController_intent",
+        "summary": "Grant/remove modules, seats or a base plan through the composition engine (no payment, no revenue)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminIntentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/workspaces/{id}/engine": {
+      "post": {
+        "operationId": "PlatformBillingController_engine",
+        "summary": "Switch one workspace to the unified engine (after parity) or roll it back",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/migration-runs": {
+      "get": {
+        "operationId": "PlatformBillingController_runs",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/migration-runs/{id}": {
+      "get": {
+        "operationId": "PlatformBillingController_run",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/validate": {
+      "post": {
+        "operationId": "PlatformBillingController_validate",
+        "summary": "Run the read-only reconciliation (entitlements, wallets, holds, AI, orders)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonOnly"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/wallet-reconciliation": {
+      "get": {
+        "operationId": "PlatformBillingController_walletRecon",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/reconciliation": {
+      "get": {
+        "operationId": "PlatformBillingController_reconciliation",
+        "summary": "Orders paid externally whose wallet part could not be settled (nothing was granted)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/orders/{id}/retry-fulfilment": {
+      "post": {
+        "operationId": "PlatformBillingController_retryFulfilment",
+        "summary": "Retry fulfilling a paid order after the wallet shortfall was resolved; never charges twice",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonOnly"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/platform/billing/analytics": {
       "get": {
         "operationId": "PlatformBillingController_stats",
@@ -68579,7 +68995,7 @@
     "/api/v1/workspaces/{workspaceId}/data-retention/exports": {
       "post": {
         "operationId": "DataRetentionController_exportNow",
-        "summary": "Export all workspace data now (CSV); e-mailed when ready; once per 24 hours",
+        "summary": "Export attendance, task, comment, attachment-metadata, and task-activity CSVs; e-mailed when ready; once per 24 hours",
         "parameters": [
           {
             "name": "workspaceId",
@@ -77295,6 +77711,184 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/tasks/{taskId}/records": {
+      "get": {
+        "operationId": "TaskRecordLinksController_list",
+        "summary": "Records linked to a task (snapshot + live data where the reader may open the record)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "includeRemoved",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Record Links"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "TaskRecordLinksController_link",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkTaskRecordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Record Links"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/tasks/{taskId}/records/{linkId}": {
+      "delete": {
+        "operationId": "TaskRecordLinksController_unlink",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "linkId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Record Links"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/records/{recordId}/tasks": {
+      "get": {
+        "operationId": "TaskRecordLinksController_recordTasks",
+        "summary": "Record activity: linked tasks the reader may also open",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recordId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Record Links"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/inventory/categories": {
       "get": {
         "operationId": "InventoryController_listCategories",
@@ -80285,6 +80879,447 @@
         },
         "tags": [
           "Inventory Material Requests"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/inventory/tasks/{taskId}/requirements": {
+      "get": {
+        "operationId": "TaskRequirementsController_get",
+        "summary": "Planned materials of a task with request/issue progress, availability and readiness",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Inventory Task Requirements"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/inventory/tasks/{taskId}/requirements/revisions/{revision}": {
+      "get": {
+        "operationId": "TaskRequirementsController_revision",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revision",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Inventory Task Requirements"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/inventory/tasks/{taskId}/requirements/revise": {
+      "post": {
+        "operationId": "TaskRequirementsController_revise",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviseRequirementsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Inventory Task Requirements"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/inventory/tasks/{taskId}/requirements/apply-kit": {
+      "post": {
+        "operationId": "TaskRequirementsController_applyKit",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRecipeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Inventory Task Requirements"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/inventory/tasks/{taskId}/requirements/request": {
+      "post": {
+        "operationId": "TaskRequirementsController_request",
+        "summary": "Draft a material request for what is still unrequested (follows the normal approval workflow)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestFromRequirementsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Inventory Task Requirements"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/inventory/service-kits": {
+      "get": {
+        "operationId": "TaskRequirementsController_listKits",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "ACTIVE",
+                "ARCHIVED",
+                "ALL"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Inventory Task Requirements"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "TaskRequirementsController_createKit",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRecipeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Inventory Task Requirements"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/inventory/service-kits/{id}": {
+      "get": {
+        "operationId": "TaskRequirementsController_getKit",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Inventory Task Requirements"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/inventory/service-kits/{id}/versions": {
+      "post": {
+        "operationId": "TaskRequirementsController_publishKit",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishRecipeVersionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Inventory Task Requirements"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/inventory/service-kits/{id}/status": {
+      "post": {
+        "operationId": "TaskRequirementsController_kitStatus",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecipeStatusDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Inventory Task Requirements"
         ],
         "security": [
           {
@@ -94252,6 +95287,14 @@
             "type": "string",
             "description": "Visibility"
           },
+          "scopeType": {
+            "type": "string",
+            "description": "Scope type"
+          },
+          "scopeId": {
+            "type": "object",
+            "description": "Scope UUID if scoped to project or department"
+          },
           "isDefault": {
             "type": "boolean",
             "description": "Default status"
@@ -100589,6 +101632,10 @@
         "type": "object",
         "properties": {}
       },
+      "ReasonDto": {
+        "type": "object",
+        "properties": {}
+      },
       "CreateUserDto": {
         "type": "object",
         "properties": {
@@ -100601,10 +101648,6 @@
           "reason"
         ]
       },
-      "ReasonDto": {
-        "type": "object",
-        "properties": {}
-      },
       "ImpersonateDto": {
         "type": "object",
         "properties": {
@@ -100615,6 +101658,30 @@
           "minutes": {
             "type": "number",
             "description": "How long the sign-in lasts, 5-120 minutes (default 30)"
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "AssignUserPlanDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Recorded in the audit log"
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "AdjustUserWalletDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Recorded in the audit log"
           }
         },
         "required": [
@@ -101475,11 +102542,51 @@
       },
       "PlanChoiceDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "useWallet": {
+            "type": "boolean",
+            "description": "Pay what the eligible wallet balance covers; the server decides the amount."
+          },
+          "expectedTotalMinor": {
+            "type": "number",
+            "description": "Total shown to the customer; a different server total returns 409 QUOTE_CHANGED."
+          },
+          "expectedSubscriptionVersion": {
+            "type": "number",
+            "description": "Subscription version of the quote; a change returns 409 QUOTE_CHANGED."
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "ONLINE",
+              "WALLET"
+            ]
+          }
+        }
       },
       "SeatsDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "useWallet": {
+            "type": "boolean",
+            "description": "Pay what the eligible wallet balance covers; the server decides the amount."
+          },
+          "expectedTotalMinor": {
+            "type": "number",
+            "description": "Total shown to the customer; a different server total returns 409 QUOTE_CHANGED."
+          },
+          "expectedSubscriptionVersion": {
+            "type": "number",
+            "description": "Subscription version of the quote; a change returns 409 QUOTE_CHANGED."
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "ONLINE",
+              "WALLET"
+            ]
+          }
+        }
       },
       "KeepSeatsDto": {
         "type": "object",
@@ -101523,15 +102630,54 @@
       },
       "ModularChoiceDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "useWallet": {
+            "type": "boolean",
+            "description": "Pay what the eligible wallet balance covers; the server decides the amount."
+          },
+          "expectedTotalMinor": {
+            "type": "number",
+            "description": "Total shown to the customer; a different server total returns 409 QUOTE_CHANGED."
+          },
+          "expectedSubscriptionVersion": {
+            "type": "number",
+            "description": "Subscription version of the quote; a change returns 409 QUOTE_CHANGED."
+          }
+        }
       },
       "ModularCheckoutDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "useWallet": {
+            "type": "boolean",
+            "description": "Pay what the eligible wallet balance covers; the server decides the amount."
+          },
+          "expectedTotalMinor": {
+            "type": "number",
+            "description": "Total shown to the customer; a different server total returns 409 QUOTE_CHANGED."
+          },
+          "expectedSubscriptionVersion": {
+            "type": "number",
+            "description": "Subscription version of the quote; a change returns 409 QUOTE_CHANGED."
+          }
+        }
       },
       "RenewDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "useWallet": {
+            "type": "boolean",
+            "description": "Pay what the eligible wallet balance covers; the server decides the amount."
+          },
+          "expectedTotalMinor": {
+            "type": "number",
+            "description": "Total shown to the customer; a different server total returns 409 QUOTE_CHANGED."
+          },
+          "expectedSubscriptionVersion": {
+            "type": "number",
+            "description": "Subscription version of the quote; a change returns 409 QUOTE_CHANGED."
+          }
+        }
       },
       "TrialModulesDto": {
         "type": "object",
@@ -101544,6 +102690,18 @@
       "AllowanceQuoteDto": {
         "type": "object",
         "properties": {
+          "useWallet": {
+            "type": "boolean",
+            "description": "Pay what the eligible wallet balance covers; the server decides the amount."
+          },
+          "expectedTotalMinor": {
+            "type": "number",
+            "description": "Total shown to the customer; a different server total returns 409 QUOTE_CHANGED."
+          },
+          "expectedSubscriptionVersion": {
+            "type": "number",
+            "description": "Subscription version of the quote; a change returns 409 QUOTE_CHANGED."
+          },
           "mode": {
             "type": "string",
             "enum": [
@@ -101557,6 +102715,18 @@
       "AllowanceCheckoutDto": {
         "type": "object",
         "properties": {
+          "useWallet": {
+            "type": "boolean",
+            "description": "Pay what the eligible wallet balance covers; the server decides the amount."
+          },
+          "expectedTotalMinor": {
+            "type": "number",
+            "description": "Total shown to the customer; a different server total returns 409 QUOTE_CHANGED."
+          },
+          "expectedSubscriptionVersion": {
+            "type": "number",
+            "description": "Subscription version of the quote; a change returns 409 QUOTE_CHANGED."
+          },
           "mode": {
             "type": "string",
             "enum": [
@@ -101572,6 +102742,23 @@
         "properties": {}
       },
       "SubmissionDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AdminIntentDto": {
+        "type": "object",
+        "properties": {
+          "endsAt": {
+            "type": "object",
+            "description": "ISO date; null = open-ended. For removals: when it takes effect."
+          }
+        }
+      },
+      "EngineDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ReasonOnly": {
         "type": "object",
         "properties": {}
       },
@@ -103398,6 +104585,25 @@
           }
         }
       },
+      "LinkTaskRecordDto": {
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string"
+          },
+          "isPrimary": {
+            "type": "boolean",
+            "description": "Make this the primary record (replaces the current primary)"
+          },
+          "relationshipRole": {
+            "type": "string",
+            "example": "Site contact"
+          }
+        },
+        "required": [
+          "recordId"
+        ]
+      },
       "CreateInventoryCategoryDto": {
         "type": "object",
         "properties": {
@@ -104779,6 +105985,267 @@
         "required": [
           "idempotencyKey",
           "lines"
+        ]
+      },
+      "RequirementLineInputDto": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string"
+          },
+          "variantId": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "string",
+            "example": "250"
+          },
+          "uomId": {
+            "type": "string"
+          },
+          "lineKind": {
+            "type": "string",
+            "enum": [
+              "MATERIAL",
+              "TOOL"
+            ]
+          },
+          "isOptional": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "preferredLocationId": {
+            "type": "string"
+          },
+          "requiredDate": {
+            "type": "string"
+          },
+          "estimatedUnitCost": {
+            "type": "string",
+            "example": "120",
+            "description": "Estimated unit cost per base unit (needs cost visibility)"
+          },
+          "substituteItemId": {
+            "type": "string",
+            "description": "Approved alternative item (planning note; never substituted automatically)"
+          }
+        },
+        "required": [
+          "itemId",
+          "quantity"
+        ]
+      },
+      "ReviseRequirementsDto": {
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "expectedRevision": {
+            "type": "number",
+            "description": "Current requirement revision (0 when the task has none yet)"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "lines": {
+            "description": "Replaces the current lines; an empty list clears them",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequirementLineInputDto"
+            }
+          }
+        },
+        "required": [
+          "idempotencyKey",
+          "expectedRevision",
+          "lines"
+        ]
+      },
+      "ApplyRecipeDto": {
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "recipeId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number",
+            "description": "Kit version (default: current)"
+          },
+          "expectedRevision": {
+            "type": "number"
+          },
+          "includeOptional": {
+            "type": "boolean",
+            "description": "Copy optional kit lines too (default false)"
+          },
+          "multiplier": {
+            "type": "string",
+            "example": "2",
+            "description": "Multiply kit quantities (e.g. 2 rooms)"
+          }
+        },
+        "required": [
+          "idempotencyKey",
+          "recipeId",
+          "expectedRevision"
+        ]
+      },
+      "RequestFromRequirementsDto": {
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "sourceLocationId": {
+            "type": "string"
+          },
+          "lineIds": {
+            "description": "Requirement line ids (default: every required material line with something left to request)",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "includeOptional": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotencyKey",
+          "sourceLocationId"
+        ]
+      },
+      "RecipeLineInputDto": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string"
+          },
+          "variantId": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "string",
+            "example": "250"
+          },
+          "uomId": {
+            "type": "string"
+          },
+          "lineKind": {
+            "type": "string",
+            "enum": [
+              "MATERIAL",
+              "TOOL"
+            ]
+          },
+          "isOptional": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "itemId",
+          "quantity"
+        ]
+      },
+      "CreateRecipeDto": {
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "appliesTo": {
+            "type": "string",
+            "example": "AC servicing tasks"
+          },
+          "expectedDurationMinutes": {
+            "type": "number"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecipeLineInputDto"
+            }
+          }
+        },
+        "required": [
+          "idempotencyKey",
+          "name",
+          "lines"
+        ]
+      },
+      "PublishRecipeVersionDto": {
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "expectedVersion": {
+            "type": "number",
+            "description": "Version you edited (optimistic concurrency)"
+          },
+          "changeNote": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "appliesTo": {
+            "type": "string"
+          },
+          "expectedDurationMinutes": {
+            "type": "number"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecipeLineInputDto"
+            }
+          }
+        },
+        "required": [
+          "idempotencyKey",
+          "expectedVersion",
+          "lines"
+        ]
+      },
+      "RecipeStatusDto": {
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "ARCHIVED"
+            ]
+          }
+        },
+        "required": [
+          "idempotencyKey",
+          "status"
         ]
       },
       "SyncCommandDto": {

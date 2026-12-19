@@ -93,7 +93,7 @@ export class BillingAnalyticsService {
     const trials = await this.prisma.subscriptionEvent.findMany({ where: { type: 'TRIAL_STARTED', createdAt: { gte: since90 } }, select: { workspaceId: true, createdAt: true } });
     const trialIds = [...new Set(trials.map((t) => t.workspaceId))];
     const converted = trialIds.length
-      ? await this.prisma.payment.findMany({ where: { workspaceId: { in: trialIds }, status: { in: ['SUCCEEDED', 'PARTIALLY_REFUNDED'] }, amountMinor: { gt: 0 }, succeededAt: { gte: since90 } }, distinct: ['workspaceId'], select: { workspaceId: true } })
+      ? await this.prisma.payment.findMany({ where: { workspaceId: { in: trialIds }, status: { in: ['SUCCEEDED', 'PARTIALLY_REFUNDED'] }, purpose: { not: 'WALLET' }, OR: [{ amountMinor: { gt: 0 } }, { walletMinor: { gt: 0 } }], succeededAt: { gte: since90 } }, distinct: ['workspaceId'], select: { workspaceId: true } })
       : [];
 
     // Paying subscriptions lost in the last 30 days
@@ -104,13 +104,15 @@ export class BillingAnalyticsService {
     // Collected revenue per month, net of refunds
     const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11, 1));
     const paid = await this.prisma.$queryRaw<Array<{ month: string; currency: string; amount: bigint }>>`
-      SELECT to_char(date_trunc('month', "succeeded_at"), 'YYYY-MM') AS month, "currency", SUM("amount_minor")::bigint AS amount
-      FROM "payments" WHERE "succeeded_at" >= ${start} AND "status" IN ('SUCCEEDED','PARTIALLY_REFUNDED','REFUNDED') AND "amount_minor" > 0
+      SELECT to_char(date_trunc('month', "succeeded_at"), 'YYYY-MM') AS month, "currency", SUM("amount_minor" + "wallet_minor")::bigint AS amount
+      FROM "payments" WHERE "succeeded_at" >= ${start} AND "status" IN ('SUCCEEDED','PARTIALLY_REFUNDED','REFUNDED')
+        -- Wallet top-ups are money owed back to the customer, not revenue; wallet-paid purchases are (DEC-497)
+        AND "purpose" <> 'WALLET' AND ("amount_minor" + "wallet_minor") > 0
       GROUP BY 1, 2`;
     const refunded = await this.prisma.$queryRaw<Array<{ month: string; currency: string; amount: bigint }>>`
       SELECT to_char(date_trunc('month', r."updated_at"), 'YYYY-MM') AS month, p."currency", SUM(r."amount_minor")::bigint AS amount
       FROM "refunds" r JOIN "payments" p ON p."id" = r."payment_id"
-      WHERE r."status" = 'SUCCEEDED' AND r."updated_at" >= ${start}
+      WHERE r."status" = 'SUCCEEDED' AND r."updated_at" >= ${start} AND p."purpose" <> 'WALLET'
       GROUP BY 1, 2`;
     const months: string[] = [];
     for (let i = 0; i < 12; i++) months.push(new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i, 1)).toISOString().slice(0, 7));

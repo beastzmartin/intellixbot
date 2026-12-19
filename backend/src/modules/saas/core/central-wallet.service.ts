@@ -5,6 +5,8 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { CATALOG_BY_KEY } from './catalog';
 import { EntitlementsService } from './entitlements.service';
 import { WalletKind, WalletsService } from './wallets.service';
+import { SpendCategory, WalletBucket } from '../commerce/commerce.constants';
+import { HeldAmount, freeBalances } from '../commerce/wallet-policy';
 
 /**
  * Central Wallet contract (PROPOSED, DEC-230). The only place that may decide and settle a charge for metered work:
@@ -20,6 +22,25 @@ import { WalletKind, WalletsService } from './wallets.service';
  * held; usage above the held quantity is recorded as `uncollectedMinor` and not charged.
  */
 export const SPEND_SCOPES = ['NOTIFICATION'] as const;
+/** Hold scope of an order's wallet part (DEC-497); never committed by usage code. */
+export const ORDER_HOLD_SCOPE = 'ORDER';
+
+/** Active holds of a workspace with the spend category of order holds, for bucket-aware availability. */
+export async function activeHolds(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+  now = new Date(),
+  excludeReference?: string,
+): Promise<HeldAmount[]> {
+  const rows = await tx.walletHold.findMany({
+    where: { workspaceId, status: 'HELD', expiresAt: { gt: now }, ...(excludeReference ? { reference: { not: excludeReference } } : {}) },
+    select: { amountMinor: true, scope: true, metadata: true },
+  });
+  return rows.map((h) => ({
+    amountMinor: h.amountMinor,
+    category: h.scope === ORDER_HOLD_SCOPE ? (((h.metadata || {}) as { category?: SpendCategory }).category ?? 'MODULE') : null,
+  }));
+}
 export type SpendScope = (typeof SPEND_SCOPES)[number];
 type Tx = Prisma.TransactionClient;
 
@@ -507,12 +528,12 @@ export class CentralWalletService {
       }
       const limit = await this.limitRefusal(tx, workspaceId, input, control, now);
       if (limit) return { ...limit, hold: null };
-      const balance = wallets.reduce((n, w) => n + w.balanceMinor, 0);
-      const held = await tx.walletHold.aggregate({
-        where: { workspaceId, status: 'HELD', expiresAt: { gt: now } },
-        _sum: { amountMinor: true },
-      });
-      if (balance - (held._sum.amountMinor || 0) < q.amountMinor) {
+      // Usage may only draw on what order reservations (cash-only, DEC-497) and other holds leave free
+      const free = freeBalances(
+        Object.fromEntries(wallets.map((w) => [w.kind, w.balanceMinor])) as Record<WalletBucket, number>,
+        await activeHolds(tx, workspaceId, now),
+      );
+      if (free.PROMO + free.PREPAID + free.CASH < q.amountMinor) {
         return {
           status: 'INSUFFICIENT_FUNDS',
           hold: null,
@@ -556,6 +577,8 @@ export class CentralWalletService {
       if (hold.status === 'COMMITTED' || hold.status === 'RELEASED')
         return { status: 'DUPLICATE', hold };
       if (hold.status !== 'HELD') return { status: 'NOT_HELD', hold };
+      // Order reservations settle only through WalletLedgerEngine (eligible buckets, order fulfilment)
+      if (hold.scope === ORDER_HOLD_SCOPE) return { status: 'NOT_HELD', hold };
       const wanted = priceFor(actualQuantity, hold.unitPriceMinor, hold.unitSize);
       const amount = Math.min(hold.amountMinor, wanted);
       const ledger = (hold.metadata || {}) as HoldLedger;

@@ -5,7 +5,7 @@ import { Check as CheckIcon, Copy, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Notice } from '@/components/auth/AuthShell';
 import { Modal } from '@/components/auth/AuthDialogs';
-import { Choice, Drawer, Field, LoadState, PlainTable, Status, Tabs } from '@/components/admin/kit';
+import { Check, Choice, Drawer, Field, LoadState, PlainTable, Status, Tabs } from '@/components/admin/kit';
 import { apiDownload } from '@/components/saas/download';
 import { label, money, toMinor } from '@/lib/admin/format';
 import { cn } from '@/lib/utils';
@@ -31,6 +31,27 @@ import { saasApi } from '@/lib/api/saas.api';
 import { ProtectedFile, SeatStrip, Statement, dateOnly, daysUntil } from './parts';
 
 export type BillingTab = 'overview' | 'modules' | 'seats' | 'limits' | 'ai' | 'wallet' | 'payments' | 'details' | 'plans' | 'usage';
+
+/** The three primary billing areas (Master Prompt 02 §16) and the existing sections inside each. */
+type Primary = 'subscription' | 'wallet' | 'invoices';
+const SECTIONS: Record<Primary, BillingTab[]> = {
+  subscription: ['overview', 'plans', 'modules', 'seats', 'limits'],
+  wallet: ['wallet', 'usage', 'ai'],
+  invoices: ['payments', 'details'],
+};
+const SECTION_LABEL: Record<BillingTab, string> = {
+  overview: 'Overview',
+  plans: 'Plans',
+  modules: 'Modules',
+  seats: 'Seats',
+  limits: 'Workspaces & members',
+  wallet: 'Wallet',
+  usage: 'Usage & limits',
+  ai: 'AI credits',
+  payments: 'Orders & invoices',
+  details: 'Billing profile',
+};
+export const primaryOf = (t: BillingTab): Primary => (Object.keys(SECTIONS) as Primary[]).find((p) => SECTIONS[p].includes(t)) || 'subscription';
 type Tab = BillingTab;
 export type LegacySection = 'plan' | 'usage' | 'wallet' | 'details';
 type Note = { tone: 'success' | 'info' | 'error'; text: string } | null;
@@ -101,6 +122,8 @@ export function ModularBilling({
   const s = b?.subscription;
   const hasModules = Boolean(b?.items.length);
   const showPlans = b?.billingMode !== 'MODULAR';
+  const sectionVisible = (x: BillingTab) =>
+    x === 'plans' ? showPlans : x === 'seats' ? hasModules : x === 'ai' ? Boolean(b && (billingCan(b, 'ai') || b.permissions?.view || b.canManage)) : true;
 
   return (
     <>
@@ -115,22 +138,37 @@ export function ModularBilling({
               <OpenOrderBar key={o.id} order={o} b={b} onPay={() => setPaying(o.id)} />
             ))}
 
-            <Tabs<Tab>
+            {/* Three primary areas; each keeps its existing sections as sub-tabs (old ?tab= links still work) */}
+            <Tabs<Primary>
               tabs={[
-                ['overview', 'Overview'],
-                ...(showPlans ? ([['plans', 'Plans']] as Array<[Tab, string]>) : []),
-                ['modules', 'Modules'],
-                ...(hasModules ? ([['seats', 'Seats']] as Array<[Tab, string]>) : []),
-                ['limits', 'Workspaces & members'],
-                ['usage', 'Usage and limits'],
-                ...(billingCan(b, 'ai') || b.permissions?.view || b.canManage ? ([['ai', 'AI credits']] as Array<[Tab, string]>) : []),
-                ['wallet', 'Wallet'],
-                ['payments', 'Payments and invoices'],
-                ['details', 'Billing details'],
+                ['subscription', 'Subscription & add-ons'],
+                ['wallet', 'Wallet & usage'],
+                ['invoices', 'Invoices & payments'],
               ]}
-              value={tab}
-              onChange={setTab}
+              value={primaryOf(tab)}
+              onChange={(p) => setTab(SECTIONS[p].filter((x) => sectionVisible(x))[0] as Tab)}
             />
+            {(() => {
+              const visible = SECTIONS[primaryOf(tab)].filter((x) => sectionVisible(x));
+              return visible.length > 1 ? (
+                <nav aria-label="Section" className="-mt-4 flex flex-wrap gap-1.5">
+                  {visible.map((x) => (
+                    <button
+                      key={x}
+                      type="button"
+                      aria-current={x === tab ? 'page' : undefined}
+                      onClick={() => setTab(x as Tab)}
+                      className={cn(
+                        'rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        x === tab ? 'border-foreground/20 bg-foreground text-background' : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground',
+                      )}
+                    >
+                      {SECTION_LABEL[x]}
+                    </button>
+                  ))}
+                </nav>
+              ) : null;
+            })()}
 
             {tab === 'overview' && (
               <Overview
@@ -507,7 +545,16 @@ function Overview({ b, onTrial, onBrowse, onSeats, onSchedule, onRenew }: { b: M
 // ------------------------------------------------------------- Marketplace
 
 function Marketplace({ b, workspaceId, onOrdered }: { b: ModularOverview; workspaceId: string; onOrdered: (o: import('@/lib/api/billing.api').OrderResult, p: PayProvider) => Promise<void> }) {
-  const running = b.billingMode === 'MODULAR' && b.subscription.status === 'ACTIVE' && Boolean(b.subscription.currentPeriodEnd && new Date(b.subscription.currentPeriodEnd) > new Date());
+  const running =
+    b.billingMode === 'MODULAR' &&
+    ['ACTIVE', 'COMPLIMENTARY'].includes(b.subscription.status) &&
+    Boolean(b.subscription.currentPeriodEnd && new Date(b.subscription.currentPeriodEnd) > new Date());
+  const openEndedOwned =
+    !running &&
+    b.billingMode === 'MODULAR' &&
+    ['ACTIVE', 'COMPLIMENTARY'].includes(b.subscription.status) &&
+    !b.subscription.currentPeriodEnd;
+  const lockOwned = running || openEndedOwned;
   const [cycle, setCycle] = useState<ModularCycle>(running ? b.subscription.billingCycle : 'YEARLY');
   const [picked, setPicked] = useState<Record<string, number>>(() => {
     const out: Record<string, number> = {};
@@ -515,6 +562,23 @@ function Marketplace({ b, workspaceId, onOrdered }: { b: ModularOverview; worksp
     if (!b.items.length && b.marketplace[0]) out[b.marketplace[0].code] = Math.max(b.marketplace[0].minSeats, Math.min(b.subscription.members, b.marketplace[0].maxSeats ?? 1e9));
     return out;
   });
+  const itemsSig = useMemo(() => `${b.subscription.status}:${b.items.map((i) => `${i.code}:${i.seats}`).join(',')}`, [b.subscription.status, b.items]);
+
+  useEffect(() => {
+    if (running) setCycle(b.subscription.billingCycle);
+  }, [running, b.subscription.billingCycle]);
+
+  useEffect(() => {
+    setPicked((prev) => {
+      const next = { ...prev };
+      for (const i of b.items) {
+        next[i.code] = lockOwned ? Math.max(i.seats, prev[i.code] ?? i.seats) : prev[i.code] ?? i.seats;
+      }
+      return next;
+    });
+  }, [itemsSig, lockOwned, b.items]);
+
+  const uncheckedOwned = !lockOwned ? b.items.filter((i) => picked[i.code] === undefined) : [];
   const [coupon, setCoupon] = useState('');
   const [q, setQ] = useState<ModularQuote | null>(null);
   const [qErr, setQErr] = useState<string | null>(null);
@@ -579,7 +643,7 @@ function Marketplace({ b, workspaceId, onOrdered }: { b: ModularOverview; worksp
               <li key={m.code} className={cn('grid gap-4 px-5 py-5 transition-colors sm:grid-cols-[minmax(0,1fr)_auto]', on && 'bg-surface-hover/50')}>
                 <div className="min-w-0">
                   <label className="flex cursor-pointer items-start gap-3">
-                    <input type="checkbox" checked={on} disabled={!billingCan(b, 'subscription') || (running && Boolean(mine))} onChange={() => toggle(m)} className="mt-1 h-4 w-4 accent-[var(--primary)]" />
+                    <input type="checkbox" checked={on} disabled={!billingCan(b, 'subscription') || (lockOwned && Boolean(mine))} onChange={() => toggle(m)} className="mt-1 h-4 w-4 accent-[var(--primary)]" />
                     <span className="min-w-0">
                       <span className="block font-medium">
                         {m.name}
@@ -600,7 +664,7 @@ function Marketplace({ b, workspaceId, onOrdered }: { b: ModularOverview; worksp
                 {on && (
                   <Stepper
                     value={picked[m.code]}
-                    min={Math.max(m.minSeats, running && mine ? mine.seats : 0, mine?.assigned || 0)}
+                    min={Math.max(m.minSeats, lockOwned && mine ? mine.seats : 0, mine?.assigned || 0)}
                     max={m.maxSeats ?? 100000}
                     disabled={!billingCan(b, 'subscription')}
                     onChange={(v) => setPicked((p) => ({ ...p, [m.code]: v }))}
@@ -619,6 +683,11 @@ function Marketplace({ b, workspaceId, onOrdered }: { b: ModularOverview; worksp
       </section>
 
       <aside className="space-y-4 lg:sticky lg:top-4 lg:self-start">
+        {uncheckedOwned.length > 0 && (
+          <Notice tone="info">
+            Unchecked modules ({uncheckedOwned.map((i) => i.name).join(', ')}) from your current {(STATUS_TEXT[b.subscription.status] || b.subscription.status).toLowerCase()} subscription will not carry over unless kept checked.
+          </Notice>
+        )}
         {q ? (
           <Statement
             heading={q.modular.mode === 'CHANGE' ? 'Added to this period' : 'Your order'}
@@ -702,6 +771,28 @@ function CheckoutDialog({ b, workspaceId, quote, body, onClose, onOrdered }: { b
   const [err, setErr] = useState<string | null>(null);
   const [key] = useState(() => crypto.randomUUID());
   const free = quote.totalMinor === 0;
+  // Wallet part: always decided by the server from the eligible (not just total) balance
+  const eligible = quote.checkout?.wallet.eligibleMinor ?? 0;
+  const canWallet = !free && eligible > 0 && billingCan(b, 'payments');
+  const [useWallet, setUseWallet] = useState(false);
+  const [facts, setFacts] = useState(quote.checkout ?? null);
+  const [factsBusy, setFactsBusy] = useState(false);
+  const fromWallet = useWallet ? facts?.wallet.contributionMinor ?? 0 : 0;
+  const due = quote.totalMinor - fromWallet;
+  const allWallet = useWallet && fromWallet > 0 && due === 0;
+  const toggleWallet = async (on: boolean) => {
+    setUseWallet(on);
+    setFactsBusy(true);
+    try {
+      const q = await billingApi.quote(workspaceId, { ...body, useWallet: on });
+      setFacts(q.checkout ?? null);
+      if (q.totalMinor !== quote.totalMinor) setErr('The price changed since it was shown. Close this window and review the new price.');
+    } catch (x) {
+      setErr((x as Error).message);
+    } finally {
+      setFactsBusy(false);
+    }
+  };
   const gstinOk = !taxId.trim() || /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(taxId.trim().toUpperCase());
   return (
     <Modal title="Checkout" description={free ? 'Nothing to pay on this order.' : 'Your invoice is issued now. Modules start once the payment is confirmed.'} onClose={() => !busy && onClose()}>
@@ -716,8 +807,13 @@ function CheckoutDialog({ b, workspaceId, quote, body, onClose, onOrdered }: { b
             if (changed) {
               await saasApi.details(workspaceId, { companyName: company.trim(), taxId: taxId.trim().toUpperCase(), ...(email.trim() ? { billingEmail: email.trim() } : {}), address: { ...(d?.address || {}), stateCode: state.trim() } });
             }
-            const o = await billingApi.checkout(workspaceId, { ...body, provider }, `${key}:${provider}`);
-            await onOrdered(o, provider);
+            const chosen: PayProvider = allWallet ? 'WALLET' : provider;
+            const o = await billingApi.checkout(
+              workspaceId,
+              { ...body, provider: chosen, useWallet, expectedTotalMinor: quote.totalMinor, expectedSubscriptionVersion: facts?.subscriptionVersion },
+              `${key}:${chosen}:${useWallet ? 'w' : 'x'}`,
+            );
+            await onOrdered(o, chosen);
           } catch (x) {
             setErr((x as Error).message);
             setBusy(false);
@@ -731,15 +827,33 @@ function CheckoutDialog({ b, workspaceId, quote, body, onClose, onOrdered }: { b
           <Field name="GSTIN" value={taxId} onChange={(v) => setTaxId(v.toUpperCase())} hint={gstinOk ? 'Optional. Printed on the invoice.' : 'This does not look like a 15-character GSTIN.'} />
           <Field name="State code" value={state} onChange={setState} hint="Decides CGST and SGST or IGST" placeholder="e.g. 29" />
         </fieldset>
-        {!free && (options.length ? <Choice name="Pay with" value={provider} onChange={(v) => setProvider(v as PayProvider)} options={options} /> : <Notice>No payment method is available yet. Contact support.</Notice>)}
-        <div className="flex items-baseline justify-between rounded-lg bg-muted px-4 py-3 text-sm">
-          <span className="text-muted-foreground">Amount due</span>
-          <span className="font-mono text-lg tabular-nums">{money(quote.totalMinor, quote.currency)}</span>
-        </div>
+        {canWallet && (
+          <Check
+            name={`Use wallet balance (${money(eligible, quote.currency)} usable for modules)`}
+            hint="Only balance that can pay for modules is used; promotional and usage credit stay for usage."
+            checked={useWallet}
+            disabled={factsBusy || busy}
+            onChange={(v) => void toggleWallet(v)}
+          />
+        )}
+        {!free && !allWallet && (options.length ? <Choice name={useWallet ? 'Pay the rest with' : 'Pay with'} value={provider} onChange={(v) => setProvider(v as PayProvider)} options={options} /> : <Notice>No payment method is available yet. Contact support.</Notice>)}
+        <dl className="space-y-1 rounded-lg bg-muted px-4 py-3 text-sm" aria-live="polite">
+          {useWallet && fromWallet > 0 && (
+            <>
+              <div className="flex justify-between"><dt className="text-muted-foreground">Order total</dt><dd className="font-mono tabular-nums">{money(quote.totalMinor, quote.currency)}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted-foreground">From wallet</dt><dd className="font-mono tabular-nums">−{money(fromWallet, quote.currency)}</dd></div>
+            </>
+          )}
+          <div className="flex items-baseline justify-between">
+            <dt className="text-muted-foreground">{allWallet ? 'Still due' : 'Amount due'}</dt>
+            <dd className="font-mono text-lg tabular-nums">{factsBusy ? '…' : money(due, quote.currency)}</dd>
+          </div>
+        </dl>
+        {useWallet && !allWallet && fromWallet > 0 && <p className="text-xs text-muted-foreground">The wallet part is reserved now and taken only when the rest is paid. If the order is cancelled or expires it is given back.</p>}
         {err && <Notice>{err}</Notice>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>Back</Button>
-          <Button type="submit" loading={busy} disabled={!gstinOk || (!free && !options.length)}>{free ? 'Activate' : provider === 'ONLINE' ? 'Pay online' : 'Place order'}</Button>
+          <Button type="submit" loading={busy} disabled={factsBusy || !gstinOk || (!free && !allWallet && !options.length)}>{free ? 'Activate' : allWallet ? 'Pay from wallet' : provider === 'ONLINE' ? 'Pay online' : 'Place order'}</Button>
         </div>
       </form>
     </Modal>
@@ -932,8 +1046,30 @@ function Payments({ b, workspaceId, onPay, onCancel, onError }: { b: ModularOver
               { key: 'd', name: 'Date', render: (o) => dateOnly(o.createdAt) },
               { key: 'f', name: 'For', render: (o) => <>{o.mode ? { NEW: 'New subscription', CHANGE: 'Added modules or seats', RENEW: 'Renewal' }[o.mode as string] : label(o.purpose)}<div className="text-xs text-muted-foreground">{o.provider === 'MANUAL' ? 'UPI / bank transfer' : label(o.provider)}{o.offlineReference && ` · ${o.offlineReference}`}</div></> },
               { key: 'i', name: 'Invoice', render: (o) => invoiceOf(o.id)?.invoiceNumber || '—' },
-              { key: 'a', name: 'Amount', right: true, render: (o) => <span className="tabular-nums">{money(o.amountMinor, o.currency)}</span> },
-              { key: 's', name: 'Status', render: (o) => <><Status value={o.status} />{o.failureMessage && o.status !== 'SUCCEEDED' && <div className="mt-1 max-w-[220px] text-xs text-muted-foreground">{o.failureMessage}</div>}</> },
+              {
+                key: 'a',
+                name: 'Amount',
+                right: true,
+                render: (o) => (
+                  <>
+                    <span className="tabular-nums">{money(o.amountMinor + (o.walletMinor || 0), o.currency)}</span>
+                    {(o.walletMinor || 0) > 0 && <div className="text-xs text-muted-foreground tabular-nums">{money(o.walletMinor || 0, o.currency)} from wallet</div>}
+                  </>
+                ),
+              },
+              {
+                key: 's',
+                name: 'Status',
+                render: (o) =>
+                  o.fulfillmentStatus === 'RECONCILIATION_REQUIRED' ? (
+                    <>
+                      <Status value="UNDER_REVIEW" />
+                      <div className="mt-1 max-w-[240px] text-xs text-muted-foreground">Payment received; the wallet part could not be taken. Support will settle it. Nothing was granted yet.</div>
+                    </>
+                  ) : (
+                    <><Status value={o.status} />{o.failureMessage && o.status !== 'SUCCEEDED' && <div className="mt-1 max-w-[220px] text-xs text-muted-foreground">{o.failureMessage}</div>}</>
+                  ),
+              },
               {
                 key: 'x',
                 name: '',

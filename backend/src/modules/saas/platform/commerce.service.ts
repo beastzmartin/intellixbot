@@ -9,8 +9,8 @@ import { PlanWithEntitlements, SubscriptionsService } from '../core/subscription
 import { WalletsService } from '../core/wallets.service';
 import { AdminContext } from './platform-admin.guard';
 import {
-  AffiliateUpdateDto, AssignPlanDto, CouponDto, ExtendTrialDto, FlagDto, ListQuery, OfflinePaymentDto, OverridesDto,
-  PayoutUpdateDto, PlanDto, UpdatePlanDto, UsageRateDto, WalletAdjustDto, WalletAlertDto,
+  AdjustUserWalletDto, AffiliateUpdateDto, AssignPlanDto, AssignUserPlanDto, CouponDto, ExtendTrialDto, FlagDto, ListQuery,
+  OfflinePaymentDto, OverridesDto, PayoutUpdateDto, PlanDto, UpdatePlanDto, UsageRateDto, WalletAdjustDto, WalletAlertDto,
 } from './platform.dto';
 import { pageOf, paging, range, sortOf } from './util';
 
@@ -213,6 +213,45 @@ export class CommerceService {
     return out;
   }
 
+  private async resolveUserBusinessWorkspace(userId: string, workspaceId?: string): Promise<string> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+    if (!user) throw new NotFoundException('User not found.');
+    if (workspaceId) {
+      const [member, owned] = await Promise.all([
+        this.prisma.workspaceMembership.findFirst({
+          where: { userId, workspaceId, status: 'ACTIVE', workspace: { deletedAt: null, type: { not: 'PERSONAL' } } },
+          select: { workspaceId: true },
+        }),
+        this.prisma.workspace.findFirst({
+          where: { id: workspaceId, ownerId: userId, deletedAt: null, type: { not: 'PERSONAL' } },
+          select: { id: true },
+        }),
+      ]);
+      if (!member && !owned) {
+        throw new BadRequestException({ code: 'USER_NOT_IN_WORKSPACE', message: 'The selected workspace does not belong to this user.' });
+      }
+      return workspaceId;
+    }
+    const owned = await this.prisma.workspace.findMany({
+      where: { ownerId: userId, deletedAt: null, status: { not: 'DELETED' }, type: { not: 'PERSONAL' } },
+      select: { id: true },
+      take: 2,
+    });
+    if (!owned.length) {
+      throw new BadRequestException({
+        code: 'NO_BUSINESS_WORKSPACE',
+        message: 'This user does not own a business workspace yet. Create a business workspace for them first.',
+      });
+    }
+    if (owned.length > 1) {
+      throw new BadRequestException({
+        code: 'WORKSPACE_REQUIRED',
+        message: 'This user owns multiple workspaces. Select a target workspace.',
+      });
+    }
+    return owned[0].id;
+  }
+
   async assignPlan(admin: AdminContext, workspaceId: string, dto: AssignPlanDto) {
     const sub = await this.sub(workspaceId);
     const plan = await this.subscriptions.plan({ id: dto.planId });
@@ -220,11 +259,12 @@ export class CommerceService {
     const ends = dto.endsAt ? new Date(dto.endsAt) : null;
     if (ends && ends <= new Date()) throw new BadRequestException({ code: 'INVALID_DATE', message: 'Choose a date in the future.' });
     if (dto.status === 'TRIAL' && !ends) throw new BadRequestException({ code: 'END_DATE_REQUIRED', message: 'Choose when the trial ends.' });
-    // "Active" without payment is only for plans that cost nothing
-    if (dto.status === 'ACTIVE' && this.subscriptions.isPaid(plan)) {
+    // Direct "Active" assignment of a paid plan without payment requires explicit admin bypass
+    if (dto.status === 'ACTIVE' && this.subscriptions.isPaid(plan) && !dto.bypassPayment) {
       throw new BadRequestException({ code: 'PAYMENT_REQUIRED', message: 'A paid plan becomes active from a payment. Record an offline payment, or grant complimentary access.' });
     }
-    return this.audited(admin, workspaceId, 'subscription.plan.assigned', dto.reason, dto, (tx) =>
+    const auditPayload = { planId: dto.planId, cycle: dto.cycle, seats: dto.seats || 0, status: dto.status, endsAt: dto.endsAt, bypassPayment: Boolean(dto.bypassPayment) };
+    return this.audited(admin, workspaceId, 'subscription.plan.assigned', dto.reason, auditPayload, (tx) =>
       this.subscriptions.applyPlan(
         sub,
         plan,
@@ -232,7 +272,12 @@ export class CommerceService {
           cycle: dto.cycle,
           seats: dto.seats || 0,
           status: dto.status,
-          periodEnd: dto.status === 'COMPLIMENTARY' ? ends : null,
+          periodEnd:
+            dto.status === 'COMPLIMENTARY'
+              ? ends
+              : dto.status === 'ACTIVE'
+                ? ends ?? (this.subscriptions.isPaid(plan) ? undefined : null)
+                : null,
           trialEndsAt: dto.status === 'TRIAL' ? ends : null,
           complimentaryReason: dto.status === 'COMPLIMENTARY' ? dto.reason : null,
           type: dto.status === 'COMPLIMENTARY' ? 'COMPLIMENTARY_GRANTED' : 'PLAN_ASSIGNED',
@@ -241,6 +286,18 @@ export class CommerceService {
         tx,
       ),
     );
+  }
+
+  async assignUserPlan(admin: AdminContext, userId: string, dto: AssignUserPlanDto) {
+    const workspaceId = await this.resolveUserBusinessWorkspace(userId, dto.workspaceId);
+    const updated = await this.assignPlan(admin, workspaceId, dto);
+    return { workspaceId, subscription: updated };
+  }
+
+  async adjustUserWallet(admin: AdminContext, userId: string, dto: AdjustUserWalletDto) {
+    const workspaceId = await this.resolveUserBusinessWorkspace(userId, dto.workspaceId);
+    const result = await this.adjustWallet(admin, workspaceId, dto);
+    return { workspaceId, ...result };
   }
 
   async extendTrial(admin: AdminContext, workspaceId: string, dto: ExtendTrialDto) {
@@ -367,7 +424,16 @@ export class CommerceService {
       this.prisma.coupon.findMany({ where, orderBy: { createdAt: 'desc' }, ...page(q) }),
       this.prisma.coupon.count({ where }),
     ]);
-    return pageOf(rows.map((c) => ({ ...c, planIds: parseJson<string[]>(c.planIds, []), customerIds: parseJson<string[]>(c.customerIds, []) })), total, q);
+    return pageOf(
+      rows.map((c) => ({
+        ...c,
+        planIds: parseJson<string[]>(c.planIds, []),
+        moduleCodes: parseJson<string[]>(c.moduleCodes, []),
+        customerIds: parseJson<string[]>(c.customerIds, []),
+      })),
+      total,
+      q,
+    );
   }
 
   async saveCoupon(admin: AdminContext, dto: CouponDto, id?: string) {
@@ -380,6 +446,7 @@ export class CommerceService {
       startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
       endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
       planIds: dto.planIds?.length ? JSON.stringify(dto.planIds) : null,
+      moduleCodes: dto.moduleCodes?.length ? JSON.stringify(dto.moduleCodes.map((m) => m.toUpperCase())) : null,
       customerIds: dto.customerIds?.length ? JSON.stringify(dto.customerIds) : null,
     };
     try {

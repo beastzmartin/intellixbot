@@ -337,8 +337,9 @@ function CancelDialog({ end, onClose, onConfirm }: { end: string | null; onClose
 
 function WalletTab({ b, workspaceId, onRecharge }: { b: any; workspaceId: string; onRecharge: () => void }) {
   const [rows, setRows] = useState<any[] | null>(null);
-  const [controls, setControls] = useState<Record<'AUTOMATION' | 'NOTIFICATION', any> | null>(null);
-  const [budgets, setBudgets] = useState<Record<'AUTOMATION' | 'NOTIFICATION', string>>({ AUTOMATION: '', NOTIFICATION: '' });
+  // The backend's only spend scope is NOTIFICATION (SPEND_SCOPES); the old Automation Studio scope is gone
+  const [controls, setControls] = useState<Record<'NOTIFICATION', any> | null>(null);
+  const [budgets, setBudgets] = useState<Record<'NOTIFICATION', string>>({ NOTIFICATION: '' });
   const [savingScope, setSavingScope] = useState<string | null>(null);
   const [scopeMsg, setScopeMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -353,7 +354,6 @@ function WalletTab({ b, workspaceId, onRecharge }: { b: any; workspaceId: string
       if (sc) {
         setControls(sc);
         setBudgets({
-          AUTOMATION: sc.AUTOMATION?.monthlyBudgetMinor != null ? String(sc.AUTOMATION.monthlyBudgetMinor / 100) : '',
           NOTIFICATION: sc.NOTIFICATION?.monthlyBudgetMinor != null ? String(sc.NOTIFICATION.monthlyBudgetMinor / 100) : '',
         });
       }
@@ -370,7 +370,7 @@ function WalletTab({ b, workspaceId, onRecharge }: { b: any; workspaceId: string
   const canManageSpend = billingCan(b, 'payments') || Boolean(b?.canManage);
   const of = (k: string) => b.wallets.find((w: any) => w.kind === k);
 
-  const saveSpendScope = async (scope: 'AUTOMATION' | 'NOTIFICATION', pausedOverride?: boolean) => {
+  const saveSpendScope = async (scope: 'NOTIFICATION', pausedOverride?: boolean) => {
     if (!canManageSpend) return;
     setSavingScope(scope);
     setScopeMsg(null);
@@ -387,7 +387,7 @@ function WalletTab({ b, workspaceId, onRecharge }: { b: any; workspaceId: string
         monthlyBudgetMinor: capMinor,
       });
       await loadWallet();
-      setScopeMsg(`${scope === 'AUTOMATION' ? 'Automation Studio' : 'Platform Notification Channels'} spend policy saved.`);
+      setScopeMsg('Notification spending policy saved.');
     } catch (e: any) {
       setErr(e?.message || 'Unable to update spend control.');
     } finally {
@@ -397,14 +397,26 @@ function WalletTab({ b, workspaceId, onRecharge }: { b: any; workspaceId: string
 
   return (
     <>
-      <Panel title="Balances" hint="Promotional credits are used first, then prepaid credits, then money." actions={billingCan(b, 'payments') && b.paymentsAvailable && <Button size="sm" onClick={onRecharge}>Recharge</Button>}>
-        <dl className="grid grid-cols-3 gap-6">{[['CASH', 'Money'], ['PREPAID', 'Prepaid credits'], ['PROMO', 'Promotional credits']].map(([k, n]) => <Stat key={k} name={n} value={of(k) ? money(of(k).balanceMinor, of(k).currency) : '0'} />)}</dl>
+      <Panel
+        title="Balances"
+        hint="Usage (notifications) spends promotional credits first, then prepaid credits, then money. Plans, modules and other purchases can only be paid with money."
+        actions={billingCan(b, 'payments') && b.paymentsAvailable && <Button size="sm" onClick={onRecharge}>Recharge</Button>}
+      >
+        {b.walletSummary && (
+          <dl className="mb-6 grid gap-6 border-b border-border pb-6 sm:grid-cols-4">
+            <Stat name="Total balance" value={money(b.walletSummary.totalMinor, b.walletSummary.currency)} />
+            <Stat name="Reserved" value={money(b.walletSummary.reservedMinor, b.walletSummary.currency)} note={b.walletSummary.reservedForOrdersMinor > 0 ? `${money(b.walletSummary.reservedForOrdersMinor, b.walletSummary.currency)} for unpaid orders` : 'For work in progress'} />
+            <Stat name="Available for usage" value={b.walletSummary.availableForUsageMinor == null ? '—' : money(b.walletSummary.availableForUsageMinor, b.walletSummary.currency)} />
+            <Stat name="Available for purchases" value={b.walletSummary.availableForPurchasesMinor == null ? '—' : money(b.walletSummary.availableForPurchasesMinor, b.walletSummary.currency)} note="Money only" />
+          </dl>
+        )}
+        <dl className="grid grid-cols-3 gap-6">{[['CASH', 'Money'], ['PREPAID', 'Prepaid credits (usage only)'], ['PROMO', 'Promotional credits (usage only)']].map(([k, n]) => <Stat key={k} name={n} value={of(k) ? money(of(k).balanceMinor, of(k).currency) : '0'} />)}</dl>
       </Panel>
 
       {controls && (
         <Panel
-          title="Central Wallet Spend Controls"
-          hint="Configure monthly budget caps or pause chargeable Automation Studio actions and platform-provided notification channels. Workspace-owned SMTP & WhatsApp integrations never incur platform channel charges."
+          title="Spending controls"
+          hint="Set a monthly cap or pause charges for platform-provided notification channels. Your own SMTP and WhatsApp integrations never incur platform channel charges."
         >
           {scopeMsg && (
             <div role="status" aria-live="polite" className="mb-3">
@@ -412,10 +424,10 @@ function WalletTab({ b, workspaceId, onRecharge }: { b: any; workspaceId: string
             </div>
           )}
           <div className="grid gap-4 md:grid-cols-2">
-            {(['AUTOMATION', 'NOTIFICATION'] as const).map((scope) => {
+            {(['NOTIFICATION'] as const).map((scope) => {
               const s = controls[scope];
               if (!s) return null;
-              const title = scope === 'AUTOMATION' ? 'Automation Executions (Attendance & Rules)' : 'Platform Notification Channels (Email / Push / WhatsApp)';
+              const title = 'Platform notification channels (email, push, WhatsApp)';
               return (
                 <section key={scope} className="rounded-xl border border-border p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">

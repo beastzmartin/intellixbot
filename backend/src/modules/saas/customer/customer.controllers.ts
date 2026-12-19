@@ -1,8 +1,9 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiExcludeEndpoint, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiExcludeEndpoint, ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { PaymentChoiceDto } from '../modular/modular.controllers';
 import type { User } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -19,13 +20,15 @@ import { applySafeDownloadHeaders } from '../../integrations/file-security.util'
 const trim = () => Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
 type Cycle = 'MONTHLY' | 'QUARTERLY' | 'YEARLY';
 
-class PlanChoiceDto {
+class PlanChoiceDto extends PaymentChoiceDto {
+  @ApiPropertyOptional({ enum: ['ONLINE', 'WALLET'] }) @IsOptional() @IsIn(['ONLINE', 'WALLET']) provider?: 'ONLINE' | 'WALLET';
   @IsUUID() planId!: string;
   @IsIn(['MONTHLY', 'QUARTERLY', 'YEARLY']) cycle!: Cycle;
   @IsOptional() @IsInt() @Min(0) @Max(100000) seats?: number;
   @IsOptional() @IsString() @MaxLength(30) coupon?: string;
 }
-class SeatsDto {
+class SeatsDto extends PaymentChoiceDto {
+  @ApiPropertyOptional({ enum: ['ONLINE', 'WALLET'] }) @IsOptional() @IsIn(['ONLINE', 'WALLET']) provider?: 'ONLINE' | 'WALLET';
   @IsInt() @Min(1) @Max(100000) seats!: number;
 }
 class KeepSeatsDto {
@@ -100,7 +103,7 @@ export class BillingController {
   @Post('checkout') @Throttle({ default: { ttl: 60000, limit: 20 } })
   checkout(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: PlanChoiceDto, @Headers('idempotency-key') k?: string) { return this.portal.checkout(u, w, d, k); }
   @Post('seats/quote') @HttpCode(200) seatQuote(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: SeatsDto) { return this.portal.seatQuote(u, w, d.seats); }
-  @Post('seats/checkout') seatCheckout(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: SeatsDto, @Headers('idempotency-key') k?: string) { return this.portal.seatCheckout(u, w, d.seats, k); }
+  @Post('seats/checkout') seatCheckout(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: SeatsDto, @Headers('idempotency-key') k?: string) { return this.portal.seatCheckout(u, w, d.seats, k, d); }
   @Post('seats/reduce') reduce(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: KeepSeatsDto) { return this.portal.reduceSeats(u, w, d.seats); }
   @Post('wallet/checkout') recharge(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: RechargeDto, @Headers('idempotency-key') k?: string) { return this.portal.recharge(u, w, d.amountMinor, k); }
   @Post('change') change(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: PlanChoiceDto) { return this.portal.change(u, w, d); }

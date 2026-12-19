@@ -399,7 +399,7 @@ describe('Part 6 — Advanced RBAC, Role Sync, Client Context & Navigation Secur
       expect(await (svc as any).computeExternalClientOnly('ext-1', 'EXTERNAL_CLIENT')).toBe(false);
     });
 
-    it('returns empty permission matrix for SUSPENDED workspaces', async () => {
+    it('returns an empty matrix for SUSPENDED workspaces except the owner\'s billing access (DEC-496)', async () => {
       const prisma: any = {
         workspace: {
           findUnique: jest.fn().mockResolvedValue({
@@ -415,7 +415,11 @@ describe('Part 6 — Advanced RBAC, Role Sync, Client Context & Navigation Secur
       const matrix = await authz.resolveEffectivePermissionMatrix('owner-1', 'ws-susp');
       expect(matrix.workspaceStatus).toBe('SUSPENDED');
       expect(matrix.isOwner).toBe(false);
-      expect(matrix.permissions).toEqual({});
+      // The owner can still see and pay the bill, nothing else
+      expect(Object.keys(matrix.permissions).sort()).toEqual(['billing.manage', 'billing.view', 'settings.security', 'workspace.read']);
+      expect(Object.values(matrix.permissions).every((p: any) => p.granted && p.source === 'OWNER')).toBe(true);
+      const other = await new AuthorizationService(prisma).resolveEffectivePermissionMatrix('member-1', 'ws-susp');
+      expect(other.permissions).toEqual({});
     });
   });
 

@@ -1,4 +1,55 @@
+# AI Agent Handoff Brief — 2026-12-19 (Super Admin Billing Console)
+
+- **State**: uncommitted, on top of the unified commerce + checkout work (same branch). Not deployed.
+- **Read first**: `docs/billing/unified-commerce/11_BILLING_CONSOLE.md`.
+- **Key files**: backend `saas/platform/billing-console.service.ts`, `saas/modular/modular.controllers.ts` (console endpoints), `saas/modular/billing-analytics.service.ts` (revenue fix), `saas/commerce/entitlement-resolver.ts` (trial rule); web `components/admin/pages/billing-console.tsx`, `lib/admin/{billing-console,navigation}.ts`, `app/super-admin/[[...section]]/page.tsx`, `components/admin/pages/workspace-drawer.tsx`; tests `backend/test/e2e/billing-console-postgres.e2e-spec.ts`, `web-frontend/tests/unit/billing-console.test.ts`.
+
+# AI Agent Handoff Brief — 2026-12-19 (Unified Checkout, Master Prompt 02/02 — partial)
+
+- **State**: uncommitted on top of Phase 01 (same branch, mixed with other sessions' Stage 03/Android work). Not deployed.
+- **Read first**: `docs/billing/unified-commerce/10_PHASE_02_REPORT.md` (what is done and not), then `09_CHECKOUT_AND_PAYMENTS.md`.
+- **Key files**: `backend/src/modules/saas/billing/{checkout.service,billing.service,coupons.service}.ts`, `core/{wallet-ledger.engine,central-wallet.service}.ts`, `commerce/wallet-policy.ts`, `modular/{modular-billing,modular-portal,modular.controllers}.ts`, `customer/{portal.service,customer.controllers}.ts`; web `components/billing/ModularBilling.tsx`, `app/billing/page.tsx`, `lib/api/billing.api.ts`; test `backend/test/e2e/unified-checkout-postgres.e2e-spec.ts`.
+- **Next**: Super Admin Billing Console; owner decisions on AI-on-wallet and revenue metrics.
+
+# AI Agent Handoff Brief — 2026-12-19 (Unified Commerce Phase 01, Master Prompt 01/02)
+
+- **State**: uncommitted on `fix/bugs-and-misc-improvements`, mixed with other sessions' uncommitted Stage 03 (task resources) and Android EAS files — commit Phase 01 separately. Nothing deployed; every workspace stays on the LEGACY engine until switched with `npm run commerce:migrate`.
+- **Read first**: `docs/billing/unified-commerce/README.md`, then `08_PHASE_02_HANDOFF.md`. DEC-491..496.
+- **Key files**: `backend/src/modules/saas/commerce/*`, `saas/core/{unified-entitlements.service,wallet-ledger.engine}.ts`, hooks in `core/{entitlements,subscriptions,wallets}.service.ts`, `modular/{modular-subscription,modular-admin,modular-billing}.service.ts`, `rbac/services/authorization.service.ts`, `ai/management/ai-billing.service.ts`, `src/scripts/commerce-migrate.ts`.
+- **Tests**: PG suites need a `*_test` DB (`TEST_DATABASE_URL`) and ts-jest diagnostics off with 4 GB heap; on this 8 GB Mac run Jest in band (parallel workers get killed by the OS).
+- **Next**: owner review → live-copy rehearsal (needs approval) → Master Prompt 02.
+
+# AI Agent Handoff Brief — 2026-12-19 (Modular Billing Fixes, Coupon Modules & Super Admin User Wallet/Plan Controls)
+
+- **State**: Uncommitted changes in `backend/` and `web-frontend/` on top of working tree (other uncommitted sessions exist for Stage 03 task resources and Android EAS Gradle files — review `git status` before committing). No Prisma migration added; existing VPS DB data untouched; `AGENTS.md` §1.4 OTP provider remains `STATUS: BLOCKED`.
+- **Key Fixes & Features**:
+  - Fixed modular subscription item wipe when adding a module (`modular-billing.service.ts`, `modular-subscription.service.ts`, `ModularBilling.tsx`).
+  - Fixed ₹0 `totalMinor === 0` modular/allowance checkout (`billing.service.ts:311`).
+  - Wired `Coupon.moduleCodes` into `CouponDto`, `CommerceService`, and `CouponEditor` (`commerce.tsx`).
+  - Enabled Super Admin user wallet credits & any-plan direct assignment (`POST /platform/users/:id/wallet/adjust`, `POST /platform/users/:id/subscription/assign`, `AssignPlanDto.bypassPayment`, enriched `GET /platform/users/:id`, and shared `UserDrawer` / `WorkspaceDrawer` / `WalletsPage` controls).
+- **Verified**: Backend `nest build` 0, unit specs `28/28`, PG16 E2E `modular-billing` `32/32`, `billing-permissions-postgres` `6/6`, `wallet-holds-postgres` `3/3`, `saas-platform` `48/57` (`9` pre-existing `P8REL-PREEXISTING-SAAS-SUSPENSION-E2E` failures); Web `typecheck` 0, `npm test` `394/394`, `Next.js 16.5.1` build OK.
+- **Next**: User plans to use the delivered billing audit & All-in-One Billing architecture blueprint to draft a Master Prompt for consolidating the 5 parallel billing subsystems (`PLAN`, `MODULAR`, `PlatformAllowanceGrant`, `Wallet`, `AiCreditAccount`). Keep `AGENTS.md` §4 deploy order when shipping (backend first with `deploy-backend.sh`, then `web-frontend/` mirror).
+
+# AI Agent Handoff Brief — 2026-12-19 (Android EAS APK Build for Production Backend)
+
+- **EAS Build**: `85b656c3-a61d-42d3-9125-7ff73991f73f` (`preview`, Android APK, `FINISHED` in `678.9s`) pointing to `https://backend.intellix.bot` / `wss://backend.intellix.bot`.
+  - **Build page**: `https://expo.dev/accounts/beasttech/projects/intellixbot-mobile/builds/85b656c3-a61d-42d3-9125-7ff73991f73f`
+  - **APK artifact**: `https://expo.dev/artifacts/eas/V-31MWlP_WUB4LhtiypiHeeRovPDeHmaT_vk8kjRrWw.apk`
+- **Mobile fixes made (uncommitted)**:
+  - `mobile-frontend/android/app/build.gradle`: added `hasEasSigning` check (`eas-build-inject-android-credentials.gradle` + `credentials.json`) so EAS `assembleRelease` passes while local unsigned release builds still fail closed.
+  - `mobile-frontend/android/gradle.properties`: added `expo.sqlite.useSQLCipher=true` so SQLCipher builds on Android under EAS `GENERIC` workflow.
+- **Note**: Run EAS builds from `mobile-frontend/` with `EAS_NO_VCS=1 EAS_PROJECT_ROOT="/Users/muzammil/Documents/Task Management System /mobile-frontend"` because `eas-cli` `.trim()` strips the workspace folder's trailing space from `git rev-parse --show-toplevel`.
+- **Verified**: `tsc --noEmit` (`0`), `eslint` (`0` errors), `check:permissions-drift` (`372`), `check:api-drift` (OK), `expo export --platform android` (`3412` modules), Jest `part5-mobile-auth-security` + `mobile-production-readiness` (`33/33` PASS post-Gradle edit), live `https://backend.intellix.bot/api/v1/health/ready` (`200`), EAS `assembleRelease` (`FINISHED`).
+
 # AI Agent Handoff Brief — 2026-12-19 (Release: everything pushed and deployed)
+
+# AI Agent Handoff Brief — 2026-12-19 (Master Prompt 03 Stage 03 — task resources)
+
+- **State**: on top of the live 2026-12-19 release; Stage 03 is **uncommitted**. New migration `20270207000000_task_resources` (additive; rollback file only before data exists).
+- **Read first**: `docs/product/connected-operations/03_STAGE03_TASK_RESOURCES.md`, then `16_HANDOFF_AND_TRACKER.md` for the remaining Prompt 03 list.
+- **Key files**: `backend/src/modules/resources/task-links/{task-access.util.ts,task-record-links.service.ts}`, `backend/src/modules/inventory/requirements/{kit-lines.ts,service-recipes.service.ts,task-requirements.service.ts}`, `backend/src/modules/inventory/controllers/task-requirements.controller.ts`, `web-frontend/src/components/tasks/TaskResourcesPanel.tsx`, `web-frontend/src/app/inventory/kits/page.tsx`.
+- **Tests**: run the PG suite alone with ts-jest diagnostics off and a 4 GB heap (see the doc); another Claude session was using the same checkout for billing work on 2026-12-19 — check `git status` before committing and do not mix their billing files into this change.
+- **Next**: Stage 06 project plans/budgets, then procurement; serial tracking unblocks assets.
 
 - **Code**: `origin/main` == `origin/fix/bugs-and-misc-improvements` == `78f4b51` (includes the old live release branch `release/backend-2026-12-14` d13dc00 via merge 4c9d6c4).
 - **Backend live**: `37d36c4` (DEPLOYED_COMMIT on the VPS). 13 migrations applied (20270125000000..20270206000000; rehearsed first on a copy of the live DB, all OK). Pre-deploy backup `/opt/intellixbot/backups/pre-deploy-20261218T211739Z.sql.gz`. Previous image kept as `intellix-backend:rollback`.

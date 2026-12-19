@@ -1,5 +1,52 @@
 # Active Task Specification
 
+## Completed (2026-12-19): Super Admin Billing Console (Master Prompt 02 §18–21)
+
+- **Status**: built and verified; **uncommitted, not deployed**. Doc `docs/billing/unified-commerce/11_BILLING_CONSOLE.md`, DEC-498.
+- **Delivered**: Billing Console menu group + section bar (all old URLs kept); Overview with defined metrics; Reconciliation & audit page; workspace drawer "Plan, modules & wallet" with step-up, reason-required quick actions; Revenue analytics fix (top-ups excluded); resolver fix for ended unpaid module trials.
+- **Verified**: `billing-console-postgres` 5/5 plus all billing suites; web nav test 4/4; signed-in Super Admin walkthrough on the dev-DB copy (overview, validation run with step-up, complimentary module grant from the drawer).
+
+## (2026-12-19): Unified Checkout — Master Prompt 02/02 (partial, uncommitted)
+
+- **Status**: partially implemented; **uncommitted, not deployed**. Report `docs/billing/unified-commerce/10_PHASE_02_REPORT.md`, API/state machine `09_CHECKOUT_AND_PAYMENTS.md`, DEC-497. New migration `20270209000000_unified_checkout` (additive).
+- **Delivered**: `CheckoutService` + wallet-only and split payments with reservations, release on fail/cancel/expire, late-success reconciliation and admin retry; transaction-safe coupon reservation; customer `/billing` in three primary tabs with wallet checkout and server-derived wallet figures; Part 6 test aligned to DEC-496.
+- **Verified**: see the final regression line in the report; signed-in browser walkthrough on a dev-DB copy (split order placed: ₹2,756.40 due + ₹250 reserved; cancel released it).
+- **Not done**: Super Admin console, AI/notification wallet integration and spend controls for AI, mixed carts, split refunds, mobile screens, live rehearsal.
+
+## Completed (2026-12-19): Unified Commerce Phase 01 — Master Prompt 01/02
+
+- **Status**: implemented and verified on PostgreSQL 16; **uncommitted, not pushed, not deployed**. No workspace is on the UNIFIED engine anywhere. Migration `20270208000000_unified_commerce_foundation` (additive, after Stage 03's `20270207000000`). OTP provider docs remain `STATUS: BLOCKED`.
+- **Delivered**: per-workspace entitlement engine + base plan/module coexistence (DEC-491); delta-intent `SubscriptionCompositionService` with idempotency and append-only grant history (DEC-492); `WalletLedgerEngine` with bucket eligibility, idempotent spends and explicit delegations (DEC-493); catalog contract with `price_configured` (DEC-494); exact AI invoice settlement (DEC-495); suspended-owner billing access fix (DEC-496); `npm run commerce:migrate -- backfill|validate|switch|rollback`; docs `docs/billing/unified-commerce/` (8 documents).
+- **Verified**: backend `tsc -p tsconfig.build.json` 0; ESLint 0 on new files; unit `unified-commerce.spec.ts` 23/23, full unit tree in band 1508/1509 (the 1 failure is the open suspended-owner policy conflict, UC-SUSPENDED-OWNER-POLICY-CONFLICT); PG16 `unified-commerce-postgres` 29/29 (3 runs), `modular-billing` 32/32, `billing-permissions-postgres` 6/6, `wallet-holds-postgres` 3/3, `saas-platform` 57/57 (was 48/57); rehearsal on a copy of the local dev DB: backfill 4, validate 4/4 parity 0 errors, switch 4, rollback 1.
+- **Not done (blockers in `08_PHASE_02_HANDOFF.md`)**: live-DB rehearsal (owner go-ahead), composed renewal invoice, plan checkout alongside modules, per-source access mode, balance transfers (product decision), HTTP/admin UI (Phase 02).
+
+## Completed (2026-12-19): Modular Billing Preservation, Zero-Total Checkout, Coupon Modules & Super Admin User Wallet/Plan Controls
+
+- **Status**: Fixed, audited, and verified across backend unit + PG16 E2E + Next.js 16 Web frontend; **uncommitted, not pushed, not deployed** (no DB schema migration added; `AGENTS.md` §1.4 OTP provider docs remain `STATUS: BLOCKED`; `mobile-frontend/` untouched).
+- **Delivered**:
+  - **Modular module-overwrite fixes**: `backend/src/modules/saas/modular/modular-billing.service.ts` (`running()` includes `COMPLIMENTARY` + `currentPeriodEnd > now`, `openEndedOwned` pricing protection, deferred `SCHEDULED_REMOVAL` check), `backend/src/modules/saas/modular/modular-subscription.service.ts` (`apply()` preserves existing live `ACTIVE`/`COMPLIMENTARY` items and upgrades paid `COMPLIMENTARY` `CHANGE` fulfillments to `ACTIVE`), and `web-frontend/src/components/billing/ModularBilling.tsx` (`Marketplace` locks `ACTIVE`/`COMPLIMENTARY` owned items, syncs `picked`/`cycle` via `useEffect`, warns on unchecked unlocked items).
+  - **Zero-total checkout fix**: `backend/src/modules/saas/billing/billing.service.ts` accepts `MODULAR` and `ALLOWANCE` alongside `SUBSCRIPTION` when `intent.totalMinor === 0`.
+  - **Coupon `moduleCodes` wiring**: `backend/src/modules/saas/platform/platform.dto.ts` (`CouponDto.moduleCodes`), `backend/src/modules/saas/platform/commerce.service.ts` (`couponList`/`saveCoupon`), and `web-frontend/src/components/admin/pages/commerce.tsx` (`CouponEditor`).
+  - **User-level Wallet Credit & Any-Plan Assignment**: `AssignPlanDto.bypassPayment`, `AssignUserPlanDto`, `AdjustUserWalletDto` (`platform.dto.ts`), `CommerceService.{assignPlan,assignUserPlan,adjustUserWallet,resolveUserBusinessWorkspace}`, `PlatformAdminController` (`POST /platform/users/:id/subscription/assign`, `POST /platform/users/:id/wallet/adjust`), `PlatformDirectoryService.user()` workspace subscription + wallet enrichment, and shared Web Super Admin dialogs across `accounts.tsx`, `workspace-drawer.tsx`, and `commerce.tsx`.
+  - **Tests**: `backend/test/unit/billing-preservation.spec.ts`, updated `backend/test/e2e/modular-billing.e2e-spec.ts` (5-module seed check + 3 new end-to-end tests).
+- **Verified**: Backend `npm run build` 0 errors; `4` unit suites (`28/28` PASS); PG16 E2E `modular-billing` (`32/32`), `billing-permissions-postgres` (`6/6`), `wallet-holds-postgres` (`3/3`), `saas-platform` (`48/57`, `9` pre-existing suspension cascade failures); Web `typecheck` 0 errors, `npm test` (`394/394` PASS across `87` suites), and `npm run build` (`Next.js 16.5.1`) OK.
+
+## Completed (2026-12-19): Android EAS APK Build (Production Backend)
+
+- **Status**: EAS `preview` Android APK build succeeded (`FINISHED`) using updated `mobile-frontend/` code (`Mobile Parts 1–16` + `372` permission keys) pointing to `https://backend.intellix.bot` / `wss://backend.intellix.bot`; Gradle signing/SQLCipher fixes in `mobile-frontend/android/` remain **uncommitted**.
+- **Delivered**:
+  - Updated `mobile-frontend/android/app/build.gradle` to accept EAS-injected `eas-build-inject-android-credentials.gradle` + `credentials.json` while keeping local release builds fail-closed without debug keystore fallback.
+  - Added `expo.sqlite.useSQLCipher=true` to `mobile-frontend/android/gradle.properties` so Android `expo-sqlite` compiles SQLCipher encryption (matching `app.json` and DEC-437).
+  - Built Android APK on Expo EAS: build `85b656c3-a61d-42d3-9125-7ff73991f73f` (`https://expo.dev/accounts/beasttech/projects/intellixbot-mobile/builds/85b656c3-a61d-42d3-9125-7ff73991f73f`), APK download `https://expo.dev/artifacts/eas/V-31MWlP_WUB4LhtiypiHeeRovPDeHmaT_vk8kjRrWw.apk`.
+- **Verified**: `tsc --noEmit` (`0`), `eslint` (`0` errors), `check:permissions-drift` (`372` keys OK), `check:api-drift` (OK), `expo export --platform android` (`3412` modules), Jest `part5-mobile-auth-security` + `mobile-production-readiness` (`33/33` PASS post-Gradle edit), live `https://backend.intellix.bot/api/v1/health/ready` (`200`), and full EAS cloud Gradle `:app:assembleRelease` (`FINISHED`).
+
+## Completed (2026-12-19): Master Prompt 03 Stage 03 — Records on Tasks, Task Material Requirements, Service Kits
+
+- **Status**: implemented and tested; **uncommitted, not pushed, not deployed**. Spec/API/tests: `docs/product/connected-operations/03_STAGE03_TASK_RESOURCES.md`; tracker `16_HANDOFF_AND_TRACKER.md`; DEC-480..484.
+- **Delivered**: task ↔ record links (snapshot, primary, soft unlink, record timeline honouring task visibility); revisioned task material requirements (fulfilled floor, progress, availability, readiness, cost estimates for cost readers, draft request for the remainder); versioned immutable service kits (apply with merge and multiplier); web Resources panel, record card, Service kits page.
+- **Verified**: backend tsc 0; `test/e2e/task-resources-postgres.e2e-spec.ts` 11/11 on PG (`task_management_resources_test`); web typecheck 0; mobile permission drift OK; signed-in browser walkthrough of the task Resources panel, request-what-is-left, kits page and record card (all API calls 200).
+- **Not done**: Prompt 03 Stages 06–13 (projects/budgets, assets, custody, maintenance, procurement, invoice matching).
+
 ## Completed (2026-12-18): Part 10 — Complete Missing & Disconnected Web Features
 
 - **Status**: completed in source and verified across Web (`typecheck`, `part10-missing-features.test.ts`, full `npm test`, `npm run build`) and Backend (`tsc`, unit/integration, and 8 PG16 HTTP E2E suites); **uncommitted, not pushed, not deployed** (no DB migration added; preserves Parts 1–8, Mobile Parts 1–16, Master Prompts 01–05; keeps `AGENTS.md` §1.4 OTP vendor docs `STATUS: BLOCKED`).

@@ -1,4 +1,48 @@
+## Unified Checkout Phase 02 (2026-12-19)
+
+- **UC2-ADMIN-CONSOLE — RESOLVED** by DEC-498 (doc 11).
+- **REVENUE-COUNTED-TOPUPS — RESOLVED** by DEC-498: Revenue analytics no longer count wallet top-ups.
+- **RESOLVER-TRIAL-CAP-LIFT — RESOLVED** by DEC-498: an unpaid ended module trial keeps its member cap.
+- **UC3-MOBILE-ADMIN (OPEN)**: no native Super Admin billing surface; web only.
+- **UC2-AI-ON-WALLET (BLOCKED: owner decision)**: AI usage stays on its own USD-nano ledger; moving it onto wallet holds changes AI billing semantics.
+- **UC2-SPLIT-REFUND (OPEN)**: refunds cover the external part of a split order only.
+- **UC2-MIXED-CART (OPEN)**: orders are single-purpose.
+- **UC2-CANCEL-TEXT (pre-existing)**: cancelled manual order shows "Cancelled by customer <user id>".
+- **UC2-OPENAPI (OPEN)**: run `npm run openapi:export` when committing (new optional checkout fields).
+- **COUPON-EXHAUSTED-HONOURED — RESOLVED** by DEC-497 (reservation at order creation).
+- **UC-SUSPENDED-OWNER-POLICY-CONFLICT — RESOLVED**: Part 6 test updated to DEC-496.
+
+## Unified Commerce Phase 01 (2026-12-19)
+
+- **UC-COMPOSED-RENEWAL (OPEN)**: workspaces with a base plan + paid modules have no combined renewal invoice yet; OWN-anchored paid modules lapse 7 days after `ends_at` unless renewed. Only possible on UNIFIED workspaces (none switched). VALIDATE reports `COMPOSED_RENEWAL_PENDING`. Phase 02.
+- **UC-PLAN-CHECKOUT-WITH-MODULES (OPEN)**: `billing.service.ts quote` still refuses plan checkout while modules run (`MODULAR_SUBSCRIPTION_ACTIVE`); admin assignment works. Phase 02 checkout redesign.
+- **UC-ACCESS-MODE-WORKSPACE-WIDE (OPEN)**: expiry makes the whole workspace READ_ONLY; per-source access mode needs authorization changes (Phase 02).
+- **UC-LIVE-REHEARSAL (BLOCKED: owner go-ahead)**: backfill/validate/switch rehearsed only on a copy of the local dev DB (4 workspaces, no money rows). A live-DB copy rehearsal needs the owner's approval to take a dump.
+- **UC-TRANSFERS (BLOCKED: product decision)**: cross-workspace balance transfers not implemented (refundability/tax of moved cash undecided). Delegated spending is implemented.
+- **P8REL-PREEXISTING-SAAS-SUSPENSION-E2E — RESOLVED** by DEC-496: `saas-platform.e2e-spec.ts` 57/57.
+- **UC-SUSPENDED-OWNER-POLICY-CONFLICT (OPEN, owner decision)**: `test/unit/part6-rbac-navigation-security.spec.ts` expects an empty permission matrix for a SUSPENDED workspace (owner included) and now fails; `saas-platform` E2E expects the owner can still see billing. Both came from 8aa61e3. Keep DEC-496 and update the Part 6 test, or revert DEC-496 and the 9 E2E failures return.
+- **AI-USAGE-INVOICE-FLOAT-CEIL — RESOLVED** by DEC-495.
+
+## Billing Audit & Preservation Fixes (2026-12-19)
+
+- **BILLING-MULTI-ENGINE-COMPLEXITY**: Platform still spans 5 parallel monetization models (`WorkspaceSubscription` `PLAN` vs `MODULAR` mutually exclusive, `PlatformAllowanceGrant`, INR `Wallet`/`WalletTransaction` with `SPEND_SCOPES = ['NOTIFICATION']` vs legacy `AUTOMATION` references in `web-frontend/src/app/billing/page.tsx:340`, and USD-nanos `AiCreditAccount`/`AiBillingRequest`/`AiAddonOrder`). Workspace `Wallet` funds cannot yet pay subscription/module/AI invoices directly, and user wallets do not exist outside business workspaces. Deferred for an upcoming "All-in-One Billing" consolidation sprint.
+- **BILLING-PLAN-CATALOG-UNPRICED-DEFAULTS**: `SaasSeedService` seeds `STARTER`, `PROFESSIONAL`, `BUSINESS`, `ENTERPRISE` as `DRAFT` with `null` prices and seeds 5 `BillingModule` rows as `DRAFT` with `0` prices until configured in Super Admin.
+- **BILLING-MODULAR-E2E-SEED-RESOLVED**: Updated stale 3-module assertion in `backend/test/e2e/modular-billing.e2e-spec.ts:184` to match the 5 seeded modules (`TASK_MANAGEMENT`, `ATTENDANCE_MANAGEMENT`, `HRMS`, `RECORDS_CORE`, `INVENTORY_MASTER`); full suite now passes (`32/32`).
+
+## Android EAS Build (2026-12-19)
+
+- **EAS-NO-VCS-TRAILING-SPACE**: `eas-cli` (`GitClient.getRootPathAsync`) runs `.trim()` on `git rev-parse --show-toplevel`, which strips the trailing space from `/Users/muzammil/Documents/Task Management System ` and caused build `3866a0c2` to archive the wrong sibling folder. Workaround: run from `mobile-frontend/` with `EAS_NO_VCS=1 EAS_PROJECT_ROOT="/Users/muzammil/Documents/Task Management System /mobile-frontend"`.
+- **EAS-APK-RUNTIME-STILL-DEVICE-UNTESTED**: The `preview` APK (`85b656c3`) compiled and signed cleanly on EAS with `expo.sqlite.useSQLCipher=true`, `AtmpNativePackage` Kotlin modules, and `https://backend.intellix.bot`, but still requires on-device QA (camera/QR, SQLCipher `PRAGMA cipher_version`, Google Sign-In/FCM once Firebase & OAuth client IDs are configured).
+
 ## Release 2026-12-19
+
+## Master Prompt 03 Stage 03 (2026-12-19)
+
+- **P03S3-NO-ASSET-LINKS**: tasks cannot link assets yet; assets wait for serial tracking (Prompt 02 gap). Kit TOOL lines are planning notes only.
+- **P03S3-RECIPE-APPLICABILITY**: kit "applies to" is free text; no structured filtering by task type, asset category or project type.
+- **P03S3-REQUEST-RACE**: two "Request what is left" clicks with different idempotency keys can draft two requests for the same remainder (planning only; both still need submission/approval). The panel uses one key per dialog.
+- **P03S3-TIMELINE-COST**: the record timeline checks task visibility one task at a time (bounded to 100 links); a set-based visibility query would be needed for records with very large histories.
+- **P03S3-CONCURRENT-SESSION**: another session was editing SaaS billing files in the same checkout on 2026-12-19; only `saas/core/catalog.ts` is shared (two added lines from this stage).
 
 - **REL-RESOLVED-DEPLOY-STDIN**: `deploy-backend.sh` could report success without replacing the container (compose run read the ssh-fed script). Fixed in 78f4b51.
 - **REL-DOCKER-MEMORY**: backend image build needs < 3 GB only because declaration files are skipped; if the codebase grows further, build on a bigger machine or ship a prebuilt image.

@@ -10,6 +10,8 @@ import { PlatformAuditService, PlatformActor, SYSTEM_ACTOR } from '../core/platf
 import { PlatformSettingsService } from '../core/platform-settings.service';
 import { ChangeSource, PlanWithEntitlements, SubscriptionsService } from '../core/subscriptions.service';
 import { WalletsService } from '../core/wallets.service';
+import { WalletLedgerEngine } from '../core/wallet-ledger.engine';
+import { SpendCategory } from '../commerce/commerce.constants';
 import { AffiliatesService } from './affiliates.service';
 import { CouponsService } from './coupons.service';
 import { GatewayEvent, PaymentGateway, ProviderKey, RazorpayGateway, StripeGateway } from './gateways';
@@ -43,6 +45,9 @@ export interface Intent {
   addSeats?: number;
   mode?: 'NEW' | 'RENEW' | 'UPGRADE';
   walletMinor?: number;
+  /** Unified checkout (DEC-497): part of the total paid from the wallet; decided by the server, never the client. */
+  walletPayMinor?: number;
+  walletCategory?: SpendCategory;
   lines: QuoteLine[];
   subtotalMinor: number;
   discountMinor: number;
@@ -60,6 +65,10 @@ interface PurchaseRequest {
 }
 
 const OPEN = ['CREATED', 'PENDING'];
+/** Part of an order paid from the wallet (server-decided, DEC-497). */
+export const walletPartOf = (i: Pick<Intent, 'walletPayMinor' | 'totalMinor'>) => Math.max(0, Math.min(i.walletPayMinor || 0, i.totalMinor));
+/** What is still owed through a gateway or a manual payment. */
+export const payableOf = (i: Pick<Intent, 'walletPayMinor' | 'totalMinor'>) => i.totalMinor - walletPartOf(i);
 /** Manual orders that were closed without payment can never be fulfilled afterwards. */
 const CLOSED_MANUAL = ['CANCELLED', 'EXPIRED', 'FAILED'];
 const fmt = (minor: number, currency: string) => `${currency} ${(minor / 100).toFixed(2)}`;
@@ -84,6 +93,7 @@ export class BillingService {
     stripe: StripeGateway,
     private readonly modular: ModularSubscriptionService,
     @Optional() private readonly allowances?: AllowancesService,
+    @Optional() private readonly ledger?: WalletLedgerEngine,
   ) {
     this.gateways = { RAZORPAY: razorpay, STRIPE: stripe };
   }
@@ -307,8 +317,9 @@ export class BillingService {
       const seen = await this.prisma.payment.findUnique({ where: { idempotencyKey: key } });
       if (seen) return this.checkoutView(seen);
     }
+    if (intent.totalMinor > 0 && payableOf(intent) === 0) return this.payFromWallet(userId, workspaceId, intent, key);
     if (intent.totalMinor === 0) {
-      if (intent.purpose !== 'SUBSCRIPTION') {
+      if (!['SUBSCRIPTION', 'MODULAR', 'ALLOWANCE'].includes(intent.purpose)) {
         throw new BadRequestException({ code: 'NOTHING_TO_PAY', message: 'There is nothing to pay.' });
       }
       const p = await this.createPayment(userId, workspaceId, sub, intent, 'OFFLINE', key);
@@ -322,7 +333,12 @@ export class BillingService {
         message: 'Online payment is not available yet. Contact support to pay by bank transfer.',
       });
     }
-    const p = await this.createPayment(userId, workspaceId, sub, intent, gateway.key, key);
+    // The wallet part is reserved before the customer is sent to pay the rest
+    const p = await this.prisma.$transaction(async (tx) => {
+      const created = await this.createPayment(userId, workspaceId, sub, intent, gateway.key, key, {}, tx);
+      if (created.walletMinor > 0) await this.ledger!.reserveOrder(tx, created);
+      return created;
+    });
     try {
       const web = this.notices.webUrl('/billing');
       const o = await gateway.createCheckout(p, {
@@ -333,9 +349,12 @@ export class BillingService {
         await this.prisma.payment.update({ where: { id: p.id }, data: { ...o, status: 'PENDING' } }),
       );
     } catch (err) {
-      await this.prisma.payment.update({
-        where: { id: p.id },
-        data: { status: 'FAILED', failureCode: 'PROVIDER_ERROR', failureMessage: (err as Error).message.slice(0, 200), idempotencyKey: null },
+      await this.prisma.$transaction(async (tx) => {
+        await tx.payment.update({
+          where: { id: p.id },
+          data: { status: 'FAILED', failureCode: 'PROVIDER_ERROR', failureMessage: (err as Error).message.slice(0, 200), idempotencyKey: null },
+        });
+        await this.ledger?.releaseOrder(tx, p.id);
       });
       throw err;
     }
@@ -349,14 +368,22 @@ export class BillingService {
     provider: string,
     idempotencyKey: string | null,
     extra: Partial<Prisma.PaymentUncheckedCreateInput> = {},
+    tx?: Tx,
   ): Promise<Payment> {
-    return this.prisma.payment.create({
+    const walletMinor = walletPartOf(intent);
+    if (walletMinor > 0 && !this.ledger) throw new ServiceUnavailableException({ code: 'WALLET_UNAVAILABLE', message: 'Wallet payments are not available.' });
+    const create = async (db: Tx) => {
+      // A coupon is reserved by the order that uses it, so concurrent checkouts can never pass its limits
+      if (intent.couponId && sub.customerId) await this.coupons.reserve(db, intent.couponId, sub.customerId);
+      return db.payment.create({
       data: {
         workspaceId,
         customerId: sub.customerId,
         purpose: intent.purpose,
         provider,
-        amountMinor: intent.totalMinor,
+        walletMinor,
+        walletCategory: walletMinor > 0 ? intent.walletCategory || 'MODULE' : null,
+        amountMinor: intent.totalMinor - walletMinor,
         currency: intent.currency,
         intent: JSON.stringify(intent),
         couponId: intent.couponId,
@@ -364,11 +391,40 @@ export class BillingService {
         idempotencyKey,
         ...extra,
       },
-    });
+      });
+    };
+    // The coupon row lock needs a transaction; without a coupon a single insert is already atomic
+    if (tx) return create(tx);
+    return intent.couponId ? this.prisma.$transaction(create) : create(this.prisma);
+  }
+
+  /**
+   * An order paid entirely from the wallet (DEC-497): order, wallet debit, fulfilment, invoice and receipt are one
+   * transaction, so an interruption can never take money without granting what was bought (or the reverse).
+   */
+  async payFromWallet(userId: string, workspaceId: string, intent: Intent, key: string | null) {
+    if (!this.ledger) throw new ServiceUnavailableException({ code: 'WALLET_UNAVAILABLE', message: 'Wallet payments are not available.' });
+    if (intent.purpose === 'WALLET') throw new BadRequestException({ code: 'WALLET_CANNOT_PAY_TOPUP', message: 'A wallet recharge cannot be paid from the same wallet.' });
+    const sub = await this.sub(workspaceId);
+    const id = await this.prisma.$transaction(
+      async (tx) => {
+        if (key) {
+          const seen = await tx.payment.findUnique({ where: { idempotencyKey: key } });
+          if (seen) return seen.id;
+        }
+        const p = await this.createPayment(userId, workspaceId, sub, intent, 'WALLET', key, {}, tx);
+        const note = await this.fulfilInTx(tx, p.id, { kind: 'PAID', amountMinor: 0, currency: intent.currency }, SYSTEM_ACTOR);
+        if (note) throw new ConflictException({ code: note === 'WALLET_SHORTFALL' ? 'WALLET_BALANCE_CHANGED' : 'NOT_FULFILLED', message: note === 'WALLET_SHORTFALL' ? 'Your wallet no longer covers this order.' : note });
+        return p.id;
+      },
+      { timeout: 20_000 },
+    );
+    await this.afterFulfilled(id);
+    return this.checkoutView(await this.prisma.payment.findUniqueOrThrow({ where: { id } }));
   }
 
   checkoutView(p: Payment) {
-    return { paymentId: p.id, status: p.status, provider: p.provider, amountMinor: p.amountMinor, currency: p.currency, checkoutUrl: p.checkoutUrl, expiresAt: p.expiresAt };
+    return { paymentId: p.id, status: p.status, provider: p.provider, amountMinor: p.amountMinor, walletMinor: p.walletMinor, totalMinor: p.amountMinor + p.walletMinor, fulfillmentStatus: p.fulfillmentStatus, currency: p.currency, checkoutUrl: p.checkoutUrl, expiresAt: p.expiresAt };
   }
 
   // ---------------------------------------------------------------- Webhook
@@ -433,9 +489,13 @@ export class BillingService {
       return { applied: !note, paymentId: p.id, note: note || undefined };
     }
     if (e.kind === 'FAILED') {
-      const r = await this.prisma.payment.updateMany({
-        where: { id: p.id, status: { in: OPEN } },
-        data: { status: 'FAILED', failureMessage: e.failureMessage?.slice(0, 200) },
+      const r = await this.prisma.$transaction(async (tx) => {
+        const u = await tx.payment.updateMany({
+          where: { id: p.id, status: { in: OPEN } },
+          data: { status: 'FAILED', failureMessage: e.failureMessage?.slice(0, 200) },
+        });
+        if (u.count === 1) await this.ledger?.releaseOrder(tx, p.id);
+        return u;
       });
       return { applied: r.count === 1, paymentId: p.id };
     }
@@ -467,85 +527,147 @@ export class BillingService {
     actor: PlatformActor,
     reason?: string,
   ): Promise<string | null> {
-    const done = await this.prisma.$transaction(
-      async (tx) => {
-        await tx.$queryRaw`SELECT 1 FROM "payments" WHERE "id" = ${paymentId} FOR UPDATE`;
-        const p = await tx.payment.findUniqueOrThrow({ where: { id: paymentId } });
-        if (p.fulfilledAt) return 'Already fulfilled';
-        if (p.provider === 'MANUAL' && CLOSED_MANUAL.includes(p.status)) return 'This order is closed';
-        if (e.amountMinor !== p.amountMinor || e.currency !== p.currency) {
-          await tx.payment.update({
-            where: { id: p.id },
-            data: { failureCode: 'AMOUNT_MISMATCH', failureMessage: `Provider reported ${e.amountMinor} ${e.currency}` },
-          });
-          return 'Amount or currency does not match the order';
-        }
-        const intent = JSON.parse(p.intent) as Intent;
-        const sub = await tx.workspaceSubscription.findUniqueOrThrow({ where: { workspaceId: p.workspaceId } });
-        await this.apply(tx, p, intent, sub, {
-          source: p.amountMinor === 0 ? 'CUSTOMER' : 'PAYMENT',
-          actorId: p.createdBy,
-          reason,
-        });
-        const now = new Date();
-        const paid = await tx.payment.update({
-          where: { id: p.id },
-          data: { status: 'SUCCEEDED', providerPaymentId: e.providerPaymentId, succeededAt: now, fulfilledAt: now, failureCode: null, failureMessage: null },
-        });
-        if (p.customerId && p.amountMinor > 0) {
-          await tx.billingCustomer.updateMany({ where: { id: p.customerId, firstPaymentAt: null }, data: { firstPaymentAt: now } });
-        }
-        if (intent.couponId && p.customerId) {
-          const coupon = await tx.coupon.findUniqueOrThrow({ where: { id: intent.couponId } });
-          const ok = await this.coupons.redeem(coupon, { customerId: p.customerId, workspaceId: p.workspaceId, paymentId: p.id, discountMinor: intent.discountMinor }, tx);
-          if (!ok) this.logger.warn(`Coupon ${coupon.code} was exhausted before payment ${p.id}; the quoted price was honoured`);
-          if (ok && coupon.type === 'PROMO_CREDIT') {
-            await this.wallets.credit(
-              p.workspaceId,
-              { kind: 'PROMO', amountMinor: coupon.value, category: 'PROMOTION', reason: `Coupon ${coupon.code}`, reference: `coupon:${p.id}` },
-              tx,
-            );
-          }
-        } else if (intent.mode === 'RENEW' && intent.discountMinor > 0) {
-          const last = await tx.couponRedemption.findFirst({ where: { workspaceId: p.workspaceId, discountMinor: { gt: 0 } }, orderBy: { createdAt: 'desc' } });
-          if (last) await tx.couponRedemption.update({ where: { id: last.id }, data: { cyclesUsed: { increment: 1 } } });
-        }
-        await this.affiliates.onPaid(paid, intent.subtotalMinor - intent.discountMinor, tx);
-        if (p.amountMinor > 0) {
-          const invoice = await this.issueInvoice(tx, paid, intent, sub, 'PAID');
-          await this.receipt(tx, paid, invoice.id);
-        }
-        await this.audit.log(
-          actor,
-          {
-            action: 'payment.succeeded',
-            targetType: 'payment',
-            targetId: p.id,
-            workspaceId: p.workspaceId,
-            updated: { purpose: p.purpose, amountMinor: p.amountMinor, currency: p.currency, provider: p.provider },
-            reason,
-          },
+    const done = await this.prisma.$transaction((tx) => this.fulfilInTx(tx, paymentId, e, actor, reason), { timeout: 20_000 });
+    if (done === null) await this.afterFulfilled(paymentId);
+    return done;
+  }
+
+  /**
+   * Fulfils a verified payment inside the caller's transaction: wallet part, grant, coupon, invoice, receipt and
+   * audit commit together or not at all. Returns null when fulfilled, otherwise why not.
+   */
+  async fulfilInTx(
+    tx: Tx,
+    paymentId: string,
+    e: Pick<GatewayEvent, 'kind' | 'amountMinor' | 'currency' | 'providerPaymentId'>,
+    actor: PlatformActor,
+    reason?: string,
+  ): Promise<string | null> {
+    await tx.$queryRaw`SELECT 1 FROM "payments" WHERE "id" = ${paymentId} FOR UPDATE`;
+    const p = await tx.payment.findUniqueOrThrow({ where: { id: paymentId } });
+    if (p.fulfilledAt) return 'Already fulfilled';
+    if (p.provider === 'MANUAL' && CLOSED_MANUAL.includes(p.status)) return 'This order is closed';
+    if (e.amountMinor !== p.amountMinor || e.currency !== p.currency) {
+      await tx.payment.update({
+        where: { id: p.id },
+        data: { failureCode: 'AMOUNT_MISMATCH', failureMessage: `Provider reported ${e.amountMinor} ${e.currency}` },
+      });
+      return 'Amount or currency does not match the order';
+    }
+    const intent = JSON.parse(p.intent) as Intent;
+    // The wallet part is settled first: if the money is no longer there nothing is granted (DEC-497)
+    const wallet = await (this.ledger?.settleOrder(tx, p) ?? Promise.resolve('NONE' as const));
+    if (wallet === 'SHORTFALL') {
+      await tx.payment.update({
+        where: { id: p.id },
+        data: {
+          status: e.amountMinor > 0 ? 'SUCCEEDED' : p.status,
+          providerPaymentId: e.providerPaymentId,
+          succeededAt: e.amountMinor > 0 ? new Date() : null,
+          fulfillmentStatus: 'RECONCILIATION_REQUIRED',
+          failureCode: 'WALLET_SHORTFALL',
+          failureMessage: `The wallet part (${p.walletMinor}) could not be settled; nothing was granted.`,
+        },
+      });
+      await this.audit.log(actor, { action: 'payment.reconciliation_required', targetType: 'payment', targetId: p.id, workspaceId: p.workspaceId, updated: { walletMinor: p.walletMinor, externalMinor: p.amountMinor }, reason }, tx);
+      return 'WALLET_SHORTFALL';
+    }
+    // From here on "amount" means everything that was paid, wallet included
+    const paidView: Payment = { ...p, amountMinor: p.amountMinor + p.walletMinor };
+    const sub = await tx.workspaceSubscription.findUniqueOrThrow({ where: { workspaceId: p.workspaceId } });
+    await this.apply(tx, paidView, intent, sub, {
+      source: paidView.amountMinor === 0 ? 'CUSTOMER' : 'PAYMENT',
+      actorId: p.createdBy,
+      reason,
+    });
+    const now = new Date();
+    const paid = await tx.payment.update({
+      where: { id: p.id },
+      data: { status: 'SUCCEEDED', providerPaymentId: e.providerPaymentId, succeededAt: now, fulfilledAt: now, fulfillmentStatus: 'FULFILLED', failureCode: null, failureMessage: null },
+    });
+    if (p.customerId && paidView.amountMinor > 0) {
+      await tx.billingCustomer.updateMany({ where: { id: p.customerId, firstPaymentAt: null }, data: { firstPaymentAt: now } });
+    }
+    if (intent.couponId && p.customerId) {
+      const coupon = await tx.coupon.findUniqueOrThrow({ where: { id: intent.couponId } });
+      const ok = await this.coupons.redeem(coupon, { customerId: p.customerId, workspaceId: p.workspaceId, paymentId: p.id, discountMinor: intent.discountMinor }, tx);
+      if (!ok) this.logger.warn(`Coupon ${coupon.code} was exhausted before payment ${p.id}; the quoted price was honoured`);
+      if (ok && coupon.type === 'PROMO_CREDIT') {
+        await this.wallets.credit(
+          p.workspaceId,
+          { kind: 'PROMO', amountMinor: coupon.value, category: 'PROMOTION', reason: `Coupon ${coupon.code}`, reference: `coupon:${p.id}` },
           tx,
         );
-        return null;
-      },
-      { timeout: 20_000 },
-    );
-    if (done === null) {
-      const p = await this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });
-      this.subscriptions.changed(p.workspaceId);
-      this.entitlements.invalidate(p.workspaceId);
-      if (p.amountMinor > 0) {
-        await this.metering.notifyBilling(
-          p.workspaceId,
-          'billing.payment_confirmed',
-          { amount: fmt(p.amountMinor, p.currency), reference: p.offlineReference || p.providerPaymentId || p.id.slice(0, 8) },
-          `paid:${p.id}`,
-          { title: 'Payment confirmed', body: 'Your payment was confirmed. The invoice and receipt are in Billing & Subscription.' },
-        );
       }
+    } else if (intent.mode === 'RENEW' && intent.discountMinor > 0) {
+      const last = await tx.couponRedemption.findFirst({ where: { workspaceId: p.workspaceId, discountMinor: { gt: 0 } }, orderBy: { createdAt: 'desc' } });
+      if (last) await tx.couponRedemption.update({ where: { id: last.id }, data: { cyclesUsed: { increment: 1 } } });
     }
-    return done;
+    await this.affiliates.onPaid({ ...paid, amountMinor: paidView.amountMinor }, intent.subtotalMinor - intent.discountMinor, tx);
+    if (paidView.amountMinor > 0) {
+      const invoice = await this.issueInvoice(tx, paid, intent, sub, 'PAID');
+      await this.receipt(tx, paid, invoice.id);
+    }
+    await this.audit.log(
+      actor,
+      {
+        action: 'payment.succeeded',
+        targetType: 'payment',
+        targetId: p.id,
+        workspaceId: p.workspaceId,
+        updated: { purpose: p.purpose, amountMinor: p.amountMinor, walletMinor: p.walletMinor, wallet, currency: p.currency, provider: p.provider },
+        reason,
+      },
+      tx,
+    );
+    return null;
+  }
+
+  /** Paid orders waiting for reconciliation (DEC-497): money arrived but the wallet part could not be settled. */
+  async reconciliationQueue() {
+    const rows = await this.prisma.payment.findMany({
+      where: { fulfillmentStatus: 'RECONCILIATION_REQUIRED' },
+      orderBy: { updatedAt: 'desc' },
+      take: 200,
+      select: { id: true, workspaceId: true, purpose: true, provider: true, status: true, amountMinor: true, walletMinor: true, currency: true, failureMessage: true, succeededAt: true, providerPaymentId: true, workspace: { select: { name: true } } },
+    });
+    return rows.map((r) => ({ ...r, totalMinor: r.amountMinor + r.walletMinor }));
+  }
+
+  /**
+   * Re-runs the fulfilment of a paid order flagged for reconciliation, e.g. after the customer topped up. The same
+   * idempotent fulfilment runs (payment row locked, fulfilled once); while the wallet is still short nothing changes.
+   */
+  async retryFulfilment(actor: PlatformActor, paymentId: string, reason: string) {
+    const p = await this.prisma.payment.findUnique({ where: { id: paymentId } });
+    if (!p) throw new NotFoundException({ code: 'PAYMENT_NOT_FOUND', message: 'Order not found.' });
+    if (p.fulfillmentStatus !== 'RECONCILIATION_REQUIRED' || p.status !== 'SUCCEEDED') {
+      throw new ConflictException({ code: 'NOT_AWAITING_RECONCILIATION', message: 'This order is not waiting for reconciliation.' });
+    }
+    const note = await this.fulfil(paymentId, { kind: 'PAID', amountMinor: p.amountMinor, currency: p.currency, providerPaymentId: p.providerPaymentId ?? undefined }, actor, reason);
+    await this.audit.log(actor, { action: 'payment.fulfilment_retried', targetType: 'payment', targetId: p.id, workspaceId: p.workspaceId, updated: { outcome: note ?? 'FULFILLED' }, reason });
+    if (note === 'WALLET_SHORTFALL') {
+      throw new ConflictException({ code: 'WALLET_STILL_SHORT', message: 'The wallet still does not cover its part. Ask the customer to top up, or refund the payment.' });
+    }
+    if (note && note !== 'Already fulfilled') throw new ConflictException({ code: 'NOT_FULFILLED', message: note });
+    return this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });
+  }
+
+  /** Cache refresh and the customer notice, after the fulfilment committed. */
+  private async afterFulfilled(paymentId: string): Promise<void> {
+    const p = await this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });
+    this.subscriptions.changed(p.workspaceId);
+    this.entitlements.invalidate(p.workspaceId);
+    const total = p.amountMinor + p.walletMinor;
+    if (total > 0) {
+      await this.metering.notifyBilling(
+        p.workspaceId,
+        'billing.payment_confirmed',
+        { amount: fmt(total, p.currency), reference: p.offlineReference || p.providerPaymentId || p.id.slice(0, 8) },
+        `paid:${p.id}`,
+        { title: 'Payment confirmed', body: 'Your payment was confirmed. The invoice and receipt are in Billing & Subscription.' },
+      );
+    }
   }
 
   private async apply(tx: Tx, p: Payment, i: Intent, sub: WorkspaceSubscription, by: ChangeSource): Promise<void> {
@@ -701,9 +823,9 @@ export class BillingService {
         paymentId: p.id,
         workspaceId: p.workspaceId,
         invoiceId,
-        amountMinor: p.amountMinor,
+        amountMinor: p.amountMinor + p.walletMinor,
         currency: p.currency,
-        method: p.provider,
+        method: p.walletMinor > 0 && p.provider !== 'WALLET' ? `${p.provider}+WALLET` : p.provider,
         reference: p.offlineReference || p.providerPaymentId,
       },
     });

@@ -36,6 +36,21 @@ export class SubscriptionsService {
     private readonly settings: PlatformSettingsService,
   ) {}
 
+  private unifiedPlanHandler:
+    | ((
+        sub: WorkspaceSubscription,
+        plan: PlanWithEntitlements,
+        opts: Parameters<SubscriptionsService['applyPlan']>[2],
+        by: ChangeSource,
+        tx: Tx,
+      ) => Promise<WorkspaceSubscription>)
+    | null = null;
+
+  /** Registered by SubscriptionCompositionService: UNIFIED workspaces keep their modules on plan changes. */
+  setUnifiedPlanHandler(fn: NonNullable<SubscriptionsService['unifiedPlanHandler']>): void {
+    this.unifiedPlanHandler = fn;
+  }
+
   onChange(fn: (workspaceId: string) => void): void {
     this.listeners.push(fn);
   }
@@ -268,6 +283,16 @@ export class SubscriptionsService {
     by: ChangeSource,
     tx: Tx = this.prisma,
   ): Promise<WorkspaceSubscription> {
+    if (sub.entitlementEngine === 'UNIFIED') {
+      if (!this.unifiedPlanHandler) {
+        throw new ConflictException({ code: 'UNIFIED_ENGINE_UNAVAILABLE', message: 'Unified billing is not available right now.' });
+      }
+      const handler = this.unifiedPlanHandler;
+      // The composition locks the subscription row, so it needs a transaction
+      return '$transaction' in tx
+        ? (tx as PrismaService).$transaction((inner) => handler(sub, plan, opts, by, inner), { timeout: 20_000 })
+        : handler(sub, plan, opts, by, tx);
+    }
     const start = opts.periodStart || new Date();
     if (sub.billingMode === 'MODULAR') {
       // Moving to a plan ends per-module billing; seat assignments are kept for a later return
